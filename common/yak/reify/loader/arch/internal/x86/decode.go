@@ -32,14 +32,17 @@ type pcThunkInfo struct {
 }
 
 type decodedProgram struct {
-	decoded        []instruction
-	byAddr         map[uint64]instruction
-	leaders        map[uint64]bool
-	forcedJumps    map[uint64]uint64
-	jumpOverThunks map[uint64]pcThunkInfo
-	jumpTables     map[uint64]resolvedJumpTable
-	regionBytes    []byte
-	regionStart    uint64
+	decoded         []instruction
+	byAddr          map[uint64]instruction
+	leaders         map[uint64]bool
+	forcedJumps     map[uint64]uint64
+	decodeErrors    map[uint64]string
+	decodeConflicts map[uint64]string
+	jumpOverThunks  map[uint64]pcThunkInfo
+	jumpTables      map[uint64]resolvedJumpTable
+	regionBytes     []byte
+	regionStart     uint64
+	regionEnd       uint64
 }
 
 func parse(ctx context.Context, profile Profile, request core.ParseRequest) (*core.ParseResult, error) {
@@ -244,9 +247,10 @@ func detectGetPCThunk(profile Profile, target uint64, readMem func(uint64, int) 
 
 // decodeReachable decodes reachable machine instructions via recursive descent
 // from request.Address (plus any ExtraEntries and jump-table targets discovered
-// iteratively). Unreachable prefixes, embedded data pools, and dead bytes after
-// terminators or complementary opaque branches are skipped instead of aborting
-// decoding, and overlapping control-flow paths decode cleanly at each address.
+// iteratively). Conditional branches always register both taken and fallthrough
+// successors without unsound adjacency-based forced jumps; overlapping
+// instruction conflicts and undecodable/truncated bytes degrade only the
+// affected path while preserving all other reachable paths.
 func decodeReachable(ctx context.Context, profile Profile, request core.ParseRequest, diagnostics *diagnostics, keepRaw bool) (*decodedProgram, error) {
 	if request.Reader == nil {
 		return nil, fmt.Errorf("%s: parse request has no reader", profile.Name)
@@ -290,6 +294,10 @@ func decodeReachable(ctx context.Context, profile Profile, request core.ParseReq
 		return out
 	}
 
+	var decodeRelocIdx *relocIndex
+	if len(request.Relocations) > 0 && useRelocIndex.Load() {
+		decodeRelocIdx = newRelocIndex(request.Relocations, nil)
+	}
 	isJumpOverPCThunk := func(ins instruction) (uint64, bool) {
 		if ins.inst.Op != x86asm.CALL {
 			return 0, false
@@ -299,7 +307,11 @@ func decodeReachable(ctx context.Context, profile Profile, request core.ParseReq
 		if !ok || target < next || target >= end {
 			return 0, false
 		}
-		if len(request.Relocations) > 0 && hasRelocInRange(request.Relocations, ins.address, next) {
+		if decodeRelocIdx != nil {
+			if decodeRelocIdx.hasInRange(ins.address, next) {
+				return 0, false
+			}
+		} else if len(request.Relocations) > 0 && hasRelocInRange(request.Relocations, ins.address, next) {
 			return 0, false
 		}
 		code := readSlice(target, 24)
@@ -331,14 +343,28 @@ func decodeReachable(ctx context.Context, profile Profile, request core.ParseReq
 	}
 	byAddr := make(map[uint64]instruction, capHint)
 	leaders := make(map[uint64]bool, capHint/4+4)
+	// forcedJumps is intentionally never populated by adjacency-based
+	// complementary-Jcc heuristics; retained on decodedProgram for probe
+	// compatibility.
 	forcedJumps := make(map[uint64]uint64)
+	decodeErrors := make(map[uint64]string)
+	decodeConflicts := make(map[uint64]string)
 	jumpOverThunks := make(map[uint64]pcThunkInfo)
 
-	type jccPrev struct {
-		op     x86asm.Op
-		target uint64
+	overlapsDecoded := func(cur uint64, size int) (uint64, bool) {
+		for back := uint64(1); back <= 15 && cur >= start+back; back++ {
+			prevAddr := cur - back
+			if prev, ok := byAddr[prevAddr]; ok && prevAddr+uint64(prev.size) > cur {
+				return prevAddr, true
+			}
+		}
+		for off := uint64(1); off < uint64(size); off++ {
+			if _, ok := byAddr[cur+off]; ok {
+				return cur + off, true
+			}
+		}
+		return 0, false
 	}
-	complementaryAt := make(map[uint64]jccPrev)
 
 	visited := make(map[uint64]bool, capHint)
 	queued := make(map[uint64]bool, capHint/4+4)
@@ -357,8 +383,12 @@ func decodeReachable(ctx context.Context, profile Profile, request core.ParseReq
 	}
 
 	enqueue(request.Address, true)
-	for _, extra := range request.ExtraEntries {
-		enqueue(extra, true)
+	if len(request.ExtraEntries) > 0 {
+		extras := append([]uint64(nil), request.ExtraEntries...)
+		sort.Slice(extras, func(i, j int) bool { return extras[i] < extras[j] })
+		for _, extra := range extras {
+			enqueue(extra, true)
+		}
 	}
 
 	var decoded []instruction
@@ -387,7 +417,13 @@ func decodeReachable(ctx context.Context, profile Profile, request core.ParseReq
 				}
 				ins, size, err := decodeInstruction(profile, code, cur)
 				if err != nil {
+					decodeErrors[cur] = err.Error()
 					diagnostics.add("decode-error", fmt.Sprintf("cannot decode instruction at 0x%x: %v", cur, err))
+					break
+				}
+				if conflictAddr, overlaps := overlapsDecoded(cur, size); overlaps {
+					decodeConflicts[cur] = fmt.Sprintf("overlaps-0x%x", conflictAddr)
+					diagnostics.add("branch-target-misaligned", fmt.Sprintf("decoded instruction at 0x%x overlaps instruction at 0x%x", cur, conflictAddr))
 					break
 				}
 				visited[cur] = true
@@ -401,26 +437,24 @@ func decodeReachable(ctx context.Context, profile Profile, request core.ParseReq
 					cur = next
 					continue
 				}
-				if prev, hasPrev := complementaryAt[cur]; hasPrev && isConditionalJump(ins.inst.Op) && inverseJcc(prev.op, ins.inst.Op) {
-					if t, ok := directTarget(ins); ok && t == prev.target {
-						forcedJumps[cur] = t
-						enqueue(t, true)
-						break
-					}
-				}
 				if isConditionalJump(ins.inst.Op) {
-					if t, ok := directTarget(ins); ok && !(t > cur && t < next) {
-						enqueue(t, true)
-						if next < end {
-							complementaryAt[next] = jccPrev{op: ins.inst.Op, target: t}
+					if t, ok := directTarget(ins); ok {
+						if t > cur && t < next {
+							decodeConflicts[t] = fmt.Sprintf("mid-instruction-0x%x", cur)
+						} else {
+							enqueue(t, true)
 						}
 					}
 					enqueue(next, true)
 					break
 				}
 				if ins.inst.Op == x86asm.JMP {
-					if t, ok := directTarget(ins); ok && !(t > cur && t < next) {
-						enqueue(t, true)
+					if t, ok := directTarget(ins); ok {
+						if t > cur && t < next {
+							decodeConflicts[t] = fmt.Sprintf("mid-instruction-0x%x", cur)
+						} else {
+							enqueue(t, true)
+						}
 					}
 					break
 				}
@@ -487,14 +521,17 @@ func decodeReachable(ctx context.Context, profile Profile, request core.ParseReq
 	}
 
 	return &decodedProgram{
-		decoded:        decoded,
-		byAddr:         byAddr,
-		leaders:        leaders,
-		forcedJumps:    forcedJumps,
-		jumpOverThunks: jumpOverThunks,
-		jumpTables:     jumpTables,
-		regionBytes:    regionBytes,
-		regionStart:    start,
+		decoded:         decoded,
+		byAddr:          byAddr,
+		leaders:         leaders,
+		forcedJumps:     forcedJumps,
+		decodeErrors:    decodeErrors,
+		decodeConflicts: decodeConflicts,
+		jumpOverThunks:  jumpOverThunks,
+		jumpTables:      jumpTables,
+		regionBytes:     regionBytes,
+		regionStart:     start,
+		regionEnd:       end,
 	}, nil
 }
 
@@ -601,6 +638,9 @@ func buildFunctions(ctx context.Context, profile Profile, prog *decodedProgram, 
 			}
 			return
 		}
+		if prog.decodeConflicts[target] != "" || prog.decodeErrors[target] != "" {
+			return
+		}
 		if target < start || target >= end {
 			diagnostics.add("branch-target-outside-region", fmt.Sprintf("control transfer at 0x%x targets 0x%x outside the decoded region", source, target))
 			return
@@ -674,9 +714,6 @@ func buildFunctions(ctx context.Context, profile Profile, prog *decodedProgram, 
 				}
 				cur = next
 				continue
-			}
-			if _, forced := prog.forcedJumps[cur]; forced {
-				break
 			}
 			if _, isPCThunk := prog.jumpOverThunks[cur]; isPCThunk {
 				break

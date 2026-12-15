@@ -36,6 +36,9 @@ func (c *converter) emitSIMDStore(instruction core.Instruction, width int64) boo
 	if address == nil {
 		return false
 	}
+	// Invalidate all cached slots that may overlap the SIMD store byte range.
+	key := c.addressMemoryKey(instruction.Operands[1])
+	c.invalidateOverlappingSlotsForUnknownValue(key, instruction.Operands[1], width)
 	// The layout needs the written byte ranges, so split the vector into
 	// machine-word stores. A 16-byte zero fill covers two words; a member
 	// table can then split each word at the member boundaries.

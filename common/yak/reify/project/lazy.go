@@ -84,21 +84,53 @@ func (p *Project) runFlight(ctx context.Context, fn *Function, f *flight, key fl
 
 	started := time.Now()
 	request := AnalyzeRequest{
-		BinaryPath: p.binary.SourcePath,
-		SourceSize: p.binary.SourceSize,
-		Function:   *fn,
-		Layer:      target,
+		BinaryPath:   p.binary.SourcePath,
+		SourceSize:   p.binary.SourceSize,
+		SourceSample: p.binary.SourceSample,
+		Function:     *fn,
+		Layer:        target,
 	}
-	if target != LayerSource {
-		artifact, release, err := p.acquireArtifact(ctx)
-		if err != nil {
-			p.finishFlight(f, key, err)
-			return err
+	_, isDefaultAnalyzer := p.options.analyzer.(defaultAnalyzer)
+	var (
+		result *AnalyzeResult
+		err    error
+	)
+	if ProjectShareViewsEnabled && isDefaultAnalyzer && (target == LayerLowIR || target == LayerSource) {
+		artifact, release, acqErr := p.acquireArtifact(ctx)
+		if acqErr != nil {
+			p.finishFlight(f, key, acqErr)
+			return acqErr
 		}
 		defer release()
-		request.Artifact = artifact
+		parsed, parseErr := p.getOrParseFunction(ctx, artifact, *fn)
+		if parseErr != nil {
+			p.finishFlight(f, key, parseErr)
+			return parseErr
+		}
+		if target == LayerLowIR {
+			result = &AnalyzeResult{
+				Layer:            LayerLowIR,
+				AssemblyText:     parsed.Assembly,
+				InstructionCount: disassemblyInstructionCount(parsed),
+				ByteCount:        int(fn.Size),
+				LowIR:            parsed.IR,
+				Diagnostics:      parsed.Diagnostics,
+			}
+		} else {
+			result, err = p.renderSourceFromParsed(ctx, artifact, *fn, parsed)
+		}
+	} else {
+		if target != LayerSource {
+			artifact, release, acqErr := p.acquireArtifact(ctx)
+			if acqErr != nil {
+				p.finishFlight(f, key, acqErr)
+				return acqErr
+			}
+			defer release()
+			request.Artifact = artifact
+		}
+		result, err = p.options.analyzer.Analyze(ctx, request)
 	}
-	result, err := p.options.analyzer.Analyze(ctx, request)
 	if err == nil {
 		elapsed := time.Since(started).Milliseconds()
 		err = p.persistAnalysis(ctx, fn, result, elapsed)

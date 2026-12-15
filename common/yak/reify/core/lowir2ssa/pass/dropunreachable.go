@@ -44,7 +44,47 @@ func DropUnreachable(function *core.Function) {
 		if len(block.Instructions) == 0 {
 			continue
 		}
+		// Prune dropped unreachable predecessors from labeled OpPhi nodes while
+		// preserving edge identity and order for all remaining predecessors.
+		for ii := range block.Instructions {
+			inst := &block.Instructions[ii]
+			if inst.Kind != core.OpPhi || len(inst.Targets) == 0 || len(inst.Targets) != len(inst.Operands) {
+				continue
+			}
+			newTargets := make([]core.BlockID, 0, len(inst.Targets))
+			newOps := make([]core.Operand, 0, len(inst.Operands))
+			for ti, pred := range inst.Targets {
+				if byID[pred] != nil && !reachable[pred] {
+					continue
+				}
+				newTargets = append(newTargets, pred)
+				newOps = append(newOps, inst.Operands[ti])
+			}
+			inst.Targets = newTargets
+			inst.Operands = newOps
+		}
 		last := &block.Instructions[len(block.Instructions)-1]
+		if last.Kind == core.OpBranch {
+			slots := last.ResolveBranchSlots()
+			hasExplicit := len(last.BranchSlots) >= 2
+			hasNonLocal := false
+			for si := range slots {
+				if slots[si].Kind == core.BranchSlotLocal {
+					if !reachable[slots[si].Block] {
+						slots[si] = core.UnresolvedBranchSlot("unreachable-target", 0)
+						hasNonLocal = true
+					}
+				} else {
+					hasNonLocal = true
+				}
+			}
+			if hasExplicit || hasNonLocal {
+				last.SetBranchSlots(slots[0], slots[1])
+			} else {
+				last.Targets = []core.BlockID{slots[0].Block, slots[1].Block}
+			}
+			continue
+		}
 		if len(last.Targets) == 0 {
 			continue
 		}
@@ -78,10 +118,6 @@ func DropUnreachable(function *core.Function) {
 			}
 		}
 		last.Targets = targets
-		if last.Kind == core.OpBranch && len(last.Targets) == 1 {
-			last.Kind = core.OpJump
-			last.Operands = nil
-		}
 	}
 }
 
@@ -89,5 +125,9 @@ func blockTargets(block core.Block) []core.BlockID {
 	if len(block.Instructions) == 0 {
 		return nil
 	}
-	return block.Instructions[len(block.Instructions)-1].Targets
+	last := block.Instructions[len(block.Instructions)-1]
+	if last.Kind == core.OpBranch {
+		return last.LocalBranchTargets()
+	}
+	return last.Targets
 }

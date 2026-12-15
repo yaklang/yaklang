@@ -287,7 +287,8 @@
       "  0x1b00  v3:i32 = constant 0x1",
       "  0x1b00  v4:i32 = add v2, v3",
       "  0x1b00  v5:i8 = load v4 [read_memory]",
-      "  0x1b00  write_register %r0, v5 [write_register]",
+      "  0x1b00  v6:i32 = zext v5",
+      "  0x1b00  write_register %r0, v6 [write_register]",
       "  0x1b04  trap @region-end [may_trap, unknown]"
     ]
   },

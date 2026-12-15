@@ -15,14 +15,18 @@ import (
 type lifter struct {
 	// pcAddress is the instruction being lifted, and pcThumb records whether it
 	// is a Thumb encoding. A read of the program counter uses both.
-	pcAddress      uint64
-	pcThumb        bool
-	blockIDs       map[uint64]core.BlockID
-	diagnostics    *diagnostics
-	nextValue      core.ValueID
-	values         map[core.ValueID]core.ValueType
-	currentAddress uint64
-	currentSize    uint32
+	pcAddress         uint64
+	pcThumb           bool
+	blockIDs          map[uint64]core.BlockID
+	diagnostics       *diagnostics
+	nextValue         core.ValueID
+	values            map[core.ValueID]core.ValueType
+	currentAddress    uint64
+	currentSize       uint32
+	nextBlockID       core.BlockID
+	extraBlocks       []core.Block
+	suppressPredicate bool
+	pendingCond       string
 
 	instructions []core.Instruction
 }
@@ -35,21 +39,136 @@ func liftFunctions(target core.Target, functions []function, blockIDs map[uint64
 	return ir
 }
 
+func (l *lifter) allocBlockID() core.BlockID {
+	l.nextBlockID++
+	return l.nextBlockID
+}
+
+// insPredicate returns the ARM condition code (e.g. "eq", "ne", "hi") when ins
+// is conditionally predicated, or "" for unconditional instructions ("al", "nv",
+// undefined, compareAndBranch, or plain B which handles its own condition).
+func insPredicate(ins instruction) string {
+	if ins.undefined || ins.compare != nil || ins.opaque != "" || ins.systemRegister != nil {
+		return ""
+	}
+	if baseOp(ins.inst.Op) == armasm.B {
+		return ""
+	}
+	code := condition(ins.inst.Op)
+	if code == "" || code == "al" || code == "nv" {
+		return ""
+	}
+	return code
+}
+
+// canUseSelectPredicate reports whether a conditionally predicated instruction
+// is a pure non-flag-setting single-register write (not targeting PC) that can
+// be lowered cleanly via OpSelect without splitting basic blocks.
+func canUseSelectPredicate(ins instruction) bool {
+	if setsFlags(ins) {
+		return false
+	}
+	base := baseOp(ins.inst.Op)
+	switch base {
+	case armasm.MOV, armasm.MVN, armasm.MOVW, armasm.MOVT,
+		armasm.ADD, armasm.ADC, armasm.SUB, armasm.SBC, armasm.RSB, armasm.RSC,
+		armasm.AND, armasm.ORR, armasm.EOR, armasm.BIC,
+		armasm.MUL, armasm.MLA, armasm.MLS,
+		armasm.LSL, armasm.LSR, armasm.ASR, armasm.ROR,
+		armasm.UXTB, armasm.UXTH, armasm.SXTB, armasm.SXTH:
+	default:
+		return false
+	}
+	a := args(ins)
+	if len(a) == 0 {
+		return false
+	}
+	dst, _, ok := argRegister(a[0])
+	return ok && dst != "" && dst != "pc"
+}
+
 func liftFunction(body function, id core.FunctionID, blockIDs map[uint64]core.BlockID, diagnostics *diagnostics) core.Function {
 	result := core.Function{
 		ID:      id,
 		Address: body.blocks[0].start,
 		Blocks:  make([]core.Block, 0, len(body.blocks)),
 	}
-	lifter := &lifter{blockIDs: blockIDs, diagnostics: diagnostics, values: make(map[core.ValueID]core.ValueType)}
+	lifter := &lifter{
+		blockIDs:    blockIDs,
+		diagnostics: diagnostics,
+		values:      make(map[core.ValueID]core.ValueType),
+		nextBlockID: core.BlockID(len(body.blocks)),
+	}
 	for index, current := range body.blocks {
 		result.MachineInstructions += len(current.instructions)
+		curID := core.BlockID(index + 1)
+		curAddr := current.start
 		lifter.instructions = make([]core.Instruction, 0, len(current.instructions)*2)
-		for _, ins := range current.instructions {
+		for pos := 0; pos < len(current.instructions); pos++ {
+			ins := current.instructions[pos]
+			if code := insPredicate(ins); code != "" {
+				// Group a contiguous run of same-predicate instructions whenever
+				// the run ends in a non-select predicated instruction (such as
+				// `moveq r0, #1; bxeq lr` or `movhi r0, #0; bxhi lr`) so that
+				// early-return writes stay inside the taken arm and never merge
+				// into the fallthrough path.
+				runEnd := pos
+				hasNonSelect := !canUseSelectPredicate(ins)
+				if !hasNonSelect {
+					for nextPos := pos + 1; nextPos < len(current.instructions); nextPos++ {
+						if insPredicate(current.instructions[nextPos]) != code {
+							break
+						}
+						runEnd = nextPos
+						if !canUseSelectPredicate(current.instructions[nextPos]) {
+							hasNonSelect = true
+							break
+						}
+					}
+				}
+				if !hasNonSelect {
+					lifter.pendingCond = code
+					lifter.lift(ins)
+					lifter.pendingCond = ""
+					continue
+				}
+				// Single conditional BX lr at the end of a block is handled directly
+				// by registerTransfer via a synthetic return block.
+				if runEnd == pos && baseOp(ins.inst.Op) == armasm.BX && pos == len(current.instructions)-1 {
+					lifter.lift(ins)
+					continue
+				}
+				// General predicated run (e.g. `movhi r0, #0; bxhi lr`, LDRcc, STRcc,
+				// ADDScc, POPcc, BLcc): emit one explicit diamond CFG split.
+				lifter.currentAddress, lifter.currentSize = ins.address, uint32(ins.size)
+				condVal := lifter.condition(ins, code)
+				execID := lifter.allocBlockID()
+				contID := lifter.allocBlockID()
+				lifter.emit(core.OpBranch, []core.Operand{lifter.value(condVal)}, nil, []core.BlockID{execID, contID}, core.EffectNone, ins.address)
+				result.Blocks = append(result.Blocks, core.Block{ID: curID, Address: curAddr, Instructions: lifter.instructions})
+
+				lifter.instructions = make([]core.Instruction, 0, 8)
+				lifter.suppressPredicate = true
+				for k := pos; k <= runEnd; k++ {
+					lifter.lift(current.instructions[k])
+				}
+				lifter.suppressPredicate = false
+				lastInRun := current.instructions[runEnd]
+				if len(lifter.instructions) == 0 || !controlTransfer(lifter.instructions[len(lifter.instructions)-1].Kind) {
+					lifter.emit(core.OpJump, nil, nil, []core.BlockID{contID}, core.EffectNone, lastInRun.address+uint64(lastInRun.size))
+				}
+				result.Blocks = append(result.Blocks, core.Block{ID: execID, Address: ins.address, Instructions: lifter.instructions})
+
+				curID = contID
+				curAddr = lastInRun.address + uint64(lastInRun.size)
+				lifter.instructions = make([]core.Instruction, 0, (len(current.instructions)-runEnd)*2)
+				pos = runEnd
+				continue
+			}
 			lifter.lift(ins)
 		}
 		if len(lifter.instructions) == 0 || !controlTransfer(lifter.instructions[len(lifter.instructions)-1].Kind) {
-			end := current.start
+			end := curAddr
 			if len(current.instructions) > 0 {
 				last := current.instructions[len(current.instructions)-1]
 				end = last.address + uint64(last.size)
@@ -61,8 +180,9 @@ func liftFunction(body function, id core.FunctionID, blockIDs map[uint64]core.Bl
 				diagnostics.add("block-falls-off-region", fmt.Sprintf("block at 0x%x reaches the end of the decoded region", current.start))
 			}
 		}
-		result.Blocks = append(result.Blocks, core.Block{ID: core.BlockID(index + 1), Address: current.start, Instructions: lifter.instructions})
+		result.Blocks = append(result.Blocks, core.Block{ID: curID, Address: curAddr, Instructions: lifter.instructions})
 	}
+	result.Blocks = append(result.Blocks, lifter.extraBlocks...)
 	return result
 }
 
@@ -405,6 +525,23 @@ func (l *lifter) readRegister(address uint64, name string, bits uint16) core.Val
 
 func (l *lifter) writeRegister(address uint64, name string, bits uint16, value core.ValueID) {
 	l.emit(core.OpWriteRegister, []core.Operand{registerOperand(name, bits), l.value(value)}, nil, nil, core.EffectWriteRegister, address)
+}
+
+// writeResult commits a lifted result to destination. If destination is "pc",
+// it emits a control-flow transfer (OpJump). If a select-predicate is active,
+// it blends the new value with the previous register value via OpSelect.
+func (l *lifter) writeResult(ins instruction, name string, bits uint16, value core.ValueID) {
+	if name == "pc" {
+		target := l.pointerFrom(ins.address, value)
+		l.emit(core.OpJump, []core.Operand{l.value(target)}, nil, nil, core.EffectUnknown, ins.address)
+		return
+	}
+	if l.pendingCond != "" {
+		oldVal := l.readRegister(ins.address, name, bits)
+		condVal := l.condition(ins, l.pendingCond)
+		value = l.operation(ins, core.OpSelect, []core.Operand{l.value(condVal), l.value(value), l.value(oldVal)}, bits, core.EffectNone)
+	}
+	l.writeRegister(ins.address, name, bits, value)
 }
 
 func (l *lifter) loadValue(address uint64, pointer core.ValueID, bits uint16) core.ValueID {

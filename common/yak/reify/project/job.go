@@ -617,15 +617,42 @@ func (p *Project) analyzeFunction(ctx context.Context, fn *Function, layer Layer
 		Function:     *fn,
 		Layer:        layer,
 	}
-	if layer != LayerSource {
-		artifact, release, err := p.acquireArtifact(ctx)
-		if err != nil {
-			return err
+	_, isDefaultAnalyzer := p.options.analyzer.(defaultAnalyzer)
+	var result *AnalyzeResult
+	var err error
+	if ProjectShareViewsEnabled && isDefaultAnalyzer && (layer == LayerLowIR || layer == LayerSource) {
+		artifact, release, acqErr := p.acquireArtifact(ctx)
+		if acqErr != nil {
+			return acqErr
 		}
 		defer release()
-		request.Artifact = artifact
+		parsed, parseErr := p.getOrParseFunction(ctx, artifact, *fn)
+		if parseErr != nil {
+			return parseErr
+		}
+		if layer == LayerLowIR {
+			result = &AnalyzeResult{
+				Layer:            LayerLowIR,
+				AssemblyText:     parsed.Assembly,
+				InstructionCount: disassemblyInstructionCount(parsed),
+				ByteCount:        int(fn.Size),
+				LowIR:            parsed.IR,
+				Diagnostics:      parsed.Diagnostics,
+			}
+		} else {
+			result, err = p.renderSourceFromParsed(ctx, artifact, *fn, parsed)
+		}
+	} else {
+		if layer != LayerSource {
+			artifact, release, acqErr := p.acquireArtifact(ctx)
+			if acqErr != nil {
+				return acqErr
+			}
+			defer release()
+			request.Artifact = artifact
+		}
+		result, err = p.options.analyzer.Analyze(ctx, request)
 	}
-	result, err := p.options.analyzer.Analyze(ctx, request)
 	if err != nil {
 		return err
 	}

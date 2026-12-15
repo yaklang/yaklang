@@ -246,6 +246,7 @@ type ssaEmitter struct {
 	analyzeCache       map[int64]cachedAnalyze
 	analyzeDepthCache  map[recoveredLookup]addressInfo
 	sigCache           map[int64]cachedSignature
+	ptrUsed32Cache     map[int64]map[int64]bool
 	activePhi          map[int64]int
 	phiStack           []phiAnalyzeFrame
 	callParams         map[string][]*Local
@@ -253,6 +254,7 @@ type ssaEmitter struct {
 	usedMathHelpers    map[string]bool
 	usedSetjmp         bool
 	usedCppEH          bool
+	usedBranchExits    bool
 	cppEHDescCode      string
 	activeStorePlan    *storeCoalescePlan
 
@@ -302,6 +304,7 @@ type ssaEmitter struct {
 	pointerAlias         map[int64]*ssaLocal
 	effects              map[int64][]*ssamachine.Effect
 	blockStartEffects    map[int64][]*ssamachine.Effect
+	overlappingFrameOps  map[*ssamachine.Effect]bool
 	startEffect          []*ssamachine.Effect
 	startEmitted         bool
 	blocks               map[int64]*ssa.BasicBlock
@@ -739,8 +742,29 @@ func (e *ssaEmitter) header() {
 	e.emitSyscallHeader()
 	e.emitSetjmpHeader()
 	e.emitCppEHHeader()
+	e.emitBranchExitHeader()
 	e.emitDataDeclarations()
 	e.writeCppEHRuntimeAfterData()
+}
+
+func (e *ssaEmitter) emitBranchExitHeader() {
+	if !e.usedBranchExits {
+		return
+	}
+	e.out.WriteString("#ifndef REIFY_EXTERNAL_BRANCH_HOOK\n")
+	e.out.WriteString("static void __reify_external_branch(uint64_t target) __attribute__((__noreturn__, __unused__));\n")
+	e.out.WriteString("static void __reify_external_branch(uint64_t target) {\n")
+	e.out.WriteString("    fprintf(stderr, \"reify: unsupported external branch to 0x%llx\\n\", (unsigned long long)target);\n")
+	e.out.WriteString("    abort();\n")
+	e.out.WriteString("}\n")
+	e.out.WriteString("#endif\n")
+	e.out.WriteString("#ifndef REIFY_UNRESOLVED_BRANCH_HOOK\n")
+	e.out.WriteString("static void __reify_unresolved_branch(const char *reason) __attribute__((__noreturn__, __unused__));\n")
+	e.out.WriteString("static void __reify_unresolved_branch(const char *reason) {\n")
+	e.out.WriteString("    fprintf(stderr, \"reify: unresolved branch (%s)\\n\", reason ? reason : \"unknown\");\n")
+	e.out.WriteString("    abort();\n")
+	e.out.WriteString("}\n")
+	e.out.WriteString("#endif\n\n")
 }
 
 // emitDataDeclarations renders the structures and initializers the functions
@@ -1096,6 +1120,8 @@ func (e *ssaEmitter) ssaParams(function *ssa.Function) []*Local {
 		typ := e.cType(value.GetType())
 		if recovered := e.model.Recovered[value.GetId()]; recovered != nil {
 			typ = recovered
+		} else if e.isPointerUsed32(function, value.GetId()) && typ != nil && (typ.Kind == TypeUInt || typ.Kind == TypeInt) {
+			typ = e.p.pointerType()
 		}
 		kept = append(kept, keptParam{
 			local: &Local{Name: fmt.Sprintf("p%d", len(kept)), Type: typ},
@@ -1672,7 +1698,10 @@ func isInternalReifyHelper(name string) bool {
 		strings.HasPrefix(name, "__reify_v128_") ||
 		strings.HasPrefix(name, "__reify_syscall_") ||
 		strings.HasPrefix(name, "__reify_eh_") ||
+		strings.HasPrefix(name, "__reify_intrinsic_") ||
 		name == "__reify_alloca" ||
+		name == "__reify_external_branch" ||
+		name == "__reify_unresolved_branch" ||
 		isSetjmpName(name) ||
 		isLongjmpName(name) ||
 		isCppEHRuntimeName(name) ||
@@ -1765,8 +1794,16 @@ func (e *ssaEmitter) emitMathHeader() {
 `},
 		{"__reify_arm_ashr32", `static inline int32_t __reify_arm_ashr32(int32_t x, uint32_t s) { s &= 255U; return s >= 32U ? (x < 0 ? -1 : 0) : (x >> s); }
 `},
+		{"__reify_intrinsic_barrier", `static inline void __reify_intrinsic_barrier(void) { __asm__ volatile("" ::: "memory"); }
+`},
+		{"__reify_trap_de", `#include <signal.h>
+static inline void __reify_trap_de(void) {
+    raise(SIGFPE);
+    __builtin_trap();
+}
+`},
 		{"__reify_x86_udiv64_q", `static inline uint64_t __reify_x86_udiv64_q(uint64_t hi, uint64_t lo, uint64_t d) {
-    if (d == 0) return 0;
+    if (d == 0 || hi >= d) __reify_trap_de();
 #ifdef __SIZEOF_INT128__
     return (uint64_t)((((unsigned __int128)hi << 64) | (unsigned __int128)lo) / (unsigned __int128)d);
 #else
@@ -1781,7 +1818,7 @@ func (e *ssaEmitter) emitMathHeader() {
 }
 `},
 		{"__reify_x86_udiv64_r", `static inline uint64_t __reify_x86_udiv64_r(uint64_t hi, uint64_t lo, uint64_t d) {
-    if (d == 0) return 0;
+    if (d == 0 || hi >= d) __reify_trap_de();
 #ifdef __SIZEOF_INT128__
     return (uint64_t)((((unsigned __int128)hi << 64) | (unsigned __int128)lo) % (unsigned __int128)d);
 #else
@@ -1797,107 +1834,123 @@ func (e *ssaEmitter) emitMathHeader() {
 `},
 		{"__reify_x86_sdiv64_q", `static inline int64_t __reify_x86_sdiv64_q(uint64_t hi, uint64_t lo, uint64_t d) {
     int64_t sd = (int64_t)d;
-    if (sd == 0) return 0;
+    if (sd == 0) __reify_trap_de();
 #ifdef __SIZEOF_INT128__
-    __int128 num = ((__int128)(int64_t)hi << 64) | (__int128)lo;
-    if (num == ((__int128)1 << 127) && sd == -1) return 0;
-    return (int64_t)(num / (__int128)sd);
+    __int128 num = ((__int128)(int64_t)hi << 64) | (__int128)(uint64_t)lo;
+    __int128 min128 = -((__int128)1 << 126) - ((__int128)1 << 126);
+    if (num == min128 && sd == -1) __reify_trap_de();
+    __int128 q = num / (__int128)sd;
+    if (q < (__int128)INT64_MIN || q > (__int128)INT64_MAX) __reify_trap_de();
+    return (int64_t)q;
 #else
-    (void)hi;
-    if ((int64_t)lo == INT64_MIN && sd == -1) return 0;
+    if (((int64_t)hi != 0 && (int64_t)hi != -1) || ((int64_t)lo == INT64_MIN && sd == -1)) __reify_trap_de();
     return (int64_t)lo / sd;
 #endif
 }
 `},
 		{"__reify_x86_sdiv64_r", `static inline int64_t __reify_x86_sdiv64_r(uint64_t hi, uint64_t lo, uint64_t d) {
     int64_t sd = (int64_t)d;
-    if (sd == 0) return 0;
+    if (sd == 0) __reify_trap_de();
 #ifdef __SIZEOF_INT128__
-    __int128 num = ((__int128)(int64_t)hi << 64) | (__int128)lo;
-    if (num == ((__int128)1 << 127) && sd == -1) return 0;
+    __int128 num = ((__int128)(int64_t)hi << 64) | (__int128)(uint64_t)lo;
+    __int128 min128 = -((__int128)1 << 126) - ((__int128)1 << 126);
+    if (num == min128 && sd == -1) __reify_trap_de();
+    __int128 q = num / (__int128)sd;
+    if (q < (__int128)INT64_MIN || q > (__int128)INT64_MAX) __reify_trap_de();
     return (int64_t)(num % (__int128)sd);
 #else
-    (void)hi;
-    if ((int64_t)lo == INT64_MIN && sd == -1) return 0;
+    if (((int64_t)hi != 0 && (int64_t)hi != -1) || ((int64_t)lo == INT64_MIN && sd == -1)) __reify_trap_de();
     return (int64_t)lo % sd;
 #endif
 }
 `},
 		{"__reify_x86_udiv32_q", `static inline uint32_t __reify_x86_udiv32_q(uint32_t hi, uint32_t lo, uint32_t d) {
-    if (d == 0) return 0;
+    if (d == 0 || hi >= d) __reify_trap_de();
     return (uint32_t)((((uint64_t)hi << 32) | (uint64_t)lo) / (uint64_t)d);
 }
 `},
 		{"__reify_x86_udiv32_r", `static inline uint32_t __reify_x86_udiv32_r(uint32_t hi, uint32_t lo, uint32_t d) {
-    if (d == 0) return 0;
+    if (d == 0 || hi >= d) __reify_trap_de();
     return (uint32_t)((((uint64_t)hi << 32) | (uint64_t)lo) % (uint64_t)d);
 }
 `},
 		{"__reify_x86_sdiv32_q", `static inline int32_t __reify_x86_sdiv32_q(uint32_t hi, uint32_t lo, uint32_t d) {
     int32_t sd = (int32_t)d;
-    if (sd == 0) return 0;
+    if (sd == 0) __reify_trap_de();
     int64_t num = ((int64_t)(int32_t)hi << 32) | (int64_t)(uint64_t)lo;
-    if (num == INT64_MIN && sd == -1) return 0;
-    return (int32_t)(num / (int64_t)sd);
+    if (num == INT64_MIN && sd == -1) __reify_trap_de();
+    int64_t q = num / (int64_t)sd;
+    if (q < (int64_t)INT32_MIN || q > (int64_t)INT32_MAX) __reify_trap_de();
+    return (int32_t)q;
 }
 `},
 		{"__reify_x86_sdiv32_r", `static inline int32_t __reify_x86_sdiv32_r(uint32_t hi, uint32_t lo, uint32_t d) {
     int32_t sd = (int32_t)d;
-    if (sd == 0) return 0;
+    if (sd == 0) __reify_trap_de();
     int64_t num = ((int64_t)(int32_t)hi << 32) | (int64_t)(uint64_t)lo;
-    if (num == INT64_MIN && sd == -1) return 0;
+    if (num == INT64_MIN && sd == -1) __reify_trap_de();
+    int64_t q = num / (int64_t)sd;
+    if (q < (int64_t)INT32_MIN || q > (int64_t)INT32_MAX) __reify_trap_de();
     return (int32_t)(num % (int64_t)sd);
 }
 `},
 		{"__reify_x86_udiv16_q", `static inline uint16_t __reify_x86_udiv16_q(uint16_t hi, uint16_t lo, uint16_t d) {
-    if (d == 0) return 0;
+    if (d == 0 || hi >= d) __reify_trap_de();
     return (uint16_t)((((uint32_t)hi << 16) | (uint32_t)lo) / (uint32_t)d);
 }
 `},
 		{"__reify_x86_udiv16_r", `static inline uint16_t __reify_x86_udiv16_r(uint16_t hi, uint16_t lo, uint16_t d) {
-    if (d == 0) return 0;
+    if (d == 0 || hi >= d) __reify_trap_de();
     return (uint16_t)((((uint32_t)hi << 16) | (uint32_t)lo) % (uint32_t)d);
 }
 `},
 		{"__reify_x86_sdiv16_q", `static inline int16_t __reify_x86_sdiv16_q(uint16_t hi, uint16_t lo, uint16_t d) {
     int16_t sd = (int16_t)d;
-    if (sd == 0) return 0;
+    if (sd == 0) __reify_trap_de();
     int32_t num = ((int32_t)(int16_t)hi << 16) | (int32_t)(uint32_t)lo;
-    if (num == INT32_MIN && sd == -1) return 0;
-    return (int16_t)(num / (int32_t)sd);
+    if (num == INT32_MIN && sd == -1) __reify_trap_de();
+    int32_t q = num / (int32_t)sd;
+    if (q < (int32_t)INT16_MIN || q > (int32_t)INT16_MAX) __reify_trap_de();
+    return (int16_t)q;
 }
 `},
 		{"__reify_x86_sdiv16_r", `static inline int16_t __reify_x86_sdiv16_r(uint16_t hi, uint16_t lo, uint16_t d) {
     int16_t sd = (int16_t)d;
-    if (sd == 0) return 0;
+    if (sd == 0) __reify_trap_de();
     int32_t num = ((int32_t)(int16_t)hi << 16) | (int32_t)(uint32_t)lo;
-    if (num == INT32_MIN && sd == -1) return 0;
+    if (num == INT32_MIN && sd == -1) __reify_trap_de();
+    int32_t q = num / (int32_t)sd;
+    if (q < (int32_t)INT16_MIN || q > (int32_t)INT16_MAX) __reify_trap_de();
     return (int16_t)(num % (int32_t)sd);
 }
 `},
 		{"__reify_x86_udiv8_q", `static inline uint8_t __reify_x86_udiv8_q(uint8_t hi, uint8_t lo, uint8_t d) {
-    if (d == 0) return 0;
+    if (d == 0 || hi >= d) __reify_trap_de();
     return (uint8_t)((((uint16_t)hi << 8) | (uint16_t)lo) / (uint16_t)d);
 }
 `},
 		{"__reify_x86_udiv8_r", `static inline uint8_t __reify_x86_udiv8_r(uint8_t hi, uint8_t lo, uint8_t d) {
-    if (d == 0) return 0;
+    if (d == 0 || hi >= d) __reify_trap_de();
     return (uint8_t)((((uint16_t)hi << 8) | (uint16_t)lo) % (uint16_t)d);
 }
 `},
 		{"__reify_x86_sdiv8_q", `static inline int8_t __reify_x86_sdiv8_q(uint8_t hi, uint8_t lo, uint8_t d) {
     int8_t sd = (int8_t)d;
-    if (sd == 0) return 0;
+    if (sd == 0) __reify_trap_de();
     int16_t num = ((int16_t)(int8_t)hi << 8) | (int16_t)(uint16_t)lo;
-    if (num == INT16_MIN && sd == -1) return 0;
-    return (int8_t)(num / (int16_t)sd);
+    if (num == INT16_MIN && sd == -1) __reify_trap_de();
+    int16_t q = num / (int16_t)sd;
+    if (q < (int16_t)INT8_MIN || q > (int16_t)INT8_MAX) __reify_trap_de();
+    return (int8_t)q;
 }
 `},
 		{"__reify_x86_sdiv8_r", `static inline int8_t __reify_x86_sdiv8_r(uint8_t hi, uint8_t lo, uint8_t d) {
     int8_t sd = (int8_t)d;
-    if (sd == 0) return 0;
+    if (sd == 0) __reify_trap_de();
     int16_t num = ((int16_t)(int8_t)hi << 8) | (int16_t)(uint16_t)lo;
-    if (num == INT16_MIN && sd == -1) return 0;
+    if (num == INT16_MIN && sd == -1) __reify_trap_de();
+    int16_t q = num / (int16_t)sd;
+    if (q < (int16_t)INT8_MIN || q > (int16_t)INT8_MAX) __reify_trap_de();
     return (int8_t)(num % (int16_t)sd);
 }
 `},
@@ -2429,6 +2482,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.names = reuseMap(e.names, 0)
 	e.effects = reuseMap(e.effects, 0)
 	e.blockStartEffects = reuseMap(e.blockStartEffects, 0)
+	e.overlappingFrameOps = reuseMap(e.overlappingFrameOps, 0)
 	e.startEffect = nil
 	e.startEmitted = false
 	e.blocks = reuseMap(e.blocks, len(function.Blocks))
@@ -2513,9 +2567,12 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 				continue
 			case *ssa.Call:
 				if call, ok := value.(*ssa.Call); ok {
-					if callee, ok := e.getValue(call.Method); ok && callee != nil && callee.GetName() == "__reify_v128_store" {
-						markDecl(id)
-						continue
+					if callee, ok := e.getValue(call.Method); ok && callee != nil {
+						cname := callee.GetName()
+						if cname == "__reify_v128_store" || strings.HasPrefix(cname, "__reify_intrinsic_") {
+							markDecl(id)
+							continue
+						}
 					}
 				}
 			case *ssa.Parameter, *ssa.Undefined, *ssa.Phi:
@@ -3205,7 +3262,10 @@ func (e *ssaEmitter) collectEffects() {
 		}
 		anchor := int64(0)
 		if effect.After != nil {
-			anchor = effect.After.GetId()
+			afterBlk := effect.After.GetBlock()
+			if effect.Block == nil || afterBlk == nil || afterBlk.GetId() == effect.Block.GetId() {
+				anchor = effect.After.GetId()
+			}
 		}
 		if anchor == 0 {
 			if effect.Block != nil {
@@ -3218,6 +3278,61 @@ func (e *ssaEmitter) collectEffects() {
 		}
 	}
 	e.effectsCollected = true
+	e.markOverlappingFrameEffects()
+}
+
+// markOverlappingFrameEffects identifies raw __reify_frame accesses whose byte
+// intervals overlap another frame access with a different offset, width, or
+// type (e.g. 8-byte [frame-32] vs 4-byte [frame-28] or float/int punning).
+// Emitting those via memcpy avoids ISO C strict-aliasing UB under -O2.
+func (e *ssaEmitter) markOverlappingFrameEffects() {
+	if e.machine == nil || e.fn == nil {
+		return
+	}
+	type frameAccess struct {
+		eff   *ssamachine.Effect
+		start int64
+		width int64
+		isFP  bool
+	}
+	effs := e.machine.Effects[e.fn]
+	var accesses []frameAccess
+	for i := range effs {
+		eff := &effs[i]
+		if eff.Address == nil {
+			continue
+		}
+		info := e.analyzeRaw(eff.Address, 0)
+		if info.failed || info.local != nil || info.base != "frame" || info.index != "" {
+			continue
+		}
+		w := int64(eff.Width / 8)
+		if w <= 0 {
+			w = 8
+		}
+		isFP := false
+		if eff.Kind == ssamachine.Load && eff.Result != nil && eff.Result.GetType() != nil {
+			isFP = strings.Contains(strings.ToLower(eff.Result.GetType().String()), "float")
+		} else if eff.Kind == ssamachine.Store && eff.Value != nil && eff.Value.GetType() != nil {
+			isFP = strings.Contains(strings.ToLower(eff.Value.GetType().String()), "float")
+		}
+		accesses = append(accesses, frameAccess{eff: eff, start: info.disp, width: w, isFP: isFP})
+	}
+	for i := 0; i < len(accesses); i++ {
+		a := accesses[i]
+		aEnd := a.start + a.width
+		for j := i + 1; j < len(accesses); j++ {
+			b := accesses[j]
+			bEnd := b.start + b.width
+			if a.start < bEnd && b.start < aEnd {
+				if a.start != b.start || a.width != b.width || a.isFP != b.isFP {
+					e.overlappingFrameOps[a.eff] = true
+					e.overlappingFrameOps[b.eff] = true
+				}
+			}
+		}
+	}
+	e.clearAnalyzeCache()
 }
 
 // detectSavedFramePointerSlot reports whether [frame - pointerSize] holds a
@@ -3305,6 +3420,14 @@ func (e *ssaEmitter) collectValues() {
 		for index, pred := range block.Preds {
 			if e.predIndex[blockID] == nil {
 				e.predIndex[blockID] = make(map[int64]int)
+			}
+			if _, dup := e.predIndex[blockID][pred]; dup {
+				e.partial = true
+				e.diags = append(e.diags, core.Diagnostic{
+					Code:    "csource-phi-duplicate-pred",
+					Message: fmt.Sprintf("function %s block %s(%d) has duplicate predecessor %d", e.fn.GetName(), block.GetName(), blockID, pred),
+				})
+				continue
 			}
 			e.predIndex[blockID][pred] = index
 		}
@@ -3409,6 +3532,8 @@ func (e *ssaEmitter) valueType(id int64) *CType {
 				typ = e.cType(value.GetType())
 				if local := e.valueLocal(value); local != nil && local.Local.Type != nil {
 					typ = local.Local.Type
+				} else if e.isPointerUsed32(e.fn, id) && typ != nil && (typ.Kind == TypeUInt || typ.Kind == TypeInt) && typ.Bits <= 32 {
+					typ = e.p.pointerType()
 				}
 			}
 		}
@@ -3661,6 +3786,7 @@ func (e *ssaEmitter) block(block *ssa.BasicBlock) {
 	for _, effect := range e.blockStartEffects[block.GetId()] {
 		e.effect(effect)
 	}
+	terminatedByBranchExit := false
 	for _, id := range block.Insts {
 		if e.ctx.Err() != nil {
 			return
@@ -3682,16 +3808,31 @@ func (e *ssaEmitter) block(block *ssa.BasicBlock) {
 			e.emitEffects(id)
 			e.emitSwitch(block, inst)
 		case *ssa.Return:
+			if terminatedByBranchExit {
+				e.flushLineNotes()
+				continue
+			}
 			e.emitEffects(id)
 			e.returnValue(inst)
 		case ssa.Value:
 			e.emitValue(inst)
 			e.emitEffects(id)
+			if call, okCall := inst.(*ssa.Call); okCall {
+				if callee, okCallee := e.getValue(call.Method); okCallee && callee != nil {
+					cn := callee.GetName()
+					if cn == "__reify_external_branch" || cn == "__reify_unresolved_branch" {
+						terminatedByBranchExit = true
+					}
+				}
+			}
 		default:
 			e.emitEffects(id)
 		}
 		e.flushLineNotes()
 		e.markSource(start, e.out.Len(), id)
+	}
+	if terminatedByBranchExit {
+		return
 	}
 	if e.signatureReturnVoid() {
 		e.out.WriteString("    return;\n")
@@ -3744,9 +3885,12 @@ func (e *ssaEmitter) emitValue(value ssa.Value) bool {
 		}
 	}
 	if call, ok := value.(*ssa.Call); ok {
-		if callee, ok := e.getValue(call.Method); ok && callee != nil && callee.GetName() == "__reify_v128_store" {
-			fmt.Fprintf(&e.out, "    %s;\n", expression)
-			return true
+		if callee, ok := e.getValue(call.Method); ok && callee != nil {
+			cname := callee.GetName()
+			if cname == "__reify_v128_store" || cname == "__reify_external_branch" || cname == "__reify_unresolved_branch" || strings.HasPrefix(cname, "__reify_intrinsic_") {
+				fmt.Fprintf(&e.out, "    %s;\n", expression)
+				return true
+			}
 		}
 	}
 	dstType := e.valueType(id)
@@ -3814,10 +3958,24 @@ func (e *ssaEmitter) emitEffects(id int64) {
 	}
 }
 
+func (e *ssaEmitter) emitUnresolvedBranch(indent, reason string) {
+	e.usedBranchExits = true
+	e.partial = true
+	fnName := ""
+	if e.fn != nil {
+		fnName = e.fn.GetName()
+	}
+	e.diags = append(e.diags, core.Diagnostic{
+		Code:    "csource-unresolved-branch",
+		Message: fmt.Sprintf("function %s has unresolved branch (%s)", fnName, reason),
+	})
+	fmt.Fprintf(&e.out, "%s__reify_unresolved_branch(%s);\n", indent, strconv.Quote(reason))
+}
+
 func (e *ssaEmitter) branch(block *ssa.BasicBlock, instruction *ssa.If) {
 	condition, ok := e.getValue(instruction.Cond)
 	if !ok || condition == nil {
-		e.out.WriteString("    return 0;\n")
+		e.emitUnresolvedBranch("    ", "missing-condition")
 		return
 	}
 	trueBlock, _ := e.getBlock(instruction.True)
@@ -3892,7 +4050,11 @@ func (e *ssaEmitter) emitSwitch(block *ssa.BasicBlock, instruction *ssa.Switch) 
 
 func (e *ssaEmitter) edge(from, to *ssa.BasicBlock) {
 	if to == nil {
-		e.out.WriteString("        return 0;\n")
+		reason := "missing-target"
+		if from != nil {
+			reason = fmt.Sprintf("missing-target-from-%s", from.GetName())
+		}
+		e.emitUnresolvedBranch("        ", reason)
 		return
 	}
 	type phiCopy struct {
@@ -3903,30 +4065,49 @@ func (e *ssaEmitter) edge(from, to *ssa.BasicBlock) {
 	}
 	var copies []phiCopy
 	index, ok := e.predIndex[to.GetId()][from.GetId()]
+	if !ok && len(to.Phis) > 0 {
+		e.partial = true
+		e.diags = append(e.diags, core.Diagnostic{
+			Code:    "csource-phi-missing-pred",
+			Message: fmt.Sprintf("function %s edge %s -> %s not found in target Preds", e.fn.GetName(), from.GetName(), to.GetName()),
+		})
+		e.emitUnresolvedBranch("        ", fmt.Sprintf("phi-missing-pred-%s-to-%s", from.GetName(), to.GetName()))
+		return
+	}
 	if ok {
 		for _, phiID := range to.Phis {
 			value, ok := e.getValue(phiID)
 			if !ok || value == nil {
-				continue
+				e.partial = true
+				e.diags = append(e.diags, core.Diagnostic{
+					Code:    "csource-phi-missing-value",
+					Message: fmt.Sprintf("function %s block %s missing phi value %d", e.fn.GetName(), to.GetName(), phiID),
+				})
+				e.emitUnresolvedBranch("        ", fmt.Sprintf("phi-missing-%d", phiID))
+				return
 			}
 			phi, ok := value.(*ssa.Phi)
-			if !ok || len(phi.Edge) == 0 {
+			if !ok {
 				continue
 			}
-			edgeIndex := index
-			if edgeIndex >= len(phi.Edge) {
-				if len(phi.Edge) == 1 {
-					// A 1-edge loop phi carries an invariant value into a loop
-					// header with multiple predecessors; initialize it on every
-					// entry edge rather than only predecessor 0.
-					edgeIndex = 0
-				} else {
-					continue
-				}
+			if index < 0 || index >= len(phi.Edge) {
+				e.partial = true
+				e.diags = append(e.diags, core.Diagnostic{
+					Code:    "csource-phi-edge-mismatch",
+					Message: fmt.Sprintf("function %s block %s phi %s(%d) has %d edges for pred %s (slot %d)", e.fn.GetName(), to.GetName(), phi.GetName(), phiID, len(phi.Edge), from.GetName(), index),
+				})
+				e.emitUnresolvedBranch("        ", fmt.Sprintf("phi-edge-mismatch-%s", phi.GetName()))
+				return
 			}
-			incoming, ok := e.getValue(phi.Edge[edgeIndex])
+			incoming, ok := e.getValue(phi.Edge[index])
 			if !ok || incoming == nil {
-				continue
+				e.partial = true
+				e.diags = append(e.diags, core.Diagnostic{
+					Code:    "csource-phi-missing-value",
+					Message: fmt.Sprintf("function %s block %s phi %s(%d) edge[%d] value %d missing", e.fn.GetName(), to.GetName(), phi.GetName(), phiID, index, phi.Edge[index]),
+				})
+				e.emitUnresolvedBranch("        ", fmt.Sprintf("phi-missing-edge-%s", phi.GetName()))
+				return
 			}
 			lhs := e.valueName(phiID)
 			expr := e.expression(incoming)
@@ -4113,7 +4294,10 @@ func (e *ssaEmitter) valueExpression(value ssa.Value, depth int) string {
 				text = "0"
 			}
 		}
-		dstCType := e.cType(value.GetType())
+		dstCType := e.valueType(value.GetId())
+		if dstCType == nil {
+			dstCType = e.cType(value.GetType())
+		}
 		if dstCType != nil && dstCType.Kind == TypeVec128 {
 			return e.coerceExprToVec128(inner, text)
 		}
@@ -4130,6 +4314,9 @@ func (e *ssaEmitter) valueExpression(value ssa.Value, depth int) string {
 			return fmt.Sprintf("(%s)((%s).u64[0])", CTypeName(dstCType), text)
 		}
 		if dstCType != nil && dstCType.Kind == TypePointer && !e.isPointerOperand(inner) {
+			return fmt.Sprintf("(%s)(uintptr_t)(%s)", CTypeName(dstCType), text)
+		}
+		if dstCType != nil && dstCType.Kind != TypePointer && e.isPointerOperand(inner) {
 			return fmt.Sprintf("(%s)(uintptr_t)(%s)", CTypeName(dstCType), text)
 		}
 		return fmt.Sprintf("(%s)(%s)", CTypeName(dstCType), text)
@@ -4570,6 +4757,52 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 			rawName, args[0], args[1], args[2], args[3], args[4], args[5], args[6])
 	}
 	switch rawName {
+	case "__reify_external_branch":
+		e.usedBranchExits = true
+		e.partial = true
+		targetExpr := "0ULL"
+		targetDesc := "0x0"
+		if len(args) >= 1 {
+			targetExpr = fmt.Sprintf("(uint64_t)(%s)", args[0])
+			targetDesc = args[0]
+			if len(argVals) >= 1 {
+				if ci, ok := ssa.ToConstInst(argVals[0]); ok && ci != nil {
+					if addr, okAddr := constAddress(ci); okAddr {
+						targetExpr = fmt.Sprintf("0x%xULL", addr)
+						targetDesc = fmt.Sprintf("0x%x", addr)
+					}
+				}
+			}
+		}
+		fnName := ""
+		if e.fn != nil {
+			fnName = e.fn.GetName()
+		}
+		e.diags = append(e.diags, core.Diagnostic{
+			Code:    "csource-external-branch",
+			Message: fmt.Sprintf("function %s branches to external target %s", fnName, targetDesc),
+		})
+		return fmt.Sprintf("__reify_external_branch(%s)", targetExpr)
+	case "__reify_unresolved_branch":
+		e.usedBranchExits = true
+		e.partial = true
+		reasonText := "unresolved"
+		if len(argVals) >= 1 {
+			if ci, ok := ssa.ToConstInst(argVals[0]); ok && ci != nil {
+				if s, okStr := ci.GetRawValue().(string); okStr && s != "" {
+					reasonText = s
+				}
+			}
+		}
+		fnName := ""
+		if e.fn != nil {
+			fnName = e.fn.GetName()
+		}
+		e.diags = append(e.diags, core.Diagnostic{
+			Code:    "csource-unresolved-branch",
+			Message: fmt.Sprintf("function %s has unresolved branch (%s)", fnName, reasonText),
+		})
+		return fmt.Sprintf("__reify_unresolved_branch(%s)", strconv.Quote(reasonText))
 	case "__reify_alloca":
 		if len(args) >= 1 {
 			return fmt.Sprintf("((uint64_t)((((uintptr_t)__builtin_alloca((size_t)((uint64_t)(%s) + 64ULL))) + 31ULL) & ~(uintptr_t)15ULL))", args[0])
@@ -4594,8 +4827,19 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 			}
 			bitsStr := parts[3]
 			hname := fmt.Sprintf("__reify_x86_%sdiv%s_%s", signPrefix, bitsStr, kindSuffix)
+			e.useMathHelper("__reify_trap_de")
 			e.useMathHelper(hname)
 			return fmt.Sprintf("%s((uint%s_t)(%s), (uint%s_t)(%s), (uint%s_t)(%s))", hname, bitsStr, args[0], bitsStr, args[1], bitsStr, args[2])
+		}
+	default:
+		if strings.HasPrefix(rawName, "__reify_intrinsic_") {
+			switch rawName {
+			case "__reify_intrinsic_x86_mfence", "__reify_intrinsic_x86_lfence", "__reify_intrinsic_x86_sfence":
+				return fmt.Sprintf("__sync_synchronize() /* %s */", rawName)
+			default:
+				e.useMathHelper("__reify_intrinsic_barrier")
+				return fmt.Sprintf("__reify_intrinsic_barrier() /* %s */", rawName)
+			}
 		}
 	case "__reify_fp_min":
 		if len(args) >= 2 {
@@ -4968,6 +5212,7 @@ func (e *ssaEmitter) renderFunctionsParallel(ctx context.Context) error {
 	hasVec128s := make([]bool, n)
 	usedSetjmps := make([]bool, n)
 	usedCppEHs := make([]bool, n)
+	usedBranchExits := make([]bool, n)
 	partials := make([]bool, n)
 	diagLists := make([][]core.Diagnostic, n)
 	vecHelpers := make([]map[string]bool, n)
@@ -5038,6 +5283,7 @@ func (e *ssaEmitter) renderFunctionsParallel(ctx context.Context) error {
 				worker.hasVec128 = false
 				worker.usedSetjmp = false
 				worker.usedCppEH = false
+				worker.usedBranchExits = false
 				worker.partial = false
 				worker.function(e.functions[idx])
 				if dataView.missed {
@@ -5048,6 +5294,7 @@ func (e *ssaEmitter) renderFunctionsParallel(ctx context.Context) error {
 				hasVec128s[idx] = worker.hasVec128
 				usedSetjmps[idx] = worker.usedSetjmp
 				usedCppEHs[idx] = worker.usedCppEH
+				usedBranchExits[idx] = worker.usedBranchExits
 				partials[idx] = worker.partial
 				diagLists[idx] = worker.diags
 				vecHelpers[idx] = worker.usedVecHelpers
@@ -5086,6 +5333,9 @@ func (e *ssaEmitter) renderFunctionsParallel(ctx context.Context) error {
 		}
 		if usedCppEHs[idx] {
 			e.usedCppEH = true
+		}
+		if usedBranchExits[idx] {
+			e.usedBranchExits = true
 		}
 		if partials[idx] {
 			e.partial = true
@@ -5371,7 +5621,7 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 				localLimit = rem
 			}
 		}
-		if e.maybeUnalignedAccess(info, wantBytes) {
+		if e.overlappingFrameOps[effect] || e.maybeUnalignedAccess(info, wantBytes) {
 			if rawAddr, ok := e.rawAddressExpr(info); ok {
 				loadTyp := typ
 				if resType != nil && resType.Kind == TypeFloat {
@@ -5393,7 +5643,7 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		}
 		needSafeMemcpy := (targetType != nil && (targetType.Kind == TypeStruct || targetType.Kind == TypeArray)) ||
 			(resType != nil && resType.Kind == TypeFloat && targetType != nil && targetType.Kind != TypeFloat) ||
-			(info.local != nil && targetSize > 0 && wantBytes > targetSize)
+			(targetSize > 0 && wantBytes > targetSize)
 		if needSafeMemcpy {
 			loadTyp := typ
 			if resType != nil && resType.Kind == TypeFloat {
@@ -5448,7 +5698,7 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 			CTypeName(typ), CTypeName(typ), value, target, typ.SizeBytes())
 		return
 	}
-	if !aggregate && e.maybeUnalignedAccess(info, int64(width)) {
+	if !aggregate && (e.overlappingFrameOps[effect] || e.maybeUnalignedAccess(info, int64(width))) {
 		if rawAddr, ok := e.rawAddressExpr(info); ok {
 			storeTyp := typ
 			if storeTyp == nil || storeTyp.Kind == TypeVoid {
@@ -7788,6 +8038,160 @@ func isPointerSSA(typ ssa.Type) bool {
 		return false
 	}
 	return strings.HasPrefix(typ.String(), "ptr") || typ.GetTypeKind() == ssa.PointerKind
+}
+
+// isPointerUsed32 reports whether value id in a 32-bit target function is used
+// as a pointer address (or pointer-carrying param/PHI/base). Promoting these
+// values to void* avoids truncating 64-bit host pointers to uint32_t when
+// recompiled C runs on a 64-bit host (X03/X04/X08/X09).
+func (e *ssaEmitter) isPointerUsed32(function *ssa.Function, id int64) bool {
+	if e == nil || e.p == nil || e.p.pointerSize >= 8 || function == nil || id == 0 {
+		return false
+	}
+	if e.ptrUsed32Cache == nil {
+		e.ptrUsed32Cache = make(map[int64]map[int64]bool, 8)
+	}
+	fnID := function.GetId()
+	set, cached := e.ptrUsed32Cache[fnID]
+	if !cached {
+		set = e.computePointerUsed32(function)
+		e.ptrUsed32Cache[fnID] = set
+	}
+	return set[id]
+}
+
+func (e *ssaEmitter) computePointerUsed32(function *ssa.Function) map[int64]bool {
+	used := make(map[int64]bool, 16)
+	var queue []int64
+	mark := func(v ssa.Value) {
+		if v == nil {
+			return
+		}
+		if _, isConst := ssa.ToConstInst(v); isConst {
+			return
+		}
+		// Never promote narrow 1/8/16-bit values or floats.
+		if t := v.GetType(); t != nil {
+			ts := t.String()
+			if strings.HasPrefix(ts, "f") || ts == "i1" || ts == "bool" || ts == "v128" {
+				return
+			}
+			if b := typeBits(ts, 0); b > 0 && b < 32 {
+				return
+			}
+		}
+		id := v.GetId()
+		if !used[id] {
+			used[id] = true
+			queue = append(queue, id)
+		}
+	}
+
+	// Seed from machine memory effect addresses and ptr-typed values.
+	if e.machine != nil {
+		for _, eff := range e.machine.Effects[function] {
+			if eff.Address != nil {
+				mark(eff.Address)
+			}
+		}
+	}
+	for _, blkID := range function.Blocks {
+		blk, ok := function.GetBasicBlockByID(blkID)
+		if !ok || blk == nil {
+			continue
+		}
+		for _, pid := range blk.Phis {
+			if v, ok := function.GetValueById(pid); ok && v != nil && isPointerSSA(v.GetType()) {
+				mark(v)
+			}
+		}
+		for _, iid := range blk.Insts {
+			if v, ok := function.GetValueById(iid); ok && v != nil && isPointerSSA(v.GetType()) {
+				mark(v)
+			}
+		}
+	}
+
+	isConstOrScaled := func(v ssa.Value) bool {
+		if v == nil {
+			return true
+		}
+		if _, ok := ssa.ToConstInst(v); ok {
+			return true
+		}
+		if bin, ok := ssa.ToBinOp(v); ok && (bin.Op == ssa.OpMul || bin.Op == ssa.OpShl || bin.Op == ssa.OpShr) {
+			return true
+		}
+		if phi, ok := ssa.ToPhi(v); ok && phi != nil {
+			for _, eid := range phi.Edge {
+				if ev, ok := function.GetValueById(eid); ok && ev != nil {
+					if _, isC := ssa.ToConstInst(ev); isC {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		v, ok := function.GetValueById(id)
+		if !ok || v == nil {
+			continue
+		}
+		switch node := v.(type) {
+		case *ssa.TypeCast:
+			if inner, ok := function.GetValueById(node.Value); ok && inner != nil {
+				mark(inner)
+			}
+		case *ssa.Phi:
+			for _, eid := range node.Edge {
+				if ev, ok := function.GetValueById(eid); ok && ev != nil {
+					mark(ev)
+				}
+			}
+		case *ssa.BinOp:
+			if node.Op == ssa.OpAdd || node.Op == ssa.OpSub {
+				lx, _ := function.GetValueById(node.X)
+				ry, _ := function.GetValueById(node.Y)
+				if node.Op == ssa.OpSub {
+					mark(lx)
+				} else {
+					lxIdx := isConstOrScaled(lx)
+					ryIdx := isConstOrScaled(ry)
+					if ryIdx && !lxIdx {
+						mark(lx)
+					} else if lxIdx && !ryIdx {
+						mark(ry)
+					} else if !lxIdx && !ryIdx {
+						// Prefer already-known pointer or parameter base.
+						if _, okP := lx.(*ssa.Parameter); okP {
+							mark(lx)
+						} else if _, okP := ry.(*ssa.Parameter); okP {
+							mark(ry)
+						}
+					}
+				}
+			}
+		}
+		// Forward-propagate into PHIs that receive this pointer value.
+		for _, u := range v.GetUsers() {
+			if u == nil {
+				continue
+			}
+			switch un := u.(type) {
+			case *ssa.Phi:
+				mark(un)
+			case *ssa.TypeCast:
+				if t := un.GetType(); t != nil && (isPointerSSA(t) || typeBits(t.String(), 0) == 32) {
+					mark(un)
+				}
+			}
+		}
+	}
+	return used
 }
 
 func (e *ssaEmitter) isPointerOperand(val ssa.Value) bool {

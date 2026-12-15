@@ -123,7 +123,7 @@ func resolveFunctionExceptions(
 	}
 	readIndirect := func(addr uint64) (uint64, bool) {
 		for _, rel := range artifact.Image.RelocationsInRange(addr, addr+1) {
-			if rel.Address == addr && rel.Value != 0 {
+			if rel.Address == addr && rel.IsResolved() {
 				return rel.Value, true
 			}
 		}
@@ -204,11 +204,12 @@ func diagnoseMissingExceptionTable(artifact *core.Artifact, fn *core.Function) *
 				callee = ins.Operands[0].Name
 			case core.OperandConstant:
 				if artifact != nil && artifact.Image != nil {
-					addr := decodeLittleOrBigUint(ins.Operands[0].Literal, artifact.Target.ByteOrder)
-					for _, s := range artifact.Image.SymbolsAt(addr) {
-						if s.Name != "" {
-							callee = s.Name
-							break
+					if addr, err := core.ReadLiteral(ins.Operands[0].Literal, ins.Operands[0].Type.Bits); err == nil {
+						for _, s := range artifact.Image.SymbolsAt(addr) {
+							if s.Name != "" {
+								callee = s.Name
+								break
+							}
 						}
 					}
 				}

@@ -177,9 +177,14 @@ func matchPICJumpTable(decoded []instruction, jmpIdx int, jmpCanon string, profi
 	if profile.Mode != 64 && profile.Mode != 32 {
 		return resolvedJumpTable{}, false
 	}
-	// Step 1: find `add dst, src` writing jmpCanon.
+	// Step 1: find `add dst, src` or fused 32-bit PIC `add dst, [base + idx*4 (+ disp)]` writing jmpCanon.
 	addIdx := -1
+	loadIdx := -1
 	var regA, regB string
+	var baseCanon string
+	var indexReg x86asm.Reg
+	var loadScale int
+	var loadDisp int64
 	start := jmpIdx - 1
 	limit := jmpIdx - 8
 	if limit < 0 {
@@ -191,12 +196,25 @@ func matchPICJumpTable(decoded []instruction, jmpIdx int, jmpCanon string, profi
 			a := args(ins)
 			if len(a) == 2 {
 				r0, ok0 := a[0].(x86asm.Reg)
-				r1, ok1 := a[1].(x86asm.Reg)
-				if ok0 && ok1 && canonicalX86Reg(r0) == jmpCanon {
-					addIdx = i
-					regA = canonicalX86Reg(r0)
-					regB = canonicalX86Reg(r1)
-					break
+				if ok0 && canonicalX86Reg(r0) == jmpCanon {
+					if r1, ok1 := a[1].(x86asm.Reg); ok1 {
+						addIdx = i
+						regA = canonicalX86Reg(r0)
+						regB = canonicalX86Reg(r1)
+						break
+					}
+					if mem, okM := a[1].(x86asm.Mem); okM && mem.Base != 0 && mem.Index != 0 && mem.Scale == 4 {
+						baseC := canonicalX86Reg(mem.Base)
+						if baseC != "" {
+							addIdx = i
+							loadIdx = i
+							baseCanon = baseC
+							indexReg = mem.Index
+							loadScale = int(mem.Scale)
+							loadDisp = mem.Disp
+							break
+						}
+					}
 				}
 			}
 		}
@@ -208,39 +226,36 @@ func matchPICJumpTable(decoded []instruction, jmpIdx int, jmpCanon string, profi
 		return resolvedJumpTable{}, false
 	}
 
-	// Step 2: find `movsxd`/`mov` loading 32-bit offset `[base + idx*4 (+ disp)]` into regA or regB.
-	loadIdx := -1
-	var baseCanon string
-	var indexReg x86asm.Reg
-	var loadScale int
-	var loadDisp int64
-	limit = addIdx - 8
-	if limit < 0 {
-		limit = 0
-	}
-	for i := addIdx - 1; i >= limit; i-- {
-		ins := decoded[i]
-		if ins.inst.Op == x86asm.MOVSXD || ins.inst.Op == x86asm.MOV {
-			a := args(ins)
-			if len(a) == 2 {
-				dst, okD := a[0].(x86asm.Reg)
-				mem, okM := a[1].(x86asm.Mem)
-				if okD && okM && mem.Base != 0 && mem.Index != 0 && mem.Scale == 4 {
-					dstC := canonicalX86Reg(dst)
-					baseC := canonicalX86Reg(mem.Base)
-					if (dstC == regA && baseC == regB) || (dstC == regB && baseC == regA) {
-						loadIdx = i
-						baseCanon = baseC
-						indexReg = mem.Index
-						loadScale = int(mem.Scale)
-						loadDisp = mem.Disp
-						break
+	// Step 2: if ADD was reg-reg, find `movsxd`/`mov` loading 32-bit offset `[base + idx*4 (+ disp)]` into regA or regB.
+	if loadIdx < 0 {
+		limit = addIdx - 8
+		if limit < 0 {
+			limit = 0
+		}
+		for i := addIdx - 1; i >= limit; i-- {
+			ins := decoded[i]
+			if ins.inst.Op == x86asm.MOVSXD || ins.inst.Op == x86asm.MOV {
+				a := args(ins)
+				if len(a) == 2 {
+					dst, okD := a[0].(x86asm.Reg)
+					mem, okM := a[1].(x86asm.Mem)
+					if okD && okM && mem.Base != 0 && mem.Index != 0 && mem.Scale == 4 {
+						dstC := canonicalX86Reg(dst)
+						baseC := canonicalX86Reg(mem.Base)
+						if (dstC == regA && baseC == regB) || (dstC == regB && baseC == regA) {
+							loadIdx = i
+							baseCanon = baseC
+							indexReg = mem.Index
+							loadScale = int(mem.Scale)
+							loadDisp = mem.Disp
+							break
+						}
 					}
 				}
 			}
-		}
-		if isControlBoundary(ins.inst.Op) {
-			break
+			if isControlBoundary(ins.inst.Op) {
+				break
+			}
 		}
 	}
 	if loadIdx < 0 || loadScale != 4 {
@@ -248,8 +263,8 @@ func matchPICJumpTable(decoded []instruction, jmpIdx int, jmpCanon string, profi
 	}
 
 	// Step 3: find `lea base, [rip + disp]`, absolute `lea`/`mov`, or 32-bit PIC
-	// `call +5; pop base; add base, imm`. Compilers frequently hoist the base load
-	// before a loop header, so scan up to 128 instructions backwards.
+	// `call +5; pop base; add base, imm` or `call __x86.get_pc_thunk.<reg>; add base, imm`.
+	// Compilers frequently hoist the base load before a loop header, so scan up to 128 instructions backwards.
 	leaIdx := -1
 	var relBase uint64
 	limit = loadIdx - 128
@@ -305,6 +320,16 @@ func matchPICJumpTable(decoded []instruction, jmpIdx int, jmpCanon string, profi
 				}
 			}
 		}
+		if profile.Mode == 32 && ins.inst.Op == x86asm.CALL {
+			if tgt, ok := directTarget(ins); ok {
+				if thunkReg := getPCThunkTargetReg(tgt, readMem); thunkReg == baseCanon {
+					nextPC := ins.address + uint64(ins.size)
+					relBase = uint64(int64(nextPC) + addDelta)
+					leaIdx = i
+					break
+				}
+			}
+		}
 		if insClobbersReg(ins, baseCanon) {
 			break
 		}
@@ -312,7 +337,13 @@ func matchPICJumpTable(decoded []instruction, jmpIdx int, jmpCanon string, profi
 	if leaIdx < 0 || relBase == 0 {
 		return resolvedJumpTable{}, false
 	}
+	if profile.Mode == 32 {
+		relBase = uint64(uint32(relBase))
+	}
 	tableAddr := uint64(int64(relBase) + loadDisp)
+	if profile.Mode == 32 {
+		tableAddr = uint64(uint32(tableAddr))
+	}
 
 	bound, defTarget := findSwitchBound(decoded, loadIdx, isCodeTarget)
 	targets := readRelative32TargetsWithBase(tableAddr, relBase, bound, readMem, isCodeTarget)
@@ -757,4 +788,38 @@ func insClobbersReg(ins instruction, canon string) bool {
 		return true
 	}
 	return false
+}
+
+// getPCThunkTargetReg recognizes standard 32-bit x86 PIC get-PC thunks
+// (`mov reg32, [esp]; ret`, encoded as 8b (04|reg<<3) 24 c3) and returns the
+// canonical register name that receives the return PC.
+func getPCThunkTargetReg(addr uint64, readMem func(uint64, int) ([]byte, bool)) string {
+	if readMem == nil || addr == 0 {
+		return ""
+	}
+	raw, ok := readMem(addr, 4)
+	if !ok || len(raw) < 4 {
+		return ""
+	}
+	if raw[0] != 0x8b || raw[2] != 0x24 || raw[3] != 0xc3 || (raw[1]&0xc7) != 0x04 {
+		return ""
+	}
+	switch (raw[1] >> 3) & 7 {
+	case 0:
+		return "rax"
+	case 1:
+		return "rcx"
+	case 2:
+		return "rdx"
+	case 3:
+		return "rbx"
+	case 5:
+		return "rbp"
+	case 6:
+		return "rsi"
+	case 7:
+		return "rdi"
+	default:
+		return ""
+	}
 }

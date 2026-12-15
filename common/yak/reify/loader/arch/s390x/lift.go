@@ -115,8 +115,12 @@ func (l *lifter) lift(ins instruction) {
 	case isVector(name):
 		l.vector(ins)
 		return
-	case isFloat(name):
+	case isFloat(ins.inst):
 		l.float(ins)
+		return
+	}
+	if value, ok := l.rotateOrInsert(ins); ok {
+		_ = value
 		return
 	}
 	if _, ok := shiftOpcode(name); ok {
@@ -695,13 +699,142 @@ func (l *lifter) immediateForm(ins instruction) (core.ValueID, bool) {
 		}
 		l.storeValue(ins.address, pointer, value)
 		return value, true
-	case "lghi", "lhi":
+	case "lghi", "lhi", "lgfi":
 		value, ok := l.immediateValue(ins, arguments, bits)
 		if !ok {
 			return 0, false
 		}
 		l.writeRegister(ins.address, destination, bits, value)
 		return value, true
+	case "llilf", "llilh", "llill", "llihf", "llihh", "llihl":
+		raw, ok := immediateRawUnsigned(arguments[1:])
+		if !ok {
+			return 0, false
+		}
+		var val uint64
+		switch name {
+		case "llill":
+			val = raw & 0xffff
+		case "llilh":
+			val = (raw & 0xffff) << 16
+		case "llihl":
+			val = (raw & 0xffff) << 32
+		case "llihh":
+			val = (raw & 0xffff) << 48
+		case "llilf":
+			val = raw & 0xffffffff
+		case "llihf":
+			val = (raw & 0xffffffff) << 32
+		}
+		c := l.constant(ins.address, val, bits)
+		l.writeRegister(ins.address, destination, bits, c)
+		return c, true
+	case "iilf", "iihf", "iill", "iilh", "iihl", "iihh":
+		raw, ok := immediateRawUnsigned(arguments[1:])
+		if !ok {
+			return 0, false
+		}
+		left, ok := l.readRegisterValue(ins, destination, bits)
+		if !ok {
+			return 0, false
+		}
+		var keepMask, insertVal uint64
+		switch name {
+		case "iill":
+			keepMask = ^uint64(0xffff)
+			insertVal = raw & 0xffff
+		case "iilh":
+			keepMask = ^(uint64(0xffff) << 16)
+			insertVal = (raw & 0xffff) << 16
+		case "iihl":
+			keepMask = ^(uint64(0xffff) << 32)
+			insertVal = (raw & 0xffff) << 32
+		case "iihh":
+			keepMask = ^(uint64(0xffff) << 48)
+			insertVal = (raw & 0xffff) << 48
+		case "iilf":
+			keepMask = ^uint64(0xffffffff)
+			insertVal = raw & 0xffffffff
+		case "iihf":
+			keepMask = 0xffffffff
+			insertVal = (raw & 0xffffffff) << 32
+		}
+		cleared := l.operation(ins, core.OpAnd, []core.Operand{l.value(left), l.value(l.constant(ins.address, keepMask, bits))}, bits, core.EffectNone)
+		res := l.operation(ins, core.OpOr, []core.Operand{l.value(cleared), l.value(l.constant(ins.address, insertVal, bits))}, bits, core.EffectNone)
+		l.writeRegister(ins.address, destination, bits, res)
+		return res, true
+	case "tmll", "tmlh", "tmhl", "tmhh":
+		raw, ok := immediateRawUnsigned(arguments[1:])
+		if !ok {
+			return 0, false
+		}
+		left, ok := l.readRegisterValue(ins, destination, bits)
+		if !ok {
+			return 0, false
+		}
+		var mask uint64
+		switch name {
+		case "tmll":
+			mask = raw & 0xffff
+		case "tmlh":
+			mask = (raw & 0xffff) << 16
+		case "tmhl":
+			mask = (raw & 0xffff) << 32
+		case "tmhh":
+			mask = (raw & 0xffff) << 48
+		}
+		right := l.constant(ins.address, mask, bits)
+		flags := l.operation(ins, core.OpIntrinsic, []core.Operand{
+			symbolOperand(core.FlagsIntrinsicPrefix + "tst"), l.value(left), l.value(right),
+		}, 2, core.EffectNone)
+		l.writeRegister(ins.address, "cc", 2, flags)
+		return flags, true
+	case "nill", "nilh", "nihl", "nihh", "nilf", "nihf",
+		"oill", "oilh", "oihl", "oihh", "oilf", "oihf",
+		"xilf", "xihf":
+		raw, ok := immediateRawUnsigned(arguments[1:])
+		if !ok {
+			return 0, false
+		}
+		left, ok := l.readRegisterValue(ins, destination, bits)
+		if !ok {
+			return 0, false
+		}
+		var imm uint64
+		var op core.Opcode
+		switch name {
+		case "nill":
+			op, imm = core.OpAnd, (^uint64(0xffff))|(raw&0xffff)
+		case "nilh":
+			op, imm = core.OpAnd, (^(uint64(0xffff) << 16))|((raw&0xffff)<<16)
+		case "nihl":
+			op, imm = core.OpAnd, (^(uint64(0xffff) << 32))|((raw&0xffff)<<32)
+		case "nihh":
+			op, imm = core.OpAnd, (^(uint64(0xffff) << 48))|((raw&0xffff)<<48)
+		case "nilf":
+			op, imm = core.OpAnd, (^uint64(0xffffffff))|(raw&0xffffffff)
+		case "nihf":
+			op, imm = core.OpAnd, 0xffffffff|((raw&0xffffffff)<<32)
+		case "oill":
+			op, imm = core.OpOr, raw&0xffff
+		case "oilh":
+			op, imm = core.OpOr, (raw&0xffff)<<16
+		case "oihl":
+			op, imm = core.OpOr, (raw&0xffff)<<32
+		case "oihh":
+			op, imm = core.OpOr, (raw&0xffff)<<48
+		case "oilf":
+			op, imm = core.OpOr, raw&0xffffffff
+		case "oihf":
+			op, imm = core.OpOr, (raw&0xffffffff)<<32
+		case "xilf":
+			op, imm = core.OpXor, raw&0xffffffff
+		case "xihf":
+			op, imm = core.OpXor, (raw&0xffffffff)<<32
+		}
+		res := l.operation(ins, op, []core.Operand{l.value(left), l.value(l.constant(ins.address, imm, bits))}, bits, core.EffectNone)
+		l.writeRegister(ins.address, destination, bits, res)
+		return res, true
 	case "lgrl", "lgfrl", "llgfrl", "llghrl", "llgcrl", "lgbrl",
 		"lrl", "lhrl", "llhrl":
 		// PC-relative memory loads: compute PC + 2*RI2 and emit OpLoad.
@@ -763,8 +896,14 @@ func (l *lifter) immediateForm(ins instruction) (core.ValueID, bool) {
 		if !ok {
 			return 0, false
 		}
+		cmpLeft, cmpRight := left, right
+		if is32BitCompare(name) && bits == 64 {
+			cmpLeft = l.operation(ins, core.OpTruncate, []core.Operand{l.value(left)}, 32, core.EffectNone)
+			cmpRight = l.operation(ins, core.OpTruncate, []core.Operand{l.value(right)}, 32, core.EffectNone)
+		}
+		flagName := compareFlagName(name)
 		flags := l.operation(ins, core.OpIntrinsic, []core.Operand{
-			symbolOperand(core.FlagsIntrinsicPrefix + "cmp"), l.value(left), l.value(right),
+			symbolOperand(core.FlagsIntrinsicPrefix + flagName), l.value(cmpLeft), l.value(cmpRight),
 		}, 2, core.EffectNone)
 		l.writeRegister(ins.address, "cc", 2, flags)
 		return flags, true
@@ -785,7 +924,17 @@ func (l *lifter) immediateForm(ins instruction) (core.ValueID, bool) {
 		}
 		return result, true
 	}
-	left, ok := l.readRegisterValue(ins, destination, bits)
+	// Three-operand distinct immediate forms (ahik, aghik, alhsik, alghsik):
+	// R1 = R3 + I2, so the source register is arguments[1], not destination R1.
+	srcName := destination
+	if len(arguments) >= 3 {
+		if reg, isReg := arguments[1].(s390xasm.Reg); isReg {
+			if rn, _, rok := registerName(reg); rok {
+				srcName = rn
+			}
+		}
+	}
+	left, ok := l.readRegisterValue(ins, srcName, bits)
 	if !ok {
 		return 0, false
 	}
@@ -836,16 +985,35 @@ func immediateOpcode(name string) (core.Opcode, bool) {
 		return core.OpOr, true
 	case "xgrk", "xrk", "xgr", "xg", "xr", "x", "xilf", "xilh", "xill", "xi":
 		return core.OpXor, true
-	case "lgfi", "llilf", "llilh", "llill", "llihf", "llihh", "llihl":
-		return core.OpOr, true
+	case "msfi", "msgfi", "mhi", "mghi":
+		return core.OpMul, true
 	}
 	return "", false
+}
+
+func immediateRawUnsigned(arguments []s390xasm.Arg) (uint64, bool) {
+	for _, arg := range arguments {
+		switch value := arg.(type) {
+		case s390xasm.Imm:
+			return uint64(uint32(value)), true
+		case s390xasm.Sign8:
+			return uint64(uint8(value)), true
+		case s390xasm.Sign16:
+			return uint64(uint16(value)), true
+		case s390xasm.Sign32:
+			return uint64(uint32(value)), true
+		}
+	}
+	return 0, false
 }
 
 // isCompareBranch reports whether the mnemonic compares two operands and then
 // branches: cgij, clgrj, cij and their relatives.
 func isCompareBranch(name string) bool {
 	base := strings.TrimSuffix(name, "j")
+	if base == name {
+		return false
+	}
 	switch base {
 	case "ci", "cgi", "cli", "clfi", "clgi", "cgr", "clgr", "cr", "clr",
 		"cg", "clg", "c", "cl", "ch", "clh", "chi", "clhi", "cy", "cly":
@@ -854,14 +1022,59 @@ func isCompareBranch(name string) bool {
 	return false
 }
 
-// branchOnCount lifts the compare-and-branch forms: cgij, clgrj, cij and their
-// relatives. They compare two operands and branch when the comparison matches.
+// branchOnCount lifts brct/brctg (decrement and branch if non-zero) as well as
+// the compare-and-branch forms: cgij, clgrj, cij and their relatives.
 func (l *lifter) branchOnCount(ins instruction) (core.ValueID, bool) {
 	name := nameOf(ins.inst.Op)
+	arguments := args(ins.inst)
+	if name == "brct" || name == "brctg" || name == "brcth" {
+		if len(arguments) < 2 {
+			return 0, false
+		}
+		target, ok := branchTarget(ins.inst, ins.address, ins.size)
+		if !ok {
+			return 0, false
+		}
+		dst, bits, ok := firstRegister(arguments)
+		if !ok {
+			return 0, false
+		}
+		cur := l.readRegister(ins.address, dst, bits)
+		var cond core.ValueID
+		if name == "brct" && bits == 64 {
+			lo32 := l.operation(ins, core.OpTruncate, []core.Operand{l.value(cur)}, 32, core.EffectNone)
+			dec32 := l.operation(ins, core.OpSub, []core.Operand{l.value(lo32), l.value(l.constant(ins.address, 1, 32))}, 32, core.EffectNone)
+			// Write updated low 32 bits (preserving high 32 bits).
+			hiMask := l.operation(ins, core.OpAnd, []core.Operand{l.value(cur), l.value(l.constant(ins.address, 0xffffffff00000000, 64))}, 64, core.EffectNone)
+			decZext := l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(dec32)}, 64, core.EffectNone)
+			merged := l.operation(ins, core.OpOr, []core.Operand{l.value(hiMask), l.value(decZext)}, 64, core.EffectNone)
+			l.writeRegister(ins.address, dst, bits, merged)
+			eq0 := l.operation(ins, core.OpEqual, []core.Operand{l.value(dec32), l.value(l.constant(ins.address, 0, 32))}, 1, core.EffectNone)
+			cond = l.operation(ins, core.OpNot, []core.Operand{l.value(eq0)}, 1, core.EffectNone)
+		} else {
+			dec := l.operation(ins, core.OpSub, []core.Operand{l.value(cur), l.value(l.constant(ins.address, 1, bits))}, bits, core.EffectNone)
+			l.writeRegister(ins.address, dst, bits, dec)
+			eq0 := l.operation(ins, core.OpEqual, []core.Operand{l.value(dec), l.value(l.constant(ins.address, 0, bits))}, 1, core.EffectNone)
+			cond = l.operation(ins, core.OpNot, []core.Operand{l.value(eq0)}, 1, core.EffectNone)
+		}
+		targets := make([]core.BlockID, 0, 2)
+		if block, ok := l.blockIDs[target]; ok {
+			targets = append(targets, block)
+		}
+		next := ins.address + uint64(ins.size)
+		if block, ok := l.blockIDs[next]; ok && !containsBlock(targets, block) {
+			targets = append(targets, block)
+		}
+		effects := core.EffectNone
+		if len(targets) == 0 {
+			effects = core.EffectUnknown
+		}
+		l.emit(core.OpBranch, []core.Operand{l.value(cond)}, nil, targets, effects, ins.address)
+		return cond, true
+	}
 	if !isCompareBranch(name) {
 		return 0, false
 	}
-	arguments := args(ins.inst)
 	if len(arguments) < 2 {
 		return 0, false
 	}
@@ -873,15 +1086,37 @@ func (l *lifter) branchOnCount(ins instruction) (core.ValueID, bool) {
 	if !ok {
 		return 0, false
 	}
-	right, ok := l.sourceValue(ins, arguments[1], addressBits)
-	if !ok {
+	// In s390xasm, compare-and-branch arguments can be (R1, R2, M3, RI4) or (R1, I2, M3, RI4)
+	// or (R1, M3, I2, RI4); find the first non-mask, non-target operand after arguments[0].
+	var right core.ValueID
+	rightOK := false
+	for _, arg := range arguments[1:] {
+		if _, isMask := arg.(s390xasm.Mask); isMask {
+			continue
+		}
+		if _, isRel16 := arg.(s390xasm.RegIm16); isRel16 {
+			continue
+		}
+		if _, isRel32 := arg.(s390xasm.RegIm32); isRel32 {
+			continue
+		}
+		if val, okR := l.sourceValue(ins, arg, addressBits); okR {
+			right = val
+			rightOK = true
+			break
+		}
+	}
+	if !rightOK {
 		return 0, false
 	}
-	// The compare-and-branch forms compare two operands and branch on the result.
-	// Publishing the comparison under the flag namespace lets the condition resolve
-	// into the comparison itself instead of an opaque marker.
+	baseCmp := strings.TrimSuffix(name, "j")
+	if is32BitCompare(baseCmp) && addressBits == 64 {
+		left = l.operation(ins, core.OpTruncate, []core.Operand{l.value(left)}, 32, core.EffectNone)
+		right = l.operation(ins, core.OpTruncate, []core.Operand{l.value(right)}, 32, core.EffectNone)
+	}
+	flagName := compareFlagName(baseCmp)
 	flags := l.operation(ins, core.OpIntrinsic, []core.Operand{
-		symbolOperand(core.FlagsIntrinsicPrefix + "cmp"), l.value(left), l.value(right),
+		symbolOperand(core.FlagsIntrinsicPrefix + flagName), l.value(left), l.value(right),
 	}, addressBits, core.EffectNone)
 	mask := l.conditionMask(ins)
 	conditionValue := l.operation(ins, core.OpIntrinsic, []core.Operand{
@@ -946,37 +1181,25 @@ func (l *lifter) opaqueRegisterForm(ins instruction) (core.ValueID, bool) {
 	return 0, false
 }
 
-// conditionName maps one branch mask to the comparison it tests. A mask may name
-// several conditions at once, and a few name none of the six comparisons, so a
-// mask without a single equivalent keeps its numeric form and the consumer leaves
-// the branch unresolved instead of inventing a comparison.
+// conditionName maps one s390x condition mask to a neutral condition code.
+// Signed vs unsigned semantics come from the preceding compare intrinsic
+// (flags.cmp for signed compares, flags.cmplw/flags.cmpld for logical unsigned compares).
 func conditionName(mask string) string {
 	switch mask {
 	case "14", "15":
 		// Every condition bit is set, so the branch never reads the condition code.
 		return ""
-	case "6":
-		// Neither equal nor a defined order: the comparison was unordered.
+	case "6", "7":
 		return "ne"
 	case "8":
 		return "e"
-	case "7":
-		return "ne"
-	case "2":
-		return "hi"
-	case "4":
-		return "lo"
-	case "9":
-		return "hs"
-	case "12":
-		return "ls"
-	case "3":
+	case "2", "3":
 		return "g"
-	case "5":
+	case "4", "5":
 		return "l"
-	case "10":
+	case "10", "11":
 		return "ge"
-	case "13":
+	case "12", "13":
 		return "le"
 	}
 	return mask

@@ -476,8 +476,9 @@ func isTrustedBoundaryStart(artifact *core.Artifact, boundaries []core.FunctionB
 }
 
 // regionRelocations returns the relocations that rewrite bytes inside one
-// region. A relocatable object leaves a PC-relative displacement zero, so a
-// parser needs these to recover the real branch target.
+// region. A relocatable object leaves a PC-relative displacement zero (or holds
+// an in-place addend), and both resolved-zero and unresolved relocations must
+// reach the parser so it can distinguish resolved targets from symbolic ones.
 func regionRelocations(artifact *core.Artifact, region core.Region) []core.Relocation {
 	if artifact == nil || artifact.Image == nil || len(artifact.Image.Relocations) == 0 {
 		return nil
@@ -487,10 +488,13 @@ func regionRelocations(artifact *core.Artifact, region core.Region) []core.Reloc
 	if len(inRange) == 0 {
 		return nil
 	}
+	secName := ""
+	if sec, ok := artifact.Image.SectionAt(region.Address); ok {
+		secName = sec.Name
+	}
 	result := make([]core.Relocation, 0, len(inRange))
 	for _, relocation := range inRange {
-		if relocation.Value == 0 {
-			// An undefined symbol has no address yet; the call keeps its name.
+		if secName != "" && relocation.Section != "" && relocation.Section != secName {
 			continue
 		}
 		result = append(result, relocation)

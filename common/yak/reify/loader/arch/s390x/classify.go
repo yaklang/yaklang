@@ -77,10 +77,15 @@ func isRegisterBranch(name string) bool {
 	return false
 }
 
-// isTerminator reports whether execution never falls through.
+// isTerminator reports whether execution never falls through or ends a block.
 func isTerminator(name string) bool {
+	if isCompareBranch(name) {
+		return true
+	}
 	switch name {
-	case "br", "brc", "brcl", "bcr", "bc", "trap2", "trap4",
+	case "br", "brc", "brcl", "bcr", "bc", "brct", "brctg", "brcth",
+		"bct", "bctg", "bctr", "bctgr",
+		"trap2", "trap4",
 		"stosm", "ssm", "stnsm", "lpsw", "lpswe":
 		return true
 	}
@@ -112,16 +117,28 @@ func isSystemLike(name string) bool {
 	return false
 }
 
-// isFloat reports whether the mnemonic belongs to the floating-point unit. The
-// z/Architecture puts the type letter before the register suffix, for example
-// adbr, ldeb or msdbr.
-func isFloat(name string) bool {
-	if len(name) < 3 {
+// isFloat reports whether the instruction operates on the floating-point
+// register file (F0..F15) without being a plain memory load/store. Checking
+// operand register class avoids misclassifying integer GPR extensions such as
+// lgfr, llgfr, lgbr, and ltgfr as floating-point.
+func isFloat(inst s390xasm.Inst) bool {
+	name := nameOf(inst.Op)
+	if (isLoad(name) || isStore(name)) && hasMemoryOperand(inst) {
 		return false
 	}
-	return strings.HasSuffix(name, "br") || strings.HasSuffix(name, "dr") ||
-		strings.HasSuffix(name, "er") || strings.HasSuffix(name, "fr") ||
-		strings.HasSuffix(name, "xbr") || strings.HasSuffix(name, "axbr")
+	for _, arg := range inst.Args {
+		if arg == nil {
+			break
+		}
+		if reg, ok := arg.(s390xasm.Reg); ok && reg >= s390xasm.F0 && reg <= s390xasm.F15 {
+			return true
+		}
+	}
+	switch name {
+	case "lfpc", "stfpc", "efpc", "sfpc":
+		return true
+	}
+	return false
 }
 
 // isVector reports whether the mnemonic belongs to the vector facility.

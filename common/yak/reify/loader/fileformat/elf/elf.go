@@ -319,28 +319,56 @@ func relocatableCodeRelocations(file *elf.File, bases map[elf.SectionIndex]uint6
 					continue
 				}
 			}
+			relType := elfRelocationTypeName(file.Machine, entry.typeValue)
+			width := elfRelocationFieldWidth(file.Machine, entry.typeValue, file.Class)
 			addend := int64(entry.addend)
+			hasAddend := section.Type == elf.SHT_RELA
 			if section.Type == elf.SHT_REL && len(targetBytes) > 0 {
-				if file.Class == elf.ELFCLASS64 && entry.offset+8 <= uint64(len(targetBytes)) {
+				readWidth := uint64(width)
+				if readWidth == 0 {
+					if file.Class == elf.ELFCLASS64 {
+						readWidth = 8
+					} else {
+						readWidth = 4
+					}
+				}
+				if readWidth == 8 && entry.offset+8 <= uint64(len(targetBytes)) {
 					addend = int64(file.ByteOrder.Uint64(targetBytes[entry.offset:]))
-				} else if entry.offset+4 <= uint64(len(targetBytes)) {
+					hasAddend = true
+				} else if readWidth == 4 && entry.offset+4 <= uint64(len(targetBytes)) {
 					addend = int64(int32(file.ByteOrder.Uint32(targetBytes[entry.offset:])))
+					hasAddend = true
 				}
 			}
 			// A defined symbol (or STT_SECTION symbol) names an address in this
 			// object; the value is its section base plus the symbol offset and
-			// the relocation addend.
+			// the relocation addend. GOT-relative relocations in an unlinked
+			// ET_REL have no synthesized GOT slot yet and stay unresolved.
 			value := uint64(0)
+			hasValue := false
+			state := core.RelocStateUnresolved
 			if symbol.Section != elf.SHN_UNDEF {
-				if symbolBase, ok := bases[symbol.Section]; ok {
+				if isGOTSlotReloc(relType) {
+					state = core.RelocStateUnresolved
+				} else if symbolBase, ok := bases[symbol.Section]; ok {
 					value = uint64(int64(symbolBase) + int64(symbol.Value) + addend)
+					hasValue = true
+					state = core.RelocStateResolved
+				} else {
+					state = core.RelocStateMissing
 				}
 			}
 			result = append(result, core.Relocation{
-				Address: base + entry.offset,
-				Value:   value,
-				Type:    elfRelocationTypeName(file.Machine, entry.typeValue),
-				Symbol:  symName,
+				Address:   base + entry.offset,
+				Value:     value,
+				Addend:    addend,
+				HasAddend: hasAddend,
+				HasValue:  hasValue,
+				State:     state,
+				Section:   target.Name,
+				Width:     width,
+				Type:      relType,
+				Symbol:    symName,
 			})
 		}
 	}
@@ -1242,7 +1270,16 @@ func relativeRelocationsWith(ctx context.Context, file *elf.File, dynRelocs, plt
 	dynamicSymbols, _ := file.DynamicSymbols()
 	for _, list := range [][]elfRelocation{dynRelocs, pltRelocs} {
 		for _, relocation := range list {
-			entry := core.Relocation{Address: relocation.offset, Value: relocation.addend, Type: elfRelocationTypeName(file.Machine, relocation.typeValue)}
+			entry := core.Relocation{
+				Address:   relocation.offset,
+				Value:     relocation.addend,
+				Addend:    int64(relocation.addend),
+				HasAddend: true,
+				HasValue:  true,
+				State:     core.RelocStateResolved,
+				Width:     elfRelocationFieldWidth(file.Machine, relocation.typeValue, file.Class),
+				Type:      elfRelocationTypeName(file.Machine, relocation.typeValue),
+			}
 			if relocation.symIndex != 0 && int(relocation.symIndex) <= len(dynamicSymbols) {
 				symbol := dynamicSymbols[relocation.symIndex-1]
 				entry.Symbol = symbol.Name
@@ -1250,6 +1287,8 @@ func relativeRelocationsWith(ctx context.Context, file *elf.File, dynRelocs, plt
 					// The loader resolves an imported symbol; its addend is not
 					// an address this image can name.
 					entry.Value = 0
+					entry.HasValue = false
+					entry.State = core.RelocStateUnresolved
 				} else {
 					entry.Value += symbol.Value
 				}
@@ -1334,8 +1373,12 @@ func relrRelocations(ctx context.Context, file *elf.File) []core.Relocation {
 			return
 		}
 		result = append(result, core.Relocation{
-			Address: address, Value: readSlot(address),
-			Type: relType,
+			Address:  address,
+			Value:    readSlot(address),
+			HasValue: true,
+			State:    core.RelocStateResolved,
+			Width:    uint8(entrySize),
+			Type:     relType,
 		})
 	}
 	var next uint64
@@ -1374,6 +1417,8 @@ func elfRelocationTypeName(machine elf.Machine, value uint32) string {
 			return "R_X86_64_64"
 		case 2:
 			return "R_X86_64_PC32"
+		case 3:
+			return "R_X86_64_GOT32"
 		case 4:
 			return "R_X86_64_PLT32"
 		case 5:
@@ -1396,10 +1441,20 @@ func elfRelocationTypeName(machine elf.Machine, value uint32) string {
 			return "R_X86_64_DTPOFF64"
 		case 18:
 			return "R_X86_64_TPOFF64"
+		case 24:
+			return "R_X86_64_PC64"
+		case 25:
+			return "R_X86_64_GOTOFF64"
+		case 26:
+			return "R_X86_64_GOTPC32"
 		case 36:
 			return "R_X86_64_TLSDESC"
 		case 37:
 			return "R_X86_64_IRELATIVE"
+		case 41:
+			return "R_X86_64_GOTPCRELX"
+		case 42:
+			return "R_X86_64_REX_GOTPCRELX"
 		}
 	case elf.EM_AARCH64:
 		switch value {
@@ -1497,6 +1552,32 @@ func elfRelocationTypeName(machine elf.Machine, value uint32) string {
 		}
 	}
 	return fmt.Sprintf("R_%d", value)
+}
+
+func isGOTSlotReloc(relType string) bool {
+	switch relType {
+	case "R_X86_64_GOTPCREL", "R_X86_64_GOTPCRELX", "R_X86_64_REX_GOTPCRELX":
+		return true
+	default:
+		return false
+	}
+}
+
+func elfRelocationFieldWidth(machine elf.Machine, value uint32, class elf.Class) uint8 {
+	if machine == elf.EM_X86_64 {
+		switch value {
+		case 0:
+			return 0
+		case 2, 3, 4, 9, 10, 11, 26, 41, 42:
+			return 4
+		case 1, 6, 7, 8, 16, 17, 18, 24, 25, 37:
+			return 8
+		}
+	}
+	if class == elf.ELFCLASS32 {
+		return 4
+	}
+	return 8
 }
 
 // parseARMExidx extracts function entry addresses from the ARM EABI exception

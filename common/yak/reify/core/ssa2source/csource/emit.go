@@ -255,6 +255,9 @@ var headerExterns = map[string]bool{
 	"feof": true, "ferror": true, "clearerr": true,
 	"remove": true, "rename": true, "tmpfile": true, "setbuf": true, "setvbuf": true,
 	"perror": true, "fileno": true, "_fileno": true,
+	"__getdelim": true, "getdelim": true, "getline": true,
+	"dprintf": true, "vdprintf": true, "asprintf": true, "vasprintf": true,
+	"fdopen": true, "fseeko": true, "ftello": true, "popen": true, "pclose": true,
 	"_vscprintf": true, "_vscwprintf": true,
 	"__acrt_iob_func": true, "__iob_func": true,
 	"__stdio_common_vfprintf": true, "__stdio_common_vfprintf_s": true, "__stdio_common_vfprintf_p": true,
@@ -1930,11 +1933,24 @@ func (e *emitter) applyOffset(base string, typ *CType, offset int64, bits int, p
 }
 
 func (e *emitter) branch(instruction core.Instruction) {
-	if len(instruction.Targets) < 2 || len(instruction.Operands) == 0 {
+	if len(instruction.Operands) == 0 {
 		return
 	}
 	condition := stripOuterParens(e.condition(instruction.Operands[0].Value))
-	fmt.Fprintf(&e.out, "    if (%s) goto L_b%d; else goto L_b%d;\n", condition, instruction.Targets[0], instruction.Targets[1])
+	slots := instruction.ResolveBranchSlots()
+	emitSlot := func(slot core.BranchSlot) string {
+		switch slot.Kind {
+		case core.BranchSlotLocal:
+			return fmt.Sprintf("goto L_b%d;", slot.Block)
+		case core.BranchSlotExternal:
+			e.diagnostic("csource-external-branch", fmt.Sprintf("branch at 0x%x targets external 0x%x", instruction.Address, slot.Address))
+			return fmt.Sprintf("abort(); /* external 0x%x */", slot.Address)
+		default:
+			e.diagnostic("csource-unresolved-branch", fmt.Sprintf("branch at 0x%x is unresolved (%s)", instruction.Address, slot.Reason))
+			return fmt.Sprintf("abort(); /* unresolved: %s */", slot.Reason)
+		}
+	}
+	fmt.Fprintf(&e.out, "    if (%s) { %s } else { %s }\n", condition, emitSlot(slots[0]), emitSlot(slots[1]))
 }
 
 func stripOuterParens(text string) string {

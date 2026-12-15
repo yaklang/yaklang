@@ -1,0 +1,732 @@
+[
+  {
+    "id": "A1",
+    "scenario": "A+4 条件覆盖，取写分支",
+    "endian": "little",
+    "events": [
+      [
+        "W",
+        0,
+        8,
+        "0"
+      ],
+      [
+        "W",
+        4,
+        4,
+        "1"
+      ],
+      [
+        "R",
+        0,
+        8
+      ]
+    ],
+    "expected": {
+      "reads": [
+        "0000000100000000"
+      ],
+      "order": "WWR"
+    },
+    "backend_rule": "reload"
+  },
+  {
+    "id": "A2",
+    "scenario": "A+4 条件覆盖，取直达分支",
+    "endian": "little",
+    "events": [
+      [
+        "W",
+        0,
+        8,
+        "0"
+      ],
+      [
+        "R",
+        0,
+        8
+      ]
+    ],
+    "expected": {
+      "reads": [
+        "0000000000000000"
+      ],
+      "order": "WR"
+    },
+    "backend_rule": "reload"
+  },
+  {
+    "id": "A3",
+    "scenario": "同起点窄写",
+    "endian": "little",
+    "events": [
+      [
+        "W",
+        0,
+        8,
+        "0"
+      ],
+      [
+        "W",
+        0,
+        4,
+        "1"
+      ],
+      [
+        "R",
+        0,
+        8
+      ]
+    ],
+    "expected": {
+      "reads": [
+        "0000000000000001"
+      ],
+      "order": "WWR"
+    },
+    "backend_rule": "reload"
+  },
+  {
+    "id": "A4",
+    "scenario": "右侧相邻",
+    "endian": "little",
+    "events": [
+      [
+        "W",
+        0,
+        8,
+        "0"
+      ],
+      [
+        "W",
+        8,
+        4,
+        "1"
+      ],
+      [
+        "R",
+        0,
+        8
+      ]
+    ],
+    "expected": {
+      "reads": [
+        "0000000000000000"
+      ],
+      "order": "WWR"
+    },
+    "backend_rule": "eligible"
+  },
+  {
+    "id": "A5",
+    "scenario": "左侧部分覆盖",
+    "endian": "little",
+    "events": [
+      [
+        "W",
+        0,
+        8,
+        "0"
+      ],
+      [
+        "W",
+        -2,
+        4,
+        "abcd1234"
+      ],
+      [
+        "R",
+        0,
+        8
+      ]
+    ],
+    "expected": {
+      "reads": [
+        "000000000000abcd"
+      ],
+      "order": "WWR"
+    },
+    "backend_rule": "reload"
+  },
+  {
+    "id": "A6",
+    "scenario": "大端高地址覆盖",
+    "endian": "big",
+    "events": [
+      [
+        "W",
+        0,
+        8,
+        "0"
+      ],
+      [
+        "W",
+        4,
+        4,
+        "1"
+      ],
+      [
+        "R",
+        0,
+        8
+      ]
+    ],
+    "expected": {
+      "reads": [
+        "0000000000000001"
+      ],
+      "order": "WWR"
+    },
+    "backend_rule": "reload"
+  },
+  {
+    "id": "B1",
+    "scenario": "相异定义同一值，两臂均完整写零",
+    "endian": "little",
+    "events": [
+      [
+        "W",
+        0,
+        8,
+        "0"
+      ],
+      [
+        "W",
+        0,
+        8,
+        "0"
+      ],
+      [
+        "R",
+        0,
+        8
+      ]
+    ],
+    "expected": {
+      "reads": [
+        "0000000000000000"
+      ],
+      "order": "WWR"
+    },
+    "backend_rule": "eligible"
+  },
+  {
+    "id": "B2",
+    "scenario": "回边写高半，两次循环路径",
+    "endian": "little",
+    "events": [
+      [
+        "W",
+        0,
+        8,
+        "0"
+      ],
+      [
+        "R",
+        0,
+        8
+      ],
+      [
+        "W",
+        4,
+        4,
+        "1"
+      ],
+      [
+        "R",
+        0,
+        8
+      ],
+      [
+        "W",
+        4,
+        4,
+        "1"
+      ],
+      [
+        "R",
+        0,
+        8
+      ]
+    ],
+    "expected": {
+      "reads": [
+        "0000000000000000",
+        "0000000100000000",
+        "0000000100000000"
+      ],
+      "order": "WRWRWR"
+    },
+    "backend_rule": "reload"
+  },
+  {
+    "id": "B3",
+    "scenario": "零次迭代出口，共享 B2 CFG",
+    "endian": "little",
+    "events": [
+      [
+        "W",
+        0,
+        8,
+        "0"
+      ],
+      [
+        "R",
+        0,
+        8
+      ]
+    ],
+    "expected": {
+      "reads": [
+        "0000000000000000"
+      ],
+      "order": "WR"
+    },
+    "backend_rule": "reload"
+  },
+  {
+    "id": "B4",
+    "scenario": "动态指针可能同址，实际写 A",
+    "endian": "little",
+    "events": [
+      [
+        "W",
+        0,
+        8,
+        "0"
+      ],
+      [
+        "P",
+        0,
+        8,
+        "2"
+      ],
+      [
+        "R",
+        0,
+        8
+      ]
+    ],
+    "expected": {
+      "reads": [
+        "0000000000000002"
+      ],
+      "order": "WPR"
+    },
+    "backend_rule": "reload"
+  },
+  {
+    "id": "B5",
+    "scenario": "动态指针可能同址，实际写别处",
+    "endian": "little",
+    "events": [
+      [
+        "W",
+        0,
+        8,
+        "0"
+      ],
+      [
+        "P",
+        8,
+        8,
+        "2"
+      ],
+      [
+        "R",
+        0,
+        8
+      ]
+    ],
+    "expected": {
+      "reads": [
+        "0000000000000000"
+      ],
+      "order": "WPR"
+    },
+    "backend_rule": "reload"
+  },
+  {
+    "id": "B6",
+    "scenario": "未知写后完整强更新",
+    "endian": "little",
+    "events": [
+      [
+        "W",
+        0,
+        8,
+        "0"
+      ],
+      [
+        "P",
+        0,
+        4,
+        "1"
+      ],
+      [
+        "W",
+        0,
+        8,
+        "3"
+      ],
+      [
+        "R",
+        0,
+        8
+      ]
+    ],
+    "expected": {
+      "reads": [
+        "0000000000000003"
+      ],
+      "order": "WPWR"
+    },
+    "backend_rule": "eligible"
+  },
+  {
+    "id": "C1",
+    "scenario": "传递 A+4 给未知调用",
+    "endian": "little",
+    "events": [
+      [
+        "W",
+        0,
+        8,
+        "0"
+      ],
+      [
+        "C",
+        4,
+        4,
+        "1"
+      ],
+      [
+        "R",
+        0,
+        8
+      ]
+    ],
+    "expected": {
+      "reads": [
+        "0000000100000000"
+      ],
+      "order": "WCR"
+    },
+    "backend_rule": "reload"
+  },
+  {
+    "id": "C2",
+    "scenario": "A 先前已公开，调用无参",
+    "endian": "little",
+    "events": [
+      [
+        "W",
+        0,
+        8,
+        "0"
+      ],
+      [
+        "C",
+        0,
+        8,
+        "4"
+      ],
+      [
+        "R",
+        0,
+        8
+      ]
+    ],
+    "expected": {
+      "reads": [
+        "0000000000000004"
+      ],
+      "order": "WCR"
+    },
+    "backend_rule": "reload"
+  },
+  {
+    "id": "C3",
+    "scenario": "局部未逃逸且摘要证明无写",
+    "endian": "little",
+    "events": [
+      [
+        "W",
+        0,
+        8,
+        "0"
+      ],
+      [
+        "B",
+        0,
+        0
+      ],
+      [
+        "R",
+        0,
+        8
+      ]
+    ],
+    "expected": {
+      "reads": [
+        "0000000000000000"
+      ],
+      "order": "WBR"
+    },
+    "backend_rule": "eligible"
+  },
+  {
+    "id": "C4",
+    "scenario": "向量从 A-8 跨槽写入",
+    "endian": "little",
+    "events": [
+      [
+        "W",
+        0,
+        8,
+        "0"
+      ],
+      [
+        "S",
+        -8,
+        16,
+        "ffeeddccbbaa99887766554433221100"
+      ],
+      [
+        "R",
+        0,
+        8
+      ]
+    ],
+    "expected": {
+      "reads": [
+        "ffeeddccbbaa9988"
+      ],
+      "order": "WSR"
+    },
+    "backend_rule": "reload"
+  },
+  {
+    "id": "C5",
+    "scenario": "批量写非零长度，末字节覆盖",
+    "endian": "little",
+    "events": [
+      [
+        "W",
+        0,
+        8,
+        "0"
+      ],
+      [
+        "S",
+        7,
+        3,
+        "332211"
+      ],
+      [
+        "R",
+        0,
+        8
+      ]
+    ],
+    "expected": {
+      "reads": [
+        "1100000000000000"
+      ],
+      "order": "WSR"
+    },
+    "backend_rule": "reload"
+  },
+  {
+    "id": "C6",
+    "scenario": "未知写屏障，具体未改内存",
+    "endian": "little",
+    "events": [
+      [
+        "W",
+        0,
+        8,
+        "0"
+      ],
+      [
+        "B",
+        0,
+        0
+      ],
+      [
+        "R",
+        0,
+        8
+      ]
+    ],
+    "expected": {
+      "reads": [
+        "0000000000000000"
+      ],
+      "order": "WBR"
+    },
+    "backend_rule": "reload"
+  },
+  {
+    "id": "D1",
+    "scenario": "同址窄读 LE",
+    "endian": "little",
+    "events": [
+      [
+        "W",
+        0,
+        4,
+        "11223344"
+      ],
+      [
+        "R",
+        0,
+        2
+      ]
+    ],
+    "expected": {
+      "reads": [
+        "3344"
+      ],
+      "order": "WR"
+    },
+    "backend_rule": "eligible"
+  },
+  {
+    "id": "D2",
+    "scenario": "同址窄读 BE",
+    "endian": "big",
+    "events": [
+      [
+        "W",
+        0,
+        4,
+        "11223344"
+      ],
+      [
+        "R",
+        0,
+        2
+      ]
+    ],
+    "expected": {
+      "reads": [
+        "1122"
+      ],
+      "order": "WR"
+    },
+    "backend_rule": "eligible"
+  },
+  {
+    "id": "D3",
+    "scenario": "偏移 1 的窄读 BE",
+    "endian": "big",
+    "events": [
+      [
+        "W",
+        0,
+        4,
+        "11223344"
+      ],
+      [
+        "R",
+        1,
+        2
+      ]
+    ],
+    "expected": {
+      "reads": [
+        "2233"
+      ],
+      "order": "WR"
+    },
+    "backend_rule": "eligible"
+  },
+  {
+    "id": "D4",
+    "scenario": "重复可观察读",
+    "endian": "little",
+    "events": [
+      [
+        "W",
+        0,
+        8,
+        "0"
+      ],
+      [
+        "V",
+        0,
+        8
+      ],
+      [
+        "V",
+        0,
+        8
+      ]
+    ],
+    "expected": {
+      "reads": [
+        "0000000000000000",
+        "0000000000000000"
+      ],
+      "order": "WVV"
+    },
+    "backend_rule": "observable"
+  },
+  {
+    "id": "D5",
+    "scenario": "可写表项或栈参数入口值被覆盖",
+    "endian": "little",
+    "events": [
+      [
+        "W",
+        0,
+        8,
+        "0"
+      ],
+      [
+        "W",
+        0,
+        8,
+        "7"
+      ],
+      [
+        "R",
+        0,
+        8
+      ]
+    ],
+    "expected": {
+      "reads": [
+        "0000000000000007"
+      ],
+      "order": "WWR"
+    },
+    "backend_rule": "eligible"
+  },
+  {
+    "id": "D6",
+    "scenario": "同址整数写，浮点读，保留负零位型",
+    "endian": "little",
+    "events": [
+      [
+        "W",
+        0,
+        4,
+        "80000000"
+      ],
+      [
+        "R",
+        0,
+        4
+      ]
+    ],
+    "expected": {
+      "reads": [
+        "80000000"
+      ],
+      "order": "WR"
+    },
+    "backend_rule": "reload"
+  }
+]

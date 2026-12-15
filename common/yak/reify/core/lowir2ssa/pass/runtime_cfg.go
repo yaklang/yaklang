@@ -129,7 +129,7 @@ func removeGoMorestack(function *core.Function, facts core.ArchFacts) int {
 			continue
 		}
 		last := &guard.Instructions[len(guard.Instructions)-1]
-		if last.Kind != core.OpBranch || len(last.Targets) != 2 {
+		if last.Kind != core.OpBranch || last.HasNonLocalBranchSlot() || len(last.Targets) != 2 {
 			continue
 		}
 		t0IsMorestack := reachesOnlyMorestack(last.Targets[0], blockByID, function.Blocks, morestackBlocks)
