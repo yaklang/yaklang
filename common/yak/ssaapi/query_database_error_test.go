@@ -68,6 +68,50 @@ CODE)> as $highAndMid
 	require.NotNil(t, result)
 }
 
+// TestSyntaxFlowNestedQueryRestoresParentContextAndBudget covers the inner
+// override restore: a nested query installs its own context and budget on the
+// shared frame config, and returning must put back the parent's exact context
+// identity and budget instead of nesting another valueCtx or keeping the
+// child's allowance.
+func TestSyntaxFlowNestedQueryRestoresParentContextAndBudget(t *testing.T) {
+	prog, err := Parse("a = 1")
+	require.NoError(t, err)
+	vm := sfvm.NewSyntaxFlowVirtualMachine(sfvm.WithContext(context.Background()))
+	frameConfig := vm.GetConfig()
+	parentBudget := sfvm.NewRuleWorkBudget(100, nil)
+	sfvm.WithWorkBudget(parentBudget)(frameConfig)
+	parentContext := frameConfig.GetContext()
+
+	var gotContext context.Context
+	var gotBudget *sfvm.RuleWorkBudget
+	sfvm.RegisterNativeCall("testNestedRestoreContext", func(v sfvm.Values, f *sfvm.SFFrame, _ *sfvm.NativeCallActualParams) (bool, sfvm.Values, error) {
+		// The parent here is the running outer query's context, not the
+		// VM's original one: the nested query must restore exactly this.
+		parentContext := f.GetConfig().GetContext()
+		parentBudget := f.GetConfig().GetWorkBudget()
+		innerCtx := context.WithValue(context.Background(), struct{}{}, "inner")
+		innerBudget := sfvm.NewRuleWorkBudget(5, nil)
+		_, err := prog.SyntaxFlowWithError(`a as $x`,
+			QueryWithSFConfig(f.GetConfig()),
+			QueryWithContext(innerCtx),
+			QueryWithWorkBudget(innerBudget),
+		)
+		require.NoError(t, err)
+		gotContext = f.GetConfig().GetContext()
+		gotBudget = f.GetConfig().GetWorkBudget()
+		require.Equal(t, parentContext, gotContext, "the parent context must be restored by identity")
+		require.Same(t, parentBudget, gotBudget, "the parent budget must be restored, not the child's")
+		return true, v, nil
+	})
+	_, err = prog.SyntaxFlowWithError(`a<testNestedRestoreContext>`, QueryWithVM(vm))
+	require.NoError(t, err)
+	require.NotNil(t, gotContext)
+	require.Same(t, parentBudget, gotBudget)
+	// The outer query restores the VM's pre-query context and budget.
+	require.Equal(t, parentContext, frameConfig.GetContext())
+	require.Same(t, parentBudget, frameConfig.GetWorkBudget())
+}
+
 func TestSyntaxFlowNestedQuerySharesRuleLifetime(t *testing.T) {
 	prog, err := Parse("a = 1")
 	require.NoError(t, err)

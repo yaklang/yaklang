@@ -369,12 +369,36 @@ func WithFailFast(b ...bool) Option {
 
 func WithContext(ctx context.Context) Option {
 	return func(config *Config) {
-		if ctx != nil {
-			// Keep the budget published on the context in sync: nested queries
-			// replace the context (and then restore it) while sharing the same
-			// budget, and searches read the budget from there.
-			config.ctx = WithWorkBudgetContext(ctx, config.workBudget)
+		if ctx == nil {
+			return
 		}
+		// Keep the budget published on the context in sync: nested queries
+		// replace the context (and then restore it) while sharing the same
+		// budget, and searches read the budget from there.
+		if config.workBudget != nil {
+			// The context already exposes this exact budget (the normal state
+			// of a saved context). Re-wrapping it would break the identity
+			// restore contract of shared VMs, so keep it as-is.
+			if WorkBudgetFromContext(ctx) == config.workBudget {
+				config.ctx = ctx
+				return
+			}
+			config.ctx = WithWorkBudgetContext(ctx, config.workBudget)
+			return
+		}
+		// Without a budget, store the context as-is. Shared-VM restore paths
+		// save GetContext() and put it back by identity; wrapping every restore
+		// in a valueCtx made an unbudgeted query look like it leaked a context
+		// (TestSyntaxFlowQueryRestoresSharedVMContext).
+		//
+		// An incoming context that carries a budget must not leak it into a
+		// config that has none (e.g. a sibling query restored after the owner
+		// released its budget), so shadow it with an explicit nil.
+		if WorkBudgetFromContext(ctx) != nil {
+			config.ctx = WithWorkBudgetContext(ctx, nil)
+			return
+		}
+		config.ctx = ctx
 	}
 }
 
