@@ -75,6 +75,7 @@ func TestWebFuzzerEngineExecution(t *testing.T) {
 	var ids []any
 	for i, report := range reports {
 		step := report.(map[string]any)
+		require.Equal(t, "completed", step["status"])
 		require.Equal(t, saved["steps"].([]any)[i].(map[string]any)["stepId"], step["stepId"])
 		taskIDs := step["taskIds"].([]any)
 		require.Len(t, taskIDs, 1)
@@ -95,6 +96,7 @@ func TestWebFuzzerEngineExecution(t *testing.T) {
 	fanout := call("execute_web_fuzzer_sequence", map[string]any{"groupId": "engine-group"})
 	require.EqualValues(t, 6, fanout["totalResponses"])
 	for i, report := range fanout["steps"].([]any) {
+		require.Equal(t, "completed", report.(map[string]any)["status"])
 		want := 2
 		if i == 0 {
 			want = 1

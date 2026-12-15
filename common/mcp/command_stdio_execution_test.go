@@ -83,8 +83,12 @@ func testMCPStdioExecution(t *testing.T, binary string, entryArgs []string) {
 	require.Equal(t, true, results[3]["ok"])
 	require.EqualValues(t, 1, results[3]["totalResponses"])
 	require.Equal(t, true, results[5]["ok"])
+	require.Equal(t, "completed", results[5]["operation"])
 	require.EqualValues(t, 2, results[5]["totalResponses"])
 	require.Len(t, results[5]["steps"], 2)
+	for _, step := range results[5]["steps"].([]any) {
+		require.Equal(t, "completed", step.(map[string]any)["status"])
+	}
 	require.EqualValues(t, 3, received.Load())
 	history := run(tool("query_web_fuzzer_execution_result", map[string]any{"taskId": results[3]["taskId"]}))
 	require.EqualValues(t, 1, history[2]["returnedResponses"])
