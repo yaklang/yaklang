@@ -60,7 +60,7 @@ func TestCLIListsLoadersAndParsers(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &loaders); err != nil {
 		t.Fatal(err)
 	}
-	if len(loaders) != 6 {
+	if len(loaders) != 10 {
 		t.Fatalf("unexpected loaders: %+v", loaders)
 	}
 	seen := map[core.Format]bool{}
@@ -68,7 +68,8 @@ func TestCLIListsLoadersAndParsers(t *testing.T) {
 		seen[loader.Kind] = true
 	}
 	for _, kind := range []core.Format{core.FormatArchive, core.FormatCOFF, core.FormatELF,
-		core.FormatMachO, core.FormatMZ, core.FormatPE} {
+		core.FormatIntelHEX, core.FormatMachO, core.FormatMZ, core.FormatPE,
+		core.FormatRaw, core.FormatSREC, core.FormatWASM} {
 		if !seen[kind] {
 			t.Fatalf("loader %s not listed: %+v", kind, loaders)
 		}
@@ -84,7 +85,7 @@ func TestCLIListsLoadersAndParsers(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &parsers); err != nil {
 		t.Fatal(err)
 	}
-	if len(parsers) != 13 || parsers[0].Kind != core.Arch386 {
+	if len(parsers) != 16 || parsers[0].Kind != core.Arch386 {
 		t.Fatalf("unexpected parsers: %+v", parsers)
 	}
 	for _, parser := range parsers {

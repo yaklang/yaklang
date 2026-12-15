@@ -455,9 +455,26 @@ func (e *ssaEmitter) buildBlockStoreCoalescePlan(block *ssa.BasicBlock) *storeCo
 		if span < 8 && len(run) < 4 {
 			return
 		}
-		// Ensure target range fits cleanly inside the function's allocated frame.
+		// Ensure target range fits cleanly inside the function's allocated frame
+		// and never overlaps any named C local variable (which lives outside
+		// __reify_frame_N as its own C declaration).
 		if minOff < -int64(e.frameSize) || maxOff > int64(e.frameAbove) {
 			return
+		}
+		for _, local := range e.locals {
+			size := local.Local.Size
+			if size <= 0 {
+				size = local.Local.Type.SizeBytes()
+			}
+			if size <= 0 {
+				size = 8
+			}
+			if minOff < local.Offset+size && maxOff > local.Offset {
+				return
+			}
+			if local.HasAlt && minOff < local.AltOffset+size && maxOff > local.AltOffset {
+				return
+			}
 		}
 		buf := make([]byte, span)
 		written := make([]bool, span)
@@ -564,11 +581,34 @@ func (e *ssaEmitter) buildBlockStoreCoalescePlan(block *ssa.BasicBlock) *storeCo
 			flushRun()
 			return
 		}
-		// Preserve named scalar local variable assignments for readability;
-		// coalesce raw frame buffer and byte-array writes.
-		if info.local != nil && info.local.Local.Type != nil && info.local.Local.Type.Kind != TypeArray {
+		// Never coalesce stores targeting a named/recovered stack local:
+		// named locals are emitted as separate C variables rather than slots
+		// inside __reify_frame_N.
+		if info.local != nil {
 			flushRun()
 			return
+		}
+		// Never bake link-time image addresses (string literals, rodata/data
+		// pointers, or function addresses) as raw bytes inside memcpy.
+		if vt := e.valueType(eff.Value.GetId()); vt != nil && vt.Kind == TypePointer {
+			flushRun()
+			return
+		}
+		if widthBytes == int(e.p.pointerSize) && val != 0 {
+			addr := uint64(val)
+			if e.p.bits == 32 {
+				addr = uint64(uint32(addr))
+			}
+			if e.funcByAddr[addr] != "" {
+				flushRun()
+				return
+			}
+			if e.artifact != nil && e.artifact.Image != nil {
+				if _, okSec := e.artifact.Image.SectionAt(addr); okSec {
+					flushRun()
+					return
+				}
+			}
 		}
 		run = append(run, pendingStackStore{
 			eff:   eff,
