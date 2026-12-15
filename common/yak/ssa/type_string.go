@@ -36,8 +36,9 @@ func (s *typeStringer) format(t Type) string {
 	case *ChanType:
 		return "chan " + s.format(t.Elem)
 	case *OrType:
-		parts := make([]string, len(t.types))
-		for i, elem := range t.types {
+		alternatives := t.GetTypes()
+		parts := make([]string, len(alternatives))
+		for i, elem := range alternatives {
 			parts[i] = s.format(elem)
 		}
 		return strings.Join(parts, "|")

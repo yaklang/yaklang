@@ -21,10 +21,30 @@ func (b *singleFileBuilder) VisitChunk(raw luaparser.IChunkContext) {
 	// Local declarations, in contrast, are visible only after declaration.
 	b.chunkFunctions = make(map[string]struct{})
 	for _, stat := range block.AllStat() {
+		// A local function can be rebound after a forwarding closure is
+		// created. Its initial signature is not an upper bound on demand.
+		if vars, rhs := stat.Varlist(), stat.Explist(); vars != nil && rhs != nil {
+			for i, v := range vars.AllVar_() {
+				e := rhs.Exp(i)
+				if v.NAME() == nil || len(v.AllVarSuffix()) != 0 || e == nil || e.Functiondef() == nil {
+					continue
+				}
+				body := e.Functiondef().Funcbody()
+				if body == nil || body.Parlist() == nil || body.Parlist().Namelist() == nil {
+					continue
+				}
+				if b.assignedArity == nil {
+					b.assignedArity = make(map[string]int)
+				}
+				name := v.NAME().GetText()
+				b.assignedArity[name] = max(b.assignedArity[name], len(body.Parlist().Namelist().AllNAME()))
+			}
+		}
 		if fn := stat.Funcname(); stat.Local() == nil && fn != nil && len(fn.AllNAME()) == 1 {
 			b.chunkFunctions[fn.NAME(0).GetText()] = struct{}{}
 		}
 	}
+	b.chunkReturn = block.Laststat()
 	b.VisitBlock(block)
 }
 
@@ -38,7 +58,7 @@ func (b *singleFileBuilder) VisitBlock(raw luaparser.IBlockContext) {
 	}
 	for _, stat := range block.AllStat() {
 		b.VisitStat(stat)
-		if b.IsStop() {
+		if b.IsStop() || b.IsBlockFinish() {
 			return
 		}
 	}
@@ -107,7 +127,16 @@ func (b *singleFileBuilder) VisitLaststat(raw luaparser.ILaststatContext) {
 
 	switch {
 	case last.Return() != nil:
-		b.EmitReturn(b.visitExpList(last.Explist()))
+		values := b.visitExpList(last.Explist())
+		if b.modules != nil && b.functionDepth == 0 {
+			// Do not pick an arbitrary export when a chunk can return early.
+			if last != b.chunkReturn {
+				b.conditionalExport = true
+			} else if !b.conditionalExport && len(values) > 0 {
+				b.publishModule(values[0])
+			}
+		}
+		b.EmitReturn(values)
 	case last.Break() != nil:
 		b.Break()
 	case last.Continue() != nil:
@@ -120,7 +149,7 @@ func (b *singleFileBuilder) visitAssignment(stat *luaparser.StatContext) {
 	if varlist == nil {
 		return
 	}
-	values := b.visitExpList(stat.Explist())
+	values := b.adjustedExpList(stat.Explist(), len(varlist.AllVar_()))
 	for index, target := range varlist.AllVar_() {
 		var value ssa.Value
 		if index < len(values) {
@@ -129,7 +158,7 @@ func (b *singleFileBuilder) visitAssignment(stat *luaparser.StatContext) {
 		if value == nil {
 			value = b.EmitConstInstNil()
 		}
-		b.assignAccess(b.evalVar(target), value)
+		b.assignAccess(b.evalVar(target, true), value)
 	}
 }
 
@@ -138,7 +167,7 @@ func (b *singleFileBuilder) visitLocal(stat *luaparser.StatContext) {
 	if names == nil {
 		return
 	}
-	values := b.visitExpList(stat.Explist())
+	values := b.adjustedExpList(stat.Explist(), len(names.AllNAME()))
 	for index, name := range names.AllNAME() {
 		var value ssa.Value
 		if index < len(values) {
@@ -166,20 +195,9 @@ func (b *singleFileBuilder) visitFunctionStat(stat *luaparser.StatContext, local
 		}
 	}
 	isMethod := stat.Funcname() != nil && stat.Funcname().Colon() != nil
-	fn := b.buildFunction(name, stat.Funcbody(), isMethod)
-
+	fn := b.buildFunction(name, stat.Funcbody(), isMethod, local)
 	if local {
-		if stat.NAME() != nil {
-			b.AssignVariable(b.CreateLocalVariable(stat.NAME().GetText()), fn)
-			return
-		}
-		names := stat.Attnamelist()
-		if names != nil && len(names.AllNAME()) > 0 {
-			for _, n := range names.AllNAME() {
-				b.AssignVariable(b.CreateLocalVariable(n.GetText()), fn)
-			}
-			return
-		}
+		return
 	}
 	if stat.Funcname() != nil {
 		b.bindFunctionName(stat.Funcname(), fn)
@@ -328,6 +346,11 @@ func (b *singleFileBuilder) visitFor(stat *luaparser.StatContext) {
 		current := b.ReadValue(name)
 		if current == nil {
 			current = b.EmitConstInstNil()
+		}
+		if c, ok := ssa.ReachingConstant(step); ok {
+			if n, ok := ssa.EvalConstIntValue(c); ok && n < 0 {
+				return b.EmitBinOp(ssa.OpGtEq, current, limit)
+			}
 		}
 		return b.EmitBinOp(ssa.OpLtEq, current, limit)
 	})

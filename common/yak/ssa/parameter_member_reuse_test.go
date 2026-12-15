@@ -1,6 +1,7 @@
 package ssa
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -89,4 +90,32 @@ func TestParameterMemberReuseDoesNotCrossFunction(t *testing.T) {
 		"a closure must not reuse a member from the enclosing function")
 	require.Equal(t, child.Function.GetId(), childMember.GetFunc().GetId())
 	require.Equal(t, builder.Function.GetId(), outerMember.GetFunc().GetId())
+}
+
+func TestParameterMemberQuotaReusesExistingSlots(t *testing.T) {
+	for _, wide := range []bool{false, true} {
+		t.Run(fmt.Sprint(wide), func(t *testing.T) {
+			b, first, second := newReuseTestBuilder(t)
+			key := b.EmitConstInst("payload")
+			root := b.NewParameterMember("first.payload", first, key)
+			next := b.EmitConstInst("left")
+			leaf := b.NewMoreParameterMember("first.payload.left", root, next)
+			for i := 2; i < maxFunctionParameterMembers; i++ {
+				name := fmt.Sprint(i)
+				k := b.EmitConstInst(name)
+				if wide {
+					b.NewParameterMember("second."+name, second, k)
+				} else {
+					require.NotNil(t, b.NewMoreParameterMember("first.payload."+name, root, k))
+				}
+			}
+			require.Len(t, b.Function.ParameterMembers, maxFunctionParameterMembers)
+			require.Same(t, leaf, b.NewMoreParameterMember("first.payload.left", root, next))
+			require.Same(t, root, b.NewParameterMember("first.payload", first, key))
+			require.False(t, b.GetProgram().HasMemberLimits())
+			require.Nil(t, b.NewMoreParameterMember("first.payload.more", root, b.EmitConstInst("more")))
+			require.True(t, b.GetProgram().HasMemberLimits())
+			require.Len(t, b.Function.ParameterMembers, maxFunctionParameterMembers)
+		})
+	}
 }

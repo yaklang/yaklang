@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
@@ -256,4 +257,36 @@ func newJavaFunctionBuilderForUnitTest(t *testing.T) *ssa.FunctionBuilder {
 	builder := prog.GetAndCreateFunctionBuilder("", string(ssa.MainFunctionName))
 	builder.SetEditor(editor)
 	return builder
+}
+
+func TestLazyReceiverKeepsOverloadBinding(t *testing.T) {
+	for _, name := range []string{"accept", "select"} {
+		t.Run(name, func(t *testing.T) {
+			y := newJavaBuilderForUnitTest()
+			y.FunctionBuilder = newJavaFunctionBuilderForUnitTest(t)
+			p := y.GetProgram()
+			receiver := y.EmitEmptyContainer()
+			key := y.EmitConstInst(name)
+			method := p.NewFunction(name)
+			method.SetMethod(true, receiver.GetType())
+			member := y.ReadMemberCallMethod(receiver, key)
+			require.NotNil(t, member)
+			ssa.Point(member, method)
+			require.Equal(t, member.GetId(), y.readJavaMethod(receiver, key, method).GetId())
+			row := &ssadb.IrCode{CodeID: receiver.GetId()}
+			require.NoError(t, ssa.Instruction2IrCode(receiver, row))
+			raw, err := ssa.NewLazyInstructionFromIrCode(row, p, true)
+			require.NoError(t, err)
+			reloaded, ok := ssa.ToValue(raw)
+			require.True(t, ok)
+			require.NotSame(t, receiver, reloaded)
+			require.Equal(t, member.GetId(), y.readJavaMethod(reloaded, key, method).GetId())
+			alternative := p.NewFunction(name + "Other")
+			alternative.SetMethod(true, receiver.GetType())
+			rival := y.readJavaMethod(reloaded, key, alternative)
+			require.NotEqual(t, member.GetId(), rival.GetId())
+			require.Equal(t, method.GetId(), member.GetReference().GetId())
+			require.Equal(t, alternative.GetId(), rival.GetReference().GetId())
+		})
+	}
 }

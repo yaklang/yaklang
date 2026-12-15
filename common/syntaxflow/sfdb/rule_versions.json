@@ -530,8 +530,8 @@
   {
     "rule_id": "dc8b9d04-3d71-4ca3-9820-95d21c57b945",
     "rule_name": "结构匹配：检测Golang Beego框架中的CRLF注入漏洞",
-    "hash": "4a1f25e6f22296c0744ab611fa3596399f8ac832794d03ae9f46f8a8d4f31cb5",
-    "version": "20261203.0001"
+    "hash": "888b9f3d500e1b897e9fe0bfb787a2e12fb63c0db79fbc58207c7aa8905f525f",
+    "version": "20261215.0001"
   },
   {
     "rule_id": "11cd9148-acb9-40d4-9004-08b2d39253a6",
@@ -1280,8 +1280,8 @@
   {
     "rule_id": "e53aa369-2d16-445a-a9e9-fb2155791246",
     "rule_name": "数据流：检测Java拼接SQL字符串漏洞",
-    "hash": "77a0d39a7c6018c3ab4c2823bfa812335c98e9991b3019e14ed8db252008067b",
-    "version": "20261203.0001"
+    "hash": "ad0bdbe06750fa15fc90db946b44721eab5ec46948632dafc59e872be3ca667e",
+    "version": "20261215.0001"
   },
   {
     "rule_id": "3c87f027-8ccb-487d-8183-b2773ceba895",
@@ -5804,8 +5804,8 @@
   {
     "rule_id": "struct-js-idor-dynamic-index",
     "rule_name": "结构匹配：Node.js 越权：用户可控 ID 直接索引对象",
-    "hash": "99b6e89101a2e580f1397b51f6dde792aa39e2d3ba94ae6789fe3fbc182f4341",
-    "version": "20261126.0001"
+    "hash": "2703cb36452ee31a43a32693a9af344d3608008ad468d8b8359011e66b4f485b",
+    "version": "20261215.0001"
   },
   {
     "rule_id": "struct-js-llm-tool-dispatch",

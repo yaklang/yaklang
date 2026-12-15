@@ -145,6 +145,13 @@ func (b *singleFileBuilder) visitElvisExpression(raw kotlinparser.IElvisExpressi
 	}
 	left := b.visitInfixFunctionCall(elvis.InfixFunctionCall(0))
 	for i := 1; i < len(elvis.AllInfixFunctionCall()); i++ {
+		if c, ok := ssa.ToConstInst(left); ok && c.ConstType == ssa.ConstTypeNormal && !c.IsExtern() {
+			if c.GetRawValue() != nil {
+				return left
+			}
+			left = b.visitInfixFunctionCall(elvis.InfixFunctionCall(i))
+			continue
+		}
 		right := b.visitInfixFunctionCall(elvis.InfixFunctionCall(i))
 		left = b.EmitBinOp(ssa.OpOr, left, right)
 	}
@@ -164,7 +171,12 @@ func (b *singleFileBuilder) visitInfixFunctionCall(raw kotlinparser.IInfixFuncti
 		if i-1 < len(names) {
 			name = names[i-1].GetText()
 		}
-		left = b.EmitCall(b.NewCall(b.ReadValue(name), []ssa.Value{left, right}))
+		callee := b.ReadValue(name)
+		args := []ssa.Value{left, right}
+		left = b.EmitCall(b.NewCall(callee, args))
+		if name == "to" && ssa.UnresolvedPath(callee, "to") {
+			b.bindTuple(left, args)
+		}
 	}
 	return left
 }
@@ -230,15 +242,12 @@ func (b *singleFileBuilder) visitAsExpression(raw kotlinparser.IAsExpressionCont
 		return b.EmitConstInstNil()
 	}
 	value := b.visitPrefixUnaryExpression(asExpr.PrefixUnaryExpression())
-	if asExpr.AsOperator() == nil {
-		return value
+	// Emit each cast in evaluation order. As before, a safe cast models
+	// the successful value, without refining nullability on failure.
+	for _, typ := range asExpr.AllType_() {
+		value = b.EmitTypeCast(value, kotlinTypeFromText(typ.GetText()))
 	}
-	typ := ssa.CreateAnyType()
-	if asExpr.Type_() != nil {
-		typ = kotlinTypeFromText(asExpr.Type_().GetText())
-	}
-	// TODO(ssa-kotlin): `as?` failure/null and smart casts are not modeled; both forms emit TypeCast.
-	return b.EmitTypeCast(value, typ)
+	return value
 }
 
 func (b *singleFileBuilder) visitPrefixUnaryExpression(raw kotlinparser.IPrefixUnaryExpressionContext) ssa.Value {
@@ -282,19 +291,56 @@ func (b *singleFileBuilder) visitPostfixUnaryExpression(raw kotlinparser.IPostfi
 }
 
 func (b *singleFileBuilder) visitPostfixParts(postfix kotlinparser.IPostfixUnaryExpressionContext, suffixes []kotlinparser.IPostfixUnarySuffixContext) ssa.Value {
-	value := b.visitPrimaryExpression(postfix.PrimaryExpression())
+	var value, receiver ssa.Value
+	target, n := b.pathTarget(postfix, suffixes)
+	if target == nil {
+		value = b.visitPrimaryExpression(postfix.PrimaryExpression())
+	} else {
+		if target.receiver != nil {
+			receiver = b.self
+		}
+		suffixes = suffixes[n:]
+	}
 	isThis := strings.HasPrefix(postfix.GetText(), "this.")
 	if primary, ok := postfix.PrimaryExpression().(*kotlinparser.PrimaryExpressionContext); ok && primary != nil {
 		isThis = isThis || primary.ThisExpression() != nil
 	}
-	for _, rawSuffix := range suffixes {
+	skipCall := false
+	for i, rawSuffix := range suffixes {
+		if skipCall {
+			skipCall = false
+			continue
+		}
 		suffix, ok := rawSuffix.(*kotlinparser.PostfixUnarySuffixContext)
 		if !ok || suffix == nil {
 			continue
 		}
 		switch {
 		case suffix.CallSuffix() != nil:
-			args := b.visitCallSuffixArguments(suffix.CallSuffix())
+			if target == nil && len(b.contextLiterals) > 0 && !utils.IsNil(value) {
+				target = b.contextLiterals[value.GetId()]
+			}
+			args := b.visitCallSuffixArguments(suffix.CallSuffix(), target)
+			if target == nil && i == 0 {
+				if out, ok := b.contextScope(value, suffix.CallSuffix(), args); ok {
+					value = out
+					continue
+				}
+			}
+			if lambda := suffix.CallSuffix().AnnotatedLambda(); lambda != nil {
+				args = append(args, b.visitLambdaLiteral(lambda.LambdaLiteral(), target.trailingArity()))
+			}
+			if target != nil {
+				result := b.invoke(target, receiver, suffix.CallSuffix(), args)
+				target, receiver = nil, nil
+				if result != nil {
+					value = result
+					continue
+				}
+				if value == nil {
+					value = b.visitPrimaryExpression(postfix.PrimaryExpression())
+				}
+			}
 			if utils.IsNil(value) {
 				return nil
 			}
@@ -303,10 +349,30 @@ func (b *singleFileBuilder) visitPostfixParts(postfix kotlinparser.IPostfixUnary
 			if utils.IsNil(value) {
 				return nil
 			}
-			if element := b.indexed.Accessor(b.FunctionBuilder, callee, args, "get", "set"); element != nil {
+			if m, method, mutable := b.indexed.MapMethod(callee); m != nil {
+				if method == "getValue" && len(args) == 1 {
+					// getValue throws on a missing key. Only replace the call
+					// by a direct projection when membership is certain.
+					if v, known := m.Lookup(b.FunctionBuilder, args[0]); known && v != nil {
+						value = v
+					}
+				} else if method == "set" && mutable && len(args) == 2 {
+					if _, ok := m.Put(b.FunctionBuilder, args[0], args[1]); !ok {
+						m.Invalidate()
+					}
+				} else if element, ok := m.Accessor(b.FunctionBuilder, method, args, mutable); ok && element != nil {
+					value = element
+				} else if !ok && mutable && (method == "put" || method == "remove") {
+					m.Invalidate()
+				}
+			} else if element := b.indexed.Accessor(b.FunctionBuilder, callee, args, "get", "set"); element != nil {
 				value = element
+			} else if (ssa.UnresolvedPath(callee, "Pair") && len(args) == 2) || (ssa.UnresolvedPath(callee, "Triple") && len(args) == 3) {
+				b.bindTuple(value, tupleArgs(suffix.CallSuffix(), args))
 			} else if callee.GetOpcode() == ssa.SSAOpcodeUndefined && !callee.IsMember() && kotlinIndexedFactory(callee.GetName()) {
 				b.bindCollectionElements(value, suffix.CallSuffix(), args)
+			} else if callee.GetOpcode() == ssa.SSAOpcodeUndefined {
+				b.bindMap(value, callee, suffix.CallSuffix(), args)
 			}
 		case suffix.IndexingSuffix() != nil:
 			if index, ok := suffix.IndexingSuffix().(*kotlinparser.IndexingSuffixContext); ok && index != nil && len(index.AllExpression()) > 0 {
@@ -315,13 +381,40 @@ func (b *singleFileBuilder) visitPostfixParts(postfix kotlinparser.IPostfixUnary
 			}
 		case suffix.NavigationSuffix() != nil:
 			if nav, ok := suffix.NavigationSuffix().(*kotlinparser.NavigationSuffixContext); ok && nav != nil && nav.SimpleIdentifier() != nil {
-				if isThis || (!utils.IsNil(value) && value.GetName() == "this") {
-					// Methods receive class fields as plain SSA variables.
-					// Keep `this.x` on the same variable instead of building a
-					// member on an undefined `this` object.
-					if field := b.ReadValue(nav.SimpleIdentifier().GetText()); !utils.IsNil(field) {
+				name := nav.SimpleIdentifier().GetText()
+				var call kotlinparser.ICallSuffixContext
+				if i+1 < len(suffixes) {
+					call = suffixes[i+1].CallSuffix()
+				}
+				if isThis && i == 0 {
+					if b.self != nil {
+						value = b.self
+					} else if field := b.ReadValue(name); !utils.IsNil(field) {
 						value = field
 						continue
+					}
+				}
+				if value != nil {
+					if d := b.lookupCall(name, value, call); d != nil {
+						if d.getter {
+							value = b.invoke(d, value, nil, nil)
+							continue
+						}
+						if call != nil {
+							target, receiver = d, value
+							continue
+						}
+					} else if call != nil {
+						if name == "copy" {
+							if cls := b.classOf(value); cls != nil && cls.data {
+								target, receiver = cls, value
+								continue
+							}
+						} else if projected := b.generatedComponent(value, name, call); projected != nil {
+							value = projected
+							skipCall = true
+							continue
+						}
 					}
 				}
 				key := b.EmitConstInst(nav.SimpleIdentifier().GetText())
@@ -373,7 +466,7 @@ func (b *singleFileBuilder) bindCollectionElements(result ssa.Value, call kotlin
 	b.indexed.Bind(b.FunctionBuilder, result, args, true)
 }
 
-func (b *singleFileBuilder) visitCallSuffixArguments(raw kotlinparser.ICallSuffixContext) []ssa.Value {
+func (b *singleFileBuilder) visitCallSuffixArguments(raw kotlinparser.ICallSuffixContext, target *declaration) []ssa.Value {
 	call, ok := raw.(*kotlinparser.CallSuffixContext)
 	if !ok || call == nil || call.ValueArguments() == nil {
 		return nil
@@ -383,10 +476,22 @@ func (b *singleFileBuilder) visitCallSuffixArguments(raw kotlinparser.ICallSuffi
 		return nil
 	}
 	result := make([]ssa.Value, 0, len(args.AllValueArgument()))
-	for _, rawArg := range args.AllValueArgument() {
+	count := len(args.AllValueArgument())
+	if call.AnnotatedLambda() != nil {
+		count++
+	}
+	for i, rawArg := range args.AllValueArgument() {
 		arg, ok := rawArg.(*kotlinparser.ValueArgumentContext)
 		if !ok || arg == nil || arg.Expression() == nil {
 			continue
+		}
+		if target != nil {
+			if n := target.argumentSlot(call, i, count); n >= 0 && n < len(target.params) && target.params[n].arity != nil {
+				if lambda := literalLambda(arg.Expression()); lambda != nil {
+					result = append(result, b.visitLambdaLiteral(lambda, target.params[n].arity))
+					continue
+				}
+			}
 		}
 		result = append(result, b.VisitExpression(arg.Expression()))
 	}
@@ -408,7 +513,23 @@ func (b *singleFileBuilder) visitPrimaryExpression(raw kotlinparser.IPrimaryExpr
 	case primary.StringLiteral() != nil:
 		return b.EmitConstInst(strings.Trim(primary.StringLiteral().GetText(), "\""))
 	case primary.SimpleIdentifier() != nil:
-		return b.ReadValue(primary.SimpleIdentifier().GetText())
+		name := primary.SimpleIdentifier().GetText()
+		if b.self != nil || len(b.contexts) > 0 {
+			if !b.hasLocal(name) {
+				if b.self != nil {
+					if d := b.lookup(name, b.self); d != nil && d.getter {
+						return b.invoke(d, b.self, nil, nil)
+					}
+					if b.implicitField(name) {
+						return b.ReadMemberCallValue(b.self, b.EmitConstInst(name))
+					}
+				}
+				if d := b.lookup(name, nil); d != nil && d.getter {
+					return b.invoke(d, nil, nil, nil)
+				}
+			}
+		}
+		return b.ReadValue(name)
 	case primary.CallableReference() != nil:
 		ref := primary.CallableReference()
 		if ref.ReceiverType() == nil && ref.SimpleIdentifier() != nil {
@@ -427,6 +548,9 @@ func (b *singleFileBuilder) visitPrimaryExpression(raw kotlinparser.IPrimaryExpr
 	case primary.FunctionLiteral() != nil:
 		return b.visitFunctionLiteral(primary.FunctionLiteral())
 	case primary.ThisExpression() != nil:
+		if b.self != nil {
+			return b.self
+		}
 		return b.ReadValue("this")
 	}
 	return b.EmitConstInstNil()
@@ -492,24 +616,32 @@ func (b *singleFileBuilder) visitCollectionLiteral(raw kotlinparser.ICollectionL
 	return container
 }
 
-func (b *singleFileBuilder) visitWhenSubject(raw kotlinparser.IWhenSubjectContext) ssa.Value {
-	subject, ok := raw.(*kotlinparser.WhenSubjectContext)
-	if !ok || subject == nil || subject.Expression() == nil {
-		return b.EmitConstInstNil()
-	}
-	return b.VisitExpression(subject.Expression())
-}
-
 func (b *singleFileBuilder) visitWhenExpression(raw kotlinparser.IWhenExpressionContext) ssa.Value {
-	// TODO(ssa-kotlin): sealed/enum exhaustiveness and subject-less when conditions are not checked.
 	when, ok := raw.(*kotlinparser.WhenExpressionContext)
 	if !ok || when == nil {
 		return b.EmitConstInstNil()
 	}
-	var subject ssa.Value
-	if when.WhenSubject() != nil {
-		subject = b.visitWhenSubject(when.WhenSubject())
+	header := when.WhenSubject()
+	if header == nil || header.Expression() == nil {
+		return b.visitWhenEntries(when, nil)
 	}
+
+	// Evaluate the subject once in the enclosing scope. A declaration
+	// shadows an outer variable only in the guards and bodies of this when.
+	subject := b.VisitExpression(header.Expression())
+	decl := header.VariableDeclaration()
+	if decl == nil || decl.SimpleIdentifier() == nil {
+		return b.visitWhenEntries(when, subject)
+	}
+	var result ssa.Value
+	b.BuildSyntaxBlock(func() {
+		b.AssignVariable(b.CreateLocalVariable(decl.SimpleIdentifier().GetText()), subject)
+		result = b.visitWhenEntries(when, subject)
+	})
+	return result
+}
+
+func (b *singleFileBuilder) visitWhenEntries(when *kotlinparser.WhenExpressionContext, subject ssa.Value) ssa.Value {
 	cases := make([]ssa.MatchCase, 0, len(when.AllWhenEntry()))
 	var otherwise func() ssa.Value
 	for _, rawEntry := range when.AllWhenEntry() {
@@ -517,7 +649,7 @@ func (b *singleFileBuilder) visitWhenExpression(raw kotlinparser.IWhenExpression
 		if !ok || entry == nil {
 			continue
 		}
-		if entry.ELSE() != nil {
+		if entry.ELSE() != nil && entry.WhenGuard() == nil {
 			otherwise = func() ssa.Value {
 				return b.visitControlStructureBodyValue(entry.ControlStructureBody())
 			}
@@ -541,6 +673,13 @@ func (b *singleFileBuilder) visitWhenExpression(raw kotlinparser.IWhenExpression
 					} else {
 						result = b.EmitBinOp(ssa.OpOr, result, value)
 					}
+				}
+				if guard := entry.WhenGuard(); guard != nil {
+					evaluate := func() ssa.Value { return b.VisitExpression(guard.Expression()) }
+					if utils.IsNil(result) {
+						return evaluate()
+					}
+					return b.BuildShortCircuit(func() ssa.Value { return result }, evaluate, true)
 				}
 				if utils.IsNil(result) {
 					result = b.EmitConstInst(true)
@@ -633,14 +772,14 @@ func (b *singleFileBuilder) visitFunctionLiteral(raw kotlinparser.IFunctionLiter
 	}
 	switch {
 	case literal.LambdaLiteral() != nil:
-		return b.visitLambdaLiteral(literal.LambdaLiteral())
+		return b.visitLambdaLiteral(literal.LambdaLiteral(), nil)
 	case literal.AnonymousFunction() != nil:
 		return b.visitAnonymousFunction(literal.AnonymousFunction())
 	}
 	return b.EmitConstInstNil()
 }
 
-func (b *singleFileBuilder) visitLambdaLiteral(raw kotlinparser.ILambdaLiteralContext) ssa.Value {
+func (b *singleFileBuilder) visitLambdaLiteral(raw kotlinparser.ILambdaLiteralContext, arity *int) ssa.Value {
 	lambda, ok := raw.(*kotlinparser.LambdaLiteralContext)
 	if !ok || lambda == nil {
 		return b.EmitConstInstNil()
@@ -660,6 +799,9 @@ func (b *singleFileBuilder) visitLambdaLiteral(raw kotlinparser.ILambdaLiteralCo
 				b.addLambdaParameter(param)
 			}
 		}
+	}
+	if lambda.LambdaParameters() == nil && lambda.ARROW() == nil && ((arity != nil && *arity == 1) || (arity == nil && usesImplicitIt(lambda.Statements()))) {
+		b.NewParam("it")
 	}
 	if value := b.visitStatementsValue(lambda.Statements()); !utils.IsNil(value) {
 		b.EmitReturn([]ssa.Value{value})
@@ -682,13 +824,10 @@ func (b *singleFileBuilder) addLambdaParameter(param *kotlinparser.LambdaParamet
 		return
 	}
 	if multi := param.MultiVariableDeclaration(); multi != nil {
-		if m, ok := multi.(*kotlinparser.MultiVariableDeclarationContext); ok && m != nil {
-			for _, rawVariable := range m.AllVariableDeclaration() {
-				if v, ok := rawVariable.(*kotlinparser.VariableDeclarationContext); ok && v.SimpleIdentifier() != nil {
-					b.NewParam(v.SimpleIdentifier().GetText())
-				}
-			}
-		}
+		// One formal is destructured into multiple locals. Adding one formal
+		// per component would also shift all subsequent lambda arguments.
+		tuple := b.NewParam("$tuple" + strconv.Itoa(param.GetStart().GetTokenIndex()))
+		b.bindComponents(multi, tuple)
 	}
 }
 
@@ -702,11 +841,29 @@ func (b *singleFileBuilder) visitAnonymousFunction(raw kotlinparser.IAnonymousFu
 	b.FunctionBuilder = previous.PushFunction(fn)
 	b.SupportClosure = true
 	b.SetForceCapture(true)
-	if params := fnCtx.FunctionValueParameters(); params != nil {
-		b.addFunctionValueParameters(params)
+	contexts := b.contextReceivers(fnCtx.ContextReceivers())
+	var params []parameter
+	if list := fnCtx.AnonymousParameters(); list != nil {
+		for _, param := range list.AllAnonymousParameter() {
+			if name := param.SimpleIdentifier(); name != nil {
+				b.NewParam(name.GetText())
+				if len(contexts) > 0 {
+					params = append(params, parameter{name: name.GetText(), arity: callbackArity(param.Type_())})
+				}
+			}
+		}
 	}
+	depth := len(b.contexts)
+	b.declareContexts(contexts)
 	if body := fnCtx.FunctionBody(); body != nil {
 		b.visitFunctionBody(body)
+	}
+	b.contexts = b.contexts[:depth]
+	if len(contexts) > 0 {
+		if b.contextLiterals == nil {
+			b.contextLiterals = make(map[int64]*declaration)
+		}
+		b.contextLiterals[fn.GetId()] = &declaration{fn: fn, params: params, contexts: contexts}
 	}
 	b.Finish()
 	b.SetForceCapture(false)
@@ -724,4 +881,46 @@ func (b *singleFileBuilder) newClosureFunction(previous *ssa.FunctionBuilder) *s
 	fn := previous.NewFunc("")
 	previous.SupportClosure = previousSupport
 	return fn
+}
+
+func (b *singleFileBuilder) bindMap(result, callee ssa.Value, call kotlinparser.ICallSuffixContext, args []ssa.Value) {
+	if call.ValueArguments() == nil || call.AnnotatedLambda() != nil {
+		return
+	}
+	name := callee.GetName()
+	if callee.IsMember() {
+		pair, ok := ssa.GetLatestObjectKeyPair(callee)
+		if !ok || !ssa.UnresolvedPath(pair.Object, "kotlin", "collections") {
+			return
+		}
+		k, ok := ssa.ToConstInst(pair.Key)
+		if !ok || !k.IsString() {
+			return
+		}
+		name = k.VarString()
+	}
+	switch name {
+	case "mutableMapOf", "mapOf", "hashMapOf", "linkedMapOf", "emptyMap":
+	default:
+		return
+	}
+	actual := call.ValueArguments().AllValueArgument()
+	if len(args) != len(actual) {
+		return
+	}
+	pairs := make([][2]ssa.Value, len(args))
+	for i, arg := range args {
+		if actual[i].MULT() != nil || actual[i].ASSIGNMENT() != nil {
+			return
+		}
+		if utils.IsNil(arg) {
+			return
+		}
+		pair, ok := b.tuplePairs[arg.GetId()]
+		if !ok || utils.IsNil(pair[0]) || utils.IsNil(pair[1]) {
+			return
+		}
+		pairs[i] = pair
+	}
+	b.indexed.BindMap(b.FunctionBuilder, result, pairs, name != "mapOf" && name != "emptyMap")
 }

@@ -134,7 +134,7 @@ CHAR_LITERAL: '\'' (~['\\\r\n] | EscapeSequence) '\'';
 
 STRING_LITERAL: '"' (~["\\\r\n] | EscapeSequence)* '"';
 
-TEXT_BLOCK: '"""' [ \t]* [\r\n] (. | EscapeSequence)*? '"""';
+TEXT_BLOCK: '"""' [ \t\f]* [\r\n] (~[\\] | EscapeSequence | '\\' [\r\n])*? '"""';
 
 NULL_LITERAL: 'null';
 

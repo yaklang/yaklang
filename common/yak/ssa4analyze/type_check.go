@@ -345,16 +345,22 @@ func (t *TypeCheck) TypeCheckCall(c *ssa.Call) {
 	func() {
 		fixedLen := len(funcTyp.Parameter)
 		if funcTyp.IsVariadic {
-			fixedLen = len(funcTyp.Parameter) - 1
+			// Synthetic constructors can accept arbitrary arguments without
+			// declaring an element type. Result checks still apply below.
+			if fixedLen == 0 {
+				return
+			}
+			fixedLen--
 		}
-		var gotPara ssa.Types = lo.FilterMap(c.Args, func(argId int64, _ int) (ssa.Type, bool) {
+		// Keep argument positions intact when an operand is unresolved.
+		var gotPara ssa.Types = lo.Map(c.Args, func(argId int64, _ int) ssa.Type {
 			arg, ok := c.GetValueById(argId)
 			if !ok || utils.IsNil(arg) {
-				return nil, false
+				return ssa.CreateAnyType()
 			}
-			return arg.GetType(), true
+			return arg.GetType()
 		})
-		gotParaLen := len(c.Args)
+		gotParaLen := len(gotPara)
 		funName := ""
 		if f, ok := ssa.ToFunction(method); ok {
 			funName = f.GetName()
@@ -416,10 +422,6 @@ func (t *TypeCheck) TypeCheckCall(c *ssa.Call) {
 
 		// checkFixedParams
 		var got, want ssa.Type
-		if len(gotPara) < fixedLen {
-			// Safety check: avoid index out of range
-			return
-		}
 		for i := 0; i < fixedLen; i++ {
 			got = gotPara[i]
 			want = funcTyp.Parameter[i]
@@ -428,7 +430,7 @@ func (t *TypeCheck) TypeCheckCall(c *ssa.Call) {
 
 		// checkVariadicParams
 		if funcTyp.IsVariadic {
-			variadicType := funcTyp.Parameter[len(funcTyp.Parameter)-1]
+			variadicType := funcTyp.Parameter[fixedLen]
 			objType, ok := ssa.ToObjectType(variadicType)
 			if ok {
 				if objType.GetTypeKind() == ssa.SliceTypeKind {

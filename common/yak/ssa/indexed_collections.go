@@ -11,6 +11,8 @@ type IndexedCollections struct {
 
 type indexedShape struct {
 	keys     Values
+	entries  *KnownMap
+	mutable  bool
 	complete bool
 }
 
@@ -23,6 +25,9 @@ func (c *IndexedCollections) Bind(b *FunctionBuilder, result Value, elements []V
 	if utils.IsNil(result) || len(elements) == 0 || len(elements) > maxIndexedElements {
 		return
 	}
+	if typ := result.GetType(); typ == nil || typ.GetTypeKind() == AnyTypeKind {
+		result.SetType(NewSliceType(CreateAnyType()))
+	}
 	keys := make(Values, 0, len(elements))
 	for i, value := range elements {
 		if utils.IsNil(value) {
@@ -32,6 +37,10 @@ func (c *IndexedCollections) Bind(b *FunctionBuilder, result Value, elements []V
 		key := b.EmitConstInst(int64(i))
 		b.AssignVariable(b.CreateMemberCallVariable(result, key), value)
 		keys = append(keys, key)
+	}
+	if call, ok := ToCall(result); ok && len(keys) > 0 {
+		call.IsSequenceFactory = true
+		call.markPersistenceDirty()
 	}
 	if c.objects == nil {
 		c.objects = make(map[int64]indexedShape)
@@ -47,11 +56,25 @@ func (c *IndexedCollections) Contains(object Value) bool {
 	return ok
 }
 
+// Length reports a complete positional shape registered with Bind.
+func (c *IndexedCollections) Length(object Value) (int, bool) {
+	if !c.Contains(object) {
+		return 0, false
+	}
+	shape := c.objects[object.GetId()]
+	return len(shape.keys), shape.complete
+}
+
 func (c *IndexedCollections) Read(b *FunctionBuilder, object, key Value) Value {
 	if !c.Contains(object) {
 		return b.ReadMemberCallValue(object, key)
 	}
 	shape := c.objects[object.GetId()]
+	if shape.entries != nil {
+		if value, ok := shape.entries.Read(b, key, nil); ok {
+			return value
+		}
+	}
 	if _, known := ReachingConstant(key); known || !shape.complete {
 		return b.ReadMemberCallValue(object, key)
 	}
@@ -78,6 +101,14 @@ func (c *IndexedCollections) Write(b *FunctionBuilder, object, key, value Value)
 		return
 	}
 	if c.Contains(object) {
+		if shape := c.objects[object.GetId()]; shape.entries != nil {
+			if shape.mutable {
+				if _, ok := shape.entries.Put(b, key, value); !ok {
+					shape.entries.Invalidate()
+				}
+			}
+			return
+		}
 		if _, known := ReachingConstant(key); !known {
 			// A dynamic store may change each slot, but cannot kill its
 			// previous definition unconditionally.
@@ -120,4 +151,92 @@ func (c *IndexedCollections) Accessor(b *FunctionBuilder, callee Value, args []V
 		}
 	}
 	return nil
+}
+
+// BindMap registers a known factory result without discarding the
+// invocation. Every pair has already been evaluated by the frontend.
+func (c *IndexedCollections) BindMap(b *FunctionBuilder, result Value, pairs [][2]Value, mutable bool) {
+	if utils.IsNil(result) || len(pairs) > maxIndexedElements {
+		return
+	}
+	entries := &KnownMap{}
+	entries.Bind(result)
+	if typ := result.GetType(); typ == nil || typ.GetTypeKind() == AnyTypeKind {
+		result.SetType(NewMapType(CreateAnyType(), CreateAnyType()))
+	}
+	for _, pair := range pairs {
+		if _, ok := entries.Put(b, pair[0], pair[1]); !ok {
+			return
+		}
+	}
+	if c.objects == nil {
+		c.objects = make(map[int64]indexedShape)
+	}
+	c.objects[result.GetId()] = indexedShape{entries: entries, mutable: mutable}
+}
+
+// UnresolvedPath checks package identifiers, excluding a resolved
+// declaration, parameter, or receiver that shadows a library.
+func UnresolvedPath(v Value, parts ...string) bool {
+	for i := len(parts) - 1; i >= 0; i-- {
+		u, ok := ToUndefined(v)
+		if !ok {
+			return false
+		}
+		if i == 0 {
+			return !u.IsMember() && u.GetName() == parts[0] && u.Kind == UndefinedValueInValid
+		}
+		pairs := u.GetObjectKeyPairs()
+		if len(pairs) != 1 {
+			return false
+		}
+		key, ok := ToConstInst(pairs[0].Key)
+		if !ok || key.GetRawValue() != parts[i] {
+			return false
+		}
+		v = pairs[0].Object
+	}
+	return false
+}
+
+func (c *IndexedCollections) MapMethod(callee Value) (*KnownMap, string, bool) {
+	if len(c.objects) == 0 || utils.IsNil(callee) || callee.GetOpcode() != SSAOpcodeUndefined {
+		return nil, "", false
+	}
+	pair, ok := GetLatestObjectKeyPair(callee)
+	if !ok || utils.IsNil(pair.Object) {
+		return nil, "", false
+	}
+	shape := c.objects[pair.Object.GetId()]
+	if shape.entries == nil {
+		return nil, "", false
+	}
+	key, ok := ToConstInst(pair.Key)
+	if !ok || !key.IsString() {
+		return nil, "", false
+	}
+	return shape.entries, key.VarString(), shape.mutable
+}
+
+// ReadSlice reads a constant index relative to a sequence pattern's
+// remaining elements. A returned tail can project through a single
+// unambiguous formal, just like a sub-slice. Only reads are translated:
+// matching a pattern does not grant write access to the parent.
+func (c *IndexedCollections) ReadSlice(b *FunctionBuilder, object, key Value) Value {
+	pos, ok := sliceConstantIndex(key)
+	if !ok || c.Contains(object) {
+		return c.Read(b, object, key)
+	}
+	budget := memberCallReadMaxNodes
+	root, index, translated := sliceLocation(object, pos, false, &budget, false)
+	if budget < 0 {
+		b.reportMemberLimit("sequence slice exceeded member budget")
+	}
+	if translated && root != nil {
+		if index != pos {
+			key = b.EmitConstInst(index)
+		}
+		return c.Read(b, root, key)
+	}
+	return c.Read(b, object, key)
 }

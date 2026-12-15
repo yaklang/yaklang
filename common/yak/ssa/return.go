@@ -3,7 +3,9 @@ package ssa
 import (
 	"github.com/samber/lo"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssautil"
 	"golang.org/x/exp/slices"
+	"sort"
 )
 
 func normalizeReturnedMemberEffect(value Value) (Value, SideEffectKind) {
@@ -119,9 +121,13 @@ func (b *FunctionBuilder) fixupParameterWithThis() {
 
 // Finish current function builder
 func (b *FunctionBuilder) Finish() {
+	if b.structCopies != nil {
+		defer func() { b.structCopies = nil }()
+	}
 	if b.Function == nil || b.Function.GetName() != string(VirtualFunctionName) {
 		defer b.placeholderConstants.Store(nil)
 	}
+	b.sealLabels()
 	b.fixupParameterWithThis()
 
 	for _, fun := range b.MarkedFunctions {
@@ -186,14 +192,29 @@ func (b *FunctionBuilder) Finish() {
 	b.Function.Finish()
 }
 
+// Equal primitive types can be backed by distinct allocations in memory
+// and by one interned row after a spill. Never infer a union from that
+// difference. Named objects and functions keep declaration identity.
+func sameReturnType(a, b Type) bool {
+	if a == b {
+		return true
+	}
+	x, xok := a.(*BasicType)
+	y, yok := b.(*BasicType)
+	return xok && yok && x != nil && y != nil && x.description != nil && y.description != nil &&
+		x.Kind == y.Kind && x.floatCast == y.floatCast && x.GetName() == y.GetName() &&
+		slices.Equal(x.GetFullTypeNames(), y.GetFullTypeNames())
+}
+
 // calculate all return instruction in function, get return type
 func handlerReturnType(rs []*Return, functionType *FunctionType) Type {
-	tmp := make(map[Type]struct{}, len(rs))
-	for _, r := range rs {
-		typs := r.calcType()
-
-		if _, ok := tmp[typs]; !ok {
-			tmp[typs] = struct{}{}
+	var inferred Type
+	for i, r := range rs {
+		typ := r.calcType()
+		if i == 0 {
+			inferred = typ
+		} else if !sameReturnType(inferred, typ) {
+			inferred = CreateAnyType()
 		}
 		var opcode = []Opcode{SSAOpcodeParameter, SSAOpcodeFreeValue, SSAOpcodeParameterMember, SSAOpcodeSideEffect}
 		for _, result := range r.Results {
@@ -238,17 +259,10 @@ func handlerReturnType(rs []*Return, functionType *FunctionType) Type {
 		}
 	}
 
-	typs := lo.Keys(tmp)
-	if len(typs) == 0 {
+	if inferred == nil {
 		return CreateNullType()
-	} else if len(typs) == 1 {
-		return typs[0]
-	} else {
-		// TODO: how handler this? multiple return with different type
-		// should set Warn!!
-		// and ?? Type ??
-		return CreateAnyType()
 	}
+	return inferred
 }
 
 // Finish the function, set FunctionType, set EnterBlock/ExitBlock
@@ -257,11 +271,16 @@ func (f *Function) Finish() {
 		return
 	}
 	defer f.markPersistenceDirty()
-	if f.finished {
+	if f.IsFinished() {
 		return
 	}
 	defer func() {
-		f.finished = true
+		if len(f.FreeValues) != 0 && f.builder != nil && f.builder.parentBuilder != nil {
+			if outer := f.builder.parentBuilder.Function; outer != nil && outer != f && !outer.IsFinished() {
+				f.captureOwner = outer
+			}
+		}
+		f.finished.Store(true)
 		if program := f.GetProgram(); program != nil && program.Cache != nil {
 			program.Cache.CoolDownFunctionInstructions(f)
 		}
@@ -323,13 +342,21 @@ func (f *Function) Finish() {
 		}
 		return ToParameter(inst)
 	})
-	funType.ParameterMember = lo.FilterMap(f.ParameterMembers, func(i int64, _ int) (*ParameterMember, bool) {
+	f.typeMu.RLock()
+	ids := f.ParameterMembers
+	f.typeMu.RUnlock()
+	members := lo.FilterMap(ids, func(i int64, _ int) (*ParameterMember, bool) {
 		inst, ok := f.GetValueById(i)
 		if !ok {
 			return nil, false
 		}
 		return ToParameterMember(inst)
 	})
+	f.typeMu.Lock()
+	if len(ids) == len(f.ParameterMembers) {
+		funType.ParameterMember = members
+	}
+	f.typeMu.Unlock()
 	result := make(map[*Variable]*Parameter)
 	for n, p := range f.FreeValues {
 		p, ok := f.GetValueById(p)
@@ -355,7 +382,29 @@ func (f *Function) Finish() {
 		}
 	}
 
-	for variable, tse := range tmpSideEffects {
+	// Materializing a merged effect allocates a phi. Both the merges and
+	// their call-site application must retain the same order.
+	effects := lo.Keys(tmpSideEffects)
+	sort.Slice(effects, func(i, j int) bool {
+		a, b := effects[i], effects[j]
+		x, y := tmpSideEffects[a], tmpSideEffects[b]
+		if x.storeOrder != y.storeOrder {
+			return x.storeOrder < y.storeOrder
+		}
+		if x.Modify != y.Modify {
+			return x.Modify < y.Modify
+		}
+		if x.Name != y.Name {
+			return x.Name < y.Name
+		}
+		// Effects restored from a function type may have no lexical slot.
+		if a == nil || b == nil {
+			return a == nil && b != nil
+		}
+		return a.GetGlobalIndex() < b.GetGlobalIndex()
+	})
+	for _, variable := range effects {
+		tse := tmpSideEffects[variable]
 		vs := []Value{}
 		for _, ses := range f.SideEffectsReturn {
 			if value, ok := ses[variable]; ok {
@@ -366,25 +415,33 @@ func (f *Function) Finish() {
 			}
 		}
 		if len(vs) > 1 {
-			phi := f.builder.EmitPhi(variable.GetName(), vs)
+			name := tse.Name
+			if variable != nil {
+				name = variable.GetName()
+			}
+			phi := f.builder.EmitPhi(name, vs)
 			if phi != nil {
 				tse.Modify = phi.GetId()
+				tse.lexicalScopes = nil
 			}
 		}
 	}
 
-	for _, se := range tmpSideEffects {
+	for _, variable := range effects {
+		se := tmpSideEffects[variable]
 		modifyValue, ok := f.GetValueById(se.Modify)
 		if ok && modifyValue.GetBlock() != nil {
 			scope := modifyValue.GetBlock().ScopeTable
-			if ret := GetFristLocalVariableFromScopeAndParent(scope, se.Name); ret != nil {
-				if ret.GetLocal() {
-					continue
-				}
+			// A store through a reference formal modifies caller storage
+			// even when the formal itself is a lexical local.
+			throughParameter := se.isPointee()
+			if !throughParameter && GetFristLocalVariableFromScopeAndParent(scope, se.Name) != nil {
+				continue
 			}
-
+			if se.parameterMemberInner != nil && se.MemberCallKind == NoMemberCall && len(se.lexicalScopes) == 0 {
+				se.lexicalScopes = ssautil.ScopeNames[Value](scope)
+			}
 		}
-
 		ses = append(ses, se)
 	}
 
@@ -412,7 +469,8 @@ func (f *Function) Finish() {
 			if result.GetType().GetTypeKind() != ClassBluePrintTypeKind {
 				continue
 			}
-			for key, value := range result.GetAllMember() {
+			for _, pair := range GetLastWinsMemberPairs(result) {
+				key, value := pair.Key, pair.Member
 				if value == nil {
 					continue
 				}
@@ -453,6 +511,9 @@ func (f *Function) Finish() {
 			}
 		}
 	}
+	if len(ses) > 1 && f.builder.isBindLanguage() {
+		ses = distinctMemberEffects(ses)
+	}
 	funType.SetSideEffect(ses)
 	f.SetType(funType)
 	// The maps key every return-site variable, and those variables keep the body
@@ -460,4 +521,36 @@ func (f *Function) Finish() {
 	// SideEffectReturnSites so backends that run after Finish still see where a
 	// captured value has to be written back.
 	f.SideEffectsReturn = nil
+}
+
+// Two branch-local versions of a parameter member can resolve to the same
+// merged definition at return. The caller binds that write by parameter
+// position, member key and definition, independently of the local variable.
+// Keep lexical captures, pointer writes and distinct keys separate.
+func distinctMemberEffects(effects []*FunctionSideEffect) []*FunctionSideEffect {
+	same := func(a, b *FunctionSideEffect) bool {
+		if a == nil || b == nil || a.parameterMemberInner == nil || b.parameterMemberInner == nil ||
+			a.Kind != NormalSideEffect || b.Kind != a.Kind || a.Modify <= 0 || a.Modify != b.Modify ||
+			a.Name != b.Name || a.VerboseName != b.VerboseName || a.forceCreate != b.forceCreate {
+			return false
+		}
+		if a.MemberCallKind != ParameterMemberCall && a.MemberCallKind != MoreParameterMember {
+			return false
+		}
+		return a.MemberCallKey > 0 && *a.parameterMemberInner == *b.parameterMemberInner
+	}
+	var out []*FunctionSideEffect
+	for i := 1; i < len(effects); i++ {
+		if same(effects[i-1], effects[i]) {
+			if out == nil {
+				out = append(make([]*FunctionSideEffect, 0, len(effects)-1), effects[:i]...)
+			}
+		} else if out != nil {
+			out = append(out, effects[i])
+		}
+	}
+	if out != nil {
+		return out
+	}
+	return effects
 }

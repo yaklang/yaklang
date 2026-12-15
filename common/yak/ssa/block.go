@@ -293,6 +293,20 @@ func (b *BasicBlock) SetConditionInstID(instID int64) {
 	b.ConditionInst = instID
 }
 
+// Keep the build-time condition summary aligned with its terminator.
+// Condition is a separate reachability expression computed by block analysis.
+func (b *BasicBlock) replaceConditionOperand(inst, from, to int64) {
+	if b == nil {
+		return
+	}
+	b.conditionMu.Lock()
+	changed := b.ConditionInst == inst && replaceOperandIDs(b.ConditionValues, from, to)
+	b.conditionMu.Unlock()
+	if changed {
+		b.markPersistenceDirty()
+	}
+}
+
 func (b *BasicBlock) GetConditionValues() []int64 {
 	if b == nil {
 		return nil

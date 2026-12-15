@@ -803,6 +803,10 @@ func (ve *MemEditor) recalculateLineMappings() {
 }
 
 func (ve *MemEditor) GetTextFromOffset(offset1, offset2 int) string {
+	return ve.textAtOffsets(offset1, offset2, false)
+}
+
+func (ve *MemEditor) textAtOffsets(offset1, offset2 int, share bool) string {
 	start, end := utils.Min(offset1, offset2), utils.Max(offset1, offset2)
 	if start < 0 {
 		start = 0
@@ -810,10 +814,12 @@ func (ve *MemEditor) GetTextFromOffset(offset1, offset2 int) string {
 	if end > ve.safeSourceCode.Len() {
 		end = ve.safeSourceCode.Len()
 	}
-	if end <= 0 {
-		end = 0
+	if start >= end {
+		return ""
 	}
-	// return ve.sourceCode[start:end]
+	if share {
+		return ve.safeSourceCode.rangeSlice(start, end)
+	}
 	return ve.safeSourceCode.Slice2(start, end)
 }
 
@@ -827,6 +833,10 @@ func (ve *MemEditor) GetTextFromPosition(p1, p2 *Position) string {
 
 func (ve *MemEditor) GetTextFromPositionInt(startLine, startCol, endLine, endCol int) string {
 	return ve.GetTextFromOffset(ve.GetOffsetByPositionRaw(startLine, startCol), ve.GetOffsetByPositionRaw(endLine, endCol))
+}
+
+func (ve *MemEditor) rangeText(i *Range) string {
+	return ve.textAtOffsets(ve.GetOffsetByPosition(i.GetStart()), ve.GetOffsetByPosition(i.GetEnd()), true)
 }
 
 func (ve *MemEditor) GetTextFromRange(i *Range) string {

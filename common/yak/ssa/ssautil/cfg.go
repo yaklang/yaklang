@@ -134,6 +134,7 @@ func (i *IfStmt[T]) BuildFinish(
 
 // LoopStmt represents a loop statement.
 type LoopStmt[T versionedValue] struct {
+	BreakOnly    bool                        // the condition cannot transfer to the exit
 	MergeToEnd   []ScopedVersionedTableIF[T] // break, merge phi in exit
 	MergeToLatch []ScopedVersionedTableIF[T] // continue, merge phi in latch
 
@@ -236,7 +237,7 @@ func (l *LoopStmt[T]) Build(
 	end.CoverBy(l.header)
 
 	end.Merge(
-		true, true,
+		!l.BreakOnly, true,
 		mergeEnd,
 		l.MergeToEnd...,
 	)

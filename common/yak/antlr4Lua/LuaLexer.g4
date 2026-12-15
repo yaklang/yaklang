@@ -181,10 +181,10 @@ COMMENT
     : '--[' NESTED_STR ']' -> channel(HIDDEN)
     ;
 
-// The block-comment rule is longer for `--[[...]]`; keep line comments from
-// swallowing the trailing expression by rejecting the `--[` prefix here.
+// A single '[' (even followed by '=') is valid in a short comment.
+// Only a complete long-bracket opener switches to COMMENT.
 LINE_COMMENT
-    : '--' {p.GetInputStream().LA(1) != '['}? ~[\r\n]* -> channel(HIDDEN)
+    : '--' {p.startsLineComment()}? ~[\r\n]* -> channel(HIDDEN)
     ;
 
 WS

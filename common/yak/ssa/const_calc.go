@@ -224,7 +224,9 @@ func ReachingConstant(value Value) (*ConstInst, bool) {
 			}
 		}
 		current, ok := GetLatestMemberByKey(object, key)
-		if !ok || current != child {
+		// A spilled member is resolved through its owning object's store as a
+		// LazyInstruction. Compare its identity, not the wrapper with its payload.
+		if !ok || current != child && (child.GetId() <= 0 || current.GetId() != child.GetId()) {
 			return nil, false
 		}
 		child = object
@@ -541,7 +543,10 @@ func constValuesEqual(x, y *ConstInst) (equal bool, ok bool) {
 	if x.IsString() && y.IsString() {
 		return x.VarString() == y.VarString(), true
 	}
-	if x.IsBoolean() && y.IsBoolean() {
+	if x.GetTypeKind() == BooleanTypeKind || y.GetTypeKind() == BooleanTypeKind {
+		if !x.IsBoolean() || !y.IsBoolean() {
+			return false, false
+		}
 		return x.Boolean() == y.Boolean(), true
 	}
 	if x.GetTypeKind() == y.GetTypeKind() {

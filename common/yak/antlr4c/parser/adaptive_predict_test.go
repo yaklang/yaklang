@@ -50,12 +50,24 @@ func TestAdaptivePrediction(t *testing.T) {
 		"void f(void) { T *p = NULL; T *const q = NULL; T *r = {0}; }",
 		"void f(const uint8_t *data, size_t size) {}",
 		"CHECK(25)\nCHECK(125)\nvoid f(int n)\n{}",
+		"typedef int (__stdcall __stdcall *Callback)(int);",
+		"typedef int (__cdecl __cdecl *Visitor)(int);",
+		"typedef unsigned _BitInt(37) word;",
+		"int f(int x){return (unsigned _BitInt(13))x;}",
+		"int g(){return (_BitInt(27))1;}",
+		"struct Record {int a;} __attribute__((packed));",
+		"union Data {int n;} __attribute__((unused));",
+		"int n=sizeof(__attribute__((address_space(1))) int*);",
+		"float _Complex f(){return (__extension__ 1.0iF);}",
 	} {
 		antlrdifftest.Check(t, source, true, NewCLexer, NewCParser, (*CParser).CompilationUnit)
 	}
 	for _, source := range []string{
 		"int f(void) { if () return ; }",
 		"int f( { return 1;",
+		"typedef int (__cdecl __stdcall *Invalid)(int);",
+		"_BitInt() invalid;",
+		"struct S {int n;} __attribute__((packed);",
 	} {
 		antlrdifftest.Check(t, source, false, NewCLexer, NewCParser, (*CParser).CompilationUnit)
 	}
@@ -77,4 +89,27 @@ func BenchmarkPredictionCorpus(b *testing.B) {
 
 func TestFastPredictionBinding(t *testing.T) {
 	antlrdifftest.CheckFastPrediction(t, "int f(void) { return 1; }", predictionDispatch, predictStatement, NewCLexer, NewCParser, (*CParser).CompilationUnit)
+}
+
+func TestCDeclarationGrammar(t *testing.T) {
+	for _, src := range []string{
+		"struct Empty {}; enum __attribute__((packed)) Mode { Start, Stop };",
+		"typedef int __attribute__((aligned(8))) Slot; Slot value;",
+		"int __attribute__((noinline)) f(int x){return x;}",
+		"int (__stdcall *callback)(int); int (API ENTRY *other)(int);",
+		"_Static_assert(sizeof(int) >= 2, \"int\");",
+		"void save(struct Box *p, int n) {p->inner.x=n; p->other->x=n;}",
+		"int check(void){ return __builtin_available(iOS 13, *); }",
+		"void f(void){ if (__builtin_available(macOS 10.14.1, iOS 11.0, *)) g(); }",
+	} {
+		antlrdifftest.Check(t, src, true, NewCLexer, NewCParser, (*CParser).CompilationUnit)
+	}
+	for _, src := range []string{
+		"int f(void){ return normal(Platform 1, *); }",
+		"int f(void){return __builtin_available(iOS 13, );}",
+		"void g(int n){n=;}",
+		"struct Invalid { int ;",
+	} {
+		antlrdifftest.Check(t, src, false, NewCLexer, NewCParser, (*CParser).CompilationUnit)
+	}
 }

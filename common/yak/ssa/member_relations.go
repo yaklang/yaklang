@@ -109,6 +109,7 @@ func SetObjectKeyPairs(member Value, pairs []ObjectKeyPair) {
 	value := member.getAnValue()
 	value.relationsMu.Lock()
 	value.owners = replacement.owners
+	value.markPersistenceDirty()
 	value.relationsMu.Unlock()
 }
 
@@ -126,7 +127,19 @@ func SetMemberPairs(object Value, pairs []MemberPair) {
 	value := object.getAnValue()
 	value.relationsMu.Lock()
 	value.members = replacement.members
+	value.markPersistenceDirty()
 	value.relationsMu.Unlock()
+}
+
+// MemberPairCount allows bounded traversals to check fanout before
+// resolving any of the key and value records from persistent storage.
+func MemberPairCount(object Value) int {
+	if !utils.IsNil(object) {
+		if v := object.getAnValue(); v != nil {
+			return len(v.snapshotMemberPairs())
+		}
+	}
+	return 0
 }
 
 func GetMemberPairs(object Value) []MemberPair {
@@ -245,4 +258,50 @@ func BindMemberRelation(object, member Value, key Value) {
 	}
 	object.AddMember(key, member)
 	member.AddObjectKeyPair(object, key)
+}
+
+// BindImportMembers populates one import namespace during the synchronous
+// deferred binding pass. ExportValue visits each name once. Snapshot the
+// existing names once as well, so an import with N exports does not resolve
+// and stringify the growing list of N members for every insertion.
+func (b *FunctionBuilder) BindImportMembers(namespace Value, lib *Program, exported func(string) bool) {
+	if b == nil || lib == nil || lib.ExportValue == nil || utils.IsNil(namespace) {
+		return
+	}
+	pairs := GetMemberPairs(namespace)
+	present := make(map[string]struct{}, len(pairs))
+	for _, p := range pairs {
+		key, ok := ToConstInst(p.Key)
+		if !ok || key.Const == nil {
+			present = nil
+			break
+		}
+		name, ok := key.GetRawValue().(string)
+		if !ok || name == "" {
+			present = nil
+			break
+		}
+		present[name] = struct{}{}
+	}
+	lib.ExportValue.ForEach(func(name string, member Value) bool {
+		if name == "" || (exported != nil && !exported(name)) || utils.IsNil(member) {
+			return true
+		}
+		// Dynamic and mixed keys retain the general name and key-identity rules.
+		if present == nil {
+			if _, bound := GetLatestMemberByKeyString(namespace, name); !bound {
+				BindMemberRelation(namespace, member, b.EmitConstInstPlaceholder(name))
+			}
+			return true
+		}
+		if _, exists := present[name]; exists {
+			return true
+		}
+		key := b.EmitConstInstPlaceholder(name)
+		if key != nil {
+			namespace.AddMember(key, member)
+			member.AddObjectKeyPair(namespace, key)
+		}
+		return true
+	})
 }

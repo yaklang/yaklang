@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync/atomic"
 
+	sf "github.com/yaklang/yaklang/common/syntaxflow/sfvm"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
@@ -31,14 +32,19 @@ const (
 var errRecursiveDepth = fmt.Errorf("recursive call is over 10000, stop it")
 
 type AnalyzeContext struct {
+	capturedFunctions map[resolvedInstKey]*ssa.Function
+	indexedReads      map[resolvedInstKey][]ssa.MemberPair
 	// Self
-	Self       *Value
-	direct     AnalysisType
-	config     *OperationConfig
-	untilMatch Values
+	Self           *Value
+	direct         AnalysisType
+	config         *OperationConfig
+	untilMatch     Values
+	matchedSymbols map[sf.InstructionKey]struct{}
+	transfer       *callContinuation
 	// recursive depth limited
 	depth               int
 	reachedDepthLimited bool
+	interruption        DataflowInterruption
 	// cross process manager
 	*processAnalysisManager
 	//object
@@ -65,11 +71,15 @@ type AnalyzeContext struct {
 	// descent, and memberWidenBudget caps how many widenings one descent may
 	// perform. The memo keeps a read reached by several paths to a single
 	// widening; the budget bounds a chain of widenings across different reads.
-	widenedMembers    map[memberWidenKey]struct{}
-	memberWidenBudget int
+	widenedMembers     map[memberWidenKey]struct{}
+	memberWidenBudget  int
+	activePackageField string // Avoid re-expanding the same slot at each writer.
+
+	// Several phi nodes can share the same switch and invocation.
+	switchArms map[switchSite]int
 
 	// savedPath map[*Value]struct{}
-	recursiveStatusIsLeaf *utils.Stack[node]
+	path []node
 
 	// resolvedInstCache memoizes the resolved underlying instruction for each
 	// (program, inst-id) touched during THIS descent (one GetTopDefs /
@@ -149,8 +159,10 @@ type resolvedInstKey struct {
 }
 
 type node struct {
-	leaf bool
-	node *Value
+	linked  bool
+	resumed bool
+	leaf    bool
+	node    *Value
 }
 
 func (a *AnalyzeContext) structAllowValue(v *Value) bool {
@@ -210,9 +222,7 @@ func (a *AnalyzeContext) beginMemberWiden(v *Value) bool {
 	if a.memberWidenBudget == 0 && a.widenedMembers == nil {
 		a.memberWidenBudget = memberWidenLimit
 	}
-	if a.memberWidenBudget <= 0 {
-		return false
-	}
+
 	// The visited set of a descent is path-scoped, so the same instruction is
 	// reached again through a different path with a fresh *Value wrapper. Key
 	// on the underlying instruction instead of the wrapper, otherwise the read
@@ -222,6 +232,10 @@ func (a *AnalyzeContext) beginMemberWiden(v *Value) bool {
 		key.program = prog
 	}
 	if _, done := a.widenedMembers[key]; done {
+		return false
+	}
+	if a.memberWidenBudget <= 0 {
+		a.interrupted(DataflowFanoutLimit)
 		return false
 	}
 	if a.widenedMembers == nil {
@@ -264,7 +278,6 @@ func NewAnalyzeContext(opt ...OperationOption) *AnalyzeContext {
 		config:                 NewOperations(opt...),
 		depth:                  -1,
 		callStack:              utils.NewStack[*ssa.Call](),
-		recursiveStatusIsLeaf:  utils.NewStack[node](),
 	}
 	if dataflowTraceEnabled {
 		actx.widen = &widenTrace{}
@@ -382,7 +395,13 @@ func (a *AnalyzeContext) boundCallable(callee ssa.Value, caller *ssa.Call) ssa.V
 		}
 		index := parameter.FormalParameterIndex
 		if index >= 0 && index < len(caller.Args) {
-			value, _ := a.getResolvedValue(caller, caller.Args[index])
+			id := caller.Args[index]
+			if target := caller.Binding[ssa.CallableArgumentBinding(index)]; target > 0 {
+				if owner := parameter.GetFunc(); owner != nil && owner.GetId() == caller.Method {
+					id = target
+				}
+			}
+			value, _ := a.getResolvedValue(caller, id)
 			return value
 		}
 	}
@@ -411,8 +430,8 @@ func (a *AnalyzeContext) uniqueCallableArgument(parameter *ssa.Parameter) (*ssa.
 		if !ok || call.Method != owner.GetId() {
 			return nil, true
 		}
-		fn, ok := ssa.ToFunction(a.boundCallable(parameter, call))
-		if !ok || (target != nil && target.GetId() != fn.GetId()) {
+		fn := a.knownCallable(a.boundCallable(parameter, call))
+		if fn == nil || (target != nil && target.GetId() != fn.GetId()) {
 			return nil, true
 		}
 		target = fn
@@ -444,8 +463,33 @@ func (a *AnalyzeContext) resolveCallable(call *ssa.Call, value ssa.Value) *ssa.F
 	if frame := a.getLastCauseCall(TopDefAnalysis); frame != nil {
 		if caller, ok := ssa.ToCall(frame.getValue()); ok {
 			if actual := a.boundCallable(value, caller); !utils.IsNil(actual) {
-				fn, _ := ssa.ToFunction(actual)
-				return indirect(fn)
+				// A callback may pass through several formals. Only follow
+				// frames whose callee declares this parameter, never an unrelated
+				// call which happens to have an argument in the same position.
+				// Walk a copy of the linked stack once. Repeated indexed
+				// lookups would rescan the prefix for every forwarding frame.
+				frames := *a.causeStack
+				frames.Pop()
+				for !frames.IsEmpty() {
+					p, ok := ssa.ToParameter(actual)
+					if !ok || p.IsFreeValue || p.GetFunc() == nil {
+						break
+					}
+					frame := frames.Pop()
+					if frame == nil {
+						break
+					}
+					outer, ok := ssa.ToCall(frame.getValue())
+					if !ok || outer.Method != p.GetFunc().GetId() {
+						break
+					}
+					next := a.boundCallable(p, outer)
+					if utils.IsNil(next) {
+						break
+					}
+					actual = next
+				}
+				return indirect(a.knownCallable(actual))
 			}
 		}
 	} else if formal {
@@ -454,14 +498,13 @@ func (a *AnalyzeContext) resolveCallable(call *ssa.Call, value ssa.Value) *ssa.F
 		}
 	}
 	if !formal {
-		return nil
+		return indirect(a.knownCallable(value))
 	}
 	if ref, ok := ssa.ToFunction(value.GetReference()); ok {
 		return indirect(ref)
 	}
 	if parameter.IsFreeValue {
-		fn, _ := ssa.ToFunction(parameter.GetDefault())
-		return indirect(fn)
+		return indirect(a.lexicalFunction(parameter))
 	}
 	return nil
 }
@@ -516,55 +559,29 @@ func saveDataflowPath(direct AnalysisType, from, to *Value) {
 const maxSavedPathEdges = 200000
 
 func (a *AnalyzeContext) SavePath(result Values) {
-	if a.recursiveStatusIsLeaf.Len() > 1000 {
+	last := len(a.path) - 1
+	if last < 1 || !a.path[last].leaf || a.savedPathEdges >= maxSavedPathEdges {
 		return
 	}
-	// Total-edge cap: stop building the path edge graph once the descent has
-	// recorded maxSavedPathEdges. Path display truncates; the rule's match/alert
-	// result (computed from opcode value-sets, not the edge graph) is unaffected.
-	if a.savedPathEdges >= maxSavedPathEdges {
-		return
-	}
-	shouldSave := func() bool {
-		return a.recursiveStatusIsLeaf.Peek().leaf
-	}
-	for _, ret := range result {
-		if shouldSave() {
-			// if len(ret.PrevDataflowPath) == 0 {
-			// log.Error("========================")
-			{
-				// log.Errorf("Ret [%v] StackValue: %v", ret, a.recursiveStatusIsLeaf.Values())
-				size := a.recursiveStatusIsLeaf.Len()            // [current, ..... , origin]
-				current := a.recursiveStatusIsLeaf.PeekN(0).node // current
-				if !ValueCompare(current, ret) {
-					return
-				}
-				for i := 0; i < size; i++ {
-					prev := a.recursiveStatusIsLeaf.PeekN(i).node //
-					// log.Errorf("Value[%v] prev [%v]", current, prev)
-					saveDataflowPath(a.direct, prev, current)
-					a.savedPathEdges++
-					current = prev
-				}
-			}
-			// log.Error("========================")
-
-			// log.Errorf("node: %v", node)
-			// cause
-			// cause := actx.causeStack.Values()
-			// _ = cause
-			// log.Errorf("cause: %v", cause)
-
-			// call stack
-			// callStack := actx.callStack.Values()
-			// _ = callStack
-			// log.Errorf("call stack : %v", callStack)
-
-			// ret.PrevDataflowPath = append(ret.PrevDataflowPath, node...)
-			// ret.SetDataflowPath = true
+	for _, v := range result {
+		if !ValueCompare(a.path[last].node, v) {
+			continue
 		}
+		// Live frames form one path. Once its prefix has been linked by
+		// another leaf, walking it again can only add duplicate edges. In
+		// particular, walking a long chain must not require repeated PeekN
+		// scans or silently discard it at an arbitrary depth.
+		for i := last; i > 0 && a.savedPathEdges < maxSavedPathEdges; i-- {
+			child, parent := &a.path[i], &a.path[i-1]
+			if child.linked || parent.resumed {
+				break
+			}
+			saveDataflowPath(a.direct, parent.node, child.node)
+			child.linked = true
+			a.savedPathEdges++
+		}
+		return
 	}
-
 }
 
 // check determines whether to switch the analysis stack based on cross-process and intra-process analysis.
@@ -573,6 +590,9 @@ func (a *AnalyzeContext) SavePath(result Values) {
 //   - needExit: A boolean indicating whether the analysis should exit early.
 //   - recoverStack: A function to restore the state of the analysis stack if needed.
 func (a *AnalyzeContext) check(v *Value) (needExit bool, recoverStack func()) {
+	if v.IsCall() && a.unresolvedFieldRead(v) {
+		a.interrupted(DataflowUnresolvedProjection)
+	}
 	defer func() {
 		a.needRollBack = false
 	}()
@@ -582,16 +602,18 @@ func (a *AnalyzeContext) check(v *Value) (needExit bool, recoverStack func()) {
 		return true, recoverCrossProcess
 	}
 	// 过程内分析
-	prev := a.recursiveStatusIsLeaf.Pop()
-	prev.leaf = false
-	a.recursiveStatusIsLeaf.Push(prev)          // prev status is false, because it have next recursive
-	a.recursiveStatusIsLeaf.Push(node{true, v}) // current status is true
+	n := len(a.path)
+	if n > 0 {
+		a.path[n-1].leaf = false
+	}
+	a.path = append(a.path, node{leaf: true, node: v})
 
 	needVisited, recoverIntraProcess := a.valueShould(v)
 	recoverStack = func() {
 		recoverCrossProcess()
 		recoverIntraProcess()
-		a.recursiveStatusIsLeaf.Pop()
+		a.path[n] = node{}
+		a.path = a.path[:n]
 	}
 	if !needVisited {
 		return true, recoverStack
@@ -612,6 +634,7 @@ func (a *AnalyzeContext) check(v *Value) (needExit bool, recoverStack func()) {
 	// exceeded it also cancels the rule ctx (budget.cancel) so execRule / other
 	// native loops bail via their existing ctx.Done() checks.
 	if a.exceedsWorkBudget(v) {
+		a.interrupted(DataflowWorkLimit)
 		a.reachedDepthLimited = true
 		return
 	}
@@ -619,17 +642,20 @@ func (a *AnalyzeContext) check(v *Value) (needExit bool, recoverStack func()) {
 	// if !utils.InGithubActions() {
 	if a.IsRecursiveLimit() {
 		log.Warnf("recursive visit limit reached (%d), stop descent", recursiveStackLimit)
+		a.interrupted(DataflowVisitLimit)
 		a.reachedDepthLimited = true
 		return
 	}
 	// }
 	if a.depth > 0 && a.config.MaxDepth > 0 && a.depth > a.config.MaxDepth {
 		log.Warnf("reached depth limit,stop it")
+		a.interrupted(DataflowDepthLimit)
 		a.reachedDepthLimited = true
 		return
 	}
 	if a.depth < 0 && a.config.MinDepth < 0 && a.depth < a.config.MinDepth {
 		log.Warnf("reached depth limit,stop it")
+		a.interrupted(DataflowDepthLimit)
 		a.reachedDepthLimited = true
 		return
 	}
@@ -637,6 +663,7 @@ func (a *AnalyzeContext) check(v *Value) (needExit bool, recoverStack func()) {
 	ctx := a.getContext()
 	select {
 	case <-ctx.Done():
+		a.interrupted(DataflowCancelled)
 		return true, recoverStack
 	default:
 	}
@@ -680,6 +707,22 @@ func (a *AnalyzeContext) hook(i *Value) error {
 func (a *AnalyzeContext) isUntilNode(v *Value) bool {
 	if a.config.UntilNode != nil {
 		if a.config.UntilNode(v) {
+			if v.IsCall() && a.excludedByGuard(v.getValue()) {
+				return false
+			}
+			if a.config.symbolTargets != nil {
+				if key, ok := sf.InstructionKeyOf(v); ok {
+					if _, target := a.config.symbolTargets[key]; target {
+						if _, found := a.matchedSymbols[key]; found {
+							return true
+						}
+						if a.matchedSymbols == nil {
+							a.matchedSymbols = make(map[sf.InstructionKey]struct{})
+						}
+						a.matchedSymbols[key] = struct{}{}
+					}
+				}
+			}
 			a.untilMatch = append(a.untilMatch, v)
 			return true
 		} else {
@@ -763,4 +806,37 @@ func (g *AnalyzeContext) AllowIgnoreCallStack() bool {
 		return false
 	}
 	return g.config.AllowIgnoreCallStack
+}
+
+// A lookup can consume a pending field when it resolves it against an
+// earlier object. An unresolved lookup must still release its own frame
+// before a sibling input is visited. Never pop an enclosing lookup.
+func (a *AnalyzeContext) finishMemberRead(frame *objectItem) {
+	if frame != nil && a.CurrentObjectStack() == frame {
+		a.popObject()
+	}
+}
+
+// The general walk cuts repeated recursive edges. Report unresolved
+// inputs before that boundary, even on a visited edge. A forward search
+// following a return already has the result and does not read inputs.
+func (a *AnalyzeContext) unresolvedFieldRead(v *Value) bool {
+	if a.direct == BottomUseAnalysis {
+		prev := a.peekNode()
+		if prev == nil || prev.IsReturn() || ValueCompare(v, a.Self) {
+			return false
+		}
+	}
+	call, ok := ssa.ToCall(v.getValue())
+	if !ok || !(call.HasDeferredMembers() || a.recursiveFieldCall(call)) {
+		return false
+	}
+	if a.config != nil {
+		if id, ok := sf.InstructionKeyOf(v); ok {
+			if _, target := a.config.symbolTargets[id]; target {
+				return false
+			}
+		}
+	}
+	return true
 }

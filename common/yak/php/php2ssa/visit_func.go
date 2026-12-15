@@ -26,6 +26,9 @@ func (y *builder) VisitFunctionDeclaration(raw phpparser.IFunctionDeclarationCon
 	_ = isRef
 	funcName := i.CallableIdentifier().GetText()
 	newFunction := y.NewFunc(funcName)
+	y.registerFunction(funcName, newFunction)
+	y.recordRefParams(newFunction, i.FormalParameterList())
+
 	variable := y.CreateVariable(funcName)
 	y.AssignVariable(variable, newFunction)
 	y.GetProgram().SetExportValue(funcName, newFunction)
@@ -163,21 +166,21 @@ func (y *builder) VisitLambdaFunctionExpr(raw phpparser.ILambdaFunctionExprConte
 	if i == nil {
 		return nil
 	}
-	if i.Ampersand() != nil {
-
-		//	doSomethings 在闭包中，不需要做其他特殊处理
-	}
-	funcName := ""
-	newFunc := y.NewFunc(funcName)
-
-	//todo: 还有问题，"类"闭包在类中还有问题
+	newFunc := y.NewFunc("")
+	y.recordRefParams(newFunc, i.FormalParameterList())
 	y.FunctionBuilder = y.PushFunction(newFunc)
 	{
 		y.VisitLambdaFunctionUseVars(i.LambdaFunctionUseVars())
 		y.VisitFormalParameterList(i.FormalParameterList())
 		y.SetType(y.VisitTypeHint(i.TypeHint()))
-		y.VisitBlockStatement(i.BlockStatement())
-		y.VisitExpression(i.Expression())
+		if expr := i.Expression(); expr != nil {
+			y.CaptureByValue = func(name string) bool { return len(name) > 1 && name[0] == '$' }
+			if value := y.VisitExpression(expr); value != nil && !y.IsBlockFinish() {
+				y.EmitReturn([]ssa.Value{value})
+			}
+		} else {
+			y.VisitBlockStatement(i.BlockStatement())
+		}
 		y.Finish()
 	}
 	y.FunctionBuilder = y.PopFunction()
@@ -210,25 +213,14 @@ func (y *builder) VisitLambdaFunctionUseVar(raw phpparser.ILambdaFunctionUseVarC
 	if i == nil {
 		return nil
 	}
-	current := y.SupportClosure
-	y.SupportClosure = true
-	defer func() {
-		y.SupportClosure = current
-	}()
+	if i.VarName() == nil {
+		return nil
+	}
+	name := i.VarName().GetText()
 	if i.Ampersand() != nil {
-		y.FunctionBuilder.AddCaptureFreevalue(i.VarName().GetText())
-		//if !utils.IsNil(value) {
-		//	freeValue := y.BuildFreeValue(i.VarName().GetText())
-		//	p, ok := ssa.ToParameter(value)
-		//	if ok && p.GetDefault() != nil {
-		//		freeValue.SetDefault(p.GetDefault())
-		//	}
-		//	freeValue.SetType(value.GetType())
-		//}
+		y.AddCaptureFreevalue(name)
 	} else {
-		value := y.PeekValue(i.VarName().GetText())
-		variable := y.CreateLocalVariable(i.VarName().GetText())
-		variable.Assign(value)
+		y.CaptureValue(name)
 	}
 	return nil
 }

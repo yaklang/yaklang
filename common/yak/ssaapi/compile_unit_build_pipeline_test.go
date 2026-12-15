@@ -173,3 +173,84 @@ func TestCompileUnitPipelineCancellationJoinsRunningBuild(t *testing.T) {
 	close(release)
 	require.ErrorIs(t, <-finished, context.Canceled)
 }
+
+func TestCompileUnitSharedOwnerWaitsForAllImports(t *testing.T) {
+	for _, sibling := range []string{"shared", "other"} {
+		t.Run(sibling, func(t *testing.T) {
+			p := newPipelineTestProgram(t, "shared", "other", "dep", "consumer")
+			var libs []*ssa.CompileUnit
+			for _, u := range p.CompileUnits {
+				u.DeclaredLibrary = true
+				libs = append(libs, u)
+			}
+			extra := &ssa.CompileUnit{Key: "dir:second", LibraryName: sibling, DeclaredLibrary: true}
+			p.CompileUnits = append(p.CompileUnits, extra)
+			plan := &UnitPlan{
+				Order: [][]*CompileUnit{{libs[0]}, {libs[2]}, {extra}, {libs[3]}},
+				Edges: []UnitRef{{From: extra.Key, To: libs[2].Key}, {From: libs[3].Key, To: libs[0].Key}},
+			}
+			batch := compileUnitExecutionBatch{unitKeys: []string{libs[0].Key, libs[2].Key, extra.Key, libs[3].Key}}
+			nodes := compileUnitBuildNodes(p, plan, batch)
+			if sibling == "shared" {
+				require.Len(t, nodes, 3)
+				require.Equal(t, []string{libs[2].Key}, nodes[0].keys)
+				require.ElementsMatch(t, []string{libs[0].Key, extra.Key}, nodes[1].keys)
+				require.Len(t, nodes[1].libraries, 1)
+				require.Equal(t, 1, nodes[1].remaining)
+				require.Equal(t, []int{2}, nodes[1].dependents)
+			} else {
+				require.Len(t, nodes, 4)
+				require.Equal(t, 0, nodes[0].remaining)
+				require.Equal(t, 1, nodes[2].remaining)
+			}
+			require.Len(t, plan.Edges, 2)
+			require.Len(t, plan.Order, 4)
+		})
+	}
+}
+
+func TestCompileUnitPipelinePreservesCycleOrder(t *testing.T) {
+	for _, workers := range []int{1, 2, 4} {
+		for _, names := range [][]string{{"a", "b"}, {"b", "a"}, {"c", "a", "b"}} {
+			prog := newPipelineTestProgram(t, names...)
+			plan, batch := pipelineTestPlan(names)
+			units := make(map[string]*CompileUnit)
+			var edges []UnitRef
+			built := make(chan string, len(names))
+			for i, group := range plan.Order {
+				key := group[0].Key
+				units[key] = group[0]
+				next := plan.Order[(i+1)%len(plan.Order)][0].Key
+				edges = append(edges, UnitRef{From: key, To: next})
+				prog.ProgramForCompileUnit(key).NewFunction("work").AddLazyBuilder(func() { built <- key })
+			}
+			plan = topoCompileUnits(units, edges, false)
+			require.Len(t, plan.Order, 1)
+			peak, err := buildCompileUnitPipeline(context.Background(), prog, plan, batch, workers)
+			require.NoError(t, err)
+			require.Equal(t, 1, peak)
+			require.Len(t, built, len(names))
+			for _, u := range plan.Order[0] {
+				require.Equal(t, u.Key, <-built)
+			}
+		}
+	}
+}
+
+func TestIndependentWavesKeepOwnerOrder(t *testing.T) {
+	for _, names := range [][]string{{"a", "b"}, {"b", "c", "a"}, {"a", "c", "b"}} {
+		prog := newPipelineTestProgram(t, names...)
+		plan, batch := pipelineTestPlan(names)
+		last := len(plan.Order) - 1
+		plan.Order[last-1] = append(plan.Order[last-1], plan.Order[last]...)
+		plan.Order = plan.Order[:last]
+		nodes := compileUnitBuildNodes(prog, plan, batch)
+		require.Len(t, nodes, len(names))
+		for i, node := range nodes {
+			require.Zero(t, node.remaining)
+			require.Equal(t, []string{"java:" + names[i]}, node.keys)
+			require.Len(t, node.libraries, 1)
+		}
+		require.Len(t, plan.Order[last-1], 2)
+	}
+}

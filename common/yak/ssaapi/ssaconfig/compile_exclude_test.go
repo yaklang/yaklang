@@ -359,3 +359,31 @@ func BenchmarkMatchCompiled(b *testing.B) {
 		}
 	})
 }
+
+func TestCppIncludeTreeExclusions(t *testing.T) {
+	for _, dir := range []string{"include", "includes"} {
+		root := "lib/" + dir
+		for _, name := range []string{root, root + "/lib.h", root + "/sub/api.hpp"} {
+			require.True(t, BuildCompileExcludeFunc(nil, "", true)(name))
+			require.True(t, BuildLanguageCompileExcludeFunc(PHP, nil, "", true)(name))
+			require.False(t, BuildLanguageCompileExcludeFunc(CPP, nil, "", true)(name))
+			require.True(t, BuildLanguageCompileExcludeFunc(CPP, []string{"**" + dir + "/**"}, "", true)(name))
+		}
+	}
+	for _, name := range []string{"vendor/include/internal.h", "include/tests/unused.h", "out/a.hpp"} {
+		require.True(t, BuildLanguageCompileExcludeFunc(CPP, nil, "", true)(name))
+	}
+}
+
+func TestGoSourcePackageExclusions(t *testing.T) {
+	defaults := BuildLanguageCompileExcludeFunc(GO, nil, "", true)
+	for _, name := range []string{"cache", "cache/policy.go", "domain/cache/cache.go", "pkg/memcache", "a/caches/api.go"} {
+		require.False(t, defaults(name), name)
+		require.True(t, BuildCompileExcludeFunc(nil, "", true)(name), name)
+	}
+	for _, name := range []string{".cache", "tmpfiles/.cache/data.go", ".caches/cache.go", "src/.caches", "vendor/cache/third.go", "go/pkg/mod/x/cache/file.go", "cache/item_test.go", "pkg/__pycache__/entry.go"} {
+		require.True(t, defaults(name), name)
+	}
+	require.True(t, BuildLanguageCompileExcludeFunc(GO, []string{"**cache/**"}, "", true)("core/cache/use.go"))
+	require.False(t, BuildLanguageCompileExcludeFunc(GO, nil, "", false)(".cache/pkg/x.go"))
+}

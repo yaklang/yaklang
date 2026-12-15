@@ -37,6 +37,7 @@ func (prog *Program) OffsetRLock() {
 		prog.offsetMu.Unlock()
 	}
 }
+
 func (prog *Program) OffsetRUnlock() { prog.offsetMu.RUnlock() }
 
 func (item *OffsetItem) GetVariable() *Variable {
@@ -96,6 +97,9 @@ func (prog *Program) SetOffsetVariable(v *Variable, r *memedit.Range) {
 	}
 	endOffset := r.GetEndOffset()
 
+	// A spilled variable may reload an IR row and update this same table.
+	// Resolve it outside offsetMu and recheck precedence under the lock.
+	value := v.GetValue()
 	prog.offsetMu.Lock()
 	defer prog.offsetMu.Unlock()
 	// If it already exists, then the trust range is smaller
@@ -104,7 +108,7 @@ func (prog *Program) SetOffsetVariable(v *Variable, r *memedit.Range) {
 	}
 
 	prog.appendOffsetLocked(endOffset)
-	value := v.GetValue()
+
 	prog.OffsetMap[endOffset] = &OffsetItem{
 		variable:    v,
 		value:       value,
@@ -171,9 +175,15 @@ func offsetValueID(value Value) int64 {
 // Items that still hold a value or a variable stay, as does anything outside a
 // DBWrite compile: the IDE path reads GetValueByOffset off this map.
 func (prog *Program) TrimPersistedOffsetMap() int {
-	if prog == nil {
+	if prog == nil || prog.Cache == nil || prog.Cache.instructions == nil || prog.Cache.instructions.mode != ProgramCacheDBWrite {
 		return 0
 	}
+	trimmed := 0
+	prog.visitCompilationGraph(func(p *Program) { trimmed += p.trimReleasedOffsets() })
+	return trimmed
+}
+
+func (prog *Program) trimReleasedOffsets() int {
 	prog.offsetMu.Lock()
 	defer prog.offsetMu.Unlock()
 	if len(prog.OffsetMap) == 0 {
@@ -191,13 +201,24 @@ func (prog *Program) TrimPersistedOffsetMap() int {
 			trimmed++
 		}
 	}
-	if trimmed > 0 {
-		prog.OffsetSortedSlice = prog.OffsetSortedSlice[:0]
-		for offset := range prog.OffsetMap {
-			prog.OffsetSortedSlice = append(prog.OffsetSortedSlice, offset)
-		}
-		sort.Ints(prog.OffsetSortedSlice)
-		prog.offsetsUnsorted = false
+	if trimmed == 0 {
+		return 0
 	}
+	// Deleting a map entry does not release its bucket array. Compact it
+	// when most offsets are gone, then defer sorting until a reader asks.
+	if trimmed >= len(prog.OffsetMap) {
+		offsets := make(map[int]*OffsetItem, len(prog.OffsetMap))
+		for pos, item := range prog.OffsetMap {
+			offsets[pos] = item
+		}
+		prog.OffsetMap = offsets
+		prog.OffsetSortedSlice = make([]int, 0, len(offsets))
+	} else {
+		prog.OffsetSortedSlice = prog.OffsetSortedSlice[:0]
+	}
+	for pos := range prog.OffsetMap {
+		prog.OffsetSortedSlice = append(prog.OffsetSortedSlice, pos)
+	}
+	prog.offsetsUnsorted = len(prog.OffsetSortedSlice) > 1
 	return trimmed
 }

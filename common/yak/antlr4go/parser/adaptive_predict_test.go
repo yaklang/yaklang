@@ -8,6 +8,8 @@ import (
 
 func TestAdaptivePrediction(t *testing.T) {
 	for _, source := range []string{
+		"package p\nvar x = 00089i + 0_8_9i\n",
+		"package p\nvar x = 0X_A_B + 1_234 + 0b_0_1 + 0o_7\n",
 		"package p\nfunc f(a []int, n int) int { if len(a) > n { return a[len(a)-1] }; return n }\n",
 		"package p\nfunc f(t pkg.T) (pkg.T, error) { return t, nil }\n",
 		"package p\nfunc f(x *pkg.T) int { y := 2; y++; return y }\n",
@@ -26,6 +28,8 @@ func TestAdaptivePrediction(t *testing.T) {
 		antlrdifftest.Check(t, source, true, NewGoLexer, NewGoParser, (*GoParser).SourceFile)
 	}
 	for _, source := range []string{
+		"package p\nvar x = 00089\n",
+		"package p\nvar x = 0__89i\n",
 		"package p\nfunc f(x *pkg.) {}\n",
 		"package p\nfunc f() { x := ; y++ }\n",
 	} {

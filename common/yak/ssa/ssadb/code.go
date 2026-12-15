@@ -392,3 +392,15 @@ func DeleteIrCode(DB *gorm.DB, id ...int64) error {
 		return nil
 	})
 }
+
+// RemoveProgramInstructionRows removes instruction IDs within one build.
+// IrCode.ID is the database primary key, while references in SSA, offsets
+// and indices use (program_name, code_id). Only the latter is valid here.
+// The caller owns the exact writable shard and has drained its savers.
+func RemoveProgramInstructionRows(db *gorm.DB, program string, ids []int64) error {
+	targets := make(map[int64]int64, len(ids))
+	for _, id := range ids {
+		targets[id] = 0
+	}
+	return RemapProgramInstructionRows(db, program, targets, ids)
+}

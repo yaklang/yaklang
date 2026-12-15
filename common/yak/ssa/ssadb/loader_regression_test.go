@@ -196,7 +196,7 @@ func TestYieldIrCodesPreloadsRelationsBeforeDecode(t *testing.T) {
 // setupA3ConstDB creates a fresh file-backed DB via consts.CreateSSAProjectDatabaseRaw
 // (SQLiteExtend driver, which registers the `regexp` SQL function used by the
 // ConstType REGEXP path in production).
-func setupA3ConstDB(t *testing.T) *gorm.DB {
+func setupA3ConstDB(t testing.TB) *gorm.DB {
 	t.Helper()
 	oldDB := GetDB()
 	dir := t.TempDir()

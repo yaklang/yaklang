@@ -164,3 +164,32 @@ f
 		)
 	})
 }
+
+func TestBashCommandEnvironmentAndExpansions(t *testing.T) {
+	for _, tc := range []struct{ name, binding, during string }{
+		{"temporary list is text", `x=(one "two three")`, `"(one two three)"`},
+		{"subscript inside list is text", `x=([key]=7)`, `"([key]=7)"`},
+		{"invalid environment name keeps original", `x[1 + 1]=bad`, `"previous"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ssatest.CheckSyntaxFlow(t, `x=previous; f() { during "$x"; }; `+tc.binding+` f; after "$x"`,
+				`during(* #-> as $v); after(* as $end)`, map[string][]string{
+					"v": {`"during"`, tc.during}, "end": {`"after"`, `"previous"`},
+				}, bashLanguage)
+		})
+	}
+	t.Run("count prefix removal", func(t *testing.T) {
+		ssatest.CheckSyntaxFlow(t, `set -- 1 2; observe "${##2}" "${###2}" "${##3}"`,
+			`observe(* as $v)`, map[string][]string{"v": {`"observe"`, `""`, `""`, `"2"`}}, bashLanguage)
+	})
+	t.Run("array slice arithmetic", func(t *testing.T) {
+		ssatest.CheckSyntaxFlow(t, `a=(first second); observe "${a[@]: }" sep "${a[@]: : }" end "${a[@]:: }"`,
+			`observe(* as $v)`, map[string][]string{"v": {`"observe"`, `"first"`, `"second"`, `"sep"`, `"end"`}}, bashLanguage)
+	})
+	t.Run("local expanded between assignments", func(t *testing.T) {
+		ssatest.CheckSyntaxFlow(t, `x=outer; f(){ key=x=17; local a=1 $key b=2; observe "$a" "$x" "$b"; }; f; after "$x"`,
+			`observe(* as $v); after(* as $end)`, map[string][]string{
+				"v": {`"observe"`, `"1"`, `"17"`, `"2"`}, "end": {`"after"`, `"outer"`},
+			}, bashLanguage)
+	})
+}

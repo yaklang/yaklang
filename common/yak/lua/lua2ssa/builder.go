@@ -3,6 +3,7 @@ package lua2ssa
 import (
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/yaklang/yaklang/common/utils"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
@@ -14,6 +15,7 @@ import (
 // SSABuilder builds SSA for Lua source files.
 type SSABuilder struct {
 	*ssa.PreHandlerBase
+	modules *luaModules
 }
 
 var _ ssa.Builder = (*SSABuilder)(nil)
@@ -46,14 +48,8 @@ func (s *SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.LUA
 }
 
-// CompileUnitDependencyGraphComplete reports false: Lua module resolution
-// depends on package.path at run time (`require("mod")`), which the scanned
-// tree does not describe.
-//
-// TODO(entry-reachability): resolve literal require("mod") against the file
-// path index and emit UnitRefKindDynamicAll for computed operands, then return
-// true. Until then the engine compiles every Lua unit even when entry files are
-// set.
+// Literal imports can order chunks, but computed module names and the
+// runtime search path can reach other files. Keep all units in the plan.
 func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return false }
 
 func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
@@ -69,6 +65,16 @@ func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
 }
 
 func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {
+	// Lua's file loader skips the first line if it starts with '#'.
+	// Leave the expression lexer and string chunks alone. Keep rune offsets
+	// in the ANTLR input aligned with the original file, including the LF.
+	if strings.HasPrefix(src, "#") && !strings.HasPrefix(src, "#!") {
+		end := strings.IndexByte(src, '\n')
+		if end < 0 {
+			end = len(src)
+		}
+		src = strings.Repeat(" ", utf8.RuneCountInString(src[:end])) + src[end:]
+	}
 	tree, err := Frontend(src, cache)
 	if tree != nil {
 		tree.GetParser().(*luaparser.LuaParser).ReleaseParseState()
@@ -81,13 +87,26 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder
 	if !ok || ast == nil {
 		return utils.Errorf("invalid Lua AST type: %T", raw)
 	}
-	b := &singleFileBuilder{FunctionBuilder: builder}
+	// Each file is a separate Lua chunk. A top-level return terminates
+	// only its own chunk, even when several files share one entry builder.
+	if builder.IsBlockFinish() {
+		block := builder.NewBasicBlock("chunk")
+		block.SetScope(ssa.NewScope(builder.Function, builder.GetProgram().GetProgramName()))
+		builder.CurrentBlock = block
+		builder.IsReturn = false
+	}
+	b := &singleFileBuilder{FunctionBuilder: builder, modules: s.modules}
 	b.VisitChunk(ast)
 	return nil
 }
 
 type singleFileBuilder struct {
 	*ssa.FunctionBuilder
-	functionDepth  int
-	chunkFunctions map[string]struct{}
+	functionDepth     int
+	assignedArity     map[string]int
+	modules           *luaModules
+	chunkReturn       luaparser.ILaststatContext
+	conditionalExport bool
+	chunkFunctions    map[string]struct{}
+	metatables        map[int64]ssa.Value
 }

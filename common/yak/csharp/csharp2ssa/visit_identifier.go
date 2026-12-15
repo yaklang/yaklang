@@ -22,7 +22,7 @@ func (b *singleFileBuilder) ReadIdentifierValue(name string, token ssa.CanStartS
 		return nil
 	}
 	if v := b.PeekValue(name); !utils.IsNil(v) {
-		return v
+		return b.readLocalReference(v)
 	}
 	if v := b.readClassMemberValue(name); !utils.IsNil(v) {
 		return v
@@ -164,6 +164,13 @@ func (b *singleFileBuilder) CreateIdentifierVariable(name string, token ssa.CanS
 	}
 	// 已存在局部变量 / 参数：直接写
 	if v := b.PeekValueInThisFunction(name); !utils.IsNil(v) {
+		if target := b.localReferences[v.GetId()]; target != nil {
+			if target.IsMemberCall() {
+				obj, key := target.GetMemberCall()
+				return b.CreateMemberCallVariable(obj, key)
+			}
+			return b.GetAndCreateOriginPointer(v)
+		}
 		if _, isParamMember := ssa.ToParameterMember(v); !isParamMember {
 			// Keep an uninitialized declaration local only while assigning in the
 			// same lexical scope. In a nested branch CreateVariable must capture

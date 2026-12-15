@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
 // compileBatchCleanup owns the post-build work for one completed batch. It is
@@ -101,7 +102,7 @@ func (task compileBatchCleanup) run() error {
 		// finished. Reclaim the parse tree, scopes, and query temporaries
 		// before they can share the working set with the SQLite write buffers.
 		if task.program.Cache.HaveDatabaseBackend() && !task.incremental &&
-			task.program.Cache.CountInstruction() >= 4*defaultFlushCompileUnitThreshold {
+			(task.program.Cache.CountInstruction() >= 4*defaultFlushCompileUnitThreshold || debug.SetMemoryLimit(-1) <= 4<<30 && hasLargeGoPackage(task.batch.units)) {
 			debug.FreeOSMemory()
 		}
 		if !task.incremental {
@@ -146,6 +147,9 @@ func (task compileBatchCleanup) run() error {
 		// parsed file's editor and one range clone per variable reference. They
 		// are only shared while a unit is built, so the barrier drops them.
 		task.program.ClearVariableRanges()
+		if debug.SetMemoryLimit(-1) <= 4<<30 && hasLargeGoPackage(task.batch.units) {
+			debug.FreeOSMemory()
+		}
 		releaseIndex := step()
 		if task.program.Cache.UsesResidentCache() {
 			// The next batch and SQLite's final index builds allocate against
@@ -179,4 +183,43 @@ func (task compileBatchCleanup) run() error {
 	}
 	logPhaseHeap(fmt.Sprintf("unit_batch_%03d", task.batchIndex+1))
 	return nil
+}
+
+// bodyCheckpoint runs between completed top-level bodies of a single
+// oversized package. The scheduler must serialize this batch so that no
+// other library is active when we inspect scopes and flush settled rows.
+func (task compileBatchCleanup) bodyCheckpoint() func() {
+	p := task.program
+	if !hasLargeGoPackage(task.batch.units) || task.holdSSAIR || task.incremental || task.structScan ||
+		p == nil || p.Cache == nil || p.DatabaseKind != ssa.ProgramCacheDBWrite || p.Cache.IsInstructionSpillDisabled() {
+		return nil
+	}
+	last := p.Cache.CountInstruction()
+	threshold := max(1, flushCompileUnitThreshold()/3)
+	return func() {
+		if p.Cache.CountInstruction()-last < threshold {
+			return
+		}
+		p.DetachFinishedFunctionBodyScopes()
+		task.releaseBuiltBodies()
+		p.ClearVariableRanges()
+		p.ResetOffsetDedupSet()
+		p.TrimIndexDedupSet()
+		// Object type keys are shared with methods whose lazy bodies
+		// have not yet run. Preserve the original key identity until the
+		// batch barrier, even when the owning field is already persisted.
+		p.DetachTemporaryObjectTypeKeys()
+		p.TrimPersistedOffsetMap()
+		last = p.Cache.CountInstruction()
+		debug.FreeOSMemory()
+	}
+}
+
+func hasLargeGoPackage(units []*CompileUnit) bool {
+	for _, u := range units {
+		if u != nil && u.Language == ssaconfig.GO && u.Bytes >= 8*defaultCompileUnitBatchMinBytes {
+			return true
+		}
+	}
+	return false
 }

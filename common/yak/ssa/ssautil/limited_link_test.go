@@ -1,6 +1,10 @@
 package ssautil
 
-import "testing"
+import (
+	"github.com/stretchr/testify/require"
+	"strconv"
+	"testing"
+)
 
 type dummySSAValue struct{ id int64 }
 
@@ -90,5 +94,139 @@ func TestLinkNodeRemoveDropsOnlyTheTarget(t *testing.T) {
 	}
 	if !ln.Remove(c) || ln.All() != nil || ln.Last() != nil || ln.First() != nil {
 		t.Fatal("removing the only version must clear the chain")
+	}
+}
+
+func TestSettledScopeNames(t *testing.T) {
+	for _, batch := range []bool{true, false} {
+		t.Run(strconv.FormatBool(batch), func(t *testing.T) {
+			parent := NewRootVersionedTable("root", NewVersioned[*dummySSAValue])
+			outside := parent.CreateVariable("a", true)
+			parent.AssignVariable(outside, &dummySSAValue{id: 90})
+			child := parent.CreateSubScope().(*ScopedVersionedTable[*dummySSAValue])
+			require.False(t, child.HasVariables())
+			var versions []VersionedIF[*dummySSAValue]
+			for i, key := range []string{"_", "", "a", "b", "c", "a", "d", "b"} {
+				v := child.CreateVariable(key, true)
+				child.AssignVariable(v, &dummySSAValue{id: int64(i + 1)})
+				versions = append(versions, v)
+				require.Equal(t, i >= 2, child.HasVariables())
+			}
+			before := child.GetAllVariables()
+			current := child.GetAllVariablesByName("b", true)
+			require.Len(t, current, 2)
+			current[0] = nil
+			require.Same(t, versions[7], child.GetAllVariablesByName("b", true)[0])
+			discard := map[string]struct{}{"a": {}, "c": {}, "missing": {}, "": {}}
+			for i := 0; i < 2; i++ {
+				if batch {
+					child.DropNames(discard)
+				} else {
+					for name := range discard {
+						child.DropName(name)
+					}
+				}
+			}
+			require.Len(t, before, 4)
+			require.Same(t, versions[5], before[0])
+			require.False(t, child.linkValues.HasLocalWithIndex("a", versions[2].GetGlobalIndex()))
+			require.True(t, child.linkValues.HasLocalWithIndex("b", versions[3].GetGlobalIndex()))
+			require.Same(t, outside, child.ReadVariable("a"))
+			require.Empty(t, child.GetAllVariablesByName("a", true))
+			all := child.GetAllVariables()
+			require.Len(t, all, 2)
+			require.Same(t, versions[7], all[0])
+			require.Same(t, versions[6], all[1])
+			require.Len(t, child.GetAllVariablesByName("b", true), 2)
+			require.Len(t, child.GetAllVariablesByName("", true), 1)
+			child.DropNames(map[string]struct{}{"b": {}})
+			require.True(t, child.HasVariables())
+			child.DropNames(map[string]struct{}{"d": {}, "b": {}})
+			require.False(t, child.HasVariables())
+			require.Empty(t, child.GetAllVariables())
+			require.Same(t, outside, parent.ReadVariable("a"))
+		})
+	}
+}
+
+func TestLinkNodeTrimmedSnapshot(t *testing.T) {
+	var versions LinkNode[*dummySSAValue]
+	var saved []VersionedIF[*dummySSAValue]
+	for i := 0; i < 256; i++ {
+		v := NewVersioned[*dummySSAValue](i, "v", true, nil)
+		versions.Append(v)
+		saved = append(saved, v)
+	}
+	for i, v := range saved[:255] {
+		if i != 4 {
+			require.True(t, versions.Remove(v))
+		}
+	}
+	snapshot := versions.All()
+	require.Len(t, snapshot, 2)
+	require.Equal(t, len(snapshot), cap(snapshot))
+	require.Same(t, saved[255], snapshot[0])
+	require.Same(t, saved[4], snapshot[1])
+	require.True(t, versions.Remove(saved[4]))
+	require.Equal(t, 1, cap(versions.All()))
+	require.Equal(t, int64(255), versions.Last().GetVersion())
+}
+
+func BenchmarkScopeRelease(b *testing.B) {
+	names := make([]string, 4096)
+	drop := map[string]struct{}{}
+	for i := range names {
+		names[i] = "field" + strconv.Itoa(i)
+		if i%2 == 0 {
+			drop[names[i]] = struct{}{}
+		}
+	}
+	makeScope := func() *ScopedVersionedTable[*dummySSAValue] {
+		s := NewRootVersionedTable("bench", NewVersioned[*dummySSAValue])
+		for i, k := range names {
+			v := s.CreateVariable(k, true)
+			s.AssignVariable(v, &dummySSAValue{id: int64(i + 1)})
+		}
+		return s
+	}
+	s := makeScope()
+	for _, tc := range []struct {
+		name string
+		test func() bool
+	}{
+		{"snapshot", func() bool { return len(s.GetAllVariables()) != 0 }},
+		{"has", s.HasVariables},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if !tc.test() {
+					b.Fatal("empty")
+				}
+			}
+		})
+	}
+	for _, mode := range []string{"single", "batch"} {
+		b.Run(mode, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				b.StopTimer()
+				s := makeScope()
+				b.StartTimer()
+				if mode == "batch" {
+					s.DropNames(drop)
+				} else {
+					for _, key := range names {
+						if _, ok := drop[key]; ok {
+							s.DropName(key)
+						}
+					}
+				}
+				b.StopTimer()
+				if len(s.GetAllVariables()) != len(names)-len(drop) {
+					b.Fatal("length")
+				}
+			}
+		})
 	}
 }

@@ -202,3 +202,78 @@ func trimLiteralPrefix(text string) string {
 	}
 	return text
 }
+
+// ParseNarrowString decodes a literal with a known byte representation.
+// Octal escapes consume one to three digits and hexadecimal escapes
+// consume all adjacent hex digits. Do not guess a wide character width.
+func ParseNarrowString(raw string) (string, bool) {
+	raw = strings.TrimPrefix(raw, "u8")
+	if strings.HasPrefix(raw, "R\"") {
+		// The delimiter is part of the syntax, never the payload.
+		start := strings.IndexByte(raw, '(')
+		if start < 2 || start > 18 {
+			return "", false
+		}
+		delimiter := raw[2:start]
+		if strings.ContainsAny(delimiter, " )\\\t\n\v\f\r") {
+			return "", false
+		}
+		tail := ")" + delimiter + "\""
+		body := raw[start+1:]
+		if i := strings.Index(body, tail); i < 0 || i+len(tail) != len(body) {
+			return "", false
+		}
+		return body[:len(body)-len(tail)], true
+	}
+	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+		return "", false
+	}
+	body := raw[1 : len(raw)-1]
+	if !strings.Contains(body, "\\") {
+		return body, true
+	}
+	var out strings.Builder
+	for len(body) > 0 {
+		i := strings.IndexByte(body, '\\')
+		if i < 0 {
+			out.WriteString(body)
+			break
+		}
+		out.WriteString(body[:i])
+		body = body[i:]
+		if len(body) < 2 {
+			return "", false
+		}
+		switch c := body[1]; {
+		case c >= '0' && c <= '7' || c == 'x':
+			base, start := 8, 1
+			if c == 'x' {
+				base, start = 16, 2
+			}
+			end := start
+			for end < len(body) && (base == 16 || end < 4) {
+				if digit := digitValue(rune(body[end])); digit < 0 || digit >= base {
+					break
+				}
+				end++
+			}
+			b, err := strconv.ParseUint(body[start:end], base, 8)
+			if err != nil {
+				return "", false
+			}
+			out.WriteByte(byte(b))
+			body = body[end:]
+		case c == '?' || c == '\'':
+			out.WriteByte(c)
+			body = body[2:]
+		default:
+			r, _, tail, err := strconv.UnquoteChar(body, '"')
+			if err != nil {
+				return "", false
+			}
+			out.WriteRune(r)
+			body = tail
+		}
+	}
+	return out.String(), true
+}

@@ -154,3 +154,28 @@ func TestSymbolSnapshot_LazyDedupKeys(t *testing.T) {
 	}
 	require.True(t, snapshot.HasNewNamedValue(newValueChild))
 }
+
+func TestSymbolScopeLookup(t *testing.T) {
+	vars := snapshotTable(map[string][]int64{"first": {1}, "empty": {2}, "shadow": {3}})
+	parent := snapshotTable(map[string][]int64{"second": {4}, "empty": {}, "shadow": {5}})
+	local := snapshotTable(map[string][]int64{"third": {6}})
+	c := NewConfig(WithInitialContextVars(vars), WithParentSymbols(parent), WithParentSymbols(local))
+	for _, cfg := range []*Config{c, c.Copy(), NewConfig(WithConfig(c))} {
+		for name, want := range map[string]int64{"first": 1, "second": 4, "third": 6, "shadow": 5} {
+			got, ok := cfg.lookupSymbol(name)
+			require.True(t, ok)
+			require.Len(t, got, 1)
+			require.Equal(t, want, got[0].(*snapshotIDValue).id)
+		}
+		got, ok := cfg.lookupSymbol("empty")
+		require.True(t, ok)
+		require.Empty(t, got)
+		_, ok = cfg.lookupSymbol("missing")
+		require.False(t, ok)
+		WithInitialContextVars(local)(cfg)
+		_, ok = cfg.lookupSymbol("first")
+		require.False(t, ok)
+	}
+	require.Equal(t, 3, vars.Len())
+	require.Equal(t, 1, local.Len())
+}

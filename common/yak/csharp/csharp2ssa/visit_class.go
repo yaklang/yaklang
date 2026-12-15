@@ -108,6 +108,9 @@ func (b *singleFileBuilder) VisitClassDeclaration(raw csharpparser.IClass_declar
 				b.VisitClassMemberDeclaration(member, bp)
 			}
 		}
+		if primary := i.Primary_constructor(); i.KW_RECORD() != nil && primary != nil {
+			b.recordConstructor(bp, primary.Parameter_list())
+		}
 	})
 	return bp.Container()
 }
@@ -188,6 +191,11 @@ func (b *singleFileBuilder) VisitStructDeclaration(raw csharpparser.IStruct_decl
 	if bp == nil {
 		return nil
 	}
+	b.constructors.mu.Lock()
+	declared := b.constructors.declared[bp]
+	declared.isStruct = true
+	b.constructors.declared[bp] = declared
+	b.constructors.mu.Unlock()
 	if si, _ := i.Struct_interfaces().(*csharpparser.Struct_interfacesContext); si != nil {
 		b.registerBaseTypes(bp, nil, si.Interface_type_list())
 	}
@@ -196,6 +204,9 @@ func (b *singleFileBuilder) VisitStructDeclaration(raw csharpparser.IStruct_decl
 			for _, member := range body.AllStruct_member_declaration() {
 				b.VisitStructMemberDeclaration(member, bp)
 			}
+		}
+		if primary := i.Primary_constructor(); i.KW_RECORD() != nil && primary != nil {
+			b.recordConstructor(bp, primary.Parameter_list())
 		}
 	})
 	return bp.Container()
@@ -328,6 +339,8 @@ func (b *singleFileBuilder) VisitClassMemberDeclaration(raw csharpparser.IClass_
 		return
 	}
 	switch {
+	case i.Extension_declaration() != nil:
+		b.declareExtension(i.Extension_declaration(), class)
 	case i.Constant_declaration() != nil:
 		b.VisitConstantDeclaration(i.Constant_declaration(), class)
 	case i.Field_declaration() != nil:
@@ -486,6 +499,18 @@ func (b *singleFileBuilder) VisitFieldDeclaration(raw csharpparser.IField_declar
 		name := identText(vd.Identifier())
 		if name == "" {
 			continue
+		}
+		if !isStatic && vd.Variable_initializer() == nil && b.constructors != nil {
+			r := b.constructors
+			r.mu.Lock()
+			if d := r.declared[class]; d.isStruct {
+				if d.fields == nil {
+					d.fields = make(map[string]bool)
+					r.declared[class] = d
+				}
+				d.fields[name] = true
+			}
+			r.mu.Unlock()
 		}
 		b.declareFieldLike(class, name, isStatic, typeCtx, ssa.DetachAST(vd.Variable_initializer()), vd.Identifier())
 	}
@@ -684,6 +709,10 @@ func memberNameText(raw csharpparser.IMember_nameContext) string {
 }
 
 func (b *singleFileBuilder) VisitMethodDeclaration(raw csharpparser.IMethod_declarationContext, class *ssa.Blueprint) {
+	b.visitDeclaredMethod(raw, class, nil)
+}
+
+func (b *singleFileBuilder) visitDeclaredMethod(raw csharpparser.IMethod_declarationContext, class *ssa.Blueprint, extension *extensionReceiver) {
 	if b == nil || raw == nil || class == nil || b.IsStop() {
 		return
 	}
@@ -702,6 +731,14 @@ func (b *singleFileBuilder) VisitMethodDeclaration(raw csharpparser.IMethod_decl
 		return
 	}
 	isStatic := methodIsStatic(i.Method_modifiers()) || refMethodIsStatic(i.Ref_method_modifiers())
+	// Within a class, a bodyless positional record can also match
+	// the grammar for a method returning the contextual keyword record.
+	if !isStatic && !class.IsInterface() && i.Return_type() != nil && i.Return_type().GetText() == "record" && i.Method_body() != nil && i.Method_body().GetText() == ";" && !strings.Contains(key, ".") {
+		if bp := b.declareBlueprint(key, ssa.BlueprintClass, header.Member_name(), class); bp != nil {
+			b.withClassContext(bp, func() { b.recordConstructor(bp, header.Parameter_list()) })
+			return
+		}
+	}
 	isOverride, hides := methodDispatchFlags(i.Method_modifiers(), i.Ref_method_modifiers())
 	isPartial := methodIsPartial(i.Method_modifiers())
 	hasBody := methodHasImplementation(i.Method_body(), i.Ref_method_body())
@@ -709,7 +746,9 @@ func (b *singleFileBuilder) VisitMethodDeclaration(raw csharpparser.IMethod_decl
 		isStatic = isStatic || false
 	}
 	f := b.newMethodFunction(class, key, isStatic)
-	if b.constructors.registerMethod(class, key, isStatic, f, header.Parameter_list(), isOverride, hides, isPartial, hasBody) {
+	if extension != nil {
+		b.registerExtension(extension, f, key, isStatic)
+	} else if b.constructors.registerMethod(class, key, isStatic, f, header.Parameter_list(), isOverride, hides, isPartial, hasBody) {
 		b.registerBlueprintSourceMethod(class, key, isStatic, f)
 	}
 	params := ssa.DetachAST(header.Parameter_list())
@@ -717,7 +756,8 @@ func (b *singleFileBuilder) VisitMethodDeclaration(raw csharpparser.IMethod_decl
 	refReturnType := ssa.DetachAST(i.Ref_return_type())
 	body := ssa.DetachAST(i.Method_body())
 	refBody := ssa.DetachAST(i.Ref_method_body())
-	b.buildFunctionLazy(f, class, isStatic, func() {
+	b.buildFunctionLazy(f, class, isStatic || extension != nil, func() {
+		b.extensionParameter(extension, isStatic)
 		if returnType != nil {
 			b.SetCurrentReturnType(b.VisitReturnType(returnType))
 		} else if rt, _ := refReturnType.(*csharpparser.Ref_return_typeContext); rt != nil {
@@ -726,6 +766,11 @@ func (b *singleFileBuilder) VisitMethodDeclaration(raw csharpparser.IMethod_decl
 		b.VisitParameterList(params)
 	}, func() {
 		if body != nil {
+			if !isStatic && params == nil && refReturnType == nil && b.sourceStruct(class) {
+				b.prepareStructPlan(f, class, body)
+			} else if isStatic && params != nil && refReturnType == nil {
+				b.prepareStructParameterPlan(f, params, body)
+			}
 			b.VisitMethodBody(body)
 			return
 		}
@@ -789,8 +834,8 @@ func (b *singleFileBuilder) VisitParameterList(raw csharpparser.IParameter_listC
 		name := identText(pa.Identifier())
 		if name != "" {
 			param := b.NewParam(name, pa.Identifier())
-			if pa.Array_type() != nil {
-				b.rememberDeclaredParameterType(param, b.visitArrayType(pa.Array_type()))
+			if pa.Type_() != nil {
+				b.rememberDeclaredParameterType(param, b.VisitType(pa.Type_()))
 			}
 			b.HandlerEllipsis()
 		}
@@ -860,12 +905,17 @@ func indexerDispatchFlags(mods []csharpparser.IIndexer_modifierContext) (overrid
 }
 
 type csharpAccessorOptions struct {
+	extension  *extensionReceiver
 	parameters []csharpConstructorParameter
 	override   bool
 	hides      bool
 }
 
 func (b *singleFileBuilder) VisitPropertyDeclaration(raw csharpparser.IProperty_declarationContext, class *ssa.Blueprint) {
+	b.declareProperty(raw, class, nil)
+}
+
+func (b *singleFileBuilder) declareProperty(raw csharpparser.IProperty_declarationContext, class *ssa.Blueprint, extension *extensionReceiver) {
 	if b == nil || raw == nil || class == nil || b.IsStop() {
 		return
 	}
@@ -886,8 +936,8 @@ func (b *singleFileBuilder) VisitPropertyDeclaration(raw csharpparser.IProperty_
 	if typeCtx != nil {
 		typeName = typeCtx.GetText()
 	}
-	getterOptions := csharpAccessorOptions{override: isOverride, hides: hides}
-	setterOptions := csharpAccessorOptions{
+	getterOptions := csharpAccessorOptions{extension: extension, override: isOverride, hides: hides}
+	setterOptions := csharpAccessorOptions{extension: extension,
 		parameters: []csharpConstructorParameter{{name: "value", typeName: typeName}},
 		override:   isOverride,
 		hides:      hides,
@@ -902,7 +952,9 @@ func (b *singleFileBuilder) VisitPropertyDeclaration(raw csharpparser.IProperty_
 		if pi, _ := body.Property_initializer().(*csharpparser.Property_initializerContext); pi != nil {
 			init = pi.Variable_initializer()
 		}
-		b.declareFieldLike(class, name, isStatic, typeCtx, ssa.DetachAST(init), token)
+		if extension == nil {
+			b.declareFieldLike(class, name, isStatic, typeCtx, ssa.DetachAST(init), token)
+		}
 		if body.Expression() != nil {
 			b.declareAccessor(class, "get_"+name, isStatic, nil, ssa.DetachAST(body.Expression()), nil, nil, getterOptions)
 			return
@@ -921,7 +973,9 @@ func (b *singleFileBuilder) VisitPropertyDeclaration(raw csharpparser.IProperty_
 		return
 	}
 	if rb, _ := i.Ref_property_body().(*csharpparser.Ref_property_bodyContext); rb != nil {
-		b.declareFieldLike(class, name, isStatic, typeCtx, nil, token)
+		if extension == nil {
+			b.declareFieldLike(class, name, isStatic, typeCtx, nil, token)
+		}
 		if rb.Variable_reference() != nil {
 			b.declareAccessor(class, "get_"+name, isStatic, nil, nil, ssa.DetachAST(rb.Variable_reference()), nil, getterOptions)
 		} else if g, _ := rb.Ref_get_accessor_declaration().(*csharpparser.Ref_get_accessor_declarationContext); g != nil {
@@ -953,10 +1007,17 @@ func (b *singleFileBuilder) declareAccessor(class *ssa.Blueprint, name string, s
 		option = options[0]
 	}
 	f := b.newMethodFunction(class, name, static)
-	if b.constructors.registerMethodMetadata(class, name, static, f, option.parameters, option.override, option.hides) {
+	if option.extension != nil {
+		b.registerExtension(option.extension, f, name, static)
+	} else if b.constructors.registerMethodMetadata(class, name, static, f, option.parameters, option.override, option.hides) {
 		b.registerBlueprintSourceMethod(class, name, static, f)
 	}
-	b.buildFunctionLazy(f, class, static, params, func() {
+	b.buildFunctionLazy(f, class, static || option.extension != nil, func() {
+		b.extensionParameter(option.extension, static)
+		if params != nil {
+			params()
+		}
+	}, func() {
 		switch {
 		case block != nil:
 			b.visitFunctionBodyBlock(block)
@@ -1204,6 +1265,59 @@ func (b *singleFileBuilder) VisitOperatorDeclaration(raw csharpparser.IOperator_
 
 // ---------------------------------------------------------------- constructor / finalizer
 
+func (b *singleFileBuilder) registerInstanceConstructor(class *ssa.Blueprint, params csharpparser.IParameter_listContext) *ssa.Function {
+	funcName := fmt.Sprintf("%s_%s_%s", class.Name, "ctor", uuid.NewString()[:4])
+	f := b.NewFunc(funcName)
+	f.SetMethodName(class.Name)
+	b.ensureBlueprintConstructorSlot(class)
+	firstConstructor := len(b.constructors.candidates(class)) == 0
+	b.constructors.register(class, f, params)
+	// Keep one constructor in the generic Blueprint slot for compatibility with
+	// non-C# consumers. C# call sites use the registry above; registering every
+	// overload as one magic method would Point them together and cross-contaminate
+	// otherwise unrelated receiver state.
+	if firstConstructor {
+		class.RegisterMagicMethod(ssa.Constructor, f)
+	}
+
+	return f
+}
+
+// A positional record declares one property for each parameter unless
+// the body supplies the member itself. Keep ordinary class primary
+// constructor parameters out of the public member namespace.
+func (b *singleFileBuilder) recordConstructor(class *ssa.Blueprint, raw csharpparser.IParameter_listContext) {
+	fields := csharpParameterMetadata(raw)
+	for i, p := range fields {
+		if !utils.IsNil(class.GetNormalMember(p.name)) {
+			fields[i].name = ""
+			continue
+		}
+		b.ensureBlueprintMemberSlot(class, p.name, false)
+	}
+	f := b.registerInstanceConstructor(class, raw)
+	params := ssa.DetachAST(raw)
+	b.lazyBuild(f.AddLazyBuilder, func() {
+		b.FunctionBuilder = b.PushFunction(f)
+		self := b.NewParam("$this")
+		self.SetType(class)
+		b.AssignVariable(b.CreateVariable("this"), self)
+		b.MarkedThisClassBlueprint = class
+		b.VisitParameterList(params)
+		for _, p := range fields {
+			if p.name == "" {
+				continue
+			}
+			if v := b.PeekValueInThisFunction(p.name); !utils.IsNil(v) {
+				b.AssignVariable(b.CreateMemberCallVariable(self, b.EmitConstInstPlaceholder(p.name)), v)
+			}
+		}
+		b.EmitReturn([]ssa.Value{self})
+		b.Finish()
+		b.FunctionBuilder = b.PopFunction()
+	})
+}
+
 func (b *singleFileBuilder) VisitConstructorDeclaration(raw csharpparser.IConstructor_declarationContext, class *ssa.Blueprint) {
 	if b == nil || raw == nil || class == nil || b.IsStop() {
 		return
@@ -1218,20 +1332,7 @@ func (b *singleFileBuilder) VisitConstructorDeclaration(raw csharpparser.IConstr
 	if decl == nil {
 		return
 	}
-	funcName := fmt.Sprintf("%s_%s_%s", class.Name, "ctor", uuid.NewString()[:4])
-	f := b.NewFunc(funcName)
-	f.SetMethodName(class.Name)
-	b.ensureBlueprintConstructorSlot(class)
-	firstConstructor := len(b.constructors.candidates(class)) == 0
-	b.constructors.register(class, f, decl.Parameter_list())
-	// Keep one constructor in the generic Blueprint slot for compatibility with
-	// non-C# consumers. C# call sites use the registry above; registering every
-	// overload as one magic method would Point them together and cross-contaminate
-	// otherwise unrelated receiver state.
-	if firstConstructor {
-		class.RegisterMagicMethod(ssa.Constructor, f)
-	}
-
+	f := b.registerInstanceConstructor(class, decl.Parameter_list())
 	params := ssa.DetachAST(decl.Parameter_list())
 	initializer := ssa.DetachAST(decl.Constructor_initializer())
 	body := ssa.DetachAST(i.Constructor_body())

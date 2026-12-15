@@ -44,3 +44,31 @@ func (p *KotlinParser) ReleaseParseState() {
 	}
 	p.Interpreter = nil
 }
+
+// The contextual keyword field can only introduce a backing field in
+// a non-local declaration. Look across the newline *before* committing
+// to an initializer, so the next statement may start with a name.
+func (p *KotlinParser) startsPropertyInitializer() bool {
+	in := p.GetTokenStream()
+	i := 1
+	for in.LA(i) == KotlinParserNL {
+		i++
+	}
+	switch in.LA(i) {
+	case KotlinParserASSIGNMENT, KotlinParserBY:
+		return true
+	case KotlinParserIdentifier:
+		if in.LT(i).GetText() != "field" {
+			return false
+		}
+		for ctx := antlr.Tree(p.GetParserRuleContext()); ctx != nil; ctx = ctx.GetParent() {
+			switch ctx.(type) {
+			case *StatementContext:
+				return false
+			case *ClassMemberDeclarationContext, *TopLevelObjectContext:
+				return true
+			}
+		}
+	}
+	return false
+}

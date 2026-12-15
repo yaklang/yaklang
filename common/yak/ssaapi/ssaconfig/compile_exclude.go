@@ -225,8 +225,6 @@ var DefaultCompileExcludeGlobs = []string{
 	"**/gradlew.bat",
 	// Go
 	"**/*_test.go",
-	"go.mod",
-	"**/go.mod",
 	"go.sum",
 	"**/go.sum",
 	// JS/TS. Stylesheets are dropped whole (minified and bundled ones included):
@@ -422,11 +420,30 @@ func IsDocumentationFilePath(path string) bool {
 // are compiled; this is the escape hatch for callers (tests, embedders) that need
 // the built-in excludes to not apply at all (see WithCompileDisableDefaultExcludes).
 func BuildCompileExcludeFunc(userPatterns []string, basePath string, includeDefaults bool) CompileExcludeFunc {
+	return BuildLanguageCompileExcludeFunc("", userPatterns, basePath, includeDefaults)
+}
+
+// BuildLanguageCompileExcludeFunc keeps source directories such as C++
+// include trees and Go cache packages visible. User patterns still win.
+func BuildLanguageCompileExcludeFunc(language Language, userPatterns []string, basePath string, includeDefaults bool) CompileExcludeFunc {
 	var compiled []glob.Glob
 	seenPatterns := make(map[string]bool)
 	patterns := append([]string(nil), userPatterns...)
 	if includeDefaults {
-		patterns = append(patterns, DefaultCompileExcludePatterns()...)
+		if language == GO {
+			// Hidden tool caches are build artifacts. Names like cache,
+			// memcache and caches also denote ordinary Go packages.
+			patterns = append(patterns, ".cache/**", "**/.cache/**", ".caches/**", "**/.caches/**")
+		}
+		for _, pattern := range DefaultCompileExcludePatterns() {
+			if language == GO && (pattern == "**cache/**" || pattern == "**caches/**") {
+				continue
+			}
+			if language == CPP && (pattern == "**include/**" || pattern == "**includes/**") {
+				continue
+			}
+			patterns = append(patterns, pattern)
+		}
 	}
 	basePath = normalizeCompileExcludePath(basePath)
 

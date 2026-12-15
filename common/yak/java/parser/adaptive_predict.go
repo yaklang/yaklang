@@ -29,7 +29,10 @@ func init() {
 	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictMemberDeclaration, JavaParserRULE_memberDeclaration, antlr.ATNStateBlockStart, 10, 1, nil)
 	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictLambdaParameters, JavaParserRULE_lambdaParameters, antlr.ATNStateBlockStart, 4, 1, nil)
 	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictTypeArguments, JavaParserRULE_classOrInterfaceType, antlr.ATNStateBlockStart, 2, 2, nil)
-	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictQualifiedType, JavaParserRULE_classOrInterfaceType, antlr.ATNStateStarLoopEntry, 2, 1, nil)
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictQualifiedType, JavaParserRULE_classOrInterfaceType, antlr.ATNStateStarLoopEntry, 2, 1, func(first *antlr.IntervalSet) bool {
+		// The other loop consumes type-use annotations after the dot.
+		return !antlr4util.PredictionHasToken(first, JavaParserAT)
+	})
 }
 
 // SetFastPrediction selects the original ATN predictor for differential tests.

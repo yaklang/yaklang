@@ -278,7 +278,9 @@ func (b *singleFileBuilder) visitClassMethodWithModifier(funcdef *pythonparser.F
 		blueprint.RegisterStaticMethod(methodName, newFunc)
 		b.syncBlueprintContainerMember(blueprint, methodName, newFunc)
 	default:
-		blueprint.RegisterNormalMethod(methodName, newFunc)
+		// A method declared on the derived class shadows an inherited
+		// slot, including a method copied in during predeclaration.
+		blueprint.RegisterNormalMethodExact(methodName, newFunc)
 		b.syncBlueprintContainerMember(blueprint, methodName, newFunc)
 	}
 

@@ -62,11 +62,11 @@ options {
 @parser::structmembers { disableFastPrediction bool }
 
 sourceFile
-    : ws* packageClause (ws* importDecl ws*)* (( methodDecl | functionDecl | declaration) ws*)* EOF
+    : packageClause (eos importDecl)* (eos (methodDecl | functionDecl | declaration))* eos? EOF
     ;
 
 packageClause
-    : PACKAGE packageName ws*
+    : PACKAGE packageName
     ;
 
 packageName
@@ -74,7 +74,7 @@ packageName
     ;
 
 importDecl
-    : IMPORT (importSpec | L_PAREN ws* (importSpec ws*)* R_PAREN)
+    : IMPORT (importSpec | L_PAREN (importSpec (eos importSpec)* eos?)? R_PAREN)
     ;
 
 importSpec
@@ -92,12 +92,12 @@ declaration
     ;
 
 constDecl
-    : CONST ws* (constSpec ws* | L_PAREN ws* (constSpec ws*)* R_PAREN)
+    : CONST (constSpec | L_PAREN (constSpec (eos constSpec)* eos?)? R_PAREN)
     ;
 
 constSpec
-    : identifierList ws* ASSIGN ws* expressionList
-    | identifierList ws* type_ ws* ASSIGN ws* expressionList
+    : identifierList ASSIGN expressionList
+    | identifierList type_ ASSIGN expressionList
     | identifierList
     ;
 
@@ -107,15 +107,15 @@ identifier
     ;
 
 identifierList
-    : identifier (COMMA ws* identifier)*
+    : identifier (COMMA identifier)*
     ;
 
 expressionList
-    : expression (COMMA ws* expression)*
+    : expression (COMMA expression)*
     ;
 
 typeDecl
-    : TYPE (typeSpec | L_PAREN ws* (typeSpec ws*)* R_PAREN)
+    : TYPE (typeSpec | L_PAREN (typeSpec (eos typeSpec)* eos?)? R_PAREN)
     ;
 
 typeSpec
@@ -124,7 +124,7 @@ typeSpec
     ;
 
 aliasDecl
-    : IDENTIFIER typeParameters? ws* ASSIGN ws* type_
+    : IDENTIFIER typeParameters? ASSIGN type_
     ;
 
 typeDef
@@ -132,15 +132,15 @@ typeDef
     ;
 
 typeParameters
-    : L_BRACKET ws* typeParameterDecl (COMMA ws* typeParameterDecl)* COMMA? ws* R_BRACKET
+    : L_BRACKET typeParameterDecl (COMMA typeParameterDecl)* COMMA? R_BRACKET
     ;
 
 typeParameterDecl
-    : identifierList ws* typeElement
+    : identifierList typeElement
     ;
 
 typeElement
-    : typeTerm (ws* OR ws* typeTerm)*
+    : typeTerm (OR typeTerm)*
     ;
 
 typeTerm
@@ -150,11 +150,11 @@ typeTerm
 // Function declarations
 
 functionDecl
-    : FUNC IDENTIFIER typeParameters? signature ws* block?
+    : FUNC IDENTIFIER typeParameters? signature block?
     ;
 
 methodDecl
-    : FUNC receiver IDENTIFIER typeParameters? signature ws* block?
+    : FUNC receiver IDENTIFIER typeParameters? signature block?
     ;
 
 receiver
@@ -162,19 +162,19 @@ receiver
     ;
 
 varDecl
-    : VAR ws* (varSpec | L_PAREN ws* (varSpec ws*)* R_PAREN)
+    : VAR (varSpec | L_PAREN (varSpec (eos varSpec)* eos?)? R_PAREN)
     ;
 
 varSpec
-    : identifierList (type_ ws* (ASSIGN ws* expressionList)? | ASSIGN ws* expressionList)
+    : identifierList (type_ (ASSIGN expressionList)? | ASSIGN expressionList)
     ;
 
 block
-    : L_CURLY ws* statementList? ws* R_CURLY
+    : L_CURLY eos* statementList? R_CURLY
     ;
 
 statementList
-    : (statement ws*)+
+    : statement (eos+ statement)* (eos+ | {p.closingBracket()}?)
     ;
 
 statement
@@ -208,7 +208,7 @@ assignment / expressionStmt / incDecStmt 共享 expressionList 前缀，
 */
 exprSimpleStmt
     : expressionList (
-        assign_op ws* expressionList
+        assign_op expressionList
         | (PLUS_PLUS | MINUS_MINUS)
       )?
     ;
@@ -222,11 +222,11 @@ sendStmt
     ;
 
 shortVarDecl
-    : identifierList DECLARE_ASSIGN ws* expressionList
+    : identifierList DECLARE_ASSIGN expressionList
     ;
 
 labeledStmt
-    : IDENTIFIER COLON ws* forStmt?
+    : IDENTIFIER COLON statement?
     ;
 
 returnStmt
@@ -254,7 +254,7 @@ deferStmt
     ;
 
 ifStmt
-    : IF ws* (expression | simpleStmt (SEMI | EOS) ws? expression) ws* block (ELSE ws* (ifStmt | block))?
+    : IF (expression | simpleStmt? eos expression) block (ELSE (ifStmt | block))?
     ;
 
 switchStmt
@@ -263,20 +263,20 @@ switchStmt
     ;
 
 exprSwitchStmt
-    : SWITCH ws* (expression? | simpleStmt? (SEMI | EOS) ws? expression?) L_CURLY ws* exprCaseClause* ws* R_CURLY
+    : SWITCH (expression? | simpleStmt? eos expression?) L_CURLY exprCaseClause* R_CURLY
     ;
 
 exprCaseClause
-    : exprSwitchCase COLON ws* statementList?
+    : exprSwitchCase COLON eos* statementList?
     ;
 
 exprSwitchCase
-    : CASE ws* expressionList
+    : CASE expressionList
     | DEFAULT
     ;
 
 typeSwitchStmt
-    : SWITCH ws* (typeSwitchGuard | simpleStmt (SEMI | EOS) ws? typeSwitchGuard) L_CURLY ws* typeCaseClause* ws* R_CURLY
+    : SWITCH (typeSwitchGuard | simpleStmt? eos typeSwitchGuard) L_CURLY typeCaseClause* R_CURLY
     ;
 
 typeSwitchGuard
@@ -284,24 +284,24 @@ typeSwitchGuard
     ;
 
 typeCaseClause
-    : typeSwitchCase COLON ws* statementList?
+    : typeSwitchCase COLON eos* statementList?
     ;
 
 typeSwitchCase
-    : CASE ws* typeList
+    : CASE typeList
     | DEFAULT
     ;
 
 typeList
-    : (type_ | NIL_LIT) (COMMA ws* (type_ | NIL_LIT))*
+    : (type_ | NIL_LIT) (COMMA (type_ | NIL_LIT))*
     ;
 
 selectStmt
-    : SELECT L_CURLY ws* commClause* ws* R_CURLY
+    : SELECT L_CURLY commClause* R_CURLY
     ;
 
 commClause
-    : commCase COLON ws* statementList?
+    : commCase COLON eos* statementList?
     ;
 
 commCase
@@ -314,11 +314,11 @@ recvStmt
     ;
 
 forStmt
-    : FOR ws* (expression? | forClause | rangeClause?) ws* block
+    : FOR (expression | forClause | rangeClause)? block
     ;
 
 forClause
-    : initStmt = simpleStmt? ws* expression? ws* postStmt = simpleStmt?
+    : initStmt = simpleStmt? eos expression? eos postStmt = simpleStmt?
     ;
 
 rangeClause
@@ -372,7 +372,7 @@ pointerType
     ;
 
 interfaceType
-    : INTERFACE L_CURLY ws* ((methodSpec | typeElement) ws*)* R_CURLY
+    : INTERFACE L_CURLY ((methodSpec | typeElement) (eos (methodSpec | typeElement))* eos?)? R_CURLY
     ;
 
 sliceType
@@ -407,7 +407,7 @@ result
     ;
 
 parameters
-    : L_PAREN ws* (parameterDecl ws* (COMMA ws* parameterDecl ws*)* COMMA?)? ws* R_PAREN
+    : L_PAREN (parameterDecl (COMMA parameterDecl)* COMMA?)? R_PAREN
     ;
 
 parameterDecl
@@ -416,8 +416,8 @@ parameterDecl
 
 expression
     : unary_op = (PLUS | MINUS | EXCLAMATION | CARET | STAR | AMPERSAND | RECEIVE) expression
-    | expression mul_op = (STAR | DIV | MOD | LSHIFT | RSHIFT | AMPERSAND | BIT_CLEAR) ws* expression
-    | expression add_op = (PLUS | MINUS | OR | CARET) ws* expression
+    | expression mul_op = (STAR | DIV | MOD | LSHIFT | RSHIFT | AMPERSAND | BIT_CLEAR) expression
+    | expression add_op = (PLUS | MINUS | OR | CARET) expression
     | expression rel_op = (
         EQUALS
         | NOT_EQUALS
@@ -425,9 +425,9 @@ expression
         | LESS_OR_EQUALS
         | GREATER
         | GREATER_OR_EQUALS
-    ) ws* expression
-    | expression LOGICAL_AND ws* expression
-    | expression LOGICAL_OR ws* expression
+    ) expression
+    | expression LOGICAL_AND expression
+    | expression LOGICAL_OR expression
     | primaryExpr
     ;
 
@@ -435,11 +435,11 @@ primaryExpr
     : operand
     | conversion
     | methodExpr
-    | primaryExpr (DOT ws* IDENTIFIER typeArgs? | index | slice_ | typeAssertion | arguments)
+    | primaryExpr (DOT IDENTIFIER typeArgs? | index | slice_ | typeAssertion | arguments)
     ;
 
 conversion
-    : type_ L_PAREN ws* expression ws* (COMMA ws*)? R_PAREN
+    : type_ L_PAREN expression (COMMA)? R_PAREN
     ;
 
 operand
@@ -475,7 +475,7 @@ operandName
     ;
 
 qualifiedIdent
-    : IDENTIFIER ws* DOT ws* IDENTIFIER
+    : IDENTIFIER DOT IDENTIFIER
     ;
 
 compositeLit
@@ -492,15 +492,15 @@ literalType
     ;
 
 literalValue
-    : L_CURLY ws* (elementList ws* COMMA?)? ws* R_CURLY
+    : L_CURLY (elementList COMMA?)? R_CURLY
     ;
 
 elementList
-    : keyedElement (COMMA ws* keyedElement)*
+    : keyedElement (COMMA keyedElement)*
     ;
 
 keyedElement
-    : ws* (key ws* COLON ws*)? element ws*
+    : (key COLON)? element
     ;
 
 key
@@ -514,7 +514,7 @@ element
     ;
 
 structType
-    : STRUCT L_CURLY ws* (fieldDecl ws*)* R_CURLY
+    : STRUCT L_CURLY (fieldDecl (eos fieldDecl)* eos?)? R_CURLY
     ;
 
 fieldDecl
@@ -554,23 +554,14 @@ typeAssertion
     ;
 
 arguments
-    : L_PAREN ws* ((expressionList | type_ (COMMA ws* expressionList)?) ELLIPSIS? COMMA?)? ws* R_PAREN
+    : L_PAREN ((expressionList | type_ (COMMA expressionList)?) ELLIPSIS? COMMA?)? R_PAREN
     ;
 
 methodExpr
     : type_ DOT IDENTIFIER
     ;
 
-// ws: 匹配连续的空白和注释（用于避免 eos* 的状态爆炸）
-// 注释会被 lexer 放在 HIDDEN 通道，可以通过特殊方式访问
-// 简化规则，移除重叠分支，参考 YaklangParser 的设计
-ws
-    : EOS+
-    | COMMENT
-    | LINE_COMMENT
-    ;
-
-// eos: 单个语句结束符
+// Explicit semicolons or line breaks selected by GoLexer.NextToken.
 eos
     : SEMI
     | EOS

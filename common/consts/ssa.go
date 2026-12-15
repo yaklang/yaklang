@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime/debug"
 	"strings"
 	"sync/atomic"
 
@@ -245,6 +247,11 @@ func (c *shardConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	return conn, nil
 }
 
+// ConstrainedSSAShardMemory reports whether readers and writers need to
+// limit native memory in addition to the Go heap. Recheck on each open
+// because a process can change its soft limit between compilations.
+func ConstrainedSSAShardMemory() bool { return debug.SetMemoryLimit(-1) <= 4<<30 }
+
 func shardProfile(path string, building bool) (*shardConnectionProfile, error) {
 	RegisterDriverOnce.Do(registerDriver)
 	filePath := filepath.ToSlash(path)
@@ -254,12 +261,19 @@ func shardProfile(path string, building bool) (*shardConnectionProfile, error) {
 	uri := url.URL{Scheme: "file", Path: filePath}
 	opts := url.Values{"mode": {"ro"}, "cache": {"private"}, "_busy_timeout": {"30000"}, "_synchronous": {"NORMAL"}}
 	cacheSizeKiB := 32768
+	mmapBytes := 256 << 20
 	if building {
 		cacheSizeKiB = 65536
 		opts.Set("mode", "rw")
 		opts.Set("_journal_mode", "MEMORY")
 		opts.Set("_locking_mode", "EXCLUSIVE")
 		opts.Set("_synchronous", "OFF")
+	} else if ConstrainedSSAShardMemory() {
+		// A sealed shard can open four independent SQLite readers. Their
+		// mapped pages and page caches are outside the Go memory budget.
+		// Apply the same limits both at seal and on a fresh process reopen.
+		cacheSizeKiB = 8192
+		mmapBytes = 0
 	}
 	uri.RawQuery = opts.Encode()
 	source, err := sql.Open(SQLiteExtend, uri.String())
@@ -271,7 +285,7 @@ func shardProfile(path string, building bool) (*shardConnectionProfile, error) {
 		initSQL: []string{
 			"PRAGMA temp_store=MEMORY;",
 			fmt.Sprintf("PRAGMA cache_size=-%d;", cacheSizeKiB),
-			"PRAGMA mmap_size=268435456;",
+			fmt.Sprintf("PRAGMA mmap_size=%d;", mmapBytes),
 		},
 		driver: source.Driver(),
 		dsn:    uri.String(),
@@ -321,4 +335,26 @@ func SealSSAProgramShard(db *gorm.DB, path string) error {
 	pool.SetMaxOpenConns(4)
 	pool.SetMaxIdleConns(4)
 	return nil
+}
+
+// newSSARegexp keeps one compiled expression per SSA SQLite connection.
+// SQLite invokes REGEXP once per row with the same pattern during a pool
+// scan. An unbounded cache keyed by user input would live past the query.
+func newSSARegexp() func(string, string) (bool, error) {
+	var last atomic.Pointer[regexp.Regexp]
+	return func(pattern, text string) (bool, error) {
+		re := last.Load()
+		if re == nil || re.String() != pattern {
+			var err error
+			re, err = regexp.Compile(pattern)
+			if err != nil {
+				return false, err
+			}
+			// Do not pin large expressions on an idle database connection.
+			if len(pattern) <= 1024 {
+				last.Store(re)
+			}
+		}
+		return re.MatchString(text), nil
+	}
 }

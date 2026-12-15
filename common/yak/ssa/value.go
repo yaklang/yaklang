@@ -49,19 +49,20 @@ func (b *FunctionBuilder) ReadValueByVariable(v *Variable) Value {
 		return ret
 	}
 
-	if para, ok := ToParameter(v.object); ok {
-		res := checkCanMemberCallExist(para, v.key)
-		newParamterMember := b.NewParameterMember(res.name, para, v.key)
+	obj, key := v.memberOperands()
+	if para, ok := ToParameter(obj); ok {
+		res := checkCanMemberCallExist(para, key)
+		newParamterMember := b.NewParameterMember(res.name, para, key)
 		newParamterMember.SetType(res.typ)
-		setMemberCallRelationship(para, v.key, newParamterMember)
+		setMemberCallRelationship(para, key, newParamterMember)
 		setMemberVerboseName(newParamterMember)
 	}
-	if !utils.IsNil(v.object) {
-		ret := checkCanMemberCallExist(v.object, v.key)
+	if !utils.IsNil(obj) {
+		ret := checkCanMemberCallExist(obj, key)
 		if val := b.PeekValueInThisFunction(ret.name); !utils.IsNil(val) {
 			return val
 		}
-		if val := b.getDefaultMemberOrMethodByClass(v.object, v.key, false); !utils.IsNil(val) {
+		if val := b.getDefaultMemberOrMethodByClass(obj, key, false); !utils.IsNil(val) {
 			return val
 		}
 	}
@@ -149,8 +150,18 @@ func (b *FunctionBuilder) readValueEx(
 	}
 	program := b.GetProgram()
 	local := GetFristLocalVariableFromScopeAndParent(scope, name)
-
-	if ret := ReadVariableFromScopeAndParent(scope, name); ret != nil {
+	// A local declaration shadows every version of the package slot.
+	var ret *Variable
+	if len(b.packageBindings) > 0 && local == nil && b.resolveGlobalOnDemand() && b.mutablePackageVariable(name) {
+		if current := ReadVariableFromScopeAndParent(scope, b.packageSlot(name)); current != nil && !utils.IsNil(current.GetValue()) {
+			b.notePackageRecord(name, current.GetValue())
+			ret = current
+		}
+	}
+	if ret == nil {
+		ret = ReadVariableFromScopeAndParent(scope, name)
+	}
+	if ret != nil {
 		if local != nil && ret != local &&
 			ret.GetCaptured() != nil && local.GetCaptured() != nil &&
 			ret.GetCaptured().GetGlobalIndex() != local.GetCaptured().GetGlobalIndex() {
@@ -182,6 +193,10 @@ func (b *FunctionBuilder) readValueEx(
 		// names this function actually reads.
 		if program := b.GetProgram(); program != nil && program.GlobalVariablesBlueprint != nil {
 			if gv := program.GlobalVariablesBlueprint.GetStaticMember(name); gv != nil {
+				if b.mutablePackageVariable(name) {
+					gv = b.readPackageInput(b.packageSlot(name), gv)
+				}
+				b.notePackageRecord(name, gv)
 				if b.CurrentRange != nil {
 					program.SetOffsetValue(gv, b.CurrentRange)
 				}
@@ -199,15 +214,18 @@ func (b *FunctionBuilder) readValueEx(
 		}
 		return false
 	}
+	if b.CaptureByValue != nil && b.CaptureByValue(name) {
+		if v := b.CaptureValue(name); v != nil {
+			return v
+		}
+	}
 	enableReadParent := isClosure()
 	if enableReadParent {
 		if parentValue, ok := b.getParentFunctionVariable(name); ok {
 			// the ret variable should be FreeValue
 			noteCapturedByClosure(parentValue, name)
 			para := b.BuildFreeValue(name)
-			para.SetDefault(parentValue)
-			para.SetType(parentValue.GetType())
-			parentValue.AddOccultation(para)
+			b.bindFreeValue(para, parentValue)
 			return para
 		}
 	}
@@ -341,7 +359,7 @@ func (b *FunctionBuilder) AssignVariable(variable *Variable, value Value) {
 		// 	}()
 
 		// 	b.CurrentBlock.ScopeTable = scopet
-		// 	obj := variable.object
+		// 	obj,_:= variable.memberOperands()
 
 		// 	v := b.CreateMemberCallVariable(obj, b.EmitConstInstPlaceholder("@value"))
 		// 	p := b.CreateMemberCallVariable(obj, b.EmitConstInstPlaceholder("@pointer"))
@@ -367,7 +385,7 @@ func (b *FunctionBuilder) AssignVariable(variable *Variable, value Value) {
 		// })
 		// variable.PointHandler(value, scope)
 
-		obj := variable.object
+		obj, _ := variable.memberOperands()
 
 		v := b.CreateMemberCallVariable(obj, b.EmitConstInstPlaceholder("@value"))
 		p := b.CreateMemberCallVariable(obj, b.EmitConstInstPlaceholder("@pointer"))
@@ -384,12 +402,9 @@ func (b *FunctionBuilder) AssignVariable(variable *Variable, value Value) {
 		multiTarget := len(targets) > 1
 
 		getOriginCurrentValue := func(originName string, originGlobalId int) Value {
-			for _, ver := range GetAllVariablesFromScopeAndParent(scope, originName) {
-				if ver.GetGlobalIndex() == originGlobalId {
-					if val := ver.GetValue(); val != nil {
-						return val
-					}
-					break
+			if ver := pointerTargetVersion(scope, originName, originGlobalId); ver != nil {
+				if val := ver.GetValue(); val != nil {
+					return val
 				}
 			}
 			if val := b.PeekValueInThisFunction(originName); val != nil {
@@ -418,22 +433,43 @@ func (b *FunctionBuilder) AssignVariable(variable *Variable, value Value) {
 		scope.AssignVariable(variable, value)
 	}
 
-	// If this variable is a global variable (registered in StaticMember),
-	// update StaticMember immediately so that subsequent files/functions
-	// see the updated value. This replaces the old approach of traversing
-	// GetLastWinsMemberPairs after init() to call TryUpdateGlobalVariableByName.
-	// The immediate update works in both memory and DB modes because it
-	// doesn't depend on scope lookup after block transitions.
+	if strings.HasPrefix(variable.GetName(), packagePrefix) && !b.IsMain() {
+		if value.GetOpcode() == SSAOpcodeMake {
+			if name, ok := strings.CutPrefix(variable.GetName(), b.packageSlot("")); ok {
+				b.projectPackageRecord(name, nil, value)
+			}
+		}
+		if !b.packageEntry {
+			b.recordPackageWrite(variable, value)
+		}
+	}
+	// A mutable Go binding is versioned in the current function and
+	// published to callers through its side effects. Only declaration-time
+	// writes and unversioned globals update the shared blueprint directly.
 	if prog := b.GetProgram(); prog != nil && prog.GlobalVariablesBlueprint != nil {
 		name := variable.GetName()
-		if name != "" && prog.GlobalVariablesBlueprint.GetStaticMember(name) != nil {
-			prog.GlobalVariablesBlueprint.RegisterStaticMember(name, value, false)
+		// An assignment inside a nested block can be a subsequent
+		// version of a shadowing declaration, even if it is not local itself.
+		if name != "" && prog.GlobalVariablesBlueprint.GetStaticMember(name) != nil &&
+			(!b.lexicalLocals() || GetFristLocalVariableFromScopeAndParent(scope, name) == nil) {
+			b.finishStructSnapshot(value)
+			if b.mutablePackageVariable(name) {
+				b.writePackageInput(name, value)
+			} else {
+				prog.GlobalVariablesBlueprint.RegisterStaticMember(name, value, false)
+			}
 		}
 	}
 
-	// Assign the local SSA version even for a by-value C argument. Only
-	// suppress its outgoing writeback: caller-visible storage is unchanged.
-	localMember := variable.IsMemberCall() && b.GetLanguage() == ssaconfig.C && cInlineParameterStorage(variable.object)
+	// Keep local assignments in SSA, but writes through a by-value record
+	// do not update caller storage until the path crosses a reference.
+	localMember := false
+	if variable.IsMemberCall() {
+		if lang := b.GetLanguage(); lang == ssaconfig.C || lang == ssaconfig.GO {
+			obj, _ := variable.memberOperands()
+			localMember = inlineParameterStorage(obj, lang)
+		}
+	}
 	if val, ok := b.lookupRefParameter(variable.GetName()); ok && !localMember {
 		b.AddForceSideEffect(variable, value, val.Index, val.Kind)
 	}
@@ -466,9 +502,7 @@ func (b *FunctionBuilder) AssignVariable(variable *Variable, value Value) {
 			v := parentValue.GetVariable(variable.GetName())
 			b.AddSideEffect(v, value)
 			para := b.BuildFreeValue(variable.GetName())
-			para.SetDefault(parentValue)
-			para.SetType(parentValue.GetType())
-			parentValue.AddOccultation(para)
+			b.bindFreeValue(para, parentValue)
 			// scope.AssignVariable ran before BuildFreeValue installed the
 			// free-value parameter, so the first branch saw no parent and was
 			// left out of the phi. Register again now that the parameter exists.
@@ -487,19 +521,27 @@ func (b *FunctionBuilder) AssignVariable(variable *Variable, value Value) {
 	}
 }
 
-// cInlineParameterStorage recognizes an uninterrupted path of inline fields
+// inlineParameterStorage recognizes an uninterrupted path of inline fields
 // from a by-value struct formal. Pointer fields and array formals can reach
 // the caller's storage, so writes through either still need a side effect.
-func cInlineParameterStorage(owner Value) bool {
+func inlineParameterStorage(owner Value, lang ssaconfig.Language) bool {
 	for !utils.IsNil(owner) {
 		if p, ok := ToParameter(owner); ok {
-			return !p.IsFreeValue && p.GetType().GetTypeKind() == StructTypeKind
+			if p.IsFreeValue {
+				return false
+			}
+			if lang == ssaconfig.GO && IsPointerLike(p.GetProgram(), p.GetId()) {
+				return false
+			}
+			typ := UnderlyingObjectType(p.GetType())
+			return typ != nil && typ.Kind == StructTypeKind
 		}
 		member, ok := ToParameterMember(owner)
 		if !ok {
 			return false
 		}
-		if kind := member.GetType().GetTypeKind(); kind != StructTypeKind && kind != SliceTypeKind {
+		typ := UnderlyingObjectType(member.GetType())
+		if typ == nil || typ.Kind != StructTypeKind && (lang != ssaconfig.C || typ.Kind != SliceTypeKind) {
 			return false
 		}
 		// A formal member is built after its parent. Do not follow a
@@ -596,10 +638,12 @@ func (b *FunctionBuilder) CreateVariableGlobalIndex(name string, globalIndex int
 	scope := b.CurrentBlock.ScopeTable
 
 	newVariable := b.CreateVariableById(name)
-	for _, v := range GetAllVariablesFromScopeAndParent(scope, name) {
-		if v.GetGlobalIndex() == globalIndex {
-			newVariable.SetCaptured(v)
-		}
+	// Most repeated stores already carry a link to the addressed
+	// declaration. Stop there instead of copying the entire history.
+	if target := ssautil.FindVariableByName[Value](scope, name, false, func(v ssautil.VersionedIF[Value]) bool {
+		return v.GetGlobalIndex() == globalIndex || v.GetCaptured() != nil && v.GetCaptured().GetGlobalIndex() == globalIndex
+	}); target != nil {
+		newVariable.SetCaptured(target)
 	}
 	return newVariable
 }
@@ -626,7 +670,19 @@ func (b *FunctionBuilder) CreateVariableById(name string, pos ...CanStartStopTok
 }
 
 func (b *FunctionBuilder) CreateVariable(name string, pos ...CanStartStopToken) *Variable {
+	// A pointer write may address an outer declaration hidden by a local.
+	// Reusing its version for a lexical assignment would mutate both places.
 	if variable, ok := b.getCurrentScopeVariable(name); ok {
+		if variable.GetCross() {
+			next := b.createVariableEx(name, false, pos...)
+			if local := GetFristLocalVariableFromScope(b.CurrentBlock.ScopeTable, name); local != nil {
+				// A lexical reassignment after an indirect store still belongs to the
+				// local declaration. It must not replace the pending outer write.
+				next.SetCaptured(local)
+			}
+			return next
+		}
+
 		if value := variable.GetValue(); value != nil {
 			if _, ok := ToConstInst(value); ok {
 				return variable
@@ -637,6 +693,11 @@ func (b *FunctionBuilder) CreateVariable(name string, pos ...CanStartStopToken) 
 			if _, ok := value.(*SideEffect); ok {
 				return variable
 			}
+		}
+		if b.lexicalLocals() && variable.GetCaptured() != nil && variable.GetCaptured().GetLocal() {
+			next := b.createVariableEx(name, false, pos...)
+			next.SetCaptured(variable)
+			return next
 		}
 	}
 	return b.createVariableEx(name, false, pos...)
@@ -812,4 +873,32 @@ func (b *FunctionBuilder) getCrossScopeVariable(name string) (*Variable, bool) {
 		return variable, true
 	}
 	return nil, false
+}
+
+// CaptureValue snapshots a variable in the immediately enclosing function.
+// Looking through the parent builder lets an intervening closure enforce
+// its own capture policy. Calling the closure later must not re-read a
+// same-named variable in the caller.
+func (b *FunctionBuilder) CaptureValue(name string) *Parameter {
+	if b.parentBuilder == nil {
+		return nil
+	}
+	value := b.parentBuilder.PeekValue(name)
+	if utils.IsNil(value) {
+		return nil
+	}
+	fv := b.BuildFreeValue(name)
+	fv.capture = captureSnapshot
+	fv.SetDefault(value)
+	fv.SetType(value.GetType())
+	return fv
+}
+
+func (b *FunctionBuilder) bindFreeValue(p *Parameter, value Value) {
+	if _, explicit := b.captureFreeValue[p.GetName()]; explicit {
+		p.capture = captureReference
+	}
+	p.SetDefault(value)
+	p.SetType(value.GetType())
+	value.AddOccultation(p)
 }

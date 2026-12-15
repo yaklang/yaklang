@@ -7,16 +7,18 @@ import (
 
 // ConditionalStack tracks active #if branches.
 type ConditionalStack struct {
-	frames []condFrame
-	env    *MacroEnvironment
-	global *MacroEnvironment
-	defs   map[string]string
+	frames    []condFrame
+	uncertain bool
+	env       *MacroEnvironment
+	global    *MacroEnvironment
+	defs      map[string]string
 }
 
 type condFrame struct {
 	parentActive bool
 	active       bool
 	branchTaken  bool
+	seenElse     bool
 }
 
 func NewConditionalStack(env *MacroEnvironment, defs map[string]string) *ConditionalStack {
@@ -42,24 +44,27 @@ func (cs *ConditionalStack) Active() bool {
 
 func (cs *ConditionalStack) HandleDirective(line string) (consumed bool, skipContent bool) {
 	name := DirectiveName(line)
+	if (name == "else" || name == "endif") && strings.TrimSpace(DirectiveRest(line)) != "" {
+		cs.uncertain = true
+	}
 	switch name {
 	case "if":
 		expr := DirectiveRest(line)
-		val := EvalPreprocessorCondition(expr, cs.env, cs.global, cs.defs)
+		val := cs.evaluate(expr)
 		cs.push(val)
 		return true, true
-	case "ifdef":
-		macro := ppFirstIdent(DirectiveRest(line))
+	case "ifdef", "ifndef":
+		rest := strings.TrimSpace(DirectiveRest(line))
+		macro := ppFirstIdent(rest)
+		if macro == "" || isDigit(macro[0]) || rest != macro {
+			cs.uncertain = true
+		}
 		val := cs.isMacroDefined(macro)
-		cs.push(val)
-		return true, true
-	case "ifndef":
-		macro := ppFirstIdent(DirectiveRest(line))
-		val := !cs.isMacroDefined(macro)
-		cs.push(val)
+		cs.push(val != (name == "ifndef"))
 		return true, true
 	case "elif":
-		if len(cs.frames) <= 1 {
+		if len(cs.frames) <= 1 || cs.frames[len(cs.frames)-1].seenElse {
+			cs.uncertain = true
 			return true, true
 		}
 		top := &cs.frames[len(cs.frames)-1]
@@ -68,20 +73,24 @@ func (cs *ConditionalStack) HandleDirective(line string) (consumed bool, skipCon
 			top.active = false
 			return true, true
 		}
-		top.active = EvalPreprocessorCondition(DirectiveRest(line), cs.env, cs.global, cs.defs)
+		top.active = cs.evaluate(DirectiveRest(line))
 		top.branchTaken = top.active
 		return true, true
 	case "else":
-		if len(cs.frames) <= 1 {
+		if len(cs.frames) <= 1 || cs.frames[len(cs.frames)-1].seenElse {
+			cs.uncertain = true
 			return true, true
 		}
 		top := &cs.frames[len(cs.frames)-1]
+		top.seenElse = true
 		top.active = top.parentActive && !top.branchTaken
 		top.branchTaken = true
 		return true, true
 	case "endif":
 		if len(cs.frames) > 1 {
 			cs.frames = cs.frames[:len(cs.frames)-1]
+		} else {
+			cs.uncertain = true
 		}
 		return true, true
 	default:
@@ -126,4 +135,12 @@ func ppFirstIdent(s string) string {
 		break
 	}
 	return s[:i]
+}
+
+func (cs *ConditionalStack) evaluate(expr string) bool {
+	value, ok := evalCondition(expr, cs.env, cs.global, cs.defs)
+	if !ok {
+		cs.uncertain = true
+	}
+	return value
 }

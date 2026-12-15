@@ -32,7 +32,11 @@ type LazyInstruction struct {
 	programName  string
 	cache        *ProgramCache
 	prog         *Program
-	Modify       bool
+	// Cross-unit builders can mutate relations on the same lazy row.
+	// Keep the exported flag for compatibility. Concurrent consumers read
+	// through ShouldSave, after the instruction has been published.
+	modifyMu sync.Mutex
+	Modify   bool
 
 	once         sync.Once
 	materialized atomic.Bool
@@ -145,9 +149,7 @@ func (lz *LazyInstruction) Self() Instruction {
 }
 
 func (lz *LazyInstruction) IsBlock(name string) bool {
-	if utils.IsNil(lz.Value) {
-		lz.check()
-	}
+	lz.check()
 	if utils.IsNil(lz.Value) {
 		return false
 	}
@@ -173,6 +175,9 @@ func (lz *LazyInstruction) check() {
 			inst.SetProgram(lz.prog)
 			lz.cache.IrCodeToInstruction(inst, lz.ir, lz.cache)
 			bindInstructionPersistence(inst)
+			if a := inst.getAnInstruction(); a != nil {
+				a.observed.Store(true)
+			}
 			lz.Instruction = inst
 		}
 		if utils.IsNil(lz.Value) {
@@ -191,10 +196,12 @@ func (lz *LazyInstruction) check() {
 }
 
 func (lz *LazyInstruction) ShouldSave() bool {
-	if utils.IsNil(lz.Instruction) {
+	if lz == nil || !lz.materialized.Load() {
 		return false
 	}
-	return lz.Modify
+	lz.modifyMu.Lock()
+	defer lz.modifyMu.Unlock()
+	return lz.Modify && !utils.IsNil(lz.Instruction)
 }
 
 // just use lazy instruction
@@ -202,6 +209,10 @@ func (lz *LazyInstruction) GetId() int64 { return lz.id }
 
 // just use IrCode
 func (lz *LazyInstruction) GetName() string {
+	if lz.materialized.Load() && !utils.IsNil(lz.Instruction) {
+		return lz.Instruction.GetName()
+	}
+
 	if utils.IsNil(lz.ir) {
 		log.Errorf("BUG: lazyInstruction IrCode is nil")
 		return ""
@@ -210,6 +221,14 @@ func (lz *LazyInstruction) GetName() string {
 }
 
 func (lz *LazyInstruction) GetVerboseName() string {
+	if lz.materialized.Load() && !utils.IsNil(lz.Instruction) {
+		return lz.Instruction.GetVerboseName()
+	}
+	if lz.cache != nil && lz.cache.instructions != nil {
+		if owner, ok := lz.cache.instructions.changedAfterSnapshot.Load(lz.id); ok && owner != lz {
+			return owner.GetVerboseName()
+		}
+	}
 	if utils.IsNil(lz.ir) {
 		log.Errorf("BUG: lazyInstruction IrCode is nil")
 		return ""
@@ -218,6 +237,10 @@ func (lz *LazyInstruction) GetVerboseName() string {
 }
 
 func (lz *LazyInstruction) GetShortVerboseName() string {
+	if lz.materialized.Load() && !utils.IsNil(lz.Instruction) {
+		return lz.Instruction.GetShortVerboseName()
+	}
+
 	if utils.IsNil(lz.ir) {
 		log.Errorf("BUG: lazyInstruction IrCode is nil")
 		return ""
@@ -226,6 +249,9 @@ func (lz *LazyInstruction) GetShortVerboseName() string {
 }
 
 func (lz *LazyInstruction) IsExtern() bool {
+	if lz.materialized.Load() && !utils.IsNil(lz.Instruction) {
+		return lz.Instruction.IsExtern()
+	}
 	if utils.IsNil(lz.ir) {
 		log.Errorf("BUG: lazyInstruction IrCode is nil")
 		return false
@@ -274,6 +300,9 @@ func (lz *LazyInstruction) String() string {
 }
 
 func (lz *LazyInstruction) HasUsers() bool {
+	if lz.materialized.Load() && !utils.IsNil(lz.Value) {
+		return lz.Value.HasUsers()
+	}
 	if utils.IsNil(lz.ir) {
 		log.Errorf("BUG: lazyInstruction IrCode is nil")
 		return false
@@ -283,18 +312,41 @@ func (lz *LazyInstruction) HasUsers() bool {
 
 func (lz *LazyInstruction) AddUser(user User) {
 	lz.check()
-	lz.markModify()
+	if utils.IsNil(lz.Value) {
+		return
+	}
 	lz.Value.AddUser(user)
+	lz.markModify()
+}
+
+// A replacement may detach a user after the operand has been spilled.
+// Calling the embedded Value directly would dereference an unloaded row.
+func (lz *LazyInstruction) RemoveUser(user User) {
+	lz.check()
+	if utils.IsNil(lz.Value) || utils.IsNil(user) {
+		return
+	}
+	lz.Value.RemoveUser(user)
+	lz.markModify()
 }
 
 func (lz *LazyInstruction) markModify() {
 	if lz == nil {
 		return
 	}
+	lz.modifyMu.Lock()
 	lz.Modify = true
+	lz.modifyMu.Unlock()
 	if lz.prog != nil && lz.prog.Cache != nil {
-		if store := lz.prog.Cache.instructions; store != nil && store.residentCache != nil {
-			store.residentCache.Set(lz.id, lz.Instruction)
+		if store := lz.prog.Cache.instructions; store != nil && !store.isRemoved(lz.id) {
+			switch {
+			case store.residentCache != nil:
+				store.residentCache.Set(lz.id, store.lateOwner(lz.id, lz.Instruction))
+			case store.writer != nil:
+				// The caller can outlive a clean eviction. Re-register the wrapper
+				// after mutation so the next drain writes its updated edges.
+				store.writer.Set(lz)
+			}
 		}
 	}
 }
@@ -309,6 +361,9 @@ func (lz *LazyInstruction) HasValues() bool {
 }
 
 func (lz *LazyInstruction) IsMember() bool {
+	if lz.materialized.Load() && !utils.IsNil(lz.Value) {
+		return lz.Value.IsMember()
+	}
 	if utils.IsNil(lz.ir) {
 		log.Errorf("BUG: lazyInstruction IrCode is nil")
 		return false
@@ -317,6 +372,9 @@ func (lz *LazyInstruction) IsMember() bool {
 }
 
 func (lz *LazyInstruction) IsObject() bool {
+	if lz.materialized.Load() && !utils.IsNil(lz.Value) {
+		return lz.Value.IsObject()
+	}
 	if utils.IsNil(lz.ir) {
 		log.Errorf("BUG: lazyInstruction IrCode is nil")
 		return false
@@ -337,7 +395,7 @@ func (lz *LazyInstruction) IsParameter() bool {
 		log.Errorf("BUG: lazyInstruction IrCode is nil")
 		return false
 	}
-	return lz.ir.Opcode == int64(SSAOpcodeParameter)
+	return lz.ir.Opcode == int64(SSAOpcodeParameter) || lz.ir.Opcode == int64(SSAOpcodeFreeValue)
 }
 
 func (lz *LazyInstruction) IsSideEffect() bool {
@@ -396,8 +454,8 @@ func (lz *LazyInstruction) SetFunc(f *Function) {
 		}
 	}
 	if !utils.IsNil(lz.Instruction) {
-		lz.markModify()
 		lz.Instruction.SetFunc(f)
+		lz.markModify()
 		return
 	}
 }
@@ -419,8 +477,8 @@ func (lz *LazyInstruction) SetBlock(b *BasicBlock) {
 		}
 	}
 	if !utils.IsNil(lz.Instruction) {
-		lz.markModify()
 		lz.Instruction.SetBlock(b)
+		lz.markModify()
 		return
 	}
 }
@@ -438,8 +496,8 @@ func (lz *LazyInstruction) SetProgram(p *Program) {
 	if utils.IsNil(lz.Instruction) {
 		return
 	}
-	lz.markModify()
 	lz.Instruction.SetProgram(p)
+	lz.markModify()
 }
 
 func (lz *LazyInstruction) SetName(name string) {
@@ -447,8 +505,8 @@ func (lz *LazyInstruction) SetName(name string) {
 	if utils.IsNil(lz.Instruction) {
 		return
 	}
-	lz.markModify()
 	lz.Instruction.SetName(name)
+	lz.markModify()
 }
 
 func (lz *LazyInstruction) SetVerboseName(name string) {
@@ -456,8 +514,8 @@ func (lz *LazyInstruction) SetVerboseName(name string) {
 	if utils.IsNil(lz.Instruction) {
 		return
 	}
-	lz.markModify()
 	lz.Instruction.SetVerboseName(name)
+	lz.markModify()
 }
 
 func (lz *LazyInstruction) SetIsAnnotation(b bool) {
@@ -465,8 +523,8 @@ func (lz *LazyInstruction) SetIsAnnotation(b bool) {
 	if utils.IsNil(lz.Instruction) {
 		return
 	}
-	lz.markModify()
 	lz.Instruction.SetIsAnnotation(b)
+	lz.markModify()
 }
 
 func (lz *LazyInstruction) IsAnnotation() bool {
@@ -609,8 +667,8 @@ func (lz *LazyInstruction) SetRange(r *memedit.Range) {
 	if utils.IsNil(lz.Instruction) {
 		return
 	}
-	lz.markModify()
 	lz.Instruction.SetRange(r)
+	lz.markModify()
 }
 
 func (lz *LazyInstruction) GetSourceCode() string {
@@ -642,8 +700,8 @@ func (lz *LazyInstruction) SetExtern(extern bool) {
 	if utils.IsNil(lz.Instruction) {
 		return
 	}
-	lz.markModify()
 	lz.Instruction.SetExtern(extern)
+	lz.markModify()
 }
 
 func (lz *LazyInstruction) SelfDelete() {
@@ -667,8 +725,8 @@ func (lz *LazyInstruction) AddMask(v Value) {
 	if utils.IsNil(lz.Value) {
 		return
 	}
-	lz.markModify()
 	lz.Value.AddMask(v)
+	lz.markModify()
 }
 
 func (lz *LazyInstruction) AddMember(v1 Value, v2 Value) {
@@ -676,8 +734,8 @@ func (lz *LazyInstruction) AddMember(v1 Value, v2 Value) {
 	if utils.IsNil(lz.Value) {
 		return
 	}
-	lz.markModify()
 	lz.Value.AddMember(v1, v2)
+	lz.markModify()
 }
 
 func (lz *LazyInstruction) AddVariable(v *Variable) {
@@ -685,8 +743,8 @@ func (lz *LazyInstruction) AddVariable(v *Variable) {
 	if utils.IsNil(lz.Value) {
 		return
 	}
-	lz.markModify()
 	lz.Value.AddVariable(v)
+	lz.markModify()
 }
 
 func (lz *LazyInstruction) DeleteMember(v Value) {
@@ -694,8 +752,8 @@ func (lz *LazyInstruction) DeleteMember(v Value) {
 	if utils.IsNil(lz.Value) {
 		return
 	}
-	lz.markModify()
 	lz.Value.DeleteMember(v)
+	lz.markModify()
 }
 
 func (lz *LazyInstruction) GetAllVariables() map[string]*Variable {
@@ -752,6 +810,7 @@ func (lz *LazyInstruction) AddObjectKeyPair(obj, key Value) {
 		return
 	}
 	lz.Value.AddObjectKeyPair(obj, key)
+	lz.markModify()
 }
 
 func (lz *LazyInstruction) GetObjectKeyPairs() []ObjectKeyPair {
@@ -812,10 +871,12 @@ func (lz *LazyInstruction) GetUsers() Users {
 
 func (lz *LazyInstruction) GetValues() Values {
 	lz.check()
-	if utils.IsNil(lz.Value) {
-		return Values{}
+	// Return, branch and assertion instructions are users even though
+	// they do not produce an SSA result.
+	if utils.IsNil(lz.User) {
+		return nil
 	}
-	return lz.Value.GetValues()
+	return lz.User.GetValues()
 }
 
 func (lz *LazyInstruction) GetVariable(n string) *Variable {
@@ -827,6 +888,9 @@ func (lz *LazyInstruction) GetVariable(n string) *Variable {
 		lz.variable = utils.NewSafeMapWithKey[string, *Variable]()
 	})
 	v, _ := lz.variable.GetOrLoad(n, func() (*Variable, error) {
+		if existing, ok := lz.Value.getAnValue().getVariablesMap().Get(n); ok {
+			return existing, nil
+		}
 		v := newDatabaseVariable(lz.prog.Cache, lz.id, n, lz.programName)
 		v.Assign(lz)
 		RestoreVariableFinish(v)
@@ -856,8 +920,8 @@ func (lz *LazyInstruction) SetType(t Type) {
 	if utils.IsNil(lz.Value) {
 		return
 	}
-	lz.markModify()
 	lz.Value.SetType(t)
+	lz.markModify()
 }
 
 func (lz *LazyInstruction) ReplaceValue(v1, v2 Value) {
@@ -866,6 +930,8 @@ func (lz *LazyInstruction) ReplaceValue(v1, v2 Value) {
 		return
 	}
 	lz.User.ReplaceValue(v1, v2)
+	// Publish the new operands before removing a resolved placeholder.
+	lz.markModify()
 }
 
 func (lz *LazyInstruction) GetPointer() Values {
@@ -881,8 +947,8 @@ func (lz *LazyInstruction) AddPointer(v Value) {
 	if utils.IsNil(lz.Value) {
 		return
 	}
-	lz.markModify()
 	lz.Value.AddPointer(v)
+	lz.markModify()
 }
 func (lz *LazyInstruction) GetReference() Value {
 	lz.check()
@@ -897,52 +963,47 @@ func (lz *LazyInstruction) SetReference(v Value) {
 	if utils.IsNil(lz.Value) {
 		return
 	}
-	lz.markModify()
 	lz.Value.SetReference(v)
+	lz.markModify()
 }
 
 func (lz *LazyInstruction) AddOccultation(p Value) {
+	lz.check()
+	if utils.IsNil(lz.Value) || utils.IsNil(p) {
+		return
+	}
+	lz.Value.AddOccultation(p)
+	lz.markModify()
+}
 
+func (lz *LazyInstruction) GetOccultation() []Value {
+	lz.check()
+	if utils.IsNil(lz.Value) {
+		return nil
+	}
+	return lz.Value.GetOccultation()
 }
 
 func (lz *LazyInstruction) FlatOccultation() []Value {
 	lz.check()
-	var ret []Value
-	var handler func(i *anValue)
-	// Same cycle and size bound as anValue.FlatOccultation: the walk follows
-	// phi members transitively, and a loop's phi cycle otherwise recurses
-	// until the heap is gone.
-	visited := make(map[int64]struct{}, 8)
-
-	handler = func(i *anValue) {
-		if utils.IsNil(i) {
-			return
-		}
-		for _, vId := range i.snapshotLinks().occultation {
-			if _, ok := visited[vId]; ok {
-				continue
-			}
-			if len(visited) >= flatOccultationMaxValues {
-				return
-			}
-			visited[vId] = struct{}{}
-			// Corrected: Use GetValueById from the program's cache
-			v, ok := lz.GetValueById(vId)
-			if !ok || v == nil {
-				continue
-			}
-			ret = append(ret, v)
-			if p, ok := ToPhi(v); ok {
-				handler(&p.anValue)
-			}
-		}
+	if utils.IsNil(lz.Value) {
+		return nil
 	}
-	handler(lz.getAnValue())
+	return lz.Value.FlatOccultation()
+}
 
-	return ret
+func (lz *LazyInstruction) LazySaveType() {
+	lz.check()
+	if !utils.IsNil(lz.Value) {
+		lz.Value.LazySaveType()
+	}
 }
 
 func (lz *LazyInstruction) getAnInstruction() *anInstruction {
+	lz.check()
+	if utils.IsNil(lz.Instruction) {
+		return nil
+	}
 	return lz.Instruction.getAnInstruction()
 }
 

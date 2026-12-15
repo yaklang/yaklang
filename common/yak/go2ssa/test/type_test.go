@@ -589,6 +589,8 @@ func TestType_interface(t *testing.T) {
 		}, t)
 	})
 
+	// The key is a value parameter. Each receiver call carries the
+	// map and the element selected by that invocation's key.
 	t.Run("interface cover", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
 
@@ -631,10 +633,12 @@ func TestType_interface(t *testing.T) {
 				arr: []int{1, 2, 3},
 			}
 			println(b1.Get("a"))
+			println(b1.Get("b"))
 			println(b2.Get("2"))
 		}
 
-		`, []string{"Undefined-b1.Get(valid)(make(struct {map[string]number}),\"a\") member[make(map[string]number)]",
+		`, []string{"Undefined-b1.Get(valid)(make(struct {map[string]number}),\"a\") member[make(map[string]number),1]",
+			"Undefined-b1.Get(valid)(make(struct {map[string]number}),\"b\") member[make(map[string]number),2]",
 			"Undefined-b2.Get(valid)(make(struct {[]number}),\"2\") member[make([]number),Undefined-.arr.int(num)(valid)]"}, t)
 	})
 }

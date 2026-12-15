@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/yaklang/antlr/v4"
 	"github.com/yaklang/yaklang/common/utils"
 	kotlinparser "github.com/yaklang/yaklang/common/yak/kotlin/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
@@ -21,6 +22,8 @@ func (b *singleFileBuilder) visitBlock(raw kotlinparser.IBlockContext) {
 	if !ok || statements == nil {
 		return
 	}
+	scope := b.locals
+	defer func() { b.locals = scope }()
 	for _, rawStatement := range statements.AllStatement() {
 		b.visitStatement(rawStatement)
 		if b.IsStop() {
@@ -74,8 +77,12 @@ func (b *singleFileBuilder) assignDirectly(raw kotlinparser.IDirectlyAssignableE
 	}
 	if direct.SimpleIdentifier() != nil {
 		name := direct.SimpleIdentifier().GetText()
+		if b.implicitField(name) && !b.hasLocal(name) {
+			b.AssignVariable(b.CreateMemberCallVariable(b.self, b.EmitConstInst(name)), value)
+			return
+		}
 		b.AssignVariable(b.CreateVariable(name), value)
-		if b.classFields != nil {
+		if b.self == nil && b.classFields != nil {
 			if _, ok := b.classFields[name]; ok {
 				b.classFields[name] = value
 			}
@@ -85,18 +92,10 @@ func (b *singleFileBuilder) assignDirectly(raw kotlinparser.IDirectlyAssignableE
 	if direct.PostfixUnaryExpression() == nil {
 		return
 	}
-	isThis := strings.HasPrefix(direct.PostfixUnaryExpression().GetText(), "this.")
-	if postfix, ok := direct.PostfixUnaryExpression().(*kotlinparser.PostfixUnaryExpressionContext); ok && postfix != nil {
-		if primary, ok := postfix.PrimaryExpression().(*kotlinparser.PrimaryExpressionContext); ok && primary != nil {
-			isThis = isThis || primary.ThisExpression() != nil
-		}
-	}
 	base := b.visitPostfixUnaryExpression(direct.PostfixUnaryExpression())
-	if isThis || (base != nil && base.GetName() == "this") {
-		if suffix := direct.AssignableSuffix(); suffix != nil {
-			b.assignThisSuffix(suffix, value)
-			return
-		}
+	if b.self == nil && direct.PostfixUnaryExpression().GetText() == "this" && direct.AssignableSuffix() != nil {
+		b.assignThisSuffix(direct.AssignableSuffix(), value)
+		return
 	}
 	if suffix := direct.AssignableSuffix(); suffix != nil {
 		b.assignSuffix(base, suffix, value)
@@ -121,6 +120,15 @@ func (b *singleFileBuilder) assignAssignable(raw kotlinparser.IAssignableExpress
 	if postfix := prefix.PostfixUnaryExpression(); postfix != nil && len(prefix.AllUnaryPrefix()) == 0 {
 		suffixes := postfix.AllPostfixUnarySuffix()
 		if n := len(suffixes); n > 0 {
+			if nav := suffixes[n-1].NavigationSuffix(); nav != nil && nav.SimpleIdentifier() != nil {
+				base := b.visitPostfixParts(postfix, suffixes[:n-1])
+				if !utils.IsNil(base) {
+					key := b.EmitConstInst(nav.SimpleIdentifier().GetText())
+					current := b.ReadMemberCallValue(base, key)
+					b.AssignVariable(b.CreateMemberCallVariable(base, key), b.EmitBinOp(kotlinBinaryOpcode(op), current, value))
+				}
+				return
+			}
 			if index := suffixes[n-1].IndexingSuffix(); index != nil && len(index.AllExpression()) == 1 {
 				base := b.visitPostfixParts(postfix, suffixes[:n-1])
 				key := b.VisitExpression(index.Expression(0))
@@ -138,7 +146,12 @@ func (b *singleFileBuilder) assignAssignable(raw kotlinparser.IAssignableExpress
 		current = b.EmitConstInstNil()
 	}
 	result := b.EmitBinOp(kotlinBinaryOpcode(op), current, value)
-	b.AssignVariable(b.CreateVariable(assignable.PrefixUnaryExpression().GetText()), result)
+	name := prefix.GetText()
+	if b.implicitField(name) && !b.hasLocal(name) {
+		b.AssignVariable(b.CreateMemberCallVariable(b.self, b.EmitConstInst(name)), result)
+		return
+	}
+	b.AssignVariable(b.CreateVariable(name), result)
 }
 
 func (b *singleFileBuilder) assignThisSuffix(raw kotlinparser.IAssignableSuffixContext, value ssa.Value) {
@@ -152,7 +165,7 @@ func (b *singleFileBuilder) assignThisSuffix(raw kotlinparser.IAssignableSuffixC
 	}
 	name := nav.SimpleIdentifier().GetText()
 	b.AssignVariable(b.CreateVariable(name), value)
-	if b.classFields != nil {
+	if b.self == nil && b.classFields != nil {
 		if _, ok := b.classFields[name]; ok {
 			b.classFields[name] = value
 		}
@@ -202,6 +215,43 @@ func (b *singleFileBuilder) visitLoopStatement(raw kotlinparser.ILoopStatementCo
 	}
 }
 
+// Walk only the single-operand wrappers of the iterable expression. A
+// nested range in a call, a stepped progression or a chained infix operation
+// does not establish the bounds of this loop.
+func (b *singleFileBuilder) rangeBounds(expr kotlinparser.IExpressionContext) (ssa.Value, ssa.Value, bool, bool) {
+	// Both `until` and the range operators can be overloaded.
+	integer := func(c antlr.ParserRuleContext) bool {
+		if c == nil || c.GetStart() == nil || c.GetStart() != c.GetStop() {
+			return false
+		}
+		switch c.GetStart().GetTokenType() {
+		case kotlinparser.KotlinLexerIntegerLiteral, kotlinparser.KotlinLexerLongLiteral,
+			kotlinparser.KotlinLexerUnsignedLiteral, kotlinparser.KotlinLexerHexLiteral, kotlinparser.KotlinLexerBinLiteral:
+			return true
+		}
+		return false
+	}
+	for node := antlr.Tree(expr); node != nil; {
+		switch r := node.(type) {
+		case *kotlinparser.InfixFunctionCallContext:
+			if len(r.AllRangeExpression()) == 2 && len(r.AllSimpleIdentifier()) == 1 && r.SimpleIdentifier(0).GetText() == "until" &&
+				integer(r.RangeExpression(0)) && integer(r.RangeExpression(1)) {
+				return b.visitRangeExpression(r.RangeExpression(0)), b.visitRangeExpression(r.RangeExpression(1)), false, true
+			}
+		case *kotlinparser.RangeExpressionContext:
+			if len(r.AllAdditiveExpression()) == 2 && len(r.AllRANGE())+len(r.AllRANGE_UNTIL()) == 1 &&
+				integer(r.AdditiveExpression(0)) && integer(r.AdditiveExpression(1)) {
+				return b.visitAdditiveExpression(r.AdditiveExpression(0)), b.visitAdditiveExpression(r.AdditiveExpression(1)), len(r.AllRANGE()) == 1, true
+			}
+		}
+		if node.GetChildCount() != 1 {
+			break
+		}
+		node = node.GetChild(0)
+	}
+	return nil, nil, false, false
+}
+
 func (b *singleFileBuilder) visitForStatement(raw kotlinparser.IForStatementContext) {
 	forCtx, ok := raw.(*kotlinparser.ForStatementContext)
 	if !ok || forCtx == nil {
@@ -214,14 +264,41 @@ func (b *singleFileBuilder) visitForStatement(raw kotlinparser.IForStatementCont
 		}
 	}
 	loop := b.CreateLoopBuilder()
-	loop.SetFirst(func() []ssa.Value {
-		if name != "" {
-			b.AssignVariable(b.CreateLocalVariable(name), b.EmitUndefined(name))
+	var item ssa.Value
+	var rows ssa.Values
+	multi := forCtx.MultiVariableDeclaration()
+	if multi != nil {
+		iterable := b.VisitExpression(forCtx.Expression())
+		rows = b.componentRows(iterable, multi)
+		if len(rows) > 0 {
+			// A fully known non-empty sequence executes the body at least
+			// once. The pre-loop values cannot reach a normal unconditional
+			// overwrite in the body.
+			loop.SetPostTest(true)
+			loop.SetIterator("", iterable)
+		} else {
+			loop.SetCondition(func() ssa.Value {
+				if utils.IsNil(iterable) {
+					return nil
+				}
+				var more ssa.Value
+				_, item, more = b.EmitNext(iterable, false)
+				return more
+			})
 		}
-		return nil
-	})
-	loop.SetCondition(func() ssa.Value { return b.EmitConstInst(true) })
+	} else if first, last, inclusive, ok := b.rangeBounds(forCtx.Expression()); ok {
+		loop.SetIntegerRange(name, first, last, inclusive)
+	} else {
+		loop.SetIterator(name, b.VisitExpression(forCtx.Expression()))
+	}
 	loop.SetBody(func() {
+		if multi != nil {
+			if len(rows) > 0 {
+				b.bindRows(multi, rows)
+			} else {
+				b.bindComponents(multi, item)
+			}
+		}
 		b.visitControlStructureBody(forCtx.ControlStructureBody())
 	})
 	loop.Finish()
@@ -327,6 +404,8 @@ func (b *singleFileBuilder) visitStatementsValue(raw kotlinparser.IStatementsCon
 	if !ok || statements == nil {
 		return nil
 	}
+	scope := b.locals
+	defer func() { b.locals = scope }()
 	var result ssa.Value
 	for _, rawStatement := range statements.AllStatement() {
 		result = b.visitStatementValue(rawStatement)

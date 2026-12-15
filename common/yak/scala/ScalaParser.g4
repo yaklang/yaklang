@@ -27,18 +27,19 @@ options { tokenVocab = ScalaLexer; superClass = ScalaParserBase; }
 
 colonTripleOpen: COLON? (INDENT | '{' INDENT?);
 tripleOpen: INDENT | '{' | '{' INDENT;
-tripleClose: DEDENT '}' | DEDENT | '}';
+tripleClose: DEDENT | DEDENT '}' | '}';
 indent: INDENT;
 outdent: DEDENT;
 // Statement separator: NEWLINE kept on default channel or real ';'.
 end_of_stat : NEWLINE+ | SEMI ;
 
 compilationUnit
+@init {p.features = nil}
     : (PACKAGE qualId end_of_stat?)* topStats EOF
     ;
 
 topStats
-    : topStat (end_of_stat topStat)*
+    : topStat (end_of_stat topStat)* end_of_stat?
     ;
 
 topStat
@@ -77,6 +78,7 @@ endMarkerTag
 // =====================================================================
 
 importDecl
+@after {p.importFeatures(localctx)}
     : IMPORT importExpr (COMMA importExpr)*
     ;
 
@@ -96,7 +98,7 @@ importSpec
     ;
 
 namedSelector
-    : id (AS (id | USCORE) | ARROW id)?
+    : id ((AS | {p.migration30()}? ARROW) (id | USCORE))?
     ;
 
 // wildcard: '*', '_' (--3.0-migration), or 'given [Type]'
@@ -167,6 +169,7 @@ literal
 
 type_
     : funType
+    | INDENT type_ DEDENT
     | typTypeParamClause TLARROW type_       // [T] =>> F[T]
     | matchType_
     | infixType
@@ -188,7 +191,7 @@ funParamClause
     ;
 
 typedFunParam
-    : id COLON type_
+    : erasedModifier? id COLON type_
     ;
 
 matchType_
@@ -197,11 +200,15 @@ matchType_
 
 infixType
     : refinedType
-    | infixType id refinedType
+    | infixType (id | {p.migration30()}? WITH) refinedType
     ;
 
 refinedType
-    : annotType refinement*
+    : annotType captureSet? refinement*
+    ;
+
+captureSet
+    : {p.GetTokenStream().LT(1).GetText() == "^" && p.experimental("captureChecking")}? Op (LBRACE (simpleRef (COMMA simpleRef)*)? RBRACE)?
     ;
 
 annotType
@@ -214,6 +221,7 @@ simpleType_
     | {p.migration30()}? USCORE typeBounds?                        // wildcard type  _ (--3.0-migration)
     | singleton DOT TYPE                                         // singleton type
     | singleton DOT id                                           // type selection on singleton
+    | (id DOT)? SUPER classQualifier? DOT id                     // inherited type
     | id                                                         // type name
     | LPAREN RPAREN                                              // unit type ()
     | LPAREN types RPAREN                                        // tuple type
@@ -254,8 +262,17 @@ typeArgs
     : LBRACKET types RBRACKET
     ;
 
+// Named arguments are part of a term application, not a type expression.
+namedTypeArgs
+    : LBRACKET namedTypeArg (COMMA namedTypeArg)* RBRACKET
+    ;
+
+namedTypeArg
+    : id ASSIGN type_
+    ;
+
 refinement
-    : colonTripleOpen (refineDcl (end_of_stat refineDcl)*)? tripleClose
+    : colonTripleOpen end_of_stat? (refineDcl (end_of_stat refineDcl)* end_of_stat?)? tripleClose
     ;
 
 typeBounds
@@ -308,6 +325,7 @@ expr
 // both blockStat and blockResult) and O(n) ALL(*) lookahead.
 blockResult
     : funParams (ARROW | CTXARROW) block
+    | {p.migration30()}? id COLON infixType ARROW block          // Scala 2 single typed block parameter
     | typTypeParamClause ARROW block
     ;
 
@@ -370,13 +388,14 @@ postfixExpr
 
 infixExpr
     : prefixExpr
-    | infixExpr id infixExpr
+    | infixExpr id NEWLINE? infixExpr
     | infixExpr id colonArgument
     | infixExpr matchClause
     ;
 
 matchClause
-    : MATCH tripleOpen caseClauses tripleClose
+    : MATCH tripleOpen caseClauses end_of_stat? tripleClose
+    | MATCH NEWLINE caseClauses
     ;
 
 prefixExpr
@@ -389,7 +408,7 @@ prefixOperator
     ;
 
 simpleExpr
-    : simpleExprPrimary simpleExprSuffix*
+    : simpleExprPrimary simpleExprSuffix* USCORE?
     ;
 
 simpleExprPrimary
@@ -410,6 +429,7 @@ simpleExprSuffix
     : DOT id
     | DOT matchClause
     | typeArgs
+    | namedTypeArgs
     | argumentExprs
     | colonArgument
     ;
@@ -419,8 +439,8 @@ colonArgument
     | COLON lambdaStart? LBRACE (caseClauses | block) RBRACE
     ;
 
-lambdaStart: funParams ('=>' | '?=>')
-    | typTypeParamClause '=>'
+lambdaStart: funParams (ARROW | '?=>')
+    | typTypeParamClause ARROW
     ;
 
 quoted
@@ -433,7 +453,8 @@ exprsInParens
     ;
 
 exprInParens
-    : postfixExpr COLON type_
+    : postfixExpr COLON USCORE {p.GetTokenStream().LT(1).GetText() == "*"}? Op
+    | postfixExpr COLON type_
     | expr
     ;
 
@@ -454,7 +475,8 @@ argumentExprs
     ;
 
 blockExpr
-    : tripleOpen (caseClauses | block) tripleClose 
+    : INDENT (caseClauses | block) DEDENT
+    | LBRACE (caseClauses | block) RBRACE
     ;
 
 // Original @ 757667725:
@@ -467,9 +489,13 @@ blockExpr
 // Removed '| USCORE ...' and '| id ...': both are fully subsumed by
 // blockResult (funParams covers USCORE and id), so they introduced genuine
 // ambiguity with alt 2 and caused deep ALL(*) lookahead.
+// Give a block parameter priority over the colon-argument parse of
+// x: T => { ... }. Keep the empty alternative disjoint from statements.
 block
-    : INDENT (blockStat end_of_stat*)* blockResult? DEDENT
-    | (blockStat end_of_stat*)* blockResult?
+    : INDENT (blockResult | (blockStat end_of_stat*)+ blockResult?)? DEDENT
+    | blockResult
+    | (blockStat end_of_stat*)+ blockResult?
+    |
     ;
 
 blockStat
@@ -482,7 +508,7 @@ blockStat
 
 forExpr
     : FOR LPAREN enumerators0 RPAREN NEWLINE* INDENT? (DO | YIELD)? NEWLINE* expr DEDENT?
-    | FOR LBRACE enumerators0 RBRACE (DO | YIELD)? expr
+    | FOR LBRACE enumerators0 RBRACE (DO | YIELD)? NEWLINE* expr
     | FOR LBRACE INDENT enumerators0 DEDENT RBRACE (DO | YIELD)? expr
     | FOR INDENT enumerators0 DEDENT (DO | YIELD) indent (blockStat end_of_stat*)* blockResult? outdent
     | FOR INDENT enumerators0 DEDENT (DO | YIELD)? expr
@@ -520,11 +546,11 @@ caseClauses
     ;
 
 caseClause
-    : CASE pattern guard_? ARROW block
+    : CASE pattern (NEWLINE? guard_)? ARROW block
     ;
 
 exprCaseClause
-    : CASE pattern guard_? ARROW expr
+    : CASE pattern (NEWLINE? guard_)? ARROW expr
     ;
 
 // =====================================================================
@@ -536,13 +562,15 @@ pattern
     ;
 
 pattern1
-    : patVar COLON refinedType
+    : (patVar | BacktickId) COLON USCORE {p.GetTokenStream().LT(1).GetText() == "*"}? Op
+    | LPAREN patterns RPAREN COLON refinedType
+    | patVar COLON refinedType ({p.migration30()}? WITH refinedType)*
     | simpleLiteral COLON refinedType
     | pattern2
     ;
 
 pattern2
-    : id AT infixPattern
+    : (id | USCORE) AT infixPattern
     | infixPattern
     ;
 
@@ -581,7 +609,7 @@ patterns
 
 argumentPatterns
     : LPAREN patterns? RPAREN
-    | LPAREN (patterns COMMA)? patVar Op RPAREN    // Op for '*'
+    | LPAREN (patterns COMMA)? (patVar | Varid AT USCORE) {p.GetTokenStream().LT(1).GetText() == "*"}? Op RPAREN
     ;
 
 // =====================================================================
@@ -643,7 +671,7 @@ clsParam
     ;
 
 defParamClauses
-    : defParamClause+
+    : defParamClause (NEWLINE* defParamClause)*
     ;
 
 defParamClause
@@ -678,7 +706,7 @@ defTermParams
     ;
 
 defTermParam
-    : annotation* INLINE? param
+    : annotation* INLINE? erasedModifier? param
     ;
 
 param
@@ -694,7 +722,7 @@ bindings
     ;
 
 binding
-    : (id | USCORE) (COLON type_)?
+    : erasedModifier? (id | USCORE) (COLON type_)?
     ;
 
 // =====================================================================
@@ -718,6 +746,11 @@ localModifier
     | INLINE
     | TRANSPARENT
     | INFIX
+    | erasedModifier
+    ;
+
+erasedModifier
+    : {p.GetTokenStream().LT(1).GetText() == "erased" && p.experimental("erasedDefinitions")}? Varid
     ;
 
 accessModifier
@@ -744,7 +777,7 @@ refineDcl
     : VAL valDcl
     | DEF defDcl
     | VAR valDcl
-    | TYPE id typeBounds
+    | TYPE id hkTypeParamClause? typeBounds (ASSIGN type_)?
     ;
 
 valDcl
@@ -763,21 +796,29 @@ def_
     | tmplDef
     ;
 
+// A declaration without an initializer requires a type. Otherwise the
+// parser can split an extractor binding into a declaration and an update.
 patDef
-    : ids (COLON type_)? (ASSIGN expr)?
-    | pattern2 (COLON type_)? (ASSIGN expr)?
+    : ids (COLON type_ (ASSIGN expr)? | ASSIGN expr)
+    | pattern2 (COLON type_)? ASSIGN expr
     ;
 
 defDef
-    : defSig (COLON type_)? ASSIGN expr
+    : defSig COLON INDENT type_ ASSIGN (expr DEDENT | DEDENT NEWLINE* expr)
+    | defSig (COLON type_)? ASSIGN (macroImpl | expr)
     | defSig (COLON type_)? LBRACE block RBRACE
     | defSig (COLON type_)? LBRACE INDENT block DEDENT RBRACE
     | THIS constrParamClauses defImplicitClause? ASSIGN constrExpr
     | defSig (COLON type_)?                        // abstract declaration (no body)
     ;
 
+// Scala 2 macro implementations are references, never evaluated by the frontend.
+macroImpl
+    : {p.GetTokenStream().LT(1).GetText() == "macro"}? Varid simpleRef (DOT id)+ typeArgs?
+    ;
+
 defSig
-    : id defParamClauses? defImplicitClause?
+    : id defParamClauses? (NEWLINE* defImplicitClause)?
     ;
 
 // =====================================================================
@@ -862,7 +903,7 @@ structuralInstance
 extension_
     : EXTENSION defTypeParamClause? usingParamClause*
       LPAREN defTermParam RPAREN usingParamClause*
-      extMethods
+      NEWLINE* extMethods
     ;
 
 extMethods
@@ -908,11 +949,14 @@ selfInvocation
     ;
 
 withTemplateBody
-    : tripleOpen end_of_stat? selfType? end_of_stat? (templateStat (end_of_stat templateStat)*)? tripleClose
+    : tripleOpen end_of_stat? selfType? end_of_stat? (templateStat (end_of_stat templateStat)* end_of_stat?)? tripleClose
     ;
 
 templateBody
-    : colonTripleOpen end_of_stat? selfType? end_of_stat? INDENT? (templateStat (end_of_stat templateStat)*)? tripleClose
+    : NEWLINE* colonTripleOpen end_of_stat?
+      ( selfType end_of_stat? INDENT (templateStat (end_of_stat templateStat)* end_of_stat?)? DEDENT
+      | selfType? end_of_stat? (templateStat (end_of_stat templateStat)* end_of_stat?)?
+      ) tripleClose
     ;
 
 templateStat
@@ -934,7 +978,7 @@ selfType
 // =====================================================================
 
 enumBody
-    : colonTripleOpen end_of_stat? selfType? end_of_stat? (enumStat (end_of_stat enumStat)*)? tripleClose
+    : NEWLINE* colonTripleOpen end_of_stat? selfType? end_of_stat? (enumStat (end_of_stat enumStat)*)? tripleClose
     ;
 
 enumStat
@@ -956,7 +1000,7 @@ id
     | BacktickId
     // contextual keywords usable as plain identifiers:
     | AS | OPEN | INFIX | TRANSPARENT | INLINE | OPAQUE | DERIVES
-    | USING | EXTENSION | END
+    | USING | EXTENSION | END | QUESTION
     // operator used as identifier (e.g. in backtick positions or import renames)
     | Op
     ;

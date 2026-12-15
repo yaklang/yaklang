@@ -13,9 +13,7 @@ const (
 	predictPrimarySuffix
 	predictOperand
 	predictArguments
-	predictLabeledStmt
 	predictStatement
-	predictStatementWS
 )
 
 var predictionDispatch []uint8
@@ -33,9 +31,7 @@ func init() {
 	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictArguments, GoParserRULE_arguments, antlr.ATNStateBlockStart, 2, 1, func(set *antlr.IntervalSet) bool {
 		return antlr4util.PredictionHasToken(set, GoParserIDENTIFIER) && !antlr4util.PredictionHasToken(set, GoParserR_PAREN)
 	})
-	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictLabeledStmt, GoParserRULE_labeledStmt, antlr.ATNStateBlockStart, 2, 1, nil)
 	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictStatement, GoParserRULE_statement, antlr.ATNStateBlockStart, 15, 1, nil)
-	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictStatementWS, GoParserRULE_statementList, antlr.ATNStateStarLoopEntry, 2, 1, nil)
 }
 
 // SetFastPrediction enables bounded lookahead for SLL passes that cancel on error.
@@ -55,18 +51,6 @@ func (p *GoParser) AdaptivePredict(base *antlr.BaseParser, input antlr.TokenStre
 			}
 			return 3
 		}
-	case predictStatementWS:
-		switch input.LA(1) {
-		case GoParserEOS, GoParserCOMMENT, GoParserLINE_COMMENT:
-		default:
-			return 2
-		}
-	case predictLabeledStmt:
-		// This decision follows IDENTIFIER, COLON and ws*.
-		if input.LA(1) == GoParserFOR {
-			return 1
-		}
-		return 2
 	case predictSimpleStmt:
 		if input.LA(1) == GoParserIDENTIFIER {
 			switch input.LA(2) {
@@ -96,8 +80,8 @@ func (p *GoParser) AdaptivePredict(base *antlr.BaseParser, input antlr.TokenStre
 		}
 
 	case predictSignature:
-		// In a source-file declaration the signature is followed by whitespace,
-		// a body, another declaration, or EOF. None starts with an identifier.
+		// In a source-file declaration the signature is followed by a body,
+		// a terminator or EOF. None starts with an identifier.
 		switch ctx.GetParent().(type) {
 		case *FunctionDeclContext, *MethodDeclContext:
 			if input.LA(1) == GoParserIDENTIFIER {

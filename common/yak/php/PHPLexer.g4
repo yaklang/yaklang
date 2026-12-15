@@ -282,11 +282,11 @@ NullCoalescing      : '??';
 NullCoalescingEqual : '??=';
 NullsafeObjectOperator : '?->';
 
-//StartNowDoc: '<<<' [ \t]* (
+//StartNowDoc: 'b'? '<<<' [ \t]* (
 //    ({this.startRecordHereDocLabel()}Label{this.endRecordHereDocLabel()}) |
 //    ('\'' {this.startRecordHereDocLabel()}Label{this.endRecordHereDocLabel()} '\'')
 //  ) '\r'? '\n' -> pushMode(HereDoc);
-StartNowDoc: '<<<' -> pushMode(HereDocIdentifer);
+StartNowDoc: 'b'? '<<<' -> pushMode(HereDocIdentifer);
 ShiftLeft          : '<<';
 ShiftRight         : '>>';
 DoubleColon        : '::';
@@ -324,8 +324,8 @@ BackQuote          : '`';
 Set_Include_Path   : 'set_include_path';
 
 VarName : '$' NameString;
-Label   : [a-z_][a-z_0-9]*;
-Octal   : '0' 'o'? OctalDigit+ ('_' OctalDigit+)*;
+Label   : NameString;
+Octal   : '0' ('o' | '_'?) OctalDigit ('_'? OctalDigit)*;
 Decimal : '0' | NonZeroDigit Digit* ('_' Digit+)*;
 Real    : (LNum '.' LNum? | LNum? '.' LNum) ExponentPart? | LNum+ ExponentPart;
 Hex     : '0x' HexDigit+ ('_' HexDigit+)*;
@@ -335,7 +335,7 @@ BackQuoteString   : '`' (~('`' | '\\') | '\\' .)* '`';
 SingleQuoteString : '\'' (~('\'' | '\\') | '\\' .)* '\'';
 DoubleQuote       : '"' -> pushMode(InterpolationString);
 
-//StartNowDoc: '<<<' [ \t]* (
+//StartNowDoc: 'b'? '<<<' [ \t]* (
 //    ({this.startRecordHereDocLabel()}Label{this.endRecordHereDocLabel()}) |
 //    ('\'' {this.startRecordHereDocLabel()}Label{this.endRecordHereDocLabel()} '\'')
 //  ) '\n' -> pushMode(HereDoc);
@@ -366,17 +366,21 @@ CommentEnd              : [\r\n] -> channel(SkipChannel), popMode; // exit from 
 
 mode HereDocIdentifer;
 HereDocIdentiferWhite: [ \r\t] -> skip;
-HereDocIdentiferName
-    : ({this.startRecordHereDocLabel()}NameString{this.endRecordHereDocLabel()})
-    | ('\'' ({this.startRecordHereDocLabel()}NameString{this.endRecordHereDocLabel()}) '\'')
-    | ('"' ({this.startRecordHereDocLabel()}NameString{this.endRecordHereDocLabel()}) '"')
-    ;
+HereDocIdentiferName : NameString | '\'' NameString '\'' | '"' NameString '"';
 HereDocIdentifierBreak: '\r'? '\n' -> popMode,pushMode(HereDoc);
 
 mode HereDoc;
-EndDoc: [ \t]* NameString {this.DocIsEnd()}? ->popMode;
-HereDocText: '\r'? '\n' | (~[\r\n]+) { !this.DocIsEnd() }? | '\r' { !this.DocIsEnd() }? ;
-HereDocVariable: '$' Label;
+// Test for a label only at a line boundary. A negative predicate on the
+// end of a greedy text rule otherwise rescans each prefix of long lines.
+EndDoc: {this.DocIsEnd()}? [ \t]* NameString -> popMode;
+HereDocOpen: {this.DocInterpolates()}? ('${' | '{' {this.IsCurlyDollar(1)}?)
+    {this.SetInsideString();} -> type(CurlyOpen), pushMode(PHP);
+HereDocText: '\r'? '\n' | '\r' | {!this.DocIsEnd()}? ~[\r\n${\\]+ | [${\\];
+HereDocVariable: {this.DocInterpolates()}? '$' NameString
+    ('->' NameString | '[' ('-'? [0-9]+ | '$'? NameString) ']')?;
+HereDocEscape: {this.DocInterpolates()}? '\\'
+    ([0-7] [0-7]? [0-7]? | 'x' HexDigit HexDigit? | 'u{' HexDigit* '}'? | ~[\r\n])
+    -> type(HereDocText);
 
 // fragments.
 // '<?=' will be transformed to 'echo' token.
@@ -385,7 +389,7 @@ fragment PhpStartEchoFragment : '<' ('?' '=' |    { this.HasAspTags() }? '%' '='
 fragment PhpStartFragment     : '<' ('?' 'php'? | { this.HasAspTags() }? '%');
 fragment NameString options {
     caseInsensitive = false;
-}: [a-zA-Z_\u0080-\ufffe][a-zA-Z0-9_\u0080-\ufffe]*;
+}: [a-zA-Z_\u0080-\u{10FFFF}][a-zA-Z0-9_\u0080-\u{10FFFF}]*;
 fragment HtmlNameChar options {
     caseInsensitive = false;
 }:

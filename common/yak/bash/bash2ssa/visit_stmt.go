@@ -156,7 +156,9 @@ func (ab *astBuilder) foldTrivialPhis() {
 				break
 			}
 			c, ok := ssa.ToConstInst(edge)
-			if !ok {
+			// Equal text can still be produced by different substitutions.
+			// Do not collapse a join that has provenance to preserve.
+			if !ok || c.Origin > 0 {
 				same = nil
 				break
 			}

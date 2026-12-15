@@ -1,8 +1,10 @@
 package c2ssa
 
 import (
+	"github.com/yaklang/yaklang/common/yak/cfamily"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/yaklang/antlr/v4"
 	"github.com/yaklang/yaklang/common/log"
@@ -11,6 +13,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/yak/antlr4util"
 	"github.com/yaklang/yaklang/common/yak/antlr4util/seeddfa"
+	"github.com/yaklang/yaklang/common/yak/cfamily/preprocess"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 
@@ -19,6 +22,8 @@ import (
 
 type SSABuilder struct {
 	*ssa.PreHandlerBase
+	mu        sync.Mutex
+	functions map[functionKey]*ssa.Function
 }
 
 var Builder ssa.Builder = &SSABuilder{}
@@ -89,12 +94,12 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder
 	builder.EnsureDefaultExterns(cBuildIn, cSideEffect, cSideEffectHandlers)
 
 	astBuilder := &astbuilder{
+		project:         s,
 		FunctionBuilder: builder,
 		cmap:            []map[string]struct{}{},
 		importMap:       map[string]*PackageInfo{},
 		result:          map[string][]string{},
 		tpHandler:       map[string]func(){},
-		labels:          map[string]*ssa.LabelBuilder{},
 		specialValues:   map[string]ssa.Value{},
 		specialTypes:    cSpecialTypes,
 		pkgNameCurrent:  "",
@@ -143,17 +148,21 @@ func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, 
 }
 
 type astbuilder struct {
+	project       *SSABuilder
+	fileFunctions map[string]*ssa.Function
+	internal      map[string]bool
+	literals      cfamily.StringLiterals
 	*ssa.FunctionBuilder
 	cmap           []map[string]struct{}
 	importMap      map[string]*PackageInfo
 	result         map[string][]string
 	tpHandler      map[string]func()
-	labels         map[string]*ssa.LabelBuilder
 	specialValues  map[string]ssa.Value
 	specialTypes   map[string]ssa.Type
 	memberKeys     map[string]ssa.Value // interned field-name consts for this file build
 	loadAddress    map[int64]ssa.Value  // first load address by SSA site in this file build
 	fileObjects    map[string]*fileObject
+	localTypedefs  []map[string]ssa.Type
 	typedefs       map[string]ssa.Type
 	pkgNameCurrent string
 	SetGlobal      bool
@@ -163,6 +172,9 @@ type astbuilder struct {
 	// Parameter's @pointer (extra) so UAF sees the store as a member-use of the
 	// formal. Registered per-lvalue in starPtrAccess, consumed once in
 	// assignToVar — callers never carry extra around.
+	unionKeys       map[*ssa.ObjectType]*unionSlots
+	arrayStores     map[*ssa.Variable]ssa.Value
+	arrayAddresses  map[ssa.Value]*ssa.Variable
 	starAssignExtra map[*ssa.Variable]*ssa.Variable
 }
 
@@ -180,13 +192,19 @@ func (b *astbuilder) emitMemberKey(key string) ssa.Value {
 }
 
 func Frontend(src string, cache *ssa.AntlrCache) (*cparser.CompilationUnitContext, error) {
-	tree, err := parseC(src, cache, nil)
+	// Project inputs have passed through the translation-unit
+	// preprocessor. A direct Parse on a source string has no file hook.
+	src, positions, err := preprocess.ExpandStandalone(src, map[string]string{"__STDC__": "1"})
+	if err != nil {
+		return nil, err
+	}
+	tree, err := parseC(src, cache, positions.Decorate(nil))
 	// These header macros can also be legal identifiers. Retry with the
 	// standard spellings only if the unmodified translation unit failed.
 	if err != nil && (strings.Contains(src, "alignas") || strings.Contains(src, "alignof") || strings.Contains(src, "complex")) {
-		if fixed, retryErr := parseC(src, cache, func(s antlr.TokenSource) antlr.TokenSource {
+		if fixed, retryErr := parseC(src, cache, positions.Decorate(func(s antlr.TokenSource) antlr.TokenSource {
 			return standardMacroTokens{s}
-		}); retryErr == nil {
+		})); retryErr == nil {
 			return fixed, nil
 		}
 	}
@@ -328,7 +346,7 @@ func (b *astbuilder) getDefaultValue(ityp ssa.Type, depth int, nodes *int, path 
 	case ssa.StructTypeKind:
 		// Zero-init each declared field instead of an opaque Make, so
 		// pointer members default to NULL and scalar members to 0.
-		if typ := cStructObjectType(ityp); typ != nil {
+		if typ := ssa.UnderlyingObjectType(ityp); typ != nil {
 			if _, cyclic := path[ityp]; cyclic {
 				return b.EmitMakeBuildWithType(ityp, nil, nil)
 			}
@@ -349,7 +367,7 @@ func (b *astbuilder) getDefaultValue(ityp ssa.Type, depth int, nodes *int, path 
 				// not a pointer field. Keep its typed storage initialization
 				// in the IR so a later value-copy also copies the subobject.
 				for i, key := range typ.Keys {
-					field := cStructObjectType(typ.FieldTypes[i])
+					field := ssa.UnderlyingObjectType(typ.FieldTypes[i])
 					if field == nil || (field.Kind != ssa.SliceTypeKind && field.Kind != ssa.StructTypeKind) {
 						continue
 					}
@@ -367,7 +385,7 @@ func (b *astbuilder) getDefaultValue(ityp ssa.Type, depth int, nodes *int, path 
 		// An uninitialized C pointer is NULL, not the integer 0.
 		return b.EmitConstInstNil()
 	case ssa.SliceTypeKind:
-		if t := cStructObjectType(ityp); t != nil && t.Len > 0 {
+		if t := ssa.UnderlyingObjectType(ityp); t != nil && t.Len > 0 {
 			size := b.EmitConstInst(t.Len)
 			return b.EmitMakeBuildWithType(ityp, size, size)
 		}
@@ -390,14 +408,6 @@ func (b *astbuilder) getSpecialValue(n string) (ssa.Value, bool) {
 		return v, true
 	}
 	return nil, false
-}
-
-func (b *astbuilder) GetLabelByName(name string) *ssa.LabelBuilder {
-	if b.labels[name] == nil {
-		b.labels[name] = b.BuildLabel(name)
-	}
-
-	return b.labels[name]
 }
 
 var cSideEffect = map[string][]uint{

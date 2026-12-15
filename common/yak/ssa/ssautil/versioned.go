@@ -3,7 +3,6 @@ package ssautil
 import (
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"sync"
 
 	"github.com/yaklang/yaklang/common/utils"
@@ -89,14 +88,13 @@ type Versioned[T versionedValue] struct {
 	globalIndex     int
 	lexicalName     string
 
-	local bool
-	cross bool
-
 	// the version of variable in current scope
 	scope ScopedVersionedTableIF[T]
 
 	// Embedded to avoid one separate allocation per variable version.
 	isAssigned utils.AtomicBool
+	local      bool
+	cross      bool
 	Value      T
 
 	// retainedID keeps the instruction id after the strong value is dropped.
@@ -262,26 +260,34 @@ func (v *Versioned[T]) GetValue() (ret T) {
 	if v == nil {
 		return ret
 	}
-	v.lock.Lock()
-	val := v.Value
-	reload := v.reload
-	id := v.retainedID
-	v.lock.Unlock()
-	if !isZeroValue(val) || reload == nil || id == 0 {
+	for {
+		v.lock.RLock()
+		val, reload, id := v.Value, v.reload, v.retainedID
+		v.lock.RUnlock()
+		if !isZeroValue(val) || reload == nil || id == 0 {
+			return val
+		}
+		// Resolve outside the lock. A concurrent assignment, replacement or
+		// release can change the owner while the database read is in flight.
+		loaded, ok := reload(id)
+		v.lock.Lock()
+		if !isZeroValue(v.Value) {
+			val = v.Value
+			v.lock.Unlock()
+			return val
+		}
+		if v.retainedID != id {
+			v.lock.Unlock()
+			continue
+		}
+		if ok && !isZeroValue(loaded) {
+			v.Value = loaded
+			v.reload = nil
+		}
+		val = v.Value
+		v.lock.Unlock()
 		return val
 	}
-	loaded, ok := reload(id)
-	if !ok || isZeroValue(loaded) {
-		return val
-	}
-	v.lock.Lock()
-	if isZeroValue(v.Value) {
-		v.Value = loaded
-		v.reload = nil
-	}
-	val = v.Value
-	v.lock.Unlock()
-	return val
 }
 
 // Replace swaps val for to on this version. A released version replays its
@@ -321,29 +327,27 @@ func (v *Versioned[T]) binds(val T) bool {
 }
 
 func (v *Versioned[T]) Assign(val T) error {
-	if v.isAssigned.IsSet() {
-		if !isZeroValue(val) && val.GetId() == v.Value.GetId() {
-			return nil
-		}
-		// log.Warnf("ssa: #%v have been assigned by %v (%v), but u are trying to re-assign to: %v(%v)", v.globalIndex, v.Value, v.Value.GetId(), val, val.GetId())
-		// return utils.Error("ssautil.VersionedVar should be assigned once")
-	}
-
 	if isZeroValue(val) {
-		log.Warnf("ssa: #%v is trying to be assigned by nil", v.GetGlobalIndex())
+		return fmt.Errorf("cannot assign a nil value to variable #%d", v.GetGlobalIndex())
 	}
-	if !val.IsUndefined() {
-		v.isAssigned.Set()
-		rVal := reflect.ValueOf(v.Value)
-		if rVal.IsValid() && !rVal.IsZero() && v.Value.IsUndefined() {
-			v.Value.SelfDelete()
-		}
-	}
+	defined := !val.IsUndefined()
 	v.lock.Lock()
+	if v.isAssigned.IsSet() && v.binds(val) {
+		v.lock.Unlock()
+		return nil
+	}
+	old := v.Value
+	if defined {
+		v.isAssigned.Set()
+	}
 	v.retainedID = 0
 	v.reload = nil
-	v.lock.Unlock()
 	v.Value = val
+	v.lock.Unlock()
+	// Deletion can consult this variable through the instruction graph.
+	if defined && !isZeroValue(old) && old.IsUndefined() {
+		old.SelfDelete()
+	}
 	return nil
 }
 

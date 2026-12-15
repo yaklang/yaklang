@@ -66,7 +66,11 @@ func (y *singleFileBuilder) VisitLiteral(raw javaparser.ILiteralContext) ssa.Val
 		res = y.EmitConstInstNil()
 	} else if ret = i.TEXT_BLOCK(); ret != nil {
 		text := ret.GetText()
-		val := text[3 : len(text)-3]
+		val, err := unquoteJavaTextBlock(text)
+		if err != nil {
+			log.Errorf("javaast %s: parse text block: %s", y.CurrentRange.String(), err)
+			val = text
+		}
 		res = y.EmitConstInst(val)
 	}
 	// set full type name for right literal value
@@ -81,6 +85,43 @@ func (y *singleFileBuilder) VisitLiteral(raw javaparser.ILiteralContext) ssa.Val
 // octal digits (\0..\377) and text blocks use `\s` for a space. Normalizing
 // those here keeps the shared decoder unchanged for Yak, PHP, and JavaScript.
 func unquoteJavaLiteral(literal string) (string, error) {
+	return yakunquote.Unquote(normalizeJavaEscapes(literal, false))
+}
+
+// JLS 3.10.6: strip incidental indentation before interpreting escapes.
+// The closing delimiter contributes its indentation when on its own line.
+func unquoteJavaTextBlock(text string) (string, error) {
+	if len(text) < 7 || !strings.HasPrefix(text, "\"\"\"") || !strings.HasSuffix(text, "\"\"\"") {
+		return "", strconv.ErrSyntax
+	}
+	text = strings.ReplaceAll(text[3:len(text)-3], "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+	_, body, ok := strings.Cut(text, "\n")
+	if !ok {
+		return "", strconv.ErrSyntax
+	}
+	lines := strings.Split(body, "\n")
+	const space = " \t\f"
+	indent := len(body)
+	for n, line := range lines {
+		leading := len(line) - len(strings.TrimLeft(line, space))
+		if leading < len(line) || n == len(lines)-1 {
+			if leading < indent {
+				indent = leading
+			}
+		}
+	}
+	for n, line := range lines {
+		if len(line) <= indent {
+			lines[n] = ""
+		} else {
+			lines[n] = strings.TrimRight(line[indent:], space)
+		}
+	}
+	return yakunquote.UnquoteInner(normalizeJavaEscapes(strings.Join(lines, "\n"), true), 0)
+}
+
+func normalizeJavaEscapes(literal string, textBlock bool) string {
 	var normalized strings.Builder
 	normalized.Grow(len(literal))
 	for i := 0; i < len(literal); i++ {
@@ -90,6 +131,9 @@ func unquoteJavaLiteral(literal string) (string, error) {
 		}
 		i++
 		c := literal[i]
+		if textBlock && c == '\n' {
+			continue
+		}
 		if c >= '0' && c <= '7' {
 			limit := 2
 			if c <= '3' {
@@ -108,7 +152,7 @@ func unquoteJavaLiteral(literal string) (string, error) {
 			normalized.WriteByte(c)
 		}
 	}
-	return yakunquote.Unquote(normalized.String())
+	return normalized.String()
 }
 
 // integer literal

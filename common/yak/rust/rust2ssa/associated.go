@@ -52,12 +52,12 @@ func (b *singleFileBuilder) declareAssociated(scope *moduleScope, vis rustparser
 	}
 	for _, item := range items {
 		decl := item.Function_()
-		if decl == nil || decl.Identifier() == nil || decl.BlockExpression() == nil {
+		if decl == nil || decl.GetStart() == nil || decl.Identifier() == nil || decl.BlockExpression() == nil {
 			continue
 		}
 		restore := b.SetRange(decl)
 		name := decl.Identifier().GetText()
-		group.methods[name] = moduleFunction{decl, b.NewFunc(name)}
+		group.methods[name] = moduleFunction{offset: decl.GetStart().GetStart(), fn: b.NewFunc(name), hasSelf: decl.FunctionParameters() != nil && decl.FunctionParameters().SelfParam() != nil}
 		restore()
 	}
 }
@@ -134,7 +134,7 @@ func (scope *associatedScope) lookup(name string, method bool) ssa.Value {
 	}
 	entry := scope.methods[name]
 	if method {
-		if entry.decl == nil || entry.decl.FunctionParameters() == nil || entry.decl.FunctionParameters().SelfParam() == nil {
+		if !entry.hasSelf {
 			return nil
 		}
 		return entry.fn

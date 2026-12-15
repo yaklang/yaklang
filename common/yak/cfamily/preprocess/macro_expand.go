@@ -1,6 +1,7 @@
 package preprocess
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -15,10 +16,37 @@ func ExpandFunctionMacros(src string) (string, error) {
 // ExpandFunctionMacrosWithTables expands macros using a project-wide base table plus local #define/#undef.
 func ExpandFunctionMacrosWithTables(src string, base MacroTables) (string, error) {
 	collected := collectFunctionMacros(src, exportToMacroTables(base))
+	if collected.err != nil {
+		return "", collected.err
+	}
 	return collapsePreprocessorContinuations(collected.output), nil
 }
 
+// ErrMacroExpansionLimit indicates that the input was not fully expanded.
+// Callers must not treat a prefix of the token stream as a complete file.
+var ErrMacroExpansionLimit = errors.New("macro expansion budget exceeded")
+
+// The limits are shared by all lines and included headers of one unit.
+// The depth bound also covers argument prescan, before a macro is hidden.
+// Token work bounds repeated empty substitutions, while the byte budget
+// catches duplication of long arguments even when they are single tokens.
+const (
+	// A declaration or initializer without statement boundaries can
+	// consume far more parser resources than many small statements. Limit
+	// both a single run and the entire expansion, including whitespace.
+	maxReplacementRun    = 64 << 10
+	maxReplacementTokens = 4 * maxReplacementRun
+	maxMacroDepth        = 256
+	maxMacroWork         = 8 << 20
+	maxMacroBytes        = 128 << 20
+)
+
 type macroEnv struct {
+	err error
+	// Optional observer of top-level input and output token spans.
+	replaced           func(int, int, int, int)
+	work, bytes        int
+	hidden             map[string]bool
 	tables             macroTables
 	objectBodyTokens   map[string][]macroToken // session cache: tokenize only
 	functionBodyTokens map[string][]macroToken
@@ -76,37 +104,33 @@ func (e *macroEnv) forgetMacroTokens(name string) {
 	}
 }
 
-// cloneHideSet returns a shallow copy of h (or nil if h is empty).
-// Expansion of a given macro only adds names to its own branch's copy, so a
-// sibling expansion (e.g. the other side of a mutual recursion) is unaffected.
-func cloneHideSet(h map[string]struct{}) map[string]struct{} {
-	if len(h) == 0 {
-		return nil
+func (e *macroEnv) reserve(work, bytes int) bool {
+	if e.err != nil {
+		return false
 	}
-	out := make(map[string]struct{}, len(h)+1)
-	for k := range h {
-		out[k] = struct{}{}
+	if work < 0 || bytes < 0 || work > maxMacroWork-e.work || bytes > maxMacroBytes-e.bytes {
+		e.err = ErrMacroExpansionLimit
+		return false
 	}
-	return out
+	e.work += work
+	e.bytes += bytes
+	return true
 }
 
-// withMacro returns a hide-set that additionally hides name.
-// A fresh map is allocated so the caller's set is not mutated.
-func withMacro(h map[string]struct{}, name string) map[string]struct{} {
-	if _, ok := h[name]; ok {
-		return h
+func (e *macroEnv) reserveTokens(tokens []macroToken) bool {
+	if !e.reserve(len(tokens), 0) {
+		return false
 	}
-	out := make(map[string]struct{}, len(h)+1)
-	for k := range h {
-		out[k] = struct{}{}
+	remaining := maxMacroBytes - e.bytes
+	for _, token := range tokens {
+		if len(token.text) > remaining {
+			e.err = ErrMacroExpansionLimit
+			return false
+		}
+		remaining -= len(token.text)
 	}
-	out[name] = struct{}{}
-	return out
-}
-
-func isHidden(h map[string]struct{}, name string) bool {
-	_, ok := h[name]
-	return ok
+	e.bytes = maxMacroBytes - remaining
+	return true
 }
 
 func (e *macroEnv) getObjectBodyTokens(name, body string) []macroToken {
@@ -170,94 +194,170 @@ func (e *macroEnv) expandSource(src string) string {
 }
 
 func (e *macroEnv) expandSourceWithState(src string, st *macroScanState) string {
+	if e.err != nil {
+		return src
+	}
 	tokens := tokenizeMacroSourceWithState(src, st)
-	expanded := e.expandTokens(tokens, nil)
+	expanded := e.expandInto(nil, tokens, 0)
+	if e.err != nil {
+		return src
+	}
 	return tokensToString(expanded)
 }
 
-// expandTokens scans tokens once, recursively expanding each macro's replacement
-// body. hidden is the set of macro names currently being expanded on this branch
-// (ISO C "hide-set" / "painted blue"): a name in hidden is not expanded again, which
-// terminates self-referential and mutually-recursive macros. A single recursive scan
-// is sufficient because each macro's replacement is fully expanded before being
-// emitted; re-scanning emitted tokens with the top-level (empty) hide-set would
-// re-expand self-referential macros forever.
-func (e *macroEnv) expandTokens(tokens []macroToken, hidden map[string]struct{}) []macroToken {
-	return e.expandOnce(tokens, hidden)
-}
-
-func (e *macroEnv) expandOnce(tokens []macroToken, hidden map[string]struct{}) []macroToken {
-	var out []macroToken
-	i := 0
-	for i < len(tokens) {
-		if tokens[i].kind == macroTokComment {
-			out = append(out, tokens[i])
+// expandInto appends to one destination through the entire replacement
+// chain. The hide set belongs to the active call path. Sibling replacements
+// share neither suppressed names nor copies of the whole ancestor set.
+func (e *macroEnv) expandInto(out, tokens []macroToken, depth int) []macroToken {
+	if depth >= maxMacroDepth {
+		e.err = ErrMacroExpansionLimit
+		return nil
+	}
+	if !e.reserveTokens(tokens) {
+		return nil
+	}
+	for i := 0; i < len(tokens); {
+		t := tokens[i]
+		name := t.text
+		if t.kind != macroTokIdent || e.hidden[name] {
+			if t.kind == macroTokIdent {
+				t.kind = macroTokSuppressed
+			}
+			out = append(out, t)
 			i++
 			continue
 		}
-		if tokens[i].kind == macroTokIdent {
-			name := tokens[i].text
+		start, before := i, len(out)
+		var repl []macroToken
+		if body, ok := e.tables.object[name]; ok {
+			repl = e.getObjectBodyTokens(name, body)
+			i++
+		} else if fm, ok := e.tables.function[name]; ok {
 			j := skipWhitespaceTokens(tokens, i+1)
-			if j < len(tokens) && tokens[j].text == "(" {
-				if fm, ok := e.tables.function[name]; ok && !isHidden(hidden, name) {
-					args, end, err := parseMacroCallArgs(tokens, j+1)
-					if err == nil {
-						// Arguments are expanded with the caller's hide-set (not this
-						// macro's), so a macro name used as an argument is still expandable.
-						expandedArgs := make([][]macroToken, len(args))
-						for ai, arg := range args {
-							expandedArgs[ai] = e.expandTokens(arg, hidden)
-						}
-						repl := e.substituteMacro(name, fm, expandedArgs)
-						// The replacement body is expanded with this macro hidden so a
-						// self-referential macro terminates after one expansion.
-						out = append(out, e.expandTokens(repl, withMacro(hidden, name))...)
-						i = end + 1
-						continue
-					}
-				}
-			}
-			// Object-like macros expand even when the next token is '('.
-			// glibc `#define __ASSERT_VOID_CAST (void)` used as `__ASSERT_VOID_CAST (0)`
-			// must become `(void) (0)`, not be left unexpanded or eaten as a call.
-			if body, ok := e.tables.object[name]; ok && !isHidden(hidden, name) {
-				repl := e.getObjectBodyTokens(name, body)
-				out = append(out, e.expandTokens(repl, withMacro(hidden, name))...)
+			if j >= len(tokens) || tokens[j].text != "(" {
+				out = append(out, t)
 				i++
 				continue
 			}
+			args, end, err := e.parseMacroCallArgs(tokens, j+1, fm)
+			if err != nil {
+				if e.err != nil {
+					return nil
+				}
+				// Leave a malformed invocation for the language parser.
+				out = append(out, t)
+				i++
+				continue
+			}
+			repl = e.substituteMacro(name, fm, args, depth+1)
+			if e.err != nil {
+				return nil
+			}
+			i = end + 1
+		} else {
+			out = append(out, t)
+			i++
+			continue
 		}
-		out = append(out, tokens[i])
-		i++
+		out = e.rescan(out, name, repl, depth)
+		// A replacement can end in a function-like name whose opening
+		// parenthesis is in the caller's remaining input. Rescan that boundary
+		// without copying or recursively walking the whole unread suffix.
+		for len(out) > before && i < len(tokens) {
+			k := len(out) - 1
+			for k >= before && isMacroWhitespaceToken(out[k]) {
+				k--
+			}
+			if k < before || out[k].kind != macroTokIdent {
+				break
+			}
+			name = out[k].text
+			fm, ok := e.tables.function[name]
+			if !ok {
+				break
+			}
+			j := skipWhitespaceTokens(tokens, i)
+			if j >= len(tokens) || tokens[j].text != "(" {
+				break
+			}
+			args, end, err := e.parseMacroCallArgs(tokens, j+1, fm)
+			if err != nil {
+				break
+			}
+			repl = e.substituteMacro(name, fm, args, depth+1)
+			out = e.rescan(out[:k], name, repl, depth)
+			i = end + 1
+		}
+		if e.err != nil {
+			return nil
+		}
+		if len(out)-before > maxReplacementRun && !boundedReplacement(out[before:]) {
+			e.err = ErrMacroExpansionLimit
+			return nil
+		}
+		if depth == 0 && e.replaced != nil {
+			e.replaced(start, i, before, len(out))
+		}
 	}
 	return out
 }
 
-func parseMacroCallArgs(tokens []macroToken, start int) ([][]macroToken, int, error) {
+func boundedReplacement(tokens []macroToken) bool {
+	if len(tokens) > maxReplacementTokens {
+		return false
+	}
+	run := 0
+	for _, t := range tokens {
+		if t.kind == macroTokPunct && t.text == ";" {
+			run = 0
+			continue
+		}
+		run++
+		if run > maxReplacementRun {
+			return false
+		}
+	}
+	return true
+}
+
+func (e *macroEnv) rescan(out []macroToken, name string, repl []macroToken, depth int) []macroToken {
+	if e.hidden == nil {
+		e.hidden = make(map[string]bool)
+	}
+	e.hidden[name] = true
+	out = e.expandInto(out, repl, depth+1)
+	delete(e.hidden, name)
+	return out
+}
+
+// Argument tokens are immutable slices. Keeping their boundaries avoids
+// copying every nested token list before recursion and budget checks.
+func (e *macroEnv) parseMacroCallArgs(tokens []macroToken, start int, fm functionMacro) ([][]macroToken, int, error) {
 	var args [][]macroToken
-	var cur []macroToken
 	depth := 1
-	i := start
-	for i < len(tokens) && depth > 0 {
+	for i := start; i < len(tokens); i++ {
+		if !e.reserve(1, 0) {
+			return nil, 0, e.err
+		}
 		t := tokens[i]
-		switch {
-		case t.kind == macroTokPunct && t.text == "(":
+		if t.kind != macroTokPunct {
+			continue
+		}
+		switch t.text {
+		case "(":
 			depth++
-			cur = append(cur, t)
-		case t.kind == macroTokPunct && t.text == ")":
+		case ")":
 			depth--
 			if depth == 0 {
-				args = append(args, trimArgTokens(cur))
-				return args, i, nil
+				return append(args, trimArgTokens(tokens[start:i])), i, nil
 			}
-			cur = append(cur, t)
-		case t.kind == macroTokPunct && t.text == "," && depth == 1:
-			args = append(args, trimArgTokens(cur))
-			cur = nil
-		default:
-			cur = append(cur, t)
+		case ",":
+			// Keep the original commas and whitespace within the variadic tail.
+			if depth == 1 && (!fm.variadic || len(args) < len(fm.params)) {
+				args = append(args, trimArgTokens(tokens[start:i]))
+				start = i + 1
+			}
 		}
-		i++
 	}
 	return nil, 0, fmt.Errorf("unterminated macro argument list")
 }
@@ -273,86 +373,85 @@ func trimArgTokens(tokens []macroToken) []macroToken {
 	return tokens[start:end]
 }
 
-func (e *macroEnv) substituteMacro(name string, fm functionMacro, args [][]macroToken) []macroToken {
+// # and ## use the original spelling. Ordinary occurrences use the
+// prescanned argument, at most once per formal, with the caller's hide set.
+type macroArgument struct {
+	raw, expanded []macroToken
+	ready         bool
+}
+
+func (e *macroEnv) substituteMacro(name string, fm functionMacro, args [][]macroToken, depth int) []macroToken {
 	body := e.getFunctionBodyTokens(name, fm)
-	argMap := make(map[string][]macroToken, len(fm.params))
+	if !e.reserve(len(body)+len(fm.params), 0) {
+		return nil
+	}
+	params := make(map[string]*macroArgument, len(fm.params))
 	for i, p := range fm.params {
+		arg := &macroArgument{}
 		if i < len(args) {
-			argMap[p] = args[i]
-		} else {
-			argMap[p] = nil
+			arg.raw = args[i]
 		}
+		params[p] = arg
 	}
 	if fm.variadic {
 		var va []macroToken
-		for i := len(fm.params); i < len(args); i++ {
-			if i > len(fm.params) {
-				// Keep a space after the comma: #__VA_ARGS__ stringifies the
-				// token sequence, and the source usually has one there.
-				va = append(va, macroToken{macroTokPunct, ","}, macroToken{macroTokWhitespace, " "})
-			}
-			va = append(va, args[i]...)
+		if len(fm.params) < len(args) {
+			va = args[len(fm.params)]
 		}
-		argMap[vaArgsName] = va
+		params[vaArgsName] = &macroArgument{raw: va}
 	}
-	return expandMacroBody(body, argMap)
-}
-
-func expandMacroBody(body []macroToken, argMap map[string][]macroToken) []macroToken {
+	resolve := func(t macroToken, raw bool) []macroToken {
+		arg := params[t.text]
+		if t.kind != macroTokIdent || arg == nil {
+			return []macroToken{t}
+		}
+		if raw {
+			return arg.raw
+		}
+		if !arg.ready {
+			arg.expanded = e.expandInto(nil, arg.raw, depth)
+			arg.ready = true
+		}
+		return arg.expanded
+	}
 	var out []macroToken
-	i := 0
-	for i < len(body) {
-		// Produce the expansion of one body token: # param, a param, or the token.
+	for i := 0; i < len(body); {
+		t := body[i]
+		i++
+		next := skipWhitespaceTokens(body, i)
 		var produced []macroToken
-		if body[i].kind == macroTokPunct && body[i].text == "#" {
-			j := skipWhitespaceTokens(body, i+1)
-			if j < len(body) && body[j].kind == macroTokIdent {
-				if arg, ok := argMap[body[j].text]; ok {
-					produced = []macroToken{{macroTokString, stringifyMacroTokens(arg)}}
-					i = j + 1
-				}
+		if t.text == "#" && next < len(body) && params[body[next].text] != nil {
+			arg := params[body[next].text].raw
+			if !e.reserveTokens(arg) {
+				return nil
 			}
-			if produced == nil {
-				// Not a stringification; keep the '#' as an ordinary token.
-				produced = []macroToken{body[i]}
-				i++
-			}
-		} else if body[i].kind == macroTokIdent {
-			if arg, ok := argMap[body[i].text]; ok {
-				produced = arg
-				i++
-			}
+			produced = []macroToken{{macroTokString, stringifyMacroTokens(arg)}}
+			i = next + 1
+		} else {
+			produced = resolve(t, next < len(body) && body[next].text == "##")
 		}
-		if produced == nil {
-			produced = []macroToken{body[i]}
-			i++
-		}
-		// token pasting: produced ## rhs, with whitespace around ## ignored.
-		// Chains such as a##b##c and #x##suffix fold in one go.
 		for {
 			k := skipWhitespaceTokens(body, i)
-			if k >= len(body) || body[k].kind != macroTokPunct || body[k].text != "##" {
+			if k >= len(body) || body[k].text != "##" {
 				break
 			}
 			rhs := skipWhitespaceTokens(body, k+1)
 			if rhs >= len(body) {
 				break
 			}
-			produced = pasteMacroTokens(produced, resolveBodyToken(body[rhs], argMap))
+			right := resolve(body[rhs], true)
+			if !e.reserveTokens(produced) || !e.reserveTokens(right) {
+				return nil
+			}
+			produced = pasteMacroTokens(produced, right)
 			i = rhs + 1
+		}
+		if !e.reserveTokens(produced) {
+			return nil
 		}
 		out = append(out, produced...)
 	}
 	return out
-}
-
-func resolveBodyToken(t macroToken, argMap map[string][]macroToken) []macroToken {
-	if t.kind == macroTokIdent {
-		if arg, ok := argMap[t.text]; ok {
-			return arg
-		}
-	}
-	return []macroToken{t}
 }
 
 func pasteMacroTokens(left, right []macroToken) []macroToken {
@@ -378,7 +477,11 @@ func pasteMacroTokens(left, right []macroToken) []macroToken {
 			kind = macroTokIdent
 		}
 	}
-	combined := append(left[:len(left)-1], macroToken{kind, mergedText})
+	// The left operand may share its backing store with an argument
+	// used again in the body or with the cached definition.
+	combined := make([]macroToken, len(left), len(left)+len(right)-1)
+	copy(combined, left)
+	combined[len(left)-1] = macroToken{kind, mergedText}
 	combined = append(combined, right[1:]...)
 	return combined
 }
@@ -397,7 +500,7 @@ func sanitizeMacroBodyTokens(tokens []macroToken) []macroToken {
 
 // isMacroWhitespaceToken reports whether t separates tokens in a macro body.
 func isMacroWhitespaceToken(t macroToken) bool {
-	return t.kind == macroTokWhitespace || t.kind == macroTokNewline
+	return t.kind == macroTokWhitespace || t.kind == macroTokNewline || t.kind == macroTokComment
 }
 
 // escapeStringifyText escapes the characters that would end or alter the

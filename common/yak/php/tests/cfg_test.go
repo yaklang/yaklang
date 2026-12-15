@@ -350,6 +350,9 @@ println($a);
 `
 		ssatest.CheckPrintlnValue(code, []string{"phi($a)[0,add($a, 1)]"}, t)
 	})
+	// A post-test loop has no zero-iteration edge to the exit. A store on
+	// every path through the body kills the initial value, even when the
+	// condition is unknown. These assertions inspect SSA, not reachability.
 	t.Run("do-while-custom", func(t *testing.T) {
 		code := `<?php
 $a = 0;
@@ -357,7 +360,7 @@ do {
     $a=1;
 } while (false);
 println($a);`
-		ssatest.CheckPrintlnValue(code, []string{"phi($a)[0,1]"}, t)
+		ssatest.CheckPrintlnValue(code, []string{"1"}, t)
 	})
 	t.Run("do-while-true-other", func(t *testing.T) {
 		code := `<?php
@@ -370,7 +373,7 @@ do {
     }
 } while (true);
 println($a);`
-		ssatest.CheckPrintlnValue(code, []string{"phi($a)[0,phi($a)[1,2]]"}, t)
+		ssatest.CheckPrintlnValue(code, []string{"phi($a)[1,2]"}, t)
 	})
 	t.Run("do-while-condition", func(t *testing.T) {
 		code := `<?php
@@ -384,7 +387,7 @@ do {
 $a++;
 } while ($a>3);
 println($a);`
-		ssatest.CheckPrintlnValue(code, []string{"phi($a)[0,add(phi($a)[1,0], 1)]"}, t)
+		ssatest.CheckPrintlnValue(code, []string{"add(phi($a)[1,0], 1)"}, t)
 	})
 	t.Run("for value", func(t *testing.T) {
 		code := `<?php

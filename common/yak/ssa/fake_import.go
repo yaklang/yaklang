@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/utils/memedit"
 )
 
 func (p *Program) GenerateVirtualLib(packagePath string) (*Program, error) {
@@ -102,7 +103,7 @@ func fakeGetType(lib *Program, name string, tokenizers ...CanStartStopToken) Typ
 		if len(tokenizers) > 0 {
 			token = tokenizers[0]
 		}
-		blueprint := createVirtualBlueprint(lib, name, token)
+		blueprint := createVirtualBlueprint(lib, name, token, nil)
 		return lib.rememberExportType(name, blueprint), nil
 	})
 	if v == nil {
@@ -116,13 +117,18 @@ func fakeGetType(lib *Program, name string, tokenizers ...CanStartStopToken) Typ
 // passes a declaration token (Java/PHP import statement) keeps it as the import
 // reference. Go/TS/Python pass none: the importer's cursor is a use site, not a
 // declaration, so neither the blueprint nor its container keeps that range.
-func createVirtualBlueprint(lib *Program, name string, token CanStartStopToken) *Blueprint {
+func createVirtualBlueprint(lib *Program, name string, token CanStartStopToken, editor *memedit.MemEditor) *Blueprint {
 	var blueprint *Blueprint
 	lib.withVirtualBuilder(func(builder *FunctionBuilder) {
 		if builder == nil {
 			return
 		}
-		builder.SetEditor(lib.GetCurrentEditor())
+		if editor == nil {
+			editor = lib.GetCurrentEditor()
+		}
+		previous := builder.GetEditor()
+		builder.SetEditor(editor)
+		defer builder.SetEditor(previous)
 		if utils.IsNil(token) {
 			restore := builder.SetRangePure(nil)
 			blueprint = builder.CreateBlueprint(name)
@@ -164,7 +170,7 @@ func fakeImportValue(lib *Program, name string) Value {
 	return val
 }
 
-func fakeImportType(lib *Program, name string, token CanStartStopToken) Type {
+func fakeImportType(lib *Program, name string, token CanStartStopToken, editor *memedit.MemEditor) Type {
 	v, _, _ := lib.virtualImportGroup.Do("type:"+name, func() (any, error) {
 		candidates := []string{name}
 		if strings.Contains(name, ".") {
@@ -185,7 +191,7 @@ func fakeImportType(lib *Program, name string, token CanStartStopToken) Type {
 		}
 		// Shared @virtual builder. The lock is virtualEmitMu, not the
 		// magic-method map: GetMagicMethod must not take it.
-		return lib.rememberExportType(name, createVirtualBlueprint(lib, name, token)), nil
+		return lib.rememberExportType(name, createVirtualBlueprint(lib, name, token, editor)), nil
 	})
 	if v == nil {
 		return nil

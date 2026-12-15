@@ -2,6 +2,7 @@ package php2ssa
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/log"
@@ -312,7 +313,22 @@ func (y *builder) VisitUseDeclaration(raw phpparser.IUseDeclarationContext) inte
 			log.Warnf("namespace %s not found", path)
 		}
 
-		for realName, currentName := range aliasMap {
+		// Preserve a deterministic order for grouped imports. Every clause
+		// must be registered, including the clauses after a library alias.
+		names := make([]string, 0, len(aliasMap))
+		for name := range aliasMap {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, realName := range names {
+			currentName := aliasMap[realName]
+			if opmode == "" || opmode == "function" {
+				parts := path
+				if listContext.NamespaceUseTail() == nil && len(path) == 1 && path[0] == realName && listContext.NamespacePath() != nil && len(listContext.NamespacePath().AllIdentifier()) == 1 {
+					parts = nil
+				}
+				y.importAlias(parts, realName, currentName, opmode == "function")
+			}
 			switch opmode {
 			case "const", "function":
 				if namespace != nil {
@@ -360,7 +376,7 @@ func (y *builder) VisitUseDeclaration(raw phpparser.IUseDeclarationContext) inte
 						return true
 					})
 
-					return nil
+					continue
 				}
 				if namespace != nil {
 					if bluePrint := namespace.GetBluePrint(realName, listContext); !utils.IsNil(bluePrint) {
@@ -387,6 +403,10 @@ func (y *builder) VisitStatement(raw phpparser.IStatementContext) interface{} {
 
 	if r := i.LabelStatement(); r != nil {
 		y.VisitLabelStatement(r)
+	} else if y.IsBlockFinish() {
+		// A plain assignment can still mutate the scope after a jump even
+		// though the emitter refuses to append instructions to a closed block.
+		return nil
 	} else if b := i.BlockStatement(); b != nil {
 		y.VisitBlockStatement(b)
 	} else if r := i.IfStatement(); r != nil {
@@ -594,6 +614,8 @@ func (y *builder) VisitInnerStatement(raw phpparser.IInnerStatementContext) inte
 		y.VisitFunctionDeclaration(i.FunctionDeclaration())
 	} else if i.ClassDeclaration() != nil {
 		y.VisitClassDeclaration(i.ClassDeclaration())
+	} else if i.EnumDeclaration() != nil {
+		y.VisitEnumDeclaration(i.EnumDeclaration())
 	} else {
 		log.Infof("unknown inner statement: %v", i.GetText())
 	}

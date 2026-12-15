@@ -76,12 +76,14 @@ REFERENCE
 )
 
 
-*sql*.append(*<slice(start=1)> as $params);
-check $params;
-
-$params?{!opcode: const}#{
-    hook: `*?{opcode: const && have: 'WHERE'}<show> as $flag`,
-}->
+// Slice by argument position per call, before merging results. Traverse
+// from the SQL literals to dynamic append sites, avoiding a reverse walk
+// into every unrelated input of each formatter and loop-carried receiver.
+*sql*.append(*, * as $params) as $appends
+$params?{!opcode: const}<getUsers> & $appends as $sites
+<const(r="(?i)\\bWHERE\\b")> as $where
+$where -{until: `* & $sites`}-> as $reached
+$reached & $sites as $flag
 alert $flag for {
 	title: "Detect Java SQL String Append Vulnerability",
 	title_zh: "检测Java拼接SQL字符串漏洞",
@@ -377,10 +379,13 @@ public class SafePreparedStatementExample {
     }
 }
 CODE
-	"safefile://SafeMyBatisExample.java": <<<CODE
-// 假设以下是MyBatis Mapper接口和XML配置
+	"safefile://UserMapper.java": <<<CODE
+package com.example.mapper;
 
-// UserMapper.java
+import java.util.List;
+import org.apache.ibatis.annotations.Param;
+import com.example.model.User;
+
 public interface UserMapper {
     User getUserById(@Param("id") int id);
     List<User> searchUsers(@Param("username") String username, @Param("status") String status);
@@ -411,7 +416,9 @@ public interface UserMapper {
 </mapper>
 */
 
-// MainApplication.java (示例如何调用)
+CODE
+	"safefile://SafeMyBatisExample.java": <<<CODE
+import java.util.List;
 import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.session.SqlSessionFactory;
 import com.example.mapper.UserMapper;

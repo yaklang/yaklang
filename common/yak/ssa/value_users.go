@@ -24,6 +24,26 @@ func (n *anValue) GetUsers() Users {
 	return n.GetUsersByIDs(ids)
 }
 
+// HasUserID checks one use in the value's own instruction store. Avoid
+// resolving the whole list for each call consuming the same receiver.
+func HasUserID(value Value, id int64) bool {
+	if utils.IsNil(value) || id <= 0 {
+		return false
+	}
+	n := value.getAnValue()
+	if n == nil {
+		return false
+	}
+	n = n.relationOwner(false)
+	n.relationsMu.Lock()
+	defer n.relationsMu.Unlock()
+	if n.userSet != nil {
+		_, ok := n.userSet[id]
+		return ok
+	}
+	return slices.Contains(n.userList, id)
+}
+
 // UsersWithinLimit resolves a full use list or declines before loading any
 // instructions. A truncated list cannot prove that a callback has one target.
 func (n *anValue) UsersWithinLimit(limit int) (Users, bool) {
@@ -39,6 +59,7 @@ func (n *anValue) UsersWithinLimit(limit int) (Users, bool) {
 // removal allocates a replacement. Readers can resolve IDs outside the lock
 // without copying the full use list on every traversal.
 func (n *anValue) snapshotUserIDs() []int64 {
+	n = n.relationOwner(false)
 	n.relationsMu.Lock()
 	ids := n.userList
 	n.relationsMu.Unlock()
@@ -49,6 +70,7 @@ func (n *anValue) snapshotUserIDs() []int64 {
 //
 //go:noinline
 func (n *anValue) AddUser(u User) {
+	n = n.relationOwner(true)
 	id := u.GetId()
 	n.relationsMu.Lock()
 	if n.userSet != nil {
@@ -80,6 +102,7 @@ func (n *anValue) rebuildUserSetLocked() {
 
 //go:noinline
 func (n *anValue) RemoveUser(u User) {
+	n = n.relationOwner(true)
 	id := u.GetId()
 	n.relationsMu.Lock()
 	if n.userSet != nil {
@@ -95,4 +118,17 @@ func (n *anValue) RemoveUser(u User) {
 	n.userList = utils.RemoveSliceItem(append([]int64(nil), n.userList...), id)
 	n.markPersistenceDirty()
 	n.relationsMu.Unlock()
+}
+
+// UserCount reads the current number of direct uses without materializing
+// the instructions, even for a value with many users.
+func UserCount(value Value) int {
+	if utils.IsNil(value) {
+		return 0
+	}
+	n := value.getAnValue()
+	if n == nil {
+		return 0
+	}
+	return len(n.snapshotUserIDs())
 }

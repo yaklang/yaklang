@@ -1,7 +1,10 @@
 package php2ssa
 
 import (
+	"errors"
 	"math"
+	"math/big"
+	"path"
 	"strconv"
 	"strings"
 
@@ -30,7 +33,9 @@ func (y *builder) VisitConstant(raw phpparser.IConstantContext) ssa.Value {
 	} else if i.LiteralConstant() != nil {
 		return y.VisitLiteralConstant(i.LiteralConstant())
 	} else if i.MagicConstant() != nil {
-		// magic __dir__ / __file__
+		if v := y.magicPath(i.MagicConstant().GetText()); v != nil {
+			return v
+		}
 		return y.EmitUndefined(i.MagicConstant().GetText())
 	} else {
 		log.Warnf("unknown constant: %s", i.GetText())
@@ -117,29 +122,22 @@ func (y *builder) VisitNumericConstant(raw phpparser.INumericConstantContext) ss
 		return nil
 	}
 
-	var err error
-	var result int64
-	numStr := strings.ToLower(i.GetText())
-	switch true {
-	case strings.HasPrefix(numStr, "0o"):
-		result, err = strconv.ParseInt(numStr[2:], 8, 64)
-	case strings.HasPrefix(numStr, "0x"):
-		result, err = strconv.ParseInt(numStr[2:], 16, 64)
-	case strings.HasPrefix(numStr, "0b"):
-		result, err = strconv.ParseInt(numStr[2:], 2, 64)
-	default:
-		if len(numStr) > 1 && numStr[0] == '0' {
-			result, err = strconv.ParseInt(numStr[1:], 8, 64)
-		} else {
-			result, err = strconv.ParseInt(numStr, 10, 64)
+	literal := i.GetText()
+	result, err := strconv.ParseInt(literal, 0, 64)
+	if err == nil {
+		return y.EmitConstInst(result)
+	}
+	// PHP promotes integer literals outside the native signed range to
+	// floating point. Parse the original radix before rounding to float64.
+	if errors.Is(err, strconv.ErrRange) {
+		if wide, ok := new(big.Int).SetString(literal, 0); ok {
+			value, _ := wide.Float64()
+			return y.EmitConstInst(value)
 		}
 	}
-	if err != nil {
-		log.Errorf("php parse int failed: %s", err)
-		return nil
-	}
+	y.NewError(ssa.Error, "number", "invalid integer literal")
+	return y.EmitUndefined(literal)
 
-	return y.EmitConstInst(result)
 }
 
 func (y *builder) VisitString_(raw phpparser.IStringContext) ssa.Value {
@@ -152,6 +150,9 @@ func (y *builder) VisitString_(raw phpparser.IStringContext) ssa.Value {
 	if i == nil {
 		return nil
 	}
+	if i.StartNowDoc() != nil {
+		return y.documentString(i)
+	}
 	var constValue ssa.Value
 	if len(i.AllInterpolatedStringPart()) != 0 {
 		for _, part := range i.AllInterpolatedStringPart() {
@@ -163,22 +164,21 @@ func (y *builder) VisitString_(raw phpparser.IStringContext) ssa.Value {
 			}
 		}
 	} else {
-		_value := strings.Trim(i.GetText(), "'")
-		if unquote, err := strconv.Unquote(_value); err != nil {
-			constValue = y.EmitConstInst(_value)
-		} else {
-			constValue = y.EmitConstInst(unquote)
+		if quoted := i.SingleQuoteString(); quoted != nil {
+			raw := quoted.GetText()
+			if len(raw) >= 2 {
+				return y.EmitConstInst(phpSingleEscapes.Replace(raw[1 : len(raw)-1]))
+			}
+		} else if len(i.AllDoubleQuote()) > 0 {
+			return y.EmitConstInst("")
 		}
-		//constValue = ssa.NewConst(i.GetText())
+		return y.EmitConstInst(i.GetText())
 	}
 	return constValue
-	//return y.EmitConstInst(constValue)
-	//y.EmitConstInst(constValue)
-	//if unquote, err := yakunquote.Unquote(constValue); err != nil {
-	//	return y.EmitConstInst(constValue)
-	//} else {
-	//	return y.EmitConstInst(unquote)
 }
+
+// Only the delimiter and a backslash are special in single-quoted text.
+var phpSingleEscapes = strings.NewReplacer(`\\`, `\`, `\'`, `'`)
 
 // PHP uses the same scalar-to-string rules for concatenation and interpolation.
 // Keep a use-def edge for conversions that cannot be folded.
@@ -241,5 +241,79 @@ func (y *builder) VisitInterpolatedStringPart(raw phpparser.IInterpolatedStringP
 	if i.Expression() != nil {
 		return y.VisitExpression(i.Expression())
 	}
-	return y.EmitConstInst(i.GetText())
+	return y.EmitConstInst(interpolationText(i.GetText()))
+}
+
+func interpolationText(text string) string {
+	// An escaped character arrives as its own token. Backslashes in
+	// qualified names and other unknown escape sequences remain literal.
+	if len(text) == 2 && text[0] == '\\' {
+		switch text[1] {
+		case '\\', '"', '$':
+			text = text[1:]
+		case 'n':
+			text = "\n"
+		case 'r':
+			text = "\r"
+		case 't':
+			text = "\t"
+		case 'e':
+			text = "\x1b"
+		case 'f':
+			text = "\f"
+		case 'v':
+			text = "\v"
+		}
+	}
+	return text
+}
+
+func (y *builder) magicPath(name string) ssa.Value {
+	if !strings.EqualFold(name, "__DIR__") && !strings.EqualFold(name, "__FILE__") {
+		return nil
+	}
+	if editor := y.GetEditor(); editor != nil && editor.GetFilename() != "" {
+		file := path.Join(editor.GetFolderPath(), editor.GetFilename())
+
+		switch strings.ToUpper(name) {
+		case "__DIR__":
+			return y.EmitConstInst(path.Dir(file))
+		case "__FILE__":
+			return y.EmitConstInst(file)
+		}
+	}
+	return nil
+}
+
+func (y *builder) constantIncludePath(value ssa.Value) (string, bool) {
+	op, ok := ssa.ToBinOp(value)
+	if !ok || op.Op != ssa.OpAdd {
+		return "", false
+	}
+	left, _ := op.GetValueById(op.X)
+	right, _ := op.GetValueById(op.Y)
+	suffix, ok := ssa.ToConstInst(right)
+	if !ok || !suffix.IsString() {
+		return "", false
+	}
+	call, ok := ssa.ToCall(left)
+	if !ok || len(call.Args) != 1 || call.IsEllipsis {
+		return "", false
+	}
+	raw, _ := call.GetValueById(call.Method)
+	fn, ok := ssa.ToFunction(raw)
+	if !ok || !fn.IsExtern() || !strings.EqualFold(fn.GetName(), "dirname") {
+		return "", false
+	}
+	arg, _ := call.GetValueById(call.Args[0])
+	source, ok := ssa.ToConstInst(arg)
+	if !ok || !source.IsString() {
+		return "", false
+	}
+	file, valid := source.GetRawValue().(string)
+	part, plain := suffix.GetRawValue().(string)
+	if !valid || !plain {
+		return "", false
+	}
+	return path.Dir(file) + part, true
 }

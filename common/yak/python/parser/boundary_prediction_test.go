@@ -84,13 +84,13 @@ func TestPredictionDecisionShapes(t *testing.T) {
 		{0, PythonParserRULE_root, antlr.ATNStateBlockStart, 4},
 		{5, PythonParserRULE_stmt, antlr.ATNStateBlockStart, 2},
 		{23, PythonParserRULE_compound_stmt, antlr.ATNStateBlockStart, 7},
-		{75, PythonParserRULE_small_stmt, antlr.ATNStateBlockStart, 16},
-		{79, PythonParserRULE_testlist_star_expr, antlr.ATNStateBlockStart, 2},
-		{95, PythonParserRULE_test, antlr.ATNStateBlockStart, 2},
-		{96, PythonParserRULE_test, antlr.ATNStateBlockStart, 2},
-		{117, PythonParserRULE_expr, antlr.ATNStateStarLoopEntry, 2},
-		{118, PythonParserRULE_expr, antlr.ATNStateBlockStart, 2},
-		{127, PythonParserRULE_atom, antlr.ATNStateBlockStart, 11},
+		{92, PythonParserRULE_small_stmt, antlr.ATNStateBlockStart, 16},
+		{96, PythonParserRULE_testlist_star_expr, antlr.ATNStateBlockStart, 2},
+		{113, PythonParserRULE_test, antlr.ATNStateBlockStart, 2},
+		{114, PythonParserRULE_test, antlr.ATNStateBlockStart, 2},
+		{135, PythonParserRULE_expr, antlr.ATNStateStarLoopEntry, 2},
+		{136, PythonParserRULE_expr, antlr.ATNStateBlockStart, 2},
+		{145, PythonParserRULE_atom, antlr.ATNStateBlockStart, 11},
 	} {
 		s := atn.DecisionToState[shape.decision]
 		if s.GetRuleIndex() != shape.rule || s.GetStateType() != shape.kind || antlr.ATNTransitionCount(s) != shape.alts {

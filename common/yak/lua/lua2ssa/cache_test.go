@@ -45,3 +45,23 @@ func TestFrontendUsesLuaAntlrCache(t *testing.T) {
 		require.Positive(t, states, "parsing should populate the worker DFA")
 	}
 }
+
+func TestLuaFileComments(t *testing.T) {
+	b := CreateBuilder()
+	cache := b.GetAntlrCache()
+	for _, line := range []string{"# comment", "#π引数", "#! /usr/bin/lua", "--[", "--[= still short", "--[===x", "--[[ data ]]", "--[==[ ]=] ]==]"} {
+		text := line + "\r\nreturn #xs"
+		tree, err := b.ParseAST(text, cache)
+		require.NoError(t, err, line)
+		start := tree.(antlr.ParserRuleContext).GetStart()
+		require.Equal(t, 2, start.GetLine())
+		require.Equal(t, len([]rune(line))+2, start.GetStart())
+		require.Equal(t, "return", start.GetText())
+	}
+	for _, src := range []string{"\n# not a directive\nreturn 1", "--[[ missing", "--[==[ wrong ]=]", "--[=[x]=] local ="} {
+		_, err := b.ParseAST(src, cache)
+		require.Error(t, err, src)
+	}
+	_, err := Frontend("# not a file\nreturn 1", cache)
+	require.Error(t, err)
+}

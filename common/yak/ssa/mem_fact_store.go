@@ -230,28 +230,7 @@ func (s *MemFactStore) RecordObject(row ssadb.IrMemObject) {
 	s.mu.Lock()
 	row.ProgramName = s.programName
 	if existing, ok := s.objects[row.ObjectID]; ok && existing != nil {
-		if existing.FuncID <= 0 && row.FuncID > 0 {
-			existing.FuncID = row.FuncID
-		}
-		if existing.Kind == int64(ssadb.MemObjectUnknown) && row.Kind != 0 {
-			existing.Kind = row.Kind
-		}
-		if ssadb.MemObjectKind(row.Kind) == ssadb.MemObjectHeap {
-			existing.Kind = row.Kind
-		}
-		if existing.ConstSize <= 0 && row.ConstSize > 0 {
-			existing.ConstSize = row.ConstSize
-		}
-		if existing.ElemSize <= 0 && row.ElemSize > 0 {
-			existing.ElemSize = row.ElemSize
-		}
-		if existing.SizeValueID <= 0 && row.SizeValueID > 0 {
-			existing.SizeValueID = row.SizeValueID
-		}
-		if existing.TypeID <= 0 && row.TypeID > 0 {
-			existing.TypeID = row.TypeID
-		}
-		existing.Flags |= row.Flags
+		existing.MergeFacts(row)
 		s.mu.Unlock()
 		return
 	}
@@ -1458,4 +1437,125 @@ func (s *MemFactStore) AllAliasEdges() []*ssadb.IrAliasEdge {
 		return out[i].SrcID < out[j].SrcID
 	})
 	return out
+}
+
+// remapInstructions is the memory-mode counterpart of the final database
+// pass. Readers can hold a row pointer, so replace changed rows by copies.
+// Targets are already terminal IDs and never need a second rewrite.
+func (s *MemFactStore) remapInstructions(targets map[int64]int64) error {
+	if len(targets) == 0 {
+		return nil
+	}
+	live := func(id int64) int64 {
+		if dest, ok := targets[id]; ok {
+			return dest
+		}
+		return id
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// A canonical row can itself have a folded size. Rewrite operands
+	// first, then merge owners in the same order as the database pass.
+	var owners []int64
+	for id, object := range s.objects {
+		dst, size := live(id), live(object.SizeValueID)
+		if dst > 0 && object.SizeValueID > 0 && size == 0 {
+			return fmt.Errorf("live memory object %d lost size operand %d", dst, object.SizeValueID)
+		}
+		if dst != id {
+			owners = append(owners, id)
+		}
+		if size != object.SizeValueID {
+			row := *object
+			row.SizeValueID = size
+			s.objects[id] = &row
+		}
+	}
+	sort.Slice(owners, func(i, j int) bool { return owners[i] < owners[j] })
+	for _, id := range owners {
+		row := *s.objects[id]
+		delete(s.objects, id)
+		dst := live(id)
+		if dst <= 0 {
+			continue
+		}
+		row.ObjectID = dst
+		if existing := s.objects[dst]; existing != nil {
+			merged := *existing
+			merged.MergeFacts(row)
+			row = merged
+		}
+		s.objects[dst] = &row
+	}
+	// Resolve sources before destinations, just like instructionReferences.
+	for _, source := range []bool{true, false} {
+		var keys []aliasEdgeKey
+		for key := range s.edges {
+			if (source && live(key.srcID) != key.srcID) || (!source && live(key.dstID) != key.dstID) {
+				keys = append(keys, key)
+			}
+		}
+		sort.Slice(keys, func(i, j int) bool {
+			if source {
+				return keys[i].srcID < keys[j].srcID
+			}
+			return keys[i].dstID < keys[j].dstID
+		})
+		for _, key := range keys {
+			row := *s.edges[key]
+			delete(s.edges, key)
+			s.memIndexDirty = true
+			if source {
+				key.srcID = live(key.srcID)
+			} else {
+				key.dstID = live(key.dstID)
+			}
+			if key.srcID <= 0 || key.dstID <= 0 || key.srcID == key.dstID {
+				continue
+			}
+			row.DstID, row.SrcID = key.dstID, key.srcID
+			if existing := s.edges[key]; existing != nil {
+				merged := *existing
+				merged.MergeFacts(row)
+				row = merged
+			}
+			s.edges[key] = &row
+		}
+	}
+	var moved []ssadb.IrMemOp
+	for key, op := range s.ops {
+		site, target, aux := live(key.siteID), live(op.TargetID), live(op.AuxValueID)
+		if site == key.siteID && target == op.TargetID && aux == op.AuxValueID {
+			continue
+		}
+		if site > 0 && (op.TargetID > 0 && target == 0 || op.AuxValueID > 0 && aux == 0) {
+			return fmt.Errorf("live memory operation %d lost its operand", site)
+		}
+		s.memIndexDirty = true
+		delete(s.ops, key)
+		if site <= 0 {
+			continue
+		}
+		row := *op
+		row.TargetID, row.AuxValueID = target, aux
+		if site == key.siteID {
+			s.ops[key] = &row
+			continue
+		}
+		moved = append(moved, row)
+	}
+	sort.Slice(moved, func(i, j int) bool { return memOpBucketLess(&moved[i], &moved[j]) })
+	for i := range moved {
+		op := &moved[i]
+		op.SiteID = live(op.SiteID)
+		ord := memOpOrdinalKey{op.SiteID, op.OpKind}
+		key := memOpKey{op.SiteID, op.OpKind, op.ArgOrdinal}
+		if s.ops[key] != nil {
+			op.ArgOrdinal = s.opOrdinals[ord]
+			key.argOrdinal = op.ArgOrdinal
+		}
+		s.opOrdinals[ord] = max(s.opOrdinals[ord], op.ArgOrdinal+1)
+		s.ops[key] = op
+	}
+	return nil
 }

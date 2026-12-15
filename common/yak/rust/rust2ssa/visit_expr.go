@@ -20,6 +20,8 @@ func (b *singleFileBuilder) VisitExpression(raw rustparser.IExpressionContext) s
 	defer recoverRange()
 
 	switch expr := raw.(type) {
+	case *rustparser.AttributedExpressionContext:
+		return b.VisitExpression(expr.Expression())
 	case *rustparser.LiteralExpression_Context:
 		return b.visitLiteral(expr.LiteralExpression())
 	case *rustparser.PathExpression_Context:
@@ -47,17 +49,23 @@ func (b *singleFileBuilder) VisitExpression(raw rustparser.IExpressionContext) s
 	case *rustparser.GroupedExpressionContext:
 		return b.VisitExpression(expr.Expression())
 	case *rustparser.BorrowExpressionContext:
-		return b.VisitExpression(expr.Expression())
+		return b.borrow(expr.Expression())
 	case *rustparser.DereferenceExpressionContext:
-		return b.VisitExpression(expr.Expression())
+		return b.indirect(b.VisitExpression(expr.Expression()))
 	case *rustparser.ReturnExpressionContext:
 		return b.visitReturn(expr)
 	case *rustparser.BreakExpressionContext:
-		b.Break()
+		b.visitBreak(expr)
 		return nil
 	case *rustparser.ContinueExpressionContext:
-		b.Continue()
+		if id := expr.LIFETIME_OR_LABEL(); id != nil {
+			b.ContinueWithLabelName(id.GetText())
+		} else {
+			b.ContinueLoop(1)
+		}
 		return nil
+	case *rustparser.ErrorPropagationExpressionContext:
+		return b.VisitExpression(expr.Expression())
 	case *rustparser.ExpressionWithBlock_Context:
 		return b.visitExpressionWithBlock(expr.ExpressionWithBlock())
 	case *rustparser.MacroInvocationAsExpressionContext:
@@ -73,12 +81,8 @@ func (b *singleFileBuilder) VisitExpression(raw rustparser.IExpressionContext) s
 	case *rustparser.TupleExpressionContext:
 		return b.visitTupleExpression(expr)
 	case *rustparser.TupleIndexingExpressionContext:
-		receiver := b.VisitExpression(expr.Expression())
-		index := ""
-		if expr.TupleIndex() != nil {
-			index = expr.TupleIndex().GetText()
-		}
-		return b.ReadMemberCallValue(receiver, b.EmitConstInst(index))
+		receiver := b.indirect(b.VisitExpression(expr.Expression()))
+		return b.ReadMemberCallValue(receiver, b.tupleIndex(expr.TupleIndex()))
 	case *rustparser.LetExpressionContext:
 		// `if cond && let Some(x) = value { .. }`: the condition truthiness comes
 		// from the scrutinee; pattern bindings are not tracked here.
@@ -98,14 +102,27 @@ func (b *singleFileBuilder) visitExpressionWithBlock(raw rustparser.IExpressionW
 		return nil
 	}
 	switch {
-	case ctx.BlockExpression() != nil:
-		return b.visitBlockExpression(ctx.BlockExpression(), false)
+	case ctx.ExpressionWithBlock() != nil:
+		return b.visitExpressionWithBlock(ctx.ExpressionWithBlock())
+	case ctx.BlockExpression() != nil || ctx.UnsafeBlockExpression() != nil:
+		block := ctx.BlockExpression()
+		if u := ctx.UnsafeBlockExpression(); u != nil {
+			block = u.BlockExpression()
+		}
+		if id := ctx.LoopLabel(); id != nil && id.LIFETIME_OR_LABEL() != nil {
+			return b.labeledValue(id.LIFETIME_OR_LABEL().GetText(), func() ssa.Value { return b.visitBlockExpression(block, false) })
+		}
+		var result ssa.Value
+		b.BuildSyntaxBlock(func() { result = b.visitBlockExpression(block, false) })
+		return result
 	case ctx.IfExpression() != nil:
 		if ifExpr, ok := ctx.IfExpression().(*rustparser.IfExpressionContext); ok {
 			return b.visitIfExpression(ifExpr)
 		}
+	case ctx.IfLetExpression() != nil:
+		return b.visitIfExpression(ctx.IfLetExpression())
 	case ctx.LoopExpression() != nil:
-		b.visitLoop(ctx.LoopExpression())
+		return b.visitLoop(ctx.LoopExpression())
 	case ctx.MatchExpression() != nil:
 		return b.visitMatch(ctx.MatchExpression())
 	}
@@ -114,46 +131,85 @@ func (b *singleFileBuilder) visitExpressionWithBlock(raw rustparser.IExpressionW
 
 var rustIfExpressionSeq atomic.Uint64
 
-// visitIfExpression lowers Rust's value-producing if expression. The IfBuilder
-// only merges control flow, so branch values are written into a temporary
-// variable and read after the merge, where the builder materializes its phi.
-func (b *singleFileBuilder) visitIfExpression(ctx *rustparser.IfExpressionContext) ssa.Value {
+type conditionalExpression interface {
+	Expression() rustparser.IExpressionContext
+	BlockExpression(int) rustparser.IBlockExpressionContext
+	IfExpression() rustparser.IIfExpressionContext
+	IfLetExpression() rustparser.IIfLetExpressionContext
+}
+
+// Do not visit an unreachable return, jump or nested control-flow
+// expression. It could add exits to the containing function or loop.
+func armFallsThrough(tree antlr.Tree) bool {
+	if tree == nil {
+		return true
+	}
+	switch tree.(type) {
+	case *rustparser.ReturnExpressionContext, *rustparser.BreakExpressionContext, *rustparser.ContinueExpressionContext, *rustparser.ErrorPropagationExpressionContext, *rustparser.ExpressionWithBlock_Context:
+		return false
+	}
+	for _, child := range tree.GetChildren() {
+		if !armFallsThrough(child) {
+			return false
+		}
+	}
+	return true
+}
+
+// Lower if and if let through the same branch builder. Bind a match
+// only inside the successful arm, after evaluating its scrutinee.
+func (b *singleFileBuilder) visitIfExpression(ctx conditionalExpression) ssa.Value {
 	if ctx == nil || ctx.Expression() == nil {
 		return nil
 	}
+	expr := ctx.Expression()
+	var pattern rustparser.IPatternNoTopAltContext
+	if cond, ok := ctx.(rustparser.IIfLetExpressionContext); ok {
+		pattern = onlyPattern(cond.Pattern())
+	} else if test, ok := expr.(*rustparser.LetExpressionContext); ok {
+		pattern = test.PatternNoTopAlt()
+		expr = test.Expression()
+	}
 	name := fmt.Sprintf("__rust_if_expr_%d", rustIfExpressionSeq.Add(1))
-	variable := b.CreateLocalVariable(name)
-	b.AssignVariable(variable, b.EmitConstInstNil())
-	ifBuilder := b.CreateIfBuilder()
-	ifBuilder.SetCondition(func() ssa.Value {
-		return b.VisitExpression(ctx.Expression())
-	}, func() {
-		value := b.visitBlockExpression(ctx.BlockExpression(0), false)
+	b.AssignVariable(b.CreateLocalVariable(name), b.EmitConstInstNil())
+	assign := func(value ssa.Value) {
+		if b.IsBlockFinish() {
+			return
+		}
 		if value == nil {
 			value = b.EmitConstInstNil()
 		}
 		b.AssignVariable(b.CreateVariable(name), value)
-	})
-	if ctx.IfExpression() != nil {
-		if elseIf, ok := ctx.IfExpression().(*rustparser.IfExpressionContext); ok {
-			ifBuilder.SetElse(func() {
-				value := b.visitIfExpression(elseIf)
-				if value == nil {
-					value = b.EmitConstInstNil()
-				}
-				b.AssignVariable(b.CreateVariable(name), value)
-			})
-		}
-	} else if ctx.BlockExpression(1) != nil {
-		ifBuilder.SetElse(func() {
-			value := b.visitBlockExpression(ctx.BlockExpression(1), false)
-			if value == nil {
-				value = b.EmitConstInstNil()
-			}
-			b.AssignVariable(b.CreateVariable(name), value)
-		})
 	}
-	ifBuilder.Build()
+	var scrutinee ssa.Value
+	branch := b.CreateIfBuilder()
+	// A pattern test depends on the match, not on the truthiness of
+	// the scrutinee. Only ordinary conditions can use Boolean pruning.
+	branch.PruneConstantBranches = pattern == nil
+	if pattern == nil && ctx.IfExpression() == nil && ctx.IfLetExpression() == nil && armFallsThrough(ctx.BlockExpression(0)) && armFallsThrough(ctx.BlockExpression(1)) {
+		branch.PruneConstantBranches = false
+		branch.SelectConstantInput = ssa.ConstantBoolean
+	}
+	branch.ExcludeTerminatedBranches = true
+	branch.SetCondition(func() ssa.Value {
+		scrutinee = b.VisitExpression(expr)
+		if match, known := b.variantMatch(pattern, scrutinee); known {
+			return b.EmitConstInst(match)
+		}
+		return scrutinee
+	}, func() {
+		b.bindPattern(pattern, scrutinee)
+		assign(b.visitBlockExpression(ctx.BlockExpression(0), false))
+	})
+	switch {
+	case ctx.IfExpression() != nil:
+		branch.SetElse(func() { assign(b.visitIfExpression(ctx.IfExpression())) })
+	case ctx.IfLetExpression() != nil:
+		branch.SetElse(func() { assign(b.visitIfExpression(ctx.IfLetExpression())) })
+	case ctx.BlockExpression(1) != nil:
+		branch.SetElse(func() { assign(b.visitBlockExpression(ctx.BlockExpression(1), false)) })
+	}
+	branch.Build()
 	return b.ReadValue(name)
 }
 
@@ -210,7 +266,7 @@ func (b *singleFileBuilder) visitPath(raw rustparser.IPathExpressionContext) ssa
 	if name == "" {
 		return b.EmitUndefined("path")
 	}
-	if b.module != nil && path.GetStart().GetText() != "::" {
+	if b.module != nil && path.GetStart() != nil && path.GetStart().GetText() != "::" {
 		segments := path.PathInExpression().AllPathExprSegment()
 		if len(segments) == 2 && segments[0].PathIdentSegment() != nil {
 			owner := segments[0].PathIdentSegment().GetText()
@@ -221,16 +277,25 @@ func (b *singleFileBuilder) visitPath(raw rustparser.IPathExpressionContext) ssa
 				return member
 			}
 		}
-		if fn := b.module.resolve(segments[:len(segments)-1], name); fn != nil {
+		target, known := b.resolve(segments[:len(segments)-1], name)
+		if !target.empty() {
 			if len(segments) == 1 {
 				// Only unqualified paths can be shadowed by a local binding.
 				if value := b.PeekValue(name); value != nil {
 					return value
 				}
 			}
-			return fn
+			if target.fn != nil {
+				return target.fn
+			}
+			receiver := b.EmitEmptyContainer()
+			if b.receivers == nil {
+				b.receivers = make(map[int64]receiverType)
+			}
+			b.receivers[receiver.GetId()] = receiverType{module: target.scope, name: target.unit}
+			return receiver
 		}
-		if len(segments) > 1 && b.module.functions[name].fn != nil {
+		if len(segments) > 1 && (known || b.module.functions[name].fn != nil) {
 			return b.EmitUndefined(path.GetText())
 		}
 	}
@@ -239,29 +304,6 @@ func (b *singleFileBuilder) visitPath(raw rustparser.IPathExpressionContext) ssa
 		value = b.EmitUndefined(name)
 	}
 	return value
-}
-
-func (scope *moduleScope) resolve(prefix []rustparser.IPathExprSegmentContext, name string) *ssa.Function {
-	for _, segment := range prefix {
-		if segment == nil || segment.PathIdentSegment() == nil {
-			return nil
-		}
-		switch part := segment.PathIdentSegment().GetText(); part {
-		case "crate":
-			for scope.parent != nil {
-				scope = scope.parent
-			}
-		case "self":
-		case "super":
-			scope = scope.parent
-		default:
-			scope = scope.children[part]
-		}
-		if scope == nil {
-			return nil
-		}
-	}
-	return scope.functions[name].fn
 }
 
 func (b *singleFileBuilder) visitCall(ctx *rustparser.CallExpressionContext) ssa.Value {
@@ -278,6 +320,13 @@ func (b *singleFileBuilder) visitCall(ctx *rustparser.CallExpressionContext) ssa
 	if callee != nil {
 		name = strings.ToLower(strings.TrimSpace(callee.GetName()))
 	}
+	if callee != nil && b.module != nil && b.module.tupleStructs[callee.GetName()] && callee.GetOpcode() == ssa.SSAOpcodeUndefined && !callee.IsMember() {
+		b.bindElements(call, args, true)
+		b.rememberReceiver(call, callee.GetName())
+	}
+	if ref := returnedReference(callee, args); ref != nil {
+		return ref
+	}
 	if name == "drop" {
 		ssa.MarkFree(call, args...)
 	}
@@ -290,7 +339,8 @@ func (b *singleFileBuilder) visitCall(ctx *rustparser.CallExpressionContext) ssa
 }
 
 func (b *singleFileBuilder) visitMethodCall(ctx *rustparser.MethodCallExpressionContext) ssa.Value {
-	receiver := b.VisitExpression(ctx.Expression())
+	base := b.VisitExpression(ctx.Expression())
+	receiver := b.indirect(base)
 	if receiver == nil {
 		receiver = b.EmitUndefined("receiver")
 	}
@@ -298,7 +348,15 @@ func (b *singleFileBuilder) visitMethodCall(ctx *rustparser.MethodCallExpression
 	if ctx.PathExprSegment() != nil {
 		name = ctx.PathExprSegment().GetText()
 	}
-	method := b.receivers[receiver.GetId()].lookup(name, true)
+	// A formal reference has its own trait implementations and a typed
+	// autoderef chain. Its synthetic pointee need not have type metadata.
+	var method ssa.Value
+	if base != nil {
+		method = b.receivers[base.GetId()].lookup(name, true)
+	}
+	if method == nil && base != receiver {
+		method = b.receivers[receiver.GetId()].lookup(name, true)
+	}
 	args := b.visitCallParams(ctx.CallParams())
 	if fn, ok := ssa.ToFunction(method); ok {
 		// Associated functions model self as their first formal parameter.
@@ -308,11 +366,17 @@ func (b *singleFileBuilder) visitMethodCall(ctx *rustparser.MethodCallExpression
 	if method == nil {
 		method = b.EmitUndefined(name)
 	}
-	return b.EmitCall(b.NewCall(method, args))
+	call := b.EmitCall(b.NewCall(method, args))
+	if call != nil && method != nil && method.GetOpcode() == ssa.SSAOpcodeUndefined {
+		if selected := b.unwrap(receiver, name, args); selected != nil {
+			return selected
+		}
+	}
+	return call
 }
 
 func (b *singleFileBuilder) visitField(ctx *rustparser.FieldExpressionContext) ssa.Value {
-	receiver := b.VisitExpression(ctx.Expression())
+	receiver := b.indirect(b.VisitExpression(ctx.Expression()))
 	if receiver == nil {
 		receiver = b.EmitUndefined("receiver")
 	}
@@ -324,7 +388,7 @@ func (b *singleFileBuilder) visitField(ctx *rustparser.FieldExpressionContext) s
 }
 
 func (b *singleFileBuilder) visitIndex(ctx *rustparser.IndexExpressionContext) ssa.Value {
-	receiver := b.VisitExpression(ctx.Expression(0))
+	receiver := b.indirect(b.VisitExpression(ctx.Expression(0)))
 	if receiver == nil {
 		receiver = b.EmitUndefined("receiver")
 	}
@@ -332,14 +396,26 @@ func (b *singleFileBuilder) visitIndex(ctx *rustparser.IndexExpressionContext) s
 	if index == nil {
 		index = b.EmitConstInstNil()
 	}
-	return b.ReadMemberCallValue(receiver, index)
+	return b.readIndex(receiver, index)
 }
 
 func (b *singleFileBuilder) visitAssignment(ctx *rustparser.AssignmentExpressionContext) ssa.Value {
 	left := ctx.Expression(0)
 	value := b.VisitExpression(ctx.Expression(1))
+	// A discard evaluates its RHS exactly once but introduces no binding.
+	if _, discard := left.(*rustparser.UnderscoreExpressionContext); discard {
+		return b.EmitConstInstNil()
+	}
 	if value == nil {
 		value = b.EmitConstInstNil()
+	}
+	if _, ok := ctx.Expression(1).(*rustparser.PathExpression_Context); ok {
+		value = b.copyAggregate(value)
+	}
+	switch left.(type) {
+	case *rustparser.TupleExpressionContext, *rustparser.ArrayExpressionContext, *rustparser.StructExpression_Context:
+		b.destructure(left, value)
+		return b.EmitConstInstNil()
 	}
 	b.assignToExpression(left, value)
 	return value
@@ -445,52 +521,35 @@ func (b *singleFileBuilder) visitReturn(ctx *rustparser.ReturnExpressionContext)
 	return nil
 }
 
-func (b *singleFileBuilder) visitIf(ctx *rustparser.IfExpressionContext) {
-	if ctx.Expression() == nil {
-		return
-	}
-	ifBuilder := b.CreateIfBuilder()
-	ifBuilder.SetCondition(func() ssa.Value {
-		return b.VisitExpression(ctx.Expression())
-	}, func() {
-		if ctx.BlockExpression(0) != nil {
-			b.visitBlockExpression(ctx.BlockExpression(0), false)
-		}
-	})
-	if ctx.IfExpression() != nil {
-		if elseIf, ok := ctx.IfExpression().(*rustparser.IfExpressionContext); ok {
-			ifBuilder.SetElse(func() {
-				b.visitIf(elseIf)
-			})
-		}
-	} else if ctx.BlockExpression(1) != nil {
-		ifBuilder.SetElse(func() {
-			b.visitBlockExpression(ctx.BlockExpression(1), false)
-		})
-	}
-	ifBuilder.Build()
-}
-
-func (b *singleFileBuilder) visitLoop(raw rustparser.ILoopExpressionContext) {
+func (b *singleFileBuilder) visitLoop(raw rustparser.ILoopExpressionContext) ssa.Value {
 	loopCtx, ok := raw.(*rustparser.LoopExpressionContext)
 	if !ok || loopCtx == nil {
-		return
+		return nil
 	}
-	loop := b.CreateLoopBuilder()
+	var label string
+	if id := loopCtx.LoopLabel(); id != nil && id.LIFETIME_OR_LABEL() != nil {
+		label = id.LIFETIME_OR_LABEL().GetText()
+	}
+	target := &breakTarget{outer: b.breakTarget, fn: b.Function, label: label, loop: true}
+	b.breakTarget = target
+	defer func() { b.breakTarget = target.outer }()
+	loop := b.CreateLoopBuilderWithLabelName(label)
 	switch {
 	case loopCtx.InfiniteLoopExpression() != nil:
 		infinite, ok := loopCtx.InfiniteLoopExpression().(*rustparser.InfiniteLoopExpressionContext)
 		if !ok || infinite == nil {
-			return
+			return nil
 		}
-		loop.SetCondition(func() ssa.Value { return b.EmitConstInst(true) })
+		target.result = fmt.Sprintf("$loop.%d", b.CurrentBlock.GetId())
+		b.AssignVariable(b.CreateLocalVariable(target.result), b.EmitConstInstNil())
+		loop.SetUnconditional()
 		loop.SetBody(func() {
 			b.visitBlockExpression(infinite.BlockExpression(), false)
 		})
 	case loopCtx.PredicateLoopExpression() != nil:
 		predicate, ok := loopCtx.PredicateLoopExpression().(*rustparser.PredicateLoopExpressionContext)
 		if !ok || predicate == nil {
-			return
+			return nil
 		}
 		loop.SetCondition(func() ssa.Value {
 			return b.VisitExpression(predicate.Expression())
@@ -501,23 +560,27 @@ func (b *singleFileBuilder) visitLoop(raw rustparser.ILoopExpressionContext) {
 	case loopCtx.IteratorLoopExpression() != nil:
 		iterator, ok := loopCtx.IteratorLoopExpression().(*rustparser.IteratorLoopExpressionContext)
 		if !ok || iterator == nil {
-			return
+			return nil
 		}
 		name := rustPatternName(iterator.Pattern())
-		loop.SetFirst(func() []ssa.Value {
-			if name != "" {
-				b.AssignVariable(b.CreateLocalVariable(name), b.EmitUndefined(name))
-			}
-			return nil
-		})
-		loop.SetCondition(func() ssa.Value { return b.EmitConstInst(true) })
+		if span, ok := iterator.Expression().(*rustparser.RangeExpressionContext); ok && len(span.AllExpression()) == 2 {
+			first := b.VisitExpression(span.Expression(0))
+			last := b.VisitExpression(span.Expression(1))
+			loop.SetIntegerRange(name, first, last, span.DOTDOTEQ() != nil)
+		} else {
+			loop.SetIterator(name, b.VisitExpression(iterator.Expression()))
+		}
 		loop.SetBody(func() {
 			b.visitBlockExpression(iterator.BlockExpression(), false)
 		})
 	default:
-		return
+		return nil
 	}
 	loop.Finish()
+	if target.result != "" && !b.IsBlockFinish() {
+		return b.ReadValue(target.result)
+	}
+	return nil
 }
 
 func (b *singleFileBuilder) visitCallParams(raw rustparser.ICallParamsContext) []ssa.Value {
@@ -542,8 +605,12 @@ func (b *singleFileBuilder) assignToExpression(raw rustparser.IExpressionContext
 		if name != "" {
 			b.AssignVariable(b.CreateVariable(name), value)
 		}
+	case *rustparser.DereferenceExpressionContext:
+		if dst := b.indirectTarget(b.VisitExpression(left.Expression())); dst != nil {
+			b.AssignVariable(dst, value)
+		}
 	case *rustparser.FieldExpressionContext:
-		object := b.VisitExpression(left.Expression())
+		object := b.indirect(b.VisitExpression(left.Expression()))
 		key := ""
 		if left.Identifier() != nil {
 			key = left.Identifier().GetText()
@@ -552,10 +619,14 @@ func (b *singleFileBuilder) assignToExpression(raw rustparser.IExpressionContext
 			b.AssignVariable(b.CreateMemberCallVariable(object, b.EmitConstInst(key)), value)
 		}
 	case *rustparser.IndexExpressionContext:
-		object := b.VisitExpression(left.Expression(0))
+		object := b.indirect(b.VisitExpression(left.Expression(0)))
 		index := b.VisitExpression(left.Expression(1))
 		if object != nil && index != nil {
-			b.AssignVariable(b.CreateMemberCallVariable(object, index), value)
+			b.indexed.Write(b.FunctionBuilder, object, index, value)
+		}
+	case *rustparser.TupleIndexingExpressionContext:
+		if object := b.indirect(b.VisitExpression(left.Expression())); object != nil {
+			b.AssignVariable(b.CreateMemberCallVariable(object, b.tupleIndex(left.TupleIndex())), value)
 		}
 	case *rustparser.GroupedExpressionContext:
 		b.assignToExpression(left.Expression(), value)
@@ -634,7 +705,7 @@ func trimRustIntSuffix(text string) string {
 
 func trimRustFloatSuffix(text string) string {
 	text = strings.ReplaceAll(text, "_", "")
-	for _, suffix := range []string{"f32", "f64"} {
+	for _, suffix := range []string{"f16", "f32", "f64", "f128"} {
 		if strings.HasSuffix(text, suffix) {
 			return strings.TrimSuffix(text, suffix)
 		}
@@ -643,6 +714,7 @@ func trimRustFloatSuffix(text string) string {
 }
 
 func unquoteRustString(text string) string {
+	text = strings.TrimPrefix(text, "c")
 	text = strings.TrimPrefix(text, "b")
 	text = strings.TrimPrefix(text, "r")
 	text = strings.Trim(text, "#")
@@ -751,8 +823,10 @@ func (b *singleFileBuilder) visitMatch(raw rustparser.IMatchExpressionContext) s
 		if !ok || arm == nil {
 			continue
 		}
-		condition, bindings := b.rustPatternCondition(subject, arm.Pattern())
-		guard := arm.MatchArmGuard()
+		var guard func() ssa.Value
+		if g, ok := arm.MatchArmGuard().(*rustparser.MatchArmGuardContext); ok && g != nil && g.Expression() != nil {
+			guard = func() ssa.Value { return b.VisitExpression(g.Expression()) }
+		}
 		body := func() ssa.Value {
 			if i < len(expressions) {
 				if expr, ok := expressions[i].(*rustparser.MatchArmExpressionContext); ok && expr != nil {
@@ -769,26 +843,9 @@ func (b *singleFileBuilder) visitMatch(raw rustparser.IMatchExpressionContext) s
 			}
 			return b.EmitConstInstNil()
 		}
-		cases = append(cases, ssa.MatchCase{
-			Condition: func() ssa.Value {
-				for _, binding := range bindings {
-					b.AssignVariable(b.CreateVariable(binding), subject)
-				}
-				result := condition
-				if result == nil {
-					result = b.EmitConstInst(true)
-				}
-				if guard != nil {
-					if guardCtx, ok := guard.(*rustparser.MatchArmGuardContext); ok && guardCtx.Expression() != nil {
-						if value := b.VisitExpression(guardCtx.Expression()); value != nil {
-							result = b.EmitBinOp(ssa.OpAnd, result, value)
-						}
-					}
-				}
-				return result
-			},
-			Body: body,
-		})
+		cases = append(cases, b.NewPatternCase(subject, func() (ssa.Value, []string) {
+			return b.rustPatternCondition(subject, arm.Pattern())
+		}, guard, body))
 	}
 	return b.BuildMatchValue(cases, nil)
 }
@@ -868,27 +925,37 @@ func (b *singleFileBuilder) rustPatternNoTopAltCondition(subject ssa.Value, alt 
 }
 
 func (b *singleFileBuilder) rustRangePatternCondition(subject ssa.Value, text string) ssa.Value {
-	text = strings.TrimSpace(text)
-	separator := "..="
-	if !strings.Contains(text, separator) {
-		separator = ".."
+	// A missing bound means an open end. A symbolic bound is a
+	// comparison with an unknown value, never a guaranteed match.
+	lo, hi, ok := strings.Cut(text, "..")
+	if !ok {
+		return b.EmitUndefined(text)
 	}
-	parts := strings.SplitN(text, separator, 2)
-	if len(parts) != 2 {
-		return b.EmitConstInst(true)
+	inclusive := strings.HasPrefix(hi, "=") || strings.HasPrefix(hi, ".")
+	if inclusive {
+		hi = hi[1:]
 	}
-	low, lowErr := strconv.ParseInt(trimRustIntSuffix(strings.TrimSpace(parts[0])), 0, 64)
-	high, highErr := strconv.ParseInt(trimRustIntSuffix(strings.TrimSpace(parts[1])), 0, 64)
-	if lowErr != nil || highErr != nil {
-		return b.EmitConstInst(true)
+	compare := func(bound string, op ssa.BinaryOpcode) ssa.Value {
+		var value ssa.Value
+		if n, err := strconv.ParseInt(trimRustIntSuffix(bound), 0, 64); err == nil {
+			value = b.EmitConstInst(n)
+		} else {
+			value = b.EmitUndefined(bound)
+		}
+		return b.EmitBinOp(op, subject, value)
 	}
-	lower := b.EmitBinOp(ssa.OpGtEq, subject, b.EmitConstInst(low))
-	var upperOp ssa.BinaryOpcode = ssa.OpLtEq
-	if separator == ".." {
-		upperOp = ssa.OpLt
+	if hi == "" {
+		return compare(lo, ssa.OpGtEq)
 	}
-	upper := b.EmitBinOp(upperOp, subject, b.EmitConstInst(high))
-	return b.EmitBinOp(ssa.OpAnd, lower, upper)
+	var op ssa.BinaryOpcode = ssa.OpLt
+	if inclusive {
+		op = ssa.OpLtEq
+	}
+	upper := compare(hi, op)
+	if lo == "" {
+		return upper
+	}
+	return b.EmitBinOp(ssa.OpLogicAnd, compare(lo, ssa.OpGtEq), upper)
 }
 
 func (b *singleFileBuilder) rustLiteralPatternValue(raw rustparser.ILiteralPatternContext) ssa.Value {
@@ -934,6 +1001,7 @@ func (b *singleFileBuilder) visitStructExpression(raw rustparser.IStructExpressi
 		return b.EmitUndefined("struct")
 	}
 	container := b.EmitEmptyContainer()
+	container.SetType(ssa.NewStructType())
 	if unit := expression.StructExprUnit(); unit != nil {
 		if path := unit.PathInExpression(); path != nil {
 			b.rememberReceiver(container, path.GetText())
@@ -958,11 +1026,12 @@ func (b *singleFileBuilder) visitStructExpression(raw rustparser.IStructExpressi
 	if ok && structExpr != nil && structExpr.PathInExpression() != nil {
 		b.rememberReceiver(container, structExpr.PathInExpression().GetText())
 	}
-	if !ok || structExpr == nil || structExpr.StructExprFields() == nil {
+	if !ok || structExpr == nil {
 		return container
 	}
-	fields, ok := structExpr.StructExprFields().(*rustparser.StructExprFieldsContext)
-	if !ok || fields == nil {
+	fields := structExpr.StructExprFields()
+	if fields == nil {
+		b.copyRemainingFields(container, structExpr.StructBase())
 		return container
 	}
 	for _, rawField := range fields.AllStructExprField() {
@@ -990,43 +1059,6 @@ func (b *singleFileBuilder) visitStructExpression(raw rustparser.IStructExpressi
 		}
 		b.AssignVariable(b.CreateMemberCallVariable(container, b.EmitConstInst(name)), value)
 	}
-	return container
-}
-
-func (b *singleFileBuilder) visitArrayExpression(ctx *rustparser.ArrayExpressionContext) ssa.Value {
-	container := b.EmitEmptyContainer()
-	if ctx == nil || ctx.ArrayElements() == nil {
-		return container
-	}
-	elements, ok := ctx.ArrayElements().(*rustparser.ArrayElementsContext)
-	if !ok || elements == nil {
-		return container
-	}
-	for index, rawExpr := range elements.AllExpression() {
-		value := b.VisitExpression(rawExpr)
-		if value == nil {
-			value = b.EmitConstInstNil()
-		}
-		b.AssignVariable(b.CreateMemberCallVariable(container, b.EmitConstInst(int64(index))), value)
-	}
-	return container
-}
-
-func (b *singleFileBuilder) visitTupleExpression(ctx *rustparser.TupleExpressionContext) ssa.Value {
-	container := b.EmitEmptyContainer()
-	if ctx == nil || ctx.TupleElements() == nil {
-		return container
-	}
-	elements, ok := ctx.TupleElements().(*rustparser.TupleElementsContext)
-	if !ok || elements == nil {
-		return container
-	}
-	for index, rawExpr := range elements.AllExpression() {
-		value := b.VisitExpression(rawExpr)
-		if value == nil {
-			value = b.EmitConstInstNil()
-		}
-		b.AssignVariable(b.CreateMemberCallVariable(container, b.EmitConstInst(int64(index))), value)
-	}
+	b.copyRemainingFields(container, fields.StructBase())
 	return container
 }

@@ -31,6 +31,13 @@ func staticConstTruthiness(constant *ssa.ConstInst) (bool, bool) {
 func (b *singleFileBuilder) pythonCondition(value ssa.Value) ssa.Value {
 	constant, known := ssa.ReachingConstant(value)
 	if !known {
+		if _, ok := ssa.ToMake(value); ok {
+			if size := b.PeekValueInThisFunction(listLengthName(value)); size != nil {
+				if n, ok := constantInt(size); ok && n >= 0 {
+					return b.EmitConstInst(n != 0)
+				}
+			}
+		}
 		return value
 	}
 	// Use the literal's type: the string "0" is truthy, unlike numeric zero.

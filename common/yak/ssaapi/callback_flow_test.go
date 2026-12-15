@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/filesys"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
@@ -110,21 +111,59 @@ func checkObservedFlow(t *testing.T, lang ssaconfig.Language, filename, code str
 
 func checkObservedQueries(t *testing.T, lang ssaconfig.Language, filename, code string, want bool, queries ...string) {
 	t.Helper()
+	checkObservedFiles(t, lang, map[string]string{filename: code}, want, queries...)
+}
+
+func checkObservedFiles(t *testing.T, lang ssaconfig.Language, files map[string]string, want bool, queries ...string) {
+	t.Helper()
+	checkObservedCompilation(t, lang, func(t *testing.T, opts ...ssaconfig.Option) (*ssaapi.Program, error) {
+		fs := filesys.NewVirtualFs()
+		for _, filename := range utils.GetSortedMapKeys(files) {
+			fs.AddFile(filename, files[filename])
+		}
+		t.Cleanup(func() {
+			if t.Failed() {
+				t.Logf("input: %v", files)
+			}
+		})
+		ps, err := ssaapi.ParseProjectWithFS(fs, opts...)
+		require.NoError(t, err)
+		require.Len(t, ps, 1)
+		return ps[0], nil
+	}, want, queries...)
+}
+
+func checkObservedCompilation(t *testing.T, lang ssaconfig.Language, compile func(*testing.T, ...ssaconfig.Option) (*ssaapi.Program, error), want bool, queries ...string) {
+	t.Helper()
 	require.NotEmpty(t, queries)
+	withObservedProgram(t, lang, compile, func(t *testing.T, p *ssaapi.Program) {
+		t.Helper()
+		for _, query := range queries {
+			result, err := p.SyntaxFlowWithError(query)
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			require.Empty(t, result.GetErrors())
+			require.False(t, result.IsIncomplete())
+			// Missing code or a broken selector must fail even negative cases.
+			require.Len(t, result.GetValues("source"), 1)
+			require.Len(t, result.GetValues("argument"), 1)
+			require.Equal(t, want, len(result.GetValues("reached")) > 0, "%s", query)
+		}
+	})
+}
+
+func withObservedProgram(t *testing.T, lang ssaconfig.Language, compile func(*testing.T, ...ssaconfig.Option) (*ssaapi.Program, error), check func(*testing.T, *ssaapi.Program)) {
+	t.Helper()
 	for _, mode := range []string{"memory", "reload"} {
 		t.Run(mode, func(t *testing.T) {
-			fs := filesys.NewVirtualFs()
-			fs.AddFile(filename, code)
 			name := ""
 			if mode == "reload" {
 				name = uuid.NewString()
 				defer ssadb.DeleteProgram(ssadb.GetDB(), name)
 			}
-			ps, err := ssaapi.ParseProjectWithFS(fs, ssaapi.WithLanguage(lang),
+			p, err := compile(t, ssaapi.WithLanguage(lang),
 				ssaapi.WithMemory(mode == "memory"), ssaapi.WithEnableCache(false), ssaapi.WithProgramName(name))
 			require.NoError(t, err)
-			require.Len(t, ps, 1)
-			p := ps[0]
 			defer p.Close()
 			diag := p.Program.CompileDiagnostics()
 			require.False(t, diag.Incomplete(), "%+v", diag)
@@ -136,16 +175,7 @@ func checkObservedQueries(t *testing.T, lang ssaconfig.Language, filename, code 
 				defer p.Close()
 				require.True(t, p.IsFromDatabase())
 			}
-			for _, query := range queries {
-				result, err := p.SyntaxFlowWithError(query)
-				require.NoError(t, err)
-				require.NotNil(t, result)
-				require.Empty(t, result.GetErrors())
-				// Missing code or a broken selector must fail even negative cases.
-				require.Len(t, result.GetValues("source"), 1)
-				require.Len(t, result.GetValues("argument"), 1)
-				require.Equal(t, want, len(result.GetValues("reached")) > 0, "%s\n%s", code, query)
-			}
+			check(t, p)
 		})
 	}
 }
@@ -159,9 +189,26 @@ func TestCallbackArgumentFlow(t *testing.T) {
 			}
 			for _, pick := range []string{"a", "b"} {
 				t.Run(pick, func(t *testing.T) {
-					checkObservedFlow(t, tc.lang, "Demo"+ext, strings.ReplaceAll(tc.code, "PICK", pick), pick == "b")
+					checkObservedQueries(t, tc.lang, "Demo"+ext, strings.ReplaceAll(tc.code, "PICK", pick), pick == "b", observedFlowQuery, forwardObservedQuery)
 				})
 			}
+		})
+	}
+}
+
+func TestCallbackArgumentAlternatives(t *testing.T) {
+	// With two different bindings the source inside run may reach the
+	// result. A search starting there cannot select a single call site.
+	const src = `package main
+func origin() int { return 1 }
+func observe(v int) {}
+func first(a,b int) int { return a }
+func second(a,b int) int { return b }
+func run(f func(int,int) int) { observe(f(5,origin())) }
+func main() { run(first);run(OTHER) }`
+	for _, other := range []string{"first", "second"} {
+		t.Run(other, func(t *testing.T) {
+			checkObservedQueries(t, ssaconfig.GO, "main.go", strings.ReplaceAll(src, "OTHER", other), other == "second", observedFlowQuery, forwardObservedQuery)
 		})
 	}
 }

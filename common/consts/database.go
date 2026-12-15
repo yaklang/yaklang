@@ -177,7 +177,11 @@ func registerDriver() {
 					return err
 				}
 
-				err = conn.RegisterFunc("regexp", regex, true)
+				match := regex
+				if name == ssaSQLiteDriver {
+					match = newSSARegexp()
+				}
+				err = conn.RegisterFunc("regexp", match, true)
 				if err != nil {
 					return err
 				}

@@ -224,6 +224,11 @@ func (c *ProgramCache) DeleteInstruction(inst Instruction) {
 	if c == nil || c.instructions == nil || utils.IsNil(inst) {
 		return
 	}
+	if c.instructions.residentCache != nil {
+		if owner, ok := inst.(interface{ removePersistenceInstruction() }); ok {
+			owner.removePersistenceInstruction()
+		}
+	}
 	c.instructions.Delete(inst.GetId())
 }
 
@@ -270,6 +275,17 @@ func (c *ProgramCache) AddClassInstance(name string, inst Instruction) {
 }
 
 func (c *ProgramCache) SaveToDatabase(cb ...func(int)) error {
+	if c != nil && c.instructions != nil && c.instructions.mode == ProgramCacheMemory && c.memFacts != nil {
+		targets, err := c.instructions.finalReplacements()
+		if err != nil {
+			return err
+		}
+		if err := c.memFacts.remapInstructions(targets); err != nil {
+			return err
+		}
+		c.instructions.removedIDs.clear()
+		return nil
+	}
 	if !c.HaveDatabaseBackend() {
 		return nil
 	}
@@ -357,6 +373,9 @@ func (c *ProgramCache) SaveToDatabase(cb ...func(int)) error {
 				if err := c.instructions.Close(progress); err != nil {
 					log.Errorf("[ssa-ir-cache-save] program=%s Instruction cache close FAILED: %v (cost=%v)", progName, err, time.Since(start))
 					return err
+				}
+				if c.memFacts != nil {
+					c.memFacts.invalidateReadCaches()
 				}
 				log.Infof("[ssa-ir-cache-save] program=%s Instruction cache closed, cost=%v", progName, time.Since(start))
 				heapSnapshot("step3_instructions.close.exit")

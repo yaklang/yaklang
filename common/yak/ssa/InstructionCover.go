@@ -42,6 +42,14 @@ func ToBasicBlock(n Instruction) (*BasicBlock, bool) {
 	return u, ok
 }
 
+func ToSwitchInstruction(n Instruction) (*Switch, bool) {
+	if lz, ok := ToLazyInstruction(n); ok {
+		return ToSwitchInstruction(lz.Self())
+	}
+	sw, ok := n.(*Switch)
+	return sw, ok
+}
+
 func ToIfInstruction(n Instruction) (*If, bool) {
 	if lz, isLZ := ToLazyInstruction(n); isLZ {
 		return ToIfInstruction(lz.Self())
@@ -50,12 +58,17 @@ func ToIfInstruction(n Instruction) (*If, bool) {
 	return u, ok
 }
 
+// A regular formal and a lexical capture share the Parameter type,
+// but only a capture can be resolved through a call's binding map.
 func ToFreeValue(n Node) (*Parameter, bool) {
-	u, ok := n.(*Parameter)
-	if ok && u.IsFreeValue {
-		return u, ok
+	if lazy, ok := ToLazyInstruction(n); ok && lazy != nil {
+		n, _ = lazy.Self().(Node)
 	}
-	return u, ok
+	p, ok := n.(*Parameter)
+	if !ok || p == nil || !p.IsFreeValue {
+		return nil, false
+	}
+	return p, true
 }
 
 func ToLazyInstruction(n any) (*LazyInstruction, bool) { u, ok := n.(*LazyInstruction); return u, ok }

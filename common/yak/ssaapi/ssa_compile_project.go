@@ -63,12 +63,6 @@ func CompileDiffProgramAndSaveToDB(
 			return nil, utils.Wrapf(err, "failed to build file system from base program name: %s", baseProgramName)
 		}
 	}
-	if exclude == nil {
-		// nil falls back to the built-in default compile excludes, the same
-		// resolve rule ScanProjectFiles applies.
-		exclude = ssaconfig.BuildCompileExcludeFunc(nil, "", true)
-	}
-
 	var projectID uint64
 	var baseProgramLanguage ssaconfig.Language
 	if baseProgramName != "" {
@@ -78,6 +72,14 @@ func CompileDiffProgramAndSaveToDB(
 			}
 			baseProgramLanguage = baseIrProgram.Language
 		}
+	}
+
+	if exclude == nil {
+		lang := language
+		if lang == "" {
+			lang = baseProgramLanguage
+		}
+		exclude = ssaconfig.BuildLanguageCompileExcludeFunc(lang, nil, "", true)
 	}
 
 	if progressReporter != nil {
@@ -98,8 +100,12 @@ func CompileDiffProgramAndSaveToDB(
 	}
 	// diff 域 = 编译域：只对比该语言真正会编译/持久化的文件（FilterFile ∪
 	// FilterPreHandlerFile），两侧对称。见 resolveDiffSourceFilter。
-	isSourceFile := resolveDiffSourceFilter(language, baseProgramLanguage)
-	diffFS, fileHashMap, err := calculateFileSystemDiff(baseFS, newFS, exclude, diffProgress, isSourceFile)
+	// A file may have gained or lost a shebang. A C++ tree may have
+	// gained its first translation unit. Classify each snapshot in its
+	// own context before deciding whether a source was added or removed.
+	baseSource := projectDiffSourceFilter(ctx, language, baseProgramLanguage, baseFS, nil)
+	newSource := projectDiffSourceFilter(ctx, language, baseProgramLanguage, newFS, exclude)
+	diffFS, fileHashMap, err := calculateProjectDiff(baseFS, newFS, exclude, diffProgress, baseSource, newSource)
 	if err != nil {
 		return nil, utils.Wrap(err, "failed to calculate file system diff")
 	}
@@ -924,9 +930,16 @@ type diffProgressFunc func(f float64, msg string)
 //  3. unresolvable → nil → calculateFileSystemDiff falls back to the raw
 //     archive blacklist (isRawArchiveDiffEntry).
 func resolveDiffSourceFilter(language, baseProgramLanguage ssaconfig.Language) func(string) bool {
+	return projectDiffSourceFilter(context.Background(), language, baseProgramLanguage, nil, nil)
+}
+
+func projectDiffSourceFilter(ctx context.Context, language, baseProgramLanguage ssaconfig.Language, filesystem fi.FileSystem, exclude ExcludeFunc) func(string) bool {
 	for _, lang := range []ssaconfig.Language{language, baseProgramLanguage} {
 		if createBuilder, ok := BuilderCreatorFor(lang); ok {
 			builder := createBuilder()
+			if filter, ok := builder.(projectFileClassifier); ok && filesystem != nil {
+				filter.ConfigureProjectFiles(ctx, filesystem, ".", exclude)
+			}
 			return func(path string) bool {
 				return builder.FilterFile(path) || builder.FilterPreHandlerFile(path)
 			}
@@ -1008,6 +1021,10 @@ func newSideWalkOptions(walk fi.FileSystem, exclude ExcludeFunc, isSourceFile fu
 const diffProgressTick = 200
 
 func calculateFileSystemDiff(baseFS, newFS fi.FileSystem, exclude ExcludeFunc, progress diffProgressFunc, isSourceFile func(string) bool) (*filesys.VirtualFS, map[string]int, error) {
+	return calculateProjectDiff(baseFS, newFS, exclude, progress, isSourceFile, isSourceFile)
+}
+
+func calculateProjectDiff(baseFS, newFS fi.FileSystem, exclude ExcludeFunc, progress diffProgressFunc, baseSource, isSourceFile func(string) bool) (*filesys.VirtualFS, map[string]int, error) {
 	diffFS := filesys.NewVirtualFs()
 	fileHashMap := make(map[string]int)
 	tick := func(f float64, format string, args ...any) {
@@ -1024,7 +1041,7 @@ func calculateFileSystemDiff(baseFS, newFS fi.FileSystem, exclude ExcludeFunc, p
 	baseDone := 0
 	baseDigests := make(map[string]string)
 	err := filesys.Recursive(".", filesys.WithFileSystem(baseFS), filesys.WithFileStat(func(pathname string, info os.FileInfo) error {
-		if pathname == "" || isRawArchiveDiffEntry(pathname) || (isSourceFile != nil && !isSourceFile(pathname)) {
+		if pathname == "" || isRawArchiveDiffEntry(pathname) || (baseSource != nil && !baseSource(pathname)) {
 			return nil
 		}
 		baseDone++

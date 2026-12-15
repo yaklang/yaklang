@@ -67,6 +67,9 @@ func (y *singleFileBuilder) VisitTypeDeclaration(raw javaparser.ITypeDeclaration
 }
 
 func (y *singleFileBuilder) VisitClassDeclaration(raw javaparser.IClassDeclarationContext, outClass *ssa.Blueprint) ssa.Value {
+	return y.visitClassDeclaration(raw, outClass, nil)
+}
+func (y *singleFileBuilder) visitClassDeclaration(raw javaparser.IClassDeclarationContext, outClass, local *ssa.Blueprint) ssa.Value {
 	if y == nil || raw == nil || y.IsStop() {
 		return y.EmitEmptyContainer()
 	}
@@ -85,7 +88,9 @@ func (y *singleFileBuilder) VisitClassDeclaration(raw javaparser.IClassDeclarati
 	)
 	tokenMap := make(map[string]ssa.CanStartStopToken)
 
-	if outClass == nil {
+	if local != nil {
+		blueprint = local
+	} else if outClass == nil {
 		className := i.Identifier().GetText()
 		blueprint = y.CreateBlueprint(className, i.Identifier())
 		blueprint.SetKind(ssa.BlueprintClass)
@@ -168,9 +173,10 @@ func (y *singleFileBuilder) VisitClassDeclaration(raw javaparser.IClassDeclarati
 	blueprint.AddLazyBuilder(func() { linkHierarchy(true) })
 
 	container := blueprint.Container()
+	outerType := y.MarkedThisClassBlueprint
 	y.MarkedThisClassBlueprint = blueprint
 	defer func() {
-		y.MarkedThisClassBlueprint = nil
+		y.MarkedThisClassBlueprint = outerType
 	}()
 	y.VisitClassBody(i.ClassBody(), blueprint)
 	return container
@@ -279,7 +285,7 @@ func (y *singleFileBuilder) VisitMemberDeclaration(raw javaparser.IMemberDeclara
 	} else if ret := i.GenericConstructorDeclaration(); ret != nil {
 
 	} else if ret := i.InterfaceDeclaration(); ret != nil {
-
+		y.visitInterfaceDeclaration(ret, class)
 	} else if ret := i.AnnotationTypeDeclaration(); ret != nil {
 
 	} else if ret := i.ClassDeclaration(); ret != nil {
@@ -473,6 +479,9 @@ func (y *singleFileBuilder) VisitPrimitiveType(raw javaparser.IPrimitiveTypeCont
 }
 
 func (y *singleFileBuilder) VisitEnumDeclaration(raw javaparser.IEnumDeclarationContext, outClass *ssa.Blueprint) interface{} {
+	return y.visitEnumDeclaration(raw, outClass, nil)
+}
+func (y *singleFileBuilder) visitEnumDeclaration(raw javaparser.IEnumDeclarationContext, outClass, local *ssa.Blueprint) interface{} {
 	if y == nil || raw == nil || y.IsStop() {
 		return nil
 	}
@@ -487,7 +496,9 @@ func (y *singleFileBuilder) VisitEnumDeclaration(raw javaparser.IEnumDeclaration
 
 	enumName := i.Identifier().GetText()
 	class := outClass
-	if outClass == nil {
+	if local != nil {
+		class = local
+	} else if outClass == nil {
 		class = y.CreateBlueprint(enumName, i.Identifier())
 		class.SetKind(ssa.BlueprintClass)
 		y.GetProgram().SetExportType(enumName, class)
@@ -503,9 +514,10 @@ func (y *singleFileBuilder) VisitEnumDeclaration(raw javaparser.IEnumDeclaration
 		class = y.AddFullTypeNameRaw(ftRaw, class).(*ssa.Blueprint)
 	}
 
+	outerType := y.MarkedThisClassBlueprint
 	y.MarkedThisClassBlueprint = class
 	defer func() {
-		y.MarkedThisClassBlueprint = nil
+		y.MarkedThisClassBlueprint = outerType
 	}()
 	y.PushBlueprint(class)
 	defer y.PopBlueprint()
@@ -710,6 +722,9 @@ func (y *singleFileBuilder) VisitMethodDeclaration(
 		switchHandler := y.SwitchFunctionBuilder(store)
 		defer switchHandler()
 		y.FunctionBuilder = y.PushFunction(newFunc)
+		if !isStatic {
+			y.captureLocalClass(class)
+		}
 		if isStatic {
 			y.SetType(y.VisitTypeTypeOrVoid(typeTypeOrVoid))
 		}
@@ -828,6 +843,9 @@ func (y *singleFileBuilder) VisitFormalParameter(raw javaparser.IFormalParameter
 	param := y.NewParam(name)
 	if typ != nil {
 		param.SetType(typ)
+		if class, ok := ssa.ToBluePrintType(typ); ok && i.TypeType() != nil && bracketLevel == 0 {
+			y.trackLocalCollection(param, y.newLocalCollection(class, i.TypeType().GetText(), true))
+		}
 	}
 
 	if len(typeCallbacks) > 0 || len(insCallbacks) > 0 {
@@ -985,6 +1003,7 @@ func (y *singleFileBuilder) VisitConstructorDeclaration(raw javaparser.IConstruc
 		switchHandler := y.SwitchFunctionBuilder(store)
 		defer switchHandler()
 		y.FunctionBuilder = y.PushFunction(newFunc)
+		y.captureLocalClass(class)
 		{
 			y.NewParam("$this")
 			container := y.EmitEmptyContainer()
@@ -1026,4 +1045,15 @@ func (y *singleFileBuilder) VisitThrowsClause(i Ithrows) []ssa.Value {
 		recover()
 	}
 	return vs
+}
+
+// Instance bodies in a local class may read effectively final variables
+// of the enclosing method. Do not capture a name that denotes a member.
+func (y *singleFileBuilder) captureLocalClass(class *ssa.Blueprint) {
+	if y.localTypes == nil || y.localTypes.class != class {
+		return
+	}
+	y.CaptureByValue = func(name string) bool {
+		return name != "this" && name != "super" && class.GetNormalMember(name) == nil && class.GetStaticMember(name) == nil
+	}
 }

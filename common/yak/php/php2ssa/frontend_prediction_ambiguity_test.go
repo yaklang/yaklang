@@ -273,8 +273,8 @@ func TestFrontendPredictionAssignmentSuffixCrossProduct(t *testing.T) {
 			statements = append(statements, fmt.Sprintf("%s %s $a = $b + $c * $d ?? $e and $f;", lhs, operator))
 		}
 		statements = append(statements, fmt.Sprintf("%s = &$reference;", lhs))
-		// functionCallAssignable does not occur in the increment alternatives;
-		// a static-method/grouped origin does, through assignableChain.
+		// Keep this matrix identical to the original LL oracle. Additional
+		// call-result updates are checked in TestFrontendPredictionCallResultUpdates.
 		if !strings.HasPrefix(lhs, "factory(") && lhs != `$callback()->item` {
 			statements = append(statements, fmt.Sprintf("++%s; %s--;", lhs, lhs))
 		}
@@ -564,6 +564,17 @@ func TestFrontendPredictionClassConstructorLegacyIndex(t *testing.T) {
 	assertPredictionAmbiguityBatch(t, statements)
 }
 
+// PHP permits updating a member or index selected from a call result.
+// A bare temporary cannot itself be incremented.
+func TestFrontendPredictionCallResultUpdates(t *testing.T) {
+	assertPredictionAmbiguitySource(t, []string{
+		`++factory()[0];`, `factory()->item--;`,
+		`factory()->items[0]++;`, `--factory()->item;`,
+		`++$callback($arg)[1];`, `$callback()->item--;`,
+		`--$callback()->item;`, `++Type::make()->item;`,
+	})
+}
+
 func TestFrontendPredictionAmbiguityRejectsIncompleteOperands(t *testing.T) {
 	caches := newPredictionAmbiguityCaches(t)
 	// Invalid samples cannot share one recovered source: a later error would
@@ -578,7 +589,7 @@ func TestFrontendPredictionAmbiguityRejectsIncompleteOperands(t *testing.T) {
 		`foreach (factory(fn($x) => ) as $value) { }`,
 		`$value = new ($object->className)(;`, `$value = new $object->map[($key)();`,
 		`$value = factory()->getClass()::;`, `$value = ($callback)(fn($x) => )();`,
-		`++factory()[0];`, `factory()->item--;`, `[,$a,,[$b,$c],] = $values;`,
+		`++factory();`, `factory()--;`, `++factory()[0;`, `factory()->--;`, `[,$a,,[$b,$c+],] = $values;`,
 		`namespace \Foo\Bar { consume($argument); } namespace Tail; consume($tail);`,
 		`($object)::$property = 1;`, `(new Item)::$property = &$reference;`,
 		`($object)::method()->item += 1;`, `(new class {})::name[0] = 1;`,
@@ -598,4 +609,17 @@ func TestFrontendPredictionAmbiguityRejectsIncompleteOperands(t *testing.T) {
 			antlr4util.DetachParserATNSimulatorCaches(parser)
 		})
 	}
+}
+
+// PHP 7.1+ permits nested targets in short array destructuring.
+// Compare with the original LL predictor separately, retaining the
+// independently pinned matrix above.
+func TestNestedArrayDestructuringPredictions(t *testing.T) {
+	assertPredictionAmbiguitySource(t, []string{`[,$a,,[$b,$c],] = $values;`,
+		`[$a, [,$b]] = $values;`,
+		`["key" => [0 => &$a, 1 => &$b]] = $values;`,
+
+		`foreach($rows as [$a,[$b,$c]]){println($b);}`,
+		`foreach($rows as $k => ["key"=>[$a,$b]]){println($b);}`,
+	})
 }

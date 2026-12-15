@@ -208,7 +208,7 @@ func QuerySyntaxflow(opt ...QueryOption) (*SyntaxFlowResult, error) {
 			return nil, utils.Errorf("SyntaxflowQuery: rule is nil")
 		}
 		if ret, err := LoadResultByRuleContent(config.program.GetProgramName(), ruleContent, config.kind); err == nil && ret != nil &&
-			!slices.Contains(ret.GetErrors(), sfvm.ErrRuleWorkLimitExceeded.Error()) {
+			!ret.IsIncomplete() {
 			process(1, "get result from database cache")
 			return ret, nil
 		}

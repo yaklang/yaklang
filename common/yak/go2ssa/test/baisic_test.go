@@ -526,7 +526,7 @@ func TestStmt_const(t *testing.T) {
 			println(c)
 			println(d)
 		}
-		`, []string{"5", "0", "1", "2"}, t)
+		`, []string{"5", "1", "2", "3"}, t)
 	})
 
 	t.Run("const default iota Ex", func(t *testing.T) {
@@ -544,7 +544,7 @@ func TestStmt_const(t *testing.T) {
 			println(c)
 			println(d)
 		}
-		`, []string{"0", "1", "0", "1"}, t)
+		`, []string{"0", "1", "2", "3"}, t)
 	})
 }
 

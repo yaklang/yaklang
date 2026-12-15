@@ -25,7 +25,7 @@ func (p *Program) NewFunctionWithParent(name string, parent *Function) *Function
 		}
 	}
 	f := &Function{
-		LazyBuilder: NewLazyBuilder("Function:" + name),
+		LazyBuilder: newProgramLazyBuilder(p, "Function:"+name),
 		Params:      make([]int64, 0),
 		hasEllipsis: false,
 		Blocks:      make([]int64, 0),
@@ -133,7 +133,7 @@ func (f *Function) SetType(t Type) {
 		// fires once per function on large projects (hadoop scan produced ~59k
 		// lines). Demote to debug so it no longer floods the scan log; use
 		// YAK_SSA_LOG_LEVEL=debug to trace it.
-		log.Debugf("skip any type for Function: %v alias: %v", f.name, f.verboseName)
+		log.Debugf("skip any type for Function: %v alias: %v", f.name, f.GetVerboseName())
 	} else if t != nil {
 		log.Warnf("ssa.Function type cannot be set type from: %v", t)
 	}
@@ -169,6 +169,33 @@ func (f *FunctionBuilder) NewParam(name string, pos ...CanStartStopToken) *Param
 	return p
 }
 
+// A constant member of a formal is an input even if its first use
+// occurs inside just one arm. Dynamic keys depend on their evaluation
+// site and must stay in the current lexical scope.
+func (f *FunctionBuilder) bindFormalMember(name string, key Value, member *ParameterMember) {
+	if key != nil && key.GetOpcode() == SSAOpcodeConstInst {
+		if entry := member.GetBlock(); entry != nil && entry.ScopeTable != nil && f.CurrentBlock != nil && f.CurrentBlock != entry && f.CurrentBlock.ScopeTable != nil && f.CurrentBlock.ScopeTable.IsSameOrSubScope(entry.ScopeTable) {
+			defer f.SetCurrent(member, true)()
+		}
+	}
+	variable := f.CreateVariable(name)
+	f.AssignVariable(variable, member)
+}
+
+// Call binding may discover another input after Finish, for example
+// when a deferred import resolves. Invalidate the materialized slice
+// rather than letting a later spill expose a different parameter list.
+func (f *Function) appendParameterMember(pm *ParameterMember) {
+	f.typeMu.Lock()
+	pm.FormalParameterIndex = len(f.ParameterMembers)
+	f.ParameterMembers = append(f.ParameterMembers, pm.GetId())
+	if f.Type != nil && f.Type.This == f {
+		f.Type.ParameterMember = nil
+	}
+	f.typeMu.Unlock()
+	pm.markPersistenceDirty()
+}
+
 func (f *FunctionBuilder) NewParameterMember(name string, obj *Parameter, key Value) *ParameterMember {
 	defer f.Function.markPersistenceDirty()
 	// A loop body or a recursive walk re-reads the same parameter member many
@@ -179,17 +206,16 @@ func (f *FunctionBuilder) NewParameterMember(name string, obj *Parameter, key Va
 	if pm := f.reusableParameterMember(name, obj, key); pm != nil {
 		return pm
 	}
+	// First-level source reads are bounded by the source itself. A
+	// broad struct does not exhaust the quota for synthesized call inputs.
 	paraMember := NewParamMember(name, f, obj, key)
-	f.ParameterMembers = append(f.ParameterMembers, paraMember.GetId())
-	paraMember.FormalParameterIndex = len(f.ParameterMembers) - 1
-	paraMember.markPersistenceDirty()
+	f.Function.appendParameterMember(paraMember)
 	if f.MarkedThisObject != nil &&
 		obj.GetDefault() != nil &&
 		f.MarkedThisObject.GetId() == obj.GetDefault().GetId() {
 		f.SetMethod(true, obj.GetType())
 	}
-	variable := f.CreateVariable(name)
-	f.AssignVariable(variable, paraMember)
+	f.bindFormalMember(name, key, paraMember)
 	return paraMember
 }
 func (f *FunctionBuilder) NewMoreParameterMember(name string, member *ParameterMember, key Value) *ParameterMember {
@@ -200,12 +226,13 @@ func (f *FunctionBuilder) NewMoreParameterMember(name string, member *ParameterM
 	if pm := f.reusableMoreParameterMember(name, member, key); pm != nil {
 		return pm
 	}
+	if parameterMemberBudgetExhausted(member, f.Function) {
+		f.reportMemberLimit("parameter member depth or count exhausted")
+		return nil
+	}
 	paraMember := NewMoreParamMember(name, f, member, key)
-	variable := f.CreateVariable(name)
-	f.AssignVariable(variable, paraMember)
-	f.ParameterMembers = append(f.ParameterMembers, paraMember.GetId())
-	paraMember.FormalParameterIndex = len(f.ParameterMembers) - 1
-	paraMember.markPersistenceDirty()
+	f.bindFormalMember(name, key, paraMember)
+	f.Function.appendParameterMember(paraMember)
 	return paraMember
 }
 
@@ -229,7 +256,7 @@ func (f *FunctionBuilder) reusableParameterMember(name string, obj *Parameter, k
 	if pm.GetFunc() != f.Function || pm.depth != 1 || pm.ObjectName != obj.GetName() {
 		return nil
 	}
-	if obj.IsFreeValue {
+	if obj.IsFreeValue || obj.IsPackageInput() {
 		return pmIfKind(pm, FreeValueMemberCall)
 	}
 	if pm.MemberCallKind != ParameterMemberCall || pm.MemberCallObjectIndex != obj.FormalParameterIndex {
@@ -279,9 +306,60 @@ func (f *FunctionBuilder) appendParam(p *Parameter, token ...CanStartStopToken) 
 	f.Params = append(f.Params, p.GetId())
 	p.FormalParameterIndex = len(f.Params) - 1
 	p.IsFreeValue = false
-	variable := f.CreateVariableForce(p.GetName(), token...)
+	// A local parameter can shadow an initialized package binding.
+	variable := f.createVariableEx(p.GetName(), f.lexicalLocals(), token...)
 	variable.AddRange(f.CurrentRange, false)
 	f.AssignVariable(variable, p)
+}
+
+// CommonPhiInput returns the original value when every incoming edge
+// names the same definition. A loop-carried or unresolved edge is not
+// evidence of equality. Do not change the phi or its control edges.
+func CommonPhiInput(value Value) Value {
+	phi, ok := ToPhi(value)
+	if !ok || len(phi.Edge) < 2 || len(phi.LoopCarriedEdges) != 0 {
+		return value
+	}
+	id := phi.Edge[0]
+	if id <= 0 || id == phi.GetId() {
+		return value
+	}
+	for _, edge := range phi.Edge[1:] {
+		if edge != id {
+			return value
+		}
+	}
+	if input, ok := phi.GetValueById(id); ok && input != nil {
+		return input
+	}
+	return value
+}
+
+// CommonReturnValue reports a single definition shared by every return
+// instruction. In particular, one arbitrary exit cannot identify the
+// actual argument supplying an aggregate in a multi-exit function.
+func (f *Function) CommonReturnValue() Value {
+	var result Value
+	for _, id := range f.Return {
+		raw, ok := f.GetValueById(id)
+		if !ok {
+			return nil
+		}
+		ret, ok := ToReturn(raw)
+		if !ok || len(ret.Results) != 1 {
+			return nil
+		}
+		value, ok := f.GetValueById(ret.Results[0])
+		if !ok || utils.IsNil(value) {
+			return nil
+		}
+		value = CommonPhiInput(value)
+		if result != nil && result.GetId() != value.GetId() {
+			return nil
+		}
+		result = value
+	}
+	return result
 }
 
 func (f *Function) ReturnValue() []Value {
@@ -290,7 +368,13 @@ func (f *Function) ReturnValue() []Value {
 		log.Warnf("function exit block cannot convert to BasicBlock: %v", f.ExitBlock)
 		return nil
 	}
-	ret := exitBlock.LastInst().(*Return)
+	if len(exitBlock.Insts) == 0 {
+		return nil
+	}
+	ret, ok := ToReturn(exitBlock.LastInst())
+	if !ok || ret == nil {
+		return nil
+	}
 	return f.GetValuesByIDs(ret.Results)
 }
 
@@ -351,16 +435,7 @@ func (f *Function) AddAnnotationFunc(handlers ...func(Value)) {
 	f.typeMu.Unlock()
 }
 
-func (f *Function) IsMethod() bool {
-	ft := f.functionType()
-	if ft == nil {
-		return false
-	}
-	ft.receiverMu.RLock()
-	is := ft.IsMethod
-	ft.receiverMu.RUnlock()
-	return is
-}
+func (f *Function) IsMethod() bool { return f.functionType().HasReceiver() }
 
 func (f *Function) SetMethod(is bool, objType Type) {
 	if f == nil {
@@ -388,7 +463,7 @@ func (f *Function) SetMethod(is bool, objType Type) {
 
 func (f *Function) SetVerboseName(name string) {
 	// only set once
-	if f.verboseName == "" {
-		f.verboseName = name
+	if name != "" {
+		f.verboseName.CompareAndSwap(nil, &name)
 	}
 }

@@ -66,7 +66,7 @@ func (b *FunctionBuilder) CreateBlueprintWithPkgName(name string, tokenizers ...
 		return blueprint
 	}
 
-	blueprint := NewBlueprint(name)
+	blueprint := newProgramBlueprint(prog, name)
 	blueprint.Range = codeRange
 
 	b.SetBlueprint(name, blueprint)

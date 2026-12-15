@@ -89,7 +89,7 @@ func (p *PHPParser) IsCallResultAssignmentAhead() bool {
 			}
 			accessed = true
 			i += 2
-		case PHPParserEq, PHPParserPlusEqual, PHPParserMinusEqual, PHPParserMulEqual,
+		case PHPParserInc, PHPParserDec, PHPParserEq, PHPParserPlusEqual, PHPParserMinusEqual, PHPParserMulEqual,
 			PHPParserPowEqual, PHPParserDivEqual, PHPParserConcaequal, PHPParserModEqual,
 			PHPParserAndEqual, PHPParserOrEqual, PHPParserXorEqual,
 			PHPParserShiftLeftEqual, PHPParserShiftRightEqual, PHPParserNullCoalescingEqual:
@@ -128,4 +128,11 @@ func (p *PHPParser) IsDynamicStaticVariableAhead() bool {
 		return false
 	}
 	return ok && input.LA(end) == PHPParserDoubleColon && (input.LA(end+1) == PHPParserVarName || input.LA(end+1) == PHPParserDollar)
+}
+
+// CanUpdateChain prevents ++$f(...)[i] from parsing as (++$f)(...)[i].
+// Keep the existing static-method and grouped-origin chain alternatives.
+func (p *PHPParser) CanUpdateChain() bool {
+	stream := p.GetTokenStream()
+	return stream.LA(1) != PHPParserVarName || stream.LA(2) != PHPParserOpenRoundBracket
 }

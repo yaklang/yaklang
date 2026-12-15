@@ -24,7 +24,7 @@ const (
 	predictMatchArms
 )
 
-var predictionDispatch [350]uint8
+var predictionDispatch [372]uint8
 
 func init() {
 	RustParserInit()
@@ -39,7 +39,7 @@ func init() {
 	bind(predictMoreStatements, RustParserRULE_statements, antlr.ATNStatePlusLoopBack, 2, nil)
 	bind(predictStatement, RustParserRULE_statement, antlr.ATNStateBlockStart, 5, nil)
 	bind(predictExpressionStatement, RustParserRULE_expressionStatement, antlr.ATNStateBlockStart, 2, antlr4util.PredictionStartsWith(RustParserKW_IF))
-	bind(predictExpression, RustParserRULE_expression, antlr.ATNStateBlockStart, 20, nil)
+	bind(predictExpression, RustParserRULE_expression, antlr.ATNStateBlockStart, 21, nil)
 	bind(predictExpressionLoop, RustParserRULE_expression, antlr.ATNStateStarLoopEntry, 2, antlr4util.PredictionStartsWith(RustParserDOT))
 	bind(predictExpressionOperator, RustParserRULE_expression, antlr.ATNStateStarBlockStart, 21, nil)
 	bind(predictPattern, RustParserRULE_patternWithoutRange, antlr.ATNStateBlockStart, 12, nil)

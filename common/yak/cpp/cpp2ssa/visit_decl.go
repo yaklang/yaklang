@@ -7,27 +7,35 @@ import (
 	"github.com/yaklang/antlr/v4"
 
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/yak/cfamily"
+	"github.com/yaklang/yaklang/common/yak/cfamily/cliteral"
 	cppparser "github.com/yaklang/yaklang/common/yak/cpp/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
 // paramInfo is one formal parameter: a name (may be empty) and its type.
 type paramInfo struct {
-	name   string
-	typ    ssa.Type
-	source *cppparser.ParameterDeclarationContext
+	name        string
+	typ         ssa.Type
+	source      *cppparser.ParameterDeclarationContext
+	isReference bool
+	isPack      bool
 }
 
 // declaratorInfo is the meaning of a C++ declarator: the declared name, its
 // class scope when qualified, the resolved type, and the parameter list when the
 // declarator is a function.
 type declaratorInfo struct {
-	name       string
-	scope      []string
-	typ        ssa.Type
-	params     []paramInfo
-	isFunction bool
-	isStatic   bool
+	name        string
+	scope       []string
+	typ         ssa.Type
+	params      []paramInfo
+	isFunction  bool
+	isReference bool
+	isPack      bool
+	isVirtual   bool
+	variadic    bool
+	isStatic    bool
 }
 
 func (b *singleFileBuilder) visitTranslationUnit(raw cppparser.ITranslationUnitContext) {
@@ -57,6 +65,14 @@ func (b *singleFileBuilder) visitDeclaration(raw cppparser.IDeclarationContext) 
 		return
 	}
 	switch {
+	case declaration.ExportDeclaration() != nil:
+		ex := declaration.ExportDeclaration()
+		b.visitDeclaration(ex.Declaration())
+		b.visitDeclarationSeq(ex.DeclarationSeq())
+	case declaration.ModuleDeclaration() != nil:
+		if key := declaration.ModuleDeclaration().Identifier(); key != nil && key.GetText() == "import" {
+			b.unsupportedOperation("C++ module import requires a module interface")
+		}
 	case declaration.BlockDeclaration() != nil:
 		b.visitBlockDeclaration(declaration.BlockDeclaration())
 	case declaration.FunctionDefinition() != nil:
@@ -84,6 +100,8 @@ func (b *singleFileBuilder) visitBlockDeclaration(raw cppparser.IBlockDeclaratio
 		return
 	}
 	switch {
+	case declaration.AsmDefinition() != nil:
+		b.visitAsmDefinition(declaration.AsmDefinition())
 	case declaration.SimpleDeclaration() != nil:
 		b.visitSimpleDeclaration(declaration.SimpleDeclaration())
 	case declaration.UsingDeclaration() != nil:
@@ -112,6 +130,12 @@ func (b *singleFileBuilder) lowerCallShapedDeclaration(raw cppparser.IBlockDecla
 		return false
 	}
 	if declaration.DeclSpecifierSeq() == nil {
+		if b.lowerCallDeclarator(declaration) {
+			return true
+		}
+		if b.lowerDeclaratorStore(declaration) {
+			return true
+		}
 		// `println("x");` parses as a declaration of a variable named println
 		// with a parenthesized initializer: there is no decl-specifier. A block
 		// declaration always needs a type, so this shape is a call.
@@ -148,7 +172,7 @@ func (b *singleFileBuilder) lowerCallShapedDeclaration(raw cppparser.IBlockDecla
 	}
 	var argumentValue ssa.Value
 	if argument := parenthesizedDeclaratorIdentifier(init.Declarator()); argument != "" {
-		argumentValue = b.PeekValue(argument)
+		argumentValue = b.peekIdentifier(argument)
 		if utils.IsNil(argumentValue) && strings.Contains(callee, "::") && strings.ToUpper(argument) == argument {
 			// Constants from skipped system headers may be unresolved. Avoid
 			// turning an ordinary declaration such as ns::Type(x) into a call.
@@ -172,7 +196,112 @@ func (b *singleFileBuilder) lowerCallShapedDeclaration(raw cppparser.IBlockDecla
 		}
 		argumentValue = fn
 	}
+	if len(b.visible[callee]) > 1 {
+		calleeValue = b.resolveCallWithArguments(callee, []ssa.Value{argumentValue})
+	}
 	b.EmitCall(b.NewCall(calleeValue, []ssa.Value{argumentValue}))
+	return true
+}
+
+// In a statement with no type specifier, a call with identifier arguments
+// can be parsed as a function declarator. Only lower known callables.
+func (b *singleFileBuilder) lowerCallDeclarator(decl *cppparser.SimpleDeclarationContext) bool {
+	list := decl.InitDeclaratorList()
+	if list == nil || len(list.AllInitDeclarator()) != 1 {
+		return false
+	}
+	init := list.InitDeclarator(0)
+	if init == nil || init.Declarator() == nil || init.Initializer() != nil {
+		return false
+	}
+	ptr := init.Declarator().PointerDeclarator()
+	if ptr == nil || len(ptr.AllPointerOperator()) != 0 || ptr.NoPointerDeclarator() == nil {
+		return false
+	}
+	node := ptr.NoPointerDeclarator()
+	if node.ParametersAndQualifiers() == nil || node.NoPointerDeclarator() == nil {
+		return false
+	}
+	name := node.NoPointerDeclarator().GetText()
+	if utils.IsNil(b.resolveIdentifierValue(name)) {
+		return false
+	}
+	defer b.SetRange(node)()
+	return !utils.IsNil(b.callFromDeclarator(name, node.ParametersAndQualifiers()))
+}
+
+// Without a type specifier the grammar can still parse *p = v and
+// a[i] = v as declarations. Resolve only concrete, previously bound
+// lvalues here; the initializer is evaluated once.
+func (b *singleFileBuilder) lowerDeclaratorStore(decl *cppparser.SimpleDeclarationContext) bool {
+	list := decl.InitDeclaratorList()
+	if list == nil || len(list.AllInitDeclarator()) != 1 {
+		return false
+	}
+	init := list.InitDeclarator(0)
+	if init == nil || init.Declarator() == nil || init.Initializer() == nil {
+		return false
+	}
+	set := init.Initializer().BraceOrEqualInitializer()
+	ptr := init.Declarator().PointerDeclarator()
+	if set == nil || set.Assign() == nil || ptr == nil || ptr.NoPointerDeclarator() == nil {
+		return false
+	}
+	target := ptr.NoPointerDeclarator()
+	defer b.SetRange(decl)()
+	var variable *ssa.Variable
+	ops := ptr.AllPointerOperator()
+	// Typeless *(&place) is a parenthesized assignment. A real reference
+	// declaration would have declaration specifiers and cannot enter here.
+	for len(ops) == 1 && ops[0].GetText() == "*" && target.PointerDeclarator() != nil {
+		inner := target.PointerDeclarator()
+		nested := inner.AllPointerOperator()
+		if len(nested) != 1 || nested[0].GetText() != "&" || inner.NoPointerDeclarator() == nil {
+			break
+		}
+		ops = nil
+		target = inner.NoPointerDeclarator()
+	}
+	if len(ops) > 0 {
+		if target.DeclaratorId() == nil {
+			return false
+		}
+		obj := b.PeekValue(target.DeclaratorId().GetText())
+		for i, op := range ops {
+			if op.GetText() != "*" || utils.IsNil(obj) {
+				return false
+			}
+			if i+1 == len(ops) {
+				_, variable = b.pointerTarget(obj)
+			} else {
+				obj = b.loadPointer(obj)
+			}
+		}
+	} else if target.LeftBracket() != nil && target.NoPointerDeclarator() != nil && target.ConstantExpression() != nil {
+		obj := b.evalDeclaratorExpression(target.NoPointerDeclarator())
+		if utils.IsNil(obj) {
+			return false
+		}
+		key := b.evalNode(target.ConstantExpression())
+		if arr, at := b.ArrayElement(obj, key, b.pointerMembers); arr != nil {
+			obj, key = arr, at
+		}
+		variable = b.CreateMemberCallVariable(obj, key)
+	} else if id := target.DeclaratorId(); id != nil && (!utils.IsNil(b.PeekValue(id.GetText())) || b.class != nil && !utils.IsNil(b.class.GetNormalMember(id.GetText()))) {
+		_, variable = b.identifierLValue(id.GetText(), false)
+	}
+	if variable == nil {
+		return false
+	}
+	right := b.evalNode(set.InitializerClause())
+	if target.DeclaratorId() != nil && len(ptr.AllPointerOperator()) == 0 && !utils.IsNil(right) {
+		if _, record := ssa.ToClassBluePrintType(right.GetType()); record && right.GetLastVariable() != nil {
+			copy := b.copyRecord(right)
+			copy.SetType(right.GetType())
+			right = copy
+		}
+	}
+	b.AssignVariable(variable, right)
 	return true
 }
 
@@ -207,7 +336,7 @@ func (b *singleFileBuilder) lowerCallInitializerDeclaration(declaration *cpppars
 	}
 	defer b.SetRange(declaration)()
 	args := b.visitExpressionList(initializer.ExpressionList())
-	callee := b.resolveCallableValue(name, len(args))
+	callee := b.resolveCallWithArguments(name, args)
 	if utils.IsNil(callee) {
 		return false
 	}
@@ -386,6 +515,7 @@ func (b *singleFileBuilder) visitSimpleDeclaration(raw cppparser.ISimpleDeclarat
 		}
 		resolved := b.parseDeclarator(init.Declarator(), info.typ)
 		resolved.isStatic = info.isStatic
+		resolved.isVirtual = info.isVirtual
 		if info.isTypedef {
 			b.recordTypeAlias(resolved.name, info)
 			continue
@@ -402,23 +532,47 @@ func (b *singleFileBuilder) visitSimpleDeclaration(raw cppparser.ISimpleDeclarat
 			b.declareFunction(resolved, b.class, info)
 			continue
 		}
+		if resolved.isReference && b.bindReference(resolved.name, init.Initializer()) {
+			continue
+		}
 		declared := b.declareValue(resolved, info)
 		value := declared
 		if initializer := init.Initializer(); initializer != nil {
-			if assigned := b.visitInitializer(initializer, resolved.typ); assigned != nil {
+			if assigned := b.visitInitializer(initializer, resolved.typ); !utils.IsNil(assigned) {
 				initializerType := assigned.GetType()
 				value = assigned
-				if !info.isAuto {
+				// An array initialized by a string owns mutable storage. In
+				// particular, an assignment through a pointer must update this
+				// array without changing the source literal or a second array.
+				if text, known := b.literals[assigned.GetId()]; known && !utils.IsNil(declared) &&
+					resolved.typ != nil && resolved.typ.GetTypeKind() == ssa.SliceTypeKind {
+					if shape := ssa.UnderlyingObjectType(resolved.typ); shape != nil && shape.FieldType != nil && shape.FieldType.GetTypeKind() == ssa.ByteTypeKind && len(text) < 256 {
+						for i, n := 0, cfamily.ArrayBytes(text, shape.Len); i < n; i++ {
+							ch := 0
+							if i < len(text) {
+								ch = int(text[i])
+							}
+							b.AssignVariable(b.CreateMemberCallVariable(declared, b.EmitConstInst(i), true), b.EmitConstInst(ch))
+						}
+						value = declared
+					}
+				}
+				if _, record := ssa.ToClassBluePrintType(initializerType); (record || isPair(initializerType)) && !resolved.isReference && assigned.GetLastVariable() != nil &&
+					(resolved.typ == nil || resolved.typ.GetTypeKind() != ssa.PointerKind) {
+					value = b.copyRecord(assigned)
+					value.SetType(initializerType)
+				}
+				if !info.isAuto && !resolved.isReference && (initializerType == nil || initializerType.GetTypeKind() != ssa.SliceTypeKind) {
 					value.SetType(resolved.typ)
 				}
-				if info.isAuto && initializerType != nil {
+				if info.isAuto && initializerType != nil && !utils.IsNil(declared) {
 					// auto takes the initializer's type; the placeholder value
 					// keeps that type for name-based type queries.
 					declared.SetType(initializerType)
 				}
 			}
 		}
-		b.AssignVariable(b.CreateVariable(resolved.name), value)
+		b.AssignVariable(b.CreateLocalVariable(resolved.name), value)
 		if info.isStatic && b.class != nil {
 			b.class.RegisterStaticMember(resolved.name, value)
 		}
@@ -436,14 +590,46 @@ func (b *singleFileBuilder) recordTypeAlias(name string, info declTypeInfo) {
 	b.typeAliases[name] = info.text
 }
 
-// declareValue creates an undefined value for a declaration without initializer.
+// Give each record and array its own storage, including declarations
+// without an initializer. Scalars start out undefined.
 func (b *singleFileBuilder) declareValue(resolved declaratorInfo, info declTypeInfo) ssa.Value {
-	value := b.EmitUndefined(resolved.name)
+	var value ssa.Value
+	if _, ok := ssa.ToClassBluePrintType(resolved.typ); ok || isPair(resolved.typ) || resolved.typ != nil && resolved.typ.GetTypeKind() == ssa.SliceTypeKind {
+		value = b.EmitEmptyContainer()
+	} else {
+		value = b.EmitUndefined(resolved.name)
+	}
+	if utils.IsNil(value) {
+		return nil
+	}
 	value.SetType(resolved.typ)
 	if resolved.typ != nil {
 		value.SetVerboseName(fmt.Sprintf("%s %s", info.text, resolved.name))
 	}
 	return value
+}
+
+func isPair(typ ssa.Type) bool {
+	t, ok := ssa.ToObjectType(typ)
+	return ok && t != nil && t.Name == "std::pair" && len(t.Keys) == 2
+}
+
+// The two operands of pair construction initialize independent subobjects.
+// Use the fields declared by the type, so reads and writes share storage.
+func (b *singleFileBuilder) pairValue(typ ssa.Type, values []ssa.Value) ssa.Value {
+	if !isPair(typ) || len(values) != 2 || utils.IsNil(values[0]) || utils.IsNil(values[1]) {
+		return nil
+	}
+	t, _ := ssa.ToObjectType(typ)
+	obj := b.EmitEmptyContainer()
+	if utils.IsNil(obj) {
+		return nil
+	}
+	obj.SetType(t)
+	for i, value := range values {
+		b.AssignVariable(b.CreateMemberCallVariable(obj, t.Keys[i], true), value)
+	}
+	return obj
 }
 
 // visitInitializer evaluates `= expr`, `(expr)`, `{...}` and `{x, y}`.
@@ -457,6 +643,9 @@ func (b *singleFileBuilder) visitInitializer(raw cppparser.IInitializerContext, 
 	}
 	if list := initializer.ExpressionList(); list != nil {
 		values := b.visitExpressionList(list)
+		if pair := b.pairValue(typ, values); pair != nil {
+			return pair
+		}
 		if len(values) > 0 {
 			return values[0]
 		}
@@ -470,6 +659,9 @@ func (b *singleFileBuilder) visitBraceOrEqualInitializer(raw cppparser.IBraceOrE
 		return nil
 	}
 	if clause := initializer.InitializerClause(); clause != nil {
+		if braced := clause.BracedInitList(); braced != nil {
+			return b.visitBracedInitList(braced, typ)
+		}
 		return b.evalNode(clause)
 	}
 	if braced := initializer.BracedInitList(); braced != nil {
@@ -478,8 +670,8 @@ func (b *singleFileBuilder) visitBraceOrEqualInitializer(raw cppparser.IBraceOrE
 	return nil
 }
 
-// visitBracedInitList lowers a brace initializer. A single element keeps its
-// value and type; multiple elements become a slice value.
+// Braced aggregates initialize fields in declaration order. Positional
+// initializers for arrays retain their element index, even with one item.
 func (b *singleFileBuilder) visitBracedInitList(raw cppparser.IBracedInitListContext, typ ssa.Type) ssa.Value {
 	braced, ok := raw.(*cppparser.BracedInitListContext)
 	if !ok || braced == nil {
@@ -493,8 +685,25 @@ func (b *singleFileBuilder) visitBracedInitList(raw cppparser.IBracedInitListCon
 		}
 		return value
 	}
-	values := b.visitInitializerList(list)
-	if len(values) == 1 {
+	class, _ := ssa.ToClassBluePrintType(typ)
+	values := b.visitInitializerList(list, b.aggregateFields[class]...)
+	if pair := b.pairValue(typ, values); pair != nil {
+		return pair
+	}
+	if class, ok := ssa.ToClassBluePrintType(typ); ok && utils.IsNil(class.Constructor) && len(class.GetParentBlueprint()) == 0 {
+		if fields := b.aggregateFields[class]; len(fields) >= len(values) && len(values) > 0 {
+			obj := b.EmitEmptyContainer()
+			if utils.IsNil(obj) {
+				return nil
+			}
+			obj.SetType(class)
+			for i, member := range values {
+				b.AssignVariable(b.CreateMemberCallVariable(obj, b.EmitConstInst(fields[i].name), true), member)
+			}
+			return obj
+		}
+	}
+	if len(values) == 1 && (typ == nil || typ.GetTypeKind() != ssa.SliceTypeKind) {
 		return values[0]
 	}
 	var sliceType ssa.Type = ssa.NewSliceType(ssa.CreateAnyType())
@@ -517,14 +726,20 @@ func (b *singleFileBuilder) visitBracedInitList(raw cppparser.IBracedInitListCon
 	return container
 }
 
-func (b *singleFileBuilder) visitInitializerList(raw cppparser.IInitializerListContext) []ssa.Value {
+func (b *singleFileBuilder) visitInitializerList(raw cppparser.IInitializerListContext, fields ...aggregateField) []ssa.Value {
 	list, ok := raw.(*cppparser.InitializerListContext)
 	if !ok || list == nil {
 		return nil
 	}
 	values := make([]ssa.Value, 0, len(list.AllInitializerClause()))
-	for _, rawClause := range list.AllInitializerClause() {
-		if value := b.evalNode(rawClause); value != nil {
+	for i, rawClause := range list.AllInitializerClause() {
+		var value ssa.Value
+		if braced := rawClause.BracedInitList(); braced != nil && i < len(fields) {
+			value = b.visitBracedInitList(braced, fields[i].typ)
+		} else {
+			value = b.evalNode(rawClause)
+		}
+		if value != nil {
 			values = append(values, value)
 		}
 	}
@@ -547,6 +762,9 @@ func (b *singleFileBuilder) visitNamespaceDefinition(raw cppparser.INamespaceDef
 	}
 	if len(names) > 0 {
 		b.namespace = append(b.namespace, names...)
+	} else {
+		b.unnamed++
+		defer func() { b.unnamed-- }()
 	}
 	b.visitDeclarationSeq(definition.DeclarationSeq())
 	if len(names) > 0 {
@@ -585,24 +803,30 @@ func (b *singleFileBuilder) visitUsingDeclaration(raw cppparser.IUsingDeclaratio
 	if !ok || declaration == nil {
 		return
 	}
-	unqualified := declaration.UnqualifiedId()
-	if unqualified == nil {
-		return
+	for _, rawItem := range declaration.AllUsingDeclarator() {
+		item, ok := rawItem.(*cppparser.UsingDeclaratorContext)
+		if !ok || item == nil {
+			continue
+		}
+		unqualified := item.UnqualifiedId()
+		if unqualified == nil {
+			continue
+		}
+		name := unqualified.GetText()
+		if name == "" {
+			continue
+		}
+		full := name
+		if nested := item.NestedNameSpecifier(); nested != nil {
+			full = nested.GetText() + name
+		}
+		// Unlike a typedef or an alias declaration, a using-declaration can
+		// also introduce a value (including a function).
+		if b.usingDeclarations == nil {
+			b.usingDeclarations = make(map[string]string)
+		}
+		b.usingDeclarations[name] = full
 	}
-	name := unqualified.GetText()
-	if name == "" {
-		return
-	}
-	full := name
-	if nested := declaration.NestedNameSpecifier(); nested != nil {
-		full = nested.GetText() + name
-	}
-	// Unlike a typedef or an alias declaration, a using-declaration can
-	// also introduce a value (including a function).
-	if b.usingDeclarations == nil {
-		b.usingDeclarations = make(map[string]string)
-	}
-	b.usingDeclarations[name] = full
 }
 
 func (b *singleFileBuilder) visitAliasDeclaration(raw cppparser.IAliasDeclarationContext) {
@@ -687,6 +911,8 @@ func (b *singleFileBuilder) visitClassSpecifier(raw cppparser.IClassSpecifierCon
 	}
 	if b.class != nil && !strings.Contains(name, "::") {
 		name = b.class.Name + "::" + name
+	} else if !strings.Contains(name, "::") {
+		name = b.qualifiedName(name)
 	}
 	blueprint := b.GetBluePrint(name)
 	if blueprint == nil {
@@ -695,6 +921,12 @@ func (b *singleFileBuilder) visitClassSpecifier(raw cppparser.IClassSpecifierCon
 	blueprint.SetKind(ssa.BlueprintClass)
 	b.GetProgram().SetExportType(name, blueprint)
 
+	if head.Union() == nil && head.BaseClause() == nil {
+		if b.aggregateFields == nil {
+			b.aggregateFields = make(map[*ssa.Blueprint][]aggregateField)
+		}
+		b.aggregateFields[blueprint] = nil
+	}
 	if baseClause, ok := head.BaseClause().(*cppparser.BaseClauseContext); ok && baseClause != nil {
 		b.linkBaseClasses(blueprint, baseClause)
 	}
@@ -733,7 +965,7 @@ func (b *singleFileBuilder) linkBaseClasses(blueprint *ssa.Blueprint, clause *cp
 			parent = b.CreateBlueprint(parentName)
 		}
 		parent.SetKind(ssa.BlueprintClass)
-		blueprint.AddParentBlueprint(parent)
+		blueprint.AddParentBlueprintRelationOnly(parent)
 	}
 }
 
@@ -745,6 +977,8 @@ func (b *singleFileBuilder) visitMemberDeclaration(raw cppparser.IMemberDeclarat
 	switch {
 	case member.FunctionDefinition() != nil:
 		b.visitFunctionDefinition(member.FunctionDefinition(), blueprint)
+	case member.ExplicitSpecialization() != nil:
+		b.visitDeclaration(member.ExplicitSpecialization().Declaration())
 	case member.TemplateDeclaration() != nil:
 		b.visitTemplateDeclaration(member.TemplateDeclaration())
 	case member.UsingDeclaration() != nil:
@@ -775,6 +1009,7 @@ func (b *singleFileBuilder) visitMemberDeclaration(raw cppparser.IMemberDeclarat
 		}
 		resolved := b.parseDeclarator(declarator.Declarator(), info.typ)
 		resolved.isStatic = info.isStatic
+		resolved.isVirtual = info.isVirtual
 		if resolved.name == "" {
 			continue
 		}
@@ -793,6 +1028,9 @@ func (b *singleFileBuilder) visitMemberDeclaration(raw cppparser.IMemberDeclarat
 			blueprint.RegisterStaticMember(resolved.name, value)
 		} else {
 			blueprint.RegisterNormalMember(resolved.name, value)
+			if fields, ok := b.aggregateFields[blueprint]; ok {
+				b.aggregateFields[blueprint] = append(fields, aggregateField{resolved.name, resolved.typ, resolved.isReference})
+			}
 		}
 	}
 }
@@ -807,6 +1045,7 @@ func (b *singleFileBuilder) visitFunctionDefinition(raw cppparser.IFunctionDefin
 	info := b.typeSpecifierInfo(definition.DeclSpecifierSeq())
 	resolved := b.parseDeclarator(definition.Declarator(), info.typ)
 	resolved.isStatic = info.isStatic
+	resolved.isVirtual = info.isVirtual
 	if target := b.classFromScope(resolved.scope); target != nil {
 		class = target
 	}
@@ -828,18 +1067,21 @@ func (b *singleFileBuilder) classFromScope(scope []string) *ssa.Blueprint {
 // still bind to a callable.
 func (b *singleFileBuilder) declareFunction(resolved declaratorInfo, class *ssa.Blueprint, info declTypeInfo) *ssa.Function {
 	fullName := b.functionFullName(resolved, class)
+	if class == nil {
+		return b.freeFunction(resolved, fullName, false)
+	}
 	// A prototype in a later translation unit must not replace the definition
 	// that was already built under the same name; re-register the definition
 	// instead of creating a body-less function.
 	if existing := b.GetProgram().GetExportValue(fullName); !utils.IsNil(existing) {
 		if fn, ok := ssa.ToFunction(existing); ok && fn != nil && len(fn.Params) == len(resolved.params) {
-			b.registerFunction(fn, resolved.name, class, resolved.isStatic || info.isStatic)
+			b.registerFunction(fn, resolved.name, class, resolved.isStatic || info.isStatic, resolved.isVirtual)
 			return fn
 		}
 	}
 	fn := b.NewFunc(fullName)
 	fn.SetMethodName(resolved.name)
-	b.registerFunction(fn, resolved.name, class, resolved.isStatic || info.isStatic)
+	b.registerFunction(fn, resolved.name, class, resolved.isStatic || info.isStatic, resolved.isVirtual)
 	b.GetProgram().SetExportValue(fullName, fn)
 	return fn
 }
@@ -856,7 +1098,7 @@ func (b *singleFileBuilder) functionFullName(resolved declaratorInfo, class *ssa
 	return b.qualifiedName(resolved.name)
 }
 
-func (b *singleFileBuilder) registerFunction(fn *ssa.Function, name string, class *ssa.Blueprint, isStatic bool) {
+func (b *singleFileBuilder) registerFunction(fn *ssa.Function, name string, class *ssa.Blueprint, isStatic, isVirtual bool) {
 	if class == nil {
 		return
 	}
@@ -868,6 +1110,16 @@ func (b *singleFileBuilder) registerFunction(fn *ssa.Function, name string, clas
 	case isStatic:
 		class.RegisterStaticMethod(name, fn)
 	default:
+		if inherited, ok := ssa.ToFunction(class.GetNormalMethod(name)); ok && b.virtualMethods[inherited] {
+			isVirtual = true
+		}
+		if isVirtual {
+			delete(b.aggregateFields, class)
+			if b.virtualMethods == nil {
+				b.virtualMethods = make(map[*ssa.Function]bool)
+			}
+			b.virtualMethods[fn] = true
+		}
 		class.RegisterNormalMethod(name, fn)
 	}
 }
@@ -875,12 +1127,15 @@ func (b *singleFileBuilder) registerFunction(fn *ssa.Function, name string, clas
 // buildFunction builds the body of a function or method and binds its name.
 func (b *singleFileBuilder) buildFunction(resolved declaratorInfo, class *ssa.Blueprint, body cppparser.IFunctionBodyContext) *ssa.Function {
 	fullName := b.functionFullName(resolved, class)
-	fn := b.NewFunc(fullName)
-	fn.SetMethodName(resolved.name)
-	b.registerFunction(fn, resolved.name, class, resolved.isStatic)
-	// Publish the name before lowering the body so recursion and sibling
-	// lookups resolve to this function instead of an undefined value.
-	b.GetProgram().SetExportValue(fullName, fn)
+	var fn *ssa.Function
+	if class == nil {
+		fn = b.freeFunction(resolved, fullName, true)
+	} else {
+		fn = b.NewFunc(fullName)
+		fn.SetMethodName(resolved.name)
+		b.registerFunction(fn, resolved.name, class, resolved.isStatic, resolved.isVirtual)
+		b.GetProgram().SetExportValue(fullName, fn)
+	}
 	if class == nil {
 		b.AssignVariable(b.CreateVariable(fullName), fn)
 		if resolved.name != fullName {
@@ -892,13 +1147,17 @@ func (b *singleFileBuilder) buildFunction(resolved declaratorInfo, class *ssa.Bl
 	b.FunctionBuilder = b.PushFunction(fn)
 	savedClass := b.class
 	b.class = class
-	if class != nil {
+	if class != nil && !resolved.isStatic {
 		b.MarkedThisClassBlueprint = class
 		this := b.NewParam("this")
 		this.SetType(class)
 	}
-	for _, parameter := range resolved.params {
-		b.bindParameter(parameter)
+	b.bindParameters(resolved.params)
+	if resolved.isReference {
+		if b.recordReferences == nil {
+			b.recordReferences = make(map[*ssa.Function]bool)
+		}
+		b.recordReferences[fn] = true
 	}
 	b.visitFunctionBody(body, class)
 	b.Finish()
@@ -909,9 +1168,21 @@ func (b *singleFileBuilder) buildFunction(resolved declaratorInfo, class *ssa.Bl
 	return fn
 }
 
+func (b *singleFileBuilder) bindParameters(params []paramInfo) {
+	for _, param := range params {
+		b.bindParameter(param)
+	}
+	if len(params) > 0 && params[len(params)-1].isPack {
+		b.HandlerEllipsis()
+	}
+}
+
 func (b *singleFileBuilder) bindParameter(parameter paramInfo) {
 	defer b.SetRange(parameter.source)()
 	param := b.NewParam(parameter.name)
+	if parameter.isReference && parameter.name != "" {
+		b.ReferenceParameter(parameter.name, param.FormalParameterIndex, ssa.PointerSideEffect)
+	}
 	if parameter.typ != nil {
 		param.SetType(parameter.typ)
 	}
@@ -1004,7 +1275,7 @@ func (b *singleFileBuilder) parseDeclarator(raw cppparser.IDeclaratorContext, ba
 	}
 	if qualifiers := declarator.ParametersAndQualifiers(); qualifiers != nil {
 		info.isFunction = true
-		info.params = b.parseParametersAndQualifiers(qualifiers)
+		info.params, info.variadic = b.parseParametersAndQualifiers(qualifiers)
 	}
 	if trailing := declarator.TrailingReturnType(); trailing != nil {
 		if returnType, ok := trailing.(*cppparser.TrailingReturnTypeContext); ok && returnType != nil {
@@ -1015,7 +1286,13 @@ func (b *singleFileBuilder) parseDeclarator(raw cppparser.IDeclaratorContext, ba
 }
 
 func (b *singleFileBuilder) parsePointerDeclarator(pointer *cppparser.PointerDeclaratorContext, info declaratorInfo) declaratorInfo {
-	depth := countPointerOperators(pointer.AllPointerOperator())
+	ops := pointer.AllPointerOperator()
+	for _, op := range ops {
+		if op.GetText() == "&" || op.GetText() == "&&" {
+			info.isReference = true
+		}
+	}
+	depth := countPointerOperators(ops)
 	if noPointer, ok := pointer.NoPointerDeclarator().(*cppparser.NoPointerDeclaratorContext); ok && noPointer != nil {
 		info = b.parseNoPointerDeclarator(noPointer, info)
 	}
@@ -1032,7 +1309,12 @@ func (b *singleFileBuilder) parseNoPointerDeclarator(raw cppparser.INoPointerDec
 	case declarator.NoPointerDeclarator() != nil:
 		info = b.parseNoPointerDeclarator(declarator.NoPointerDeclarator(), info)
 	case declarator.DeclaratorId() != nil:
-		name, scope := splitQualifiedName(declarator.DeclaratorId().GetText())
+		id := declarator.DeclaratorId()
+		info.isPack = id.Ellipsis() != nil
+		if id.IdExpression() == nil {
+			return info
+		}
+		name, scope := splitQualifiedName(id.IdExpression().GetText())
 		info.name = normalizeOperatorName(name)
 		info.scope = scope
 	case declarator.PointerDeclarator() != nil:
@@ -1042,26 +1324,36 @@ func (b *singleFileBuilder) parseNoPointerDeclarator(raw cppparser.INoPointerDec
 	}
 	if declarator.ParametersAndQualifiers() != nil {
 		info.isFunction = true
-		info.params = b.parseParametersAndQualifiers(declarator.ParametersAndQualifiers())
+		info.params, info.variadic = b.parseParametersAndQualifiers(declarator.ParametersAndQualifiers())
 	}
 	if declarator.LeftBracket() != nil {
-		info.typ = ssa.NewSliceType(info.typ)
+		array := ssa.NewSliceType(info.typ)
+		if size := declarator.ConstantExpression(); size != nil {
+			if n, err := cliteral.ParseInt(size.GetText()); err == nil && n > 0 && int64(int(n)) == n {
+				array.Len = int(n)
+			}
+		}
+		info.typ = array
 	}
 	return info
 }
 
-func (b *singleFileBuilder) parseParametersAndQualifiers(raw cppparser.IParametersAndQualifiersContext) []paramInfo {
+func (b *singleFileBuilder) parseParametersAndQualifiers(raw cppparser.IParametersAndQualifiersContext) ([]paramInfo, bool) {
 	qualifiers, ok := raw.(*cppparser.ParametersAndQualifiersContext)
 	if !ok || qualifiers == nil {
-		return nil
+		return nil, false
 	}
 	clause, ok := qualifiers.ParameterDeclarationClause().(*cppparser.ParameterDeclarationClauseContext)
 	if !ok || clause == nil {
-		return nil
+		return nil, false
 	}
+	return b.parseParameterClause(clause)
+}
+
+func (b *singleFileBuilder) parseParameterClause(clause *cppparser.ParameterDeclarationClauseContext) ([]paramInfo, bool) {
 	list, ok := clause.ParameterDeclarationList().(*cppparser.ParameterDeclarationListContext)
 	if !ok || list == nil {
-		return nil
+		return nil, clause.Ellipsis() != nil
 	}
 	params := make([]paramInfo, 0, len(list.AllParameterDeclaration()))
 	for _, rawDeclaration := range list.AllParameterDeclaration() {
@@ -1071,7 +1363,12 @@ func (b *singleFileBuilder) parseParametersAndQualifiers(raw cppparser.IParamete
 		}
 		params = append(params, b.parseParameterDeclaration(declaration))
 	}
-	return params
+	// A single unnamed void parameter denotes an empty parameter list.
+	if len(params) == 1 && params[0].source.GetText() == "void" && clause.Ellipsis() == nil {
+		return nil, false
+	}
+	// A named trailing pack has a formal. A C-style ellipsis has none.
+	return params, clause.Ellipsis() != nil || (len(params) > 0 && params[len(params)-1].isPack)
 }
 
 func (b *singleFileBuilder) parseParameterDeclaration(raw *cppparser.ParameterDeclarationContext) paramInfo {
@@ -1080,6 +1377,8 @@ func (b *singleFileBuilder) parseParameterDeclaration(raw *cppparser.ParameterDe
 	if declarator := raw.Declarator(); declarator != nil {
 		resolved := b.parseDeclarator(declarator, info.typ)
 		param.name = resolved.name
+		param.isReference = resolved.isReference
+		param.isPack = resolved.isPack
 		param.typ = resolved.typ
 	} else if abstract := raw.AbstractDeclarator(); abstract != nil {
 		param.typ = b.applyAbstractDeclarator(abstract, info.typ)
@@ -1159,11 +1458,13 @@ func normalizeOperatorName(text string) string {
 }
 
 // functionAccepts reports whether fn can take argCount arguments.
-// TODO(ssa-cpp): compare parameter types and honour default arguments;
-// only the parameter count is checked today.
+// This is also the fallback for conversions and unresolved overloads.
 func functionAccepts(fn *ssa.Function, argCount int) bool {
 	if fn == nil {
 		return false
+	}
+	if !fn.IsFinished() && len(fn.Params) == 0 {
+		return fn.ParamLength == argCount
 	}
 	return len(fn.Params) == argCount
 }
@@ -1173,6 +1474,13 @@ func functionAccepts(fn *ssa.Function, argCount int) bool {
 // name, so overloads must be looked up in the function table.
 func (b *singleFileBuilder) resolveCallableValue(name string, argCount int) ssa.Value {
 	value := b.resolveIdentifierValue(name)
+	if _, known := ssa.ToFunction(value); known || utils.IsNil(value) {
+		for _, choice := range b.visible[name] {
+			if len(choice.params) == argCount {
+				return choice.fn
+			}
+		}
+	}
 	if fn, ok := ssa.ToFunction(value); ok && fn != nil && functionAccepts(fn, argCount) {
 		return fn
 	}
@@ -1245,7 +1553,11 @@ func (b *singleFileBuilder) evalDeclaratorExpression(raw antlr.Tree) ssa.Value {
 					}
 				}
 			case "&":
-				// Address-of in this shape is rare; keep the operand.
+				if id := node.NoPointerDeclarator(); id != nil && id.DeclaratorId() != nil {
+					if v := ssa.ReadVariableFromScopeAndParent(b.CurrentBlock.ScopeTable, id.GetText()); v != nil {
+						value = b.EmitConstPointer(v)
+					}
+				}
 			}
 		}
 		return value
@@ -1265,7 +1577,7 @@ func (b *singleFileBuilder) evalDeclaratorExpression(raw antlr.Tree) ssa.Value {
 			value = b.evalDeclaratorExpression(node.NoPointerDeclarator())
 		case node.DeclaratorId() != nil:
 			name, _ := splitQualifiedName(node.DeclaratorId().GetText())
-			value = b.ReadValue(name)
+			value = b.readIdentifier(name)
 		}
 		if node.LeftBracket() != nil && node.ConstantExpression() != nil {
 			value = b.ReadMemberCallValue(value, b.evalNode(node.ConstantExpression()))
@@ -1285,7 +1597,7 @@ func (b *singleFileBuilder) callFromDeclarator(name string, params cppparser.IPa
 	var args []ssa.Value
 	if clause := params.ParameterDeclarationClause(); clause != nil && clause.ParameterDeclarationList() != nil {
 		for _, param := range clause.ParameterDeclarationList().AllParameterDeclaration() {
-			if param.DeclSpecifierSeq() == nil || param.Declarator() != nil {
+			if param.DeclSpecifierSeq() == nil {
 				return nil
 			}
 			id := param.DeclSpecifierSeq().GetText()
@@ -1293,18 +1605,46 @@ func (b *singleFileBuilder) callFromDeclarator(name string, params cppparser.IPa
 				return nil
 			}
 			var arg ssa.Value
-			if abstract := param.AbstractDeclarator(); abstract != nil {
-				ptr := abstract.PointerAbstractDeclarator()
-				if ptr == nil || ptr.NoPointerAbstractDeclarator() == nil {
+			if decl := param.Declarator(); decl != nil {
+				inner := parenthesizedDeclaratorInner(decl)
+				if inner == nil || utils.IsNil(b.resolveIdentifierValue(id)) {
 					return nil
 				}
-				inner := ptr.NoPointerAbstractDeclarator().ParametersAndQualifiers(0)
-				if inner == nil {
+				value := b.evalDeclaratorExpression(inner)
+				if utils.IsNil(value) {
 					return nil
 				}
 				restore := b.SetRange(param)
-				arg = b.callFromDeclarator(id, inner)
+				arg = b.EmitCall(b.NewCall(b.resolveCallWithArguments(id, []ssa.Value{value}), []ssa.Value{value}))
 				restore()
+			} else if abstract := param.AbstractDeclarator(); abstract != nil {
+				// Within a resolved call the declaration grammar can parse
+				// a[i] as an unnamed array of type a. Require an existing
+				// value before interpreting its extent as an index expression.
+				if index := abstract.ConstantExpression(); index != nil && abstract.LeftBracket() != nil && len(abstract.AllPointerOperator()) == 0 {
+					base := b.peekIdentifier(id)
+					if utils.IsNil(base) || b.isKnownTypeSpelling(id) {
+						return nil
+					}
+					restore := b.SetRange(param)
+					key := b.evalNode(index)
+					if !utils.IsNil(key) {
+						arg = b.ReadMemberCallValue(base, key)
+					}
+					restore()
+				} else {
+					ptr := abstract.PointerAbstractDeclarator()
+					if ptr == nil || ptr.NoPointerAbstractDeclarator() == nil {
+						return nil
+					}
+					inner := ptr.NoPointerAbstractDeclarator().ParametersAndQualifiers(0)
+					if inner == nil {
+						return nil
+					}
+					restore := b.SetRange(param)
+					arg = b.callFromDeclarator(id, inner)
+					restore()
+				}
 			} else {
 				arg = b.readIdentifier(id)
 			}
@@ -1314,7 +1654,7 @@ func (b *singleFileBuilder) callFromDeclarator(name string, params cppparser.IPa
 			args = append(args, arg)
 		}
 	}
-	callee := b.resolveCallableValue(name, len(args))
+	callee := b.resolveCallWithArguments(name, args)
 	if utils.IsNil(callee) {
 		callee = b.readIdentifier(name)
 	}

@@ -3,6 +3,7 @@ package ssa
 import (
 	"cmp"
 	"crypto/sha256"
+	"maps"
 	"runtime"
 	"slices"
 	"strings"
@@ -99,6 +100,15 @@ type instructionStore struct {
 	writeOperations  atomic.Int64
 	unchangedSkipped atomic.Int64
 	residentReleased atomic.Int64
+
+	// Explicit deletion is different from eviction for reload. Wait until
+	// all writers have settled before removing published rows, including
+	// those that were in flight when a member was replaced.
+	// Spilled values can have more than one in-memory handle. Capture
+	// state is compile-time only and must survive a reload between units.
+	capturedIDs          sync.Map
+	changedAfterSnapshot instructionChanges[Instruction]
+	removedIDs           instructionChanges[int64] // replacement ID, or zero for a deletion
 
 	// persistedIDs tracks which instruction IDs have been successfully
 	// persisted to the DB. This prevents duplicate INSERTs when the async
@@ -306,6 +316,7 @@ func (s *instructionStore) Set(inst Instruction) {
 		inst.SetId(id)
 	} else {
 		setAtomicMaxIfGreater(s.nextID, id)
+		s.removedIDs.Delete(id)
 	}
 	if s.mode == ProgramCacheMemory {
 		if s.memPages != nil {
@@ -325,6 +336,9 @@ func (s *instructionStore) Set(inst Instruction) {
 		return
 	}
 
+	if s.writer != nil {
+		bindInstructionPersistence(inst)
+	}
 	// If already persisted: skip — DB already has this row.
 	if s.isPersisted(id) {
 		return
@@ -362,6 +376,15 @@ func (s *instructionStore) residentInstruction(id int64) (Instruction, bool) {
 	if s == nil || id <= 0 {
 		return nil, false
 	}
+
+	if s.isRemoved(id) {
+		return nil, false
+	}
+	if s.writer != nil || s.residentCache != nil {
+		if v, ok := s.changedAfterSnapshot.Load(id); ok {
+			return v, true
+		}
+	}
 	switch {
 	case s.memPages != nil:
 		return s.memGet(id)
@@ -379,9 +402,26 @@ func (s *instructionStore) residentInstruction(id int64) (Instruction, bool) {
 	}
 }
 
+func (s *instructionStore) isRemoved(id int64) bool {
+	if s.mode != ProgramCacheDBWrite {
+		return false
+	}
+	_, removed := s.removedIDs.Load(id)
+	return removed
+}
+
 func (s *instructionStore) Get(id int64) Instruction {
 	if s == nil || id <= 0 {
 		return nil
+	}
+	if s.isRemoved(id) {
+		return nil
+	}
+
+	if s.writer != nil || s.residentCache != nil {
+		if v, ok := s.changedAfterSnapshot.Load(id); ok {
+			return v
+		}
 	}
 	switch {
 	case s.memPages != nil:
@@ -418,6 +458,16 @@ func (s *instructionStore) reloadPersistedInstruction(id int64) Instruction {
 	if s == nil || id <= 0 || !s.isPersisted(id) {
 		return nil
 	}
+	if s.isRemoved(id) {
+		return nil
+	}
+
+	// A sibling scope may already have mutated a spilled value. Consult
+	// the live owner before the bounded clean cache, without resurrecting
+	// a clean database row in the writer.
+	if inst, ok := s.residentInstruction(id); ok {
+		return inst
+	}
 	if s.residentReloads != nil {
 		if inst, ok := s.residentReloads.Get(id); ok && inst != nil {
 			return inst
@@ -449,10 +499,14 @@ func (s *instructionStore) Delete(id int64) {
 	}
 	switch {
 	case s.writer != nil:
+		s.capturedIDs.Delete(id)
+		s.changedAfterSnapshot.Delete(id)
 		s.writer.Delete(id)
 	case s.reader != nil:
 		s.reader.Delete(id)
 	case s.residentCache != nil:
+		s.capturedIDs.Delete(id)
+		s.changedAfterSnapshot.Delete(id)
 		s.residentCache.Delete(id)
 		s.residentReloads.Delete(id)
 	case s.resident != nil:
@@ -724,6 +778,22 @@ func (s *instructionStore) keepsUnitSideEffect(inst Instruction) bool {
 	return s.holdUnitSideEffects.Load() && inst != nil && inst.GetOpcode() == SSAOpcodeSideEffect
 }
 
+// During an automatic unit build a completed library can trigger a spill
+// while other libraries still own mutable values. An explicit flush outside
+// this interval keeps its usual checkpoint semantics.
+func (s *instructionStore) pendingUnitBody(inst Instruction) bool {
+	return s.holdUnitSideEffects.Load() && shouldDelayInstructionEviction(inst)
+}
+
+// A reloaded instruction can acquire new edges after its first write.
+func (s *instructionStore) persistedUnchanged(id int64, inst Instruction) bool {
+	if !s.isPersisted(id) {
+		return false
+	}
+	lz, ok := ToLazyInstruction(inst)
+	return !ok || lz == nil || !lz.ShouldSave()
+}
+
 func (s *instructionStore) flushCompileUnitWriter(onComplete func()) {
 	if s == nil || s.writer == nil {
 		return
@@ -742,13 +812,15 @@ func (s *instructionStore) flushCompileUnitWriter(onComplete func()) {
 	s.writer.ForEach(func(id int64, inst Instruction) bool {
 		// Body blocks spill only after their scopes were detached. The
 		// flag is set by DetachFinishedFunctionBodyScopes before this flush.
-		if s.keepsUnitSideEffect(inst) || (shouldKeepCompileUnitBoundaryResident(inst) && !canSpillFinishedPrivateBlock(inst) && !canSpillFinishedFunctionMember(inst)) {
+		// An idle wave can flush a partial batch while later libraries
+		// still own unfinished functions and lexical scopes.
+		if s.pendingUnitBody(inst) || s.keepsUnitSideEffect(inst) || (shouldKeepCompileUnitBoundaryResident(inst) && !canSpillFinishedPrivateBlock(inst) && !canSpillFinishedFunctionMember(inst)) {
 			return true // continue
 		}
-		// A later unit may reload a persisted instruction. It no longer needs
-		// another write, but keeping it resident until Close defeats the unit
+		// A later unit may read a persisted instruction. A clean row needs no
+		// further writes, but keeping it resident until Close defeats the unit
 		// memory boundary. Delete it only after its current save has settled.
-		if s.isPersisted(id) {
+		if s.persistedUnchanged(id, inst) {
 			persistedResident = append(persistedResident, id)
 			return true // continue
 		}
@@ -884,12 +956,14 @@ func (s *instructionStore) CloseWithoutSave() {
 	}
 	if s.writer != nil {
 		s.writer.CloseWithoutSave()
+		s.clearChangedAfterSnapshot()
 	}
 	if s.reader != nil {
 		s.reader.CloseWithoutSave()
 	}
 	if s.residentCache != nil {
 		s.residentCache.Discard()
+		s.clearChangedAfterSnapshot()
 		s.persistedIDsMu.Lock()
 		s.residentFingerprints = nil
 		s.persistedIDsMu.Unlock()
@@ -1036,7 +1110,7 @@ func (s *instructionStore) flushAllUnpersisted() {
 	ids := make([]int64, 0, 1024)
 	persistedStillResident := make([]int64, 0)
 	s.writer.ForEach(func(id int64, inst Instruction) bool {
-		if s.isPersisted(id) {
+		if s.persistedUnchanged(id, inst) {
 			// Already persisted but still in writer cache (re-added by Set
 			// after FinishPersist deleted it). Delete it — no need to re-save.
 			persistedStillResident = append(persistedStillResident, id)
@@ -1127,6 +1201,9 @@ func (s *instructionStore) Close(progress func(int)) error {
 			log.Errorf("[ssa-instruction-store] %v", err)
 			return err
 		}
+		if err := s.flushChangedAfterSnapshot(); err != nil {
+			return err
+		}
 		// All instructions persisted — safe to close without save.
 		s.writer.CloseWithoutSave()
 		// The reload memo owns a cache with two background workers. It is only
@@ -1153,6 +1230,68 @@ func (s *instructionStore) Close(progress func(int)) error {
 			return err
 		}
 	}
+	s.clearChangedAfterSnapshot()
+	return s.removePublishedRows()
+}
+
+// A loop placeholder can fold to another placeholder. Resolve the chain
+// once at the writer barrier, without keeping the IR resident or depending
+// on map iteration order. A zero destination denotes an actual deletion.
+func (s *instructionStore) finalReplacements() (map[int64]int64, error) {
+	s.removedIDs.mu.RLock()
+	links := maps.Clone(s.removedIDs.entries)
+	s.removedIDs.mu.RUnlock()
+	var path []int64
+	for id, dest := range links {
+		path = path[:0]
+		for {
+			next, ok := links[dest]
+			if !ok {
+				break
+			}
+			if dest == id || next == dest {
+				return nil, utils.Errorf("cyclic SSA replacement at instruction %d", dest)
+			}
+			path = append(path, dest)
+			links[dest] = dest // a second visit on this path is a cycle
+			dest = next
+		}
+		links[id] = dest
+		for _, step := range path {
+			links[step] = dest
+		}
+	}
+	return links, nil
+}
+
+// Called only after the final writer barrier. Auxiliary writers can
+// publish references independently of the instruction saver.
+func (s *instructionStore) removePublishedRows() error {
+	if s.mode != ProgramCacheDBWrite {
+		return nil
+	}
+	targets, err := s.finalReplacements()
+	if err != nil || len(targets) == 0 {
+		return err
+	}
+	var published []int64
+	s.persistedIDsMu.RLock()
+	for id := range targets {
+		if s.persistedIDLocked(id) {
+			published = append(published, id)
+		}
+	}
+	s.persistedIDsMu.RUnlock()
+	slices.Sort(published)
+	if err := ssadb.RemapProgramInstructionRows(s.db, s.program.GetProgramName(), targets, published); err != nil {
+		return err
+	}
+	s.persistedIDsMu.Lock()
+	defer s.persistedIDsMu.Unlock()
+	for _, id := range published {
+		s.persistedIDs[id>>6] &^= uint64(1) << uint(id&63)
+	}
+	s.persistedCount.Sub(int64(len(published)))
 	return nil
 }
 
@@ -1448,7 +1587,9 @@ func (s *instructionStore) walkInstructionRecordsWithOptions(
 		}
 		// Function and namespace declarations can acquire callers or members
 		// from later packages. Save them with their final relations at close.
-		if keepUntilCompileEnd(linked) {
+		// A user in an earlier unit may already be complete while the
+		// linked value still belongs to a body under construction.
+		if keepUntilCompileEnd(linked) || s.pendingUnitBody(linked) {
 			continue
 		}
 		ir, err := marshalIrCode(linked)
@@ -1571,6 +1712,11 @@ func (s *instructionStore) saveInstructionPersistRecordsWithOptions(records []*i
 				return err
 			}
 			for _, record := range batch {
+				// A compile-time reload can have cached the pre-update row.
+				// Invalidate only after its transaction commits.
+				if record.UpdateExisting {
+					ssadb.GetIrCodeCacheForDB(s.db, record.IrCode.ProgramName).Delete(record.CodeID)
+				}
 				committed = append(committed, record.CodeID)
 			}
 			s.logInstructionBatch(batch, time.Since(start))

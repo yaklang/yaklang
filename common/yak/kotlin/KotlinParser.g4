@@ -88,7 +88,7 @@ delegationSpecifier
     : constructorInvocation
     | explicitDelegation
     | userType
-    | functionType
+    | ('suspend' NL*)? functionType
     ;
 
 constructorInvocation
@@ -139,8 +139,16 @@ enumEntry
     : (modifiers NL*)? simpleIdentifier (NL* valueArguments)? (NL* classBody)?
     ;
 
+// A companion extension is separate from a companion object and may
+// have its own modifiers, such as operator.
+extensionModifiers
+    : modifiers ('companion' NL* modifiers?)?
+    | 'companion' NL* modifiers?
+    | modifiers? contextReceivers modifiers? ('companion' NL* modifiers?)?
+    ;
+
 functionDeclaration
-    : modifiers? 'fun' (NL* typeParameters)? (NL* receiverType NL* '.')? NL* simpleIdentifier NL* functionValueParameters (
+    : extensionModifiers? 'fun' (NL* typeParameters)? (NL* receiverType NL* '.')? NL* simpleIdentifier NL* functionValueParameters (
         NL* ':' NL* type_
     )? (NL* typeConstraints)? (NL* functionBody)?
     ;
@@ -171,15 +179,16 @@ objectDeclaration
     ;
 
 companionObject
-    : modifiers? 'companion' NL* 'object' (NL* simpleIdentifier)? (
-        NL* ':' NL* delegationSpecifiers
-    )? (NL* classBody)?
+    : modifiers? 'companion' NL* (
+        'object' (NL* simpleIdentifier)? (NL* ':' NL* delegationSpecifiers)? (NL* classBody)?
+        | classBody
+    )
     ;
 
 propertyDeclaration
-    : modifiers? ('val' | 'var') (NL* typeParameters)? (NL* receiverType NL* '.')? (
+    : extensionModifiers? ('val' | 'var') (NL* typeParameters)? (NL* receiverType NL* '.')? (
         NL* (multiVariableDeclaration | variableDeclaration)
-    ) (NL* typeConstraints)? (NL* ('=' NL* expression | propertyDelegate))? (NL+ ';')? NL* (
+    ) (NL* typeConstraints)? ({p.startsPropertyInitializer()}? NL* ('=' NL* expression | propertyStorage))? (NL+ ';')? NL* (
         getter? (NL* semi? setter)?
         | setter? (NL* semi? getter)?
     )
@@ -191,15 +200,38 @@ propertyDeclaration
     ;
 
 multiVariableDeclaration
-    : '(' NL* variableDeclaration (NL* ',' NL* variableDeclaration)* NL* ')'
+    : '(' NL* destructuringEntry (NL* ',' NL* destructuringEntry)* NL* ','? NL* ')'
+    | '[' NL* variableDeclaration (NL* ',' NL* variableDeclaration)* NL* ','? NL* ']'
+    ;
+
+// Named components can rename a property. Keep '=' inside the binding
+// separate from the initializer of the complete declaration.
+destructuringEntry
+    : variableDeclaration (NL* '=' NL* simpleIdentifier)?
+    ;
+
+explicitDestructuring
+    : (
+        '(' NL* ('val' | 'var') NL* destructuringEntry (NL* ',' NL* ('val' | 'var') NL* destructuringEntry)* NL* ','? NL* ')'
+        | '[' NL* ('val' | 'var') NL* variableDeclaration (NL* ',' NL* ('val' | 'var') NL* variableDeclaration)* NL* ','? NL* ']'
+    ) NL* '=' NL* expression
     ;
 
 variableDeclaration
     : annotation* NL* simpleIdentifier (NL* ':' NL* type_)?
     ;
 
+propertyStorage
+    : propertyDelegate
+    | explicitBackingField
+    ;
+
 propertyDelegate
     : 'by' NL* expression
+    ;
+
+explicitBackingField
+    : {p.GetTokenStream().LT(1).GetText() == "field"}? Identifier (NL* ':' NL* type_)? NL* '=' NL* expression
     ;
 
 getter
@@ -209,7 +241,7 @@ getter
 
 setter
     : modifiers? 'set'
-    | modifiers? 'set' NL* '(' (annotation | parameterModifier)* setterParameter ')' (
+    | modifiers? 'set' NL* '(' (annotation | parameterModifier)* setterParameter NL* ','? NL* ')' (
         NL* ':' NL* type_
     )? NL* functionBody
     ;
@@ -262,8 +294,13 @@ typeReference
     | 'dynamic' // do we need a separate dynamic support here?
     ;
 
+contextReceivers
+    : CONTEXT NL* '(' NL*
+        (annotation* parameter (NL* ',' NL* annotation* parameter)* | type_ (NL* ',' NL* type_)*) NL* ','? NL* ')' NL*
+    ;
+
 functionType
-    : (receiverType NL* '.' NL*)? functionTypeParameters NL* '->' NL* type_
+    : contextReceivers? (receiverType NL* '.' NL*)? functionTypeParameters NL* '->' NL* type_
     ;
 
 receiverType
@@ -284,7 +321,7 @@ simpleUserType
     ;
 
 functionTypeParameters
-    : '(' NL* (parameter | type_)? (NL* ',' NL* (parameter | type_))* NL* ')'
+    : '(' NL* ((parameter | type_) (NL* ',' NL* (parameter | type_))* NL* ','? NL*)? ')'
     ;
 
 typeConstraints
@@ -312,6 +349,7 @@ declaration
     | objectDeclaration
     | functionDeclaration
     | propertyDeclaration
+    | explicitDestructuring
     | typeAlias
     ;
 
@@ -365,7 +403,7 @@ multiplicativeExpression
     ;
 
 asExpression
-    : prefixUnaryExpression (NL* asOperator NL* type_)?
+    : prefixUnaryExpression (NL* asOperator NL* type_)*
     ;
 
 prefixUnaryExpression
@@ -407,7 +445,7 @@ assignableSuffix
     ;
 
 indexingSuffix
-    : '[' NL* expression (NL* ',' NL* expression)* NL* ']'
+    : '[' NL* expression (NL* ',' NL* expression)* NL* ','? NL* ']'
     ;
 
 navigationSuffix
@@ -534,8 +572,17 @@ lambdaParameter
     | multiVariableDeclaration (NL* COLON NL* type_)?
     ;
 
+// Only anonymous functions may infer a parameter type from context.
+anonymousParameters
+    : '(' NL* (anonymousParameter (NL* ',' NL* anonymousParameter)* NL* ','? NL*)? ')'
+    ;
+
+anonymousParameter
+    : modifiers? simpleIdentifier (NL* ':' NL* type_)?
+    ;
+
 anonymousFunction
-    : 'fun' (NL* type_ NL* '.')? NL* functionValueParameters (NL* ':' NL* type_)? (
+    : contextReceivers? 'fun' (NL* type_ NL* '.')? NL* anonymousParameters (NL* ':' NL* type_)? (
         NL* typeConstraints
     )? (NL* functionBody)?
     ;
@@ -582,8 +629,11 @@ whenSubject
     ;
 
 whenEntry
-    : whenCondition (NL* ',' NL* whenCondition)* NL* ','? NL* '->' NL* controlStructureBody semi?
-    | 'else' NL* '->' NL* controlStructureBody semi?
+    : (whenCondition (NL* ',' NL* whenCondition)* NL* ','? | 'else') NL* whenGuard? '->' NL* controlStructureBody semi?
+    ;
+
+whenGuard
+    : 'if' NL* expression NL*
     ;
 
 whenCondition
@@ -605,7 +655,7 @@ tryExpression
     ;
 
 catchBlock
-    : 'catch' NL* '(' annotation* simpleIdentifier ':' userType ')' NL* block
+    : 'catch' NL* '(' annotation* simpleIdentifier ':' userType NL* ','? NL* ')' NL* block
     ;
 
 finallyBlock
@@ -834,6 +884,7 @@ simpleIdentifier
     | 'constructor'
     | 'crossinline'
     | 'data'
+    | 'context'
     | 'value'
     | 'dynamic'
     | 'enum'

@@ -93,31 +93,130 @@ func parseSimpleCompare(text string) (name, op string, rhs int64, ok bool) {
 	return
 }
 
-// parseIncrement tries to find `name += k` or `name = name + k` in suite text.
-func parseIncrement(suiteText, name string) (step int64, ok bool) {
-	text := strings.ReplaceAll(suiteText, " ", "")
-	if strings.Contains(text, name+"+=") {
-		idx := strings.Index(text, name+"+=")
-		valPart := text[idx+len(name)+2:]
-		valPart = strings.TrimLeft(valPart, ":\n\t")
-		if valPart == "" {
-			return
+// simpleLoopStep recognizes a single, unconditional update of the
+// induction variable. A branch may exit or continue after that update.
+// All other compound statements and ambiguous stores use the CFG.
+func simpleLoopStep(body pythonparser.ISuiteContext, name string) (int64, bool) {
+	var step int64
+	simple := func(stmt pythonparser.ISimple_stmtContext) bool {
+		for _, raw := range stmt.AllSmall_stmt() {
+			expr, ok := raw.(*pythonparser.Expr_stmtContext)
+			if !ok || expr.Testlist_star_expr() == nil || strings.Contains(expr.GetText(), ":=") {
+				return false
+			}
+			if expr.Assign_part() == nil {
+				continue
+			}
+			lhs := expr.Testlist_star_expr().GetText()
+			if !isIdentifierString(lhs) {
+				return false
+			}
+			rhs := expr.Assign_part().GetText()
+			if lhs != name {
+				if strings.Count(rhs, "=") > 1 {
+					return false
+				}
+				continue
+			}
+			if step != 0 {
+				return false
+			}
+			for _, prefix := range []string{"+=", "-=", "=" + name + "+", "=" + name + "-"} {
+				if !strings.HasPrefix(rhs, prefix) {
+					continue
+				}
+				delta, err := strconv.ParseInt(rhs[len(prefix):], 10, 64)
+				if err != nil || delta <= 0 {
+					return false
+				}
+				if strings.HasSuffix(prefix, "-") || prefix == "-=" {
+					delta = -delta
+				}
+				step = delta
+				break
+			}
+			if step == 0 {
+				return false
+			}
 		}
-		if val, err := strconv.ParseInt(valPart, 10, 64); err == nil {
-			return val, true
+		return true
+	}
+	if stmt := body.Simple_stmt(); stmt != nil && !simple(stmt) {
+		return 0, false
+	}
+	for _, stmt := range body.AllStmt() {
+		if line := stmt.Simple_stmt(); line != nil {
+			if !simple(line) {
+				return 0, false
+			}
+			continue
+		}
+		branch, ok := stmt.Compound_stmt().(*pythonparser.If_stmtContext)
+		if !ok || step == 0 || branch.Test() == nil || branch.Suite() == nil || branch.Else_clause() != nil || len(branch.AllElif_clause()) != 0 {
+			return 0, false
+		}
+		lhs, _, _, ok := parseSimpleCompare(branch.Test().GetText())
+		if !ok || lhs != name {
+			return 0, false
+		}
+		switch strings.TrimSpace(branch.Suite().GetText()) {
+		case "break", "continue":
+		default:
+			return 0, false
 		}
 	}
-	// Fallback: name = name + k
-	pattern := name + "=" + name + "+"
-	if strings.Contains(text, pattern) {
-		idx := strings.Index(text, pattern)
-		valPart := text[idx+len(pattern):]
-		valPart = strings.TrimLeft(valPart, ":\n\t")
-		if val, err := strconv.ParseInt(valPart, 10, 64); err == nil {
-			return val, true
-		}
+	return step, step != 0
+}
+
+func loopComparison(n int64, op string, bound int64) bool {
+	switch op {
+	case "<":
+		return n < bound
+	case "<=":
+		return n <= bound
+	case ">":
+		return n > bound
+	case ">=":
+		return n >= bound
+	case "==":
+		return n == bound
+	case "!=":
+		return n != bound
 	}
-	return 0, false
+	return false
+}
+
+// Determine the entire trip count before emitting a single iteration.
+// Exceeding the budget, an unproven step or an overflow is not an exit.
+func (b *singleFileBuilder) whileTripCount(test pythonparser.ITestContext, body pythonparser.ISuiteContext) (int, bool) {
+	name, op, rhs, ok := parseSimpleCompare(test.GetText())
+	if !ok || !isIdentifierString(name) {
+		return 0, false
+	}
+	initial := b.PeekValue(name)
+	if initial == nil {
+		return 0, false
+	}
+	start, ok := constantInt(initial)
+	if !ok {
+		return 0, false
+	}
+	if !loopComparison(start, op, rhs) {
+		return 0, true
+	}
+	step, ok := simpleLoopStep(body, name)
+	if !ok {
+		return 0, false
+	}
+	limit := b.loopUnrollLimit(body)
+	count := 0
+	for n := start; loopComparison(n, op, rhs); n += step {
+		if count >= limit || (step > 0 && n+step < n) || (step < 0 && n+step > n) {
+			return 0, false
+		}
+		count++
+	}
+	return count, true
 }
 
 type loopAssignTarget struct {
@@ -413,7 +512,7 @@ func (b *singleFileBuilder) VisitIfStmt(raw *pythonparser.If_stmtContext) interf
 		elseSuite = clause.Suite()
 	}
 	condition := func(test *pythonparser.TestContext) ssa.Value {
-		value, _ := b.VisitTest(test).(ssa.Value)
+		value, _ := b.visitTest(test, true).(ssa.Value)
 		return b.pythonCondition(value)
 	}
 	for index, current := range branches {
@@ -460,99 +559,27 @@ func (b *singleFileBuilder) VisitWhileStmt(raw *pythonparser.While_stmtContext) 
 		return nil
 	}
 
-	// Visit the condition to get its value
-	var condValue ssa.Value
-	if testCtx, ok := cond.(*pythonparser.TestContext); ok {
-		val := b.VisitTest(testCtx)
-		if v, ok := val.(ssa.Value); ok {
-			condValue = v
-		}
-	}
-
-	if condValue == nil {
-		return nil
-	}
-
-	// Get the suite
 	suite := raw.Suite()
 	if suite == nil {
 		return nil
 	}
-
-	// Try a tiny static unroll for patterns like `i<3` with constant increments.
-	if testCtx, ok := cond.(*pythonparser.TestContext); ok {
-		name, op, rhs, okCompare := parseSimpleCompare(testCtx.GetText())
-		if okCompare {
-			if startVal, okStart := func() (int64, bool) {
-				if val := b.ReadValue(name); val != nil {
-					if c, ok := val.(*ssa.ConstInst); ok && c.IsNormalConst() {
-						return c.Int64()
-					}
-				}
-				return 0, false
-			}(); okStart {
-				step := int64(1)
-				if parsedStep, okStep := parseIncrement(raw.Suite().GetText(), name); okStep && parsedStep != 0 {
-					step = parsedStep
-				} else if op == ">" || op == ">=" {
-					step = -1
-				}
-				maxIter := 128
-				loopVar := b.CreateVariable(name)
-				control := b.pushStaticLoopControl()
-				defer b.popStaticLoopControl()
-				iter := 0
-				for {
-					control.state = staticLoopControlNone
-					condOk := false
-					switch op {
-					case "<":
-						condOk = startVal < rhs
-					case "<=":
-						condOk = startVal <= rhs
-					case ">":
-						condOk = startVal > rhs
-					case ">=":
-						condOk = startVal >= rhs
-					case "==":
-						condOk = startVal == rhs
-					case "!=":
-						condOk = startVal != rhs
-					}
-					if !condOk || iter >= maxIter {
-						return nil
-					}
-					// Set loop variable to concrete value then emit body once.
-					b.AssignVariable(loopVar, b.EmitConstInst(startVal))
-					b.VisitSuite(suite)
-					switch control.state {
-					case staticLoopControlBreak:
-						return nil
-					case staticLoopControlContinue:
-						startVal += step
-						iter++
-						continue
-					}
-					startVal += step
-					iter++
-				}
+	if count, ok := b.whileTripCount(cond, suite); ok {
+		if b.unrollLoop(count, func(_ int) { b.VisitSuite(suite) }) {
+			if clause := raw.Else_clause(); clause != nil {
+				b.VisitSuite(clause.Suite())
 			}
 		}
+		return nil
 	}
-
-	// Build while loop
+	// Build the condition once, in the loop header. Evaluating it here
+	// as well would duplicate calls and assignments in the condition.
+	b.staticLoopControls = append(b.staticLoopControls, nil)
+	defer b.popStaticLoopControl()
 	loopBuilder := b.CreateLoopBuilder()
-
-	// Set loop condition - re-evaluate condition on each iteration
 	loopBuilder.SetCondition(func() ssa.Value {
-		// Re-visit the condition to get updated value
-		if testCtx, ok := cond.(*pythonparser.TestContext); ok {
-			val := b.VisitTest(testCtx)
-			if v, ok := val.(ssa.Value); ok {
-				return v
-			}
-		}
-		return condValue
+		test, _ := cond.(*pythonparser.TestContext)
+		value, _ := b.VisitTest(test).(ssa.Value)
+		return value
 	})
 
 	// Set loop body
@@ -574,6 +601,147 @@ func (b *singleFileBuilder) VisitWhileStmt(raw *pythonparser.While_stmtContext) 
 	}
 
 	return nil
+}
+
+// Return true only for a normal loop exit (including an empty loop).
+func (b *singleFileBuilder) unrollLoop(count int, body func(int)) bool {
+	if count == 0 {
+		return true
+	}
+	prev := b.staticLoopProduct
+	b.staticLoopProduct = max(1, prev) * count
+	defer func() { b.staticLoopProduct = prev }()
+	control := b.pushStaticLoopControl()
+	defer b.popStaticLoopControl()
+	for i := 0; i < count; i++ {
+		if b.IsStop() || b.IsBlockFinish() {
+			return false
+		}
+		control.state = staticLoopControlNone
+		body(i)
+		if control.state == staticLoopControlBreak {
+			return false
+		}
+	}
+	return !b.IsBlockFinish()
+}
+
+// Share the expansion budget across nested loops. Token count also
+// bounds expansion of a large body repeated a modest number of times.
+func (b *singleFileBuilder) loopUnrollLimit(body pythonparser.ISuiteContext) int {
+	const maxIterations = 256
+	const maxTokens = 4096
+	limit := maxIterations
+	if start, stop := body.GetStart(), body.GetStop(); start != nil && stop != nil {
+		if width := stop.GetTokenIndex() - start.GetTokenIndex() + 1; width > 0 {
+			limit = min(limit, maxTokens/width)
+		}
+	}
+	return limit / max(1, b.staticLoopProduct)
+}
+
+// An unresolved builtin in a nested function is represented by an
+// unbound free value. A local parameter or a captured user definition
+// with the same spelling must retain its own behavior.
+func builtinRange(method ssa.Value) bool {
+	if method == nil || method.GetName() != "range" {
+		return false
+	}
+	if method.GetOpcode() == ssa.SSAOpcodeUndefined {
+		return true
+	}
+	p, ok := ssa.ToParameter(method)
+	return ok && p.IsFreeValue && p.GetDefault() == nil
+}
+
+// A fresh call that returns a list of literals can have a known
+// iteration count, even when the callee shadows a builtin. Keep other
+// calls in the ordinary loop CFG. Never import a callee's SSA values
+// directly into the caller.
+func (b *singleFileBuilder) returnedLiteralItems(call *ssa.Call, limit int) ([]ssa.Value, bool) {
+	if len(call.GetUsers()) != 0 || call.GetLastVariable() != nil {
+		return nil, false
+	}
+	target, _ := call.GetValueById(call.Method)
+	fn, ok := ssa.ToFunction(target)
+	if !ok || len(fn.Blocks) != 1 || len(fn.SideEffects) != 0 || len(fn.Return) != 1 {
+		return nil, false
+	}
+	inst, _ := fn.GetValueById(fn.Return[0])
+	ret, ok := ssa.ToReturn(inst)
+	if !ok || len(ret.Results) != 1 {
+		return nil, false
+	}
+	value, _ := fn.GetValueById(ret.Results[0])
+	list, ok := ssa.ToMake(value)
+	if !ok || list.GetType() == nil || list.GetType().GetTypeKind() != ssa.SliceTypeKind || list.GetLastVariable() != nil {
+		return nil, false
+	}
+	for _, user := range list.GetUsers() {
+		if user == nil || user.GetId() != ret.GetId() {
+			return nil, false
+		}
+	}
+	size, _ := list.GetValueById(list.Len)
+	length, ok := constantInt(size)
+	if !ok || length < 0 || length > int64(limit) {
+		return nil, false
+	}
+	pairs := ssa.GetMemberPairs(list)
+	if len(pairs) != int(length) {
+		return nil, false
+	}
+	constants := make([]*ssa.ConstInst, length)
+	for _, pair := range pairs {
+		i, ok := constantInt(pair.Key)
+		if !ok || i < 0 || i >= length || constants[i] != nil {
+			return nil, false
+		}
+		elem, ok := ssa.ToConstInst(pair.Member)
+		if !ok {
+			return nil, false
+		}
+		constants[i] = elem
+	}
+	items := make([]ssa.Value, len(constants))
+	for i, elem := range constants {
+		items[i] = b.EmitConstInst(elem.GetRawValue())
+	}
+	return items, true
+}
+
+func (b *singleFileBuilder) staticForItems(value ssa.Value, text string, limit int) ([]ssa.Value, bool) {
+	if start, end, step, ok := parseRangeArgs(text); ok {
+		// A local function named range must retain its own behavior.
+		if call, ok := ssa.ToCall(value); ok {
+			if target, ok := call.GetValueById(call.Method); ok && builtinRange(target) {
+				var count int
+				for i := start; step > 0 && i < end || step < 0 && i > end; i += step {
+					if count >= limit {
+						return nil, false
+					}
+					count++
+					if step > 0 && i+step < i || step < 0 && i+step > i {
+						break
+					}
+				}
+				items := make([]ssa.Value, count)
+				for i := range items {
+					items[i] = b.EmitConstInst(start)
+					start += step
+				}
+				return items, true
+			}
+		}
+	}
+	if limit == 0 {
+		return nil, false
+	}
+	if call, ok := ssa.ToCall(value); ok {
+		return b.returnedLiteralItems(call, limit)
+	}
+	items, ok := b.extractStaticIterableItems(value)
+	return items, ok && len(items) <= limit
 }
 
 // VisitForStmt visits a for_stmt node.
@@ -624,71 +792,16 @@ func (b *singleFileBuilder) VisitForStmt(raw *pythonparser.For_stmtContext) inte
 		}
 	}
 
-	// Try to statically unroll range loops when the bound is a small integer.
-	if start, end, step, okRange := parseRangeArgs(iterableText); okRange {
-		if step == 0 {
-			step = 1
-		}
-		control := b.pushStaticLoopControl()
-		defer b.popStaticLoopControl()
-		maxIter := 256
-		iter := 0
-		for val := start; (step > 0 && val < end) || (step < 0 && val > end); val += step {
-			control.state = staticLoopControlNone
-			if iter >= maxIter {
-				break
-			}
-			b.assignLoopTargets(targets, b.EmitConstInst(val))
+	// Never commit a prefix of a large loop as its final state. Plan
+	// all iterations first, otherwise lower the entire loop into the CFG.
+	limit := b.loopUnrollLimit(suite)
+	if items, ok := b.staticForItems(iterableValue, iterableText, limit); ok {
+		if b.unrollLoop(len(items), func(i int) {
+			b.assignLoopTargets(targets, items[i])
 			b.VisitSuite(suite)
-			switch control.state {
-			case staticLoopControlBreak:
-				return nil
-			case staticLoopControlContinue:
-				iter++
-				continue
-			}
-			iter++
-		}
-		return nil
-	}
-
-	if staticItems, ok := b.extractStaticSequenceValues(iterableValue); ok {
-		control := b.pushStaticLoopControl()
-		defer b.popStaticLoopControl()
-		maxIter := 256
-		for index, itemValue := range staticItems {
-			control.state = staticLoopControlNone
-			if index >= maxIter {
-				break
-			}
-			b.assignLoopTargets(targets, itemValue)
-			b.VisitSuite(suite)
-			switch control.state {
-			case staticLoopControlBreak:
-				return nil
-			case staticLoopControlContinue:
-				continue
-			}
-		}
-		return nil
-	}
-
-	if staticKeys, ok := b.extractStaticMapKeys(iterableValue); ok {
-		control := b.pushStaticLoopControl()
-		defer b.popStaticLoopControl()
-		maxIter := 256
-		for index, itemValue := range staticKeys {
-			control.state = staticLoopControlNone
-			if index >= maxIter {
-				break
-			}
-			b.assignLoopTargets(targets, itemValue)
-			b.VisitSuite(suite)
-			switch control.state {
-			case staticLoopControlBreak:
-				return nil
-			case staticLoopControlContinue:
-				continue
+		}) {
+			if clause := raw.Else_clause(); clause != nil {
+				b.VisitSuite(clause.Suite())
 			}
 		}
 		return nil
@@ -698,6 +811,9 @@ func (b *singleFileBuilder) VisitForStmt(raw *pythonparser.For_stmtContext) inte
 		return nil
 	}
 
+	// Dynamic break/continue must not alter an enclosing unrolled loop.
+	b.staticLoopControls = append(b.staticLoopControls, nil)
+	defer b.popStaticLoopControl()
 	// Build loop
 	loopBuilder := b.CreateLoopBuilder()
 
@@ -824,7 +940,9 @@ func isIdentifierString(text string) bool {
 }
 
 func shouldBuildStaticCatch(control *tryControl, exceptCtx *pythonparser.Except_clauseContext, matched *bool) bool {
-	if control == nil || exceptCtx == nil || matched == nil {
+	// Exception groups can be split across several handlers. A scalar
+	// first-match test cannot safely exclude the remaining subgroups.
+	if control == nil || exceptCtx == nil || matched == nil || exceptCtx.STAR() != nil {
 		return true
 	}
 	if control.lastRaisedType == "" {
@@ -1104,7 +1222,10 @@ func (b *singleFileBuilder) VisitClassdef(raw pythonparser.IClassdefContext) int
 
 	blueprint := b.CreateBlueprint(className, classdef)
 	blueprint.SetKind(ssa.BlueprintClass)
-	b.GetProgram().SetExportType(className, blueprint)
+	if b.Function != nil && b.Function.IsMain() {
+		b.GetProgram().SetExportType(className, blueprint)
+		b.syncPythonVirtualModuleExport(className, blueprint, blueprint.Container())
+	}
 	b.ensureBlueprintConstructorSlot(blueprint)
 
 	b.handleClassInheritance(blueprint, arglist)

@@ -218,7 +218,7 @@ func (p *Parameter) Copy() *Parameter {
 
 func NewParamMember(variable string, builder *FunctionBuilder, obj *Parameter, key Value) *ParameterMember {
 	p := &ParameterMember{
-		parameterMemberInner: newParameterMember(obj, key),
+		parameterMemberInner: newParameterMember(obj, liveOperand(key)),
 	}
 	p.initValue()
 	p.SetName(variable)
@@ -233,11 +233,12 @@ func NewParamMember(variable string, builder *FunctionBuilder, obj *Parameter, k
 
 	p.SetRange(builder.CurrentRange)
 	p.GetProgram().SetVirtualRegister(p)
+	rememberFoldMetadata(key, p.GetId())
 	return p
 }
 func NewMoreParamMember(variable string, builder *FunctionBuilder, member *ParameterMember, key Value) *ParameterMember {
 	p := &ParameterMember{
-		parameterMemberInner: newMoreParameterMember(member, key),
+		parameterMemberInner: newMoreParameterMember(member, liveOperand(key)),
 	}
 	p.initValue()
 	p.SetName(variable)
@@ -250,6 +251,7 @@ func NewMoreParamMember(variable string, builder *FunctionBuilder, member *Param
 	}
 	p.SetRange(builder.CurrentRange)
 	p.GetProgram().SetVirtualRegister(p)
+	rememberFoldMetadata(key, p.GetId())
 	return p
 }
 
@@ -264,6 +266,7 @@ func NewSideEffect(variable string, call *Call, value Value) *SideEffect {
 }
 
 func (i *If) SetCondition(t Value) {
+	t = liveOperand(t)
 	defer i.markPersistenceDirty()
 	i.Cond = t.GetId()
 	if b := i.GetBlock(); b != nil {

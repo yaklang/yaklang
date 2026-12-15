@@ -81,9 +81,21 @@ func (b *singleFileBuilder) VisitPrimaryExpression(raw csharpparser.IPrimary_exp
 		if pe == nil {
 			return b.EmitUndefined(i.GetText())
 		}
+		if decl, ok := unwrapStruct(pe.Expression()).(*csharpparser.Declaration_expressionContext); ok {
+			if a, c := parenthesizedProduct(decl); a != "" {
+				x, y := b.readLocalOrMember(a), b.readLocalOrMember(c)
+				if !utils.IsNil(x) && !utils.IsNil(y) {
+					return b.binOp(ssa.OpMul, x, y)
+				}
+			}
+		}
 		return b.VisitExpression(pe.Expression())
 	case i.Predefined_type() != nil:
-		// string.Empty / int.Parse
+		// The predefined keyword identifies System.String even if there
+		// is a user class named String. Each use is a distinct immutable value.
+		if i.Predefined_type().GetText() == "string" && i.Identifier() != nil && identText(i.Identifier()) == "Empty" {
+			return b.EmitConstInst("")
+		}
 		obj := b.predefinedTypeContainer(i.Predefined_type().GetText(), i.Predefined_type())
 		if i.Identifier() != nil {
 			return b.readMember(obj, identText(i.Identifier()), false)
@@ -274,7 +286,7 @@ func (b *singleFileBuilder) identifierChain(raw csharpparser.IPrimary_expression
 // it never invents a type.
 func (b *singleFileBuilder) readLocalOrMember(name string) ssa.Value {
 	if v := b.PeekValue(name); !utils.IsNil(v) {
-		return v
+		return b.readLocalReference(v)
 	}
 	if v := b.readClassMemberValue(name); !utils.IsNil(v) {
 		return v
@@ -428,12 +440,30 @@ func (b *singleFileBuilder) readMember(obj ssa.Value, name string, wantMethod bo
 			return b.readCallableMember(obj, name)
 		}
 	}
+	if method, ok := b.extensionCallee(obj, name); ok {
+		return method
+	}
 	key := b.EmitConstInstPlaceholder(name)
 	// Writes performed after construction (including object initializers) belong
 	// to the call value itself and must take precedence over constructor state.
 	if !wantMethod {
 		if member := b.ReadMemberCallValueByName(obj, name); !utils.IsNil(member) {
+			// A nested class is a reference to its own receiver. Keep it so
+			// subsequent reads and argument snapshots see instance fields.
+			if se, ok := ssa.ToSideEffect(member); ok {
+				value, _ := se.GetValueById(se.Value)
+				if nested, ok := ssa.ToCall(value); ok && nested.Binding[ssa.ProjectedReceiverBinding] > 0 && nested.GetFunc() == se.GetFunc() {
+					return nested
+				}
+			}
 			return member
+		}
+	}
+	// A default value-type field belongs to this particular instance.
+	// Allocate it on first access. The shared declaration is not its storage.
+	if !wantMethod {
+		if child := b.structField(obj, name, key); child != nil {
+			return child
 		}
 	}
 	// A C# constructor mutates the receiver supplied as its first argument and
@@ -460,7 +490,10 @@ func (b *singleFileBuilder) readMember(obj ssa.Value, name string, wantMethod bo
 			}
 		}
 	} else {
-		v = b.ReadMemberCallMethodOrValue(obj, key)
+		v = b.sharedInitializer(obj, name)
+		if utils.IsNil(v) {
+			v = b.ReadMemberCallMethodOrValue(obj, key)
+		}
 	}
 	if utils.IsNil(v) {
 		return b.EmitUndefined(name)
@@ -619,6 +652,9 @@ func (b *singleFileBuilder) readCallableMember(obj ssa.Value, name string) ssa.V
 	if method, ok := b.declaredInstanceMethod(obj, name); ok {
 		return b.bindInstanceMethod(obj, name, method)
 	}
+	if method, ok := b.extensionCallee(obj, name); ok {
+		return method
+	}
 	declaredField := b.hasDeclaredInstanceField(obj, name)
 	v := b.ReadMemberCallMethodOrValue(obj, key)
 	if utils.IsNil(v) {
@@ -753,7 +789,7 @@ func (b *singleFileBuilder) emitBaseCall(callee ssa.Value, args []ssa.Value, out
 	if utils.IsNil(callee) {
 		callee = b.EmitUndefined(fallbackName)
 	}
-	invocation := b.NewCall(callee, args)
+	invocation := b.newCSharpCall(callee, args)
 	invocation.IsNonVirtual = true
 	call := b.EmitCall(invocation)
 	if utils.IsNil(call) {
@@ -804,6 +840,9 @@ func (b *singleFileBuilder) declaredAccessorCallee(obj ssa.Value, name string) (
 
 func (b *singleFileBuilder) emitDeclaredAccessor(obj ssa.Value, name string, args []ssa.Value) (ssa.Value, bool) {
 	callee, ok := b.declaredAccessorCallee(obj, name)
+	if !ok {
+		callee, ok = b.extensionCallee(obj, name)
+	}
 	if !ok {
 		return nil, false
 	}
@@ -1025,7 +1064,11 @@ func (b *singleFileBuilder) visitElementArguments(raw csharpparser.IArgument_lis
 			continue
 		}
 		var v ssa.Value
-		if r := findRangeExpression(av.Expression()); r != nil {
+		// The grammar wraps even a single unary operand in a range
+		// production. In a composite index the first such node covers only
+		// the leftmost operand. Only lower a range spanning the whole index.
+		expr := av.Expression()
+		if r := findRangeExpression(expr); r != nil && r.GetStart() == expr.GetStart() && r.GetStop() == expr.GetStop() {
 			v = b.visitRangeIndex(r)
 		} else {
 			v = b.VisitExpression(av.Expression())
@@ -1637,7 +1680,11 @@ func (b *singleFileBuilder) VisitTupleExpression(raw csharpparser.ITuple_express
 		return tuple
 	}
 	tuple := b.EmitEmptyContainer()
-	for idx, e := range i.AllTuple_element() {
+	fields := i.AllTuple_element()
+	typ := ssa.NewObjectType()
+	typ.Kind = ssa.TupleTypeKind
+	typ.Len = len(fields)
+	for idx, e := range fields {
 		te, _ := e.(*csharpparser.Tuple_elementContext)
 		if te == nil {
 			continue
@@ -1646,10 +1693,14 @@ func (b *singleFileBuilder) VisitTupleExpression(raw csharpparser.ITuple_express
 		if utils.IsNil(v) {
 			continue
 		}
+		typ.AddField(ssa.NewConst(idx), v.GetType())
 		b.AssignVariable(b.CreateMemberCallVariable(tuple, b.EmitConstInst(idx)), v)
 		if name := identText(te.Identifier()); name != "" {
 			b.AssignVariable(b.CreateMemberCallVariable(tuple, b.EmitConstInst(name)), v)
 		}
+	}
+	if tuple != nil {
+		tuple.SetTypeExact(typ)
 	}
 	return tuple
 }
@@ -1732,8 +1783,15 @@ func (b *singleFileBuilder) VisitObjectCreation(raw csharpparser.IObject_creatio
 	var obj ssa.Value
 	if bp, ok := ssa.ToBluePrintType(typ); ok && bp != nil {
 		b.ensureBlueprintConstructorSlot(bp)
-		self := b.EmitUndefined(bp.Name)
-		self.SetType(bp)
+		var self ssa.Value
+		// Both source classes and structs have distinct instance storage.
+		// An undefined receiver conflates flows from unrelated initializer fields.
+		if b.constructors.isDeclared(bp) {
+			self = b.EmitMakeBuildWithType(bp, nil, nil)
+		} else {
+			self = b.EmitUndefined(bp.Name)
+			self.SetType(bp)
+		}
 		call := b.emitConstructorCall(bp, self, arguments, nil, true)
 		if utils.IsNil(call) {
 			obj = self
@@ -1929,6 +1987,7 @@ func (b *singleFileBuilder) VisitAnonymousObjectCreation(raw csharpparser.IAnony
 		return nil
 	}
 	obj := b.EmitEmptyContainer()
+	shape := ssa.NewStructType()
 	init, _ := i.Anonymous_object_initializer().(*csharpparser.Anonymous_object_initializerContext)
 	if init == nil {
 		return obj
@@ -1976,7 +2035,11 @@ func (b *singleFileBuilder) VisitAnonymousObjectCreation(raw csharpparser.IAnony
 		if key == "" || utils.IsNil(value) {
 			continue
 		}
+		shape.AddField(ssa.NewConst(key), value.GetType())
 		b.AssignVariable(b.CreateMemberCallVariable(obj, b.EmitConstInstPlaceholder(key)), value)
+	}
+	if obj != nil {
+		obj.SetTypeExact(shape)
 	}
 	return obj
 }
@@ -2138,4 +2201,45 @@ func (b *singleFileBuilder) VisitNameofExpression(raw csharpparser.INameof_expre
 		return b.EmitConstInst(t.GetText())
 	}
 	return b.EmitConstInst(ne.GetText())
+}
+
+func (b *singleFileBuilder) sourceStruct(bp *ssa.Blueprint) bool {
+	if b == nil || b.constructors == nil || bp == nil {
+		return false
+	}
+	b.constructors.mu.RLock()
+	defer b.constructors.mu.RUnlock()
+	return b.constructors.declared[bp].isStruct
+}
+func (b *singleFileBuilder) structField(obj ssa.Value, name string, key ssa.Value) ssa.Value {
+	if snapshot := b.returnedStruct(obj); snapshot != nil {
+		obj = snapshot
+	}
+	if _, ok := ssa.ToMake(obj); !ok {
+		return nil
+	}
+	owner, ok := ssa.ToBluePrintType(obj.GetType())
+	if !ok || !b.sourceStruct(owner) {
+		return nil
+	}
+	if member, ok := ssa.GetLatestMemberByKey(obj, key); ok {
+		return member
+	}
+	field := b.plainStructMember(owner, name)
+	if utils.IsNil(field) || !field.IsUndefined() {
+		return nil
+	}
+	child, ok := ssa.ToBluePrintType(field.GetType())
+	if !ok || !b.sourceStruct(child) {
+		return nil
+	}
+	value := b.EmitMakeBuildWithType(child, nil, nil)
+	if value == nil {
+		return nil
+	}
+	b.AssignVariable(b.CreateMemberCallVariable(obj, key), value)
+	if w := b.structWrites(obj).fieldWrite(name); w != nil && w.method != nil {
+		b.writeStructTerms(value, w.method)
+	}
+	return value
 }

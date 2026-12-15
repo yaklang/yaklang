@@ -11,8 +11,9 @@ import (
 // under case_clause is its guard. Keep these separate so neither the guard
 // nor the bindings of an unreachable clause are evaluated.
 type matchItem struct {
-	expr pythonparser.IExprContext
-	star pythonparser.IStar_exprContext
+	expr  pythonparser.IExprContext
+	star  pythonparser.IStar_exprContext
+	alias string
 }
 
 type matchResult struct {
@@ -242,6 +243,7 @@ func (b *singleFileBuilder) matchSequence(subject ssa.Value, items []matchItem) 
 			value = b.ReadMemberCallValue(subject, b.EmitConstInst(int64(idx)))
 		}
 		result = b.matchAnd(result, b.matchPattern(value, item.expr))
+		result.capture(item.alias, value)
 		if v, ok := ssa.ConstantBoolean(result.condition); ok && !v {
 			return result
 		}
@@ -349,13 +351,21 @@ func (b *singleFileBuilder) matchClause(subject ssa.Value, clause pythonparser.I
 	if len(clause.AllCOMMA()) != 0 {
 		items := make([]matchItem, 0, len(patterns))
 		for _, p := range patterns {
-			items = append(items, matchItem{expr: testExpr(p.Test()), star: p.Star_expr()})
+			item := matchItem{expr: testExpr(p.Test()), star: p.Star_expr()}
+			if p.Name() != nil {
+				item.alias = p.Name().GetText()
+			}
+			items = append(items, item)
 		}
 		result = b.matchSequence(subject, items)
 	} else {
 		result = b.matchPattern(subject, testExpr(patterns[0].Test()))
 		for _, p := range patterns[1:] {
 			result = b.matchOr(result, func() matchResult { return b.matchPattern(subject, testExpr(p.Test())) })
+		}
+		// An alias following an OR pattern binds the whole subject.
+		if alias := patterns[len(patterns)-1].Name(); alias != nil {
+			result.capture(alias.GetText(), subject)
 		}
 	}
 	guard, _ := clause.Test().(*pythonparser.TestContext)

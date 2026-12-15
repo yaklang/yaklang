@@ -77,8 +77,14 @@ func shouldKeepCompileUnitBoundaryResident(inst Instruction) bool {
 }
 
 func keepUntilCompileEnd(inst Instruction) bool {
-	if inst.GetOpcode() == SSAOpcodeFunction {
+	switch inst.GetOpcode() {
+	case SSAOpcodeFunction:
 		return true
+	case SSAOpcodeUndefined:
+		// Several functions can refer to the same unresolved import. Its
+		// first access can finish before the last one appends member and use
+		// edges. Keep the owner, not every temporary field of that owner.
+		return inst.IsExtern()
 	}
 	container, ok := inst.(*Make)
 	return ok && container.declarationContainer.Load()
@@ -86,8 +92,8 @@ func keepUntilCompileEnd(inst Instruction) bool {
 
 // The compile-thread flush runs after a function is finished, where its
 // original CFG scopes are no longer needed for later lazy builds. Never use
-// this from the async cache eviction callback: Function.finished is owned by
-// the builder and must not be read concurrently with Finish().
+// this from the async cache eviction callback: the compile thread owns
+// scope detachment and a published finish does not freeze scope state.
 func canSpillFinishedPrivateBlock(inst Instruction) bool {
 	if utils.IsNil(inst) || inst.GetOpcode() != SSAOpcodeBasicBlock {
 		return false
@@ -124,7 +130,7 @@ func blockScopeIsEmpty(scope ScopeIF) bool {
 		if !ok || current == nil {
 			return false
 		}
-		if len(current.GetAllVariables()) != 0 {
+		if current.HasVariables() {
 			return false
 		}
 		scope = current.GetParent()
@@ -152,13 +158,24 @@ func canSpillFinishedFunctionMember(inst Instruction) bool {
 	return true
 }
 
+// Called while holding the cache mutex. Follow only lexical owners that
+// were published with the finished flag, never look up a function by ID.
+func bodyCanSpill(fn *Function) bool {
+	for ; fn != nil; fn = fn.captureOwner {
+		if !fn.IsFinished() {
+			return false
+		}
+	}
+	return true
+}
+
 func cachedFinishedFunction(inst Instruction) *Function {
 	cached, ok := inst.(interface{ GetCachedFunc() *Function })
 	if !ok {
 		return nil
 	}
 	fn := cached.GetCachedFunc()
-	if fn == nil || !fn.IsFinished() {
+	if fn == nil || !bodyCanSpill(fn) {
 		return nil
 	}
 	return fn
@@ -195,7 +212,7 @@ func shouldDelayInstructionEviction(inst Instruction) bool {
 	}
 	if fg, ok := inst.(funGetter); ok {
 		if fn := fg.GetCachedFunc(); fn != nil {
-			return !fn.IsFinished()
+			return !bodyCanSpill(fn)
 		}
 	}
 	// No cached function pointer available without re-entering the cache mutex.
@@ -285,6 +302,9 @@ func collectFinishedFunctionSkeletonIDs(function *Function) []int64 {
 	for _, id := range function.Params {
 		addID(id)
 	}
+	for _, id := range function.PackageInputs {
+		addID(id)
+	}
 	for _, id := range function.FreeValues {
 		addID(id)
 	}
@@ -335,6 +355,9 @@ func collectFinishedFunctionInstructionIDs(function *Function) []int64 {
 	}
 
 	for _, id := range function.Params {
+		addID(id)
+	}
+	for _, id := range function.PackageInputs {
 		addID(id)
 	}
 	for _, id := range function.FreeValues {

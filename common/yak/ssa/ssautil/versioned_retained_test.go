@@ -35,3 +35,52 @@ func TestRetainedReplacementWinsAfterDetach(t *testing.T) {
 		})
 	}
 }
+
+func TestRetainedAssignAndReload(t *testing.T) {
+	for _, which := range []string{"same", "other", "replace-during-read", "detach-during-read", "miss"} {
+		t.Run(which, func(t *testing.T) {
+			old, next := &dummySSAValue{id: 17}, &dummySSAValue{id: 18}
+			v := NewVersioned[*dummySSAValue](1, "binding", false, nil).(*Versioned[*dummySSAValue])
+			if err := v.Assign(old); err != nil {
+				t.Fatal(err)
+			}
+			reads := 0
+			v.DetachRetained(old.id, func(id int64) (*dummySSAValue, bool) {
+				reads++
+				switch which {
+				case "replace-during-read":
+					v.Replace(old, next)
+				case "detach-during-read":
+					v.DetachRetained(next.id, func(int64) (*dummySSAValue, bool) { return next, true })
+				case "miss":
+					return nil, false
+				}
+				return &dummySSAValue{id: id}, true
+			})
+			switch which {
+			case "same":
+				if err := v.Assign(&dummySSAValue{id: old.id}); err != nil {
+					t.Fatal(err)
+				}
+				if v.GetId() != old.id || reads != 0 || v.GetValue().id != old.id {
+					t.Fatal("an idempotent assignment lost its retained value")
+				}
+			case "other":
+				if err := v.Assign(next); err != nil {
+					t.Fatal(err)
+				}
+				if v.GetValue() != next || reads != 0 {
+					t.Fatal("old row reloaded after assignment")
+				}
+			case "miss":
+				if v.GetValue() != nil || v.GetId() != old.id {
+					t.Fatal("a failed load lost its id")
+				}
+			default:
+				if got := v.GetValue(); got != next || v.GetId() != next.id {
+					t.Fatal("a stale load overwrote the new binding")
+				}
+			}
+		})
+	}
+}

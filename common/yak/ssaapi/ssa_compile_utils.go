@@ -471,7 +471,7 @@ func (p *antlrASTParseWorker) parseFileAST(path string, source string) (ssa.Fron
 	}
 
 	cache := p.loadWorkerCache()
-	ast, err := p.language.ParseAST(source, cache)
+	ast, err := ssa.ParseSourceFile(p.language, path, source, cache)
 	if cache == nil || (p.resetEveryFiles <= 0 && p.resetEveryBytes <= 0) {
 		return ast, err
 	}
@@ -515,6 +515,9 @@ func (c *Config) GetFileHandler(
 	}
 	concurrency := int(c.GetCompileConcurrency())
 	astBuildWindow := c.resolveASTBuildWindow(concurrency)
+	if debug.SetMemoryLimit(-1) <= 4<<30 && c.GetCompileProjectBytes() > 8<<20 && !astBuildWindow.manualOverride {
+		astBuildWindow.window = 1
+	}
 	if astBuildWindow.largeProject {
 		// Set Go soft memory limit to help GC be more aggressive on large projects.
 		// The limit is set to 80% of system memory to leave room for OS + DB.
@@ -599,6 +602,7 @@ func Size(size int) string {
 }
 
 type ScanResult struct {
+	Inputs          ssa.CompileInputs
 	HandlerFiles    []string
 	PreHandlerFiles []string
 	// PreHandlerFileSet is the set form of PreHandlerFiles; consumers use it to
@@ -658,7 +662,8 @@ func ScanProjectFiles(cfg ScanConfig) (*ScanResult, error) {
 		filesys.WithFileSystem(cfg.FileSystem),
 		filesys.WithContext(cfg.Context),
 		filesys.WithDirStat(func(fullPath string, fi fs.FileInfo) error {
-			if exclude != nil && exclude(fullPath) {
+			if skipCompileDir(exclude, fullPath) {
+				result.Inputs.ExcludedDirs++
 				return filesys.SkipDir
 			}
 
@@ -672,9 +677,11 @@ func ScanProjectFiles(cfg ScanConfig) (*ScanResult, error) {
 		}),
 		filesys.WithFileStat(func(path string, fi fs.FileInfo) error {
 			if fi.Size() == 0 {
+				result.Inputs.EmptyFiles++
 				return nil
 			}
 			if exclude != nil && exclude(path) {
+				result.Inputs.ExcludedFiles++
 				return nil
 			}
 			if cfg.CheckLanguage != nil && cfg.CheckLanguage(path) == nil {
@@ -691,5 +698,7 @@ func ScanProjectFiles(cfg ScanConfig) (*ScanResult, error) {
 		}),
 	)
 
+	result.Inputs.SourceFiles = result.HandlerTotal
+	result.Inputs.PlannedFiles = result.HandlerTotal
 	return result, err
 }

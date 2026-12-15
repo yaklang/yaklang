@@ -92,6 +92,12 @@ func parseCSharpReal(text string) any {
 }
 
 func unquoteCSharpString(s string) string {
+	if strings.HasPrefix(s, `"""`) {
+		if value, ok := csharpparser.RawStringValue(s); ok {
+			return value
+		}
+		return s
+	}
 	if strings.HasPrefix(s, "@\"") && strings.HasSuffix(s, "\"") && len(s) >= 3 {
 		return strings.ReplaceAll(s[2:len(s)-1], `""`, `"`)
 	}

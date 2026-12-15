@@ -20,6 +20,9 @@ func (b *singleFileBuilder) VisitExpr(raw scalaparser.IExprContext) ssa.Value {
 		return b.VisitExpr1(expr.Expr1())
 	}
 	if expr.Expr() != nil {
+		if params := expr.FunParams(); params != nil {
+			return b.lambda(params, func() ssa.Value { return b.visitExprValue(expr.Expr()) })
+		}
 		return b.VisitExpr(expr.Expr())
 	}
 	return b.EmitConstInstNil()
@@ -50,8 +53,7 @@ func (b *singleFileBuilder) VisitExpr1(raw scalaparser.IExpr1Context) ssa.Value 
 		}
 		return b.EmitConstInstNil()
 	case expr.ForExpr() != nil:
-		b.visitForExpr(expr.ForExpr())
-		return b.EmitConstInstNil()
+		return b.visitForExpr(expr.ForExpr())
 	case expr.ASSIGN() != nil:
 		return b.visitAssignExpr1(expr)
 	case expr.PostfixExpr() != nil:
@@ -157,8 +159,12 @@ func (b *singleFileBuilder) visitWhileExpr1(expr *scalaparser.Expr1Context) ssa.
 
 func (b *singleFileBuilder) visitAssignExpr1(expr *scalaparser.Expr1Context) ssa.Value {
 	var base, key ssa.Value
+	var field *ssa.Variable
 	if target := expr.PostfixExpr(); target != nil {
-		base, key = b.indexedTarget(target.InfixExpr())
+		field = b.assignmentField(target.InfixExpr())
+		if field == nil {
+			base, key = b.indexedTarget(target.InfixExpr())
+		}
 	}
 	var value ssa.Value = b.EmitConstInstNil()
 	if len(expr.AllExpr()) > 0 {
@@ -166,7 +172,9 @@ func (b *singleFileBuilder) visitAssignExpr1(expr *scalaparser.Expr1Context) ssa
 			value = v
 		}
 	}
-	if base != nil && key != nil {
+	if field != nil {
+		b.AssignVariable(field, value)
+	} else if base != nil && key != nil {
 		b.indexed.Write(b.FunctionBuilder, base, key, value)
 	} else if expr.PostfixExpr() != nil {
 		target := expr.PostfixExpr().GetText()
@@ -174,7 +182,7 @@ func (b *singleFileBuilder) visitAssignExpr1(expr *scalaparser.Expr1Context) ssa
 			target = strings.TrimPrefix(target, "this.")
 		}
 		b.AssignVariable(b.CreateVariable(target), value)
-		if b.classFields != nil {
+		if !b.inFunction && b.classFields != nil {
 			if _, ok := b.classFields[target]; ok {
 				b.classFields[target] = value
 			}
@@ -195,7 +203,7 @@ func (b *singleFileBuilder) indexedTarget(target scalaparser.IInfixExprContext) 
 	// Do not evaluate an arbitrary call twice when an overloaded compound
 	// assignment falls back to normal infix dispatch.
 	ref := simple.SimpleExprPrimary().SimpleRef()
-	if ref == nil || len(ref.AllId()) != 1 || !b.indexed.Contains(b.PeekValue(ref.Id(0).GetText())) {
+	if ref == nil || len(ref.AllId()) != 1 || !b.indexedValue(b.PeekValue(ref.Id(0).GetText())) {
 		return nil, nil
 	}
 	suffixes := simple.AllSimpleExprSuffix()
@@ -208,68 +216,10 @@ func (b *singleFileBuilder) indexedTarget(target scalaparser.IInfixExprContext) 
 		return nil, nil
 	}
 	base := b.visitSimpleExprParts(simple.SimpleExprPrimary(), suffixes[:last])
-	if b.indexed.Contains(base) {
+	if b.indexedValue(base) {
 		if keys := b.visitArgumentExprs(args); len(keys) == 1 {
 			return base, keys[0]
 		}
 	}
 	return nil, nil
-}
-
-func (b *singleFileBuilder) visitForExpr(raw scalaparser.IForExprContext) {
-	// TODO(ssa-scala): for-comprehension iterators bind Undefined and use a true condition; guards/yield are incomplete.
-	forExpr, ok := raw.(*scalaparser.ForExprContext)
-	if !ok || forExpr == nil {
-		return
-	}
-	name := ""
-	if enumerators := forExpr.Enumerators0(); enumerators != nil {
-		if list, ok := enumerators.(*scalaparser.Enumerators0Context); ok && list != nil && list.Enumerators() != nil {
-			if values, ok := list.Enumerators().(*scalaparser.EnumeratorsContext); ok && values != nil {
-				for _, rawEnumerator := range values.AllEnumerator() {
-					enumerator, ok := rawEnumerator.(*scalaparser.EnumeratorContext)
-					if !ok || enumerator == nil || enumerator.Generator() == nil {
-						continue
-					}
-					generator, ok := enumerator.Generator().(*scalaparser.GeneratorContext)
-					if !ok || generator == nil {
-						continue
-					}
-					if generator.Pattern1() != nil {
-						name = generator.Pattern1().GetText()
-					}
-					if generator.Expr() != nil {
-						b.VisitExpr(generator.Expr())
-					}
-					break
-				}
-			}
-		}
-	}
-	loop := b.CreateLoopBuilder()
-	loop.SetFirst(func() []ssa.Value {
-		if name != "" {
-			b.AssignVariable(b.CreateLocalVariable(name), b.EmitUndefined(name))
-		}
-		return nil
-	})
-	loop.SetCondition(func() ssa.Value { return b.EmitConstInst(true) })
-	loop.SetBody(func() {
-		if forExpr.Expr() != nil {
-			b.VisitExpr(forExpr.Expr())
-			return
-		}
-		for _, rawStat := range forExpr.AllBlockStat() {
-			stat, ok := rawStat.(*scalaparser.BlockStatContext)
-			if !ok || stat == nil {
-				continue
-			}
-			if stat.Def_() != nil {
-				b.visitDef(stat.Def_())
-			} else if stat.Expr1() != nil {
-				b.VisitExpr1(stat.Expr1())
-			}
-		}
-	})
-	loop.Finish()
 }

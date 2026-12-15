@@ -339,3 +339,27 @@ func TestPredictionStandalonePrimaryDiagnostics(t *testing.T) {
 func TestFastPredictionBinding(t *testing.T) {
 	antlrdifftest.CheckFastPrediction(t, "class A { int f() { return 1; } }", predictionDispatch, predictExpression, NewJavaLexer, NewJavaParser, (*JavaParser).CompilationUnit)
 }
+
+func TestTypeUseAnnotationsAndTextBlocks(t *testing.T) {
+	for _, code := range []string{
+		`class A { Object obj = new @pkg.T(1) Object(); }`,
+		`class A { Object obj = new pkg.@T(v=1) Box<>() {}; }`,
+		`class A extends B<@X String>.@Y Nested<Integer> {}`,
+		`class A { Object make() throws @X A, @Y B {return new @X int @Y [4] @Z [];} }`,
+		`class A { Object make(){return other.new @Y Inner();} }`,
+		`class A { Object obj = new @X Object @Y [] {a,b}; }`,
+		"class A { String text = \"\"\"\n  \\\"\"\" and \\\n  more\n  \"\"\"; }",
+	} {
+		antlrdifftest.Check(t, code, true, NewJavaLexer, NewJavaParser, (*JavaParser).CompilationUnit)
+	}
+	for _, code := range []string{
+		`class A { Object obj = new @ X(); }`,
+		`class A { Object obj = new pkg.@X (); }`,
+		`class A { Object obj = new @X int @Y []; }`,
+		`class A { void f() throws @X {} }`,
+		"class A { String text = \"\"\"\n  \\\"\"\"; }",
+		"class A { String text = \"\"\"\n  \\d\n  \"\"\"; }",
+	} {
+		antlrdifftest.Check(t, code, false, NewJavaLexer, NewJavaParser, (*JavaParser).CompilationUnit)
+	}
+}

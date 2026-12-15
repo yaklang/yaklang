@@ -23,7 +23,7 @@ type anInstruction struct {
 	// scope *Scope
 
 	name        string
-	verboseName string // verbose name for output or debug or tag
+	verboseName atomic.Pointer[string] // May be updated by a caller during a spill.
 	id          int64
 
 	// funcId and blockId are stored separately for lazy loading
@@ -32,8 +32,10 @@ type anInstruction struct {
 	blockId int64
 
 	isAnnotation bool
-	isExtern     bool
+	isExtern     atomic.Bool
 	isFromDB     bool
+	removed      atomic.Bool
+	observed     atomic.Bool
 
 	// Set by EmitDefer. The AOT compiler arms a stack slot at this program
 	// point and runs the deferred instruction only when the slot is set.
@@ -127,6 +129,20 @@ func (i *anInstruction) IsBlock(name string) bool {
 	return false
 }
 
+// SelfDelete retires an unused placeholder when its lexical slot is filled.
+// An earlier read may still refer to this version, even after the slot points
+// at a different value. Shared owners and nested members also outlive a slot.
+func (u *Undefined) SelfDelete() {
+	if u.HasUsers() || u.IsObject() || len(u.snapshotOwnerPairs()) > 1 || u.Masked() {
+		return
+	}
+	links := u.snapshotLinks()
+	if len(links.pointer) > 0 || len(links.metadata) > 0 || len(links.occultation) > 0 {
+		return
+	}
+	DeleteInst(u)
+}
+
 func (i *anInstruction) SelfDelete() {
 	DeleteInst(i)
 }
@@ -158,8 +174,11 @@ func (i *anInstruction) GetVerboseName() string {
 	if i == nil {
 		return ""
 	}
-	if i.verboseName != "" {
-		return i.verboseName
+	if owner := i.snapshotOwner(false); owner != nil {
+		i = owner.getAnInstruction()
+	}
+	if name := i.verboseName.Load(); name != nil {
+		return *name
 	}
 	if i.name != "" {
 		return i.name
@@ -178,7 +197,19 @@ func (i *anInstruction) GetShortVerboseName() string {
 }
 
 func (i *anInstruction) SetVerboseName(verbose string) {
-	i.verboseName = verbose
+	var name *string
+	if verbose != "" {
+		name = &verbose
+	}
+	// The old handle can outlive the writer. Publish its local change as
+	// well as the canonical value used by other handles and the final row.
+	i.verboseName.Store(name)
+	if owner := i.snapshotOwner(true); owner != nil {
+		if shared := owner.getAnInstruction(); shared != i {
+			shared.verboseName.Store(name)
+			i = shared
+		}
+	}
 	i.markPersistenceDirty()
 }
 
@@ -331,9 +362,9 @@ func (c *anInstruction) SetRange(pos *memedit.Range) {
 // 	}
 // }
 
-func (c *anInstruction) IsExtern() bool { return c.isExtern }
+func (c *anInstruction) IsExtern() bool { return c.isExtern.Load() }
 func (c *anInstruction) SetExtern(b bool) {
-	c.isExtern = b
+	c.isExtern.Store(b)
 	c.markPersistenceDirty()
 }
 
@@ -421,9 +452,9 @@ type anValue struct {
 
 	// capturedByClosure is set while compiling, when this value is the
 	// current value of a variable a nested function captures. Const folding
-	// reads it so a later callback can still update the variable. It is not
-	// stored: folding happens before the instruction is saved.
-	capturedByClosure bool
+	// reads it so a later callback can still update the variable. It is also
+	// tracked by register in a DB writer while units are being compiled.
+	capturedByClosure atomic.Bool
 
 	lazySaveType func()
 }
@@ -630,27 +661,43 @@ func (a *anValue) GetAllVariables() map[string]*Variable {
 
 //go:noinline
 func (a *anValue) AddVariable(v *Variable) {
-	if v == nil {
-		a.markPersistenceDirty()
-		return
+	if v != nil {
+		a.attachVariable(v.GetName(), v, nil)
 	}
-	name := v.GetName()
-	m := a.getVariablesMap(true)
-	if existing, ok := m.Get(name); ok {
-		if existing == v {
-			a.markPersistenceDirty()
-			return
-		}
-		m.Set(name, v)
-		m.BringToLast(name)
-		a.markPersistenceDirty()
-		return
-	}
-	m.Set(name, v)
 	a.markPersistenceDirty()
 }
 
+// Variable snapshots can outlive the lock during serialization and query.
+// An append touches only the unpublished tail. Rebinding an existing name
+// also moves it to the end, so clone both published prefixes first.
+func (a *anValue) attachVariable(name string, v *Variable, phi *Phi) {
+	a.relationsMu.Lock()
+	defer a.relationsMu.Unlock()
+	prev := a.variables.Load()
+	next := &valueVariableMap{}
+	if old, ok := prev.Get(name); ok {
+		if old == v {
+			return
+		}
+		if phi != nil && phi.pending != nil && old != nil {
+			phi.pending.earlier = append(phi.pending.earlier, old)
+		}
+		next.keys = append([]string(nil), prev.keys...)
+		next.vars = append([]*Variable(nil), prev.vars...)
+		next.Set(name, v)
+		next.BringToLast(name)
+	} else {
+		if prev != nil {
+			*next = *prev
+		}
+		next.keys = append(next.keys, name)
+		next.vars = append(next.vars, v)
+	}
+	a.variables.Store(next)
+}
+
 func (i *anValue) getMaskMap(create ...bool) *valueMaskMap {
+	i = i.relationOwner(false)
 	if len(create) > 0 && create[0] {
 		return loadOrInit(&i.mask)
 	}
@@ -658,9 +705,30 @@ func (i *anValue) getMaskMap(create ...bool) *valueMaskMap {
 }
 
 func (i *anValue) AddMask(v Value) {
-	id := v.GetId()
-	i.getMaskMap(true).Set(id, id)
+	i = i.relationOwner(true)
+	v = liveOperand(v)
+	i.attachMask(v.GetId())
+	rememberFoldMetadata(v, i.GetId())
 	i.markPersistenceDirty()
+}
+
+// As with variables, readers keep a stable prefix after publication.
+// Masks are insertion ordered and each ID is its own value.
+func (i *anValue) attachMask(id int64) {
+	i.relationsMu.Lock()
+	defer i.relationsMu.Unlock()
+	next := &valueMaskMap{}
+	if m := i.mask.Load(); m != nil {
+		for _, key := range m.keys {
+			if key == id {
+				return
+			}
+		}
+		*next = *m
+	}
+	next.keys = append(next.keys, id)
+	next.vals = append(next.vals, id)
+	i.mask.Store(next)
 }
 
 func (i *anValue) GetMask() []Value {
@@ -682,6 +750,8 @@ func (i *anValue) Masked() bool {
 // Most values have none of these edges. Keep the slice headers and
 // reference together on the first edge, outside the common value layout.
 type valueLinks struct {
+	metadata    []int64
+	folded      Value
 	pointer     []int64
 	reference   int64
 	occultation []int64
@@ -697,6 +767,7 @@ func (i *anValue) linksLocked() *valueLinks {
 // Published slice prefixes are immutable. Writers append under relationsMu,
 // so readers can resolve IDs after releasing the lock.
 func (i *anValue) snapshotLinks() valueLinks {
+	i = i.relationOwner(false)
 	i.relationsMu.Lock()
 	defer i.relationsMu.Unlock()
 	if i.links == nil {
@@ -706,6 +777,7 @@ func (i *anValue) snapshotLinks() valueLinks {
 }
 
 func (i *anValue) SetReference(v Value) {
+	i = i.relationOwner(true)
 	id := v.GetId()
 	i.relationsMu.Lock()
 	i.linksLocked().reference = id
@@ -719,6 +791,7 @@ func (i *anValue) GetReference() Value {
 }
 
 func (i *anValue) AddPointer(v Value) {
+	i = i.relationOwner(true)
 	id := v.GetId()
 	i.relationsMu.Lock()
 	links := i.linksLocked()
@@ -732,6 +805,7 @@ func (i *anValue) GetPointer() Values {
 }
 
 func (i *anValue) AddOccultation(p Value) {
+	i = i.relationOwner(true)
 	id := p.GetId()
 	i.relationsMu.Lock()
 	links := i.linksLocked()

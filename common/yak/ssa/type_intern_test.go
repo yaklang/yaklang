@@ -175,3 +175,135 @@ func TestTypeStoreDoesNotInternSliceOrMapWrappers(t *testing.T) {
 	store.remember(mapB)
 	require.NotEqual(t, mapA.GetId(), mapB.GetId(), "map wrappers are mutated after construction")
 }
+
+func TestTypeStoreKeepsWrapperTargets(t *testing.T) {
+	for _, wrapper := range []func(Type) *ObjectType{
+		func(elem Type) *ObjectType { p := NewPointerType(); p.FieldType = elem; return p },
+		NewSliceType,
+		func(elem Type) *ObjectType { return NewMapType(CreateStringType(), elem) },
+	} {
+		_, store := newTypeSnapshotStore(t, "wrapper")
+		left, right := wrapper(CreateStringType()), wrapper(CreateNumberType())
+		left.SetName("Reference")
+		right.SetName("Reference")
+		store.remember(left)
+		store.remember(right)
+		require.NotEqual(t, left.GetId(), right.GetId())
+		loaded, ok := store.get(left.GetId())
+		require.True(t, ok)
+		require.Equal(t, StringTypeKind, loaded.(*ObjectType).FieldType.GetTypeKind())
+	}
+}
+
+func TestNumericCastTypeRoundTrip(t *testing.T) {
+	db, store := newTypeSnapshotStore(t, "cast")
+	f, i := CreateFloatType(), CreateNumberType()
+	store.remember(f)
+	store.remember(i)
+	require.NotEqual(t, f.GetId(), i.GetId())
+	same := CreateFloatType()
+	store.remember(same)
+	require.Equal(t, f.GetId(), same.GetId())
+	require.NoError(t, store.flush())
+	for _, typ := range []Type{i, f} {
+		row := ssadb.GetIrTypeItemById(db, "cast", typ.GetId())
+		require.NotNil(t, row)
+		got := typeFromIrType(store, row)
+		require.Equal(t, NumberTypeKind, got.GetTypeKind())
+		require.Equal(t, typ == f, got.(*BasicType).IsFloatCastType())
+	}
+}
+
+func TestPhiInputTypeStableAcrossStores(t *testing.T) {
+	for _, mode := range []ProgramCacheKind{ProgramCacheMemory, ProgramCacheDBWrite} {
+		_, store := newTypeSnapshotStore(t, "join")
+		store.mode = mode
+		join := func(types ...Type) Type {
+			var inputs []Value
+			for _, typ := range types {
+				store.remember(typ)
+				live, ok := store.get(typ.GetId())
+				require.True(t, ok)
+				inputs = append(inputs, typedPhiInput{typ: live})
+			}
+			return phiInputType(inputs)
+		}
+		require.Equal(t, AnyTypeKind, join(CreateAnyType(), CreateAnyType()).GetTypeKind())
+		require.Equal(t, StringTypeKind, join(CreateStringType(), CreateAnyType(), CreateStringType()).GetTypeKind())
+		require.Equal(t, "number|string", join(CreateNumberType(), CreateStringType(), CreateNumberType()).String())
+		require.Equal(t, "string|number", join(CreateStringType(), CreateNumberType(), CreateStringType()).String())
+		left, right := CreateNumberType(), CreateNumberType()
+		left.AddFullTypeName("p.Length")
+		right.AddFullTypeName("p.Offset")
+		require.IsType(t, &OrType{}, join(left, right))
+		require.IsType(t, &OrType{}, join(CreateNumberType(), CreateFloatType()))
+		require.IsType(t, &OrType{}, join(NewStructType(), NewStructType()))
+	}
+}
+
+type typedPhiInput struct {
+	Value
+	typ Type
+}
+
+func (v typedPhiInput) GetType() Type { return v.typ }
+
+func TestTypeStoreSeparatesNamedDeclarations(t *testing.T) {
+	for _, factory := range []func() *ObjectType{NewObjectType, NewStructType} {
+		for _, late := range []bool{false, true} {
+			_, store := newTypeSnapshotStore(t, "declared-methods")
+			left, right := factory(), factory()
+			left.SetName("Record")
+			right.SetName("Record")
+			leftMethod := NewFunctionWithType("Read", nil)
+			rightMethod := NewFunctionWithType("Read", nil)
+			add := func() {
+				left.AddMethod("Read", leftMethod)
+				right.AddMethod("Read", rightMethod)
+				right.AddMethod("Other", rightMethod)
+			}
+			if !late {
+				add()
+			}
+			store.remember(left)
+			store.remember(right)
+			if late {
+				add()
+			}
+			require.NotEqual(t, left.GetId(), right.GetId())
+			id := left.GetId()
+			store.remember(left)
+			require.Equal(t, id, left.GetId())
+			require.NoError(t, store.flush())
+			a, ok := store.get(id)
+			require.True(t, ok)
+			b, ok := store.get(right.GetId())
+			require.True(t, ok)
+			require.Same(t, leftMethod, a.GetMethod()["Read"])
+			require.Same(t, rightMethod, b.GetMethod()["Read"])
+			require.NotContains(t, a.GetMethod(), "Other")
+		}
+	}
+}
+
+func TestPrimitiveReturnTypeAcrossStores(t *testing.T) {
+	for _, mode := range []ProgramCacheKind{ProgramCacheMemory, ProgramCacheDBWrite} {
+		_, store := newTypeSnapshotStore(t, "return")
+		store.mode = mode
+		load := func(x Type) Type {
+			store.remember(x)
+			value, ok := store.get(x.GetId())
+			require.True(t, ok)
+			return value
+		}
+		for _, factory := range []func() Type{CreateNullType, CreateStringType, CreateNumberType} {
+			require.True(t, sameReturnType(load(factory()), load(factory())))
+		}
+		a, b := CreateNumberType(), CreateNumberType()
+		a.AddFullTypeName("unit.Length")
+		b.AddFullTypeName("unit.Offset")
+		require.False(t, sameReturnType(load(a), load(b)))
+		require.False(t, sameReturnType(load(CreateNumberType()), load(CreateFloatType())))
+		require.False(t, sameReturnType(load(NewStructType()), load(NewStructType())))
+	}
+}

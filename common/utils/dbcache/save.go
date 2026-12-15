@@ -625,9 +625,8 @@ func (s *Save[T]) recordedErr() error {
 	return nil
 }
 
-// Failed reports whether the first save callback already failed. Once set, the
-// saver settles new requests without re-entering the callback, so a barrier
-// that keeps waiting for pending work after a failure can never make progress.
+// Failed reports whether the save callback failed. Buffered requests
+// still have to drain before their callers can rely on settlement.
 func (s *Save[T]) Failed() bool {
 	return s != nil && s.failed.Load()
 }

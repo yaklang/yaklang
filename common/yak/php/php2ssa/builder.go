@@ -173,7 +173,6 @@ func newPHPFileBuilder(functionBuilder *ssa.FunctionBuilder, callbackBuilder *ss
 			return id
 		},
 		currentInclude: make(map[string]struct{}),
-		refAlias:       make(map[string]string),
 	}
 	if callbackBuilder == nil {
 		callbackBuilder = functionBuilder
@@ -302,7 +301,8 @@ type builder struct {
 
 	dynamicVariableSources map[string][]ssa.Value
 
-	refAlias      map[string]string
+	arrayRefs map[*ssa.Function]*arrayReferences
+
 	stableNameSeq int
 }
 
@@ -327,42 +327,6 @@ func (b *builder) consumeDynamicVariableSources(name string) []ssa.Value {
 
 func (y *builder) nextPHPStableName(prefix string) string {
 	return ssa.NextStableName(prefix, &y.stableNameSeq, "tmp")
-}
-
-func (y *builder) bindReferenceAlias(alias, target string) {
-	if y == nil || alias == "" || target == "" || alias == target {
-		return
-	}
-	if y.refAlias == nil {
-		y.refAlias = make(map[string]string)
-	}
-	y.refAlias[alias] = y.resolveReferenceAlias(target)
-}
-
-func (y *builder) clearReferenceAlias(alias string) {
-	if y == nil || y.refAlias == nil || alias == "" {
-		return
-	}
-	delete(y.refAlias, alias)
-}
-
-func (y *builder) resolveReferenceAlias(name string) string {
-	if y == nil || y.refAlias == nil || name == "" {
-		return name
-	}
-	current := name
-	visited := map[string]struct{}{current: {}}
-	for {
-		next, ok := y.refAlias[current]
-		if !ok || next == "" || next == current {
-			return current
-		}
-		if _, seen := visited[next]; seen {
-			return current
-		}
-		visited[next] = struct{}{}
-		current = next
-	}
 }
 
 func Frontend(src string, caches ...*ssa.AntlrCache) (phpparser.IHtmlDocumentContext, error) {

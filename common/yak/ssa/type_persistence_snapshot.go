@@ -24,6 +24,8 @@ const (
 	typePersistenceNamed
 	typePersistenceBasic
 	typePersistenceBlueprint
+	typePersistenceAlias
+	typePersistenceChannel
 )
 
 // These are exactly the fields persisted by type2IrType. Capture them while
@@ -31,7 +33,10 @@ const (
 type typePersistenceSnapshot struct {
 	id              int64
 	kind, extraKind int
+	floatCast       bool
 	blueprintKind   string
+	aliasPackage    string
+	underlyingName  string
 	shape           int
 	text, name      string
 	fullNames       []string
@@ -52,6 +57,7 @@ type typePersistIdentity struct {
 	// after the child row was written must invalidate this key too.
 	relationIDs     uint64
 	kind, extraKind int
+	floatCast       bool
 	name, extra     string
 }
 
@@ -90,7 +96,7 @@ func typePersistIdentityOf(typ Type) (typePersistIdentity, bool) {
 			name = t.description.name
 		}
 		return typePersistIdentity{
-			namesGen: t.fullTypeName.generation(), kind: int(t.GetTypeKind()), extraKind: int(t.Kind), name: name,
+			namesGen: t.fullTypeName.generation(), kind: int(t.GetTypeKind()), extraKind: int(t.Kind), name: name, floatCast: t.floatCast,
 		}, true
 	case *ObjectType:
 		if t.Name == "" || t.Combination || t.IsUnion || t.Len > 0 || len(t.Keys) > 0 || t.byteLayout != nil {
@@ -117,11 +123,27 @@ func typePersistIdentityOf(typ Type) (typePersistIdentity, bool) {
 	}
 }
 
+// Type snapshots never descend into recursive field or method graphs.
+func (s *typePersistenceSnapshot) captureUnderlying(t Type) {
+	s.extraKind = int(AnyTypeKind)
+	if obj := UnderlyingObjectType(t); obj != nil {
+		s.extraKind, s.underlyingName = int(obj.GetTypeKind()), obj.Name
+	} else if base, ok := t.(*BasicType); ok && base != nil {
+		s.extraKind, s.underlyingName = int(base.GetTypeKind()), base.GetName()
+	}
+}
+
 func snapshotTypePersistence(typ Type) typePersistenceSnapshot {
 	s := typePersistenceSnapshot{id: typ.GetId(), kind: int(typ.GetTypeKind()), text: typ.String(), fullNames: typ.GetFullTypeNames()}
 	switch t := typ.(type) {
 	case *FunctionType:
 		s.shape, s.name = typePersistenceNamed, t.Name
+	case *AliasType:
+		s.shape, s.name, s.aliasPackage = typePersistenceAlias, t.Name, t.pkgPath
+		s.captureUnderlying(t.GetType())
+	case *ChanType:
+		s.shape = typePersistenceChannel
+		s.captureUnderlying(t.Elem)
 	case *ObjectType:
 		s.shape, s.name = typePersistenceNamed, t.Name
 		if t.IsUnion || t.Len > 0 || len(t.Keys) > 0 || t.byteLayout != nil {
@@ -129,6 +151,7 @@ func snapshotTypePersistence(typ Type) typePersistenceSnapshot {
 		}
 	case *BasicType:
 		s.shape, s.name, s.extraKind = typePersistenceBasic, t.GetName(), int(t.Kind)
+		s.floatCast = t.floatCast
 	case *Blueprint:
 		s.shape, s.name, s.blueprintKind = typePersistenceBlueprint, t.Name, string(t.Kind)
 		for _, p := range t.ParentBlueprints {
@@ -153,9 +176,16 @@ func (s typePersistenceSnapshot) fingerprint() [sha256.Size]byte {
 	integer(int64(s.shape))
 	integer(int64(s.kind))
 	integer(int64(s.extraKind))
+	if s.floatCast {
+		integer(-1)
+	}
 	str(s.text)
 	str(s.name)
 	str(s.blueprintKind)
+	if s.shape == typePersistenceAlias || s.shape == typePersistenceChannel {
+		str(s.underlyingName)
+		str(s.aliasPackage)
+	}
 	if s.fullNames == nil {
 		integer(-1)
 	} else {
@@ -202,8 +232,18 @@ func (s typePersistenceSnapshot) writeTo(ir *ssadb.IrType) {
 	if s.shape != typePersistenceGeneric {
 		param["name"] = s.name
 	}
+	if s.shape == typePersistenceAlias {
+		param["aliasPackage"] = s.aliasPackage
+	}
+	if s.shape == typePersistenceAlias || s.shape == typePersistenceChannel {
+		param["underlying"] = s.extraKind
+		param["underlyingName"] = s.underlyingName
+	}
 	if s.shape == typePersistenceBasic {
 		param["kind"] = s.extraKind
+		if s.floatCast {
+			param["floatCast"] = true
+		}
 	}
 	if s.shape == typePersistenceBlueprint {
 		param["kind"] = s.blueprintKind

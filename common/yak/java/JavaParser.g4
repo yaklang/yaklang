@@ -285,7 +285,7 @@ arrayInitializer
     ;
 
 classOrInterfaceType
-    : (identifier typeArguments? '.')* typeIdentifier typeArguments?
+    : (identifier typeArguments? '.' typeUseAnnotation*)* typeIdentifier typeArguments?
     ;
 
 typeArgument
@@ -294,7 +294,7 @@ typeArgument
     ;
 
 qualifiedNameList
-    : qualifiedName (',' qualifiedName)*
+    : typeUseAnnotation* qualifiedName (',' typeUseAnnotation* qualifiedName)*
     ;
 
 formalParameters
@@ -540,7 +540,7 @@ typeIdentifier // Identifiers that are not restricted for type declarations
     ;
 
 localTypeDeclaration
-    : classOrInterfaceModifier* (classDeclaration | interfaceDeclaration | recordDeclaration)
+    : classOrInterfaceModifier* (classDeclaration | interfaceDeclaration | recordDeclaration | enumDeclaration)
     ;
 
 statement
@@ -808,8 +808,10 @@ switchRuleOutcome
     | blockStatement*
     ;
 
+// A classOrInterfaceType already consumes annotated nested names.
+// Keep the unqualified identifier alternative for contextual keywords.
 classType
-    : (classOrInterfaceType '.')? annotation* identifier typeArguments?
+    : annotation* (identifier typeArguments? | classOrInterfaceType)
     ;
 
 creator
@@ -818,17 +820,19 @@ creator
     ;
 
 createdName
-    : identifier typeArgumentsOrDiamond? ('.' identifier typeArgumentsOrDiamond?)*
-    | primitiveType
+    : typeUseAnnotation* (
+        identifier typeArgumentsOrDiamond? ('.' typeUseAnnotation* identifier typeArgumentsOrDiamond?)*
+        | primitiveType
+    )
     ;
 
 innerCreator
-    : identifier nonWildcardTypeArgumentsOrDiamond? classCreatorRest
+    : typeUseAnnotation* identifier nonWildcardTypeArgumentsOrDiamond? classCreatorRest
     ;
 
 arrayCreatorRest
-    : ('[' ']')+ arrayInitializer
-    | ('[' expression ']')+ ('[' ']')*
+    : (typeUseAnnotation* '[' ']')+ arrayInitializer
+    | (typeUseAnnotation* '[' expression ']')+ (typeUseAnnotation* '[' ']')*
     ;
 
 classCreatorRest
@@ -883,4 +887,10 @@ superSuffix
 
 arguments
     : '(' expressionList? ')'
+    ;
+
+// The dot belongs to the qualified type, not to an annotation. This form
+// starts at '@', so pkg.@A Name retains pkg as part of the created type.
+typeUseAnnotation
+    : '@' qualifiedName ('(' (elementValuePairs | elementValue)? ')')?
     ;

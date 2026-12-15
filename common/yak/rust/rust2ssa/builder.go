@@ -44,13 +44,8 @@ func (s *SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.RUST
 }
 
-// CompileUnitDependencyGraphComplete reports false: Rust module paths come from
-// `mod` declarations plus Cargo crate roots, and rust2ssa has no extractor for
-// either.
-//
-// TODO(entry-reachability): build the module tree from `mod`/`use` items and
-// Cargo.toml, then return true. Until then the engine compiles every Rust unit
-// even when entry files are set.
+// Source module declarations do not describe all Cargo targets or
+// conditional compilation. Do not use this partial graph to prune files.
 func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return false }
 
 func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
@@ -83,15 +78,27 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder
 		return utils.Errorf("invalid Rust AST type: %T", raw)
 	}
 	b := &singleFileBuilder{FunctionBuilder: builder}
+	if project := projectFor(builder.GetProgram(), false); project != nil && builder.GetEditor() != nil {
+		project.mu.Lock()
+		b.module = project.files[modulePath(builder.GetEditor())]
+		project.mu.Unlock()
+	}
 	b.VisitCrate(ast)
 	return nil
 }
 
 type singleFileBuilder struct {
+	breakTarget *breakTarget
 	*ssa.FunctionBuilder
-	imports   []string
-	modules   []string
-	module    *moduleScope
-	owner     associatedOwner
-	receivers map[int64]receiverType
+	borrowed     map[int64]*ssa.Variable
+	dir          string
+	edges        []moduleEdge
+	localImports []moduleImports
+	imports      []string
+	modules      []string
+	module       *moduleScope
+	owner        associatedOwner
+	receivers    map[int64]receiverType
+	indexed      ssa.IndexedCollections
+	repeated     map[int64]ssa.Value
 }

@@ -14,6 +14,7 @@ type declTypeInfo struct {
 	text      string
 	isTypedef bool
 	isStatic  bool
+	isVirtual bool
 	isAuto    bool
 	className string
 }
@@ -56,20 +57,48 @@ func (b *singleFileBuilder) typeSpecifierInfo(raw cppparser.IDeclSpecifierSeqCon
 				info.text = typeSpecifier.EnumSpecifier().GetText()
 			case typeSpecifier.TrailingTypeSpecifier() != nil:
 				// const/volatile do not change the SSA type.
-				if trailing, ok := typeSpecifier.TrailingTypeSpecifier().(*cppparser.TrailingTypeSpecifierContext); ok && trailing != nil && trailing.CvQualifier() != nil {
+				trailing := typeSpecifier.TrailingTypeSpecifier()
+				if trailing.CvQualifier() != nil {
 					break
 				}
-				spellings = append(spellings, typeSpecifier.TrailingTypeSpecifier().GetText())
+				if simple := trailing.SimpleTypeSpecifier(); simple != nil {
+					if trait := simple.UnaryTypeTrait(); trait != nil && simple.TheTypeId() != nil {
+						info.text = simple.TheTypeId().GetText()
+						switch trait.GetText() {
+						case "__add_pointer":
+							info.text = strings.TrimRight(info.text, "&") + "*"
+						case "__add_rvalue_reference", "__add_lvalue_reference":
+							if info.text != "void" && !strings.HasSuffix(info.text, "&") {
+								info.text += "&"
+							}
+						case "__remove_pointer":
+							info.text = strings.TrimSuffix(info.text, "*")
+						case "__remove_reference", "__remove_reference_t", "__remove_cvref":
+							info.text = strings.TrimRight(info.text, "&")
+						}
+						info.typ = b.typeFromTypeIDText(info.text)
+						break
+					}
+					if d := simple.DecltypeSpecifier(); d != nil && d.TheTypeId() != nil {
+						// GNU typeof(type) names the operand type directly.
+						info.text = d.TheTypeId().GetText()
+						info.typ = b.typeFromTypeIDText(info.text)
+						break
+					}
+				}
+				spellings = append(spellings, trailing.GetText())
 			}
-		case specifier.FunctionSpecifier() != nil, specifier.Constexpr() != nil:
-			// inline/virtual/explicit/constexpr do not change the SSA type.
+		case specifier.FunctionSpecifier() != nil:
+			if specifier.FunctionSpecifier().Virtual() != nil {
+				info.isVirtual = true
+			}
 		}
 	}
 	if info.className == "" && len(spellings) > 0 {
 		info.text = strings.Join(spellings, " ")
 		info.typ = b.typeFromText(info.text)
 		normalized := normalizeTypeText(info.text)
-		info.isAuto = normalized == "auto" || strings.HasPrefix(normalized, "decltype(")
+		info.isAuto = normalized == "auto" || strings.HasPrefix(normalized, "decltype(") || strings.HasPrefix(normalized, "__typeof(") || strings.HasPrefix(normalized, "__typeof__(")
 	}
 	return info
 }
@@ -133,10 +162,20 @@ func (b *singleFileBuilder) typeFromText(text string) ssa.Type {
 		return ssa.NewMapType(elem, valueType)
 	case "set", "unordered_set", "multiset", "unordered_multiset":
 		return ssa.NewMapType(elem, ssa.CreateBooleanType())
-	case "pair", "tuple":
-		return b.newTupleType(args)
+	case "pair":
+		if base == "pair" {
+			if bp := b.GetBluePrint(base); bp != nil {
+				return bp
+			}
+		}
+		t := b.newTupleType(elem, args)
+		t.Kind = ssa.StructTypeKind
+		t.Name = "std::pair"
+		return t
+	case "tuple":
+		return b.newTupleType(elem, args)
 	case "unique_ptr", "shared_ptr", "weak_ptr", "auto_ptr", "optional":
-		return b.typeFromText(args[0])
+		return elem
 	}
 	if entry := lookupStdlibType(baseName); entry != nil {
 		if bp := b.ensureStdlibBlueprint(entry, baseName); bp != nil {
@@ -163,9 +202,9 @@ func (b *singleFileBuilder) ensureStdlibType(name string) ssa.Type {
 	return ssa.CreateStringType()
 }
 
-func (b *singleFileBuilder) newTupleType(args []string) ssa.Type {
+func (b *singleFileBuilder) newTupleType(first ssa.Type, args []string) *ssa.ObjectType {
 	objectType := ssa.NewObjectType()
-	objectType.AddField(b.EmitConstInst("first"), b.typeFromText(argText(args, 0)))
+	objectType.AddField(b.EmitConstInst("first"), first)
 	objectType.AddField(b.EmitConstInst("second"), b.typeFromText(argText(args, 1)))
 	return objectType
 }
@@ -183,6 +222,14 @@ func (b *singleFileBuilder) ensureClassBlueprint(text string) *ssa.Blueprint {
 	name := normalizeTypeName(text)
 	if name == "" {
 		return nil
+	}
+	// Look up an unqualified class in the nearest enclosing namespace.
+	if !strings.Contains(name, "::") {
+		for i := len(b.namespace); i > 0; i-- {
+			if bp := b.GetBluePrint(strings.Join(b.namespace[:i], "::") + "::" + name); bp != nil {
+				return bp
+			}
+		}
 	}
 	if bp := b.GetBluePrint(name); bp != nil {
 		return bp

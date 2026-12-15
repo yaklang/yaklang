@@ -8,7 +8,6 @@ import (
 
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/utils"
-	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/typescript/frontend/ast"
 	"github.com/yaklang/yaklang/common/yak/typescript/frontend/core"
@@ -93,7 +92,7 @@ func (b *builder) VisitSourceFile(sourcefile *ast.SourceFile) interface{} {
 		}
 		capturedSF := sourcefile
 		capturedBuilder := b.FunctionBuilder
-		prog.RegisterFileBuild(path, editor, capturedBuilder, func(fileBuilder *ssa.FunctionBuilder) {
+		prog.RegisterModuleBuild(path, editor, capturedBuilder, b.moduleDependencies, func(fileBuilder *ssa.FunctionBuilder) {
 			nb := &builder{
 				FunctionBuilder:   fileBuilder,
 				sourceFile:        capturedSF,
@@ -174,10 +173,9 @@ func (b *builder) VisitStatement(node *ast.Node) interface{} {
 	if b.IsBlockFinish() {
 		return nil
 	}
-	b.extendBlockRange()
-
 	recoverRange := b.GetRecoverRange(b.sourceFile, &node.Loc, "")
 	defer recoverRange()
+	b.AppendBlockRange()
 
 	switch node.Kind {
 	case ast.KindVariableStatement:
@@ -236,29 +234,6 @@ func (b *builder) VisitStatement(node *ast.Node) interface{} {
 		b.NewError(ssa.Error, TAG, UnhandledStatement())
 	}
 	return nil
-}
-
-func (b *builder) extendBlockRange() {
-	current := b.CurrentRange
-	if current == nil {
-		return
-	}
-	block := b.CurrentBlock
-	previous := block.GetRange()
-	if previous == nil {
-		block.SetRange(current)
-		return
-	}
-	editor := previous.GetEditor()
-	if editor == nil || editor != current.GetEditor() {
-		return
-	}
-	start := min(previous.GetStartOffset(), current.GetStartOffset())
-	end := max(previous.GetEndOffset(), current.GetEndOffset())
-	if start != previous.GetStartOffset() || end != previous.GetEndOffset() {
-		// Construct the span from offsets and leave source text lazy.
-		block.SetRange(memedit.NewRangeFromOffsets(editor, start, end))
-	}
 }
 
 func (b *builder) VisitVariableStatement(node *ast.VariableStatement) interface{} {
@@ -418,7 +393,7 @@ func (b *builder) VisitIfStatement(node *ast.IfStatement) interface{} {
 		blocks = append(blocks, conditionBlock{
 			condition: func() ssa.Value {
 				if ifNode.Expression != nil {
-					return b.VisitRightValueExpression(ifNode.Expression)
+					return b.jsTest(b.VisitRightValueExpression(ifNode.Expression))
 				}
 				return nil
 			},
@@ -1073,7 +1048,13 @@ func (b *builder) VisitClassDeclaration(node *ast.ClassDeclaration) ssa.Value {
 		extendName string
 	)
 
-	className := node.Name().AsIdentifier().Text
+	var className string
+	if name := node.Name(); name != nil && ast.IsIdentifier(name) {
+		className = name.AsIdentifier().Text
+	} else {
+		// A default export can be an anonymous class declaration.
+		className = b.stableTSNameByRange("anonymous_class", &node.Loc)
+	}
 
 	// 使用 AST 提供的辅助方法检查修饰符
 	nodePtr := node.AsNode()
@@ -1318,6 +1299,9 @@ func (b *builder) VisitImportDeclaration(node *ast.ImportDeclaration) interface{
 		return nil
 	}
 
+	if b.PreHandler() && (node.ImportClause == nil || !node.ImportClause.AsImportClause().IsTypeOnly) {
+		b.moduleDependencies = append(b.moduleDependencies, resolvedPath)
+	}
 	// 处理导入子句
 	if node.ImportClause != nil {
 		b.VisitImportClause(node.ImportClause.AsImportClause(), resolvedPath, isExternal)
@@ -1615,6 +1599,9 @@ func (b *builder) VisitExportDeclaration(decl *ast.ExportDeclaration) interface{
 		if resolvedPath == "" || isExternal {
 			return nil
 		}
+		if b.PreHandler() && !decl.IsTypeOnly {
+			b.moduleDependencies = append(b.moduleDependencies, resolvedPath)
+		}
 
 		// 处理转发导出
 		b.handleReExport(decl, resolvedPath, isExternal)
@@ -1750,29 +1737,37 @@ func (b *builder) VisitNamedExports(namedExports *ast.NamedExports) interface{} 
 	recoverRange := b.GetRecoverRange(b.sourceFile, &namedExports.Loc, "")
 	defer recoverRange()
 
-	var exportName, exportedItemName string
+	if namedExports.Elements == nil {
+		return nil
+	}
+	prog := b.GetProgram()
 	for _, element := range namedExports.Elements.Nodes {
-		if aliasName := element.AsExportSpecifier().PropertyName; aliasName != nil {
-			exportName = b.VisitModuleExportName(aliasName)
+		if element == nil {
+			continue
 		}
-		exportedItemName = b.VisitModuleExportName(element.AsExportSpecifier().Name())
-		if exportName == "" {
-			exportName = exportedItemName
+		spec := element.AsExportSpecifier()
+		if spec == nil || spec.IsTypeOnly {
+			continue
 		}
-		// set undefined as placeholder for value top-def seek
+		// In `export { local as publicName }` each specifier has its own
+		// local binding. Importers see only the name on the right.
+		local := spec.Name()
+		if spec.PropertyName != nil {
+			local = spec.PropertyName
+		}
+		exported := b.VisitModuleExportName(spec.Name())
+		if local == nil || exported == "" {
+			continue
+		}
 		if b.PreHandler() {
-			b.GetProgram().SetExportValue(exportName, b.EmitUndefined(exportedItemName))
-			log.Infof("NamedExport: ExportName as %s mapped LocalName as %s from %s", exportName, exportedItemName, b.GetProgram().Name)
-			return nil
+			prog.SetExportValue(exported, b.EmitUndefined(b.VisitModuleExportName(local)))
+			continue
 		}
-		// later set value to chain use-def
-		runtimeValue := b.VisitRightValueExpression(element.AsExportSpecifier().Name())
-		if !utils.IsNil(runtimeValue) {
-			if bp, ok := ssa.ToBluePrintType(runtimeValue.GetType()); ok {
-				b.GetProgram().SetExportType(exportName, bp)
+		if value := b.VisitRightValueExpression(local); !utils.IsNil(value) {
+			if bp, ok := ssa.ToBluePrintType(value.GetType()); ok {
+				prog.SetExportType(exported, bp)
 			}
-			ssa.ReplaceAllValue(b.GetProgram().GetExportValue(exportName), runtimeValue)
-			b.GetProgram().SetExportValue(exportName, runtimeValue)
+			b.resolveLocalExport(exported, value)
 		}
 	}
 	return nil
@@ -1956,6 +1951,12 @@ func (b *builder) VisitExpression(node *ast.Expression, isLval bool) (*ssa.Varia
 		if isLval {
 			return b.CreateMemberCallVariable(obj, arg), nil
 		}
+		if v := b.proxyRead(obj, arg); v != nil {
+			return nil, v
+		}
+		if inherited := b.inheritedProperty(obj, arg); inherited != nil {
+			return nil, inherited
+		}
 		return nil, b.ReadMemberCallValue(obj, arg)
 
 	// 只会是RValue
@@ -2060,57 +2061,25 @@ func (b *builder) VisitBinaryExpression(node *ast.BinaryExpression) ssa.Value {
 	recoverRange := b.GetRecoverRange(b.sourceFile, &node.Loc, "")
 	defer recoverRange()
 
-	handlerJumpExpression := func(
-		cond func(string) ssa.Value,
-		trueExpr, falseExpr func() ssa.Value,
-		valueName string,
-	) ssa.Value {
-		// 为了聚合产生Phi指令
-		id := b.nextTSStableName(valueName)
-		variable := b.CreateLocalVariable(id)
-		b.AssignVariable(variable, b.EmitValueOnlyDeclare(id))
-		// 只需要使用b.WriteValue设置value到此ID，并最后调用b.ReadValue可聚合产生Phi指令，完成语句预期行为
-		ifb := b.CreateIfBuilder()
-		ifb.AppendItem(
-			func() ssa.Value {
-				return cond(id)
-			},
-			func() {
-				v := trueExpr()
-				variable := b.CreateVariable(id)
-				b.AssignVariable(variable, v)
-			},
-		)
-		ifb.SetElse(func() {
-			v := falseExpr()
-			variable := b.CreateVariable(id)
-			b.AssignVariable(variable, v)
-		})
-		ifb.Build()
-		// generator phi instruction
-		v := b.ReadValue(id)
-		v.SetName(scanner.GetSourceTextOfNodeFromSourceFile(b.sourceFile, node.AsNode(), true))
-		return v
+	switch node.OperatorToken.Kind {
+	case ast.KindAmpersandAmpersandToken, ast.KindBarBarToken, ast.KindQuestionQuestionToken,
+		ast.KindAmpersandAmpersandEqualsToken, ast.KindBarBarEqualsToken, ast.KindQuestionQuestionEqualsToken:
+		return b.logicalExpression(node)
 	}
-
-	left := b.VisitRightValueExpression(node.Left)
-	if node.OperatorToken.Kind == ast.KindQuestionQuestionToken && !utils.IsNil(left) {
-		readRight := func() ssa.Value { return b.VisitRightValueExpression(node.Right) }
-		if isJSUndefined(left) {
-			return readRight()
-		}
-		if literal, ok := ssa.ReachingConstant(left); ok {
-			if literal.GetRawValue() == nil {
-				return readRight()
+	// Resolve a sloppy-mode assignment's implicit global before the
+	// RHS can split the current lexical block into separate CFG scopes.
+	// A local declaration or a strict-mode name never enters this path.
+	if node.OperatorToken.Kind == ast.KindEqualsToken && node.Left != nil && node.Left.Kind == ast.KindIdentifier && !b.useStrict && b.PopFunction() == nil && b.MarkedThisClassBlueprint == nil {
+		scope := b.CurrentBlock.ScopeTable
+		name := b.VisitIdentifier(node.Left.AsIdentifier())
+		if scope != nil && scope.GetParent() != nil && scope.ReadVariable(name) == nil {
+			root := scope.GetHead()
+			if root != nil && root.ReadVariable(name) == nil {
+				root.AssignVariable(b.CreateVariableHead(name), b.EmitUndefined(name))
 			}
-			return left
 		}
-		return handlerJumpExpression(
-			func(string) ssa.Value {
-				return b.EmitBinOp(ssa.OpLogicOr, b.EmitBinOp(ssa.OpEq, left, b.EmitConstInstNil()), b.EmitBinOp(ssa.OpEq, left, b.EmitUndefined("")))
-			}, readRight, func() ssa.Value { return left }, ssa.OrExpressionVariable,
-		)
 	}
+	left := b.VisitRightValueExpression(node.Left)
 	right := b.VisitRightValueExpression(node.Right)
 
 	if left == nil || right == nil {
@@ -2146,36 +2115,6 @@ func (b *builder) VisitBinaryExpression(node *ast.BinaryExpression) ssa.Value {
 			return nil
 		}
 		return b.EmitBinOp(binOp, left, right)
-	// Logical AND &&
-	// `a && b` return a if a is falsy else return b
-	case ast.KindAmpersandAmpersandToken:
-		return handlerJumpExpression(
-			func(id string) ssa.Value {
-				return left
-			},
-			func() ssa.Value {
-				return right
-			},
-			func() ssa.Value {
-				return left
-			},
-			ssa.AndExpressionVariable,
-		)
-	// Logical OR ||
-	// `a || b` return a if a is truthy else return b
-	case ast.KindBarBarToken:
-		return handlerJumpExpression(
-			func(id string) ssa.Value {
-				return left
-			},
-			func() ssa.Value {
-				return left
-			},
-			func() ssa.Value {
-				return right
-			},
-			ssa.OrExpressionVariable,
-		)
 	// Arithmetic Assignment += -= *= /= %= **=
 	case ast.KindPlusEqualsToken, ast.KindMinusEqualsToken, ast.KindAsteriskEqualsToken, ast.KindSlashEqualsToken, ast.KindPercentEqualsToken, ast.KindAsteriskAsteriskEqualsToken:
 		variable := b.VisitLeftValueExpression(node.Left)
@@ -2196,57 +2135,6 @@ func (b *builder) VisitBinaryExpression(node *ast.BinaryExpression) ssa.Value {
 			return nil
 		}
 		newVal := b.EmitBinOp(binOp, left, right)
-		b.AssignVariable(variable, newVal)
-		return newVal
-	// Logical Assignment &&= ||=
-	// ECMAScript 2021 introduce Logical Assignment
-	case ast.KindAmpersandAmpersandEqualsToken:
-		variable := b.VisitLeftValueExpression(node.Left)
-		newVal := handlerJumpExpression(
-			func(id string) ssa.Value {
-				return left
-			},
-			func() ssa.Value {
-				return right
-			},
-			func() ssa.Value {
-				return left
-			},
-			ssa.AndExpressionVariable,
-		)
-		b.AssignVariable(variable, newVal)
-		return newVal
-	case ast.KindBarBarEqualsToken:
-		variable := b.VisitLeftValueExpression(node.Left)
-		newVal := handlerJumpExpression(
-			func(id string) ssa.Value {
-				return left
-			},
-			func() ssa.Value {
-				return left
-			},
-			func() ssa.Value {
-				return right
-			},
-			ssa.OrExpressionVariable,
-		)
-		b.AssignVariable(variable, newVal)
-		return newVal
-	// Logical Assignment ??=
-	case ast.KindQuestionQuestionEqualsToken:
-		variable := b.VisitLeftValueExpression(node.Left)
-		newVal := handlerJumpExpression(
-			func(id string) ssa.Value {
-				return b.EmitBinOp(ssa.OpLogicOr, b.EmitBinOp(ssa.OpEq, left, ssa.NewNil()), b.EmitBinOp(ssa.OpEq, left, ssa.NewUndefined("")))
-			},
-			func() ssa.Value {
-				return right
-			},
-			func() ssa.Value {
-				return left
-			},
-			ssa.AndExpressionVariable,
-		)
 		b.AssignVariable(variable, newVal)
 		return newVal
 	// Assignment =
@@ -2305,7 +2193,7 @@ func (b *builder) VisitCallExpression(node *ast.CallExpression) ssa.Value {
 	recoverRange := b.GetRecoverRange(b.sourceFile, &node.Loc, "")
 	defer recoverRange()
 
-	callee := b.VisitRightValueExpression(node.Expression)
+	callee, receiver := b.callTarget(node.Expression)
 	if utils.IsNil(callee) {
 		b.NewErrorWithPos(ssa.Error, TAG, b.CurrentRange, InvalidFunctionCallee())
 		return b.EmitUndefined("")
@@ -2352,15 +2240,24 @@ func (b *builder) VisitCallExpression(node *ast.CallExpression) ssa.Value {
 	// 只有当callee本身是Function类型时，才检查参数数量并填充Undefined
 	// 注意：callee.GetFunc()返回的是callee所在的函数，而不是callee代表的函数
 	// 所以需要使用ssa.ToFunction来判断callee是否是Function类型
+	offset := 0
+	if b.usesReceiver(callee) {
+		if utils.IsNil(receiver) {
+			receiver = b.emitJSUndefined()
+		}
+		offset = 1
+	} else {
+		receiver = nil
+	}
 	if calleeFunc, ok := ssa.ToFunction(callee); ok {
-		for len(calleeFunc.Params) > len(args) {
+		for len(calleeFunc.Params) > len(args)+offset {
 			args = append(args, b.EmitUndefined(""))
 		}
 	}
 
 	// 创建调用
 	// TODO: 函数调用导致实参发生改变如何处理?
-	call := b.EmitCall(b.NewCall(callee, args))
+	call := b.EmitCallWithReceiver(b.NewCall(callee, args), receiver)
 
 	// EmitCall returns nil when the current block is already finished (e.g.
 	// after syntax-error recovery terminated the block). Returning a nil *Call
@@ -2370,6 +2267,9 @@ func (b *builder) VisitCallExpression(node *ast.CallExpression) ssa.Value {
 		return b.EmitUndefined("")
 	}
 
+	if len(b.jsMaps) > 0 {
+		b.applyMapMethod(node, call, callee, args)
+	}
 	// 根据被调用函数的类型设置 Call 指令的返回类型
 	// 这对于 Promise 等返回类型的正确传递非常重要
 	if funcType := callee.GetType(); funcType != nil {
@@ -2505,38 +2405,18 @@ func (b *builder) VisitObjectLiteralExpression(objLiteral *ast.ObjectLiteralExpr
 				}
 			}
 		} else if ast.IsMethodDeclaration(prop) {
-			// 处理方法声明
-			methodDecl := prop.AsMethodDeclaration()
-
-			var methodName string
-			if methodDecl.Name() != nil {
-				propertyName := methodDecl.Name()
-				if idNode := propertyName.TryAsIdentifier(); idNode != nil {
-					methodName = idNode.Text
-				} else {
-					methodName = propertyName.Text()
-				}
-
-				// 创建函数值
-				functionName := methodName
-				// TODO: 处理生成器
-				if methodDecl.AsteriskToken != nil {
-					continue
-				}
-
-				// 创建一个新的函数
-				newFunc := b.EmitValueOnlyDeclare(functionName)
-
-				// 函数的参数和函数体应该在这里处理
-				// 这需要创建一个新的函数构建器并设置参数和函数体
-				// 目前为了简化，我们仅创建函数但不实现其内部逻辑
-
-				if methodName != "" {
-					key := b.EmitConstInstPlaceholder(methodName)
-					keys = append(keys, key)
-					values = append(values, newFunc)
-				}
+			method := prop.AsMethodDeclaration()
+			if method.Name() == nil || method.AsteriskToken != nil {
+				continue
 			}
+			name := b.ProcessPropertyName(method.Name())
+			if name == "" {
+				continue
+			}
+			// Object methods are values of the object, not declarations in the enclosing scope.
+			fn := b.buildFunctionValue(b.stableTSNameByRange(name, &prop.Loc), prop)
+			keys = append(keys, b.EmitConstInstPlaceholder(name))
+			values = append(values, fn)
 		} else if ast.IsGetAccessorDeclaration(prop) || ast.IsSetAccessorDeclaration(prop) {
 			// 处理getter和setter
 			var accessorName string
@@ -2813,6 +2693,9 @@ func isKnownJSNullish(value ssa.Value) bool {
 }
 
 func (b *builder) VisitPropertyAccessExpressionRight(node *ast.PropertyAccessExpression) ssa.Value {
+	return b.readProperty(node, nil)
+}
+func (b *builder) readProperty(node *ast.PropertyAccessExpression, receiver *ssa.Value) ssa.Value {
 	if node == nil || b.IsStop() {
 		return nil
 	}
@@ -2827,6 +2710,9 @@ func (b *builder) VisitPropertyAccessExpressionRight(node *ast.PropertyAccessExp
 	}
 
 	obj := b.VisitRightValueExpression(node.Expression)
+	if receiver != nil {
+		*receiver = obj
+	}
 	if b.shortCircuitsOptionalChain(node.AsNode(), node.Expression, node.QuestionDotToken != nil, obj) {
 		return b.emitJSUndefined()
 	}
@@ -2845,7 +2731,14 @@ func (b *builder) VisitPropertyAccessExpressionRight(node *ast.PropertyAccessExp
 	if b.IsPromiseType(obj.GetType()) && (propName == "then" || propName == "catch" || propName == "finally") {
 		return obj // let call handle async call for Promise with Promise<T>.then()
 	}
-	return b.ReadMemberCallMethodOrValue(obj, b.EmitConstInst(propName))
+	key := b.EmitConstInst(propName)
+	if v := b.proxyRead(obj, key); v != nil {
+		return v
+	}
+	if inherited := b.inheritedProperty(obj, key); inherited != nil {
+		return inherited
+	}
+	return b.ReadMemberCallMethodOrValue(obj, key)
 }
 
 func (b *builder) VisitPropertyAccessExpressionLeft(node *ast.PropertyAccessExpression) *ssa.Variable {
@@ -2926,15 +2819,43 @@ func (b *builder) VisitNewExpression(node *ast.NewExpression) ssa.Value {
 
 	// TODO: js builtin support? Symbol Bigint
 	className := ""
-	switch node.Expression.Kind {
+	constructor := ast.SkipOuterExpressions(node.Expression, ast.OEKAll)
+	if constructor == nil {
+		return nil
+	}
+	switch constructor.Kind {
 	case ast.KindIdentifier:
-		className = node.Expression.AsIdentifier().Text
+		className = constructor.AsIdentifier().Text
 	default:
 		b.NewError(ssa.Warn, TAG, NewExpressionOnlySupportIdentifierClassName())
 		return nil
 	}
 
-	classVal := b.VisitRightValueExpression(node.Expression)
+	classVal := b.VisitRightValueExpression(constructor)
+	if fn := b.jsConstructor(classVal); fn != nil {
+		return b.constructFunction(node, fn)
+	}
+	if className == "Map" && ssa.UnresolvedPath(classVal, "Map") {
+		return b.constructMap(node, classVal)
+	}
+	if className == "Proxy" && !utils.IsNil(classVal) && classVal.IsUndefined() && !classVal.IsMember() && node.Arguments != nil && len(node.Arguments.Nodes) >= 2 {
+		args := make([]ssa.Value, 0, len(node.Arguments.Nodes))
+		for _, arg := range node.Arguments.Nodes {
+			v := b.VisitRightValueExpression(arg)
+			if utils.IsNil(v) {
+				v = b.emitJSUndefined()
+			}
+			args = append(args, v)
+		}
+		instance := b.EmitCall(b.NewCall(classVal, args))
+		if instance != nil {
+			if b.proxies == nil {
+				b.proxies = make(map[int64]proxyBinding)
+			}
+			b.proxies[instance.GetId()] = proxyBinding{target: args[0], handler: args[1]}
+		}
+		return instance
+	}
 	obj := b.EmitUndefined(className)
 	var isBP bool
 	var class *ssa.Blueprint
@@ -2997,6 +2918,8 @@ func (b *builder) VisitNewExpression(node *ast.NewExpression) ssa.Value {
 	instance := b.ClassConstructorWithoutDeferDestructor(class, args)
 	if instance != nil {
 		instance.SetType(class)
+		b.rememberPrototype(instance, classVal)
+
 	}
 	return instance
 }
@@ -3057,6 +2980,8 @@ func (b *builder) VisitFunctionDeclaration(node *ast.FunctionDeclaration) interf
 
 	// 创建新的函数对象
 	newFunc := b.NewFunc(funcName)
+	newFunc.Constructible = !isAsync && node.AsteriskToken == nil
+	needsThis := b.trackReceiver(newFunc, node.Body)
 	store := b.StoreFunctionBuilder()
 	log.Debugf("add function funcName = %s", funcName)
 	newFunc.AddLazyBuilder(func() {
@@ -3064,6 +2989,9 @@ func (b *builder) VisitFunctionDeclaration(node *ast.FunctionDeclaration) interf
 		switchHandler := b.SwitchFunctionBuilder(store)
 		defer switchHandler()
 		b.FunctionBuilder = b.PushFunction(newFunc)
+		if needsThis {
+			b.NewParam("this")
+		}
 
 		// 设置函数返回类型（如果有显式类型注解）
 		funcLikeData := node.FunctionLikeData()
@@ -3128,12 +3056,25 @@ func (b *builder) VisitFunctionExpression(node *ast.FunctionExpression) ssa.Valu
 		funcName = b.stableTSNameByRange("anonymous_func", &node.Loc)
 	}
 
+	newFunc := b.buildFunctionValue(funcName, node.AsNode())
+	// 如果函数有名称并且在当前作用域中可见，将其加入变量表
+	if funcName != "" {
+		variable := b.CreateJSVariable(funcName)
+		b.AssignVariable(variable, newFunc)
+	}
+
+	return newFunc
+}
+
+func (b *builder) buildFunctionValue(funcName string, node *ast.Node) *ssa.Function {
 	// 使用 AST 提供的辅助方法检查是否是 async 函数
-	nodePtr := node.AsNode()
+	nodePtr := node
 	isAsync := ast.HasSyntacticModifier(nodePtr, ast.ModifierFlagsAsync)
 
 	// 创建新的函数对象
 	newFunc := b.NewFunc(funcName)
+	newFunc.Constructible = node.Kind == ast.KindFunctionExpression && !isAsync && node.AsFunctionExpression().AsteriskToken == nil
+	needsThis := node.Kind == ast.KindFunctionExpression && b.trackReceiver(newFunc, node.Body())
 	store := b.StoreFunctionBuilder()
 	log.Debugf("add function expression funcName = %s", funcName)
 
@@ -3142,6 +3083,9 @@ func (b *builder) VisitFunctionExpression(node *ast.FunctionExpression) ssa.Valu
 		switchHandler := b.SwitchFunctionBuilder(store)
 		defer switchHandler()
 		b.FunctionBuilder = b.PushFunction(newFunc)
+		if needsThis {
+			b.NewParam("this")
+		}
 
 		// 设置函数返回类型（如果有显式类型注解）
 		funcLikeData := node.FunctionLikeData()
@@ -3156,13 +3100,13 @@ func (b *builder) VisitFunctionExpression(node *ast.FunctionExpression) ssa.Valu
 		}
 
 		// 处理函数参数
-		if node.Parameters != nil && len(node.Parameters.Nodes) > 0 {
-			b.ProcessFunctionParams(node.Parameters)
+		if funcLikeData != nil && funcLikeData.Parameters != nil && len(funcLikeData.Parameters.Nodes) > 0 {
+			b.ProcessFunctionParams(funcLikeData.Parameters)
 		}
 
 		// 处理函数体
-		if node.Body != nil && node.Body.Kind == ast.KindBlock {
-			blockNode := node.Body.AsBlock()
+		if node.Body() != nil && node.Body().Kind == ast.KindBlock {
+			blockNode := node.Body().AsBlock()
 			if blockNode.Statements != nil {
 				b.VisitStatements(blockNode.Statements)
 			}
@@ -3174,12 +3118,6 @@ func (b *builder) VisitFunctionExpression(node *ast.FunctionExpression) ssa.Valu
 		// 恢复原来的函数上下文
 		b.FunctionBuilder = b.PopFunction()
 	})
-
-	// 如果函数有名称并且在当前作用域中可见，将其加入变量表
-	if funcName != "" {
-		variable := b.CreateJSVariable(funcName)
-		b.AssignVariable(variable, newFunc)
-	}
 
 	return newFunc
 }
@@ -3264,51 +3202,9 @@ func (b *builder) VisitConditionalExpression(node *ast.ConditionalExpression) ss
 	recoverRange := b.GetRecoverRange(b.sourceFile, &node.Loc, "")
 	defer recoverRange()
 
-	handlerJumpExpression := func(
-		cond func(string) ssa.Value,
-		trueExpr, falseExpr func() ssa.Value,
-		valueName string,
-	) ssa.Value {
-		// 为了聚合产生Phi指令
-		id := b.nextTSStableName(valueName)
-		variable := b.CreateLocalVariable(id)
-		b.AssignVariable(variable, b.EmitValueOnlyDeclare(id))
-		// 只需要使用b.WriteValue设置value到此ID，并最后调用b.ReadValue可聚合产生Phi指令，完成语句预期行为
-		ifb := b.CreateIfBuilder()
-		ifb.AppendItem(
-			func() ssa.Value {
-				return cond(id)
-			},
-			func() {
-				v := trueExpr()
-				variable := b.CreateVariable(id)
-				b.AssignVariable(variable, v)
-			},
-		)
-		ifb.SetElse(func() {
-			v := falseExpr()
-			variable := b.CreateVariable(id)
-			b.AssignVariable(variable, v)
-		})
-		ifb.Build()
-		// generator phi instruction
-		v := b.ReadValue(id)
-		v.SetName(scanner.GetSourceTextOfNodeFromSourceFile(b.sourceFile, node.AsNode(), true))
-		return v
-	}
-
-	return handlerJumpExpression(
-		func(id string) ssa.Value {
-			return b.EmitBinOp(ssa.OpEq, b.EmitConstInst(true), b.VisitRightValueExpression(node.Condition))
-		},
-		func() ssa.Value {
-			return b.VisitRightValueExpression(node.WhenTrue)
-		},
-		func() ssa.Value {
-			return b.VisitRightValueExpression(node.WhenFalse)
-		},
-		"ternary",
-	)
+	return b.conditionalValue(node.AsNode(), "ternary", b.VisitRightValueExpression(node.Condition), false,
+		func() ssa.Value { return b.VisitRightValueExpression(node.WhenTrue) },
+		func() ssa.Value { return b.VisitRightValueExpression(node.WhenFalse) })
 }
 
 // VisitTemplateExpression 访问模板表达式
@@ -3641,7 +3537,11 @@ func (b *builder) VisitTypeReference(typeRef *ast.TypeReferenceNode) ssa.Type {
 	case "Error":
 		return ssa.NewObjectType()
 	default:
-		// 自定义类型或类
+		// Preserve declared classes as method-bearing types on generic
+		// parameters. Unknown types retain the unresolved object fallback.
+		if class := b.GetBluePrint(typeName); class != nil && class.Kind == ssa.BlueprintClass {
+			return class
+		}
 		objectType := ssa.NewObjectType()
 		objectType.AddFullTypeName(typeName)
 		return objectType
@@ -4155,13 +4055,15 @@ func (b *builder) predeclareBindingPatternExports(name *ast.Node) {
 	}
 }
 
-func (b *builder) resolveBindingPatternExport(name string, value ssa.Value) {
+func (b *builder) resolveLocalExport(name string, value ssa.Value) {
 	prog := b.GetProgram()
 	placeholder := prog.GetExportValue(name)
 	// Another file in this compile unit may already have read a member of
 	// the export placeholder. Resolve those member reads as well as its users.
-	ssa.ReplaceMemberCall(placeholder, value)
-	ssa.ReplaceAllValue(placeholder, value)
+	if !utils.IsNil(placeholder) && placeholder.GetId() != value.GetId() {
+		ssa.ReplaceMemberCall(placeholder, value)
+		ssa.ReplaceAllValue(placeholder, value)
+	}
 	prog.SetExportValue(name, value)
 }
 
@@ -4201,7 +4103,7 @@ func (b *builder) ProcessObjectBindingPattern(pattern *ast.BindingPattern, sourc
 				// 直接赋值整个对象
 				b.AssignVariable(restVar, sourceObj)
 				if isExport {
-					b.resolveBindingPatternExport(restName, sourceObj)
+					b.resolveLocalExport(restName, sourceObj)
 				}
 			} else {
 				b.NewError(ssa.Error, TAG, RestElementRequiresIdentifier())
@@ -4252,7 +4154,7 @@ func (b *builder) ProcessObjectBindingPattern(pattern *ast.BindingPattern, sourc
 					b.GetProgram().SetExportValue(varName, b.EmitUndefined(varName))
 				} else {
 					if !utils.IsNil(propValue) {
-						b.resolveBindingPatternExport(varName, propValue)
+						b.resolveLocalExport(varName, propValue)
 					}
 				}
 			}
@@ -4325,7 +4227,7 @@ func (b *builder) ProcessArrayBindingPattern(pattern *ast.BindingPattern, source
 				}
 				b.AssignVariable(restVar, sourceArr)
 				if isExport {
-					b.resolveBindingPatternExport(restName, sourceArr)
+					b.resolveLocalExport(restName, sourceArr)
 				}
 			}
 			continue
@@ -4353,7 +4255,7 @@ func (b *builder) ProcessArrayBindingPattern(pattern *ast.BindingPattern, source
 					b.GetProgram().SetExportValue(varName, b.EmitUndefined(varName))
 				} else {
 					if !utils.IsNil(elementValue) {
-						b.resolveBindingPatternExport(varName, elementValue)
+						b.resolveLocalExport(varName, elementValue)
 					}
 				}
 			}
@@ -4467,7 +4369,7 @@ func (b *builder) ProcessClassMember(member *ast.ClassElement, class *ssa.Bluepr
 		store := b.StoreFunctionBuilder()
 		storeImportTBL := b.importTbl
 		class.AddLazyBuilder(func() {
-			switchHandler := b.SwitchFunctionBuilder(store)
+			switchHandler := b.enterInitializer(store)
 			b.importTbl = storeImportTBL
 			defer switchHandler()
 			if propDecl.Initializer != nil {
@@ -4483,7 +4385,7 @@ func (b *builder) ProcessClassMember(member *ast.ClassElement, class *ssa.Bluepr
 	case ast.KindClassStaticBlockDeclaration:
 		store := b.StoreFunctionBuilder()
 		class.AddLazyBuilder(func() {
-			switchHandler := b.SwitchFunctionBuilder(store)
+			switchHandler := b.enterInitializer(store)
 			defer switchHandler()
 			b.VisitBlock(member.AsClassStaticBlockDeclaration().Body.AsBlock())
 		})
@@ -4508,7 +4410,11 @@ func (b *builder) ProcessPropertyName(propertyName *ast.PropertyName) string {
 	case ast.KindNumericLiteral:
 		return propertyName.AsNumericLiteral().Text
 	case ast.KindComputedPropertyName:
-		return b.VisitComputedPropertyName(propertyName.AsComputedPropertyName()).String()
+		key := b.VisitComputedPropertyName(propertyName.AsComputedPropertyName())
+		if utils.IsNil(key) {
+			return b.stableTSNameByRange("computed_property", &propertyName.Loc)
+		}
+		return key.String()
 	// A 'bigint' literal cannot be used as a property name.
 	case ast.KindBigIntLiteral:
 		return propertyName.AsBigIntLiteral().Text[:len(propertyName.AsBigIntLiteral().Text)-1]
@@ -4532,19 +4438,17 @@ func (b *builder) ProcessClassMethod(member *ast.ClassElement, class *ssa.Bluepr
 		methodName = b.ProcessPropertyName(getAccessor.Name())
 		params = getAccessor.Parameters
 		returnTypeNode = getAccessor.Type
-		if !ast.IsBlock(getAccessor.Body) {
-			return
+		if getAccessor.Body != nil && ast.IsBlock(getAccessor.Body) {
+			bodyNode = getAccessor.Body.AsBlock()
 		}
-		bodyNode = getAccessor.Body.AsBlock()
 	case ast.KindSetAccessor:
 		setAccessor := member.AsSetAccessorDeclaration()
 		methodName = b.ProcessPropertyName(setAccessor.Name())
 		params = setAccessor.Parameters
 		returnTypeNode = setAccessor.Type
-		if !ast.IsBlock(setAccessor.Body) {
-			return
+		if setAccessor.Body != nil && ast.IsBlock(setAccessor.Body) {
+			bodyNode = setAccessor.Body.AsBlock()
 		}
-		bodyNode = setAccessor.Body.AsBlock()
 	case ast.KindMethodDeclaration:
 		methodDecl := member.AsMethodDeclaration()
 		methodName = b.ProcessPropertyName(methodDecl.Name())
@@ -4787,7 +4691,7 @@ func (b *builder) VisitEnumDeclaration(node *ast.EnumDeclaration) interface{} {
 	store := b.StoreFunctionBuilder()
 	storeImportTBL := b.importTbl
 	enumBlueprint.AddLazyBuilder(func() {
-		switchHandler := b.SwitchFunctionBuilder(store)
+		switchHandler := b.enterInitializer(store)
 		b.importTbl = storeImportTBL
 		defer switchHandler()
 		// 处理枚举成员

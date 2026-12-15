@@ -47,6 +47,9 @@ const (
 	// NativeCall_GetObject is used to get the object of a value
 	NativeCall_GetObject = "getObject"
 
+	// NativeCall_GetMemberKey returns the SSA expression indexing a member.
+	NativeCall_GetMemberKey = "getMemberKey"
+
 	// NativeCall_GetMembers is used to get the members of a value
 	NativeCall_GetMembers = "getMembers"
 
@@ -1526,6 +1529,37 @@ func init() {
 			return false, nil, utils.Error("no value(members) found")
 		}),
 		nc_desc("获取输入指令的成员指令，一般说的是如果这个指令是一个对象，可以通过这个指令获取这个对象的某个特定的成员。"),
+	)
+
+	registerNativeCall(
+		NativeCall_GetMemberKey,
+		nc_func(func(v sfvm.Values, frame *sfvm.SFFrame, _ *sfvm.NativeCallActualParams) (bool, sfvm.Values, error) {
+			var keys sfvm.Values
+			v.Recursive(func(operator sfvm.ValueOperator) error {
+				val, ok := operator.(*Value)
+				if !ok || val.IsNil() || val.getValue() == nil {
+					return nil
+				}
+				// Keep the key of the actual read even if this value was
+				// subsequently stored as a member of a different object.
+				var key *Value
+				if member, ok := ssa.ToParameterMember(val.getValue()); ok {
+					if k, found := member.GetValueById(member.MemberCallKey); found {
+						key = val.NewValue(k)
+					}
+				} else {
+					key = val.GetKey()
+				}
+				if !key.IsNil() {
+					key.AppendPredecessor(val, frame.WithPredecessorContext(NativeCall_GetMemberKey))
+					sfvm.MergeAnchor(val, key)
+					keys = append(keys, key)
+				}
+				return nil
+			})
+			return len(keys) > 0, keys, nil
+		}),
+		nc_desc("获取成员访问的下标或属性名对应的 SSA 指令。"),
 	)
 
 	registerNativeCall(

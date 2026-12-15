@@ -209,6 +209,12 @@ func (s *SyntaxFlowVirtualMachine) SetConfig(config *Config) {
 }
 
 func (frame *SFFrame) Feed(i Values, opt ...Option) (*SFFrameResult, error) {
+	// Subqueries can share this config. Restore the lexical environment
+	// on every exit, including cancellation and errors.
+	if c := frame.config; c != nil && len(opt) != 0 {
+		vars, outer := c.initialContextVars, c.inherited
+		defer func() { c.initialContextVars, c.inherited = vars, outer }()
+	}
 	for _, o := range opt {
 		o(frame.config)
 	}

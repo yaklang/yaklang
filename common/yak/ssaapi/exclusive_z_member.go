@@ -40,6 +40,27 @@ func isBlueprintValue(v *Value) bool {
 	return ok
 }
 
+// These values have distinct field stores, including a pointer's synthetic
+// pointee. A class container can share the type of an instance but has no
+// per-instance storage.
+func isRecordInstance(v *Value) bool {
+	typ := v.GetType()
+	if utils.IsNil(typ) {
+		return false
+	}
+	raw := GetBareType(typ)
+	if !utils.IsNil(raw) {
+		switch raw.GetTypeKind() {
+		case ssa.ObjectTypeKind:
+			return v.IsMake() && v.ParentProgram != nil && v.ParentProgram.GetLanguage() == ssaconfig.TS
+		case ssa.PointerKind, ssa.TupleTypeKind, ssa.StructTypeKind:
+			return true
+		}
+	}
+	bp, ok := ssa.ToClassBluePrintType(raw)
+	return ok && (utils.IsNil(bp.Container()) || bp.Container().GetId() != v.GetId())
+}
+
 // isCollectionLikeValue reports whether a value is an array/slice/map style
 // container whose "members" are positional or keyed elements rather than named
 // fields. A member read on such a value (e.g. `data.toString()` on a char[])
@@ -199,10 +220,34 @@ func (v *Value) returnSlot(key ssa.Value, count int) (int, bool) {
 	return int(index), index >= 0 && index < int64(count)
 }
 
+// Indexed factories remain visible calls with concrete positional
+// members. A later read of an opaque result is not a factory element.
+func sequenceCall(v ssa.Value) bool {
+	call, ok := ssa.ToCall(v)
+	return ok && call != nil && call.IsSequenceFactory
+}
+
 // A single aggregate occupies one return slot but can have many
 // independent members. Resolve the member without conflating its index
 // with the slot number. Negative offsets from the end are Python-specific.
 func (v *Value) returnedMember(result, key ssa.Value) (ssa.Value, bool) {
+	if sequenceCall(result) {
+		if _, known := projectionIndex(key); !known {
+			return nil, false
+		}
+		item, ok := ssa.GetLatestMemberByKey(result, key)
+		if ok && !utils.IsNil(item) && !isReturnFieldRead(result.GetId(), item) {
+			return item, true
+		}
+		return nil, false
+	}
+	if returnedInstance(result) && ssa.IsConstInst(key) {
+		field, known := ssa.GetLatestMemberByKey(result, key)
+		if known && !isReturnFieldRead(result.GetId(), field) {
+			return field, true
+		}
+		return nil, false
+	}
 	seq, ok := ssa.ToMake(result)
 	if !ok {
 		return nil, false
@@ -238,11 +283,36 @@ func (v *Value) returnedMember(result, key ssa.Value) (ssa.Value, bool) {
 // The object stack for f()[i][j] holds the read of f()[i] on top of
 // the read of its child. Only consume a child if the owners line up.
 func (v *Value) projectedReturn(actx *AnalyzeContext, result ssa.Value, key *Value) *Value {
+	if actx.HasUntilNode() && v.runtimeCtx != nil {
+		if site, ok := v.GetContextValue(ANALYZE_RUNTIME_CTX_TOPDEF_CALL_ENTRY); ok && site != nil {
+			if selected := site.returnedSequenceElement(nil, key.getValue()); selected != nil {
+				return v.NewValue(selected)
+			}
+			if actual := actx.returnedArgument(result, site); actual != nil {
+				if target := goReturnedRecord(actual, result, site); target != nil && ssa.GetKeyString(key.getValue()) != "@value" && ssa.GetKeyString(key.getValue()) != "@pointer" {
+					result = target
+				} else if _, present := v.returnedMember(actual, key.getValue()); present {
+					if v.ParentProgram == nil || v.ParentProgram.GetLanguage() != ssaconfig.GO || actx._objectStack.Len() <= 1 {
+						return v.NewValue(result)
+					}
+					result = actual
+				}
+			}
+		}
+	}
+	if sequenceCall(result) {
+		if selected, ok := v.returnedMember(result, key.getValue()); ok {
+			return v.NewValue(selected)
+		}
+	}
 	if call, ok := ssa.ToCall(result); ok {
 		// Only forward the projection into a resolved wrapper. An opaque
 		// call has no return slots and would join unrelated arguments.
-		callee, _ := actx.getResolvedValue(call, call.Method)
-		if fn, ok := ssa.ToFunction(callee); ok && !fn.IsExtern() {
+		callee, ok := actx.getResolvedValue(call, call.Method)
+		if !ok || utils.IsNil(callee) {
+			return nil
+		}
+		if fn := actx.resolveCallable(call, callee); fn != nil && !fn.IsExtern() {
 			return v.NewValue(call).SetContextValue(ANALYZE_RUNTIME_CTX_TOPDEF_CALL_ENTRY_TRACE_INDEX, key)
 		}
 		return nil
@@ -252,10 +322,14 @@ func (v *Value) projectedReturn(actx *AnalyzeContext, result ssa.Value, key *Val
 		return nil
 	}
 	parent := actx.CurrentObjectStack()
-	for depth := 1; parent != nil && depth < actx._objectStack.Len() && selected.GetOpcode() == ssa.SSAOpcodeMake; depth++ {
+	for depth := 1; parent != nil && depth < actx._objectStack.Len() && (selected.GetOpcode() == ssa.SSAOpcodeMake || returnedInstance(selected)); depth++ {
 		child := actx._objectStack.PeekN(depth)
 		if child == nil || !ValueCompare(parent.member, child.object) {
 			break
+		}
+		if ssa.GetKeyString(child.key.getValue()) == "@value" && ssa.IsPointerLike(selected.GetProgram(), selected.GetId()) && len(selected.GetMembersByKeyString("@value")) == 0 {
+			parent = child
+			continue
 		}
 		next, ok := v.returnedMember(selected, child.key.getValue())
 		if !ok {
@@ -282,7 +356,7 @@ func (i *Value) indexedReturns(actx *AnalyzeContext, inst *ssa.Function, key *Va
 			continue
 		}
 		ret, ok := ssa.ToReturn(retInst)
-		if !ok {
+		if !ok || actx.excludedByGuard(ret) {
 			continue
 		}
 		if len(ret.Results) == 1 {
@@ -333,4 +407,100 @@ func (i *Value) indexedReturns(actx *AnalyzeContext, inst *ssa.Function, key *Va
 
 	}
 	return traceRets
+}
+
+// Resolve a returned parameter through the current call snapshots only.
+// A getter inside a wrapper can return a field of the wrapper's argument.
+// Use this to choose a projection, but keep the formal in the trace.
+func (a *AnalyzeContext) returnedArgument(result ssa.Value, site *Value) ssa.Value {
+	index := 0
+	if top := a.peekCause(); top != nil && top.GetId() == site.GetId() {
+		index++
+	}
+	for site != nil && result != nil {
+		call, ok := ssa.ToCall(site.getValue())
+		if !ok {
+			return nil
+		}
+		result = a.actualArgument(result, call)
+		if result == nil {
+			return nil
+		}
+		if _, ok := ssa.ToMake(result); ok || returnedInstance(result) {
+			return result
+		}
+		if index >= a.causeStack.Len() {
+			return nil
+		}
+		site = a.causeStack.PeekN(index)
+		index++
+	}
+	return nil
+}
+
+func returnedInstance(raw ssa.Value) bool {
+	if u, ok := ssa.ToUndefined(raw); ok && u != nil && u.Kind == ssa.UndefinedAggregateCopy {
+		return true
+	}
+	return !utils.IsNil(raw) && raw.GetOpcode() == ssa.SSAOpcodeCall && raw.GetType() != nil && raw.GetType().GetTypeKind() == ssa.ClassBluePrintTypeKind
+}
+
+// Go may lower an implicit field selection on a returned pointer as
+// a direct read. Walk only unique, pre-existing synthetic addresses.
+// Ambiguous stores or cycles must not select an arbitrary pointee.
+func goReturnedRecord(actual, result ssa.Value, site *Value) ssa.Value {
+	if site == nil || site.ParentProgram == nil || site.ParentProgram.GetLanguage() != ssaconfig.GO || utils.IsNil(result) || utils.IsNil(actual) {
+		return nil
+	}
+	shape := ssa.UnderlyingObjectType(result.GetType())
+	if shape == nil || shape.Kind != ssa.StructTypeKind {
+		return nil
+	}
+	val := actual
+	for val.GetType() != nil && val.GetType().GetTypeKind() == ssa.PointerKind {
+		if _, ok := ssa.ToMake(val); !ok {
+			return nil
+		}
+		members := val.GetMembersByKeyString("@value")
+		if len(members) != 1 || utils.IsNil(members[0]) || members[0].GetId() >= val.GetId() {
+			return nil
+		}
+		val = members[0]
+	}
+	if _, ok := ssa.ToMake(val); ok && !ssa.SameValue(val, actual) {
+		return val
+	}
+	return nil
+}
+
+func (a *AnalyzeContext) actualArgument(formal ssa.Value, call *ssa.Call) ssa.Value {
+	if pm, ok := ssa.ToParameterMember(formal); ok {
+		value, _ := pm.GetActualCallParam(call)
+		return value
+	}
+	p, ok := ssa.ToParameter(formal)
+	if !ok || p.IsFreeValue || p.FormalParameterIndex < 0 || p.FormalParameterIndex >= len(call.Args) {
+		return nil
+	}
+	value, _ := a.getResolvedValue(call, call.Args[p.FormalParameterIndex])
+	return value
+}
+
+func (v *Value) returnedSequenceElement(owner, key ssa.Value) ssa.Value {
+	if v.ParentProgram == nil || v.ParentProgram.GetLanguage() != ssaconfig.SCALA {
+		return nil
+	}
+	index, ok := projectionIndex(key)
+	if !ok {
+		return nil
+	}
+	root, slot, known := ssa.ReturnedSequence(v.getValue(), index)
+	if !known || owner != nil && !ssa.SameValue(root, owner) {
+		return nil
+	}
+	items := root.GetMembersByKeyString(strconv.FormatInt(slot, 10))
+	if len(items) != 1 || items[0] == nil || items[0].GetId() >= v.GetId() || isReturnFieldRead(root.GetId(), items[0]) {
+		return nil
+	}
+	return items[0]
 }

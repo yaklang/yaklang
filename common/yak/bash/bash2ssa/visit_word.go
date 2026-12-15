@@ -271,9 +271,13 @@ func (ab *astBuilder) buildParamExp(exp *syntax.ParamExp) ssa.Value {
 		value = ab.parameterOperator(name, value, exp.Exp)
 	}
 	if exp.Slice != nil {
-		// TODO(ssa-bash): slicing and replacement expansions evaluate their operands but return the whole value.
+		// A specified zero length differs from an omitted length. Other
+		// dynamic slices still conservatively depend on the entire value.
 		ab.buildArithm(exp.Slice.Offset)
 		ab.buildArithm(exp.Slice.Length)
+		if exp.Slice.Length != nil && absentOrZero(exp.Slice.Length) {
+			return ab.EmitConstInst("")
+		}
 	}
 	if exp.Repl != nil {
 		ab.buildWord(exp.Repl.Orig)
@@ -364,10 +368,19 @@ func (ab *astBuilder) buildArithm(expr syntax.ArithmExpr) ssa.Value {
 		if name, ok := ab.dynamicOps[e]; ok {
 			return ab.intrinsic("arith.dynamic", ab.buildArithm(e.X), ab.readOrCreate(name), ab.buildArithm(e.Y))
 		}
-		if e.Op == syntax.Assgn {
-			if name, ok := arithmeticVariableName(e.X); ok {
+		if op, assign := arithmAssignOp(e.Op); assign {
+			if place, ok := ab.arithmeticPlace(e.X); ok {
+				var left ssa.Value
+				if op != ssa.OpNone {
+					left = ab.readPlace(place)
+				}
 				v := ab.buildArithm(e.Y)
-				ab.put(name, v)
+				if !utils.IsNil(left) && !utils.IsNil(v) {
+					if merged := ab.EmitBinOp(op, left, v); !utils.IsNil(merged) {
+						v = merged
+					}
+				}
+				ab.writePlace(place, v)
 				return v
 			}
 		}
@@ -378,22 +391,6 @@ func (ab *astBuilder) buildArithm(expr syntax.ArithmExpr) ssa.Value {
 		}
 		if utils.IsNil(right) {
 			return left
-		}
-		if assignOp, ok := arithmAssignOp(e.Op); ok {
-			if name, ok := arithmeticVariableName(e.X); ok {
-				value := right
-				if assignOp != ssa.OpNone {
-					if old := ab.ReadValue(name); !utils.IsNil(old) {
-						if merged := ab.EmitBinOp(assignOp, ab.number(old), right); !utils.IsNil(merged) {
-							value = merged
-						}
-					}
-				}
-				if variable := ab.CreateVariable(name); variable != nil {
-					ab.AssignVariable(variable, value)
-				}
-				return value
-			}
 		}
 		if op, ok := arithmBinOp(e.Op); ok {
 			return ab.EmitBinOp(op, left, right)
@@ -411,14 +408,17 @@ func (ab *astBuilder) buildArithmWord(word *syntax.Word) ssa.Value {
 	if word == nil {
 		return nil
 	}
+	if raw := ab.dynamicOperands[word]; strings.Contains(raw, "#") {
+		return ab.arithmeticRadix(raw)
+	}
+	if place, ok := ab.arithmeticPlace(word); ok {
+		return ab.readPlace(place)
+	}
 	if name, ok := staticWord(word); ok {
 		name = strings.TrimSpace(name)
 		if name != "" {
 			if number, err := strconv.ParseInt(name, 0, 64); err == nil {
 				return ab.EmitConstInst(number)
-			}
-			if syntax.ValidName(name) {
-				return ab.number(ab.readOrCreate(name))
 			}
 		}
 	}
@@ -431,12 +431,11 @@ func (ab *astBuilder) buildArithmStep(step *syntax.UnaryArithm) ssa.Value {
 	if step == nil {
 		return nil
 	}
-	name, ok := arithmeticVariableName(step.X)
+	place, ok := ab.arithmeticPlace(step.X)
 	if !ok {
-		ab.buildArithm(step.X)
-		return nil
+		return ab.buildArithm(step.X)
 	}
-	old := ab.number(ab.readOrCreate(name))
+	old := ab.readPlace(place)
 	if utils.IsNil(old) {
 		return nil
 	}
@@ -448,7 +447,7 @@ func (ab *astBuilder) buildArithmStep(step *syntax.UnaryArithm) ssa.Value {
 	if utils.IsNil(value) {
 		value = old
 	}
-	ab.put(name, value)
+	ab.writePlace(place, value)
 	if step.Post {
 		return old
 	}

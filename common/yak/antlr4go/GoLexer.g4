@@ -60,6 +60,11 @@ lexer grammar GoLexer;
 options {
 }
 
+@lexer::structmembers {
+    insertSemi bool
+    pendingSemi antlr.Token
+}
+
 // Keywords
 
 BREAK       : 'break';
@@ -165,7 +170,8 @@ fragment HEX_MANTISSA:
 
 fragment HEX_EXPONENT: [pP] [+-]? DECIMALS;
 
-IMAGINARY_LIT: (DECIMAL_LIT | BINARY_LIT | OCTAL_LIT | HEX_LIT | FLOAT_LIT) 'i';
+// In a decimal imaginary literal even a leading zero denotes base ten.
+IMAGINARY_LIT: (DECIMALS | BINARY_LIT | OCTAL_LIT | HEX_LIT | FLOAT_LIT) 'i';
 
 // Rune literals
 BYTE_VALUE: OCTAL_BYTE_VALUE | HEX_BYTE_VALUE;
@@ -189,7 +195,7 @@ RAW_CHAR_LIT           : '\'' (~['\\] | ESCAPED_VALUE)? '\'';
 // Hidden tokens
 
 WSI : [ \t\r]+ -> skip;
-EOS : ([\t\r\n ;]+);
+EOS : [\t\r\n ]+;
 
 COMMENT      : '/*' .*? '*/' -> channel(HIDDEN);
 LINE_COMMENT : '//' ~[\r\n]* -> channel(HIDDEN);

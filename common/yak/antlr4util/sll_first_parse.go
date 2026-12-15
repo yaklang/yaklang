@@ -186,9 +186,11 @@ func parseASTWithSLLFirst[L antlr.Lexer, P antlr.Parser, T any](
 		slabSize := min(1024, 32*(1+len(src)/192))
 		tfSetter.SetTokenFactory(antlr.NewArenaTokenFactory(slabSize))
 	}
-	errListener := NewErrorListener()
+	// The lexer runs once. Speculative parser diagnostics can be discarded
+	// on retry, but the same token stream cannot reproduce lexer errors.
+	lexErrors := NewErrorListener()
 	lexer.RemoveErrorListeners()
-	lexer.AddErrorListener(errListener)
+	lexer.AddErrorListener(lexErrors)
 	if setupLexer != nil {
 		setupLexer(lexer)
 	}
@@ -229,9 +231,9 @@ func parseASTWithSLLFirst[L antlr.Lexer, P antlr.Parser, T any](
 					}
 					// ANTLR 4.13.1 ParseCancellationException.GetMessage() panics with
 					// "implement me" (upstream bug, see antlr/antlr4#4603). When running
-					// under BailErrorStrategy (SLL stage), such panics originate from the
+					// under BailErrorStrategy, such panics originate from the
 					// bail-out path and should be treated as cancellation, not propagated.
-					if s, ok := r.(string); ok && s == "implement me" && predictionMode == antlr.PredictionModeSLL {
+					if s, ok := r.(string); ok && s == "implement me" && isBailStrategy(errHandler) {
 						cancelled = true
 						return
 					}
@@ -255,7 +257,7 @@ func parseASTWithSLLFirst[L antlr.Lexer, P antlr.Parser, T any](
 		if statsEnabled {
 			atomic.AddUint64(&sllFirstLLOnly, 1)
 		}
-		ast, err, _, _, parser := run(antlr.PredictionModeLL, antlr.NewDefaultErrorStrategy(), errListener)
+		ast, err, _, _, parser := run(antlr.PredictionModeLL, antlr.NewDefaultErrorStrategy(), lexErrors)
 		finish(parser)
 		return ast, err
 	}
@@ -263,13 +265,13 @@ func parseASTWithSLLFirst[L antlr.Lexer, P antlr.Parser, T any](
 	if statsEnabled {
 		atomic.AddUint64(&sllFirstSLLAttempts, 1)
 	}
-	ast, err, cancelled, sllElapsed, sllParser := run(antlr.PredictionModeSLL, NewBailErrorStrategy(), errListener)
+	ast, err, cancelled, sllElapsed, sllParser := run(antlr.PredictionModeSLL, NewBailErrorStrategy(), NewErrorListener())
 	if observer := sllFirstAttemptObserver.Load(); observer != nil {
 		(*observer)(SLLFirstAttempt{Parser: sllParser, Tree: ast, Error: err, Cancelled: cancelled})
 	}
 	if !cancelled && err == nil {
 		finish(sllParser)
-		return ast, nil
+		return ast, lexErrors.Error()
 	}
 
 	if statsEnabled {
@@ -298,13 +300,30 @@ func parseASTWithSLLFirst[L antlr.Lexer, P antlr.Parser, T any](
 	tokenStream.Fill()
 	tokenStream.Seek(0)
 
-	llListener := NewErrorListener()
-	lexer.RemoveErrorListeners()
-	lexer.AddErrorListener(llListener)
-	ast, err, _, llElapsed, llParser := run(antlr.PredictionModeLL, antlr.NewDefaultErrorStrategy(), llListener)
+	// An opt-in parser can use full context for the ambiguous decisions
+	// and local predictions for the rest. Retry without shortcuts on the
+	// first error so recovery and diagnostics always use the full ATN.
+	if parser, ok := any(sllParser).(interface{ SupportsFastLL() bool }); ok && parser.SupportsFastLL() && !diagnosticEnabled {
+		fastTree, fail, cancel, fastElapsed, fastParser := run(antlr.PredictionModeLL, NewBailErrorStrategy(), NewErrorListener())
+		if !cancel && fail == nil {
+			finish(fastParser)
+			if shouldLogFallback {
+				log.Infof("[antlr-sll-first] LL completed: src_len=%d ll_elapsed=%s reused_tokens=1 fast=1", len(src), fastElapsed)
+			}
+			return fastTree, lexErrors.Error()
+		}
+		DetachParserATNSimulatorCaches(fastParser)
+		tokenStream.Seek(0)
+	}
+	ast, err, _, llElapsed, llParser := run(antlr.PredictionModeLL, antlr.NewDefaultErrorStrategy(), lexErrors)
 	finish(llParser)
 	if shouldLogFallback {
 		log.Infof("[antlr-sll-first] LL completed: src_len=%d ll_elapsed=%s reused_tokens=1", len(src), llElapsed)
 	}
 	return ast, err
+}
+
+func isBailStrategy(handler antlr.ErrorStrategy) bool {
+	s, ok := handler.(interface{ BailsOnSyntaxError() bool })
+	return ok && s.BailsOnSyntaxError()
 }

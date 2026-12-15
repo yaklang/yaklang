@@ -116,7 +116,7 @@ case_clause
     ;
 
 case_pattern
-    : test
+    : test (AS {!this.IsSoftKeyword("_")}? name)?
     | star_expr
     ;
 
@@ -128,7 +128,8 @@ except_clause
             {this.CheckVersion(2)}? COMMA name {this.SetVersion(2);}
             | {this.CheckVersion(3)}? AS name {this.SetVersion(3);}
         )?
-    )? COLON suite
+        | {this.CheckVersion(3)}? STAR test (AS name)? {this.SetVersion(3);}
+    )? {this.CheckExceptGroup();} COLON suite
     ;
 
 classdef
@@ -140,7 +141,15 @@ funcdef
     ;
 
 type_params
-    : OPEN_BRACKET name (COMMA name)* CLOSE_BRACKET
+    : OPEN_BRACKET (
+        name (COLON test)? (ASSIGN test)?
+        | STAR name (ASSIGN (test | star_expr))?
+        | POWER name (ASSIGN test)?
+    ) (COMMA (
+        name (COLON test)? (ASSIGN test)?
+        | STAR name (ASSIGN (test | star_expr))?
+        | POWER name (ASSIGN test)?
+    ))* COMMA? CLOSE_BRACKET
     ;
 
 // python 3 paramters
@@ -170,7 +179,7 @@ def_parameter
     ;
 
 named_parameter
-    : name (COLON test)?
+    : name (COLON (test | {this.InVarArgs()}? star_expr))?
     ;
 
 simple_stmt
@@ -180,7 +189,7 @@ simple_stmt
 // TODO 1: left part augmented assignment should be `test` only, no stars or lists
 // TODO 2: semantically annotated declaration is not an assignment
 small_stmt
-    : {this.IsSoftKeyword("type")}? NAME name ASSIGN test # type_stmt
+    : {this.IsSoftKeyword("type")}? NAME name type_params? ASSIGN test # type_stmt
     | testlist_star_expr assign_part? # expr_stmt
     | {this.CheckVersion(2)}? PRINT (
         (test (COMMA test)* COMMA?)
@@ -217,7 +226,7 @@ star_expr
 assign_part
     // if left expression in assign is bool literal, it's mean that is Python 2 here
     : ASSIGN (testlist_star_expr (ASSIGN testlist_star_expr)* (ASSIGN yield_expr)? | yield_expr)
-    | {this.CheckVersion(3)}? COLON test (ASSIGN testlist)? {this.SetVersion(3);} // annassign Python3 rule
+    | {this.CheckVersion(3)}? COLON test (ASSIGN (testlist | yield_expr))? {this.SetVersion(3);} // annassign Python3 rule
     | op = (
         ADD_ASSIGN
         | SUB_ASSIGN
@@ -424,6 +433,7 @@ subscriptlist
 
 subscript
     : ELLIPSIS
+    | star_expr
     | test (COLON test? sliceop?)?
     | COLON test? sliceop?
     ;
@@ -434,7 +444,7 @@ sliceop
     ;
 
 comp_for
-    : FOR exprlist IN logical_test comp_iter?
+    : ASYNC? FOR exprlist IN logical_test comp_iter?
     ;
 
 comp_iter

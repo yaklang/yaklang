@@ -6,6 +6,16 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
+func (y *builder) branchLevel(expr phpparser.IExpressionContext) int {
+	if expr == nil {
+		return 1
+	}
+	if n, ok := ssa.EvalConstIntValue(y.VisitExpression(expr)); ok && n > 0 && int64(int(n)) == n {
+		return int(n)
+	}
+	return 0
+}
+
 func (y *builder) VisitBreakStatement(raw phpparser.IBreakStatementContext) interface{} {
 	if y == nil || raw == nil || y.IsStop() {
 		return nil
@@ -17,8 +27,13 @@ func (y *builder) VisitBreakStatement(raw phpparser.IBreakStatementContext) inte
 	if i == nil {
 		return nil
 	}
-	if !y.Break() {
-		y.NewError(ssa.Error, "break statement not in loop or switch: raw %v", i.GetText())
+	if !y.BreakLevel(y.branchLevel(i.Expression())) {
+		// Keep the existing diagnostic tag for unqualified breaks.
+		var tag ssa.ErrorTag = "break"
+		if i.Expression() == nil {
+			tag = "break statement not in loop or switch: raw %v"
+		}
+		y.NewError(ssa.Error, tag, "no matching target for %s", i.GetText())
 	}
 	return nil
 }
@@ -56,24 +71,12 @@ func (y *builder) VisitYieldExpression(raw phpparser.IYieldExpressionContext) ss
 		return nil
 	}
 
-	if i.From() != nil {
-		// yield from expression
-		key := y.VisitExpression(i.Expression(0))
-		_ = key
-		return nil // NewIterator nil
+	// Evaluate key and payload in source order. The value of the expression
+	// comes from the resumer or the delegated generator's return.
+	for _, expr := range i.AllExpression() {
+		y.VisitExpression(expr)
 	}
-
-	key := y.VisitExpression(i.Expression(0))
-	if i.DoubleArrow() != nil {
-		// yield key => value
-		val := y.VisitExpression(i.Expression(1))
-		_ = key
-		_ = val
-		return nil
-	}
-
-	// yield key;
-	return nil
+	return y.EmitUndefined("yield.result")
 }
 
 func (y *builder) VisitGotoStatement(raw phpparser.IGotoStatementContext) interface{} {

@@ -15,12 +15,25 @@ import (
 // Blueprint API. Blueprint.Constructor intentionally exposes only one magic
 // method, while C# needs the complete overload set for new/base/this calls.
 type csharpConstructorRegistry struct {
-	mu         sync.RWMutex
-	entries    map[*ssa.Blueprint][]csharpConstructor
-	declared   map[*ssa.Blueprint]struct{}
-	methods    map[csharpMethodKey][]csharpMethod
-	methodKeys map[*ssa.Function]csharpMethodKey
-	overrides  map[csharpMethodEdge]struct{}
+	structPlans         map[*ssa.Function]*structPlan
+	pendingStructWrites map[csharpDeclaredValueKey]*structPlan
+
+	mu       sync.RWMutex
+	entries  map[*ssa.Blueprint][]csharpConstructor
+	declared map[*ssa.Blueprint]csharpSourceType
+	// Linking an override may trigger lazy builds. Traverse source types
+	// and overload groups in declaration order, including partial classes.
+	declarations   []*ssa.Blueprint
+	instanceGroups map[string][]csharpMethodKey
+	methods        map[csharpMethodKey][]csharpMethod
+	extensions     map[string][]csharpExtension
+	methodKeys     map[*ssa.Function]csharpMethodKey
+	overrides      map[csharpMethodEdge]struct{}
+}
+
+type csharpSourceType struct {
+	isStruct bool
+	fields   map[string]bool
 }
 
 type csharpConstructor struct {
@@ -90,8 +103,13 @@ func (r *csharpConstructorRegistry) reset() {
 	}
 	r.mu.Lock()
 	r.entries = make(map[*ssa.Blueprint][]csharpConstructor)
-	r.declared = make(map[*ssa.Blueprint]struct{})
+	r.declarations = nil
+	r.pendingStructWrites = nil
+	r.structPlans = nil
+	r.instanceGroups = nil
+	r.declared = make(map[*ssa.Blueprint]csharpSourceType)
 	r.methods = make(map[csharpMethodKey][]csharpMethod)
+	r.extensions = nil
 	r.methodKeys = make(map[*ssa.Function]csharpMethodKey)
 	r.overrides = make(map[csharpMethodEdge]struct{})
 	r.mu.Unlock()
@@ -107,9 +125,12 @@ func (r *csharpConstructorRegistry) markDeclared(class *ssa.Blueprint) {
 	}
 	r.mu.Lock()
 	if r.declared == nil {
-		r.declared = make(map[*ssa.Blueprint]struct{})
+		r.declared = make(map[*ssa.Blueprint]csharpSourceType)
 	}
-	r.declared[class] = struct{}{}
+	if _, ok := r.declared[class]; !ok {
+		r.declared[class] = csharpSourceType{}
+		r.declarations = append(r.declarations, class)
+	}
 	r.mu.Unlock()
 }
 
@@ -155,8 +176,8 @@ func (r *csharpConstructorRegistry) register(class *ssa.Blueprint, function *ssa
 				name:   identText(parameterArray.Identifier()),
 				params: true,
 			}
-			if parameterArray.Array_type() != nil {
-				item.typeName = parameterArray.Array_type().GetText()
+			if parameterArray.Type_() != nil {
+				item.typeName = parameterArray.Type_().GetText()
 			}
 			entry.parameters = append(entry.parameters, item)
 			entry.variadic = true
@@ -198,8 +219,8 @@ func csharpParameterMetadata(raw csharpparser.IParameter_listContext) []csharpCo
 			name:   identText(parameterArray.Identifier()),
 			params: true,
 		}
-		if parameterArray.Array_type() != nil {
-			item.typeName = parameterArray.Array_type().GetText()
+		if parameterArray.Type_() != nil {
+			item.typeName = parameterArray.Type_().GetText()
 		}
 		parameters = append(parameters, item)
 	}
@@ -219,7 +240,7 @@ func csharpFixedParameterModifier(parameter *csharpparser.Fixed_parameterContext
 		return ""
 	}
 	switch {
-	case mode.KW_REF() != nil:
+	case mode.Ref_kind() != nil:
 		return "ref"
 	case mode.KW_OUT() != nil:
 		return "out"
@@ -265,6 +286,12 @@ func (r *csharpConstructorRegistry) registerMethodMetadata(class *ssa.Blueprint,
 		r.methodKeys = make(map[*ssa.Function]csharpMethodKey)
 	}
 	first := len(r.methods[key]) == 0
+	if first && !static {
+		if r.instanceGroups == nil {
+			r.instanceGroups = make(map[string][]csharpMethodKey)
+		}
+		r.instanceGroups[name] = append(r.instanceGroups[name], key)
+	}
 	if method.partial {
 		signature := csharpMethodSignature(method)
 		for index, existing := range r.methods[key] {
@@ -585,26 +612,28 @@ func (r *csharpConstructorRegistry) linkVirtualOverrides(base csharpMethod) {
 		return
 	}
 	base.key.class.Build()
-	r.mu.RLock()
+	isInterface := base.key.class.IsInterface()
+	var declared []*ssa.Blueprint
 	var candidates []csharpMethod
-	methodsByClass := make(map[*ssa.Blueprint][]csharpMethod)
-	for key, group := range r.methods {
-		if key.static || key.name != base.key.name {
-			continue
-		}
-		copied := append([]csharpMethod(nil), group...)
-		methodsByClass[key.class] = copied
-		if key.class != base.key.class {
-			candidates = append(candidates, copied...)
-		}
+	var methodsByClass map[*ssa.Blueprint][]csharpMethod
+	r.mu.RLock()
+	groups := r.instanceGroups[base.key.name]
+	if isInterface {
+		// Append-only prefix. Build outside the lock, since it can register
+		// additional methods. A partial method can replace a slot in a group.
+		declared = r.declarations
+		methodsByClass = make(map[*ssa.Blueprint][]csharpMethod, len(groups))
 	}
-	declared := make([]*ssa.Blueprint, 0, len(r.declared))
-	for class := range r.declared {
-		declared = append(declared, class)
+	for _, key := range groups {
+		if isInterface {
+			methodsByClass[key.class] = append([]csharpMethod(nil), r.methods[key]...)
+		} else if key.class != base.key.class {
+			candidates = append(candidates, r.methods[key]...)
+		}
 	}
 	r.mu.RUnlock()
 	baseSignature := csharpMethodSignature(base)
-	if base.key.class.IsInterface() {
+	if isInterface {
 		for _, concrete := range declared {
 			if concrete == nil || concrete.IsInterface() {
 				continue
@@ -1114,15 +1143,41 @@ func (b *singleFileBuilder) projectConstructorReceiverState(call *ssa.Call, rece
 	if b == nil || call == nil || utils.IsNil(receiver) {
 		return
 	}
+	method, _ := call.GetValueById(call.Method)
+	callee := csharpResolvedFunction(method)
+	site := call.GetId()
+	if prior, ok := ssa.ToCall(receiver); ok && callee != nil && prior.GetFunc() != nil && prior.GetFunc().GetId() == callee.GetId() {
+		site = prior.GetId()
+	}
+	bound := false
 	for _, pair := range ssa.GetLastWinsMemberPairs(receiver) {
 		if utils.IsNil(pair.Key) || utils.IsNil(pair.Member) {
 			continue
+		}
+		if !bound {
+			call.BindInput(ssa.ProjectedReceiverBinding, receiver)
+			bound = true
 		}
 		// Use an ordinary member-variable assignment, not only an object-pair
 		// annotation. Call argument/member binding consults the caller scope by
 		// `#callID.key`, and returned class values export those variables as
 		// CallMemberCall side effects for factory-style wrappers.
-		b.AssignVariable(b.CreateMemberCallVariable(call, pair.Key), pair.Member)
+		value := pair.Member
+		// Both a constructor loaded from storage and a constructor inside a
+		// factory can retain a formal as the effect's value. Only bind an
+		// effect originating at this site and owned by this callee.
+		if effect, ok := ssa.ToSideEffect(value); ok && effect.CallSite == site && callee != nil {
+			input, _ := effect.GetValueById(effect.Value)
+			if !utils.IsNil(input) && input.GetFunc() != nil && input.GetFunc().GetId() == callee.GetId() {
+				actual := csharpMethodCallValue(call, input)
+				if !utils.IsNil(actual) && actual.GetId() != input.GetId() {
+					if bound := b.EmitSideEffect(ssa.GetKeyString(pair.Key), call, actual); bound != nil {
+						value = bound
+					}
+				}
+			}
+		}
+		b.AssignVariable(b.CreateMemberCallVariable(call, pair.Key), value)
 	}
 }
 
@@ -1509,6 +1564,48 @@ func csharpProgramStaticRoots(program *ssa.Program) csharpStaticRoots {
 	return roots
 }
 
+// Effects emitted for a unique method call are materialized at the
+// call site for ordinary reads. The summary solver transfers the same
+// write from the callee. Inserting it as a new local write at every
+// nesting level duplicates the entire call tree. Only skip an exact
+// projection, never a user store of its result into another field.
+const methodStaticPrefix = "method.static."
+
+func projectedStaticWrite(value ssa.Value, signature string) bool {
+	var site int64
+	matches := func(v ssa.Value) bool {
+		effect, ok := ssa.ToSideEffect(v)
+		if !ok || effect.GetName() != methodStaticPrefix+signature || effect.CallSite <= 0 {
+			return false
+		}
+		if site != 0 {
+			return site == effect.CallSite
+		}
+		raw, _ := effect.GetValueById(effect.CallSite)
+		call, ok := ssa.ToCall(raw)
+		if !ok {
+			return false
+		}
+		method, _ := call.GetValueById(call.Method)
+		fn := csharpResolvedFunction(method)
+		if fn == nil || fn.IsExtern() {
+			return false
+		}
+		site = effect.CallSite
+		return true
+	}
+	if phi, ok := ssa.ToPhi(value); ok {
+		for _, id := range phi.Edge {
+			edge, ok := phi.GetValueById(id)
+			if !ok || !matches(edge) {
+				return false
+			}
+		}
+		return len(phi.Edge) > 0
+	}
+	return matches(value)
+}
+
 func csharpDirectStaticWrites(function *ssa.Function, programRoots map[*ssa.Program]csharpStaticRoots) map[string]*csharpMethodStaticWrite {
 	writes := make(map[string]*csharpMethodStaticWrite)
 	localRoots := make(csharpStaticRoots)
@@ -1557,30 +1654,32 @@ func csharpDirectStaticWrites(function *ssa.Function, programRoots map[*ssa.Prog
 		return nil
 	}
 	walkCSharpFunctionAssignments(function, func(value ssa.Value, variable *ssa.Variable) {
-		if variable == nil || !variable.IsMemberCall() {
+		object, key, known := variable.MemberAssignment()
+		if !known {
 			return
 		}
-		object, key := variable.GetMemberCall()
 		for _, root := range staticPaths(object) {
 			write := &csharpMethodStaticWrite{object: root.object, path: root.path, key: key}
 			signature := csharpStaticWriteSignature(write)
 			if signature == "" {
 				continue
 			}
-			if existing := writes[signature]; existing != nil {
-				write = existing
-			} else {
-				writes[signature] = write
-			}
-			duplicate := false
-			for _, existing := range write.values {
-				if existing.GetId() == value.GetId() {
-					duplicate = true
-					break
+			if !projectedStaticWrite(value, signature) {
+				if existing := writes[signature]; existing != nil {
+					write = existing
+				} else {
+					writes[signature] = write
 				}
-			}
-			if !duplicate {
-				write.values = append(write.values, value)
+				duplicate := false
+				for _, existing := range write.values {
+					if existing.GetId() == value.GetId() {
+						duplicate = true
+						break
+					}
+				}
+				if !duplicate {
+					write.values = append(write.values, value)
+				}
 			}
 			child := csharpStaticRootedValue{
 				object: root.object,
@@ -1592,90 +1691,97 @@ func csharpDirectStaticWrites(function *ssa.Function, programRoots map[*ssa.Prog
 	return writes
 }
 
+// Summarize each reachable body once per invocation. A recursive traversal
+// cannot memoize a summary made while cutting an active cycle. In particular,
+// a chain of diamonds ending in a cycle made it enumerate every simple path.
+//
+// The transfer substitutes existing SSA values for formals without extending
+// the member path. Propagate each distinct (function, path, value) once,
+// including writes that arrive on a back edge after the first visit.
 func csharpFunctionStaticWrites(function *ssa.Function) map[string]*csharpMethodStaticWrite {
-	state := csharpStaticWriteTraversal{
-		visiting:     make(map[*ssa.Function]struct{}),
-		programRoots: make(map[*ssa.Program]csharpStaticRoots),
-		completed:    make(map[*ssa.Function]map[string]*csharpMethodStaticWrite),
-	}
-	writes, _ := state.writes(function)
-	return writes
-}
-
-type csharpStaticWriteTraversal struct {
-	visiting     map[*ssa.Function]struct{}
-	programRoots map[*ssa.Program]csharpStaticRoots
-	completed    map[*ssa.Function]map[string]*csharpMethodStaticWrite
-}
-
-func (state *csharpStaticWriteTraversal) writes(function *ssa.Function) (map[string]*csharpMethodStaticWrite, bool) {
 	if function == nil {
-		return nil, true
+		return nil
 	}
-	if writes, ok := state.completed[function]; ok {
-		return writes, true
+	type caller struct {
+		fn   *ssa.Function
+		call *ssa.Call
 	}
-	if _, exists := state.visiting[function]; exists {
-		return nil, false
+	type update struct {
+		fn    *ssa.Function
+		write *csharpMethodStaticWrite
+		value ssa.Value
 	}
-	state.visiting[function] = struct{}{}
-	defer delete(state.visiting, function)
-	writes := csharpDirectStaticWrites(function, state.programRoots)
-	complete := true
-	walkCSharpFunctionValues(function, func(value ssa.Value) {
-		call, ok := ssa.ToCall(value)
-		if !ok || call == nil {
-			return
+	roots := make(map[*ssa.Program]csharpStaticRoots)
+	incoming := make(map[*ssa.Function][]caller)
+	summaries := make(map[*ssa.Function]map[string]*csharpMethodStaticWrite)
+	functions := []*ssa.Function{function}
+	summaries[function] = nil
+	type fact struct {
+		write *csharpMethodStaticWrite
+		id    int64
+	}
+	seen := make(map[fact]struct{})
+	var queue []update
+	for i := 0; i < len(functions); i++ {
+		fn := functions[i]
+
+		direct := csharpDirectStaticWrites(fn, roots)
+		summaries[fn] = direct
+		for _, sig := range csharpStaticWriteOrder(direct) {
+			write := direct[sig]
+			for _, v := range write.values {
+				seen[fact{write, v.GetId()}] = struct{}{}
+				queue = append(queue, update{fn, write, v})
+			}
 		}
-		method, ok := call.GetValueById(call.Method)
-		if !ok {
-			return
-		}
-		callee := csharpResolvedFunction(method)
-		if callee == nil || callee.IsExtern() {
-			return
-		}
-		nestedWrites, calleeComplete := state.writes(callee)
-		complete = complete && calleeComplete
-		for _, nested := range nestedWrites {
-			nested = csharpActualizeStaticWriteForCall(call, nested)
-			signature := csharpStaticWriteSignature(nested)
-			if signature == "" {
+		walkCSharpFunctionValues(fn, func(value ssa.Value) {
+			call, ok := ssa.ToCall(value)
+			if !ok || call == nil {
+				return
+			}
+			method, ok := call.GetValueById(call.Method)
+			if !ok {
+				return
+			}
+			callee := csharpResolvedFunction(method)
+			if callee == nil || callee.IsExtern() {
+				return
+			}
+			incoming[callee] = append(incoming[callee], caller{fn, call})
+			if _, seen := summaries[callee]; !seen {
+				summaries[callee] = nil
+				functions = append(functions, callee)
+			}
+		})
+	}
+	for i := 0; i < len(queue); i++ {
+		change := queue[i]
+		for _, edge := range incoming[change.fn] {
+			nested := csharpActualizeStaticWriteForCall(edge.call, change.write)
+			sig := csharpStaticWriteSignature(nested)
+			if sig == "" {
 				continue
 			}
-			write := writes[signature]
+			actual := csharpMethodCallValue(edge.call, change.value)
+			if utils.IsNil(actual) {
+				continue
+			}
+			writes := summaries[edge.fn]
+			write := writes[sig]
 			if write == nil {
-				write = &csharpMethodStaticWrite{
-					object: nested.object,
-					path:   append([]ssa.Value(nil), nested.path...),
-					key:    nested.key,
-				}
-				writes[signature] = write
+				write = &csharpMethodStaticWrite{object: nested.object, path: nested.path, key: nested.key}
+				writes[sig] = write
 			}
-			for _, nestedValue := range nested.values {
-				actualValue := csharpMethodCallValue(call, nestedValue)
-				if utils.IsNil(actualValue) {
-					continue
-				}
-				duplicate := false
-				for _, existing := range write.values {
-					if existing.GetId() == actualValue.GetId() {
-						duplicate = true
-						break
-					}
-				}
-				if !duplicate {
-					write.values = append(write.values, actualValue)
-				}
+			key := fact{write, actual.GetId()}
+			if _, ok := seen[key]; ok {
+				continue
 			}
+			seen[key] = struct{}{}
+			write.values = append(write.values, actual)
+			queue = append(queue, update{edge.fn, write, actual})
 		}
-	})
-	// A cycle cut is specific to the current call path. Reuse only results
-	// that did not depend on which callers were already on the stack.
-	if complete {
-		state.completed[function] = writes
 	}
-	return writes, complete
+	return summaries[function]
 }
 
 func csharpMethodStaticWrites(method csharpMethod) map[string]*csharpMethodStaticWrite {
@@ -1850,6 +1956,13 @@ func (b *singleFileBuilder) projectMethodExplicitWrites(result, callee, receiver
 	if function == nil {
 		return
 	}
+	if plan := b.structPlanFor(function); plan != nil && len(plan.writes) != 0 && len(call.Args) == 1 {
+		if obj, ok := call.GetValueById(call.Args[0]); ok && !utils.IsNil(obj) {
+			if call.Binding[ssa.WriteOnlyReceiverBinding] > 0 || call.Binding[ssa.ModeledResultBinding] > 0 || (obj.GetOpcode() == ssa.SSAOpcodeParameterMember && b.structPlanFor(call.GetFunc()) != nil) {
+				return
+			}
+		}
+	}
 	staticWrites := csharpFunctionStaticWrites(function)
 	for _, signature := range csharpStaticWriteOrder(staticWrites) {
 		write := csharpActualizeStaticWriteForCall(call, staticWrites[signature])
@@ -1857,7 +1970,7 @@ func (b *singleFileBuilder) projectMethodExplicitWrites(result, callee, receiver
 		if !ok {
 			continue
 		}
-		merged := b.emitCSharpCallWrite("method.static."+signature, call, write.values)
+		merged := b.emitCSharpCallWrite(methodStaticPrefix+signature, call, write.values)
 		if utils.IsNil(merged) {
 			continue
 		}
@@ -2019,7 +2132,7 @@ func (b *singleFileBuilder) emitAmbiguousMethodCalls(
 	for index, signature := range targetOrder {
 		target := targets[signature]
 		if object, key, ok := b.resolveCSharpStaticWrite(target.write); ok {
-			target.baseline = b.ReadMemberCallValue(object, key)
+			target.baseline = b.dispatchBaseline(object, key)
 		}
 		if utils.IsNil(target.baseline) {
 			target.baseline = b.EmitUndefined(ssa.GetKeyString(target.write.key))
@@ -2042,7 +2155,7 @@ func (b *singleFileBuilder) emitAmbiguousMethodCalls(
 	for index, signature := range receiverTargetOrder {
 		target := receiverTargets[signature]
 		if object, key, ok := b.resolveConstructorReceiverWrite(actualReceiver, target.write); ok {
-			target.baseline = b.ReadMemberCallValue(object, key)
+			target.baseline = b.dispatchBaseline(object, key)
 		}
 		if utils.IsNil(target.baseline) {
 			target.baseline = b.EmitUndefined(ssa.GetKeyString(target.write.key))
@@ -2367,10 +2480,10 @@ func csharpDirectReceiverWrites(function *ssa.Function) map[string]*csharpConstr
 		return nil, false
 	}
 	walkCSharpFunctionAssignments(function, func(value ssa.Value, variable *ssa.Variable) {
-		if variable == nil || !variable.IsMemberCall() {
+		object, key, known := variable.MemberAssignment()
+		if !known {
 			return
 		}
-		object, key := variable.GetMemberCall()
 		path, ok := receiverPath(object)
 		if !ok {
 			return
@@ -2675,7 +2788,7 @@ func (b *singleFileBuilder) emitAmbiguousConstructorCalls(
 	for index, signature := range targetOrder {
 		target := targets[signature]
 		if object, key, ok := b.resolveCSharpStaticWrite(target.write); ok {
-			target.baseline = b.ReadMemberCallValue(object, key)
+			target.baseline = b.dispatchBaseline(object, key)
 		}
 		if utils.IsNil(target.baseline) {
 			target.baseline = b.EmitUndefined(ssa.GetKeyString(target.write.key))
@@ -2699,7 +2812,7 @@ func (b *singleFileBuilder) emitAmbiguousConstructorCalls(
 		target := receiverTargets[signature]
 		object, key, ok := b.resolveConstructorReceiverWrite(receiver, target.write)
 		if ok {
-			target.baseline = b.ReadMemberCallValue(object, key)
+			target.baseline = b.dispatchBaseline(object, key)
 		}
 		if utils.IsNil(target.baseline) {
 			target.baseline = b.EmitUndefined(ssa.GetKeyString(target.write.key))
@@ -2711,7 +2824,7 @@ func (b *singleFileBuilder) emitAmbiguousConstructorCalls(
 	emitCandidate := func(index int, selection csharpConstructorSelection) {
 		candidate := selection.constructor
 		args, outs := b.materializeCSharpArguments(candidate.parameters, candidate.function, 1, arguments, selection.binding)
-		call := b.EmitCall(b.NewCall(candidate.function, append([]ssa.Value{receiver}, args...)))
+		call := b.EmitCall(b.newCSharpCall(candidate.function, append([]ssa.Value{receiver}, args...)))
 		if call == nil {
 			for _, signature := range targetOrder {
 				target := targets[signature]
@@ -2876,9 +2989,144 @@ func (b *singleFileBuilder) emitConstructorCall(class *ssa.Blueprint, receiver s
 	if method == nil || method == exclude {
 		return nil
 	}
-	call := b.EmitCall(b.NewCall(method, append([]ssa.Value{receiver}, args...)))
+	call := b.EmitCall(b.newCSharpCall(method, append([]ssa.Value{receiver}, args...)))
 	b.bindOutArguments(call, outs)
 	b.projectConstructorExplicitWrites(call, receiver, csharpResolvedFunction(method))
 	b.projectConstructorReceiverState(call, receiver)
 	return call
+}
+
+// Struct assignments copy the live slots. A class stored in a slot keeps
+// its reference, and a ref local bypasses this copy at its declaration.
+func (b *singleFileBuilder) copyStruct(value ssa.Value) ssa.Value {
+	if b.constructors == nil || utils.IsNil(value) {
+		return value
+	}
+	if snapshot := b.returnedStruct(value); snapshot != nil {
+		return snapshot
+	}
+	if value.GetLastVariable() == nil {
+		// A projected constructor or factory also supplies value storage.
+		// Copy its live members so writes cannot fall back to the call's
+		// original constructor side effects.
+		if c, ok := ssa.ToCall(value); !ok || c.Binding[ssa.ProjectedReceiverBinding] == 0 {
+			return value
+		}
+	}
+	if value.GetId() <= 0 {
+		return value
+	}
+	return b.copyStructSlots(value, make(map[int64]ssa.Value))
+}
+
+// Copy storage recursively only through source value types. A class,
+// array or delegate member shares its reference with the source.
+func (b *singleFileBuilder) copyStructSlots(value ssa.Value, seen map[int64]ssa.Value) ssa.Value {
+	typ, ok := ssa.ToBluePrintType(value.GetType())
+	if !ok || !b.sourceStruct(typ) {
+		return value
+	}
+	if previous := seen[value.GetId()]; previous != nil {
+		return previous
+	}
+	fields := ssa.GetLastWinsMemberPairs(value)
+	if len(fields) == 0 && value.GetOpcode() != ssa.SSAOpcodeMake {
+		return value
+	}
+	dst := b.EmitMakeBuildWithType(typ, nil, nil)
+	if dst == nil {
+		return value
+	}
+	seen[value.GetId()] = dst
+	b.storeStructWrites(dst, b.structWrites(value))
+	for _, pair := range fields {
+		if !utils.IsNil(pair.Key) && !utils.IsNil(pair.Member) {
+			member := b.copyStructSlots(pair.Member, seen)
+			b.AssignVariable(b.CreateMemberCallVariable(dst, pair.Key), member)
+		}
+	}
+	return dst
+}
+
+// A call and its value snapshot are separate instructions. Retain the
+// call as the expression in the source, and use the same storage for
+// field access, assignment and receiver binding.
+func (b *singleFileBuilder) returnedStruct(value ssa.Value) ssa.Value {
+	if utils.IsNil(value) {
+		return nil
+	}
+	if c, ok := ssa.ToCall(value); ok && c.Binding[ssa.ModeledResultBinding] > 0 {
+		if v, ok := c.GetValueById(c.Binding[ssa.ModeledResultBinding]); ok && !utils.IsNil(v) && v.GetOpcode() == ssa.SSAOpcodeMake {
+			if t, ok := ssa.ToBluePrintType(v.GetType()); ok && t == value.GetType() && b.sourceStruct(t) {
+				return v
+			}
+		}
+	}
+	return nil
+}
+
+// A with-expression always allocates distinct top-level storage. Copy
+// value-type members recursively, leaving reference-type children shared.
+func (b *singleFileBuilder) copyWithReceiver(value ssa.Value) ssa.Value {
+	if utils.IsNil(value) {
+		return nil
+	}
+	dst := b.EmitMakeBuildWithType(value.GetType(), nil, nil)
+	if dst == nil {
+		return nil
+	}
+	pairs := ssa.GetLastWinsMemberPairs(value)
+	var budget ssa.AggregateCopyBudget
+	if !budget.Reserve(b.FunctionBuilder, len(pairs)) {
+		return dst
+	}
+	seen := make(map[int64]ssa.Value)
+	for _, p := range pairs {
+		if utils.IsNil(p.Key) || utils.IsNil(p.Member) {
+			continue
+		}
+		member := b.copyStructSlots(p.Member, seen)
+		b.AssignVariable(b.CreateMemberCallVariable(dst, p.Key), member)
+	}
+	return dst
+}
+
+// A field initializer can come directly from the declaring type without
+// a local version. Give it a version before branching. Otherwise a later
+// overload can see a different candidate's last write through the global
+// member list. The version is not itself a write to the receiver.
+func (b *singleFileBuilder) dispatchBaseline(object, key ssa.Value) ssa.Value {
+	v := b.ReadMemberCallValueByName(object, ssa.GetKeyString(key))
+	if utils.IsNil(v) {
+		v = b.sharedInitializer(object, ssa.GetKeyString(key))
+	}
+	if utils.IsNil(v) {
+		v = b.ReadMemberCallValue(object, key)
+	}
+	if !utils.IsNil(v) {
+		if slot := b.CreateMemberCallVariable(object, key); slot != nil && utils.IsNil(b.PeekValueInThisFunction(slot.GetName())) {
+			b.AssignVariable(b.CreateVariableById(slot.GetName()), v)
+		}
+	}
+	return v
+}
+
+// An object constructed by a field initializer can be referenced directly
+// from several bodies. Their stores are summaries, not writes that ran
+// before the current call. Use the initializer until a local version (e.g.
+// a projected call effect) supersedes it.
+func (b *singleFileBuilder) sharedInitializer(object ssa.Value, name string) ssa.Value {
+	if _, ok := ssa.ToMake(object); !ok || object.GetFunc() == b.Function || name == "" {
+		return nil
+	}
+	bp, ok := ssa.ToBluePrintType(object.GetType())
+	if !ok || !b.constructors.isDeclared(bp) || bp.Container() == object {
+		return nil
+	}
+	for _, member := range object.GetMembersByKeyString(name) {
+		if !utils.IsNil(member) && member.GetFunc() == object.GetFunc() {
+			return member
+		}
+	}
+	return bp.GetNormalMember(name)
 }

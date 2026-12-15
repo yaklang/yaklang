@@ -2,6 +2,7 @@ package ssa
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/yaklang/antlr/v4"
 	"github.com/yaklang/yaklang/common/utils"
@@ -9,14 +10,29 @@ import (
 	"github.com/yaklang/yaklang/common/yak/antlr4util"
 )
 
+// A new block initially shares the function's range. Do not mutate it or
+// the first statement's range when later statements extend the block.
+// Construct only the offsets and positions. Copying the source after each
+// statement costs quadratic space over the lifetime of a long function.
 func (b *FunctionBuilder) AppendBlockRange() {
-	blockRange := b.CurrentBlock.GetRange()
-	if blockRange == nil {
-		blockRange = b.CurrentRange
-	} else {
-		blockRange.Add(b.CurrentRange)
+	stmt := b.CurrentRange
+	if stmt == nil || b.CurrentBlock == nil {
+		return
 	}
-	b.CurrentBlock.SetRange(blockRange)
+	span := b.CurrentBlock.GetRange()
+	if span == nil || b.Function != nil && span == b.Function.GetRange() {
+		b.CurrentBlock.SetRange(stmt)
+		return
+	}
+	editor := span.GetEditor()
+	if editor == nil || editor != stmt.GetEditor() {
+		return
+	}
+	start := min(span.GetStartOffset(), stmt.GetStartOffset())
+	end := max(span.GetEndOffset(), stmt.GetEndOffset())
+	if start != span.GetStartOffset() || end != span.GetEndOffset() {
+		b.CurrentBlock.SetRange(memedit.NewRangeFromOffsets(editor, start, end))
+	}
 }
 
 func (b *FunctionBuilder) SetRangeFromTerminalNode(node antlr.TerminalNode) func() {
@@ -155,16 +171,27 @@ func NewCommonTokenLoc(text string, startLine int, startCol int, endLine int, en
 }
 
 func GetEndPosition(t antlr.Token) (int, int) {
-	var line, column int
-	str := strings.Split(t.GetText(), "\n")
-	if len(str) > 1 {
-		line = t.GetLine() + len(str) - 1
-		column = len(str[len(str)-1])
-	} else {
-		line = t.GetLine()
-		column = t.GetColumn() + len(str[0])
+	// A macro expansion may cover a different number of runes or source
+	// lines than the invocation to which its tokens refer.
+	if mapped, ok := t.(interface{ SourceEndPosition() (int, int) }); ok {
+		return mapped.SourceEndPosition()
 	}
-	return line, column
+	// ANTLR token columns and editor offsets both count runes.
+	text := t.GetText()
+	if end := strings.LastIndexByte(text, '\n'); end >= 0 {
+		return t.GetLine() + strings.Count(text, "\n"), utf8.RuneCountInString(text[end+1:])
+	}
+	return t.GetLine(), t.GetColumn() + utf8.RuneCountInString(text)
+}
+
+// GetRangeByPosition normalizes stale coordinates through offsets. Go
+// straight to those offsets to avoid allocating two temporary positions
+// per token, while preserving the editor's clamping and nil behavior.
+func sourceSpan(editor *memedit.MemEditor, line, col, endLine, endCol int) *memedit.Range {
+	if editor == nil {
+		return memedit.NewRange(memedit.NewPosition(line, col), memedit.NewPosition(endLine, endCol))
+	}
+	return memedit.NewRangeFromOffsets(editor, editor.GetOffsetByPositionRaw(line, col), editor.GetOffsetByPositionRaw(endLine, endCol))
 }
 
 func GetRange(editor *memedit.MemEditor, token CanStartStopToken) *memedit.Range {
@@ -178,17 +205,11 @@ func GetRange(editor *memedit.MemEditor, token CanStartStopToken) *memedit.Range
 	}
 
 	endLine, endColumn := GetEndPosition(endToken)
-	return editor.GetRangeByPosition(
-		editor.GetPositionByLine(startToken.GetLine(), startToken.GetColumn()+1),
-		editor.GetPositionByLine(endLine, endColumn+1),
-	)
+	return sourceSpan(editor, startToken.GetLine(), startToken.GetColumn()+1, endLine, endColumn+1)
 }
 
 func GetRangeWithCommonTokenLoc(editor *memedit.MemEditor, loc CommonTokenLoc) *memedit.Range {
-	return editor.GetRangeByPosition(
-		editor.GetPositionByLine(loc.startLine+1, loc.startCol+1),
-		editor.GetPositionByLine(loc.endLine+1, loc.endCol+1),
-	)
+	return sourceSpan(editor, loc.startLine+1, loc.startCol+1, loc.endLine+1, loc.endCol+1)
 }
 
 func GetRangesByText(editor *memedit.MemEditor, searchText string) []*memedit.Range {

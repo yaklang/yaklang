@@ -201,6 +201,7 @@ type singleFileBuilder struct {
 	constMap               map[string]ssa.Value
 	globalNames            map[string]bool
 	staticLoopControls     []*staticLoopControl
+	staticLoopProduct      int
 	wildcardImportPackages []string
 	tryControls            []*tryControl
 	conditionalValues      uint64

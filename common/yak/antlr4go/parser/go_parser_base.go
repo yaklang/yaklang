@@ -7,6 +7,8 @@ import (
 // GoParserBase implementation.
 type GoParserBase struct {
 	*antlr.BaseParser
+	// Replayable is set by the frontend only for a complete, error-free parse.
+	Replayable bool
 }
 
 // Returns true if the current Token is a closing bracket (")" or "}")

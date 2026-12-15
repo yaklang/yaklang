@@ -105,6 +105,7 @@ func (s *ScopedVersionedTable[T]) GetScopeName() string {
 func (s *ScopedVersionedTable[T]) SetScopeName(name string) {
 	s.ScopeName = name
 }
+
 func (s *ScopedVersionedTable[T]) GetForceCapture() bool {
 	return s.ForceCapture
 }
@@ -292,17 +293,55 @@ func (v *ScopedVersionedTable[T]) GetParent() ScopedVersionedTableIF[T] {
 	return v._parent
 }
 
-func (v *ScopedVersionedTable[T]) GetHead() ScopedVersionedTableIF[T] {
-	var headScope ScopedVersionedTableIF[T]
-	depth := 0
-	for headScope = v; headScope.GetParent() != nil; headScope = headScope.GetParent() {
-		// The chain can cycle; stop instead of spinning forever.
-		if depth++; depth > maxScopeChainDepth {
-			log.Errorf("scope chain deeper than %d at %q while walking to the head", maxScopeChainDepth, v.GetScopeName())
-			break
+// A valid lexical chain descends strictly by level, even when scopes
+// are wrapped. If a parent was reattached out of order, track identities
+// from the start of this walk to stop at a cycle, never at an arbitrary
+// depth in a well-formed program.
+type scopeWalk[T versionedValue] struct {
+	start ScopedVersionedTableIF[T]
+	seen  map[ScopedVersionedTableIF[T]]struct{}
+}
+
+func (w *scopeWalk[T]) parent(cur ScopedVersionedTableIF[T]) ScopedVersionedTableIF[T] {
+	parent := cur.GetParent()
+	if parent == nil {
+		return nil
+	}
+	if w.seen == nil {
+		if parent.GetScopeLevel() < cur.GetScopeLevel() {
+			return parent
+		}
+		w.seen = make(map[ScopedVersionedTableIF[T]]struct{})
+		for s := w.start; s != nil; s = s.GetParent() {
+			key := s.GetThis()
+			if _, visited := w.seen[key]; visited {
+				break
+			}
+			w.seen[key] = struct{}{}
+			if key == cur.GetThis() {
+				break
+			}
 		}
 	}
-	return headScope
+	key := parent.GetThis()
+	if _, cycle := w.seen[key]; cycle {
+		log.Errorf("cyclic scope parent at %q", cur.GetScopeName())
+		return nil
+	}
+	w.seen[key] = struct{}{}
+	return parent
+}
+
+func (v *ScopedVersionedTable[T]) GetHead() ScopedVersionedTableIF[T] {
+	walk := scopeWalk[T]{start: v}
+	head := walk.start
+	for {
+		parent := walk.parent(head)
+		if parent == nil {
+			return head
+		}
+		head = parent
+	}
 }
 
 func (v *ScopedVersionedTable[T]) SetParent(parent ScopedVersionedTableIF[T]) {
@@ -374,67 +413,71 @@ func (scope *ScopedVersionedTable[T]) ReadVariableFromLinkSideEffect(name string
 	return nil, nil
 }
 
-// maxScopeChainDepth bounds a parent-chain walk. A scope whose parent resolves
-// back to itself (through a ScopeInstance wrapper) makes the chain a cycle;
-// ReadVariable used to recurse along it until the goroutine stack overflowed,
-// which surfaced as "fatal error: stack overflow" and, before the stack grew
-// large enough, as a scan that looked hung while GC scanned the giant stack.
-const maxScopeChainDepth = 512
-
-// depthAwareScope is implemented by every ScopedVersionedTable and by wrappers
-// that embed one, so a parent-chain walk can thread its depth through the
-// interface without changing the public signatures.
-type depthAwareScope[T versionedValue] interface {
-	readVariableAt(name string, depth int, current ...bool) VersionedIF[T]
+// Embedded scopes (including ScopeInstance) share the iterative path.
+// A foreign implementation retains its own lookup contract.
+type lexicalScope[T versionedValue] interface {
+	lexicalTable() *ScopedVersionedTable[T]
 }
+
+func (scope *ScopedVersionedTable[T]) lexicalTable() *ScopedVersionedTable[T] { return scope }
 
 func (scope *ScopedVersionedTable[T]) ReadVariable(name string, current ...bool) VersionedIF[T] {
-	return scope.readVariableAt(name, 0, current...)
+	walk := scopeWalk[T]{start: scope}
+	var spins []*ScopedVersionedTable[T]
+	var ret VersionedIF[T]
+	for s := walk.start; s != nil; s = walk.parent(s) {
+		local, ok := s.(lexicalScope[T])
+		if !ok {
+			ret = s.ReadVariable(name, current...)
+			break
+		}
+		table := local.lexicalTable()
+		if table.spin {
+			spins = append(spins, table)
+		}
+		ret = table.getLatestVersionInCurrentLexicalScope(name)
+		if ret != nil || len(current) > 0 && current[0] {
+			break
+		}
+	}
+	// Recursive lookup used to create loop phis while unwinding. Replay
+	// just the active loop scopes in the same outer-to-inner order.
+	for i := len(spins) - 1; ret != nil && i >= 0; i-- {
+		table := spins[i]
+		origin := ret.GetScope()
+		if origin == nil || table.Compare(origin) {
+			continue
+		}
+		local := table.GetParent() == origin && ret.GetLocal()
+		phi := table.CreateVariable(name, local)
+		table.AssignVariable(phi, table.createEmptyPhi(name))
+		table.linkIncomingPhi.Set(name, phi)
+		ret = phi
+	}
+	return ret
 }
 
-func (scope *ScopedVersionedTable[T]) readVariableAt(name string, depth int, current ...bool) VersionedIF[T] {
-	// var parent = v
-	// for parent != nil {
-	var ret VersionedIF[T]
-	var isLocal bool = false
-	isCurrent := false
-	if len(current) > 0 {
-		isCurrent = current[0]
+// VisitLocalVersions enumerates all current-scope bindings in declaration
+// order and each chain newest first. The visitor holds a read lock and
+// must not re-enter or mutate the scope. Record changes for a later pass.
+func (scope *ScopedVersionedTable[T]) VisitLocalVersions(visit func(VersionedIF[T], bool)) {
+	if scope == nil || visit == nil {
+		return
 	}
-
-	if result := scope.getLatestVersionInCurrentLexicalScope(name); result != nil {
-		ret = result
-	} else {
-		if depth >= maxScopeChainDepth {
-			log.Errorf("scope chain deeper than %d at %q; treating the variable as missing", maxScopeChainDepth, scope.GetScopeName())
-			return nil
+	scope.linkMu.RLock()
+	defer scope.linkMu.RUnlock()
+	for _, name := range scope.linkValues.val.Keys() {
+		if name == "" || name == "_" {
+			continue
 		}
-		if parent := scope.GetParent(); parent != nil && !isCurrent {
-			if aware, ok := parent.(depthAwareScope[T]); ok {
-				ret = aware.readVariableAt(name, depth+1, current...)
-			} else {
-				ret = parent.ReadVariable(name, current...)
-			}
-		} else {
-			ret = nil
+		chain, ok := scope.linkValues.val.Get(name)
+		if !ok || chain == nil {
+			continue
+		}
+		for item := chain.last; item != nil; item = item.previous {
+			visit(item.value, item == chain.last)
 		}
 	}
-	if ret != nil && scope.spin {
-		origin := ret.GetScope()
-		// Detached variables remain readable but have no lexical owner for a phi.
-		if origin != nil && !scope.Compare(origin) {
-			if scope.GetParent() == origin {
-				isLocal = ret.GetLocal()
-			}
-			t := scope.CreateVariable(name, isLocal)
-			scope.AssignVariable(t, scope.createEmptyPhi(name))
-			// t.origin = ret
-			scope.linkIncomingPhi.Set(name, t)
-			ret = t
-		}
-	}
-
-	return ret
 }
 
 func (scope *ScopedVersionedTable[T]) GetAllVariables() []VersionedIF[T] {
@@ -443,29 +486,48 @@ func (scope *ScopedVersionedTable[T]) GetAllVariables() []VersionedIF[T] {
 		return ret
 	}
 	scope.linkMu.RLock()
-	scope.linkValues.ForEach(func(s string, vi VersionedIF[T]) {
-		if s == "" || s == "_" {
-			return
+	defer scope.linkMu.RUnlock()
+	// linkMu keeps both the name index and version chains stable.
+	keys := scope.linkValues.val.Keys()
+	for _, name := range keys {
+		if name == "" || name == "_" {
+			continue
 		}
-		ret = append(ret, vi)
-	})
-	scope.linkMu.RUnlock()
-
+		if ret == nil {
+			ret = make([]VersionedIF[T], 0, len(keys))
+		}
+		ret = append(ret, scope.linkValues.Get(name))
+	}
 	return ret
 }
 
-func (scope *ScopedVersionedTable[T]) GetAllVariablesByName(name string, current ...bool) []VersionedIF[T] {
-	var ret []VersionedIF[T]
-	isCurrent := false
-	if len(current) > 0 {
-		isCurrent = current[0]
+// HasVariables is the allocation-free equivalent of len(GetAllVariables())>0.
+func (scope *ScopedVersionedTable[T]) HasVariables() bool {
+	if scope == nil {
+		return false
 	}
+	scope.linkMu.RLock()
+	defer scope.linkMu.RUnlock()
+	for _, k := range scope.linkValues.val.Keys() {
+		if k != "" && k != "_" {
+			return true
+		}
+	}
+	return false
+}
 
-	if result := scope.getAllVersionInCurrentLexicalScope(name); result != nil {
-		ret = append(result, ret...)
+func (scope *ScopedVersionedTable[T]) GetAllVariablesByName(name string, current ...bool) []VersionedIF[T] {
+	if len(current) > 0 && current[0] {
+		return scope.getAllVersionInCurrentLexicalScope(name)
 	}
-	if scope.GetParent() != nil && !isCurrent {
-		ret = append(ret, scope.GetParent().GetAllVariablesByName(name, current...)...)
+	var ret []VersionedIF[T]
+	walk := scopeWalk[T]{start: scope}
+	for s := walk.start; s != nil; s = walk.parent(s) {
+		local, ok := s.(lexicalScope[T])
+		if !ok {
+			return append(ret, s.GetAllVariablesByName(name, current...)...)
+		}
+		ret = append(ret, local.lexicalTable().getAllVersionInCurrentLexicalScope(name)...)
 	}
 	return ret
 }
@@ -504,15 +566,21 @@ func FindVariableByName[T versionedValue](scope ScopedVersionedTableIF[T], name 
 }
 
 func (scope *ScopedVersionedTable[T]) FindVariableByName(name string, current bool, match func(VersionedIF[T]) bool) VersionedIF[T] {
-	scope.linkMu.RLock()
-	ret := scope.linkValues.Find(name, match)
-	scope.linkMu.RUnlock()
-	if ret == nil && !current {
-		if parent := scope.GetParent(); parent != nil {
-			return FindVariableByName(parent, name, false, match)
+	walk := scopeWalk[T]{start: scope}
+	for s := walk.start; s != nil; s = walk.parent(s) {
+		local, ok := s.(lexicalScope[T])
+		if !ok {
+			return FindVariableByName(s, name, current, match)
+		}
+		table := local.lexicalTable()
+		table.linkMu.RLock()
+		ret := table.linkValues.Find(name, match)
+		table.linkMu.RUnlock()
+		if ret != nil || current {
+			return ret
 		}
 	}
-	return ret
+	return nil
 }
 
 // ---------------- create
@@ -537,6 +605,9 @@ func (scope *ScopedVersionedTable[T]) AssignVariable(variable VersionedIF[T], va
 	if updata {
 		scope.linkMu.Lock()
 		scope.linkValues.Append(variable.GetName(), variable)
+		if scope.linkVariable == nil {
+			scope.linkVariable = make(map[T]VersionedIF[T])
+		}
 		scope.linkVariable[value] = variable
 		scope.linkMu.Unlock()
 	}
@@ -560,12 +631,14 @@ func (scope *ScopedVersionedTable[T]) UnlinkValue(value T) {
 	}
 	scope.linkMu.Lock()
 	delete(scope.linkVariable, value)
+	if len(scope.linkVariable) == 0 {
+		// delete does not release the map buckets. An exported package
+		// scope can outlive millions of persisted member assignments.
+		scope.linkVariable = nil
+	}
 	scope.linkMu.Unlock()
 }
 
-// TrimSettledVersion unlinks one persisted ordinary version. The lexical head
-// stays, so ReadVariable order does not change; callers that already hold the
-// removed version keep its id and reload path.
 // DropName removes one lexical name and every version under it. The
 // caller has already detached the values that must stay reloadable by id.
 func (scope *ScopedVersionedTable[T]) DropName(name string) {
@@ -577,6 +650,27 @@ func (scope *ScopedVersionedTable[T]) DropName(name string) {
 	scope.linkMu.Unlock()
 }
 
+// DropNames releases settled names together under the scope lock. Deleting
+// them one by one would copy the ordered key list at every interior removal.
+// Preserve live version chains, declaration order and local capture indices.
+func (scope *ScopedVersionedTable[T]) DropNames(names map[string]struct{}) {
+	if scope == nil || len(names) == 0 {
+		return
+	}
+	if len(names) == 1 {
+		for name := range names {
+			scope.DropName(name)
+		}
+		return
+	}
+	scope.linkMu.Lock()
+	defer scope.linkMu.Unlock()
+	scope.linkValues.dropNames(names)
+}
+
+// TrimSettledVersion unlinks one persisted ordinary version. The lexical head
+// stays, so ReadVariable order does not change; callers that already hold the
+// removed version keep its id and reload path.
 func (scope *ScopedVersionedTable[T]) TrimSettledVersion(variable VersionedIF[T]) bool {
 	if scope == nil || variable == nil {
 		return false
@@ -781,25 +875,31 @@ func (s *ScopedVersionedTable[T]) GetScopeLevel() int {
 	return s.level
 }
 
+// ScopeNames returns the lexical path starting at the innermost scope.
+// This snapshot keeps no variable tables or parent links alive.
+func ScopeNames[T versionedValue](scope ScopedVersionedTableIF[T]) []string {
+	var names []string
+	walk := scopeWalk[T]{start: scope}
+	for cur := scope; cur != nil; cur = walk.parent(cur) {
+		if name := cur.GetScopeName(); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 // IsSubScope check if the scope is sub scope of the other
 func (s *ScopedVersionedTable[T]) IsSameOrSubScope(other ScopedVersionedTableIF[T]) bool {
-	// if scope level lower, scope will in top than other
-
-	var scope ScopedVersionedTableIF[T] = s
-
-	for ; scope != nil; scope = scope.GetParent() {
-		// if scope level is lower than other, break
-		if scope.GetScopeLevel() < other.GetScopeLevel() {
-			break
-		}
-
-		//  only scope == other, return true,
-		// scope is sub-scope of other
-		if scope.Compare(other) {
+	if other == nil {
+		return false
+	}
+	level := other.GetScopeLevel()
+	walk := scopeWalk[T]{start: s}
+	for cur := walk.start; cur != nil && cur.GetScopeLevel() >= level; cur = walk.parent(cur) {
+		if cur.Compare(other) {
 			return true
 		}
 	}
-
 	return false
 }
 
@@ -808,30 +908,35 @@ func (s *ScopedVersionedTable[T]) Compare(other ScopedVersionedTableIF[T]) bool 
 }
 
 func (s *ScopedVersionedTable[T]) GetAllVariableNames() map[string]struct{} {
-	var names map[string]struct{} = make(map[string]struct{})
+	return s.bindingNames(false)
+}
 
-	s.linkMu.RLock()
-	s.linkValues.ForEach(func(name string, vi VersionedIF[T]) {
-		if name == "" || name == "_" {
-			return
-		}
+// AllBindingNames includes internal member projections. A jump can bypass
+// a field assignment without changing the containing object's variable.
+func (s *ScopedVersionedTable[T]) AllBindingNames() map[string]struct{} {
+	return s.bindingNames(true)
+}
 
-		// TODO: 多值返回时生成的member导致phi值重复，这里暂时先跳过
-		if name[0] == '#' {
-			return
+func (s *ScopedVersionedTable[T]) bindingNames(includeMembers bool) map[string]struct{} {
+	names := make(map[string]struct{})
+	walk := scopeWalk[T]{start: s}
+	for cur := walk.start; cur != nil; cur = walk.parent(cur) {
+		local, ok := cur.(lexicalScope[T])
+		if !ok {
+			for name := range cur.GetAllVariableNames() {
+				names[name] = struct{}{}
+			}
+			break
 		}
-		names[name] = struct{}{}
-	})
-	s.linkMu.RUnlock()
-
-	parent := s.GetParent()
-	if parent != nil {
-		namesParent := parent.GetAllVariableNames()
-		for n := range namesParent {
-			names[n] = struct{}{}
-		}
+		table := local.lexicalTable()
+		table.linkMu.RLock()
+		table.linkValues.ForEach(func(name string, _ VersionedIF[T]) {
+			if name != "" && name != "_" && (includeMembers || name[0] != '#') {
+				names[name] = struct{}{}
+			}
+		})
+		table.linkMu.RUnlock()
 	}
-
 	return names
 }
 
@@ -857,4 +962,39 @@ func (s *ScopedVersionedTable[T]) SetSpinReplaceFilter(filter func(T) bool) {
 		return
 	}
 	s.spinReplaceFilter = filter
+}
+
+// VersionBoundary reserves a position in the same sequence as later bindings.
+// A delayed control-flow edge can then look up the state at its source without
+// copying the entire lexical environment or freezing unrelated shared scopes.
+func (s *ScopedVersionedTable[T]) VersionBoundary() int { return s.offsetFetcher() }
+
+// ReleaseDetachedBindings drops this scope's lexical links, never its
+// parent's. Call only at the barrier after a completed, uncaptured function
+// has detached its variables. A retained scope handle stays readable.
+func (scope *ScopedVersionedTable[T]) ReleaseDetachedBindings() {
+	if scope == nil {
+		return
+	}
+	scope.linkMu.Lock()
+	defer scope.linkMu.Unlock()
+	if len(scope.linkVariable) > 0 {
+		scope.linkVariable = make(map[T]VersionedIF[T])
+	}
+	if scope.linkValues.val.Len() > 0 {
+		scope.linkValues = newLinkNodeMap[T](scope.linkValues.callBack)
+	}
+	if scope.linkCaptured.Len() > 0 {
+		scope.linkCaptured = omap.NewEmptyOrderedMap[string, VersionedIF[T]]()
+	}
+	if scope.linkSideEffect.Len() > 0 {
+		scope.linkSideEffect = omap.NewEmptyOrderedMap[string, []VersionedIF[T]]()
+	}
+	if scope.linkIncomingPhi.Len() > 0 {
+		scope.linkIncomingPhi = omap.NewEmptyOrderedMap[string, VersionedIF[T]]()
+	}
+	scope.createEmptyPhi = nil
+	if scope.externInfo != nil {
+		scope.externInfo.Clear()
+	}
 }

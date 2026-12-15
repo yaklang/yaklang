@@ -2,6 +2,7 @@ package ssadb
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"strconv"
 	"strings"
@@ -44,6 +45,10 @@ const (
 	IrConstKindInt64
 	IrConstKindFloat
 	IrConstKindString
+
+	// A storage encoding only. The pool ID and size are computed over
+	// the original string so existing exact lookups remain valid.
+	irConstEncodedString
 )
 
 // IrConstValue is one const text resolved from the pool. The write
@@ -62,11 +67,15 @@ func (v *IrConstValue) Raw() any {
 	case IrConstKindBool:
 		return v.Text == "true"
 	case IrConstKindInt64:
-		i, err := strconv.ParseInt(v.Text, 10, 64)
-		if err != nil {
-			return v.Text
+		if i, err := strconv.ParseInt(v.Text, 10, 64); err == nil {
+			return i
 		}
-		return i
+		// Signed and unsigned numbers share the integer pool. Positive
+		// values above MaxInt64 must still come back as numbers.
+		if u, err := strconv.ParseUint(v.Text, 10, 64); err == nil {
+			return u
+		}
+		return v.Text
 	case IrConstKindFloat:
 		f, err := strconv.ParseFloat(v.Text, 64)
 		if err != nil {
@@ -268,11 +277,18 @@ func (p *IrConstPool) Intern(kind IrConstKind, text string) int64 {
 			p.pending = make(map[int64]*IrConst, 1)
 		}
 		if _, queued := p.pending[id]; !queued {
+			size := len(text)
+			// SQL text columns cannot portably store arbitrary source bytes.
+			// Encode only values that the database sanitizer would change.
+			if kind == IrConstKindString && needsSanitize(text) {
+				kind = irConstEncodedString
+				text = base64.StdEncoding.EncodeToString([]byte(text))
+			}
 			p.pending[id] = &IrConst{
 				ProgramName: p.program,
 				ConstID:     id,
 				Kind:        int64(kind),
-				TextSize:    int64(len(text)),
+				TextSize:    int64(size),
 				String:      text,
 			}
 		}
@@ -538,7 +554,12 @@ func (c *irConstValueCache) preloadShortConsts(db *gorm.DB, program string) {
 			log.Debugf("scan const pool: %v", err)
 			return
 		}
-		values[id] = &IrConstValue{Kind: IrConstKind(kind), Text: text}
+		value, err := readPooledConst(kind, text)
+		if err != nil {
+			log.Errorf("invalid encoded constant %d: %v", id, err)
+			return
+		}
+		values[id] = value
 	}
 	if rows.Err() != nil {
 		return
@@ -592,7 +613,22 @@ func GetIrConstValue(db *gorm.DB, program string, constID int64) *IrConstValue {
 		log.Debugf("read const value: %v", err)
 		return nil
 	}
-	return &IrConstValue{Kind: IrConstKind(kind), Text: text}
+	v, err := readPooledConst(kind, text)
+	if err != nil {
+		log.Errorf("invalid encoded constant %d: %v", constID, err)
+	}
+	return v
+}
+
+func readPooledConst(kind int64, text string) (*IrConstValue, error) {
+	if IrConstKind(kind) == irConstEncodedString {
+		raw, err := base64.StdEncoding.DecodeString(text)
+		if err != nil {
+			return nil, err
+		}
+		return &IrConstValue{Kind: IrConstKindString, Text: string(raw)}, nil
+	}
+	return &IrConstValue{Kind: IrConstKind(kind), Text: text}, nil
 }
 
 // warmIrConstValues loads a program's short constants once, so a reader that

@@ -73,28 +73,36 @@ func (i *Value) memoryAliasTopDefs(actx *AnalyzeContext, opt ...OperationOption)
 
 // GetTopDefs desc all of 'Defs' is not used by any other value
 func (i *Value) GetTopDefs(opt ...OperationOption) (ret Values) {
+	var actx *AnalyzeContext
 	defer func() {
 		if r := recover(); r != nil {
 			if r == errRecursiveDepth {
+				actx.interrupted(DataflowVisitLimit)
 				log.Warnf("Value GetTopDefs recursive call too deep, stop it: %s", i.String())
 				ret = nil
 				return
 			}
-			if r == context.Canceled {
+			if r == context.Canceled || r == context.DeadlineExceeded {
+				actx.interrupted(DataflowCancelled)
 				log.Warnf("Value GetTopDefs context canceled, stop it: %s", i.String())
 				ret = nil
 				return
 			}
+			actx.interrupted(DataflowFailure)
 			log.Errorf("Value GetTopDefs panic: %v", r)
 			utils.PrintCurrentGoroutineRuntimeStack()
 			ret = nil
 		}
 	}()
-	actx := NewAnalyzeContext(opt...)
+	actx = NewAnalyzeContext(opt...)
 	actx.Self = i
 	actx.direct = TopDefAnalysis
 	if actx.widen != nil {
 		defer func() { lastWidenTrace.Store(actx.widen) }()
+	}
+	// Both endpoints of a bounded flow query must be reachable.
+	if actx.HasUntilNode() && i != nil && i.IsCall() && actx.excludedByGuard(i.getValue()) {
+		return nil
 	}
 	ret = i.getTopDefs(actx, opt...)
 	if actx.HasUntilNode() {
@@ -129,23 +137,51 @@ func phiHasLiteralInputs(phi *ssa.Phi) bool {
 }
 
 func (a *AnalyzeContext) selectedPhiInput(phi *ssa.Phi) ssa.Value {
-	if phi.SelectBranch <= 0 || len(phi.Edge) != 2 || phi.IsMember() {
+	return a.phiInputFrom(phi, a.getLastRecursiveNode())
+}
+func (a *AnalyzeContext) phiInputFrom(phi *ssa.Phi, prev *Value) ssa.Value {
+	if phi.SelectBranch <= 0 {
+		if len(phi.Edge) == 2 && a.HasUntilNode() && phi.GetName() == ssa.MapDefaultPhi {
+			if entry := a.getLastCauseCall(a.direct); entry != nil {
+				call, _ := ssa.ToCall(entry.getValue())
+				return ssa.MapDefaultInput(phi, call)
+			}
+		}
+		return a.loopEntryInput(phi, prev)
+	}
+	if len(phi.Edge) < 2 || phi.IsMember() {
 		return nil
+	}
+	// A merge of identical inputs is independent of its predicate. Re-entering
+	// both arms here doubles work at every join, even for a one-value search.
+	if len(phi.Edge) == 2 && a.HasUntilNode() && phi.Edge[0] == phi.Edge[1] && phi.Edge[0] != phi.GetId() && !phi.Masked() {
+		if v, ok := a.getResolvedValue(phi, phi.Edge[0]); ok {
+			return v
+		}
 	}
 	branchInst, _ := phi.GetInstructionById(phi.SelectBranch)
 	branch, ok := ssa.ToIfInstruction(branchInst)
 	if !ok {
+		if a.HasUntilNode() {
+			return a.switchInput(phi, branchInst)
+		}
+		return nil
+	}
+	if len(phi.Edge) != 2 {
 		return nil
 	}
 	// Some frontends preserve both sides of a constant branch in the CFG.
 	// For a source search, follow only the feasible input of a two-way join.
-	// Leave named flags, members and unfiltered definition queries alone.
+	// A named predicate can restrict another use only when both adjacent
+	// conditionals read the same stable parameter.
 	if a.config.UntilNode != nil {
-		if cond, ok := a.getResolvedValue(phi, branch.Cond); ok && ssa.IsConstInst(cond) &&
-			!cond.IsMember() && cond.GetLastVariable() == nil {
-			if truth, known := ssa.ConstantBoolean(cond); known {
-				return a.phiInputForTruth(phi, truth)
+		if a.direct == TopDefAnalysis {
+			if selected := a.adjacentBranchInput(phi, prev); selected != nil {
+				return selected
 			}
+		}
+		if truth, known := a.staticBranch(branch); known {
+			return a.phiInputForTruth(phi, truth)
 		}
 	}
 	return a.javaCallPhiInput(phi, branch)
@@ -182,7 +218,7 @@ func (a *AnalyzeContext) javaCallPhiInput(phi *ssa.Phi, branch *ssa.If) ssa.Valu
 				return nil, false
 			}
 			index := param.FormalParameterIndex
-			if index < 0 || index >= len(call.Args) {
+			if index < 0 || index >= len(call.Args) || index == function.VariadicParameterIndex() {
 				return nil, false
 			}
 			value, _ = a.getResolvedValue(call, call.Args[index])
@@ -279,7 +315,7 @@ func (i *Value) visitedDefs(actx *AnalyzeContext, opt ...OperationOption) (resul
 			shadow = i.NewValue(i.getValue())
 		}
 		for _, def := range maskable.GetMask() {
-			if utils.IsNil(def) {
+			if utils.IsNil(def) || actx.HasUntilNode() && deferredMask(i, def) {
 				continue
 			}
 			if ret := shadow.NewValue(def).getTopDefs(actx, opt...); len(ret) > 0 {
@@ -385,6 +421,7 @@ func crossFunctionMemberTopDefs(i *Value, actx *AnalyzeContext, opt ...Operation
 		return nil, false
 	}
 	if len(members) > memberWriteFanoutLimit {
+		actx.interrupted(DataflowFanoutLimit)
 		log.Debugf("member %q has %d writers, skip cross-function widening", ssa.GetKeyString(key), len(members))
 		return nil, false
 	}
@@ -411,6 +448,10 @@ func crossFunctionMemberTopDefs(i *Value, actx *AnalyzeContext, opt ...Operation
 		// own chain or happens after the read. Neither is a definition of this
 		// read, and following it makes the answer depend on the read's position.
 		if memberFunction := member.GetFunc(); memberFunction != nil {
+			if consumer := actx.nodeStack.PeekN(1); consumer != nil && consumer.IsTypeCast() && consumer.getValue().GetFunc() == memberFunction && consumer.GetId() < member.GetId() && i.ParentProgram != nil && i.ParentProgram.GetLanguage() == ssaconfig.GO {
+				continue
+			}
+
 			if ownFunction != nil && memberFunction.GetId() == ownFunction.GetId() {
 				continue
 			}
@@ -428,6 +469,78 @@ func crossFunctionMemberTopDefs(i *Value, actx *AnalyzeContext, opt ...Operation
 	return writers, readIsDefault
 }
 
+// The unresolved method and its receiver are both origins of an external
+// result. Do not rely on a repeated receiver visit to retain the callee.
+func (i *Value) unresolvedGoCallee(inst *ssa.Undefined, actx *AnalyzeContext) bool {
+	if actx.HasUntilNode() || inst.Kind != ssa.UndefinedMemberInValid || inst.GetReference() != nil ||
+		i.ParentProgram == nil || i.ParentProgram.GetLanguage() != ssaconfig.GO {
+		return false
+	}
+	parent := actx.nodeStack.PeekN(1)
+	if parent == nil {
+		return false
+	}
+	call, ok := ssa.ToCall(parent.getValue())
+	if !ok || call.Method != inst.GetId() {
+		return false
+	}
+	obj := inst.GetObject()
+	return !utils.IsNil(obj) && (obj.GetOpcode() == ssa.SSAOpcodeExternLib || obj.GetOpcode() == ssa.SSAOpcodeParameterMember)
+}
+
+// A mutable Go field is represented by a package input, not by a write
+// to the declaration's Make. With no invocation to bind that input, an
+// open-ended query still needs the package's writers. Resolve the exact
+// qualified slot through the variable index, which also survives reload.
+func (i *Value) unboundPackageWriters(actx *AnalyzeContext, slot string, opt ...OperationOption) Values {
+	if actx.HasUntilNode() || actx.getLastCauseCall(TopDefAnalysis) != nil || actx.activePackageField == slot {
+		return nil
+	}
+	_, path, ok := strings.Cut(slot, "::")
+	if !ok || !strings.Contains(path, ".") {
+		return nil
+	}
+	raw := i.getValue()
+	fn := raw.GetFunc()
+	if fn == nil || fn.PackageInputs[slot] <= 0 || !actx.beginMemberWiden(i) {
+		return nil
+	}
+	previous := actx.activePackageField
+	actx.activePackageField = slot
+	defer func() { actx.activePackageField = previous }()
+	refs := ssa.MatchInstructionsByVariable(actx.getContext(), raw.GetProgram(), ssadb.ExactCompare, ssadb.NameMatch, slot)
+	// Keep the latest version in each writing function. The variable
+	// index has different iteration orders in memory and in SQLite.
+	byFunc := make(map[int64]ssa.Value)
+	for _, ref := range refs {
+		v, ok := ssa.ToValue(ref)
+		if !ok || v.GetId() == raw.GetId() {
+			continue
+		}
+		if p, ok := ssa.ToParameter(v); ok && p.IsPackageInput() {
+			continue
+		}
+		w := v.GetFunc()
+		if w == nil || w.PackageInputs[slot] <= 0 || w.GetId() == fn.GetId() && raw.GetId() != fn.PackageInputs[slot] {
+			continue
+		}
+		if prev := byFunc[w.GetId()]; prev == nil || prev.GetId() < v.GetId() {
+			byFunc[w.GetId()] = v
+		}
+		if len(byFunc) > memberWriteFanoutLimit {
+			actx.interrupted(DataflowFanoutLimit)
+			return nil
+		}
+	}
+	var out Values
+	for _, id := range utils.GetSortedMapKeys(byFunc) {
+		if v := i.NewValue(byFunc[id]); v != nil {
+			out = append(out, v.getTopDefs(actx, opt...)...)
+		}
+	}
+	return out
+}
+
 func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result Values) {
 
 	if i == nil {
@@ -437,55 +550,110 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 		actx = NewAnalyzeContext(opt...)
 	}
 
+	if actx.foundAllSymbols() {
+		return nil
+	}
 	actx.depth--
 	defer func() {
 		actx.depth++
 	}()
-	actx.traceNodeVisit()
+	for {
+		if actx.tracedFormal(i) {
+			return Values{i}
+		}
+		actx.traceNodeVisit()
 
-	// if inst, ok := ssa.ToLazyInstruction(i.getValue()); ok {
-	// 	var ok bool
-	// 	i.innerValue, ok = inst.Self().(ssa.Value)
-	// 	if !ok {
-	// 		log.Errorf("BUG: %T is not ssa.Value", inst.Self())
-	// 		return Values{}
-	// 	}
-	// 	return i.getTopDefs(actx, opt...)
-	// }
+		// if not shadow value return i self
+		i = actx.CovertShadowValue(i)
 
-	// if not shadow value return i self
-	i = actx.CovertShadowValue(i)
+		if !actx.structAllowValue(i) {
+			return Values{}
+		}
 
-	if !actx.structAllowValue(i) {
-		return Values{}
+		var shouldExit bool
+		var recoverStack func()
+		shouldExit, recoverStack = actx.check(i)
+		defer recoverStack()
+		defer func() {
+			actx.SavePath(result)
+		}()
+
+		if shouldExit {
+			return Values{i}
+		}
+		var err error
+		err = actx.hook(i)
+		if err != nil {
+			return Values{i}
+		}
+
+		if actx.isUntilNode(i) {
+			return Values{i}
+		}
+
+		if call, ok := i.getValue().(*ssa.Call); ok && actx.HasUntilNode() {
+			if inputs, found := actx.recursiveReadSet(i, call); found {
+				var values Values
+				for _, leaf := range inputs {
+					if actx.foundAllSymbols() || actx.reachedDepthLimited {
+						break
+					}
+					if _, returned := ssa.ToReturn(leaf.at); returned {
+						values = append(values, i.NewValue(leaf.value).getTopDefs(actx, opt...)...)
+					}
+				}
+				return values
+			}
+			if inputs, known := actx.selfReturnInputs(call); known {
+				var values Values
+				for _, arg := range inputs {
+					if actx.foundAllSymbols() || actx.reachedDepthLimited {
+						break
+					}
+					values = append(values, i.NewValue(arg).getTopDefs(actx, opt...)...)
+				}
+				return values
+			}
+		}
+		if next, values, ok := actx.linearCall(i, opt...); ok {
+			if next == nil {
+				return values
+			}
+			i = next
+			continue
+		}
+		if next := actx.scalarDefStep(i, opt...); next != nil {
+			i = next
+			continue
+		}
+		if provider, next := actx.callbackInput(i); next != nil {
+			actx.pushNode(provider)
+			defer actx.popNode()
+			i = next
+			continue
+		}
+		if actx.foundAllSymbols() || actx.reachedDepthLimited {
+			return Values{i}
+		}
+		next := actx.linearPhiDef(i, opt...)
+		if next == nil {
+			if actx.walkScalarRegion(i, opt...) {
+				return Values{i}
+			}
+			break
+		}
+		i = next
 	}
-
-	var shouldExit bool
-	var recoverStack func()
-	shouldExit, recoverStack = actx.check(i)
-	defer recoverStack()
-	defer func() {
-		actx.SavePath(result)
-	}()
-
-	if shouldExit {
-		return Values{i}
-	}
-	var err error
-	err = actx.hook(i)
-	if err != nil {
-		return Values{i}
-	}
-
-	if actx.isUntilNode(i) {
-		return Values{i}
-	}
-
 	checkObject := func() Values {
 		var ret Values
 		obj, key, member := actx.getCurrentObject()
 		if obj != nil && i.IsObject() && i.GetId() != obj.GetId() {
 			members := i.GetMember(key)
+			if len(members) == 0 && actx.HasUntilNode() && i.IsMake() && i.GetTypeKind() == ssa.PointerKind && key != nil && key.GetConst() != nil {
+				if field, ok := stableProjection(i.getValue(), []ssa.Value{key.getValue()}, i.GetId()); ok {
+					members = append(members, i.NewValue(field))
+				}
+			}
 			if len(members) == 0 {
 				if raw, ok := key.GetConstValue().(string); ok && strings.HasPrefix(raw, "$") {
 					normalizedKey := i.NewValue(ssa.NewConst(strings.TrimPrefix(raw, "$")))
@@ -518,6 +686,9 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 		if value.HasValues() {
 			return i.visitedDefs(actx, opt...)
 		}
+		if actx._objectStack.Len() >= objectAnalyzeLevel && value.IsMember() {
+			actx.interrupted(DataflowDepthLimit)
+		}
 		if actx._objectStack.Len() < objectAnalyzeLevel {
 			if value.IsMember() {
 				obj := i.NewValue(value.GetObject())
@@ -529,6 +700,7 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 					return i.visitedDefs(actx, opt...)
 				}
 
+				defer actx.finishMemberRead(actx.CurrentObjectStack())
 				results := obj.getTopDefs(actx, opt...)
 				isStaticPropertyCarrier := false
 				if raw, ok := key.GetConstValue().(string); ok && strings.HasPrefix(raw, "$") {
@@ -575,6 +747,27 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 			}
 		}
 		result := getMemberCall(i, inst, actx)
+		if i.unresolvedGoCallee(inst, actx) {
+			result = append(result, i)
+		}
+		// Multiple incoming paths can share one symbolic field read.
+		// Keep that common boundary as well as the external object, but
+		// still traverse the object on each path: filters may discard the
+		// first path. A pending projection must never leak into a sibling.
+		if !actx.HasUntilNode() && inst.Kind == ssa.UndefinedMemberValid && inst.IsMember() && len(result) > 0 {
+			if _, external := ssa.ToUndefined(inst.GetObject()); external {
+				if frame, ok := actx.getCurrentIntraProcess(); ok {
+					key := resolvedInstKey{inst.GetProgram(), inst.GetId()}
+					if frame.resolvedReads == nil {
+						frame.resolvedReads = make(map[resolvedInstKey]struct{})
+					}
+					if _, seen := frame.resolvedReads[key]; seen {
+						result = append(result, i)
+					}
+					frame.resolvedReads[key] = struct{}{}
+				}
+			}
+		}
 		if extra := i.memoryAliasTopDefs(actx, opt...); len(extra) > 0 {
 			result = append(result, extra...)
 		}
@@ -584,6 +777,11 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 		// function does not rewrite that const, so a package-level field read
 		// compiled first would otherwise stop at "".
 		later, readIsDefault := crossFunctionMemberTopDefs(i, actx, opt...)
+		if !actx.HasUntilNode() && i.ParentProgram != nil && i.ParentProgram.GetLanguage() == ssaconfig.GO {
+			if variable := inst.GetLastVariable(); variable != nil {
+				later = append(later, i.unboundPackageWriters(actx, variable.GetName(), opt...)...)
+			}
+		}
 		var result Values
 		if len(later) == 0 {
 			result = i.visitedDefs(actx, opt...)
@@ -628,6 +826,29 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 			return Values{i} // return self
 		}
 
+		if inst.Binding[ssa.ProjectedReceiverBinding] > 0 && actx.HasUntilNode() && actx.CurrentObjectStack() == nil && i.IsObject() {
+			var fields Values
+			for _, pair := range sortedMemberPairs(ssa.GetLastWinsMemberPairs(inst)) {
+				if pair.Member == nil || pair.Member.GetId() == inst.GetId() {
+					continue
+				}
+				value := i.NewValue(pair.Member)
+				if value == nil || callableMemberValue(value) {
+					continue
+				}
+				fields = append(fields, value.getTopDefs(actx, opt...)...)
+			}
+			if len(fields) > 0 {
+				return fields
+			}
+		}
+		if id := inst.Binding[ssa.ModeledResultBinding]; id > 0 && id != inst.GetId() {
+			if value, ok := actx.getResolvedValue(inst, id); ok && value != nil {
+				if modeled := i.NewValue(value); modeled != nil {
+					return modeled.getTopDefs(actx, opt...)
+				}
+			}
+		}
 		fun := actx.resolveCallable(inst, calleeInst)
 		switch {
 		case fun != nil && !fun.IsExtern():
@@ -642,13 +863,6 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 			}
 			return callee.getTopDefs(actx, opt...)
 		default:
-			if id := inst.Binding[ssa.ModeledResultBinding]; id > 0 && id != inst.GetId() {
-				if value, ok := actx.getResolvedValue(inst, id); ok && value != nil {
-					if modeled := i.NewValue(value); modeled != nil {
-						return modeled.getTopDefs(actx, opt...)
-					}
-				}
-			}
 			callee := i.NewValue(calleeInst)
 			nodes := Values{callee}
 			for _, val := range inst.Args {
@@ -700,7 +914,7 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 			}
 			for _, retId := range fun.Return {
 				retInst, ok := actx.getResolvedValue(fun, retId)
-				if !ok {
+				if !ok || actx.excludedByGuard(retInst) {
 					continue
 				}
 				for _, subVal := range retInst.GetValues() {
@@ -724,17 +938,7 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 				return vals
 			}
 		}
-		// Visit virtual implementations in a stable order. Their SSA IDs
-		// and registration order depend on which source units compile first.
-		var implementations []*ssa.Function
-		for _, child := range inst.GetPointer() {
-			if function, ok := ssa.ToFunction(child); ok {
-				implementations = append(implementations, function)
-			}
-		}
-		slices.SortStableFunc(implementations, func(a, b *ssa.Function) int {
-			return cmp.Compare(a.GetName(), b.GetName())
-		})
+		implementations := virtualImplementations(inst)
 		for _, child := range implementations {
 			childValue := i.NewValue(child)
 			if hasCall {
@@ -766,7 +970,12 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 				return Values{i}
 			}
 
-			para, ok := inst.GetFormalParam(fun)
+			var para ssa.Value
+			if _, owner, _ := projectionPath(fun, inst); owner != nil {
+				para = owner
+			} else {
+				para, ok = inst.GetFormalParam(fun)
+			}
 			if !ok || para == nil {
 				return Values{i}
 			}
@@ -779,7 +988,9 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 			if keyVal == nil {
 				keyVal = i.NewValue(ssa.NewConst(""))
 			}
-			actx.pushObject(i.NewValue(para), keyVal, i.NewValue(ssa.NewConst("")))
+			if actx.pushObject(i.NewValue(para), keyVal, i.NewValue(ssa.NewConst(""))) == nil {
+				defer actx.finishMemberRead(actx.CurrentObjectStack())
+			}
 			return i.NewValue(para).getTopDefs(actx, opt...)
 		}
 		getActualValueByCall := func(called *Value) Values {
@@ -793,7 +1004,31 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 			}
 
 			// 获取实际传入的参数值
+			// A missing projection on a forward or indirect call must
+			// not turn a constant rest index into a read of the whole pack.
+			pos, flat := calledInstance.FlatVariadicMember(inst)
+			if flat && pos < 0 {
+				return Values{i}
+			}
 			actualParam, ok := inst.GetActualCallParam(calledInstance)
+			if flat && !ok {
+				actualParam, ok = actx.getResolvedValue(calledInstance, calledInstance.Args[pos])
+			}
+			if !ok && actx.HasUntilNode() {
+				actualParam, ok = actx.stableMemberActual(inst, calledInstance)
+				if !ok {
+					if raw, key := actx.lateReturnedField(inst, calledInstance); raw != nil {
+						traced := i.NewValue(raw)
+						if actx.pushObject(traced, i.NewValue(key), i) != nil {
+							return nil
+						}
+						defer actx.popObject()
+						if actx.needCrossProcess(i, traced) {
+							return traced.getTopDefs(actx, opt...)
+						}
+					}
+				}
+			}
 			if !ok || utils.IsNil(actualParam) {
 				return Values{}
 			}
@@ -804,9 +1039,11 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 			ret := traced.getTopDefs(actx, opt...)
 			if len(ret) > 0 {
 				return ret
-			} else {
-				return Values{}
 			}
+			if flat {
+				return Values{traced}
+			}
+			return Values{}
 		}
 
 		// 拿上一个调用栈的call
@@ -824,9 +1061,28 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 		if actx.AllowIgnoreCallStack() && len(result) == 0 {
 			if fun := i.GetFunction(); fun != nil {
 				call2fun := fun.GetCalledBy()
+				if called == nil {
+					if inputs, ok := actx.recursiveMemberInputs(inst, call2fun); ok {
+						for _, v := range inputs {
+							if actx.foundAllSymbols() || actx.reachedDepthLimited {
+								break
+							}
+							result = append(result, i.NewValue(v).getTopDefs(actx, opt...)...)
+						}
+						return result
+					}
+				}
+				if len(call2fun) == 0 && called == nil && actx.HasUntilNode() {
+					if owner, keys := capturedProjection(inst); owner != nil {
+						if val, ok := stableProjection(owner, keys, inst.GetId()); ok {
+							return i.NewValue(val).getTopDefs(actx, opt...)
+						}
+					}
+				}
 				actx.traceCalledByFanout(len(call2fun))
 				for index, call := range call2fun {
 					if index > dataflowValueLimit {
+						actx.interrupted(DataflowFanoutLimit)
 						log.Warnf("Function %s CalledBy too many: %d", fun.StringForDataflowWarn(), len(call2fun))
 						break
 					}
@@ -854,9 +1110,34 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 				return Values{}
 			}
 
+			traceActual := func(actualParam ssa.Value, omittedDefault bool) Values {
+				if utils.IsNil(actualParam) {
+					// TODO(scan-log): arg/binding id not in resident cache or DB (split-compile unit boundary).
+					return getMemberCall(i, i.getValue(), actx)
+				}
+				traced := i.NewValue(actualParam)
+				// A declared default is local to the callee, so it does not cross a
+				// function boundary. Explicit arguments still require the ordinary
+				// caller-to-callee guard.
+				if !omittedDefault && !actx.needCrossProcess(i, traced) {
+					return Values{}
+				}
+				ret := traced.getTopDefs(actx, opt...)
+				if len(ret) > 0 {
+					if throughReturn && !inst.IsFreeValue && !inst.IsPackageInput() && !omittedDefault {
+						// Direct calls already pass through the actual argument.
+						if owner := inst.GetCachedFunc(); owner == nil || owner.GetId() != calledInstance.Method {
+							actx.saveCapturedArgument(called, calledInstance, traced)
+						}
+					}
+					return ret
+				} else {
+					return Values{traced}
+				}
+			}
 			var actualParam ssa.Value
 			omittedDefault := false
-			if inst.IsFreeValue {
+			if inst.IsFreeValue || inst.IsPackageInput() {
 				// free value
 				if binding, ok := calledInstance.Binding[inst.GetName()]; ok {
 					// Prefer call-site scope (same as formal parameters): binding id refers to
@@ -893,6 +1174,30 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 				// resolve the variadic formal to that vector, not a flat Args slot.
 				if pack, ok := calledInstance.PackedVariadic(inst.FormalParameterIndex); ok {
 					actualParam = pack
+				} else if pos := inst.FormalParameterIndex; pos < 0 {
+					actx.interrupted(DataflowFailure)
+					return nil
+				} else if pos+1 < len(calledInstance.Args) && inst.GetFunc().VariadicParameterIndex() == pos {
+					// A read of the whole variadic formal consumes the
+					// entire tail. Indexed reads have their own member
+					// bindings and must not be widened here.
+					var values Values
+					for offset, id := range calledInstance.Args[pos:] {
+						if offset >= dataflowValueLimit {
+							actx.interrupted(DataflowFanoutLimit)
+							break
+						}
+						arg, ok := actx.getResolvedValue(calledInstance, id)
+						if !ok || utils.IsNil(arg) {
+							actx.interrupted(DataflowFailure)
+							continue
+						}
+						if throughReturn {
+							actx.setRollBack()
+						}
+						values = append(values, traceActual(arg, false)...)
+					}
+					return values
 				} else if inst.FormalParameterIndex >= len(calledInstance.Args) {
 					// Optional parameters keep their declared default on the formal.
 					// A call intentionally omits trailing optional arguments, so an
@@ -926,34 +1231,16 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 					}
 				}
 			}
-			if utils.IsNil(actualParam) {
-				// TODO(scan-log): arg/binding id not in resident cache or DB (split-compile unit boundary).
-				return getMemberCall(i, i.getValue(), actx)
-			}
-			traced := i.NewValue(actualParam)
-			// A declared default is local to the callee, so it does not cross a
-			// function boundary. Explicit arguments still require the ordinary
-			// caller-to-callee guard.
-			if !omittedDefault && !actx.needCrossProcess(i, traced) {
-				return Values{}
-			}
-			ret := traced.getTopDefs(actx, opt...)
-			if len(ret) > 0 {
-				if throughReturn && !inst.IsFreeValue && !omittedDefault {
-					// Direct calls already pass through the actual argument.
-					if owner := inst.GetCachedFunc(); owner == nil || owner.GetId() != calledInstance.Method {
-						actx.saveCapturedArgument(called, calledInstance, traced)
-					}
-				}
-				return ret
-			} else {
-				return Values{traced}
-			}
+			return traceActual(actualParam, omittedDefault)
 		}
 		var vals Values
 		// Retrieve the case value. And it is required that the value must be a Call.
 		called := actx.getLastCauseCall(TopDefAnalysis)
 		if called != nil {
+			if t := actx.transfer; t.resumesAt(actx, called.GetId(), inst.GetId()) {
+				t.exits = append(t.exits, i)
+				return Values{i}
+			}
 			actx.setRollBack()
 			calledByValue := getCalledByValue(called, true)
 			vals = append(vals, calledByValue...)
@@ -964,6 +1251,7 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 				call2fun := fun.GetCalledBy()
 				for index, call := range call2fun {
 					if index > dataflowValueLimit {
+						actx.interrupted(DataflowFanoutLimit)
 						log.Warnf("Function %s CalledBy too many: %d", fun.StringForDataflowWarn(), len(call2fun))
 						break
 					}
@@ -973,8 +1261,11 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 			}
 		}
 
+		if len(vals) == 0 && inst.IsPackageInput() {
+			vals = i.unboundPackageWriters(actx, inst.GetName(), opt...)
+		}
 		if len(vals) == 0 {
-			if i.IsFreeValue() && inst.GetDefault() != nil {
+			if (i.IsFreeValue() || inst.IsPackageInput()) && inst.GetDefault() != nil {
 				vals = append(vals, i.NewValue(inst.GetDefault()))
 			} else {
 				vals = append(vals, i)
@@ -984,9 +1275,38 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 	case *ssa.SideEffect:
 		callIns := inst.CallSite
 		if callIns >= 0 {
+			// A field materialized on a returned record depends on that
+			// invocation. Subsequent copies may give the field several owners.
+			if actx.HasUntilNode() && callIns > 0 {
+				for _, pair := range ssa.GetObjectKeyPairs(inst) {
+					if pair.Object.GetId() == callIns && pair.Object.GetOpcode() == ssa.SSAOpcodeCall && ssa.IsConstInst(pair.Key) {
+						obj := i.NewValue(pair.Object)
+						if actx.config.UntilNode(obj) {
+							return obj.getTopDefs(actx, opt...)
+						}
+						break
+					}
+				}
+			}
 			v, ok := actx.getResolvedValue(inst, inst.Value)
 			if !ok || utils.IsNil(v) {
 				return getMemberCall(i, i.getValue(), actx)
+			}
+			if obj, key, _ := actx.getCurrentObject(); actx.HasUntilNode() && obj != nil && obj.GetId() == i.GetId() && v.GetOpcode() == ssa.SSAOpcodeMake {
+				// A published record can carry the same nested pointer path as a
+				// returned record. Project that path on the producing allocation.
+				if inst.IsPackageWrite() && key != nil {
+					if selected := i.projectedReturn(actx, v, key); selected != nil {
+						return selected.getTopDefs(actx, opt...)
+					}
+				}
+				if pair, ok := ssa.GetLatestObjectKeyPair(inst); ok && pair.Object.GetId() == callIns && pair.Object.GetOpcode() == ssa.SSAOpcodeCall && ssa.IsConstInst(pair.Key) {
+					call := i.NewValue(pair.Object)
+					if actx.pushObject(call, i.NewValue(pair.Key), i) == nil {
+						defer actx.popObject()
+						return call.getTopDefs(actx, opt...)
+					}
+				}
 			}
 			topDefValue := i.NewValue(v)
 			return topDefValue.getTopDefs(actx, opt...)
@@ -997,6 +1317,11 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 		var values Values
 		values = append(values, i)
 
+		if obj, key, read := actx.getCurrentObject(); obj != nil && obj.GetId() == i.GetId() && !isBlueprintValue(i) {
+			if inputs, ok := i.indexedInputs(actx, key, read, opt...); ok {
+				return append(values, inputs...)
+			}
+		}
 		// Field-sensitive fast path.
 		//
 		// Reaching a Make with a pushed (object, key) context means some site
@@ -1088,6 +1413,11 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 		}
 		return results
 	case *ssa.UnOp:
+		if inst.Op == ssa.OpChan {
+			if values, ok := i.channelDefinitions(inst, actx, opt...); ok {
+				return values
+			}
+		}
 		if x, ok := actx.getResolvedValue(inst, inst.X); ok && x != nil {
 			if xVal := i.NewValue(x); xVal != nil {
 				return xVal.getTopDefs(actx, opt...)
@@ -1111,4 +1441,42 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 		return append(result, i.memoryAliasTopDefs(actx, opt...)...)
 	}
 	return Values{i}
+}
+
+// Visit virtual implementations in a stable order. Their SSA IDs
+// and registration order depend on which source units compile first.
+func virtualImplementations(fn *ssa.Function) []*ssa.Function {
+	var implementations []*ssa.Function
+	for _, child := range fn.GetPointer() {
+		if function, ok := ssa.ToFunction(child); ok {
+			implementations = append(implementations, function)
+		}
+	}
+	slices.SortStableFunc(implementations, func(a, b *ssa.Function) int {
+		return cmp.Compare(a.GetName(), b.GetName())
+	})
+	return implementations
+}
+
+// A closure that can run only during Go function exit cannot change
+// earlier reads in its caller. The result at exit has an explicit edge
+// to the deferred write. Keep masks for escaping or mixed-use closures.
+func deferredMask(original *Value, write ssa.Value) bool {
+	if original.ParentProgram == nil || original.ParentProgram.GetLanguage() != ssaconfig.GO {
+		return false
+	}
+	owner := original.getValue().GetFunc()
+	fn := write.GetFunc()
+	if owner == nil || owner.DeferBlock <= 0 || fn == nil || fn.GetId() == owner.GetId() {
+		return false
+	}
+	seen := false
+	for _, user := range fn.GetUsers() {
+		c, ok := ssa.ToCall(user)
+		if !ok || c.Method != fn.GetId() || c.GetBlock() == nil || c.GetBlock().GetId() != owner.DeferBlock {
+			return false
+		}
+		seen = true
+	}
+	return seen
 }

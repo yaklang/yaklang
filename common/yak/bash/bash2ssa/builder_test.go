@@ -71,3 +71,42 @@ func TestBashArithmeticOperatorExpansion(t *testing.T) {
 		require.Error(t, err, malformed)
 	}
 }
+
+func TestArithmeticExpansionPositions(t *testing.T) {
+	b := CreateBuilder()
+	for _, src := range []string{`(( v$tag = n ))`, `(( ++v$tag ))`, `value=$(( ${prefix}_x[1]++ ))`, `echo $(( ${base}#f ))`} {
+		raw, err := b.ParseAST(src, nil)
+		require.NoError(t, err, src)
+		f, ok := raw.(*dynamicArithmeticFile)
+		require.True(t, ok, src)
+		require.Len(t, f.operands, 1)
+		for word, text := range f.operands {
+			i := int(word.Pos().Offset())
+			require.Equal(t, text, src[i:i+len(text)])
+		}
+	}
+	for _, bad := range []string{`(( x$tag = ))`, `(( (v+1) = 2 ))`, `echo $(( a[2][1] ))`, `(( x$tag++ )); if`, `a=([x]+=3`, `echo $(( 2+ ))`, `echo $(( ${base}# ))`} {
+		_, err := b.ParseAST(bad, nil)
+		require.Error(t, err, bad)
+	}
+}
+
+func TestBashExpansionRecoveryRequiresMatchingNode(t *testing.T) {
+	b := CreateBuilder()
+	for _, code := range []string{
+		`a[0]=(1 2)`, `x=([k]=123 show`, `x[0+]=1 f`, `x[0]=(1 2) f`,
+		`echo "${#v#word}"`, `echo "${###"`, `echo "${x[@]: + }"`,
+	} {
+		_, err := b.ParseAST(code, nil)
+		require.Error(t, err, code)
+	}
+	const src = "echo 前缀\nv=(one \"$x\") f\n"
+	raw, err := b.ParseAST(src, nil)
+	require.NoError(t, err)
+	file := raw.(*dynamicArithmeticFile)
+	call := file.Stmts[1].Cmd.(*syntax.CallExpr)
+	require.Equal(t, "f", call.Args[0].Lit())
+	v := call.Assigns[0].Value
+	require.Equal(t, `(one "$x")`, src[v.Pos().Offset():v.End().Offset()])
+	require.EqualValues(t, 2, v.Pos().Line())
+}

@@ -8,10 +8,58 @@ import "strings"
 // For macro replacements and joined lines the smallest reliable span is the
 // whole logical line. Otherwise byte positions in text match the input.
 func VisitActiveLines(src string, defines map[string]string, visit func(start, end int, text string, expanded bool)) {
+	_ = VisitActiveLinesChecked(src, defines, visit)
+}
+
+// VisitActiveLinesChecked returns an expansion error instead of treating
+// an incomplete source view as an authoritative empty search.
+func VisitActiveLinesChecked(src string, defines map[string]string, visit func(start, end int, text string, expanded bool)) error {
+	_, err := walkSourceLines(src, defines, visit, nil, nil)
+	return err
+}
+
+// MaskInactiveLines selects branches in a standalone translation unit.
+// It does not read headers or rewrite macro calls. ANTLR's character
+// indices count runes, so preserve one character per input rune, as well
+// as CR/LF boundaries. Leave unresolved or unbalanced conditions intact.
+func MaskInactiveLines(src string, defines map[string]string) string {
+	if !strings.Contains(src, "#") || !strings.Contains(src, "if") {
+		return src
+	}
+	var out strings.Builder
+	last := 0
+	ok, _ := walkSourceLines(src, defines, nil, func(start, end int) {
+		out.WriteString(src[last:start])
+		for _, r := range src[start:end] {
+			if r == '\r' || r == '\n' {
+				out.WriteRune(r)
+			} else {
+				out.WriteByte(' ')
+			}
+		}
+		last = end
+	}, nil)
+	if !ok || last == 0 {
+		return src
+	}
+	out.WriteString(src[last:])
+	return out.String()
+}
+
+func walkSourceLines(src string, defines map[string]string, visit func(int, int, string, bool), inactive func(int, int), expansions *sourceExpansion) (bool, error) {
 	tables := NewMacroTables()
+	if inactive != nil {
+		// Seed a private table so #undef and later #define also apply
+		// to the initial configuration without mutating the caller.
+		for k, v := range defines {
+			tables.Object[k] = v
+		}
+		defines = nil
+	}
 	env := newMacroEnvFromTables(tables)
 	cond := NewConditionalStack(&MacroEnvironment{tables: tables}, defines)
 	var state macroScanState
+	var sawInclude bool
 	for offset := 0; offset < len(src); {
 		start := offset
 		end := offset
@@ -35,6 +83,7 @@ func VisitActiveLines(src string, defines map[string]string, visit func(start, e
 		if strings.Contains(line, "\n") {
 			line = CollapsePreprocessorContinuations(line)
 		}
+		initial := state
 		inRawString := state.rawEnd != ""
 		tokens := tokenizeMacroSourceWithState(line, &state)
 		// A directive inside a comment or a continued raw string has no effect.
@@ -44,10 +93,42 @@ func VisitActiveLines(src string, defines map[string]string, visit func(start, e
 			}
 		}
 		line = tokensToString(tokens)
-		if handleCondDirective(cond, line) || !cond.Active() {
+		directive := DirectiveName(line)
+		if expansions != nil && directive != "" {
+			if err := expansions.flush(env); err != nil {
+				return false, err
+			}
+		}
+		if inactive != nil {
+			switch directive {
+			case "include", "include_next", "import":
+				sawInclude = sawInclude || cond.Active()
+			case "if", "ifdef", "ifndef", "elif":
+				// Without a header resolver we cannot assume that an
+				// earlier include left a user feature macro undefined.
+				if sawInclude {
+					for _, t := range tokenizeIfExpr(DirectiveRest(line)) {
+						if t.kind == ifTokIdent && t.text != "__cplusplus" && !cond.isMacroDefined(t.text) {
+							return false, nil
+						}
+					}
+				}
+			case "elifdef", "elifndef":
+				return false, nil
+			}
+		}
+		if handleCondDirective(cond, line) {
 			continue
 		}
-		directive := DirectiveName(line)
+		if inactive != nil && cond.uncertain {
+			return false, nil
+		}
+		if !cond.Active() {
+			if inactive != nil {
+				inactive(start, end)
+			}
+			continue
+		}
 		switch directive {
 		case "define":
 			applyDefineLineIncremental(line, &tables, env)
@@ -59,9 +140,18 @@ func VisitActiveLines(src string, defines map[string]string, visit func(start, e
 		default:
 			continue
 		}
+		if expansions != nil && directive == "" {
+			expansions.active(start, end, initial)
+		}
+		if visit == nil {
+			continue
+		}
 		expanded := line
 		if env.lineMayNeedExpand(line) {
-			tokens = env.expandTokens(tokens, nil)
+			tokens = env.expandInto(nil, tokens, 0)
+			if env.err != nil {
+				return false, env.err
+			}
 			expanded = tokensToString(tokens)
 		}
 		if directive == "" {
@@ -74,4 +164,10 @@ func VisitActiveLines(src string, defines map[string]string, visit func(start, e
 		}
 		visit(start, end, tokensToString(tokens), expanded != line || len(raw) != len(line))
 	}
+	if expansions != nil {
+		if err := expansions.flush(env); err != nil {
+			return false, err
+		}
+	}
+	return len(cond.frames) == 1 && !cond.uncertain, nil
 }

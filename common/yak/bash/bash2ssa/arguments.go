@@ -1,12 +1,14 @@
 package bash2ssa
 
 import (
-	"github.com/yaklang/yaklang/common/yak/ssa"
-	"mvdan.cc/sh/v3/pattern"
-	"mvdan.cc/sh/v3/syntax"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/yaklang/yaklang/common/yak/ssa"
+	"mvdan.cc/sh/v3/pattern"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // TODO(ssa-bash): a non-constant subscript cannot select a concrete element; the read stays a member-call value.
@@ -14,23 +16,105 @@ func (ab *astBuilder) arrayKey(name string, index syntax.ArithmExpr) ssa.Value {
 	if word, ok := index.(*syntax.Word); ok && ab.assoc[name] {
 		return ab.buildWord(word)
 	}
-	return ab.buildArithm(index)
+	key := ab.buildArithm(index)
+	// Array membership needs the numeric key. Fold a known conversion
+	// here, retaining its producer and leaving ordinary arithmetic alone.
+	if cast, ok := ssa.ToTypeCast(key); ok {
+		if raw, ok := cast.GetValueById(cast.Value); ok {
+			if text, ok := arithmeticText(raw); ok {
+				if n, err := strconv.ParseInt(text, 0, 64); err == nil {
+					return ab.EmitFoldedConst(n, key)
+				}
+			}
+		}
+	}
+	return key
 }
 
-func (ab *astBuilder) arrayLiteral(name string, arr *syntax.ArrayExpr) ssa.Value {
+func (ab *astBuilder) arrayLiteral(name string, arr *syntax.ArrayExpr, extend bool) ssa.Value {
 	var keys, vals []ssa.Value
-	var next ssa.Value = ab.EmitConstInst(0)
+	// Resolve repeated concrete keys in the initializer before exposing
+	// them as SSA members. A superseded element must not retain a use
+	// edge to the completed array.
+	previous := make(map[string]int)
+	// In an indexed array, implicit appends start after the largest
+	// existing subscript. An explicit subscript resets the cursor.
+	var start int64
+	before := ab.PeekValue(name)
+	unknownIndex := false
+	if extend && before != nil && !before.IsExtern() {
+		if _, ok := ssa.ToMake(before); ok {
+			for _, p := range ssa.GetLastWinsMemberPairs(before) {
+				if c, known := ssa.ReachingConstant(p.Key); known {
+					previous[p.Key.String()] = len(vals)
+					if !ab.assoc[name] {
+						if index, ok := c.Int64(); !ok || index == math.MaxInt64 {
+							unknownIndex = true
+						} else if index >= start {
+							start = index + 1
+						}
+					}
+				} else {
+					clear(previous)
+					unknownIndex = true
+				}
+				keys = append(keys, p.Key)
+				vals = append(vals, p.Member)
+			}
+		} else if _, unbound := ssa.ToUndefined(before); !unbound {
+			// Appending to a scalar first promotes it to element zero.
+			previous["0"] = 0
+			keys, vals = append(keys, ab.EmitConstInst(0)), append(vals, before)
+			start = 1
+		}
+	}
+	var next ssa.Value = ab.EmitConstInst(start)
 	for _, elem := range arr.Elems {
 		key := next
 		if elem.Index != nil {
 			key = ab.arrayKey(name, elem.Index)
+			unknownIndex = false
+		} else if unknownIndex {
+			key = ab.intrinsic("array.next", before)
+			ab.unresolvedArithmetic()
+			unknownIndex = false
 		}
 		value := ab.buildWord(elem.Value)
 		if value == nil {
 			value = ab.EmitConstInst("")
 		}
-		keys = append(keys, key)
-		vals = append(vals, value)
+		_, known := ssa.ReachingConstant(key)
+		var pos int
+		var seen bool
+		if known {
+			pos, seen = previous[key.String()]
+		}
+		if ab.arrayAppends[elem] {
+			// Indexed literals see earlier elements of the new array. For
+			// associative replacements += reads the pre-assignment value.
+			var old ssa.Value
+			if ab.assoc[name] && !extend {
+				if before != nil {
+					old, _ = ssa.GetLatestMemberByKey(before, key)
+				}
+			} else if seen {
+				old = vals[pos]
+			}
+			if old != nil {
+				value = ab.concat(old, value)
+			}
+		}
+		if seen {
+			keys[pos], vals[pos] = key, value
+		} else {
+			if known {
+				previous[key.String()] = len(vals)
+			} else {
+				clear(previous)
+			}
+			keys = append(keys, key)
+			vals = append(vals, value)
+		}
 		if !ab.assoc[name] {
 			next = ab.EmitBinOp(ssa.OpAdd, key, ab.EmitConstInst(1))
 		}
@@ -62,9 +146,15 @@ func (ab *astBuilder) assignElement(name string, key, value ssa.Value, appendVal
 // An argument vector has separate fields for the count and joined string.
 // Neither is a positional argument. A call still exposes its original Args.
 func (ab *astBuilder) argv(values []ssa.Value) ssa.Value {
-	vec := ab.CreateObjectWithSlice(values)
+	// The immutable argument vector is a call binding. It references
+	// existing values without turning their defining expressions (including
+	// output projections of other calls) into reads from this vector.
+	vec := ab.CreateObjectWithSlice(nil)
+	for i, v := range values {
+		vec.AddMember(ab.EmitConstInst(i), v)
+	}
 	ab.argvFrames[vec.GetId()] = values
-	ab.AssignVariable(ab.CreateMemberCallVariable(vec, ab.EmitConstInst("#")), ab.EmitConstInst(len(values)))
+	vec.AddMember(ab.EmitConstInst("#"), ab.EmitConstInst(len(values)))
 	sep := " "
 	if ifs, ok := ssa.ToConstInst(ab.PeekValue("IFS")); ok {
 		sep = ""
@@ -73,7 +163,7 @@ func (ab *astBuilder) argv(values []ssa.Value) ssa.Value {
 			break
 		}
 	}
-	ab.AssignVariable(ab.CreateMemberCallVariable(vec, ab.EmitConstInst("*")), ab.join(values, sep))
+	vec.AddMember(ab.EmitConstInst("*"), ab.join(values, sep))
 	return vec
 }
 
@@ -138,8 +228,15 @@ func listExpansion(w *syntax.Word) *syntax.ParamExp {
 		p = q.Parts[0]
 	}
 	e, ok := p.(*syntax.ParamExp)
-	if !ok || e.Length || e.Exp != nil || e.Slice != nil {
+	if !ok || e.Length || e.Exp != nil {
 		return nil
+	}
+	if e.Slice != nil {
+		// For an array, a literal zero offset keeps the normal list
+		// expansion. Positional arguments have different $0 semantics.
+		if e.Index == nil || !absentOrZero(e.Slice.Offset) || !absentOrZero(e.Slice.Length) {
+			return nil
+		}
 	}
 	if e.Param.Value == "@" {
 		return e
@@ -148,6 +245,11 @@ func listExpansion(w *syntax.Word) *syntax.ParamExp {
 		return e
 	}
 	return nil
+}
+
+func absentOrZero(expr syntax.ArithmExpr) bool {
+	w, ok := expr.(*syntax.Word)
+	return expr == nil || ok && w.Lit() == "0"
 }
 
 func (ab *astBuilder) words(words []*syntax.Word) ([]ssa.Value, bool) {
@@ -160,8 +262,12 @@ func (ab *astBuilder) words(words []*syntax.Word) ([]ssa.Value, bool) {
 		fields = append(fields, v)
 	}
 	for _, w := range words {
-		if listExpansion(w) != nil {
+		if exp := listExpansion(w); exp != nil {
 			v := ab.buildWord(w)
+			if exp.Slice != nil && exp.Slice.Length != nil {
+				// Zero length produces no fields, even inside double quotes.
+				continue
+			}
 			if v == nil {
 				v = ab.EmitUndefined("word")
 			}

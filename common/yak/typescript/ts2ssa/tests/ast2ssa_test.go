@@ -1014,6 +1014,22 @@ func TestBasic_Variable_InIf(t *testing.T) {
 	println(a)
 	`,
 			[]string{
+				"2",
+			},
+			t)
+	})
+
+	t.Run("nested unknown conditions", func(t *testing.T) {
+		ssatest.CheckPrintlnValue(`
+	a = 1
+	if(outer) {
+		if(inner) {
+			a = 2
+		}
+	}
+	println(a)
+	`,
+			[]string{
 				"phi(a)[phi(a)[2,1],1]",
 			},
 			t)
@@ -1157,7 +1173,7 @@ func TestBasic_variable_logical(t *testing.T) {
 		a = 1 || 2 
 		println(a)`,
 			[]string{
-				"phi(a)[1,2]",
+				"1",
 			}, t)
 	})
 
@@ -1169,7 +1185,7 @@ func TestBasic_variable_logical(t *testing.T) {
 		}
 		println(t)
 		`, []string{
-			"phi(t)[1,2]", "Undefined-t",
+			"1", "1",
 		}, t)
 	})
 
@@ -1181,7 +1197,7 @@ func TestBasic_variable_logical(t *testing.T) {
 		}
 		println(t)
 		`, []string{
-			"phi(t)[1,2]", "Undefined-t",
+			"1", "Undefined-t",
 		}, t)
 	})
 
@@ -1195,7 +1211,7 @@ func TestBasic_variable_logical(t *testing.T) {
 		a()
 		println(t)
 		`, []string{
-			"Undefined-t", "phi(t)[1,2]", "Undefined-t",
+			"Undefined-t", "1", "Undefined-t",
 		}, t)
 	})
 
@@ -1238,7 +1254,7 @@ func TestBasic_variable_logical(t *testing.T) {
 		a()
 		println(t)
 		`, []string{
-			"Undefined-t", "phi(t)[1,2]", "side-effect(phi(t)[1,2], t)",
+			"Undefined-t", "1", "side-effect(1, t)",
 		}, t)
 	})
 
@@ -1253,7 +1269,7 @@ func TestBasic_variable_logical(t *testing.T) {
 		a()
 		println(t)
 		`, []string{
-			"Undefined-t", "phi(t)[1,2]", "side-effect(phi(t)[1,2], t)",
+			"Undefined-t", "1", "side-effect(1, t)",
 		}, t)
 	})
 
@@ -1268,7 +1284,7 @@ func TestBasic_variable_logical(t *testing.T) {
 		a()
 		println(t)
 		`, []string{
-			"Undefined-t", "phi(t)[1,2]", "side-effect(phi(t)[1,2], t)",
+			"Undefined-t", "1", "side-effect(1, t)",
 		}, t)
 	})
 }
@@ -1958,7 +1974,8 @@ println(a);
 		)
 		require.NoError(t, err)
 		log.Info(ssaapi.FunctionDotGraph(prog.Program.Funcs.Values()[0]))
-		ssatest.CheckPrintlnValue(codeWithLabelNoBreakLabel, []string{"phi(a)[Undefined-a,0]"}, t)
+		// This condition assigns 2. It always breaks before the write to a.
+		ssatest.CheckPrintlnValue(codeWithLabelNoBreakLabel, []string{"Undefined-a"}, t)
 
 		prog, err = ssaapi.Parse(codeWithLabel,
 			ssaapi.WithLanguage("ts"),

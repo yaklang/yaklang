@@ -76,14 +76,14 @@ func TestExpression_BitwiseExpression(t *testing.T) {
 $b =($a=1) && ($a=0);
 println($b);
 println($a);`
-		ssatest.CheckPrintlnValue(code, []string{"phi($b)[eq(0, true),false]", "phi($a)[0,1]"}, t)
+		ssatest.CheckPrintlnValue(code, []string{"false", "0"}, t)
 	})
 	t.Run("||", func(t *testing.T) {
 		code := `<?php
 $b =($a=0) || ($a=1);
 println($b);
 println($a);`
-		ssatest.CheckPrintlnValue(code, []string{"phi($b)[true,eq(1, true)]", "phi($a)[0,1]"}, t)
+		ssatest.CheckPrintlnValue(code, []string{"true", "1"}, t)
 	})
 }
 func TestExpression_NullCoalescingExpression(t *testing.T) {
@@ -280,7 +280,7 @@ $b =(($a=1) and ($a=3));
 println($a);
 println($b);
 `
-		ssatest.CheckPrintlnValue(code, []string{"phi($a)[3,1]", "phi($b)[eq(3, true),false]"}, t)
+		ssatest.CheckPrintlnValue(code, []string{"3", "true"}, t)
 	})
 	t.Run("or-1", func(t *testing.T) {
 		code := `<?php
@@ -293,7 +293,7 @@ println($b);`
 $b = (($a=2) or ($a=3));
 println($b);
 println($a);`
-		ssatest.CheckPrintlnValue(code, []string{"phi($b)[true,eq(3, true)]", "phi($a)[2,3]"}, t)
+		ssatest.CheckPrintlnValue(code, []string{"true", "2"}, t)
 	})
 	t.Run("xor-1", func(t *testing.T) {
 		code := `<?php
@@ -306,7 +306,7 @@ println($a);`
 $b = (($a=1) xor ($a=3));
 println($a);
 println($b);`
-		ssatest.CheckPrintlnValue(code, []string{"3", "phi($b)[true,false]"}, t)
+		ssatest.CheckPrintlnValue(code, []string{"3", "false"}, t)
 	})
 }
 func TestExpression_OrdinaryAssignmentExpression(t *testing.T) {
@@ -537,6 +537,18 @@ eval($validate);
 `
 		ssatest.CheckSyntaxFlow(t, code,
 			`eval(* #-> *  as $param)`,
+			map[string][]string{
+				"param": {`"1"`},
+			},
+			ssaapi.WithLanguage(ssaconfig.PHP))
+	})
+	t.Run("whole array", func(t *testing.T) {
+		code := `<?php
+	$a = array("1","2");
+	println($a);
+`
+		ssatest.CheckSyntaxFlow(t, code,
+			`println(* #-> *  as $param)`,
 			map[string][]string{
 				"param": {"Function-array", `"2"`, `"1"`},
 			},

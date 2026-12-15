@@ -24,11 +24,11 @@ func init() {
 	CParserInit()
 	atn := CParserParserStaticData.atn
 	predictionDispatch = make([]uint8, len(atn.DecisionToState))
-	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictPrimary, CParserRULE_primaryExpression, antlr.ATNStateBlockStart, 9, 1, nil)
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictPrimary, CParserRULE_primaryExpression, antlr.ATNStateBlockStart, 10, 1, nil)
 	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictSpecifierPrefix, CParserRULE_declarationSpecifier, antlr.ATNStateStarLoopEntry, 2, 2, antlr4util.PredictionStartsWith(CParserInt))
 	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictStatement, CParserRULE_statement, antlr.ATNStateBlockStart, 12, 1, nil)
 	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictBlockItem, CParserRULE_blockItem, antlr.ATNStateBlockStart, 3, 1, nil)
-	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictExternal, CParserRULE_externalDeclaration, antlr.ATNStateBlockStart, 7, 1, nil)
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictExternal, CParserRULE_externalDeclaration, antlr.ATNStateBlockStart, 8, 1, nil)
 	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictParameter, CParserRULE_parameterDeclaration, antlr.ATNStateBlockStart, 2, 1, antlr4util.PredictionStartsWith(CParserIdentifier))
 	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictDirectDeclarator, CParserRULE_directDeclarator, antlr.ATNStateBlockStart, 7, 1, nil)
 	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictSpecifier, CParserRULE_declarationSpecifier, antlr.ATNStateBlockStart, 2, 1, antlr4util.PredictionStartsWith(CParserAuto))
@@ -170,8 +170,15 @@ func (p *CParser) AdaptivePredict(base *antlr.BaseParser, input antlr.TokenStrea
 			return 3
 		}
 	case predictExpression:
-		if input.LA(1) == CParserIdentifier && input.LA(2) == CParserAssign {
-			if parent, ok := ctx.GetParent().(*ExpressionContext); ok && parent.GetMul_op() != nil && parent.GetMul_op().GetTokenType() == CParserStar {
+		// A dotted or indirect member designator followed by an
+		// assignment must enter the lvalue alternative. Limit the lookahead
+		// and leave subscripts and more involved expressions to the ATN.
+		if input.LA(1) == CParserIdentifier {
+			i := 2
+			for i <= 16 && (input.LA(i) == CParserDot || input.LA(i) == CParserArrow) && input.LA(i+1) == CParserIdentifier {
+				i += 2
+			}
+			if input.LA(i) == CParserAssign {
 				return 6
 			}
 		}

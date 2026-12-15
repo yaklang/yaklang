@@ -150,6 +150,7 @@ INTERNAL    : 'internal';
 ENUM        : 'enum';
 SEALED      : 'sealed';
 ANNOTATION  : 'annotation';
+CONTEXT     : 'context';
 DATA        : 'data';
 VALUE       : 'value';
 INNER       : 'inner';
@@ -231,6 +232,7 @@ fragment IdentifierOrSoftKey:
     | COMPANION
     | CONSTRUCTOR
     | CROSSINLINE
+    | CONTEXT
     | DATA
     | DYNAMIC
     | ENUM
@@ -385,6 +387,7 @@ Inside_INTERNAL    : INTERNAL    -> type(INTERNAL);
 Inside_ENUM        : ENUM        -> type(ENUM);
 Inside_SEALED      : SEALED      -> type(SEALED);
 Inside_ANNOTATION  : ANNOTATION  -> type(ANNOTATION);
+Inside_CONTEXT     : CONTEXT     -> type(CONTEXT);
 Inside_DATA        : DATA        -> type(DATA);
 Inside_INNER       : INNER       -> type(INNER);
 Inside_TAILREC     : TAILREC     -> type(TAILREC);

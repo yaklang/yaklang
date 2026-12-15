@@ -276,6 +276,14 @@ func (b *singleFileBuilder) visitLocalVariableDeclarator(raw csharpparser.ILocal
 	if ic, _ := vd.Local_variable_initializer().(*csharpparser.Local_variable_initializerContext); ic != nil {
 		switch {
 		case ic.Expression() != nil:
+			if vd.KW_REF() != nil {
+				if address := b.referenceAddress(ic.Expression()); !utils.IsNil(address) {
+					variable := b.CreateLocalVariable(name)
+					b.rememberDeclaredVariableType(variable, typ)
+					b.AssignVariable(variable, address)
+					return
+				}
+			}
 			value = b.VisitExpression(ic.Expression())
 		case ic.Array_initializer() != nil:
 			value = b.VisitArrayInitializer(ic.Array_initializer(), typ)
@@ -286,6 +294,9 @@ func (b *singleFileBuilder) visitLocalVariableDeclarator(raw csharpparser.ILocal
 	}
 	variable := b.CreateLocalVariable(name)
 	b.rememberDeclaredVariableType(variable, typ)
+	if vd.KW_REF() == nil {
+		value = b.copyStruct(value)
+	}
 	value = b.applyDeclaredType(value, typ)
 	b.AssignVariable(variable, value)
 }
@@ -331,25 +342,29 @@ func (b *singleFileBuilder) VisitIfStatement(raw csharpparser.IIf_statementConte
 	recoverRange := b.SetRange(raw)
 	defer recoverRange()
 	bodies := i.AllEmbedded_statement()
-	var conditionBindings []patternBinding
+	// A declaration pattern belongs to the enclosing block. Reserve the
+	// local before branching, but assign it only on its matching edge.
+	// Thus a guard that returns leaves the other edge's definition live.
+	condition := b.visitBooleanExpression(i.Boolean_expression())
+	yes, no := b.patternBindingsFor(condition, true), b.patternBindingsFor(condition, false)
+	for _, binding := range mergePatternBindings(yes, no) {
+		b.AssignVariable(b.CreateLocalVariable(binding.name), b.EmitValueOnlyDeclare(binding.name))
+	}
 	ifb := b.CreateIfBuilder()
 	ifb.PruneConstantBranches = true
-	ifb.AppendItem(
-		func() ssa.Value {
-			condition := b.visitBooleanExpression(i.Boolean_expression())
-			conditionBindings = b.patternBindingsFor(condition)
-			return condition
-		},
-		func() {
-			b.bindPatternBindings(conditionBindings)
-			if len(bodies) > 0 {
-				b.VisitEmbeddedStatement(bodies[0])
-			}
-		},
-	)
-	if i.KW_ELSE() != nil && len(bodies) > 1 {
+	ifb.AppendItem(func() ssa.Value { return condition }, func() {
+		b.assignPatternBindings(yes, false)
+		if len(bodies) > 0 {
+			b.VisitEmbeddedStatement(bodies[0])
+		}
+	})
+	hasElse := i.KW_ELSE() != nil && len(bodies) > 1
+	if hasElse || len(no) > 0 {
 		ifb.SetElse(func() {
-			b.VisitEmbeddedStatement(bodies[1])
+			b.assignPatternBindings(no, false)
+			if hasElse {
+				b.VisitEmbeddedStatement(bodies[1])
+			}
 		})
 	}
 	ifb.Build()
@@ -609,7 +624,14 @@ func (b *singleFileBuilder) VisitForeachStatement(raw csharpparser.IForeach_stat
 		if utils.IsNil(field) {
 			field = b.EmitUndefined("item")
 		}
-		if d, _ := i.Deconstruction_expression().(*csharpparser.Deconstruction_expressionContext); d != nil {
+		if i.Typed_deconstruction_tuple() != nil || i.Deconstruction_expression() != nil {
+			if merged := b.tupleIteration(iterable); !utils.IsNil(merged) {
+				field = merged
+			}
+		}
+		if typed := i.Typed_deconstruction_tuple(); typed != nil {
+			b.deconstructTypedTuple(typed, field)
+		} else if d, _ := i.Deconstruction_expression().(*csharpparser.Deconstruction_expressionContext); d != nil {
 			b.deconstructTuple(d.Deconstruction_tuple(), field)
 		} else if name := identText(i.Identifier()); name != "" {
 			typ := b.VisitLocalVariableType(i.Local_variable_type())
@@ -1036,4 +1058,27 @@ func (b *singleFileBuilder) VisitStatementExpression(raw csharpparser.IStatement
 		}
 	}
 	return nil
+}
+
+func (b *singleFileBuilder) deconstructTypedTuple(tuple csharpparser.ITyped_deconstruction_tupleContext, value ssa.Value) {
+	if tuple == nil || b.IsStop() {
+		return
+	}
+	for index, field := range tuple.AllTyped_deconstruction_element() {
+		name := identText(field.Identifier())
+		if name == "_" {
+			continue
+		}
+		v := b.ReadMemberCallValue(value, b.EmitConstInst(index))
+		if utils.IsNil(v) {
+			v = b.EmitUndefined("tuple")
+		}
+		if sub := field.Typed_deconstruction_tuple(); sub != nil {
+			b.deconstructTypedTuple(sub, v)
+		} else if d := field.Deconstruction_expression(); d != nil {
+			b.deconstructTuple(d.Deconstruction_tuple(), v)
+		} else if name != "" {
+			b.AssignVariable(b.CreateLocalVariable(name), v)
+		}
+	}
 }

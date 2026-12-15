@@ -146,11 +146,14 @@ func (c *ConstInst) GetTypeKind() TypeKind {
 	return AnyTypeKind
 }
 
+// A declared bool can have a nil (or otherwise unknown) initializer.
+// Its inferred type alone does not make it a foldable boolean literal.
 func (c *ConstInst) IsBoolean() bool {
-	if typ := c.GetType(); typ != nil {
-		return typ.GetTypeKind() == BooleanTypeKind
+	if c == nil || c.Const == nil {
+		return false
 	}
-	return false
+	_, ok := c.value.(bool)
+	return ok && c.GetTypeKind() == BooleanTypeKind
 }
 
 func (c *Const) Boolean() bool {

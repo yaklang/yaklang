@@ -5,35 +5,45 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
-func (y *builder) VisitActualArguments(raw phpparser.IActualArgumentsContext) ([]ssa.Value, bool) {
+// Nested argument lists invoke successive return values. Index suffixes
+// apply to the last call, and must not be discarded or evaluated twice.
+func (y *builder) visitCallChain(target ssa.Value, raw phpparser.IActualArgumentsContext, name string) ssa.Value {
 	if y == nil || raw == nil || y.IsStop() {
-		return nil, false
+		return nil
 	}
-	recoverRange := y.SetRange(raw)
-	defer recoverRange()
-	i, _ := raw.(*phpparser.ActualArgumentsContext)
-	if i == nil {
-		return nil, false
+	i, ok := raw.(*phpparser.ActualArgumentsContext)
+	if !ok {
+		return nil
 	}
-
-	// PHP8 annotation
-	argStmt := i.AllArguments()
-	var args []ssa.Value
-	ellipsis := false
-	for _, a := range argStmt {
-		vals, ellipsisCurrent := y.VisitArguments(a)
-		args = append(args, vals...)
-		if ellipsisCurrent {
-			ellipsis = true
+	for n, group := range i.AllArguments() {
+		// The grammar accepts unset both as a statement and a call.
+		if n == 0 && foldPHPName(name) == "unset" {
+			for _, arg := range group.AllActualArgument() {
+				if v, ok := arg.Expression().(*phpparser.VariableExpressionContext); ok {
+					y.unsetVariable(v.FlexiVariable())
+				}
+			}
+			return y.EmitConstInstNil()
+		}
+		if n == 0 && foldPHPName(name) == "array" && group.Ellipsis() == nil {
+			target = y.arrayInvocation(target, group)
+			continue
+		}
+		args, ellipsis := y.VisitArguments(group)
+		if n == 0 && name == "define" && len(args) >= 2 && args[0] != nil {
+			target = y.EmitConstInstPlaceholder(y.AssignConst(args[0].String(), args[1]))
+		} else {
+			target = y.emitInvocation(target, args, ellipsis, group)
 		}
 	}
-
-	for _, a := range i.AllSquareCurlyExpression() {
-		y.VisitSquareCurlyExpression(a)
+	for _, suffix := range i.AllSquareCurlyExpression() {
+		if key := y.VisitSquareCurlyExpression(suffix); key != nil {
+			target = y.ReadMemberCallValue(target, key)
+		}
 	}
-
-	return args, ellipsis
+	return target
 }
+
 func (y *builder) VisitArguments(raw phpparser.IArgumentsContext) ([]ssa.Value, bool) {
 	if y == nil || raw == nil || y.IsStop() {
 		return nil, false
@@ -84,4 +94,38 @@ func (y *builder) VisitActualArgument(raw phpparser.IActualArgumentContext) (ssa
 		return y.VisitChain(i.Chain()), false
 	}
 	return nil, false
+}
+
+// The parser also represents array(v, ...) as a call. Preserve its
+// original arguments for whole-array and iteration queries, and attach
+// individual indexed cells so reads and copies can select one element.
+func (y *builder) arrayInvocation(target ssa.Value, group phpparser.IArgumentsContext) ssa.Value {
+	prev := y.isFunction
+	y.isFunction = false
+	defer func() { y.isFunction = prev }()
+	args := group.AllActualArgument()
+	values := make([]ssa.Value, len(args))
+	refs := make([]*referenceCell, len(args))
+	spread := false
+	for n, arg := range args {
+		if ref := referenceVariable(arg.Expression(), arg.Chain()); ref != nil {
+			values[n], refs[n] = y.referenceSource(ref)
+		} else {
+			v, isSpread := y.VisitActualArgument(arg)
+			if _, ok := arg.Expression().(*phpparser.VariableExpressionContext); ok {
+				v = y.copyArray(v)
+			}
+			values[n] = v
+			spread = spread || isSpread
+		}
+	}
+	result := y.emitInvocation(target, values, spread, group)
+	if call, ok := ssa.ToCall(result); ok && !spread {
+		y.GetProgram().AnalysisCache.Store(phpArrayKey(call.GetId()), struct{}{})
+		for n, v := range values {
+			key := y.EmitConstInstPlaceholder(int64(n))
+			y.assignReference(y.CreateMemberCallVariable(call, key), v, refs[n])
+		}
+	}
+	return result
 }

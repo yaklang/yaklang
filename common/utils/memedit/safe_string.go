@@ -170,6 +170,22 @@ func (s *SafeString) Slice(start int, end ...int) string {
 	return string(s.bytes[start:endIdx])
 }
 
+// A Range keeps the editor alive. Reuse an existing immutable snapshot
+// for overlapping spans without pinning a large file through a tiny token.
+// The byte view may be caller-owned, so validate it before sharing a slice.
+func (s *SafeString) rangeSlice(start, end int) string {
+	if s.utf8Valid {
+		start, end = s.runeIndexToByteOffset(start), s.runeIndexToByteOffset(end)
+	}
+	live := s.bytes[start:end]
+	if snapshot := s.strCache.Load(); snapshot != nil && end <= len(*snapshot) && len(live) >= len(*snapshot)/128 {
+		if text := (*snapshot)[start:end]; text == string(live) {
+			return text
+		}
+	}
+	return string(live)
+}
+
 func (s *SafeString) SliceBeforeStart(end int) string {
 	if s.utf8Valid {
 		if end > s.Len() {

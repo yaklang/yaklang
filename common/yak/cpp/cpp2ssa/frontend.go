@@ -5,6 +5,7 @@ import (
 
 	"github.com/yaklang/antlr/v4"
 	"github.com/yaklang/yaklang/common/yak/antlr4util"
+	"github.com/yaklang/yaklang/common/yak/cfamily/preprocess"
 	cppparser "github.com/yaklang/yaklang/common/yak/cpp/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
@@ -19,15 +20,19 @@ func Frontend(src string, caches ...*ssa.AntlrCache) (cppparser.ITranslationUnit
 	if len(caches) > 0 {
 		cache = caches[0]
 	}
+	src, positions, err := preprocess.ExpandStandalone(src, map[string]string{"__cplusplus": "201402L"})
+	if err != nil {
+		return nil, err
+	}
 	var decorate func(antlr.TokenSource) antlr.TokenSource
-	if strings.Contains(src, "__restrict") {
-		decorate = func(s antlr.TokenSource) antlr.TokenSource { return restrictTokens{s} }
+	if strings.Contains(src, "__restrict") || strings.Contains(src, "__typeof") || strings.Contains(src, "__attribute") {
+		decorate = func(s antlr.TokenSource) antlr.TokenSource { return extensionTokens{s} }
 	}
 	return antlr4util.ParseASTWithSLLFirstAndLexerSetup(
 		src,
 		cppparser.NewCPPLexer,
 		cppparser.NewCPPParser,
-		decorate,
+		positions.Decorate(decorate),
 		func(lexer *cppparser.CPPLexer) { ssa.LexerSetAntlrCache(lexer, cache) },
 		func(parser *cppparser.CPPParser) { cache.BindParser(parser) },
 		func(parser *cppparser.CPPParser) cppparser.ITranslationUnitContext {
@@ -36,17 +41,25 @@ func Frontend(src string, caches ...*ssa.AntlrCache) (cppparser.ITranslationUnit
 	)
 }
 
-// GNU and MS extensions qualify a pointer or reference without introducing
-// a new declarator. Preserve the spelling and range on the hidden channel.
-type restrictTokens struct{ antlr.TokenSource }
+// Keep the original spelling and offsets for compiler extensions. Only
+// whole identifier tokens are eligible, never strings or comments.
+type extensionTokens struct{ antlr.TokenSource }
 
-func (s restrictTokens) NextToken() antlr.Token {
+func (s extensionTokens) NextToken() antlr.Token {
 	t := s.TokenSource.NextToken()
-	if t.GetTokenType() == cppparser.CPPLexerIdentifier {
-		switch t.GetText() {
-		case "__restrict", "__restrict__":
-			return s.GetTokenFactory().Create(t.GetSource(), t.GetTokenType(), t.GetText(), antlr.TokenHiddenChannel, t.GetStart(), t.GetStop(), t.GetLine(), t.GetColumn())
-		}
+	if t.GetTokenType() != cppparser.CPPLexerIdentifier {
+		return t
 	}
-	return t
+	kind, channel := t.GetTokenType(), t.GetChannel()
+	switch t.GetText() {
+	case "__typeof", "__typeof__":
+		kind = cppparser.CPPLexerDecltype
+	case "__attribute":
+		kind = cppparser.CPPLexerAttributeGnu
+	case "__restrict", "__restrict__":
+		channel = antlr.TokenHiddenChannel
+	default:
+		return t
+	}
+	return s.GetTokenFactory().Create(t.GetSource(), kind, t.GetText(), channel, t.GetStart(), t.GetStop(), t.GetLine(), t.GetColumn())
 }

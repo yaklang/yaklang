@@ -68,11 +68,18 @@ SOLUTION
 REFERENCE
 )
 
-.GetString?{<fullTypeName>?{have: "github.com/beego/beego/v2/server/web/Controller"}}(* as $sink)
-$sink -{ 
-	include:`*?{opcode:const}?{have: "header"}`,
-}-> as $data;
+// Match the requested key on the call, then follow the returned value.
+.GetString?{<fullTypeName>?{have: "github.com/beego/beego/v2/server/web/Controller"}}()?{<getActualParams><slice(index=1)>?{opcode: const && have: "header"}} as $input
 
+// Only a chain removing both CR and LF clears this path. A helper's
+// name, one replacement, or an unrelated pair of calls is insufficient.
+strings.ReplaceAll()?{<getActualParams><slice(index=2)>?{opcode: const && have: /^$/}} as $remove
+$remove?{<getActualParams><slice(index=1)>?{opcode: const && have: /^(\x5cr|\r)$/}} as $cr
+$remove?{<getActualParams><slice(index=1)>?{opcode: const && have: /^(\x5cn|\n)$/}} as $lf
+$cr<getUsers> & $lf as $crlf
+$lf<getUsers> & $cr as $lfcr
+$crlf + $lfcr as $clean
+$input -{exclude: `* & $clean`}-> as $data
 $data?{have:".Ctx.ResponseWriter.Header"} as $high
 
 alert $high for {

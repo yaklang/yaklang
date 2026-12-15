@@ -40,7 +40,7 @@ Alignas: 'alignas';
 
 Alignof: 'alignof';
 
-Asm: 'asm';
+Asm: 'asm' | '__asm' | '__asm__';
 
 Auto: 'auto';
 
@@ -182,7 +182,7 @@ Virtual: 'virtual';
 
 Void: 'void';
 
-Volatile: 'volatile';
+Volatile: 'volatile' | '__volatile' | '__volatile__';
 
 Wchar: 'wchar_t';
 
@@ -296,6 +296,22 @@ AttributeGnu: '__attribute__';
 PragmaDirective
     : '_Pragma' [ \t\r\n]* '(' [ \t\r\n]* StringLiteral [ \t\r\n]* ')' -> channel(HIDDEN)
     ;
+
+UnaryTypeTrait
+    : '__add_lvalue_reference' | '__add_rvalue_reference' | '__add_pointer'
+    | '__remove_reference_t' | '__remove_reference' | '__remove_pointer'
+    | '__remove_cv' | '__remove_cvref'
+    ;
+
+Pragma: '__pragma';
+ThreeWay: '<=>';
+Requires: 'requires';
+Concept: 'concept';
+Consteval: 'consteval';
+Constinit: 'constinit';
+CoAwait: 'co_await';
+CoReturn: 'co_return';
+CoYield: 'co_yield';
 
 Identifier:
     /*

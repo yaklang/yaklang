@@ -41,17 +41,53 @@ type memberCallReadVisitSet struct {
 	overflow map[memberCallReadVisitKey]struct{}
 
 	// results holds completed per-node results of this read. Entries reached
-	// while a cycle fallback was used are not recorded: their value depends on
-	// the active path and would be wrong for a later path.
+	// with a cycle fallback may only be reused in the separate cycle scope
+	// below. Their value depends on the active path.
 	results    [memberCallReadVisitStackDepth]memberCallReadResult
 	resultLen  int
 	resultOver map[memberCallReadVisitKey]Value
 	fallbacks  int
+	cycle      *memberReadCycle
 	// nodes counts phi nodes this read expanded, including repeats.
 	nodes int
 	// exhausted reports that the node budget was hit, so callers stop caching
 	// results that depend on the truncated subtree.
 	exhausted bool
+}
+
+// A back edge depends on the path to its active ancestor. While that
+// ancestor stays on the stack, other branches can reuse completed reads
+// with the same back edge. A different back edge starts a new scope.
+// Never promote these values to the unscoped result cache.
+type memberReadCycle struct {
+	anchor memberCallReadVisitKey
+	since  int
+	values map[memberCallReadVisitKey]Value
+}
+
+func (s *memberCallReadVisitSet) backEdge(k memberCallReadVisitKey) {
+	if s.cycle == nil || s.cycle.anchor != k {
+		s.cycle = &memberReadCycle{anchor: k, since: s.fallbacks}
+	}
+	s.fallbacks++
+}
+
+func (s *memberCallReadVisitSet) complete(k memberCallReadVisitKey, value Value, start int) {
+	if s.exhausted {
+		return
+	}
+	if start == s.fallbacks {
+		s.remember(k, value)
+		return
+	}
+	scope := s.cycle
+	if scope == nil || k == scope.anchor || start < scope.since {
+		return
+	}
+	if scope.values == nil {
+		scope.values = make(map[memberCallReadVisitKey]Value)
+	}
+	scope.values[k] = value
 }
 
 type memberCallReadResult struct {
@@ -93,7 +129,16 @@ func phiEdgeDedupeIdentity(v Value) phiEdgeIdentity {
 	if utils.IsNil(v) {
 		return phiEdgeIdentity{kind: phiEdgeNil}
 	}
-	switch vv := v.(type) {
+	// A spill changes the handle, not the edge identity. Only load
+	// opcodes whose identity depends on payload rather than instruction ID.
+	var payload Instruction = v
+	if row, ok := ToLazyInstruction(v); ok {
+		switch row.GetOpcode() {
+		case SSAOpcodeConstInst, SSAOpcodeUndefined:
+			payload = row.Self()
+		}
+	}
+	switch vv := payload.(type) {
 	case *ConstInst:
 		return phiEdgeIdentity{kind: phiEdgeConst, constStr: vv.String()}
 	case *Undefined:
@@ -148,6 +193,9 @@ func (s *memberCallReadVisitSet) push(k memberCallReadVisitKey) (inOverflow bool
 }
 
 func (s *memberCallReadVisitSet) pop(k memberCallReadVisitKey, inOverflow bool) {
+	if s.cycle != nil && s.cycle.anchor == k {
+		s.cycle = nil
+	}
 	if inOverflow {
 		// Only this frame inserted the overflow entry; the inline copy of k, if
 		// any, belongs to a shallower frame and must stay.
@@ -166,6 +214,13 @@ func (s *memberCallReadVisitSet) lookup(k memberCallReadVisitKey) (Value, bool) 
 	for i := 0; i < s.resultLen; i++ {
 		if s.results[i].key == k {
 			return s.results[i].value, true
+		}
+	}
+	if s.cycle != nil {
+		if value, ok := s.cycle.values[k]; ok {
+			// A parent using this result depends on the same back edge.
+			s.fallbacks++
+			return value, true
 		}
 	}
 	if s.resultOver != nil {
@@ -198,7 +253,7 @@ func (b *FunctionBuilder) ReadMemberCallMethodOrValue(object, key Value) Value {
 	if res.exist && res.typ.GetTypeKind() == FunctionTypeKind {
 		return b.readMemberCallValueEx(object, key, true)
 	}
-	return b.readMemberCallValueEx(object, key, false)
+	return b.ReadMemberCallValue(object, key)
 }
 
 // read member call variable, want method
@@ -208,7 +263,23 @@ func (b *FunctionBuilder) ReadMemberCallMethod(object, key Value) Value {
 
 // read member call variable, want variable
 func (b *FunctionBuilder) ReadMemberCallValue(object, key Value) Value {
-	return b.readMemberCallValueEx(object, key, false)
+	if path := b.packageFieldName(object, key); path != "" {
+		if current := ReadVariableFromScopeAndParent(b.CurrentBlock.ScopeTable, path); current != nil && !utils.IsNil(current.GetValue()) {
+			return b.packageSubrecord(path, current.GetValue())
+		}
+		if init, ok := b.packageFieldInitial(object, key); ok {
+			return b.packageSubrecord(path, b.readPackageInput(path, init))
+		}
+		value := b.readMemberCallValueEx(object, key, false)
+		return b.packageSubrecord(path, b.readPackageInput(path, value))
+	}
+	read := b.readMemberCallValueEx(object, key, false)
+	if len(b.packageRecords) != 0 && !utils.IsNil(object) && !utils.IsNil(key) && GetKeyString(key) == "@value" {
+		if name := b.packageRecords[object.GetId()]; name != "" {
+			b.notePackageRecord(name, read)
+		}
+	}
+	return read
 }
 
 func (b *FunctionBuilder) ReadMemberCallValueByName(object Value, key string) Value {
@@ -244,6 +315,12 @@ func (b *FunctionBuilder) readMemberCallValueExWithVisited(object, key Value, wa
 		return res
 	}
 
+	if !wantFunction {
+		if storage, index := b.sliceBackingIndex(object, key); storage != nil {
+			return b.readMemberCallValueExWithVisited(storage, index, false, visited)
+		}
+	}
+
 	// to extern lib
 	if extern, ok := ToExternLib(object); ok {
 		return b.TryBuildExternLibValue(extern, key)
@@ -269,13 +346,16 @@ func (b *FunctionBuilder) readMemberCallValueExWithVisited(object, key Value, wa
 			return cached
 		}
 		if visited.contains(vk) {
-			visited.fallbacks++
+			visited.backEdge(vk)
 			return b.getFieldValue(objectt, key, wantFunction)
 		}
 		if visited.nodes >= memberCallReadMaxNodes {
 			// The chain does not repeat a node, so the cycle guard never fires.
 			// Stop expanding and resolve the field directly, as for a cycle.
-			visited.exhausted = true
+			if !visited.exhausted {
+				b.reportMemberLimit("phi member read exceeded node budget")
+				visited.exhausted = true
+			}
 			visited.fallbacks++
 			return b.getFieldValue(objectt, key, wantFunction)
 		}
@@ -285,9 +365,7 @@ func (b *FunctionBuilder) readMemberCallValueExWithVisited(object, key Value, wa
 
 		res := checkCanMemberCallExist(objectt, key, wantFunction)
 		value := b.readPhiMemberValue(objectt, phi, res, key, wantFunction, visited)
-		if visited.fallbacks == fallbacks {
-			visited.remember(vk, value)
-		}
+		visited.complete(vk, value, fallbacks)
 		return value
 	}
 
@@ -344,6 +422,14 @@ func (b *FunctionBuilder) readPhiMemberValue(objectt Value, phi *Phi, res checkM
 
 // create member call variable
 func (b *FunctionBuilder) CreateMemberCallVariable(object, key Value, cross ...bool) *Variable {
+	if path := b.packageFieldName(object, key); path != "" {
+		// Keep the value seen by existing record copies before the store.
+		b.snapshotField(object, key)
+		if initial, ok := b.packageFieldInitial(object, key); ok {
+			b.readPackageInput(path, initial)
+		}
+		return b.CreateVariableForce(path)
+	}
 	iscross := false
 	if len(cross) > 0 {
 		iscross = cross[0]
@@ -360,6 +446,9 @@ func (b *FunctionBuilder) CreateMemberCallVariable(object, key Value, cross ...b
 	if utils.IsNil(object) || utils.IsNil(key) {
 		log.Errorf("CreateMemberCallVariable: object or key is nil")
 		return nil
+	}
+	if storage, index := b.sliceBackingIndex(object, key); storage != nil {
+		object, key = storage, index
 	}
 	// check
 	if object.GetId() == -1 || key.GetId() == -1 {
@@ -384,9 +473,12 @@ func (b *FunctionBuilder) CreateMemberCallVariable(object, key Value, cross ...b
 
 	// normal member call
 	// name := b.getFieldName(object, key)
+	if b.structCopies != nil {
+		b.snapshotField(objectt, key)
+	}
 	res := checkCanMemberCallExist(objectt, key)
 	name := res.name
-	if objectt.GetOpcode() != SSAOpcodeParameter {
+	if objectt.GetOpcode() != SSAOpcodeParameter || (objectt.GetFunc() == b.Function && key.GetOpcode() == SSAOpcodeConstInst) {
 		// if member not exist, create undefine member in object position
 		b.checkAndCreateDefaultMember(res, objectt, key)
 	}

@@ -319,7 +319,6 @@ func (y *singleFileBuilder) VisitExpression(raw javaparser.IExpressionContext) s
 		var castType ssa.Type
 		if len(ret.AllBITAND()) == 0 {
 			castType = y.VisitTypeType(ret.TypeType(0))
-			castType = y.SetCastTypeFlag(castType)
 		} else {
 			// TODO:处理类型交集语句
 		}
@@ -741,9 +740,17 @@ func (y *singleFileBuilder) VisitMethodCall(raw javaparser.IMethodCallContext, o
 			methodCall     ssa.Value
 			resolvedMethod *ssa.Function
 		)
+		exactReceiver := false
+		var factory javaFactoryPath
 		if methodName != "" {
-			if class := y.extractJavaBlueprintFromValue(object); class != nil {
-				resolvedMethod = y.resolveJavaMethodOverload(class, methodName, args, class.Container() == object)
+			var allocation ssa.Value
+			allocation, factory = javaAllocation(object)
+			resolvedMethod = y.allocatedMethod(object, allocation, methodName, args)
+			exactReceiver = resolvedMethod != nil
+			if resolvedMethod == nil {
+				if class := y.extractJavaBlueprintFromValue(object); class != nil {
+					resolvedMethod = y.resolveJavaMethodOverload(class, methodName, args, class.Container() == object)
+				}
 			}
 		}
 		if !utils.IsNil(memberKey) {
@@ -765,23 +772,34 @@ func (y *singleFileBuilder) VisitMethodCall(raw javaparser.IMethodCallContext, o
 			var c *ssa.Call
 			if collection := y.localCollection(object); collection != nil {
 				if result, handled := y.applyCollectionCall(collection, methodName, args, argument); handled {
-					c = y.FunctionBuilder.EmitCall(y.NewCall(methodCall, args))
+					modeled := y.NewCall(methodCall, args)
+					if collection.entries != nil && object.GetOpcode() == ssa.SSAOpcodeParameter {
+						modeled.Binding[ssa.MapReceiverBinding] = object.GetId()
+					}
+					c = y.FunctionBuilder.EmitCall(modeled)
 					if result != nil {
 						return result
 					}
 				}
 			}
 			if c == nil {
-				c = y.EmitCall(y.NewCall(methodCall, args))
+				site := y.NewCall(methodCall, args)
+				if exactReceiver {
+					bindJavaFactory(site, resolvedMethod, factory)
+				}
+				c = y.EmitCall(site)
+			}
+			if c != nil && exactReceiver {
+				c.IsNonVirtual = true
 			}
 			if c != nil && methodCall != nil {
 				switch methodName {
 				case "decode":
-					if len(args) == 2 && qualifiedJavaSymbol(object, "java", "net", "URLDecoder") {
+					if len(args) == 2 && ssa.UnresolvedPath(object, "java", "net", "URLDecoder") {
 						y.recordNonNull(c)
 					}
 				case "requireNonNull":
-					if qualifiedJavaSymbol(object, "java", "util", "Objects") {
+					if ssa.UnresolvedPath(object, "java", "util", "Objects") {
 						y.recordNonNull(c)
 					}
 				}
@@ -1172,7 +1190,33 @@ func (y *singleFileBuilder) VisitLocalTypeDeclaration(raw javaparser.ILocalTypeD
 		return nil
 	}
 
-	return nil
+	var id javaparser.IIdentifierContext
+	switch {
+	case i.ClassDeclaration() != nil:
+		id = i.ClassDeclaration().(*javaparser.ClassDeclarationContext).Identifier()
+	case i.EnumDeclaration() != nil:
+		id = i.EnumDeclaration().(*javaparser.EnumDeclarationContext).Identifier()
+	case i.InterfaceDeclaration() != nil:
+		id = i.InterfaceDeclaration().(*javaparser.InterfaceDeclarationContext).Identifier()
+	}
+	if id == nil || y.Function == nil {
+		return nil
+	}
+	name := id.GetText()
+	// A local class is neither a package export nor a member of its enclosing
+	// class. Keep the source name in this scope and a unique key in the IR.
+	key := y.Function.GetName() + "$local$" + javaContextPosKey(i) + "$" + name
+	local := y.CreateBlueprint(key, id)
+	y.localTypes = &javaLocalType{name: name, class: local, parent: y.localTypes, enclosing: y.MarkedThisClassBlueprint}
+	// Deferred tasks must retain this binding, not the next declaration.
+	nested := *y
+	if decl := i.EnumDeclaration(); decl != nil {
+		return nested.visitEnumDeclaration(decl, nil, local)
+	}
+	if decl := i.InterfaceDeclaration(); decl != nil {
+		return nested.visitInterfaceType(decl, nil, local)
+	}
+	return nested.visitClassDeclaration(i.ClassDeclaration(), nil, local)
 }
 
 func (y *singleFileBuilder) VisitLocalVariableDeclaration(raw javaparser.ILocalVariableDeclarationContext) {
@@ -1224,6 +1268,28 @@ func (y *singleFileBuilder) OnlyVisitVariableDeclaratorName(raw javaparser.IVari
 	name = id.Identifier().GetText()
 	return name
 }
+
+// A cast belongs to its expression. Types may be shared between unrelated
+// declarations (and interned by the database), so a marker on a type can
+// change the type chosen for a later initializer.
+func hasJavaCast(expr javaparser.IExpressionContext) bool {
+	for expr != nil {
+		switch e := expr.(type) {
+		case *javaparser.CastExpressionContext:
+			return len(e.AllBITAND()) == 0
+		case *javaparser.PrimaryExpressionContext:
+			p, ok := e.Primary().(*javaparser.PrimaryContext)
+			if !ok || p == nil {
+				return false
+			}
+			expr = p.Expression()
+		default:
+			return false
+		}
+	}
+	return false
+}
+
 func (y *singleFileBuilder) VisitVariableDeclarator(raw javaparser.IVariableDeclaratorContext, leftType ssa.Type) (name string, value ssa.Value) {
 	if y == nil || raw == nil || y.IsStop() {
 		return
@@ -1267,20 +1333,9 @@ func (y *singleFileBuilder) VisitVariableDeclarator(raw javaparser.IVariableDecl
 		}
 		if utils.IsNil(value) {
 			return name, nil
-		} else {
-			rightType := value.GetType()
-			rightTypeName := rightType.GetFullTypeNames()
-			// 如果有类型转换，就用转换后的typeName
-			if len(rightTypeName) != 0 && y.HaveCastType(rightType) {
-				newTyp := y.RemoveCastTypeFlag(rightType)
-				value.SetType(newTyp)
-			} else {
-				// 没有类型转换，就使用在右值的typeName加上typeType的typeName
-				if leftType != nil {
-					newTyp := y.MergeFullTypeNameForType(rightTypeName, leftType)
-					value.SetType(newTyp)
-				}
-			}
+		}
+		if leftType != nil && !hasJavaCast(i.VariableInitializer().Expression()) {
+			value.SetType(y.MergeFullTypeNameForType(value.GetType().GetFullTypeNames(), leftType))
 		}
 		y.AssignVariable(variable, value)
 		return name, value
@@ -1680,6 +1735,8 @@ func (y *singleFileBuilder) VisitBlockStatementList(raw javaparser.IBlockStateme
 	if i == nil {
 		return
 	}
+	scope := y.localTypes
+	defer func() { y.localTypes = scope }()
 	for _, stmt := range i.AllBlockStatement() {
 		if stmt != nil {
 			y.VisitBlockStatement(stmt)
@@ -1752,17 +1809,17 @@ func (y *singleFileBuilder) VisitInnerCreator(raw javaparser.IInnerCreatorContex
 	ssa.MarkHeapAlloc(obj)
 
 	args := []ssa.Value{obj}
-	arguments := y.VisitClassCreatorRest(i.ClassCreatorRest(), class.Name)
+	arguments, concrete := y.visitClassCreatorRest(i.ClassCreatorRest(), class)
 	args = append(args, arguments...)
 	// 注册过重载的类走重载解析；其余情况保持 main 的 ClassConstructor 语义。
 	if len(y.constructorOverloads[class]) > 0 {
 		if constructorCall := y.callJavaConstructorWithOverload(class, args, false); !utils.IsNil(constructorCall) {
-			ssa.Point(constructorCall, obj)
+			y.pointJavaAllocation(constructorCall, obj, concrete)
 			return constructorCall
 		}
 	}
 	constructor := y.ClassConstructor(class, args)
-	ssa.Point(constructor, obj)
+	y.pointJavaAllocation(constructor, obj, concrete)
 	return constructor
 
 }
@@ -1797,12 +1854,18 @@ func (y *singleFileBuilder) VisitCreator(raw javaparser.ICreatorContext) (obj ss
 		obj.SetType(class)
 		ssa.MarkHeapAlloc(obj)
 		args := []ssa.Value{obj}
-		arguments := y.VisitClassCreatorRest(ret, class.Name)
+		arguments, concrete := y.visitClassCreatorRest(ret, class)
 		args = append(args, arguments...)
-		y.invalidateLocalCollections()
+		var collection *javaLocalCollection
+		if len(arguments) == 0 && ret.(*javaparser.ClassCreatorRestContext).ClassBody() == nil && i.CreatedName() != nil {
+			collection = y.newLocalCollection(class, i.CreatedName().GetText(), false)
+		}
+		if collection == nil {
+			y.invalidateLocalCollections()
+		}
 		call := y.callJavaConstructorWithOverload(class, args, true)
 		if !utils.IsNil(call) {
-			ssa.Point(call, obj)
+			y.pointJavaAllocation(call, obj, concrete)
 		}
 		y.recordNonNull(call)
 		// A prior type declaration can create an external blueprint before
@@ -1813,9 +1876,7 @@ func (y *singleFileBuilder) VisitCreator(raw javaparser.ICreatorContext) (obj ss
 				y.GetProgram().Cache.AddVariable(class.Name, method)
 			}
 		}
-		if len(arguments) == 0 && ret.(*javaparser.ClassCreatorRestContext).ClassBody() == nil && i.CreatedName() != nil {
-			y.trackLocalCollection(call, i.CreatedName().GetText())
-		}
+		y.trackLocalCollection(call, collection)
 		return nil, call
 	}
 	//array init
@@ -1828,42 +1889,61 @@ func (y *singleFileBuilder) VisitCreator(raw javaparser.ICreatorContext) (obj ss
 	return obj, nil
 }
 
-func (y *singleFileBuilder) VisitClassCreatorRest(raw javaparser.IClassCreatorRestContext, parentName string) []ssa.Value {
-	if y == nil || raw == nil || y.IsStop() {
-		return nil
+// Keep the selected superclass constructor and its arguments, while
+// dispatching methods through this particular anonymous subclass.
+func (y *singleFileBuilder) pointJavaAllocation(call, obj ssa.Value, concrete *ssa.Blueprint) {
+	if concrete != nil && !utils.IsNil(call) {
+		obj.SetType(concrete)
+		call.SetType(concrete)
+		concrete.Build()
+		concrete.NormalMember.ForEach(func(key string, values []ssa.Value) bool {
+			if len(values) == 0 {
+				return true
+			}
+			v := values[len(values)-1]
+			if v != nil && v.GetOpcode() != ssa.SSAOpcodeUndefined && v.GetFunc() == call.GetFunc() {
+				y.AssignVariable(y.CreateMemberCallVariable(call, y.EmitConstInst(key)), v)
+			}
+			return true
+		})
 	}
-	recoverRange := y.SetRange(raw)
-	defer recoverRange()
+	ssa.Point(call, obj)
+}
 
+func (y *singleFileBuilder) visitClassCreatorRest(raw javaparser.IClassCreatorRestContext, parent *ssa.Blueprint) ([]ssa.Value, *ssa.Blueprint) {
+	if y == nil || raw == nil || y.IsStop() {
+		return nil, nil
+	}
+	defer y.SetRange(raw)()
 	i, _ := raw.(*javaparser.ClassCreatorRestContext)
 	if i == nil {
-		return nil
+		return nil, nil
 	}
-
 	var args []ssa.Value
 	if i.Arguments() != nil {
 		exprList := i.Arguments().(*javaparser.ArgumentsContext).ExpressionList()
 		args = y.VisitExpressionList(exprList)
 	}
-	if i.ClassBody() != nil {
-		// 匿名类
-		className := y.nextJavaAnonymousClassName(parentName)
-		class := y.CreateBlueprint(className, i.ClassBody())
-
-		parent := y.GetBluePrint(parentName)
-		if parent == nil {
-			parent = y.CreateBlueprint(parentName)
-		}
-		if parent.IsInterface() {
-			class.SetKind(ssa.BlueprintInterface)
-			class.AddInterfaceBlueprint(parent)
-		} else if parent.IsClass() {
-			class.SetKind(ssa.BlueprintClass)
-			class.AddParentBlueprint(parent)
-		}
-		y.VisitClassBody(i.ClassBody(), class)
+	if i.ClassBody() == nil || parent == nil {
+		return args, nil
 	}
-	return args
+	className := y.nextJavaAnonymousClassName(parent.Name)
+	if y.Function != nil {
+		className = className + "$" + utils.CalcSha1(y.Function.GetName() + "|" + javaContextPosKey(i))[:12]
+	}
+	class := y.CreateBlueprint(className, i.ClassBody())
+	class.SetKind(ssa.BlueprintClass)
+	if parent.IsInterface() {
+		class.AddInterfaceBlueprint(parent)
+	} else {
+		class.AddParentBlueprint(parent)
+	}
+	// Like local classes, anonymous classes close over effectively final
+	// locals. Give lazy method bodies their own copy of the lexical scope.
+	nested := *y
+	nested.localTypes = &javaLocalType{name: className, class: class, parent: y.localTypes, enclosing: y.MarkedThisClassBlueprint}
+	nested.VisitClassBody(i.ClassBody(), class)
+	return args, class
 }
 
 func (y *singleFileBuilder) VisitArrayCreatorRest(raw javaparser.IArrayCreatorRestContext, p ssa.Type) ssa.Value {
@@ -2055,7 +2135,8 @@ func (y *singleFileBuilder) valueLambdaMethod(typ ssa.Type) string {
 	case "java.util.function.Function", "java.util.function.BiFunction",
 		"java.util.function.UnaryOperator", "java.util.function.BinaryOperator":
 		return "apply"
-	case "java.util.function.Predicate", "java.util.function.BiPredicate":
+	case "java.util.function.Predicate", "java.util.function.BiPredicate",
+		"java.util.function.IntPredicate", "java.util.function.LongPredicate", "java.util.function.DoublePredicate":
 		return "test"
 	case "java.util.function.IntUnaryOperator", "java.util.function.IntBinaryOperator",
 		"java.util.function.ToIntFunction", "java.util.function.ToIntBiFunction":
@@ -2066,6 +2147,14 @@ func (y *singleFileBuilder) valueLambdaMethod(typ ssa.Type) string {
 	case "java.util.function.DoubleUnaryOperator", "java.util.function.DoubleBinaryOperator",
 		"java.util.function.ToDoubleFunction", "java.util.function.ToDoubleBiFunction":
 		return "applyAsDouble"
+	case "java.util.function.IntSupplier":
+		return "getAsInt"
+	case "java.util.function.LongSupplier":
+		return "getAsLong"
+	case "java.util.function.DoubleSupplier":
+		return "getAsDouble"
+	case "java.util.function.BooleanSupplier":
+		return "getAsBoolean"
 	case "java.util.function.Supplier":
 		return "get"
 	default:
@@ -2084,8 +2173,19 @@ func (y *singleFileBuilder) buildJavaLambda(raw javaparser.ILambdaExpressionCont
 	if i == nil {
 		return nil
 	}
+	scope, outer := y.CurrentBlock.ScopeTable, y.CaptureByValue
 	newFunc := y.NewFunc("")
 	y.FunctionBuilder = y.PushFunction(newFunc)
+	// Look up effectively final locals in the declaring scope. Probing
+	// unrelated names in the parent builder also materializes externs
+	// there, causing a second binding for an ordinary library call.
+	y.CaptureByValue = func(name string) bool {
+		if v := ssa.ReadVariableFromScopeAndParent(scope, name); v != nil {
+			value := v.GetValue()
+			return !utils.IsNil(value) && !value.IsExtern()
+		}
+		return outer != nil && outer(name)
+	}
 	{
 		y.VisitLambdaParameters(i.LambdaParameters())
 		body := i.LambdaBody()
@@ -2096,6 +2196,7 @@ func (y *singleFileBuilder) buildJavaLambda(raw javaparser.ILambdaExpressionCont
 		}
 		y.Finish()
 	}
+	y.CaptureByValue = nil
 	y.FunctionBuilder = y.PopFunction()
 	return newFunc
 }
@@ -2343,16 +2444,8 @@ func (y *singleFileBuilder) VisitResource(raw javaparser.IResourceContext) ssa.V
 		if i.VariableDeclaratorId() != nil {
 			name := i.VariableDeclaratorId().(*javaparser.VariableDeclaratorIdContext).Identifier().GetText()
 			variable = y.CreateVariable(name)
-			rightValTyp := value.GetType()
-			rightValTypName := rightValTyp.GetFullTypeNames()
-			if len(rightValTypName) != 0 && y.HaveCastType(rightValTyp) {
-				newTyp := y.RemoveCastTypeFlag(rightValTyp)
-				value.SetType(newTyp)
-			} else {
-				if typ != nil {
-					newTyp := y.MergeFullTypeNameForType(typ.GetFullTypeNames(), rightValTyp)
-					value.SetType(newTyp)
-				}
+			if typ != nil && !hasJavaCast(i.Expression()) {
+				value.SetType(y.MergeFullTypeNameForType(typ.GetFullTypeNames(), value.GetType()))
 			}
 		}
 	}

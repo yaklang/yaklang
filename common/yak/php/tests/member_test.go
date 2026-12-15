@@ -29,7 +29,7 @@ $files[] = array(
 );
 println($files);
 `
-		test.CheckSyntaxFlow(t, code, `println(* #-> * as $param)`, map[string][]string{"param": {"make(any)", "Undefined-substr", "Undefined-$path2", "Undefined-a", "Undefined-filemtime"}}, ssaapi.WithLanguage(ssaconfig.PHP))
+		test.CheckSyntaxFlow(t, code, `println(* #-> * as $param)`, map[string][]string{"param": {"make(map[any]any)", "Undefined-substr", "Undefined-$path2", "Undefined-a", "Undefined-filemtime"}}, ssaapi.WithLanguage(ssaconfig.PHP))
 	})
 
 	//todo:

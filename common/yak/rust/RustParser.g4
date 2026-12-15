@@ -157,7 +157,12 @@ visItem
         | trait_
         | implementation
         | externBlock
+        | macroDefinition
     )
+    ;
+
+macroDefinition
+    : KW_MACRO identifier (LPAREN tokenTree* RPAREN)? LCURLYBRACE tokenTree* RCURLYBRACE
     ;
 
 macroItem
@@ -264,7 +269,7 @@ structFields
     ;
 
 structField
-    : outerAttribute* visibility? identifier COLON type_
+    : outerAttribute* visibility? KW_UNSAFE? identifier COLON type_ (EQ expression)?
     ;
 
 tupleFields
@@ -344,7 +349,7 @@ externBlock
     ;
 
 externalItem
-    : outerAttribute* (macroInvocationSemi | visibility? ( staticItem | function_))
+    : outerAttribute* (macroInvocationSemi | visibility? (staticItem | function_ | KW_TYPE identifier SEMI))
     ;
 
 // 6.14
@@ -365,7 +370,7 @@ typeParam
     ;
 
 constParam
-    : KW_CONST identifier COLON type_
+    : KW_CONST identifier COLON type_ (EQ genericArgsConst)?
     ;
 
 whereClause
@@ -405,12 +410,13 @@ outerAttribute
 
 attr
     : simplePath attrInput?
+    | KW_UNSAFE LPAREN simplePath attrInput? RPAREN
     ;
 
 attrInput
     : delimTokenTree
-    | EQ literalExpression
-    ; // w/o suffix
+    | EQ (literalExpression | macroInvocation)
+    ; // expansion is left to the compiler
 
 //metaItem
 // : simplePath ( EQ literalExpression //w | LPAREN metaSeq RPAREN )? ; metaSeq: metaItemInner (COMMA metaItemInner)* COMMA?;
@@ -451,7 +457,7 @@ expression
     | expression LPAREN callParams? RPAREN                           # CallExpression                // 8.2.9
     | expression LSQUAREBRACKET expression RSQUAREBRACKET            # IndexExpression               // 8.2.6
     | expression QUESTION                                            # ErrorPropagationExpression    // 8.2.4
-    | (AND | ANDAND) KW_MUT? expression                              # BorrowExpression              // 8.2.4
+    | ( (AND | ANDAND) KW_MUT? | AND rawBorrowQualifier ) expression                              # BorrowExpression              // 8.2.4
     | STAR expression                                                # DereferenceExpression         // 8.2.4
     | (MINUS | NOT) expression                                         # NegationExpression            // 8.2.4
     | expression KW_AS typeNoBounds                                  # TypeCastExpression            // 8.2.4
@@ -482,6 +488,7 @@ expression
     | closureExpression                                              # ClosureExpression_            // 8.2.12
     | expressionWithBlock                                            # ExpressionWithBlock_
     | macroInvocation                                                # MacroInvocationAsExpression
+    | UNDERSCORE                                                     # UnderscoreExpression
     ;
 
 comparisonOperator
@@ -508,7 +515,7 @@ compoundAssignOperator
 
 expressionWithBlock
     : outerAttribute+ expressionWithBlock // technical
-    | blockExpression
+    | (KW_CONST | KW_TRY | loopLabel)? blockExpression
     | asyncBlockExpression
     | unsafeBlockExpression
     | loopExpression
@@ -548,7 +555,7 @@ statements
     ;
 
 asyncBlockExpression
-    : KW_ASYNC KW_MOVE? blockExpression
+    : KW_ASYNC (KW_MOVE | KW_USE)? blockExpression
     ;
 
 unsafeBlockExpression
@@ -578,7 +585,7 @@ structExpression
     ;
 
 structExprStruct
-    : pathInExpression LCURLYBRACE innerAttribute* (structExprFields | structBase)? RCURLYBRACE
+    : (pathInExpression | qualifiedPathInExpression) LCURLYBRACE innerAttribute* (structExprFields | structBase)? RCURLYBRACE
     ;
 
 structExprFields
@@ -591,7 +598,7 @@ structExprField
     ;
 
 structBase
-    : DOTDOT expression
+    : DOTDOT (expression | {p.IsRestAssignment()}?)
     ;
 
 structExprTuple
@@ -636,7 +643,7 @@ callParams
 
 // 8.2.12
 closureExpression
-    : KW_MOVE? (OROR | OR closureParameters? OR) (expression | RARROW typeNoBounds blockExpression)
+    : forLifetimes? KW_STATIC? KW_ASYNC? (KW_MOVE | KW_USE)? (OROR | OR closureParameters? OR) (expression | RARROW typeNoBounds blockExpression)
     ;
 
 closureParameters
@@ -763,6 +770,9 @@ restPattern
 rangePattern
     : rangePatternBound DOTDOTEQ rangePatternBound # InclusiveRangePattern
     | rangePatternBound DOTDOT                    # HalfOpenRangePattern
+    | rangePatternBound DOTDOT rangePatternBound   # ExclusiveRangePattern
+    | DOTDOT rangePatternBound                     # RangeToPattern
+    | DOTDOTEQ rangePatternBound                   # RangeToInclusivePattern
     | rangePatternBound DOTDOTDOT rangePatternBound # ObsoleteRangePattern
     ;
 
@@ -952,6 +962,11 @@ typeParamBounds
 typeParamBound
     : lifetime
     | traitBound
+    | KW_USE LT (useBoundParam (COMMA useBoundParam)* COMMA?)? GT
+    ;
+
+useBoundParam
+    : lifetime | identifier | KW_SELFTYPE
     ;
 
 traitBound
@@ -1033,7 +1048,7 @@ genericArgsBindings
     ;
 
 genericArgsBinding
-    : identifier EQ type_
+    : identifier (EQ (type_ | genericArgsConst) | COLON typeParamBounds)
     ;
 
 qualifiedPathInExpression
@@ -1202,4 +1217,9 @@ shl
 
 shr
     : GT {p.NextGT()}? GT
+    ;
+
+// raw is contextual. A variable named raw still permits an ordinary &raw.
+rawBorrowQualifier
+    : {p.GetTokenStream().LT(1).GetText() == "raw"}? NON_KEYWORD_IDENTIFIER (KW_CONST | KW_MUT)
     ;

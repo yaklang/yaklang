@@ -6,6 +6,7 @@ import (
 
 	"github.com/yaklang/antlr/v4"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/yak/cfamily"
 	"github.com/yaklang/yaklang/common/yak/cfamily/cliteral"
 	cppparser "github.com/yaklang/yaklang/common/yak/cpp/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
@@ -40,6 +41,8 @@ func (b *singleFileBuilder) evalNode(node antlr.Tree) ssa.Value {
 	case *cppparser.EqualityExpressionContext:
 		return b.foldChain(n, b.evalNode)
 	case *cppparser.RelationalExpressionContext:
+		return b.foldChain(n, b.evalNode)
+	case *cppparser.CompareExpressionContext:
 		return b.foldChain(n, b.evalNode)
 	case *cppparser.ShiftExpressionContext:
 		return b.foldChain(n, b.evalNode)
@@ -95,20 +98,80 @@ func (b *singleFileBuilder) foldChain(ctx antlr.ParserRuleContext, eval func(ant
 			operator = shift.GetText()
 			continue
 		}
+		// Built-in logical operators short-circuit. A potentially
+		// overloaded operator on a class operand is handled below.
+		if left != nil {
+			if method, ok := ssa.ToFunction(b.memberMethodForValue(left, "operator"+operator)); ok && method.IsMethod() && len(method.Params) == 2 {
+				left = b.EmitCallWithReceiver(b.NewCall(method, []ssa.Value{eval(child)}), left)
+				operator = ""
+				continue
+			}
+			if operator == "&&" || operator == "||" {
+				left = b.shortCircuit(operator, left, func() ssa.Value { return eval(child) })
+				operator = ""
+				continue
+			}
+		}
 		value := eval(child)
 		if left == nil {
 			left = value
 			continue
 		}
-		// TODO(ssa-cpp): resolve operator overloads; `a + b` stays a BinOp even
-		// when both operands are class types.
-		left = b.EmitBinOp(cppBinaryOpcode(operator), left, value)
+		left = b.emitBinary(operator, left, value)
 		operator = ""
 	}
 	if left == nil {
 		return b.EmitConstInstNil()
 	}
 	return left
+}
+
+// Evaluate the RHS only on its own edge. The result and any writes
+// made by that operand must be merged at the same join.
+func (b *singleFileBuilder) shortCircuit(op string, left ssa.Value, right func() ssa.Value) ssa.Value {
+	isAnd := op == "&&"
+	if truth, known := cfamily.ScalarCondition(left); known {
+		if truth == isAnd {
+			return b.emitBinary(op, left, right())
+		}
+		// Retain the skipped operand for structural queries, but keep its
+		// effects out of the continuation.
+		branch := b.CreateIfBuilder()
+		branch.SelectConstantInput = cfamily.ScalarCondition
+		then, otherwise := func() {}, func() { right() }
+		if isAnd {
+			then, otherwise = otherwise, then
+		}
+		branch.SetCondition(func() ssa.Value { return left }, then)
+		branch.SetElse(otherwise)
+		branch.Build()
+		return b.EmitConstInst(truth)
+	}
+	return b.BuildShortCircuit(func() ssa.Value { return left }, func() ssa.Value {
+		return b.emitBinary(op, left, right())
+	}, isAnd)
+}
+
+func (b *singleFileBuilder) emitBinary(operator string, left, right ssa.Value) ssa.Value {
+	if operator == "<=>" {
+		// An ordering can be partial or user-defined. Keep both SSA operands
+		// without treating the result as a Boolean comparison.
+		return b.EmitCall(b.NewCall(b.EmitUndefined("operator<=>"), ssa.Values{left, right}))
+	}
+	op := cppBinaryOpcode(operator)
+	if op == ssa.OpLogicAnd || op == ssa.OpLogicOr {
+		// Normalize integral constants before ordinary Boolean folding.
+		// This also preserves absorbing values such as flag || true.
+		return b.EmitBinOp(op, b.logicalOperand(left), b.logicalOperand(right))
+	}
+	return cfamily.Comparison(b.FunctionBuilder, op, left, right)
+}
+
+func (b *singleFileBuilder) logicalOperand(v ssa.Value) ssa.Value {
+	if c, ok := ssa.ReachingConstant(v); ok && c.IsInteger() {
+		return b.EmitBinOp(ssa.OpNotEq, v, b.EmitConstInst(0))
+	}
+	return v
 }
 
 func cppBinaryOpcode(operator string) ssa.BinaryOpcode {
@@ -159,17 +222,20 @@ func (b *singleFileBuilder) visitAssignmentExpression(expression *cppparser.Assi
 	if conditional := expression.ConditionalExpression(); conditional != nil {
 		return b.evalNode(conditional)
 	}
+	if expression.CoYield() != nil {
+		return b.coroutineOperation("co_yield", b.evalNode(expression.InitializerClause()))
+	}
 	if expression.ThrowExpression() != nil {
 		return b.evalNode(expression.ThrowExpression())
-	}
-	left, variable := b.evalLValue(expression.LogicalOrExpression())
-	right := b.evalNode(expression.InitializerClause())
-	if right == nil {
-		right = b.EmitConstInstNil()
 	}
 	operator := "="
 	if assignmentOperator := expression.AssignmentOperator(); assignmentOperator != nil {
 		operator = assignmentOperator.GetText()
+	}
+	left, variable := b.evalLValue(expression.LogicalOrExpression(), operator != "=")
+	right := b.evalNode(expression.InitializerClause())
+	if right == nil {
+		right = b.EmitConstInstNil()
 	}
 	if operator != "=" {
 		baseOp := strings.TrimSuffix(operator, "=")
@@ -186,6 +252,7 @@ func (b *singleFileBuilder) visitConditionalExpression(expression *cppparser.Con
 	if expression.Question() == nil {
 		return condition
 	}
+	truth, known := cfamily.ScalarCondition(condition)
 	name := fmt.Sprintf("ternary_%d", expression.GetStart().GetStart())
 	// Register the result in the enclosing scope before branching. A variable
 	// first created inside an if arm is not visible to the merge, and the join
@@ -193,6 +260,7 @@ func (b *singleFileBuilder) visitConditionalExpression(expression *cppparser.Con
 	b.CreateVariable(name)
 	var trueValue, falseValue ssa.Value
 	builder := b.CreateIfBuilder()
+	builder.SelectConstantInput = cfamily.ScalarCondition
 	builder.SetCondition(func() ssa.Value {
 		return condition
 	}, func() {
@@ -210,6 +278,14 @@ func (b *singleFileBuilder) visitConditionalExpression(expression *cppparser.Con
 		})
 	}
 	builder.Build()
+	if known {
+		if truth && !utils.IsNil(trueValue) {
+			return trueValue
+		}
+		if !truth && !utils.IsNil(falseValue) {
+			return falseValue
+		}
+	}
 	if value := b.PeekValue(name); !utils.IsNil(value) {
 		if phi, ok := ssa.ToPhi(value); ok {
 			// The if merge kept the variable name but the phi value itself is
@@ -250,6 +326,8 @@ func (b *singleFileBuilder) visitCastExpression(expression *cppparser.CastExpres
 
 func (b *singleFileBuilder) visitUnaryExpression(expression *cppparser.UnaryExpressionContext) ssa.Value {
 	switch {
+	case expression.CoAwait() != nil:
+		return b.coroutineOperation("co_await", b.evalNode(expression.CastExpression()))
 	case expression.PostfixExpression() != nil:
 		return b.visitPostfixExpression(expression.PostfixExpression().(*cppparser.PostfixExpressionContext))
 	case expression.PlusPlus() != nil || expression.MinusMinus() != nil:
@@ -257,7 +335,7 @@ func (b *singleFileBuilder) visitUnaryExpression(expression *cppparser.UnaryExpr
 		if operand == nil {
 			return b.EmitConstInstNil()
 		}
-		value, variable := b.evalLValue(operand)
+		value, variable := b.evalLValue(operand, true)
 		one := b.EmitConstInst(1)
 		if expression.PlusPlus() != nil {
 			value = b.EmitBinOp(ssa.OpAdd, value, one)
@@ -269,7 +347,7 @@ func (b *singleFileBuilder) visitUnaryExpression(expression *cppparser.UnaryExpr
 		}
 		return value
 	case expression.UnaryOperator() != nil:
-		operand := expression.UnaryExpression()
+		operand := expression.CastExpression()
 		if operand == nil {
 			return b.EmitConstInstNil()
 		}
@@ -277,12 +355,17 @@ func (b *singleFileBuilder) visitUnaryExpression(expression *cppparser.UnaryExpr
 		case "*":
 			return b.derefValue(operand)
 		case "&":
-			if _, variable := b.evalLValue(operand); variable != nil {
-				return b.EmitConstPointer(variable)
+			if name := operand.GetText(); isPlainCppIdentifier(name) {
+				if current := ssa.ReadVariableFromScopeAndParent(b.CurrentBlock.ScopeTable, name); current != nil {
+					return b.addressOf(current)
+				}
+			}
+			if _, variable := b.evalLValue(operand, true); variable != nil {
+				return b.addressOf(variable)
 			}
 			return b.evalNode(operand)
 		case "!":
-			return b.EmitUnOp(ssa.OpNot, b.evalNode(operand))
+			return cfamily.LogicalNot(b.FunctionBuilder, b.evalNode(operand))
 		case "-":
 			return b.EmitUnOp(ssa.OpNeg, b.evalNode(operand))
 		case "+":
@@ -313,7 +396,7 @@ func (b *singleFileBuilder) derefValue(operand antlr.Tree) ssa.Value {
 	if value == nil {
 		return b.EmitConstInstNil()
 	}
-	if origin := b.GetOriginValue(value); origin != nil && !utils.IsNil(origin) {
+	if origin := b.loadPointer(value); origin != nil && !utils.IsNil(origin) {
 		return origin
 	}
 	return value
@@ -392,49 +475,61 @@ func (b *singleFileBuilder) visitPostfixExpression(expression *cppparser.Postfix
 	case expression.PrimaryExpression() != nil:
 		return b.visitPrimaryExpression(expression.PrimaryExpression().(*cppparser.PrimaryExpressionContext))
 	case expression.PostfixExpression() != nil:
-		base := b.visitPostfixExpression(expression.PostfixExpression().(*cppparser.PostfixExpressionContext))
+		nested := expression.PostfixExpression().(*cppparser.PostfixExpressionContext)
+		var base, receiver ssa.Value
+		if expression.LeftParen() != nil && (nested.Dot() != nil || nested.Arrow() != nil) && nested.PostfixExpression() != nil {
+			obj := b.visitPostfixExpression(nested.PostfixExpression().(*cppparser.PostfixExpressionContext))
+			base, receiver = b.readMemberExpression(nested, obj)
+		} else {
+			base = b.visitPostfixExpression(nested)
+		}
 		switch {
 		case expression.LeftParen() != nil:
 			defer b.SetRange(expression)()
 			args := b.visitExpressionList(expression.ExpressionList())
 			if name := postfixCalleeName(expression); name != "" {
-				if resolved := b.resolveCallableValue(name, len(args)); !utils.IsNil(resolved) {
+				if resolved := b.resolveCallWithArguments(name, args); !utils.IsNil(resolved) {
 					base = resolved
 				}
 			}
-			return b.EmitCall(b.NewCall(base, args))
+			if !utils.IsNil(receiver) {
+				return b.EmitCallWithReceiver(b.NewCall(base, args), receiver)
+			}
+			call := b.EmitCall(b.NewCall(base, args))
+
+			if len(args) == 2 && nested.PrimaryExpression() != nil {
+				spelling := strings.TrimPrefix(nested.PrimaryExpression().GetText(), "::")
+				if alias, ok := b.usingDeclarations[spelling]; ok {
+					spelling = alias
+				}
+				prefix, _ := splitTemplateSpelling(spelling)
+				if prefix == "std::make_pair" || prefix == "std::pair" {
+					if pair := b.pairValue(b.typeFromText("std::pair"), args); pair != nil {
+						return pair
+					}
+				}
+			}
+			return b.bindRecordResult(call, base, args)
 		case expression.LeftBracket() != nil:
 			if target := expression.Expression(); target != nil {
-				return b.ReadMemberCallValue(base, b.evalNode(target))
+				key := b.evalNode(target)
+				if value, ok := b.literals.Element(base, key); ok {
+					return b.EmitConstInst(value)
+				}
+				if obj, at := b.ArrayElement(base, key, b.pointerMembers); obj != nil {
+					base, key = obj, at
+				}
+				return b.ReadMemberCallValue(base, key)
 			}
 			return base
 		case expression.Dot() != nil || expression.Arrow() != nil:
-			name := ""
-			if id := expression.IdExpression(); id != nil {
-				name = id.GetText()
-			}
-			if name == "" {
-				return base
-			}
-			object := base
-			if expression.Arrow() != nil {
-				if origin := b.GetOriginValue(base); origin != nil && !utils.IsNil(origin) {
-					object = origin
-				}
-			}
-			if method := b.memberMethodForValue(object, name); !utils.IsNil(method) {
-				return method
-			}
-			value := b.ReadMemberCallValue(object, b.EmitConstInst(name))
-			if expression.Arrow() != nil && value != nil && object != nil {
-				ssa.MarkDeref(value, object)
-			}
+			value, _ := b.readMemberExpression(expression, base)
 			return value
 		case expression.PlusPlus() != nil || expression.MinusMinus() != nil:
 			// The postfix form also updates the lvalue; treating it as a pure
 			// BinOp would leave `i++` without an assignment and the loop
 			// variable would keep its pre-loop value.
-			value, variable := b.evalLValue(expression.PostfixExpression())
+			value, variable := b.evalLValue(expression.PostfixExpression(), true)
 			if utils.IsNil(value) {
 				value = base
 			}
@@ -473,12 +568,12 @@ func (b *singleFileBuilder) visitPostfixExpression(expression *cppparser.Postfix
 		}
 		if expression.LeftParen() != nil && isPlainCppIdentifier(callableSpelling) && !b.isKnownTypeSpelling(callableSpelling) {
 			args := b.visitExpressionList(expression.ExpressionList())
-			if callee := b.resolveCallableValue(callableSpelling, len(args)); !utils.IsNil(callee) {
+			if callee := b.resolveCallWithArguments(callableSpelling, args); !utils.IsNil(callee) {
 				return b.EmitCall(b.NewCall(callee, args))
 			}
 		}
 		typeText := expression.GetText()
-		if expression.LeftParen() != nil && isPlainCppIdentifier(spelling) && b.isKnownTypeSpelling(spelling) {
+		if (expression.LeftParen() != nil || expression.BracedInitList() != nil) && isPlainCppIdentifier(spelling) && b.isKnownTypeSpelling(spelling) {
 			// Functional cast: the type is the spelling before the parenthesis.
 			typeText = spelling
 		}
@@ -492,6 +587,9 @@ func (b *singleFileBuilder) visitPostfixExpression(expression *cppparser.Postfix
 		}
 		if expression.LeftParen() != nil {
 			args := b.visitExpressionList(expression.ExpressionList())
+			if pair := b.pairValue(typ, args); pair != nil {
+				return pair
+			}
 			if len(args) == 1 && !utils.IsNil(args[0]) {
 				// Functional cast: `int(x)` and `Counter(x)`.
 				return b.EmitTypeCast(args[0], typ)
@@ -527,6 +625,27 @@ func (b *singleFileBuilder) visitPrimaryExpression(expression *cppparser.Primary
 		return b.EmitConstInstNil()
 	}
 	switch {
+	case expression.RequiresExpression() != nil:
+		// Type checking a requirement never executes its expression.
+		result := b.EmitUndefined("requires")
+		result.SetType(ssa.CreateBooleanType())
+		return result
+	case expression.FoldExpression() != nil:
+		fold := expression.FoldExpression()
+		// A pack denotes the joined variadic arguments. A binary fold
+		// also depends on its initial value, even for an empty pack.
+		operands := fold.AllCastExpression()
+		if len(operands) == 0 {
+			return b.EmitUndefined("")
+		}
+		result := b.evalNode(operands[0])
+		if len(operands) == 2 && len(fold.AllFoldOperator()) == 2 {
+			if fold.FoldOperator(0).GetText() != fold.FoldOperator(1).GetText() {
+				b.GetProgram().RecordCompileDiagnostic("ast", "", "mismatched C++ fold operators")
+			}
+			result = b.emitBinary(fold.FoldOperator(0).GetText(), result, b.evalNode(operands[1]))
+		}
+		return result
 	case expression.IdExpression() != nil:
 		return b.visitIdExpression(expression.IdExpression().(*cppparser.IdExpressionContext))
 	case expression.This() != nil:
@@ -539,6 +658,26 @@ func (b *singleFileBuilder) visitPrimaryExpression(expression *cppparser.Primary
 	case expression.LambdaExpression() != nil:
 		return b.visitLambdaExpression(expression.LambdaExpression().(*cppparser.LambdaExpressionContext))
 	case len(expression.AllLiteral()) > 0:
+		if parts := expression.AllLiteral(); len(parts) > 1 {
+			var text strings.Builder
+			narrow := true
+			for _, part := range parts {
+				bytes, ok := cliteral.ParseNarrowString(part.GetText())
+				if !ok {
+					narrow = false
+					bytes, ok = cliteral.ParseString(part.GetText())
+					if !ok {
+						return b.EmitConstInstNil()
+					}
+				}
+				text.WriteString(bytes)
+			}
+			value := b.EmitConstInst(text.String())
+			if narrow {
+				b.literals.Record(value, text.String())
+			}
+			return value
+		}
 		var value ssa.Value
 		for _, literal := range expression.AllLiteral() {
 			value = b.evalNode(literal)
@@ -561,16 +700,8 @@ func (b *singleFileBuilder) visitLambdaExpression(lambda *cppparser.LambdaExpres
 	b.FunctionBuilder = b.PushFunction(fn)
 	if declarator, ok := lambda.LambdaDeclarator().(*cppparser.LambdaDeclaratorContext); ok && declarator != nil {
 		if clause, ok := declarator.ParameterDeclarationClause().(*cppparser.ParameterDeclarationClauseContext); ok && clause != nil {
-			if list, ok := clause.ParameterDeclarationList().(*cppparser.ParameterDeclarationListContext); ok && list != nil {
-				for _, rawDeclaration := range list.AllParameterDeclaration() {
-					declaration, ok := rawDeclaration.(*cppparser.ParameterDeclarationContext)
-					if !ok || declaration == nil {
-						continue
-					}
-					parameter := b.parseParameterDeclaration(declaration)
-					b.bindParameter(parameter)
-				}
-			}
+			params, _ := b.parseParameterClause(clause)
+			b.bindParameters(params)
 		}
 	}
 	for _, capture := range lambdaCaptureNames(lambda) {
@@ -645,8 +776,13 @@ func (b *singleFileBuilder) readIdentifier(name string) ssa.Value {
 	}
 	// PeekValue does not create an Undefined for an unknown name. Creating one
 	// here would shadow a sibling function exported in the program table.
-	if value := b.PeekValue(text); !utils.IsNil(value) {
+	if value := b.peekIdentifier(text); !utils.IsNil(value) {
 		return value
+	}
+	if b.class != nil && !utils.IsNil(b.class.GetNormalMember(text)) {
+		if this := b.PeekValue("this"); !utils.IsNil(this) {
+			return b.ReadMemberCallValue(this, b.EmitConstInst(text))
+		}
 	}
 	// Function definitions are exported by their qualified name. A function
 	// body or a sibling function resolves the name through this table; the
@@ -692,6 +828,11 @@ func (b *singleFileBuilder) visitLiteral(literal *cppparser.LiteralContext) ssa.
 	case literal.CharacterLiteral() != nil:
 		return b.EmitConstInst(cliteral.ParseChar(literal.GetText()))
 	case literal.StringLiteral() != nil:
+		if text, ok := cliteral.ParseNarrowString(literal.GetText()); ok {
+			value := b.EmitConstInst(text)
+			b.literals.Record(value, text)
+			return value
+		}
 		if text, ok := cliteral.ParseString(literal.GetText()); ok {
 			return b.EmitConstInst(text)
 		}
@@ -707,125 +848,67 @@ func (b *singleFileBuilder) visitLiteral(literal *cppparser.LiteralContext) ssa.
 	return b.EmitConstInstNil()
 }
 
-// evalLValue resolves the variable an assignment writes to. It returns the
-// current value and the variable; either may be nil when the target is not a
-// simple variable or member.
-func (b *singleFileBuilder) evalLValue(node antlr.Tree) (ssa.Value, *ssa.Variable) {
-	switch n := node.(type) {
-	case *cppparser.PostfixExpressionContext:
-		return b.postfixLValue(n)
-	case *cppparser.PrimaryExpressionContext:
-		if id := n.IdExpression(); id != nil {
-			name := strings.TrimPrefix(id.GetText(), "::")
-			return b.ReadValue(name), b.CreateVariable(name)
-		}
-		if inner := n.Expression(); inner != nil {
-			return b.evalLValue(inner)
-		}
-	case *cppparser.IdExpressionContext:
-		name := strings.TrimPrefix(n.GetText(), "::")
-		return b.ReadValue(name), b.CreateVariable(name)
-	case *cppparser.UnaryExpressionContext:
-		if n.UnaryOperator() != nil && n.UnaryOperator().GetText() == "*" {
-			// TODO(ssa-cpp): a write reaches the pointee only when the pointer
-			// keeps a direct &x origin; pointer parameters and pointer
-			// arithmetic do not propagate the write.
-			pointer := b.evalNode(n.UnaryExpression())
-			if pointer != nil {
-				if origin := b.GetOriginValue(pointer); origin != nil && !utils.IsNil(origin) {
-					name := b.GetOriginPointerName(pointer)
-					if name == "" {
-						name = origin.GetName()
-					}
-					return origin, b.CreateVariable(name)
-				}
-			}
-			return pointer, nil
-		}
-		if n.PostfixExpression() != nil {
-			return b.postfixLValue(n.PostfixExpression().(*cppparser.PostfixExpressionContext))
-		}
-	case *cppparser.CastExpressionContext:
-		if n.CastExpression() != nil {
-			return b.evalLValue(n.CastExpression())
-		}
-		if n.UnaryExpression() != nil {
-			return b.evalLValue(n.UnaryExpression())
-		}
+func (b *singleFileBuilder) readMemberExpression(expression *cppparser.PostfixExpressionContext, base ssa.Value) (ssa.Value, ssa.Value) {
+	if expression.IdExpression() == nil {
+		return base, nil
 	}
-	value := b.evalNode(node)
-	if value == nil {
-		return nil, nil
-	}
-	name := value.GetName()
-	if name == "" {
-		// Constants carry no name. Recover a plain lvalue from the source text
-		// so `value += 2` still updates `value`; member and pointer targets are
-		// handled by the branches above.
-		if titled, ok := node.(interface{ GetText() string }); ok {
-			if text := strings.TrimPrefix(titled.GetText(), "::"); isPlainCppIdentifier(text) {
-				name = text
+	name := expression.IdExpression().GetText()
+	object := base
+	if expression.Arrow() != nil {
+		if _, known := ssa.GetLatestMemberByKeyString(base, "@pointer"); known {
+			if origin := b.GetOriginValue(base); !utils.IsNil(origin) {
+				object = origin
 			}
 		}
 	}
-	if name == "" {
-		return value, nil
+	method := b.memberMethodForValue(base, name)
+	if fn, ok := ssa.ToFunction(method); ok && b.virtualMethods[fn] && object != base {
+		if override := b.memberMethodForValue(object, name); !utils.IsNil(override) {
+			method = override
+		}
 	}
-	return value, b.CreateVariable(name)
+	if !utils.IsNil(method) {
+		if fn, ok := ssa.ToFunction(method); ok && fn.IsMethod() {
+			return method, object
+		}
+		return method, nil
+	}
+	if field := b.instanceField(object, name); !utils.IsNil(field) {
+		return field, nil
+	}
+	value := b.ReadMemberCallValue(object, b.EmitConstInst(name))
+	if expression.Arrow() != nil && !utils.IsNil(value) && !utils.IsNil(object) {
+		ssa.MarkDeref(value, object)
+	}
+	return value, nil
 }
 
-func (b *singleFileBuilder) postfixLValue(expression *cppparser.PostfixExpressionContext) (ssa.Value, *ssa.Variable) {
-	if expression == nil {
-		return nil, nil
+// Embedded aggregates need a distinct field on each instance. Allocate it
+// on first access to avoid expanding recursive class definitions.
+func (b *singleFileBuilder) instanceField(object ssa.Value, name string) ssa.Value {
+	if _, ok := ssa.ToMake(object); !ok {
+		return nil
 	}
-	if expression.Dot() != nil || expression.Arrow() != nil {
-		if nested := expression.PostfixExpression(); nested != nil {
-			object := b.visitPostfixExpression(nested.(*cppparser.PostfixExpressionContext))
-			if expression.Arrow() != nil {
-				if origin := b.GetOriginValue(object); origin != nil && !utils.IsNil(origin) {
-					object = origin
-				}
-			}
-			name := ""
-			if id := expression.IdExpression(); id != nil {
-				name = id.GetText()
-			}
-			if name != "" && object != nil {
-				key := b.EmitConstInst(name)
-				value := b.ReadMemberCallValue(object, key)
-				if expression.Arrow() != nil && value != nil {
-					ssa.MarkDeref(value, object)
-				}
-				return value, b.CreateMemberCallVariable(object, key, true)
-			}
-			return object, nil
-		}
+	if _, bound := ssa.GetLatestMemberByKeyString(object, name); bound {
+		return nil
 	}
-	if expression.LeftBracket() != nil && expression.PostfixExpression() != nil {
-		base := b.visitPostfixExpression(expression.PostfixExpression().(*cppparser.PostfixExpressionContext))
-		var index ssa.Value = b.EmitConstInstNil()
-		if target := expression.Expression(); target != nil {
-			index = b.evalNode(target)
-		}
-		if base != nil {
-			return b.ReadMemberCallValue(base, index), b.CreateMemberCallVariable(base, index, true)
-		}
+	bp, ok := ssa.ToClassBluePrintType(object.GetType())
+	if !ok {
+		return nil
 	}
-	if nested := expression.PostfixExpression(); nested != nil {
-		return b.evalLValue(nested)
+	field, ok := ssa.ToMake(bp.GetNormalMember(name))
+	if !ok {
+		return nil
 	}
-	if primary := expression.PrimaryExpression(); primary != nil {
-		if ctx, ok := primary.(*cppparser.PrimaryExpressionContext); ok && ctx != nil {
-			return b.evalLValue(ctx)
-		}
+	local := b.EmitEmptyContainer()
+	if utils.IsNil(local) {
+		return nil
 	}
-	return nil, nil
+	local.SetType(field.GetType())
+	b.AssignVariable(b.CreateMemberCallVariable(object, b.EmitConstInst(name), true), local)
+	return local
 }
 
-// memberMethodForValue returns the blueprint method a member access names, so a
-// call binds to the function definition instead of a detached member value.
-// TODO(ssa-cpp): resolve virtual dispatch; the static type's method is returned
-// even when the call is virtual.
 func (b *singleFileBuilder) memberMethodForValue(object ssa.Value, name string) ssa.Value {
 	if utils.IsNil(object) || name == "" {
 		return nil

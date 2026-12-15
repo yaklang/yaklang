@@ -49,7 +49,7 @@ func TestCompileUnitPipelineDependencyDiamond(t *testing.T) {
 		{From: "java:top", To: "java:left"}, {From: "java:top", To: "java:right"},
 		{From: "java:cycle1", To: "java:cycle2"}, {From: "java:cycle2", To: "java:cycle1"},
 		{From: "java:cycle1", To: "java:top"},
-	})
+	}, false)
 	prog := newPipelineTestProgram(t, "base", "left", "right", "top", "cycle1", "cycle2")
 	nodes := compileUnitBuildNodes(prog, plan, compileUnitExecutionBatch{unitKeys: []string{"java:base", "java:left", "java:right", "java:top", "java:cycle1", "java:cycle2"}})
 	require.Len(t, nodes, 5)

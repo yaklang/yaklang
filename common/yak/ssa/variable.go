@@ -16,8 +16,7 @@ type Variable struct {
 	dbOffsets *variableDatabaseOffsets
 
 	// for object.member variable  access
-	object      Value
-	key         Value
+	member      atomic.Pointer[variableMember]
 	verboseName string
 
 	// skipPersistOffsets suppresses offset re-persistence when a variable
@@ -68,11 +67,15 @@ func (variable *Variable) Assign(value Value) error {
 	value.AddVariable(variable)
 	if variable.IsMemberCall() {
 		// setMemberVerboseName(value)
-		value.SetVerboseName(getMemberVerboseName(variable.object, variable.key))
 		obj, key := variable.GetMemberCall()
+		value.SetVerboseName(getMemberVerboseName(obj, key))
 		setMemberCallRelationship(obj, key, value)
 		if objTyp, ok := ToObjectType(obj.GetType()); ok {
-			objTyp.AddField(key, value.GetType())
+			// Go struct fields belong to the declaration shared by all instances.
+			// A store updates the member value, not the declared field type or layout.
+			if owner := obj.GetProgram(); objTyp.Kind != StructTypeKind || owner == nil || owner.Language != ssaconfig.GO {
+				objTyp.AddField(key, value.GetType())
+			}
 		}
 	}
 	if err := variable.Versioned.Assign(value); err != nil {
@@ -92,12 +95,15 @@ func (v *Variable) SetMemberCall(obj, key Value) {
 	if utils.IsNil(v) {
 		return
 	}
-	v.object = obj
-	v.key = key
+	if obj == nil {
+		v.member.Store(nil)
+		return
+	}
+	v.member.Store(&variableMember{object: obj, key: key})
 }
 
 func (b *Variable) IsMemberCall() bool {
-	return b.object != nil
+	return b.member.Load() != nil
 }
 
 func (b *Variable) GetProgram() *Program {
@@ -109,7 +115,8 @@ func (b *Variable) GetProgram() *Program {
 }
 
 func (b *Variable) GetMemberCall() (Value, Value) {
-	return b.object, b.key
+	obj, key := b.memberOperands()
+	return liveOperand(obj), liveOperand(key)
 }
 
 func (v *Variable) SetDefRange(r *memedit.Range) {
@@ -288,15 +295,11 @@ func preferLocalVariable(ret, local *Variable, lang ssaconfig.Language) bool {
 	if scopeRet.Compare(scopeLocal) || scopeLocal.Compare(scopeRet) {
 		return false
 	}
-	// Preserve each frontend's existing handling of cross-scope phis.
-	// In C only the unfinished loop header lacks incoming edges.
-	switch lang {
-	case ssaconfig.Yak:
-		_, isPhi := ToPhi(ret.GetValue())
-		return !isPhi
-	case ssaconfig.C:
-		phi, isPhi := ToPhi(ret.GetValue())
-		return !isPhi || len(phi.Edge) != 0
+	// A loop-local initializer and the unfinished header phi have different
+	// versions of the same binding. Reading the initializer here folds the
+	// guard on its first iteration and loses the loop-carried counter.
+	if phi, ok := ToPhi(ret.GetValue()); ok {
+		return lang != ssaconfig.Yak && len(phi.Edge) != 0
 	}
 	return true
 }
@@ -365,9 +368,68 @@ func (v *Variable) ShouldAddError() bool {
 	}
 
 	// if is anonymous struct from make
-	if make, ok := ToMake(v.object); ok && make.Anonymous {
+	obj, _ := v.memberOperands()
+	if make, ok := ToMake(obj); ok && make.Anonymous {
 		return false
 	}
 
 	return true
+}
+
+// A member binding outlives its expression in package and closure scopes.
+// A settled binding can retain the storage IDs instead of pinning the
+// backing object, its key and their instruction graphs until program close.
+// Readers observe one pair throughout a spill, including during marshaling.
+type variableMember struct {
+	object, key Value
+	stored      *storedVariableMember
+}
+type storedVariableMember struct {
+	store *instructionStore
+	ids   ownerPairRecord
+}
+
+func (v *Variable) memberOperands() (Value, Value) {
+	if v == nil {
+		return nil, nil
+	}
+	m := v.member.Load()
+	if m == nil {
+		return nil, nil
+	}
+	if m.stored == nil {
+		return m.object, m.key
+	}
+	load := func(id int64) Value {
+		inst := m.stored.store.reloadPersistedInstruction(id)
+		if utils.IsNil(inst) {
+			return nil
+		}
+		val, _ := ToValue(inst)
+		return val
+	}
+	return load(m.stored.ids.object), load(m.stored.ids.key)
+}
+
+func (v *Variable) detachMemberOperands(s *instructionStore) {
+	m := v.member.Load()
+	if m == nil || m.stored != nil || m.object == nil || m.key == nil || s == nil {
+		return
+	}
+	// Only ordinary indexed storage. Formal members, deferred keys and
+	// placeholders still participate in later binding and replacement.
+	if m.object.GetOpcode() != SSAOpcodeMake || m.key.GetOpcode() != SSAOpcodeConstInst {
+		return
+	}
+	object, key := m.object.GetId(), m.key.GetId()
+	if !s.isPersisted(object) || !s.isPersisted(key) || s.isRemoved(object) || s.isRemoved(key) {
+		return
+	}
+	for _, value := range []Value{m.object, m.key} {
+		p := value.GetProgram()
+		if p == nil || p.Cache == nil || p.Cache.instructions != s || value.getAnValue().removed.Load() {
+			return
+		}
+	}
+	v.member.CompareAndSwap(m, &variableMember{stored: &storedVariableMember{store: s, ids: ownerPairRecord{object: object, key: key}}})
 }

@@ -34,6 +34,7 @@ type Config struct {
 	StrictMatch               bool
 	FailFast                  bool
 	initialContextVars        *omap.OrderedMap[string, Values]
+	inherited                 *symbolScope
 	onResultCapturedCallbacks []ResultCapturedCallback
 	ctx                       context.Context
 	processCallback           func(idx int, msg string)
@@ -299,10 +300,42 @@ func (c *Config) GetContext() context.Context {
 
 type Option func(*Config)
 
+// Bindings supplied by a caller are read-only inputs. A nested
+// filter sees the nearest binding first, even if it is explicitly empty.
+// Do not publish inherited inputs as captures of the nested query.
+type symbolScope struct {
+	bindings *omap.OrderedMap[string, Values]
+	outer    *symbolScope
+}
+
 func WithInitialContextVars(o *omap.OrderedMap[string, Values]) Option {
-	return func(config *Config) {
-		config.initialContextVars = o
+	return func(c *Config) { c.initialContextVars = o; c.inherited = nil }
+}
+
+// WithParentSymbols makes the parent frame's results visible in a
+// subquery without copying its table or losing an outer scope.
+func WithParentSymbols(o *omap.OrderedMap[string, Values]) Option {
+	return func(c *Config) {
+		if o == nil || c.initialContextVars == o {
+			return
+		}
+		if c.initialContextVars != nil {
+			c.inherited = &symbolScope{c.initialContextVars, c.inherited}
+		}
+		c.initialContextVars = o
 	}
+}
+
+func (c *Config) lookupSymbol(name string) (Values, bool) {
+	if v, ok := c.initialContextVars.Get(name); ok {
+		return v, true
+	}
+	for outer := c.inherited; outer != nil; outer = outer.outer {
+		if v, ok := outer.bindings.Get(name); ok {
+			return v, true
+		}
+	}
+	return nil, false
 }
 
 func WithRuntimeOption(opt any) Option {
@@ -389,6 +422,7 @@ func WithConfig(other *Config) Option {
 		self.StrictMatch = other.StrictMatch
 		self.FailFast = other.FailFast
 		self.initialContextVars = other.initialContextVars
+		self.inherited = other.inherited
 		self.onResultCapturedCallbacks = other.onResultCapturedCallbacks
 		self.ctx = other.ctx
 		self.processCallback = other.processCallback
@@ -404,6 +438,7 @@ func (c *Config) Copy() *Config {
 		StrictMatch:               c.StrictMatch,
 		FailFast:                  c.FailFast,
 		initialContextVars:        c.initialContextVars,
+		inherited:                 c.inherited,
 		onResultCapturedCallbacks: c.onResultCapturedCallbacks,
 		ctx:                       c.ctx,
 		processCallback:           c.processCallback,

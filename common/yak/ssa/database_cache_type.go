@@ -195,17 +195,12 @@ func (s *typeStore) claimTypeID(typ Type) int64 {
 //   - Slice/map ObjectType: FieldType/KeyTyp are rewritten by coverType and
 //     ApplyGenericType, and a slice that becomes []byte is replaced wholesale.
 //
-// What is left is the basic types, whose body is fixed at construction, and
-// the named object types, whose body is their name.
+// Named objects can also gain fields and methods after registration.
+// Their stored name does not identify the in-memory method set. Sharing the
+// resident id can turn a call to a local body into a signature-only call.
 func typeIsInternable(typ Type) bool {
-	switch typ.(type) {
-	case *Blueprint, *FunctionType:
+	if _, ok := typ.(*BasicType); !ok {
 		return false
-	case *ObjectType:
-		// A named object is identified by its name; an unnamed one only by
-		// the fields that are still being mutated.
-		_, stable := typePersistIdentityOf(typ)
-		return stable
 	}
 	_, stable := typePersistIdentityOf(typ)
 	return stable
@@ -535,6 +530,33 @@ func typeFromIrType(store *typeStore, irType *ssadb.IrType) Type {
 	}
 
 	switch TypeKind(kind) {
+	case AliasTypeKind, ChanTypeKind:
+		// The type store keeps shapes, not the recursively reachable type
+		// graph. Preserve the declared name and underlying container kind.
+		name := getParamStr("name")
+		if name == "" {
+			name = str
+		}
+		var elem Type = CreateAnyType()
+		k := TypeKind(utils.MapGetInt64Or(params, "underlying", int64(AnyTypeKind)))
+		switch k {
+		case ObjectTypeKind, SliceTypeKind, MapTypeKind, TupleTypeKind, StructTypeKind, PointerKind:
+			obj := NewObjectType()
+			obj.Kind = k
+			obj.Name = getParamStr("underlyingName")
+			elem = obj
+		case NumberTypeKind, StringTypeKind, ByteTypeKind, BytesTypeKind, BooleanTypeKind, UndefinedTypeKind, NullTypeKind, ErrorTypeKind:
+			elem = NewBasicType(k, getParamStr("underlyingName"))
+		}
+		var typ Type
+		if TypeKind(kind) == ChanTypeKind {
+			typ = NewChanType(elem)
+		} else {
+			typ = NewAliasType(name, getParamStr("aliasPackage"), elem)
+		}
+		typ.SetId(int64(irType.TypeId))
+		typ.SetFullTypeNames(utils.InterfaceToStringSlice(params["fullTypeName"]))
+		return store.remember(typ)
 	case FunctionTypeKind:
 		typ := NewFunctionType(getParamStr("name"), nil, nil, false)
 		typ.SetId(int64(irType.TypeId))
@@ -568,6 +590,9 @@ func typeFromIrType(store *typeStore, irType *ssadb.IrType) Type {
 	case NumberTypeKind, StringTypeKind, ByteTypeKind, BytesTypeKind, BooleanTypeKind,
 		UndefinedTypeKind, NullTypeKind, AnyTypeKind, ErrorTypeKind:
 		typ := NewBasicType(TypeKind(kind), getParamStr("name"))
+		if typ.Kind == NumberTypeKind {
+			typ.floatCast, _ = params["floatCast"].(bool)
+		}
 		typ.SetFullTypeNames(utils.InterfaceToStringSlice(params["fullTypeName"]))
 		typ.SetId(int64(irType.TypeId))
 		return store.remember(typ)
@@ -625,6 +650,16 @@ func typeFromIrType(store *typeStore, irType *ssadb.IrType) Type {
 // reader that compares or prints the key text behaves the same, and one constant
 // per distinct key text is shared across all types.
 func (p *Program) DetachObjectTypeKeys() int {
+	return p.detachObjectTypeKeys(false)
+}
+
+// DetachTemporaryObjectTypeKeys is for an intermediate body checkpoint.
+// A declared struct supplies real operands for later composites and
+// zero-value construction. Detach inferred container keys only.
+func (p *Program) DetachTemporaryObjectTypeKeys() int {
+	return p.detachObjectTypeKeys(true)
+}
+func (p *Program) detachObjectTypeKeys(temporaryOnly bool) int {
 	if p == nil || p.Cache == nil || p.Cache.types == nil {
 		return 0
 	}
@@ -638,6 +673,9 @@ func (p *Program) DetachObjectTypeKeys() int {
 	store.resident.ForEach(func(_ int64, typ Type) bool {
 		obj, ok := typ.(*ObjectType)
 		if !ok || obj == nil {
+			return true
+		}
+		if temporaryOnly && obj.Kind != ObjectTypeKind {
 			return true
 		}
 		for i, key := range obj.Keys {

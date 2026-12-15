@@ -209,3 +209,96 @@ func TestSaveIrCodeBatch_NilEntriesSkipped(t *testing.T) {
 	require.Equal(t, 2, count)
 	require.NoError(t, SaveIrCodeBatch(db, []*IrCode{nil, nil}))
 }
+
+func TestRemovedInstructionRowsAreScopedAndAtomic(t *testing.T) {
+	db := setupIrCodeTestDB(t)
+	require.NoError(t, db.AutoMigrate(&IrIndex{}, &IrOffset{}, &IrMemObject{}, &IrMemOp{}, &IrAliasEdge{}).Error)
+	const n = 910
+	var ids []int64
+	items := []*IrCode{
+		{ProgramName: "other", CodeID: 31, Name: "other"},
+		{ProgramName: "build", CodeID: 2000, Name: "kept"},
+	}
+	for id := int64(1); id <= n; id++ {
+		ids = append(ids, id)
+		items = append(items, &IrCode{ProgramName: "build", CodeID: id, Name: "temporary"})
+	}
+	require.NoError(t, SaveIrCodeBatch(db, items))
+	require.NoError(t, db.Create(&IrIndex{ProgramName: "build", ValueID: 31}).Error)
+	require.NotNil(t, GetIrCodeByIdFast(db, "build", 31))
+	require.NoError(t, db.Exec(`CREATE TRIGGER reject_temporary BEFORE DELETE ON ir_codes WHEN OLD.code_id = 905 BEGIN SELECT RAISE(ABORT,'late failure'); END`).Error)
+	require.Error(t, RemoveProgramInstructionRows(db, "build", ids))
+	require.NotNil(t, GetIrCodeItemById(db, "build", 31))
+	var nIndex int
+	require.NoError(t, db.Model(&IrIndex{}).Count(&nIndex).Error)
+	require.Equal(t, 1, nIndex)
+	require.NoError(t, db.Exec("DROP TRIGGER reject_temporary").Error)
+	require.NoError(t, RemoveProgramInstructionRows(db, "build", ids))
+	require.Nil(t, GetIrCodeByIdFast(db, "build", 31))
+	require.Nil(t, GetIrCodeByIdFast(db, "build", 905))
+	require.NotNil(t, GetIrCodeItemById(db, "other", 31))
+	require.NotNil(t, GetIrCodeItemById(db, "build", 2000))
+	require.NoError(t, db.Model(&IrIndex{}).Count(&nIndex).Error)
+	require.Zero(t, nIndex)
+}
+
+func TestFoldedInstructionAuxiliaryReferences(t *testing.T) {
+	db := setupIrCodeTestDB(t)
+	require.NoError(t, db.AutoMigrate(&IrIndex{}, &IrOffset{}, &IrMemObject{}, &IrMemOp{}, &IrAliasEdge{}).Error)
+	ensureIrMemIndexes(db)
+	ensureUniqueIrOffsetsIndex(db)
+	const program = "folded"
+	// ID 1 was published, but ID 2 exists only in the auxiliary writers.
+	for _, id := range []int64{1, 3, 4, 5, 6} {
+		require.NoError(t, db.Create(&IrCode{ProgramName: program, CodeID: id}).Error)
+	}
+	variable, owner := int64(7), int64(2)
+	for _, id := range []int64{1, 3} {
+		require.NoError(t, db.Create(&IrIndex{ProgramName: program, ValueID: id, VariableID: &variable, OwnerValueID: &owner}).Error)
+		require.NoError(t, db.Create(&IrOffset{ProgramName: program, ValueID: id, FileHash: "file", StartOffset: 8, EndOffset: 12, VariableName: "a"}).Error)
+		require.NoError(t, db.Create(&IrAliasEdge{ProgramName: program, SrcID: id, DstID: 5, EdgeKind: 1}).Error)
+		require.NoError(t, db.Create(&IrMemOp{ProgramName: program, SiteID: id, BlockID: id + 3, OpKind: 7, TargetID: 2, AuxValueID: 1}).Error)
+	}
+	for _, p := range []string{program, "other"} {
+		require.NoError(t, db.Create(&IrOffset{ProgramName: p, ValueID: 2, FileHash: "file", StartOffset: 15, EndOffset: 19, VariableName: "b"}).Error)
+	}
+	require.NoError(t, db.Create(&IrIndex{ProgramName: program, ValueID: 2, VariableID: &variable, ScopeName: "distinct"}).Error)
+	require.NoError(t, db.Create(&IrAliasEdge{ProgramName: program, SrcID: 1, DstID: 2, EdgeKind: 2, ConstOffset: 12}).Error)
+	require.NoError(t, db.Create(&IrMemObject{ProgramName: program, ObjectID: 6, SizeValueID: 1}).Error)
+	require.NoError(t, PreloadOffsetsByValueIDs(db, program, []int64{1, 2, 3, 4}))
+	require.NotNil(t, GetIrCodeByIdFast(db, program, 1))
+	apply := func() error { return RemapProgramInstructionRows(db, program, map[int64]int64{1: 3, 2: 4}, []int64{1}) }
+	require.NoError(t, db.Exec("CREATE TRIGGER reject_rebind BEFORE UPDATE ON ir_alias_edges_v1 BEGIN SELECT RAISE(ABORT,'rollback'); END").Error)
+	require.Error(t, apply())
+	require.NotNil(t, GetIrCodeItemById(db, program, 1))
+	var n int
+	require.NoError(t, db.Model(&IrOffset{}).Where("program_name=? AND value_id=2", program).Count(&n).Error)
+	require.Equal(t, 1, n)
+	require.NoError(t, db.Exec("DROP TRIGGER reject_rebind").Error)
+	require.NoError(t, apply())
+	require.NoError(t, apply())
+	require.Nil(t, GetIrCodeByIdFast(db, program, 1))
+	old, err := GetOffsetByVariableInDB(db, "b", 2, program)
+	require.NoError(t, err)
+	require.Empty(t, old)
+	moved, err := GetOffsetByVariableInDB(db, "b", 4, program)
+	require.NoError(t, err)
+	require.Len(t, moved, 1)
+	require.EqualValues(t, 15, moved[0].StartOffset)
+	require.EqualValues(t, 19, moved[0].EndOffset)
+	for _, q := range []string{
+		"SELECT 1 FROM ir_offsets WHERE program_name='other' AND value_id=2",
+		"SELECT 1 FROM ir_offsets WHERE program_name='folded' AND value_id=3 AND start_offset=8",
+		"SELECT 1 FROM ir_indices_v1 WHERE value_id=3 AND owner_value_id=4 AND variable_id=7",
+		"SELECT 1 FROM ir_indices_v1 WHERE value_id=4 AND scope_name='distinct'",
+		"SELECT 1 FROM ir_alias_edges_v1 WHERE src_id=3 AND dst_id=5",
+		"SELECT 1 FROM ir_alias_edges_v1 WHERE src_id=3 AND dst_id=4 AND const_offset=12",
+		"SELECT 1 FROM ir_mem_objects_v1 WHERE object_id=6 AND size_value_id=3",
+		"SELECT 1 FROM ir_mem_ops_v1 WHERE site_id=3 AND target_id=4 AND aux_value_id=3 AND block_id=6 AND arg_ordinal=0",
+		"SELECT 1 FROM ir_mem_ops_v1 WHERE site_id=3 AND target_id=4 AND aux_value_id=3 AND block_id=4 AND arg_ordinal=1",
+	} {
+		require.NoError(t, db.Raw("SELECT COUNT(*) FROM ("+q+")").Row().Scan(&n))
+		require.Equal(t, 1, n, q)
+	}
+	require.ErrorContains(t, RemapProgramInstructionRows(db, program, map[int64]int64{4: 0}, nil), "without replacement")
+}

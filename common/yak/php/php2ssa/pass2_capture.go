@@ -290,6 +290,9 @@ func (y *builder) visitNamespacePass2OnlyUse(entry *phpNamespacePass2) {
 		return
 	}
 	functionBuilder := library.GetAndCreateFunctionBuilder(entry.name, string(ssa.InitFunctionName))
+	previousEditor := functionBuilder.GetEditor()
+	functionBuilder.SetEditor(y.FunctionBuilder.GetEditor())
+	defer functionBuilder.SetEditor(previousEditor)
 	currentBuilder := y.FunctionBuilder
 	y.FunctionBuilder = functionBuilder
 	defer func() {

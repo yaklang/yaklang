@@ -25,7 +25,7 @@ func hasGoInterfaceMethods(typ ssa.Type, iface *ssa.InterfaceType) bool {
 		if typ.GetMethod()[name] != nil {
 			continue
 		}
-		object := goSelectorObjectType(typ)
+		object := ssa.UnderlyingObjectType(typ)
 		if object == nil || !resolveGoFieldSelector(object, name).method {
 			return false
 		}
@@ -38,17 +38,6 @@ func goPointerType(target ssa.Type) *ssa.ObjectType {
 	typ.SetName("Pointer")
 	typ.FieldType = target
 	return typ
-}
-
-func goSelectorObjectType(typ ssa.Type) *ssa.ObjectType {
-	for {
-		alias, ok := typ.(*ssa.AliasType)
-		if !ok {
-			object, _ := ssa.ToObjectType(typ)
-			return object
-		}
-		typ = alias.GetType()
-	}
 }
 
 // Resolve the shallowest unique field and retain its embedding path. A type
@@ -118,7 +107,7 @@ func resolveGoFieldSelector(root *ssa.ObjectType, name string) goFieldSelector {
 func (b *astbuilder) dereferenceGoSelector(value ssa.Value) ssa.Value {
 	seen := make(map[ssa.Value]bool)
 	for !utils.IsNil(value) {
-		typ := goSelectorObjectType(value.GetType())
+		typ := ssa.UnderlyingObjectType(value.GetType())
 		// Slice element types may describe the pointee while the member value
 		// still carries the pointer representation. Its reserved @pointer
 		// member preserves that identity independently of the declared type.
@@ -143,7 +132,7 @@ func (b *astbuilder) resolveGoSelector(object ssa.Value, name string, wantMethod
 	if utils.IsNil(object) {
 		return nil, nil, false, false
 	}
-	typ := goSelectorObjectType(object.GetType())
+	typ := ssa.UnderlyingObjectType(object.GetType())
 	if typ == nil || typ.GetTypeKind() != ssa.StructTypeKind {
 		return object, nil, false, false
 	}

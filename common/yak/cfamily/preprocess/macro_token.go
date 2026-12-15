@@ -7,6 +7,8 @@ type macroTokenKind int
 
 const (
 	macroTokIdent macroTokenKind = iota
+	// A self reference seen while its macro is disabled stays unexpandable on rescan.
+	macroTokSuppressed
 	macroTokNumber
 	macroTokString
 	macroTokChar

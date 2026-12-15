@@ -36,6 +36,10 @@ func (p *ParentScope) Create(scope ScopeIF) *ParentScope {
 
 // Function builder API
 type FunctionBuilder struct {
+	packageRecords  map[int64]string
+	packageEntry    bool
+	packageBindings map[string]*Variable
+	structCopies    map[int64]*structCopies
 	*Function
 
 	ctx context.Context
@@ -45,6 +49,10 @@ type FunctionBuilder struct {
 
 	// disable free-value
 	SupportClosure bool
+
+	// CaptureByValue selects unbound names captured when a closure is
+	// created. It belongs to this function only, and is never inherited.
+	CaptureByValue func(name string) bool
 
 	//正在解析的include栈
 	SyntaxIncludingStack *utils.Stack[string]
@@ -63,7 +71,8 @@ type FunctionBuilder struct {
 	}]
 
 	target *target // for break and continue
-	labels map[string]*BasicBlock
+	labels map[string]functionLabel
+	jumps  *jumpIndex
 	// defer function call
 
 	// for build
@@ -115,7 +124,6 @@ func NewBuilder(editor *memedit.MemEditor, f *Function, parent *FunctionBuilder)
 		_editor:       editor,
 		Function:      f,
 		target:        &target{},
-		labels:        make(map[string]*BasicBlock),
 		CurrentBlock:  nil,
 		CurrentRange:  nil,
 		parentBuilder: parent,

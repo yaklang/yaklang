@@ -45,8 +45,11 @@ func initHandler(fb *ssa.FunctionBuilder) {
 
 type builder struct {
 	*ssa.FunctionBuilder
-	sourceFile     *ast.SourceFile
-	shortCircuited *ast.Node
+	sourceFile         *ast.SourceFile
+	shortCircuited     *ast.Node
+	moduleDependencies []string
+	jsMaps             map[int64]*ssa.KnownMap
+	jsPrototype        map[int64]ssa.Value
 
 	useStrict         bool
 	contextLabelStack []string
@@ -66,6 +69,7 @@ type builder struct {
 	forInKeySources map[string]string
 
 	stableNameCounter int
+	proxies           map[int64]proxyBinding
 }
 
 func (b *builder) nextTSStableName(prefix string) string {
@@ -147,6 +151,15 @@ func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
 
 func (*SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {
 	return Frontend(src)
+}
+
+// ParseFileAST selects the JS/JSX/TS/TSX grammar per input without
+// changing shared builder state. Anonymous buffers retain TS/TSX fallback.
+func (s *SSABuilder) ParseFileAST(path, src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {
+	if !s.FilterParseAST(path) {
+		return s.ParseAST(src, cache)
+	}
+	return FrontendWithPath(path, src)
 }
 
 func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, b *ssa.FunctionBuilder) error {

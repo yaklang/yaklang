@@ -23,10 +23,10 @@ type indexStore struct {
 	program *Program
 	db      *gorm.DB
 
-	variable *utils.SafeMapWithKey[string, []int64]
-	member   *utils.SafeMapWithKey[string, []int64]
-	class    *utils.SafeMapWithKey[string, []int64]
-	consts   *utils.SafeMapWithKey[string, []int64]
+	variable *residentIndex
+	member   *residentIndex
+	class    *residentIndex
+	consts   *residentIndex
 	// residentKeys is a plain map guarded by residentMu. It already shares that
 	// lock with every index mutation, so a second locking wrapper only added
 	// overhead — and it made "was this id ever indexed?" a two-step check.
@@ -52,10 +52,10 @@ func newIndexStore(cfg *ssaconfig.Config, prog *Program, mode ProgramCacheKind, 
 		mode:         mode,
 		program:      prog,
 		db:           db,
-		variable:     utils.NewSafeMapWithKey[string, []int64](),
-		member:       utils.NewSafeMapWithKey[string, []int64](),
-		class:        utils.NewSafeMapWithKey[string, []int64](),
-		consts:       utils.NewSafeMapWithKey[string, []int64](),
+		variable:     newResidentIndex(),
+		member:       newResidentIndex(),
+		class:        newResidentIndex(),
+		consts:       newResidentIndex(),
 		residentKeys: make(map[residentIndexKey]struct{}),
 		indexSaved:   utils.NewSafeMapWithKey[indexRelationshipKey, struct{}](),
 		offsetSaved:  utils.NewSafeMapWithKey[offsetLocationKey, struct{}](),
@@ -131,6 +131,19 @@ func (s *indexStore) Close() error {
 		if err := s.offsetSaver.Close(); err != nil {
 			errs = append(errs, err)
 		}
+	}
+	if len(errs) == 0 && s.mode == ProgramCacheDBWrite {
+		// Only a successfully closed writer can forget these tuples.
+		// Keep all name lookup slices, including late registrations.
+		if s.indexSaved != nil {
+			s.indexSaved.Clear()
+		}
+		if s.offsetSaved != nil {
+			s.offsetSaved.Clear()
+		}
+		s.residentMu.Lock()
+		s.residentKeys = make(map[residentIndexKey]struct{})
+		s.residentMu.Unlock()
 	}
 	return utils.JoinErrors(errs...)
 }
@@ -317,17 +330,17 @@ func (prog *Program) TrimIndexDedupSet() int {
 		return 0
 	}
 	insts := prog.Cache.instructions
-	var stale []indexRelationshipKey
+	// ForEach snapshots keys before invoking the callback, so deleting
+	// here is safe and avoids allocating another batch-sized copy.
+	removed := 0
 	store.indexSaved.ForEach(func(key indexRelationshipKey, _ struct{}) bool {
 		if _, ok := insts.residentInstruction(key.value); !ok {
-			stale = append(stale, key)
+			store.indexSaved.Delete(key)
+			removed++
 		}
 		return true
 	})
-	for _, key := range stale {
-		store.indexSaved.Delete(key)
-	}
-	return len(stale)
+	return removed
 }
 
 // ReleaseSettledIndexes is the batch barrier hook. It releases the resident
@@ -388,12 +401,12 @@ func (s *indexStore) indexRelationship(row *ssadb.IrIndex) indexRelationshipKey 
 }
 
 type residentIndexKey struct {
-	index *utils.SafeMapWithKey[string, []int64]
+	index *residentIndex
 	name  string
 	id    int64
 }
 
-func (s *indexStore) appendIndex(index *utils.SafeMapWithKey[string, []int64], name string, id int64) {
+func (s *indexStore) appendIndex(index *residentIndex, name string, id int64) {
 	if s == nil || id <= 0 {
 		return
 	}
@@ -431,8 +444,8 @@ func (s *indexStore) FindByVariableName(mod ssadb.MatchMode, name string, resolv
 		return resolve(id)
 	}
 	appendIDs := func(ids []int64) {
-		copied := append([]int64(nil), ids...)
-		for _, id := range copied {
+		// The index publishes immutable snapshots, including on removal.
+		for _, id := range ids {
 			if inst := resolveOnce(id); inst != nil {
 				ins = append(ins, inst)
 			}
@@ -604,48 +617,6 @@ func nameHashPair(name string) (uint64, uint64) {
 		h2 = (h2 ^ (c + 0x9e3779b97f4a7c15)) * prime
 	}
 	return h1, h2
-}
-
-func appendResidentIndex(index *utils.SafeMapWithKey[string, []int64], key string, id int64) {
-	if index == nil || id <= 0 {
-		return
-	}
-	index.Update(key, func(data []int64, _ bool) ([]int64, bool) {
-		return append(data, id), true
-	})
-}
-
-func removeResidentIndex(index *utils.SafeMapWithKey[string, []int64], key string, id int64) {
-	if index == nil || id <= 0 {
-		return
-	}
-	index.Update(key, func(data []int64, loaded bool) ([]int64, bool) {
-		// Readers can retain the previous slice after releasing the map lock.
-		// A real removal therefore publishes a new backing array. A miss keeps
-		// the existing slice: copying it would only create allocation traffic.
-		if !loaded || len(data) == 0 {
-			return data, false
-		}
-		matches := 0
-		for _, item := range data {
-			if item == id {
-				matches++
-			}
-		}
-		if matches == 0 {
-			return data, false
-		}
-		if matches == len(data) {
-			return nil, true
-		}
-		result := make([]int64, 0, len(data)-matches)
-		for _, item := range data {
-			if item != id {
-				result = append(result, item)
-			}
-		}
-		return result, true
-	})
 }
 
 func CreateVariableIndexByName(name string, inst Instruction) *ssadb.IrIndex {

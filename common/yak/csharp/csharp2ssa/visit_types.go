@@ -100,6 +100,8 @@ func (b *singleFileBuilder) VisitType(raw csharpparser.IType_Context) ssa.Type {
 		return ssa.CreateAnyType()
 	}
 	switch {
+	case i.Pointer_type() != nil:
+		return b.visitPointerType(i.Pointer_type())
 	case i.Type_parameter() != nil:
 		return ssa.CreateAnyType()
 	case i.Value_type() != nil:
@@ -235,6 +237,8 @@ func (b *singleFileBuilder) visitNonArrayType(raw csharpparser.INon_array_typeCo
 		return ssa.CreateAnyType()
 	}
 	switch {
+	case i.Pointer_type() != nil:
+		return b.visitPointerType(i.Pointer_type())
 	case i.Value_type() != nil:
 		return b.visitValueType(i.Value_type())
 	case i.Class_type() != nil:
@@ -901,4 +905,23 @@ func (b *singleFileBuilder) VisitLocalVariableType(raw csharpparser.ILocal_varia
 		return nil
 	}
 	return b.VisitType(i.Type_())
+}
+
+func (b *singleFileBuilder) visitPointerType(raw csharpparser.IPointer_typeContext) ssa.Type {
+	i, _ := raw.(*csharpparser.Pointer_typeContext)
+	if i == nil || len(i.AllASTERISK()) > 0 {
+		return ssa.CreateAnyType()
+	}
+	signature, _ := i.Function_pointer_type().(*csharpparser.Function_pointer_typeContext)
+	if signature == nil {
+		return ssa.CreateAnyType()
+	}
+	var args, returns []ssa.Type
+	for _, param := range signature.AllFunction_pointer_parameter() {
+		args = append(args, b.VisitType(param.(*csharpparser.Function_pointer_parameterContext).Type_()))
+	}
+	if ret, _ := signature.Function_pointer_return().(*csharpparser.Function_pointer_returnContext); ret != nil && ret.Type_() != nil {
+		returns = append(returns, b.VisitType(ret.Type_()))
+	}
+	return ssa.NewFunctionTypeDefine("", args, returns, false)
 }

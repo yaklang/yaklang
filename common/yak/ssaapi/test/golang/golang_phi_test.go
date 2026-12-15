@@ -49,39 +49,50 @@ func Test_Phi_WithGoto(t *testing.T) {
 }
 
 func Test_Phi_WithGoto_inLoop(t *testing.T) {
-	code := `package main
-
-		func println(){}
-
-		func main() {
-			a := 1
-			for i := 0; i < 10; i++ {
-				if i == 1{
-					a = 2
-					goto label1
-				}
-			}
-			println(a)
-			label1:
-			println(a)
-		}
+	// Both paths are feasible. With fewer than two iterations the first
+	// call sees 1. The assignment of 2 jumps directly to the second call.
+	const code = `package main
+func println(v int) {}
+func route(n int) {
+ a := 1
+ for i:=0; i<n; i++ {
+   if i==1 {
+    a=2
+    goto label1
+   }
+ }
+ println(a)
+label1:
+ println(a)
+}
 `
 	ssatest.CheckWithName("phi-with-goto-in-loop", t, code, func(prog *ssaapi.Program) error {
-		prog.Show()
-		res := prog.SyntaxFlow("println(* as $a,)", ssaapi.QueryWithEnableDebug())
-		res.Show()
-		phis := res.GetValues("a")
-
-		for _, phi := range phis {
-			targetIns, ok := ssa.ToPhi(phi.GetSSAInst())
-			if !ok {
-				t.Fatal("not phi")
-			}
-			conds := targetIns.GetControlFlowConditions()
-			if !(len(conds) == 0 || len(conds) == 1) {
-				t.Fatal("should be 0 or 1")
+		res, err := prog.SyntaxFlowWithError("println(* as $a,)")
+		require.NoError(t, err)
+		require.Empty(t, res.GetErrors())
+		require.False(t, res.IsIncomplete())
+		args := res.GetValues("a")
+		require.Len(t, args, 2)
+		var arrived *ssa.Phi
+		for _, value := range args {
+			if phi, ok := ssa.ToPhi(value.GetSSAInst()); ok {
+				require.Nil(t, arrived)
+				arrived = phi
+			} else {
+				require.EqualValues(t, 1, value.GetConstValue())
 			}
 		}
+		require.NotNil(t, arrived)
+		require.Len(t, arrived.GetBlock().Preds, 2)
+		require.Len(t, arrived.Edge, 2)
+		for idx, id := range arrived.Edge {
+			value, ok := arrived.GetValueById(id)
+			require.True(t, ok)
+			c, ok := ssa.ToConstInst(value)
+			require.True(t, ok)
+			require.EqualValues(t, idx+1, c.GetRawValue())
+		}
+		require.LessOrEqual(t, len(arrived.GetControlFlowConditions()), 1)
 		return nil
 	}, ssaapi.WithLanguage(ssaconfig.GO))
 }

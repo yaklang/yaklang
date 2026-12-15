@@ -14,10 +14,12 @@ const (
 	predictPrimary
 	predictPrimaryContinuation
 	predictStatementExpression
+	predictFileMembers
 )
 
 var predictionDispatch []uint8
 var statementStarts *antlr.IntervalSet
+var fileMemberStarts *antlr.IntervalSet
 
 func init() {
 	CSharpParserInit()
@@ -33,6 +35,10 @@ func init() {
 	// same safe exits. Each loop's second alternative exits.
 	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictPrimaryContinuation, CSharpParserRULE_primary_expression, antlr.ATNStateStarLoopEntry, 2, 3, antlr4util.PredictionStartsWith(CSharpParserTK_DOT))
 	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictStatementExpression, CSharpParserRULE_statement_expression, antlr.ATNStateBlockStart, 9, 1, nil)
+	// The final repetition in the file-scoped namespace form follows
+	// extern aliases and using directives.
+	members := antlr4util.BindPredictionDecisionAt(predictionDispatch, atn, predictFileMembers, CSharpParserRULE_namespace_declaration, antlr.ATNStateStarLoopEntry, 2, 3, 2, nil)
+	fileMemberStarts = atn.NextTokensNoContext(members)
 	for i, code := range predictionDispatch {
 		if code == predictStatementList {
 			statementStarts = atn.NextTokensNoContext(atn.DecisionToState[i])
@@ -48,6 +54,24 @@ func (p *CSharpParser) SetFastPrediction(enabled bool) { p.disableFastPrediction
 
 func (p *CSharpParser) AdaptivePredict(base *antlr.BaseParser, input antlr.TokenStream, decision int, ctx antlr.ParserRuleContext) int {
 	interpreter := p.GetInterpreter()
+	// A top-level file-scoped namespace owns the remaining type
+	// declarations. The enclosing compilation unit also accepts members.
+	// Letting LL try both loops at every declaration can repeatedly parse
+	// the entire suffix. Never shortcut a nested namespace or recovery on
+	// an unexpected token.
+	if !p.disableFastPrediction && predictionDispatch[decision] == predictFileMembers {
+		if member, ok := ctx.GetParent().(*Namespace_member_declarationContext); ok {
+			if _, top := member.GetParent().(*Compilation_unitContext); top {
+				token := input.LA(1)
+				if token == antlr.TokenEOF {
+					return 2
+				}
+				if token > 0 && token != CSharpParserKW_NAMESPACE && antlr4util.PredictionHasToken(fileMemberStarts, token) {
+					return 1
+				}
+			}
+		}
+	}
 	strategy, ok := p.GetErrorHandler().(interface{ BailsOnSyntaxError() bool })
 	if p.disableFastPrediction || interpreter.GetPredictionMode() != antlr.PredictionModeSLL || !ok || !strategy.BailsOnSyntaxError() {
 		return interpreter.AdaptivePredict(base, input, decision, ctx)
@@ -89,6 +113,10 @@ func (p *CSharpParser) AdaptivePredict(base *antlr.BaseParser, input antlr.Token
 		}
 	case predictPrimary:
 		switch input.LA(1) {
+		case CSharpParserTK_LPAREN:
+			if unambiguousParentheses(input) {
+				return 5 // parenthesized_expression
+			}
 		case CSharpParserInteger_Literal, CSharpParserReal_Literal, CSharpParserCharacter_Literal,
 			CSharpParserString_Literal, CSharpParserTRUE, CSharpParserFALSE, CSharpParserNULL:
 			return 1
@@ -123,6 +151,40 @@ func (p *CSharpParser) AdaptivePredict(base *antlr.BaseParser, input antlr.Token
 		}
 	}
 	return interpreter.AdaptivePredict(base, input, decision, ctx)
+}
+
+// With '(' as the first token a primary is either a tuple or a grouped
+// expression. A tuple requires a comma outside nested parentheses. A comma
+// may also belong to a generic type, so leave every ambiguous case to the
+// ATN. Limit lookahead to already buffered tokens and bound the work on
+// deeply nested expressions.
+func unambiguousParentheses(input antlr.TokenStream) bool {
+	start := input.Index()
+	if start < 0 {
+		return false
+	}
+	depth := 1
+	end := min(input.Size(), start+8192)
+	for i := start + 1; i < end; i++ {
+		token := input.Get(i)
+		if token.GetChannel() != antlr.TokenDefaultChannel {
+			continue
+		}
+		switch token.GetTokenType() {
+		case CSharpParserTK_LPAREN:
+			depth++
+		case CSharpParserTK_RPAREN:
+			depth--
+			if depth == 0 {
+				return true
+			}
+		case CSharpParserTK_COMMA:
+			if depth == 1 {
+				return false
+			}
+		}
+	}
+	return false
 }
 
 func statementListPrefix(input antlr.TokenStream, inSwitch bool) int {

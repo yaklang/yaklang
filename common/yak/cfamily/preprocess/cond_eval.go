@@ -59,6 +59,7 @@ const (
 	ifTokNumber
 	ifTokIdent
 	ifTokDefined
+	ifTokInvalid
 	ifTokOp
 )
 
@@ -92,12 +93,16 @@ func replaceDefinedTokens(tokens []ifTok, env *ppExprEnv) []ifTok {
 				name = tokens[i].text
 				i++
 			}
-			if i < len(tokens) && tokens[i].kind == ifTokOp && tokens[i].text == ")" {
-				i++
+			if i >= len(tokens) || tokens[i].kind != ifTokOp || tokens[i].text != ")" {
+				return nil
 			}
+			i++
 		} else if i < len(tokens) && tokens[i].kind == ifTokIdent {
 			name = tokens[i].text
 			i++
+		}
+		if name == "" {
+			return nil
 		}
 		i--
 		if env.isDefined(name) {
@@ -112,14 +117,14 @@ func replaceDefinedTokens(tokens []ifTok, env *ppExprEnv) []ifTok {
 
 // EvalPreprocessorCondition evaluates a #if/#elif expression.
 func EvalPreprocessorCondition(expr string, local, global *MacroEnvironment, defs map[string]string) bool {
-	expr = normalizeLineEndings(expr)
+	value, _ := evalCondition(expr, local, global, defs)
+	return value
+}
+func evalCondition(expr string, local, global *MacroEnvironment, defs map[string]string) (bool, bool) {
 	env := newPPExprEnv(local, global, defs)
-	tokens := preprocessIfTokens(tokenizeIfExpr(expr), env)
+	tokens := preprocessIfTokens(tokenizeIfExpr(normalizeLineEndings(expr)), env)
 	v, ok := evalIfExprTokens(tokens)
-	if !ok {
-		return false
-	}
-	return v != 0
+	return ok && v != 0, ok
 }
 
 func normalizeLineEndings(s string) string {
@@ -132,11 +137,18 @@ func normalizeLogicalLine(s string) string {
 	return strings.TrimRight(normalizeLineEndings(s), " \t")
 }
 
+// Bound recursive unary/parenthesized expressions as well as object
+// macro expansion. Unsupported expressions cannot select a branch safely.
+const maxConditionTokens = 16384
+
 func tokenizeIfExpr(expr string) []ifTok {
 	expr = strings.TrimSpace(expr)
 	var out []ifTok
 	i := 0
 	for i < len(expr) {
+		if len(out) >= maxConditionTokens {
+			return []ifTok{{kind: ifTokInvalid}}
+		}
 		if unicode.IsSpace(rune(expr[i])) {
 			i++
 			continue
@@ -193,7 +205,7 @@ func tokenizeIfExpr(expr string) []ifTok {
 			i = j
 			continue
 		}
-		i++
+		return []ifTok{{kind: ifTokInvalid}}
 	}
 	out = append(out, ifTok{kind: ifTokEOF})
 	return out
@@ -207,6 +219,9 @@ func isHexDigit(c byte) bool {
 func expandIfExprIdentifiers(tokens []ifTok, env *ppExprEnv) []ifTok {
 	var out []ifTok
 	for _, t := range tokens {
+		if len(out) >= maxConditionTokens {
+			return nil
+		}
 		if t.kind == ifTokEOF {
 			break
 		}
@@ -218,6 +233,9 @@ func expandIfExprIdentifiers(tokens []ifTok, env *ppExprEnv) []ifTok {
 			sub := tokenizeIfExpr(body)
 			if len(sub) > 0 && sub[len(sub)-1].kind == ifTokEOF {
 				sub = sub[:len(sub)-1]
+			}
+			if len(out)+len(sub) > maxConditionTokens {
+				return nil
 			}
 			out = append(out, sub...)
 			continue

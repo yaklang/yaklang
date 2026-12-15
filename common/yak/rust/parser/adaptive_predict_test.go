@@ -15,6 +15,12 @@ func TestAdaptivePrediction(t *testing.T) {
 		"fn f<T>(x: a::b::C<T>) -> Option<Vec<T>> { None }",
 		"fn f(x: Vec<u8>) -> Vec<u8> { x }",
 		"fn g() { use a::b; foo(); 1; }",
+		"fn f() { _ = check(); _ = async move |x| x; let p = &raw mut a[0]; }",
+		"fn f() { let raw=3; let p=&raw; let q = &raw const raw; }",
+		"fn f() { match 2 { ..0 => 1, 0..3 => 2, 3.. => 3 } }",
+		"fn f() { let p = [const { 1 }; 3]; let q = async || p; }",
+		"fn f<T: Iterator<Item: Clone>, const N: usize = 2>() {}",
+		"#[doc = concat!(\"a\", \"b\")] #[unsafe(no_mangle)] pub fn sample() {}",
 		"fn f() -> Option<i32> { let x = 1; Some(x) }",
 		"fn f(x: i32) -> bool { (x as i64) < 4 }",
 		"fn f() { struct T; let x = foo::<T>(); }",
@@ -37,6 +43,11 @@ func TestAdaptivePrediction(t *testing.T) {
 	for _, source := range []string{
 		"fn f(x: Vec<) {}",
 		"fn f() { let x = ; }",
+		"fn f() { _ = ; }",
+		"fn f() { let p = &other const x; }",
+		"fn f() { let p = &raw const ; }",
+		"fn f() { let c = async |v|; }",
+		"fn f() { match 1 { 0..= => true, _ => false }; }",
 	} {
 		antlrdifftest.Check(t, source, false, NewRustLexer, NewRustParser, (*RustParser).Crate)
 	}
@@ -44,22 +55,22 @@ func TestAdaptivePrediction(t *testing.T) {
 
 func TestPredictionDispatch(t *testing.T) {
 	want := [len(predictionDispatch)]uint8{
-		157: predictStatement,
-		164: predictExpressionStatement,
-		178: predictExpression,
-		183: predictExpressionOperator,
-		184: predictExpressionLoop,
-		190: predictMoreStatements,
-		192: predictStatements,
-		239: predictMatchArms,
-		246: predictPatternAlternation,
-		248: predictPattern,
-		281: predictType,
-		282: predictTypeNoBounds,
-		318: predictPathInExpression,
-		319: predictPathExprSegment,
-		339: predictTypePathLoop,
-		342: predictTypePathSegment,
+		166: predictStatement,
+		173: predictExpressionStatement,
+		188: predictExpression,
+		193: predictExpressionOperator,
+		194: predictExpressionLoop,
+		201: predictMoreStatements,
+		203: predictStatements,
+		255: predictMatchArms,
+		262: predictPatternAlternation,
+		264: predictPattern,
+		297: predictType,
+		298: predictTypeNoBounds,
+		338: predictPathInExpression,
+		339: predictPathExprSegment,
+		361: predictTypePathLoop,
+		364: predictTypePathSegment,
 	}
 	for decision, code := range predictionDispatch {
 		if code != want[decision] {

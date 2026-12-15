@@ -75,11 +75,11 @@ func directiveLogicalLines(src string) []string {
 	out := lines[:0]
 	for i := 0; i < len(lines); i++ {
 		line := lines[i]
-		if strings.Contains(line, "/*") {
+		if strings.Contains(line, "/*") || strings.Contains(line, `R"`) {
 			var state macroScanState
 			start := i
 			advanceMacroScanState(line, &state)
-			for state.inBlockComment && i+1 < len(lines) {
+			for (state.inBlockComment || state.rawEnd != "") && i+1 < len(lines) {
 				i++
 				advanceMacroScanState(lines[i], &state)
 			}
@@ -312,7 +312,7 @@ func tokensToString(tokens []macroToken) string {
 }
 
 func skipWhitespaceTokens(tokens []macroToken, i int) int {
-	for i < len(tokens) && tokens[i].kind == macroTokWhitespace {
+	for i < len(tokens) && isMacroWhitespaceToken(tokens[i]) {
 		i++
 	}
 	return i

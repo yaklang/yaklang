@@ -109,6 +109,17 @@ func (b *FunctionBuilder) BuildSyntaxBlock(builder func()) {
 
 // for build loop
 
+// A single reachable predecessor already supplies the original definition.
+// Wrapping it in a phi would also hide members of tuple and object values.
+func singleInputMerge(create ssautil.MergeHandle[Value]) ssautil.MergeHandle[Value] {
+	return func(name string, values []Value) Value {
+		if len(values) == 1 {
+			return values[0]
+		}
+		return create(name, values)
+	}
+}
+
 // enter:
 //
 //	       ...
@@ -148,6 +159,7 @@ type LoopBuilder struct {
 	firstExpr, thirdExpr func() []Value
 	labelName            string
 	postTest             bool
+	breakOnly            bool
 }
 
 // SetPostTest switches the loop lowering to post-tested (do-while) CFG form:
@@ -175,6 +187,14 @@ func (b *FunctionBuilder) CreateLoopBuilderWithLabelName(labelName string) *Loop
 	}
 }
 
+// SetUnconditional models a pre-tested loop with no condition exit.
+// Preserve its loop instruction and back edge, but only explicit breaks
+// can supply values to a statement following the loop.
+func (lb *LoopBuilder) SetUnconditional() {
+	lb.breakOnly = true
+	lb.condition = nil
+}
+
 // SetFirst : Loop First Expression
 func (lb *LoopBuilder) SetFirst(f func() []Value) {
 	lb.firstExpr = f
@@ -182,6 +202,7 @@ func (lb *LoopBuilder) SetFirst(f func() []Value) {
 
 // SetCondition : Loop Condition
 func (lb *LoopBuilder) SetCondition(f func() Value) {
+	lb.breakOnly = false
 	lb.condition = f
 }
 
@@ -280,7 +301,15 @@ func (lb *LoopBuilder) Finish() {
 		}
 		SSABuild.EmitJump(condition)
 	})
-	endScope := LoopBuilder.Build(SpinHandle, generatePhi(SSABuild, latch, lb.enter), generatePhi(SSABuild, exit, lb.enter))
+	exitMerge := generatePhi(SSABuild, exit, lb.enter)
+	if lb.breakOnly {
+		LoopBuilder.BreakOnly = true
+		exitMerge = singleInputMerge(exitMerge)
+		if len(LoopBuilder.MergeToEnd) == 0 {
+			exit.finish = true
+		}
+	}
+	endScope := LoopBuilder.Build(SpinHandle, generatePhi(SSABuild, latch, lb.enter), exitMerge)
 
 	exit.SetScope(endScope)
 	SSABuild.CurrentBlock = exit
@@ -395,8 +424,14 @@ type IfBuilder struct {
 
 	// PruneConstantBranches removes proven Boolean branches before lowering their bodies.
 	PruneConstantBranches bool
+	// ExcludeTerminatedBranches omits returned predecessors even without constant folding.
+	ExcludeTerminatedBranches bool
 	// ConstantCondition optionally narrows which conditions can be pruned.
 	ConstantCondition func(Value) (bool, bool)
+	// SelectConstantInput keeps both arms of an expression available for
+	// structural queries, but merges only the reachable scope when a
+	// single if/else has a known condition and both arms fall through.
+	SelectConstantInput func(Value) (bool, bool)
 }
 
 // CreateIfBuilder Create IfBuilder
@@ -466,6 +501,7 @@ func (i *IfBuilder) Build() *IfBuilder {
 
 	IfStatementBlock := conditionBlock
 	var selectBranch int64
+	selected := -1
 	createNewIfInst := func(condition Value, trueBlock, falseBlock *BasicBlock) {
 		// create if-false block
 		// falseBlock := SSABuilder.NewBasicBlock(IfFalse)
@@ -514,6 +550,19 @@ func (i *IfBuilder) Build() *IfBuilder {
 				SSABuilder.CurrentBlock.SetScope(conditionScope)
 				condition = item.Condition()
 				IfStatementBlock = SSABuilder.CurrentBlock
+				if i.SelectConstantInput != nil && len(i.items) == 1 && !i.PruneConstantBranches {
+					if truth, ok := i.SelectConstantInput(condition); ok {
+						// An omitted else is an identity edge. Materialize it
+						// only when a known selection needs both input scopes.
+						if elseBody == nil {
+							elseBody = func() {}
+						}
+						selected = 1
+						if truth {
+							selected = 0
+						}
+					}
+				}
 				if i.PruneConstantBranches {
 					ScopeBuilder.SetConditionEndScope(IfStatementBlock.ScopeTable)
 					check := i.ConstantCondition
@@ -531,7 +580,7 @@ func (i *IfBuilder) Build() *IfBuilder {
 				SSABuilder.CurrentBlock = trueBlock
 				SSABuilder.CurrentBlock.SetScope(bodyScope)
 				item.Body()
-				if i.PruneConstantBranches && SSABuilder.CurrentBlock.finish {
+				if (i.PruneConstantBranches || i.ExcludeTerminatedBranches) && SSABuilder.CurrentBlock.finish {
 					return nil
 				}
 				if SSABuilder.IsReturn {
@@ -570,7 +619,7 @@ func (i *IfBuilder) Build() *IfBuilder {
 			createNewIfInst(condition, trueBlock, falseBlock)
 		} else {
 			// last one
-			if i.elseBody != nil {
+			if elseBody != nil {
 				// has else
 				falseBlock := SSABuilder.NewBasicBlock(IfFalse)
 				createNewIfInst(condition, trueBlock, falseBlock)
@@ -596,21 +645,37 @@ func (i *IfBuilder) Build() *IfBuilder {
 		addToBlocks(DoneBlock)
 		SSABuilder.CurrentBlock = DoneBlock
 		merge := generatePhi(i.builder, DoneBlock, i.enter)
-		if selectBranch > 0 && len(DoneBlock.Preds) == 2 {
-			mergePhi := merge
-			merge = func(name string, values []Value) Value {
-				value := mergePhi(name, values)
-				if phi, ok := ToPhi(value); ok && len(phi.Edge) == 2 {
-					phi.SelectBranch = selectBranch
-					phi.markPersistenceDirty()
-				}
-				return value
-			}
+		// With one reachable predecessor there is no second value to
+		// merge. A label inside an arm may already have joined several
+		// predecessors, even through an intermediate block scope.
+		if len(DoneBlock.Preds) == 1 && (i.ExcludeTerminatedBranches || i.PruneConstantBranches) {
+			merge = singleInputMerge(merge)
+		}
+		if selected >= 0 && len(DoneBlock.Preds) == 2 && len(ScopeBuilder.BodyScopes) == 2 {
+			ScopeBuilder.BodyScopes = ScopeBuilder.BodyScopes[selected : selected+1]
+			merge = singleInputMerge(merge)
+		} else if selectBranch > 0 && len(DoneBlock.Preds) == 2 {
+			merge = orderedPhiMerge(merge, selectBranch, 2)
 		}
 		end := ScopeBuilder.BuildFinish(merge)
 		DoneBlock.SetScope(end)
 	}
 	return i
+}
+
+// An ordered join is usable only while inputs still correspond
+// one-to-one to the exits. Live-input filtering can discard a value.
+func orderedPhiMerge(create ssautil.MergeHandle[Value], branch int64, count int) ssautil.MergeHandle[Value] {
+	return func(name string, inputs []Value) Value {
+		result := create(name, inputs)
+		if len(inputs) == count {
+			if phi, ok := ToPhi(result); ok && len(phi.Edge) == count {
+				phi.SelectBranch = branch
+				phi.markPersistenceDirty()
+			}
+		}
+		return result
+	}
 }
 
 type tryCatchItem struct {
@@ -787,6 +852,9 @@ type SwitchBuilder struct {
 
 	buildDefault func()
 	knownCase    *int
+	// MatchLabels permits equality-based selection for source searches.
+	// Preserve the original case bodies for structural queries.
+	MatchLabels bool
 
 	// AutoBreak is the language policy for case fallthrough. It decides both
 	// the CFG edge out of a case body (done vs next case) and the scope merge
@@ -952,8 +1020,9 @@ func (t *SwitchBuilder) Finish() {
 	}
 
 	builder.CurrentBlock = condb
+	var branch *Switch
 	if t.knownCase == nil {
-		builder.EmitSwitch(cond, defaultb, sLabels)
+		branch = builder.EmitSwitch(cond, defaultb, sLabels)
 	} else if *t.knownCase == t.caseSize {
 		builder.EmitJump(defaultb)
 	} else {
@@ -967,7 +1036,23 @@ func (t *SwitchBuilder) Finish() {
 	}
 	builder.CurrentBlock = done
 
-	end := switchBuilder.Build(generatePhi(builder, done, t.enter))
+	merge := generatePhi(builder, done, t.enter)
+	// Do not associate inputs with labels if fallthrough, break or
+	// early return changed the mapping of switch arms to join edges.
+	if t.MatchLabels && t.AutoBreak && branch != nil && cond != nil &&
+		len(done.Preds) == t.caseSize+1 && len(defaultb.Preds) == 1 {
+		ordered := true
+		for _, handler := range handlers {
+			if len(handler.Preds) != 1 {
+				ordered = false
+				break
+			}
+		}
+		if ordered {
+			merge = orderedPhiMerge(merge, branch.GetId(), t.caseSize+1)
+		}
+	}
+	end := switchBuilder.Build(merge)
 	done.SetScope(end)
 }
 
@@ -1116,10 +1201,18 @@ func (t *LabelBlockBuilder) Finish() {
 		return builder.CurrentBlock.ScopeTable
 	})
 
-	doneScope := labelBlockBuilder.Build(generatePhi(builder, done, enterBlock))
+	merge := generatePhi(builder, done, enterBlock)
+	if t.mergeFallthrough {
+		merge = singleInputMerge(merge)
+	}
+	doneScope := labelBlockBuilder.Build(merge)
 
 	done.SetScope(doneScope)
 	builder.EmitJump(done)
+	if t.mergeFallthrough && len(done.Preds) == 0 {
+		// An outer jump (or return) may have consumed every exit.
+		done.finish = true
+	}
 	builder.CurrentBlock = done
 
 	addToBlocks(done)
@@ -1128,7 +1221,10 @@ func (t *LabelBlockBuilder) Finish() {
 
 // LabelBuilder is a builder for label statement
 type LabelBuilder struct {
-	b *FunctionBuilder
+	forward  *BasicBlock
+	incoming []labelInput
+	loop     ScopeIF
+	b        *FunctionBuilder
 
 	enter        *BasicBlock
 	name         string
@@ -1180,12 +1276,20 @@ func (t *LabelBuilder) Build() {
 	builder.PushTarget(labelBuilder, _break, _continue, nil)
 }
 
-func (t *LabelBuilder) Finish() {
-	builder := t.b
-	for _, f := range t.gotoFinish {
+// ResolvePendingGotos joins jumps that have already reached the label.
+// A frontend that visits the labeled statement as a child can do this
+// before reading its operands. Later breaks are still joined by Finish.
+func (t *LabelBuilder) ResolvePendingGotos() {
+	pending := t.gotoFinish
+	t.gotoFinish = nil
+	for _, f := range pending {
 		f()
 	}
-	builder.PopTarget()
+}
+
+func (t *LabelBuilder) Finish() {
+	t.ResolvePendingGotos()
+	t.b.PopTarget()
 }
 
 /*

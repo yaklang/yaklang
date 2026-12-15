@@ -61,6 +61,10 @@ type IrProgram struct {
 	// existed are empty; EffectiveCompileState reads those as finished.
 	CompileState string `json:"compile_state" gorm:"column:compile_state;type:varchar(32);not null;default:'';index"`
 
+	// Bounded compiler diagnostics. Empty on catalog rows written before
+	// compilers recorded them. CompileState describes storage durability only.
+	CompileDiagnostics string `json:"-" gorm:"type:text"`
+
 	// this  program  contain this file
 	FileList  StringMap `json:"file_list" gorm:"type:text"`
 	LineCount int       `json:"line_count" gorm:"default:0"`

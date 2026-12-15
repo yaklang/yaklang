@@ -1,0 +1,31 @@
+package ssaapi_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/yak/ssaapi"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+)
+
+func TestCompileLanguageAlias(t *testing.T) {
+	for _, tc := range []struct {
+		input, frontend ssaconfig.Language
+		source          string
+	}{
+		{"go", ssaconfig.GO, "package main\nfunc main() {}"},
+		{"GoLang", ssaconfig.GO, "package main\nfunc main() {}"},
+		{"js", ssaconfig.TS, "const value = 1;"},
+		{"ts", ssaconfig.TS, "const value: number = 1;"},
+		{"c++", ssaconfig.CPP, "int main() { return 0; }"},
+		{"py", ssaconfig.PYTHON, "value = 1\n"},
+	} {
+		t.Run(string(tc.input), func(t *testing.T) {
+			withObservedProgram(t, tc.input, func(t *testing.T, opts ...ssaconfig.Option) (*ssaapi.Program, error) {
+				return ssaapi.Parse(tc.source, opts...)
+			}, func(t *testing.T, p *ssaapi.Program) {
+				require.Equal(t, tc.frontend, p.GetLanguage())
+			})
+		})
+	}
+}

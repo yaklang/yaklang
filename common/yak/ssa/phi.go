@@ -3,14 +3,13 @@ package ssa
 import (
 	"fmt"
 
-	"github.com/samber/lo"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssautil"
 	"golang.org/x/exp/slices"
 )
 
 func NewPhi(block *BasicBlock, variable string) *Phi {
-	p := &Phi{
+	p := &Phi{pending: &loopPhiBindings{},
 		Edge: make([]int64, 0, len(block.Preds)),
 	}
 	p.initValue()
@@ -19,6 +18,33 @@ func NewPhi(block *BasicBlock, variable string) *Phi {
 	p.SetFunc(block.GetFunc())
 	p.GetProgram().SetVirtualRegister(p)
 	return p
+}
+
+// Loop phis are allocated before their latch is built. Unlike EmitPhi, they
+// have no operands when the instruction is registered, so link each use when
+// the corresponding input becomes available.
+func (p *Phi) appendLoopInput(v Value) {
+	v = liveOperand(v)
+	if len(p.Edge) == 0 {
+		p.closeLoopBindings()
+	}
+	p.Edge = append(p.Edge, v.GetId())
+	v.AddUser(p)
+	p.markPersistenceDirty()
+}
+
+// SameValue reports whether two handles denote the same SSA definition.
+// Multiple wrappers of a persisted instruction denote the same input.
+// Unregistered values and rows in different cache generations do not.
+func SameValue(a, b Value) bool {
+	if a == b {
+		return true
+	}
+	if utils.IsNil(a) || utils.IsNil(b) || a.GetId() <= 0 || a.GetId() != b.GetId() {
+		return false
+	}
+	x, y := a.GetProgram(), b.GetProgram()
+	return x != nil && y != nil && (x == y || x.Cache != nil && x.Cache == y.Cache)
 }
 
 func SpinHandle(name string, phiValue, header, latch Value) map[string]Value {
@@ -42,9 +68,12 @@ func SpinHandle(name string, phiValue, header, latch Value) map[string]Value {
 	func() {
 		// step 1
 		// this  value not change in this loop, should replace phi-value to header value
-		if phiValue == latch || header == latch {
+		if SameValue(phiValue, latch) || SameValue(header, latch) {
 			ReplaceAllValue(phiValue, header)
-			DeleteInst(phiValue)
+			// Member rebinding still needs to resolve the old owner by ID.
+			// Drop the loop placeholder once that walk is complete.
+			defer retireFoldedValue(phiValue, header)
+			defer unlinkMemberUses(phiValue, phiValue.getAnValue().snapshotMemberPairs())
 
 			for name, v := range ReplaceMemberCall(phiValue, header) {
 				ret[name] = v
@@ -69,10 +98,10 @@ func SpinHandle(name string, phiValue, header, latch Value) map[string]Value {
 							log.Errorf("phiValue is not a phi %s: %v", name, phiValue)
 							return
 						}
-						if find != v {
+						if !SameValue(find, v) {
 							phit := NewPhi(phi.GetBlock(), res.name)
-							phit.Edge = append(phit.Edge, find.GetId())
-							phit.Edge = append(phit.Edge, v.GetId())
+							phit.appendLoopInput(find)
+							phit.appendLoopInput(v)
 							phit.SetName(res.name)
 							phit.GetProgram().SetVirtualRegister(phit)
 							if block := phi.GetBlock(); block != nil && !slices.Contains(block.Phis, phit.GetId()) {
@@ -112,37 +141,38 @@ func SpinHandle(name string, phiValue, header, latch Value) map[string]Value {
 				// Record that this edge means "unchanged in this iteration"
 				// before it is folded to the pre-loop value; code generation
 				// must read the phi's own previous value on such an edge.
-				phi2.MarkLoopCarriedEdge(index)
-				phi2.Edge[index] = header.GetId()
+				for i := index; i < len(phi2.Edge); i++ {
+					if phi2.Edge[i] == phiValue.GetId() {
+						phi2.MarkLoopCarriedEdge(i)
+					}
+				}
+				phi2.ReplaceValue(phiValue, header)
+				header.AddUser(phi2)
 				ret[name] = phi2
 				// phi2 的 Edge 已在上方把 phiValue 替换为 header，不能再对 phi2 调用 ReplaceValue(v, to)，
 				// 否则 Phi.ReplaceValue 里会找不到 v（即 phiValue）在 Edge 中而打 "phi not use this value"。
 				// 因此替换时跳过 phi2，并手动从 phiValue 的 users 中移除 phi2。
 				ReplaceValue(phiValue, phi2, func(i Instruction) bool { return i == phi2 })
 				phiValue.RemoveUser(phi2)
+				previousMembers := phiValue.getAnValue().snapshotMemberPairs()
 				for name, v := range ReplaceMemberCall(phiValue, phi2) {
 					ret[name] = v
 				}
 				// for _, ptr := range phi.GetPointer() {
 				// 	Point(phi2, ptr)
 				// }
-				DeleteInst(phiValue)
+				unlinkMemberUses(phiValue, previousMembers)
+				retireFoldedValue(phiValue, phi2)
 				return
 			}
 		}
 
 		// step 3
 		if headerID := header.GetId(); !slices.Contains(phi.Edge, headerID) {
-			phi.Edge = append(phi.Edge, headerID)
-			// if _, ok := ToFunction(header); !ok {
-			// 	Point(phi, header)
-			// }
+			phi.appendLoopInput(header)
 		}
 		if latchID := latch.GetId(); !slices.Contains(phi.Edge, latchID) {
-			phi.Edge = append(phi.Edge, latchID)
-			// if _, ok := ToFunction(latch); !ok {
-			// 	Point(phi, latch)
-			// }
+			phi.appendLoopInput(latch)
 		}
 		phi.SetName(name)
 		phi.GetProgram().SetVirtualRegister(phi)
@@ -153,14 +183,40 @@ func SpinHandle(name string, phiValue, header, latch Value) map[string]Value {
 
 var _ ssautil.SpinHandle[Value] = SpinHandle
 
-// build phi
+// Phi types follow predecessor order. Basic types have value semantics:
+// a DB-backed build may intern them, while a memory build keeps distinct
+// instances. Rich types can still acquire members during construction.
+func phiInputType(inputs []Value) Type {
+	var types []Type
+	seen := make(map[Type]struct{})
+	var primitives primitiveAlternatives
+	for _, v := range inputs {
+		typ := v.GetType()
+		if typ.GetTypeKind() == AnyTypeKind {
+			continue
+		}
+		if _, ok := seen[typ]; ok {
+			continue
+		}
+		seen[typ] = struct{}{}
+		if primitives.seen(typ) {
+			continue
+		}
+		types = append(types, typ)
+	}
+	if len(types) == 0 {
+		return CreateAnyType()
+	}
+	return NewOrType(types...)
+}
+
 func generatePhi(builder *FunctionBuilder, block *BasicBlock, cfgEntryBlock Value) func(name string, t []Value) Value {
-	return func(name string, vst []Value) Value {
+	return func(name string, vs []Value) Value {
 		defer func() {
 			if msg := recover(); msg != nil {
 				log.Errorf("generatePhi panic: %s", msg)
 				fmt.Println("name: " + name)
-				for _, value := range vst {
+				for _, value := range vs {
 					fmt.Println("verbose: " + value.GetShortVerboseName())
 				}
 				utils.PrintCurrentGoroutineRuntimeStack()
@@ -175,44 +231,16 @@ func generatePhi(builder *FunctionBuilder, block *BasicBlock, cfgEntryBlock Valu
 			}()
 		}
 
-		var t Type
-		var vs []Value
-		typeMerge := make(map[Type]struct{})
-
-		for _, v := range vst {
-			vs = append(vs, v)
-		}
 		if len(vs) == 0 {
 			return nil
 		}
-		for _, v := range vs {
-			if v.GetType().GetTypeKind() == AnyTypeKind {
-				continue
-			}
-			//if _, ok := ToParameter(v); ok {
-			//	continue
-			//}
-			if _, ok := typeMerge[v.GetType()]; ok {
-				continue
-			}
-			typeMerge[v.GetType()] = struct{}{}
-		}
-		switch len(typeMerge) {
-		case 0:
-			t = CreateAnyType()
-		case 1:
-			for t2, _ := range typeMerge {
-				t = t2
-			}
-		default:
-			// import the or type
-			t = NewOrType(lo.Keys(typeMerge)...)
-		}
+		vs = livePhiInputs(vs)
+		t := phiInputType(vs)
 		phi := builder.EmitPhi(name, vs)
-		phi.SetType(t)
 		if utils.IsNil(phi) {
 			return nil
 		}
+		phi.SetType(t)
 		inheritPhiMemberReceiver(phi, vs)
 		phi.GetProgram().SetVirtualRegister(phi)
 		phi.GetProgram().SetInstructionWithName(name, phi)
@@ -229,3 +257,46 @@ func generatePhi(builder *FunctionBuilder, block *BasicBlock, cfgEntryBlock Valu
 }
 
 var _ ssautil.MergeHandle[Value] = generatePhi(nil, nil, nil)
+
+// The public variable table stores the last version per name. A nested
+// loop can rebind the same placeholder to multiple lexical versions
+// before deferred closures resolve their captures. Record the displaced
+// versions separately while the loop is open.
+type loopPhiBindings struct{ earlier []*Variable }
+
+func (p *Phi) AddVariable(v *Variable) {
+	if v != nil {
+		p.attachVariable(v.GetName(), v, p)
+	}
+	p.markPersistenceDirty()
+}
+
+func (p *Phi) closeLoopBindings() *loopPhiBindings {
+	p.relationsMu.Lock()
+	defer p.relationsMu.Unlock()
+	prior := p.pending
+	p.pending = nil
+	return prior
+}
+
+func (p *Phi) replaceLoopBindings(to Value) {
+	bindings := p.closeLoopBindings()
+	if bindings == nil || len(bindings.earlier) == 0 {
+		return
+	}
+	next, _ := ToPhi(to)
+	for _, v := range bindings.earlier {
+		if current := v.GetValue(); utils.IsNil(current) || current.GetId() != p.GetId() {
+			continue
+		}
+		v.Replace(p, to)
+		if next != nil {
+			// The outer loop may itself be folded later.
+			next.relationsMu.Lock()
+			if next.pending != nil {
+				next.pending.earlier = append(next.pending.earlier, v)
+			}
+			next.relationsMu.Unlock()
+		}
+	}
+}

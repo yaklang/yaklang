@@ -50,3 +50,45 @@ func TestMemberReplacementPreservesReaderSnapshot(t *testing.T) {
 	require.Len(t, before, 1)
 	require.Empty(t, lib.snapshotMemberPairs())
 }
+
+func TestMemberHistoryAfterRewrite(t *testing.T) {
+	// A repeated write to the same key is significant if another write
+	// intervenes. Consecutive identical pairs only occupy a single slot.
+	for _, test := range []struct {
+		name    string
+		initial []memberPairRecord
+		apply   func(*ExternLib)
+	}{
+		{"member", []memberPairRecord{{1, 10}, {1, 11}}, func(e *ExternLib) { e.rewriteMember(11, 10) }},
+		{"key", []memberPairRecord{{1, 10}, {2, 10}}, func(e *ExternLib) { require.True(t, e.rebindKey(2, 1)) }},
+		{"removed member", []memberPairRecord{{1, 10}, {1, 11}, {1, 10}}, func(e *ExternLib) { e.rewriteMember(11, 0) }},
+		{"removed key", []memberPairRecord{{1, 10}, {2, 11}, {1, 10}}, func(e *ExternLib) { key := &Call{}; key.initValue(); key.SetId(2); e.DeleteMember(key) }},
+		{"library", []memberPairRecord{{1, 10}, {1, 11}}, func(e *ExternLib) {
+			from, to := &Call{}, &Call{}
+			from.initValue()
+			to.initValue()
+			from.SetId(11)
+			to.SetId(10)
+			e.ReplaceValue(from, to)
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			lib := &ExternLib{}
+			lib.initValue()
+			before := append(test.initial, memberPairRecord{1, 12}, memberPairRecord{1, 10}, memberPairRecord{3, 10})
+			for _, p := range before {
+				lib.appendMemberPairIDs(p.key, p.member)
+			}
+			snapshot := lib.snapshotMemberPairs()
+			test.apply(lib)
+			require.Equal(t, before, snapshot)
+			actual := lib.snapshotMemberPairs()
+			require.Equal(t, []memberPairRecord{{1, 10}, {1, 12}, {1, 10}, {3, 10}}, actual)
+			restored := NewValue()
+			for _, p := range actual {
+				restored.appendMemberPairIDs(p.key, p.member)
+			}
+			require.Equal(t, actual, restored.snapshotMemberPairs())
+		})
+	}
+}

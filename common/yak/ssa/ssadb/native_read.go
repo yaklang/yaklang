@@ -3,8 +3,10 @@ package ssadb
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -509,8 +511,8 @@ func nativeGetConstIDsFromPool(ctx context.Context, db *gorm.DB, progName string
 	from := ` FROM ` + poolTable + ` p JOIN ` + codesTable + ` c` +
 		` ON c.program_name = p.program_name AND c.const_id = p.const_id`
 	where := ` WHERE p.program_name = ? AND c.const_id <> 0 AND c.deleted_at IS NULL`
-	query := `SELECT c.code_id` + from + where + ` AND p.` + QuoteIdent(db, "string") + ` ` + RegexpOperator(db) + ` ?`
-	args := []interface{}{progName, value}
+	var query string
+	var args []interface{}
 	if compareMode == ExactCompare {
 		// The search value is text, but new pool keys also cover the kind.
 		// Probe every kind so `1` finds both int 1 and the string "1". Include
@@ -523,15 +525,17 @@ func nativeGetConstIDsFromPool(ctx context.Context, db *gorm.DB, progName string
 		}
 		args = append(args, IrConstHash(value))
 	} else {
-		// A pattern has no seek key. Written as a join, SQLite drives from
-		// ir_codes (every const instruction) and probes the pool per row. An IN
-		// subquery materializes the matching pool ids first, so the wide table
-		// is probed once per hit instead.
-		query = `SELECT c.code_id FROM ` + codesTable + ` c` +
-			` WHERE c.program_name = ? AND c.const_id <> 0 AND c.deleted_at IS NULL` +
-			` AND c.const_id IN (SELECT const_id FROM ` + poolTable +
-			` WHERE program_name = ? AND ` + QuoteIdent(db, "string") + ` ` + RegexpOperator(db) + ` ?)`
-		args = []interface{}{progName, progName, value}
+		// Match the narrow pool before joining instruction rows. DISTINCT
+		// prevents SQLite from flattening the subquery into a full IR scan.
+		// Encoded literals must be matched against their original bytes,
+		// never against the database representation.
+		col := QuoteIdent(db, "string")
+		query = `SELECT c.code_id, p.encoded FROM (SELECT DISTINCT const_id, ` +
+			`CASE WHEN kind = ? THEN ` + col + ` ELSE NULL END AS encoded FROM ` + poolTable +
+			` WHERE program_name = ? AND (kind = ? OR ` + col + ` ` + RegexpOperator(db) + ` ?)) p` +
+			` JOIN ` + codesTable + ` c ON c.const_id = p.const_id` +
+			` WHERE c.program_name = ? AND c.const_id <> 0 AND c.deleted_at IS NULL`
+		args = []interface{}{irConstEncodedString, progName, irConstEncodedString, value, progName}
 	}
 	query = bindSQLPlaceholdersDB(db, query)
 	rows, err := nativeQueryContextDB(db, ctx, query, args...)
@@ -540,10 +544,32 @@ func nativeGetConstIDsFromPool(ctx context.Context, db *gorm.DB, progName string
 	}
 	defer rows.Close()
 	var ids []int64
+	var pattern *regexp.Regexp
+	var id int64
+	var encoded sql.NullString
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+		if compareMode == ExactCompare {
+			err = rows.Scan(&id)
+		} else {
+			err = rows.Scan(&id, &encoded)
+		}
+		if err != nil {
 			return nil, query, err
+		}
+		if encoded.Valid {
+			if pattern == nil {
+				pattern, err = regexp.Compile(value)
+				if err != nil {
+					return nil, query, err
+				}
+			}
+			raw, err := base64.StdEncoding.DecodeString(encoded.String)
+			if err != nil {
+				return nil, query, err
+			}
+			if !pattern.Match(raw) {
+				continue
+			}
 		}
 		ids = append(ids, id)
 	}
