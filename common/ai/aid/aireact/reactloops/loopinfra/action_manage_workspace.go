@@ -51,7 +51,12 @@ func workspaceChoices(loop *reactloops.ReActLoop, cfg *aicommon.Config, op *reac
 		for _, name := range []string{schema.AI_REACT_LOOP_ACTION_ASK_FOR_CLARIFICATION, "ask_for_clarification_async"} {
 			if _, err := loop.GetActionHandler(name); err == nil {
 				op.NextAction(name)
-				op.Feedback("请用户从候选工作区中选择。仅在用户明确选择后用对应的 name 或 workspace_id 重试，取消或未回复时不要变更归属。")
+				if name == schema.AI_REACT_LOOP_ACTION_ASK_FOR_CLARIFICATION {
+					op.Feedback("在当前任务内等待用户选择，不要提前 finish。")
+				} else {
+					op.Feedback("异步提供选项，继续不依赖目标工作区的任务，不要轮询。")
+				}
+				op.Feedback("只有一个候选时也提供保留原归属的选项。用户明确选择后用对应的 name 或 workspace_id 继续执行，取消或未回复时不要变更归属。")
 				return
 			}
 		}
@@ -66,7 +71,7 @@ func workspaceChoices(loop *reactloops.ReActLoop, cfg *aicommon.Config, op *reac
 
 var manageWorkspaceAction = &reactloops.LoopAction{
 	ActionType:    "manage_workspace",
-	Description:   "只在用户要求管理工作区时调用，仅操作当前会话。get 查看当前工作区和目录，未绑定时返回 null。list 列出已有工作区的 ID 和名称。join 将未绑定会话加入已有工作区，move 将当前会话移到已有工作区。join/move 只改当前会话归属，不传 directories，不改其他会话或磁盘文件。用户明确指定目标时传准确的 name 或 workspace_id，目标不明确时省略二者获取候选，禁止猜测。create 为未绑定会话新建工作区。update 修改已绑定的工作区，影响所有绑定它的会话。仅 create/update 必须显式传完整有序的 directories，首项为主目录。更新前先 get，新增默认追加，设为主目录时移到首位，移除后其余项顺序不变。[] 清空目录引用但保留归属，各会话使用自己的 AI Artifacts dir。不创建、移动或删除磁盘文件。",
+	Description:   "仅应用户要求管理当前会话工作区。get 查看归属，list 列出工作区，join 加入已有工作区，move 切换归属。目标不明确时先用 join/move 省略目标获取候选，按反馈继续，禁止猜测。create 新建并绑定，update 修改共享工作区，先 get 再更新。不操作磁盘文件。",
 	Options:       workspaceActionOptions(false),
 	NativeOptions: workspaceActionOptions(true),
 	ActionHandler: func(loop *reactloops.ReActLoop, action *aicommon.Action, op *reactloops.LoopActionHandlerOperator) {
