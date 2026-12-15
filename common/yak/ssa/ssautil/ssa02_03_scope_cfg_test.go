@@ -237,3 +237,26 @@ func TestSSA03MultipleContinuesAndFallthrough(t *testing.T) {
 	})
 	b.Build(SpinHandler, GeneratePhi, GeneratePhi)
 }
+
+func TestLoopExitCombinesCarriedAndConditionWrites(t *testing.T) {
+	outer := testScopeStart(0)
+	testScopeWrite(outer, "y", 0, true)
+	loop := NewLoopStmt(outer, NewPhiValue)
+	loop.SetCondition(func(entry ScopedVersionedTableIF[value]) {
+		entry.ReadValue("x")
+		afterFirstCall := entry.CreateShadowScope()
+		testScopeWrite(afterFirstCall, "y", 7, false)
+		loop.SetConditionEndScope(afterFirstCall.CreateShadowScope())
+	})
+	loop.SetBody(func(s ScopedVersionedTableIF[value]) ScopedVersionedTableIF[value] {
+		testScopeWrite(s, "x", 1, false)
+		return s
+	})
+	exit := loop.Build(SpinHandler, GeneratePhi, GeneratePhi)
+	if got := collectConstInts(exit.ReadValue("x")); !slices.Equal(got, []int{0, 1}) {
+		t.Fatalf("exit lost the initial or loop-carried value: %v", got)
+	}
+	if got := collectConstInts(exit.ReadValue("y")); !slices.Equal(got, []int{7}) {
+		t.Fatalf("exit lost a write between calls: %v", got)
+	}
+}

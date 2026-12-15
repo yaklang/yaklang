@@ -282,7 +282,20 @@ func (l *LoopStmt[T]) BuildWithFallthrough(
 
 	// end
 	end := l.global.CreateShadowScope()
-	l.header.CoverBy(l.condition)
+	// Spin closes loop-carried bindings at the condition entry. A call in
+	// the condition can split that scope, so apply the continuations in
+	// evaluation order after the entry, including any later overwrites.
+	l.header.CoverBy(l.conditionEntry)
+	if !l.condition.Compare(l.conditionEntry) {
+		var continuations []ScopedVersionedTableIF[T]
+		walk := scopeWalk[T]{start: l.condition}
+		for s := walk.start; s != nil && !s.Compare(l.conditionEntry) && !s.Compare(l.header); s = walk.parent(s) {
+			continuations = append(continuations, s)
+		}
+		for i := len(continuations) - 1; i >= 0; i-- {
+			l.header.CoverBy(continuations[i])
+		}
+	}
 	end.CoverBy(l.header)
 
 	end.Merge(
