@@ -546,10 +546,12 @@
       "  0x2f0  v2:i16 = read_register %bx [read_register]",
       "  0x2f0  v3:i16 = read_register %flags [read_register]",
       "  0x2f0  v4:i1 = intrinsic @x86.flag.cf, v3 [read_register]",
-      "  0x2f0  v5:i16 = add v1, v2, v4",
-      "  0x2f0  v6:i16 = intrinsic @flags.adc, v1, v2, v5 [write_register]",
-      "  0x2f0  write_register %flags, v6 [write_register]",
-      "  0x2f0  write_register %ax, v5 [write_register]",
+      "  0x2f0  v5:i16 = zext v4",
+      "  0x2f0  v6:i16 = add v1, v2",
+      "  0x2f0  v7:i16 = add v6, v5",
+      "  0x2f0  v8:i16 = intrinsic @flags.adc, v1, v2, v4, v7 [write_register]",
+      "  0x2f0  write_register %flags, v8 [write_register]",
+      "  0x2f0  write_register %ax, v7 [write_register]",
       "  0x2f2  trap @region-end [may_trap, unknown]"
     ]
   },
@@ -566,7 +568,7 @@
       "  0x300  v1:i16 = read_register %ax [read_register]",
       "  0x300  v2:i16 = neg v1",
       "  0x300  write_register %ax, v2 [write_register]",
-      "  0x300  v3:i16 = intrinsic @flags.neg, v1 [write_register]",
+      "  0x300  v3:i16 = intrinsic @flags.neg, v1, v2 [write_register]",
       "  0x300  write_register %flags, v3 [write_register]",
       "  0x302  trap @region-end [may_trap, unknown]"
     ]

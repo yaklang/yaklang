@@ -85,6 +85,9 @@ func (l *lifter) memory(ins instruction, base, index string, displacement int64)
 			l.unsupported(ins)
 			return
 		}
+		if w := loadWidth(name); w > 0 && w < bits {
+			value = l.operation(ins, core.OpTruncate, []core.Operand{l.value(value)}, w, core.EffectNone)
+		}
 		l.storeValue(ins.address, pointer, value)
 	case isLoad(name) && register != "":
 		width := loadWidth(name)
@@ -103,8 +106,45 @@ func (l *lifter) memory(ins instruction, base, index string, displacement int64)
 		}
 		l.writeRegister(ins.address, register, bits, value)
 	default:
-		// A memory operand on an ALU or compare form: keep the operation and
-		// the effective address.
+		// Handle memory-operand compares and binary ALU operations directly
+		// (e.g. a/ag/s/sg/n/ng/o/og/x/xg/ms/msg/c/cl/cg/clg).
+		if isCompareRegister(name) {
+			left := l.readRegister(ins.address, register, bits)
+			w := loadWidth(name)
+			if w == 0 {
+				w = bits
+			}
+			right := l.loadValue(ins.address, pointer, w)
+			if w < bits {
+				ext := core.OpZeroExtend
+				if !isUnsignedCompare(name) {
+					ext = core.OpSignExtend
+				}
+				right = l.operation(ins, ext, []core.Operand{l.value(right)}, bits, core.EffectNone)
+			}
+			cmpLeft, cmpRight := left, right
+			if is32BitCompare(name) && bits == 64 {
+				cmpLeft = l.operation(ins, core.OpTruncate, []core.Operand{l.value(left)}, 32, core.EffectNone)
+				cmpRight = l.operation(ins, core.OpTruncate, []core.Operand{l.value(right)}, 32, core.EffectNone)
+			}
+			flags := l.operation(ins, core.OpIntrinsic, []core.Operand{
+				symbolOperand(core.FlagsIntrinsicPrefix + compareFlagName(name)), l.value(cmpLeft), l.value(cmpRight),
+			}, 2, core.EffectNone)
+			l.writeRegister(ins.address, "cc", 2, flags)
+			return
+		}
+		if kind, okBin := binaryOpcode(name); okBin {
+			left := l.readRegister(ins.address, register, bits)
+			w := memALUWidth(name, bits)
+			right := l.loadValue(ins.address, pointer, w)
+			if w < bits {
+				right = l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(right)}, bits, core.EffectNone)
+			}
+			res := l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, bits, core.EffectNone)
+			l.writeRegister(ins.address, register, bits, res)
+			return
+		}
+		// Fallback for unmodeled memory ALU forms.
 		operands := []core.Operand{symbolOperand("s390x." + name), l.value(pointer)}
 		for position, arg := range arguments {
 			if position == 0 {
@@ -200,32 +240,67 @@ func storeImmediateRaw(ins instruction) (int64, bool) {
 	return 0, false
 }
 
-// loadWidth returns the width of the value a load transfers, or zero when the
-// load moves a full register.
+// loadWidth returns the width of the value a load/store transfers, or zero when the
+// load moves a full 64-bit register.
 func loadWidth(name string) uint16 {
 	switch name {
-	case "lb", "llc", "ic", "icm", "stc", "lgb", "llgc":
+	case "lb", "lby", "llc", "ic", "icy", "icm", "stc", "stcy", "lgb", "lgby", "llgc", "llgcy":
 		return 8
-	case "lh", "lhy", "llh", "sth", "lgh", "llgh", "llch":
+	case "lh", "lhy", "llh", "sth", "sthy", "lgh", "lghy", "llgh", "llghy", "llch", "ch", "clh":
 		return 16
-	case "ly", "l", "st", "sty":
+	case "ly", "l", "lt", "lgf", "lgfy", "llgf", "llgfy", "ltgf",
+		"st", "sty", "c", "cl", "cy", "cly":
 		return 32
-	case "lg", "stg":
-		return 0
+	case "lg", "ltg", "stg", "cg", "clg":
+		return 64
 	}
-	// A trailing g means a 64-bit access, otherwise the default is a full
-	// register move.
 	return 0
+}
+
+func memALUWidth(name string, defaultBits uint16) uint16 {
+	switch name {
+	case "a", "ay", "al", "aly", "s", "sy", "sl", "sly", "n", "ny", "o", "oy", "x", "xy", "ms", "msy", "m":
+		return 32
+	case "ag", "alg", "sg", "slg", "ng", "og", "xg", "msg":
+		return 64
+	}
+	return defaultBits
 }
 
 // signedLoad reports whether a load sign-extends.
 func signedLoad(name string) bool {
 	switch name {
-	case "lb", "lh", "lgb", "lgh", "lgf", "lgfr", "ltgf", "ltgfr":
+	case "lb", "lby", "lh", "lhy", "lgb", "lgby", "lgh", "lghy", "lgf", "lgfy", "lgfr", "ltgf", "ltgfr":
 		return true
 	default:
 		return false
 	}
+}
+
+func isUnsignedCompare(name string) bool {
+	switch name {
+	case "clgr", "clr", "clg", "cly", "cl", "clh", "cli", "clfi", "clgi", "clgfi", "clhi", "clgf", "clgfr":
+		return true
+	}
+	return false
+}
+
+func is32BitCompare(name string) bool {
+	switch name {
+	case "cr", "clr", "cy", "cly", "c", "cl", "chi", "clhi", "cfi", "clfi", "ch", "clh", "ci", "cli":
+		return true
+	}
+	return false
+}
+
+func compareFlagName(name string) string {
+	if isUnsignedCompare(name) {
+		if is32BitCompare(name) {
+			return "cmplw"
+		}
+		return "cmpld"
+	}
+	return "cmp"
 }
 
 // registers lifts one register-only instruction: a binary or unary ALU
@@ -250,11 +325,84 @@ func (l *lifter) registers(ins instruction) (core.ValueID, bool) {
 		if !ok {
 			return 0, false
 		}
+		if is32BitCompare(name) && addressBits == 64 {
+			left = l.operation(ins, core.OpTruncate, []core.Operand{l.value(left)}, 32, core.EffectNone)
+			right = l.operation(ins, core.OpTruncate, []core.Operand{l.value(right)}, 32, core.EffectNone)
+		}
 		flags := l.operation(ins, core.OpIntrinsic, []core.Operand{
-			symbolOperand(core.FlagsIntrinsicPrefix + "cmp"), l.value(left), l.value(right),
+			symbolOperand(core.FlagsIntrinsicPrefix + compareFlagName(name)), l.value(left), l.value(right),
 		}, 2, core.EffectNone)
 		l.writeRegister(ins.address, "cc", 2, flags)
 		return flags, true
+	}
+	// Register-pair multiply/divide: mlr (32x32->64 unsigned in R1:R1+1),
+	// dlr (64/32 unsigned -> rem in R1, quot in R1+1), dlgr (128/64 unsigned).
+	if name == "mlr" || name == "dlr" || name == "dlgr" {
+		if len(arguments) >= 2 {
+			if r1, ok1 := arguments[0].(s390xasm.Reg); ok1 && r1 >= s390xasm.R0 && r1 < s390xasm.R15 {
+				hiName, _, okHi := registerName(r1)
+				loName, _, okLo := registerName(r1 + 1)
+				r2Val, ok2 := l.sourceValue(ins, arguments[1], addressBits)
+				if okHi && okLo && ok2 {
+					switch name {
+					case "mlr":
+						a := l.operation(ins, core.OpTruncate, []core.Operand{l.value(l.readRegister(ins.address, loName, 64))}, 32, core.EffectNone)
+						b := l.operation(ins, core.OpTruncate, []core.Operand{l.value(r2Val)}, 32, core.EffectNone)
+						aw := l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(a)}, 64, core.EffectNone)
+						bw := l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(b)}, 64, core.EffectNone)
+						prod := l.operation(ins, core.OpMul, []core.Operand{l.value(aw), l.value(bw)}, 64, core.EffectNone)
+						lo32 := l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(l.operation(ins, core.OpTruncate, []core.Operand{l.value(prod)}, 32, core.EffectNone))}, 64, core.EffectNone)
+						hi32 := l.operation(ins, core.OpLShr, []core.Operand{l.value(prod), l.value(l.constant(ins.address, 32, 64))}, 64, core.EffectNone)
+						l.writeRegister(ins.address, hiName, 64, hi32)
+						l.writeRegister(ins.address, loName, 64, lo32)
+						return lo32, true
+					case "dlr":
+						hi32 := l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(l.operation(ins, core.OpTruncate, []core.Operand{l.value(l.readRegister(ins.address, hiName, 64))}, 32, core.EffectNone))}, 64, core.EffectNone)
+						lo32 := l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(l.operation(ins, core.OpTruncate, []core.Operand{l.value(l.readRegister(ins.address, loName, 64))}, 32, core.EffectNone))}, 64, core.EffectNone)
+						dividend := l.operation(ins, core.OpOr, []core.Operand{
+							l.value(l.operation(ins, core.OpShl, []core.Operand{l.value(hi32), l.value(l.constant(ins.address, 32, 64))}, 64, core.EffectNone)),
+							l.value(lo32),
+						}, 64, core.EffectNone)
+						divisor := l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(l.operation(ins, core.OpTruncate, []core.Operand{l.value(r2Val)}, 32, core.EffectNone))}, 64, core.EffectNone)
+						quot := l.operation(ins, core.OpUDiv, []core.Operand{l.value(dividend), l.value(divisor)}, 64, core.EffectNone)
+						prod := l.operation(ins, core.OpMul, []core.Operand{l.value(quot), l.value(divisor)}, 64, core.EffectNone)
+						rem := l.operation(ins, core.OpSub, []core.Operand{l.value(dividend), l.value(prod)}, 64, core.EffectNone)
+						q32 := l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(l.operation(ins, core.OpTruncate, []core.Operand{l.value(quot)}, 32, core.EffectNone))}, 64, core.EffectNone)
+						r32 := l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(l.operation(ins, core.OpTruncate, []core.Operand{l.value(rem)}, 32, core.EffectNone))}, 64, core.EffectNone)
+						l.writeRegister(ins.address, hiName, 64, r32)
+						l.writeRegister(ins.address, loName, 64, q32)
+						return q32, true
+					case "dlgr":
+						dividend := l.readRegister(ins.address, loName, 64)
+						quot := l.operation(ins, core.OpUDiv, []core.Operand{l.value(dividend), l.value(r2Val)}, 64, core.EffectNone)
+						prod := l.operation(ins, core.OpMul, []core.Operand{l.value(quot), l.value(r2Val)}, 64, core.EffectNone)
+						rem := l.operation(ins, core.OpSub, []core.Operand{l.value(dividend), l.value(prod)}, 64, core.EffectNone)
+						l.writeRegister(ins.address, hiName, 64, rem)
+						l.writeRegister(ins.address, loName, 64, quot)
+						return quot, true
+					}
+				}
+			}
+		}
+	}
+	// Load complement (lcr / lcgr): two's complement negate.
+	if (name == "lcr" || name == "lcgr") && len(arguments) >= 2 {
+		destination, destinationBits, ok := firstRegister(arguments)
+		if ok {
+			src, okS := l.sourceValue(ins, arguments[1], destinationBits)
+			if okS {
+				var res core.ValueID
+				if name == "lcr" && destinationBits == 64 {
+					s32 := l.operation(ins, core.OpTruncate, []core.Operand{l.value(src)}, 32, core.EffectNone)
+					n32 := l.operation(ins, core.OpNeg, []core.Operand{l.value(s32)}, 32, core.EffectNone)
+					res = l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(n32)}, 64, core.EffectNone)
+				} else {
+					res = l.operation(ins, core.OpNeg, []core.Operand{l.value(src)}, destinationBits, core.EffectNone)
+				}
+				l.writeRegister(ins.address, destination, destinationBits, res)
+				return res, true
+			}
+		}
 	}
 	// The two-register loads move one register into another. They have to be
 	// routed before the unary forms, which read the destination in place: a
@@ -264,17 +412,18 @@ func (l *lifter) registers(ins instruction) (core.ValueID, bool) {
 		if !ok {
 			return 0, false
 		}
-		value, ok := l.readRegisterValue(ins, source, width)
+		value, ok := l.readRegisterValue(ins, source, destinationBits)
 		if !ok {
 			return 0, false
 		}
 		result := value
 		if width != 0 && width < destinationBits {
+			narrow := l.operation(ins, core.OpTruncate, []core.Operand{l.value(value)}, width, core.EffectNone)
 			kind := core.OpZeroExtend
 			if signExtending(name) {
 				kind = core.OpSignExtend
 			}
-			result = l.operation(ins, kind, []core.Operand{l.value(value)}, destinationBits, core.EffectNone)
+			result = l.operation(ins, kind, []core.Operand{l.value(narrow)}, destinationBits, core.EffectNone)
 		}
 		l.writeRegister(ins.address, destination, destinationBits, result)
 		return result, true
@@ -285,7 +434,14 @@ func (l *lifter) registers(ins instruction) (core.ValueID, bool) {
 		if !ok {
 			return 0, false
 		}
-		left, ok := l.readRegisterValue(ins, destination, destinationBits)
+		// Distinct three-operand forms (ark, agrk, srk, sgrk, nrk, ngrk, ork, ogrk,
+		// xrk, xgrk, alrk, algrk, slrk, slgrk) compute R1 = R2 op R3.
+		var left core.ValueID
+		if len(arguments) >= 3 {
+			left, ok = l.sourceValue(ins, arguments[1], destinationBits)
+		} else {
+			left, ok = l.readRegisterValue(ins, destination, destinationBits)
+		}
 		if !ok {
 			return 0, false
 		}
@@ -351,12 +507,13 @@ func lastSource(arguments []s390xasm.Arg) s390xasm.Arg {
 // and the caller strips the suffix.
 func binaryOpcode(name string) (core.Opcode, bool) {
 	switch name {
-	case "agrk", "ark", "ar", "agr", "ag", "a", "ay", "alr", "algr", "alc",
-		"alcr", "alcg", "alcgr":
+	case "agrk", "ark", "ar", "agr", "ag", "a", "ay", "al", "aly", "alg",
+		"alr", "algr", "alrk", "algrk", "alc", "alcr", "alcg", "alcgr":
 		return core.OpAdd, true
-	case "sgrk", "srk", "sr", "sgr", "sg", "s", "sy", "slr", "slgr":
+	case "sgrk", "srk", "sr", "sgr", "sg", "s", "sy", "sl", "sly", "slg",
+		"slr", "slgr", "slrk", "slgrk":
 		return core.OpSub, true
-	case "msr", "msgr", "ms", "msy", "mr", "mgr", "m":
+	case "msr", "msgr", "ms", "msy", "msg", "mr", "mgr", "m":
 		return core.OpMul, true
 	case "dsr", "dsgr", "dr", "dgr", "dlr", "dlgr", "d":
 		return core.OpSDiv, true
@@ -470,10 +627,171 @@ func signExtending(name string) bool {
 func isCompareRegister(name string) bool {
 	switch name {
 	case "cgr", "clgr", "cr", "clr", "cg", "clg", "cy", "cly", "c", "cl",
-		"chi", "cghi", "ch", "clh", "cli", "clfi", "clgi":
+		"chi", "cghi", "ch", "clh", "cli", "clfi", "clgi", "cfi", "cgfi", "clgfi":
 		return true
 	}
 	return false
+}
+
+// s390xMask64 builds the 64-bit IBM big-endian bitmask with 1s from startBit to
+// endBit inclusive (bit 0 = MSB bit 63, bit 63 = LSB bit 0; wraps if start > end).
+func s390xMask64(startBit, endBit uint64) uint64 {
+	startBit &= 63
+	endBit &= 63
+	left := ^uint64(0) >> startBit
+	right := ^uint64(0) << (63 - endBit)
+	if startBit <= endBit {
+		return left & right
+	}
+	return left | right
+}
+
+// rotateOrInsert lowers rll, rllg, risbg, and risbgn into exact LowIR rotates,
+// shifts, and bitfield masks.
+func (l *lifter) rotateOrInsert(ins instruction) (core.ValueID, bool) {
+	name := nameOf(ins.inst.Op)
+	arguments := args(ins.inst)
+	switch name {
+	case "rll", "rllg":
+		if len(arguments) < 3 {
+			return 0, false
+		}
+		dst, dstBits, ok := firstRegister(arguments)
+		if !ok {
+			return 0, false
+		}
+		src, ok := l.sourceValue(ins, arguments[1], dstBits)
+		if !ok {
+			return 0, false
+		}
+		// Count is D2 + (B2 if B2 != R0).
+		var disp uint64
+		var baseReg s390xasm.Reg
+		for _, a := range arguments[2:] {
+			switch v := a.(type) {
+			case s390xasm.Disp20:
+				disp = uint64(v)
+			case s390xasm.Disp12:
+				disp = uint64(v)
+			case s390xasm.Reg:
+				if v != s390xasm.R0 {
+					baseReg = v
+				}
+			}
+		}
+		opBits := uint16(64)
+		if name == "rll" {
+			opBits = 32
+			src = l.operation(ins, core.OpTruncate, []core.Operand{l.value(src)}, 32, core.EffectNone)
+		}
+		var rot core.ValueID
+		if baseReg == 0 {
+			c := disp & uint64(opBits-1)
+			if c == 0 {
+				rot = src
+			} else {
+				hi := l.operation(ins, core.OpShl, []core.Operand{l.value(src), l.value(l.constant(ins.address, c, opBits))}, opBits, core.EffectNone)
+				lo := l.operation(ins, core.OpLShr, []core.Operand{l.value(src), l.value(l.constant(ins.address, uint64(opBits)-c, opBits))}, opBits, core.EffectNone)
+				rot = l.operation(ins, core.OpOr, []core.Operand{l.value(hi), l.value(lo)}, opBits, core.EffectNone)
+			}
+		} else {
+			bVal, okB := l.sourceValue(ins, baseReg, dstBits)
+			if !okB {
+				return 0, false
+			}
+			cnt := bVal
+			if disp != 0 {
+				cnt = l.operation(ins, core.OpAdd, []core.Operand{l.value(bVal), l.value(l.constant(ins.address, disp, dstBits))}, dstBits, core.EffectNone)
+			}
+			if opBits == 32 && dstBits == 64 {
+				cnt = l.operation(ins, core.OpTruncate, []core.Operand{l.value(cnt)}, 32, core.EffectNone)
+			}
+			mask := l.constant(ins.address, uint64(opBits-1), opBits)
+			c := l.operation(ins, core.OpAnd, []core.Operand{l.value(cnt), l.value(mask)}, opBits, core.EffectNone)
+			inv := l.operation(ins, core.OpSub, []core.Operand{l.value(l.constant(ins.address, uint64(opBits), opBits)), l.value(c)}, opBits, core.EffectNone)
+			inv = l.operation(ins, core.OpAnd, []core.Operand{l.value(inv), l.value(mask)}, opBits, core.EffectNone)
+			hi := l.operation(ins, core.OpShl, []core.Operand{l.value(src), l.value(c)}, opBits, core.EffectNone)
+			lo := l.operation(ins, core.OpLShr, []core.Operand{l.value(src), l.value(inv)}, opBits, core.EffectNone)
+			rot = l.operation(ins, core.OpOr, []core.Operand{l.value(hi), l.value(lo)}, opBits, core.EffectNone)
+		}
+		res := rot
+		if name == "rll" && dstBits == 64 {
+			res = l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(rot)}, 64, core.EffectNone)
+		}
+		l.writeRegister(ins.address, dst, dstBits, res)
+		return res, true
+	case "risbg", "risbgn":
+		if len(arguments) < 5 {
+			return 0, false
+		}
+		dst, dstBits, ok := firstRegister(arguments)
+		if !ok {
+			return 0, false
+		}
+		src, ok := l.sourceValue(ins, arguments[1], dstBits)
+		if !ok {
+			return 0, false
+		}
+		readImmByte := func(arg s390xasm.Arg) (uint64, bool) {
+			switch v := arg.(type) {
+			case s390xasm.Imm:
+				return uint64(v), true
+			case s390xasm.Sign8:
+				return uint64(uint8(v)), true
+			case s390xasm.Sign16:
+				return uint64(uint16(v)), true
+			case s390xasm.Sign32:
+				return uint64(uint32(v)), true
+			}
+			return 0, false
+		}
+		i3, ok3 := readImmByte(arguments[2])
+		i4, ok4 := readImmByte(arguments[3])
+		i5, ok5 := readImmByte(arguments[4])
+		if !ok3 || !ok4 || !ok5 {
+			return 0, false
+		}
+		startBit := i3 & 63
+		endBit := i4 & 63
+		zeroRest := (i4 & 0x80) != 0
+		rotAmt := i5 & 63
+		mask := s390xMask64(startBit, endBit)
+
+		var res core.ValueID
+		if zeroRest && rotAmt > 0 && startBit <= endBit && endBit == 63-rotAmt {
+			// Pure masked left shift: (src & (mask >> rotAmt)) << rotAmt.
+			preMask := mask >> rotAmt
+			base := src
+			if preMask != ^uint64(0) {
+				base = l.operation(ins, core.OpAnd, []core.Operand{l.value(src), l.value(l.constant(ins.address, preMask, 64))}, 64, core.EffectNone)
+			}
+			res = l.operation(ins, core.OpShl, []core.Operand{l.value(base), l.value(l.constant(ins.address, rotAmt, 64))}, 64, core.EffectNone)
+		} else if zeroRest && rotAmt > 0 && startBit == 64-rotAmt && endBit == 63 {
+			// Pure logical right shift: src >> (64 - rotAmt).
+			res = l.operation(ins, core.OpLShr, []core.Operand{l.value(src), l.value(l.constant(ins.address, 64-rotAmt, 64))}, 64, core.EffectNone)
+		} else {
+			rot := src
+			if rotAmt != 0 {
+				hi := l.operation(ins, core.OpShl, []core.Operand{l.value(src), l.value(l.constant(ins.address, rotAmt, 64))}, 64, core.EffectNone)
+				lo := l.operation(ins, core.OpLShr, []core.Operand{l.value(src), l.value(l.constant(ins.address, 64-rotAmt, 64))}, 64, core.EffectNone)
+				rot = l.operation(ins, core.OpOr, []core.Operand{l.value(hi), l.value(lo)}, 64, core.EffectNone)
+			}
+			selected := rot
+			if mask != ^uint64(0) {
+				selected = l.operation(ins, core.OpAnd, []core.Operand{l.value(rot), l.value(l.constant(ins.address, mask, 64))}, 64, core.EffectNone)
+			}
+			if zeroRest {
+				res = selected
+			} else {
+				cur := l.readRegister(ins.address, dst, 64)
+				kept := l.operation(ins, core.OpAnd, []core.Operand{l.value(cur), l.value(l.constant(ins.address, ^mask, 64))}, 64, core.EffectNone)
+				res = l.operation(ins, core.OpOr, []core.Operand{l.value(selected), l.value(kept)}, 64, core.EffectNone)
+			}
+		}
+		l.writeRegister(ins.address, dst, dstBits, res)
+		return res, true
+	}
+	return 0, false
 }
 
 // shiftOpcode maps one shift mnemonic to its LowIR operation.
@@ -489,10 +807,8 @@ func shiftOpcode(name string) (core.Opcode, bool) {
 	return "", false
 }
 
-// shift lifts one shift form. A shift moves one register by a count, which is
-// either an immediate or a second register. The encoding carries the count in a
-// field the memory operand test also matches, so the dispatcher routes shifts
-// before it looks for a displacement.
+// shift lifts one shift form. 32-bit shifts (sll/srl/sra/sllk/srlk/srak) operate
+// strictly on the low 32 bits so high 32 bits never leak into bit 31 on right shifts.
 func (l *lifter) shift(ins instruction) (core.ValueID, bool) {
 	name := nameOf(ins.inst.Op)
 	kind, ok := shiftOpcode(name)
@@ -507,39 +823,73 @@ func (l *lifter) shift(ins instruction) (core.ValueID, bool) {
 	if !ok {
 		return 0, false
 	}
-	// The three-operand form names a separate source; the two-operand form shifts
-	// the destination in place and keeps only the count.
+	// Three-operand forms (sllg/srlg/srag/sllk/srlk/srak) take R1, R3, D2(B2);
+	// two-operand forms (sll/srl/sra) take R1, D2(B2).
+	isThreeOp := name == "sllg" || name == "srlg" || name == "srag" || name == "sllk" || name == "srlk" || name == "srak"
 	sourceArgument := arguments[0]
-	if len(arguments) >= 3 {
-		if _, ok := arguments[2].(s390xasm.Disp20); ok {
-			sourceArgument = arguments[1]
-		}
+	countArgs := arguments[1:]
+	if isThreeOp && len(arguments) >= 3 {
+		sourceArgument = arguments[1]
+		countArgs = arguments[2:]
 	}
 	source, ok := l.sourceValue(ins, sourceArgument, destinationBits)
 	if !ok {
 		return 0, false
 	}
-	count, ok := l.shiftCount(ins, arguments, destinationBits)
+	is32Bit := name == "sll" || name == "srl" || name == "sra" || name == "sllk" || name == "srlk" || name == "srak"
+	opBits := destinationBits
+	if is32Bit && destinationBits == 64 {
+		opBits = 32
+		source = l.operation(ins, core.OpTruncate, []core.Operand{l.value(source)}, 32, core.EffectNone)
+	}
+	count, ok := l.shiftCountFrom(ins, countArgs, opBits)
 	if !ok {
 		return 0, false
 	}
-	result := l.operation(ins, kind, []core.Operand{l.value(source), l.value(count)}, destinationBits, core.EffectNone)
+	result := l.operation(ins, kind, []core.Operand{l.value(source), l.value(count)}, opBits, core.EffectNone)
+	if is32Bit && destinationBits == 64 {
+		result = l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(result)}, destinationBits, core.EffectNone)
+	}
 	l.writeRegister(ins.address, destination, destinationBits, result)
 	return result, true
 }
 
-// shiftCount returns the shift amount. The three-operand forms carry an
-// immediate; the two-operand forms take the count from the low bits of a
-// register.
-func (l *lifter) shiftCount(ins instruction, arguments []s390xasm.Arg, bits uint16) (core.ValueID, bool) {
-	if len(arguments) >= 3 {
-		// The count sits in the displacement field of the RSE format.
-		if value, ok := arguments[2].(s390xasm.Disp20); ok {
-			return l.constant(ins.address, uint64(value), bits), true
-		}
-		if value, ok := l.immediateValue(ins, arguments[2:], bits); ok {
-			return value, true
+func (l *lifter) shiftCountFrom(ins instruction, countArgs []s390xasm.Arg, bits uint16) (core.ValueID, bool) {
+	var disp uint64
+	hasDisp := false
+	var baseReg s390xasm.Reg
+	for _, a := range countArgs {
+		switch v := a.(type) {
+		case s390xasm.Disp20:
+			disp = uint64(v)
+			hasDisp = true
+		case s390xasm.Disp12:
+			disp = uint64(v)
+			hasDisp = true
+		case s390xasm.Reg:
+			if v != s390xasm.R0 {
+				baseReg = v
+			}
+		case s390xasm.Imm:
+			disp = uint64(v)
+			hasDisp = true
 		}
 	}
-	return l.sourceValue(ins, arguments[len(arguments)-1], bits)
+	if baseReg != 0 {
+		bVal, ok := l.sourceValue(ins, baseReg, addressBits)
+		if !ok {
+			return 0, false
+		}
+		if bits == 32 && addressBits == 64 {
+			bVal = l.operation(ins, core.OpTruncate, []core.Operand{l.value(bVal)}, 32, core.EffectNone)
+		}
+		if disp != 0 {
+			bVal = l.operation(ins, core.OpAdd, []core.Operand{l.value(bVal), l.value(l.constant(ins.address, disp, bits))}, bits, core.EffectNone)
+		}
+		return l.operation(ins, core.OpAnd, []core.Operand{l.value(bVal), l.value(l.constant(ins.address, 63, bits))}, bits, core.EffectNone), true
+	}
+	if hasDisp {
+		return l.constant(ins.address, disp&63, bits), true
+	}
+	return 0, false
 }

@@ -23,8 +23,12 @@ func (l *lifter) source(ins instruction, arg armasm.Arg, bits uint16) (core.Valu
 	if value, ok := immediateValue(arg); ok {
 		return l.constant(ins.address, value, bits), true
 	}
-	if name, shift, count, ok := shiftedRegister(arg); ok {
+	if name, shift, count, countReg, ok := shiftedRegister(arg); ok {
 		value := l.readRegister(ins.address, name, 32)
+		if countReg != "" {
+			cnt := l.readRegister(ins.address, countReg, 32)
+			return l.applyShiftDynamic(ins, value, shift, cnt), true
+		}
 		return l.applyShift(ins, value, shift, count), true
 	}
 	if offset, ok := pcRelative(arg); ok {
@@ -53,7 +57,7 @@ func (l *lifter) source(ins instruction, arg armasm.Arg, bits uint16) (core.Valu
 	return 0, false
 }
 
-// applyShift materializes one shift by an immediate amount.
+// applyShift materializes one shift or rotate by an immediate amount.
 func (l *lifter) applyShift(ins instruction, value core.ValueID, shift string, count uint64) core.ValueID {
 	switch shift {
 	case "":
@@ -61,6 +65,25 @@ func (l *lifter) applyShift(ins instruction, value core.ValueID, shift string, c
 	case "rrx":
 		// Rotate right through carry with an implicit count of one.
 		count = 1
+	case "ror":
+		c := count & 31
+		if c == 0 {
+			return value
+		}
+		lo := l.operation(ins, core.OpLShr, []core.Operand{l.value(value), l.value(l.constant(ins.address, c, 32))}, 32, core.EffectNone)
+		hi := l.operation(ins, core.OpShl, []core.Operand{l.value(value), l.value(l.constant(ins.address, 32-c, 32))}, 32, core.EffectNone)
+		return l.operation(ins, core.OpOr, []core.Operand{l.value(lo), l.value(hi)}, 32, core.EffectNone)
+	}
+	if count == 0 {
+		return value
+	}
+	if count >= 32 {
+		switch shift {
+		case "lsl", "lsr":
+			return l.constant(ins.address, 0, 32)
+		case "asr":
+			count = 31
+		}
 	}
 	amount := l.constant(ins.address, count, 32)
 	kind := core.OpShl
@@ -69,13 +92,35 @@ func (l *lifter) applyShift(ins instruction, value core.ValueID, shift string, c
 		kind = core.OpLShr
 	case "asr":
 		kind = core.OpAShr
-	case "ror":
-		kind = core.OpIntrinsic
-	}
-	if kind == core.OpIntrinsic {
-		return l.operation(ins, core.OpIntrinsic, []core.Operand{symbolOperand("arm.ror"), l.value(value), l.value(amount)}, 32, core.EffectNone)
 	}
 	return l.operation(ins, kind, []core.Operand{l.value(value), l.value(amount)}, 32, core.EffectNone)
+}
+
+// applyShiftDynamic materializes one register-controlled shift or rotate.
+func (l *lifter) applyShiftDynamic(ins instruction, value core.ValueID, shift string, count core.ValueID) core.ValueID {
+	switch shift {
+	case "":
+		return value
+	case "ror":
+		mask := l.constant(ins.address, 31, 32)
+		c := l.operation(ins, core.OpAnd, []core.Operand{l.value(count), l.value(mask)}, 32, core.EffectNone)
+		thirtyTwo := l.constant(ins.address, 32, 32)
+		inv := l.operation(ins, core.OpSub, []core.Operand{l.value(thirtyTwo), l.value(c)}, 32, core.EffectNone)
+		invMasked := l.operation(ins, core.OpAnd, []core.Operand{l.value(inv), l.value(mask)}, 32, core.EffectNone)
+		lo := l.operation(ins, core.OpLShr, []core.Operand{l.value(value), l.value(c)}, 32, core.EffectNone)
+		hi := l.operation(ins, core.OpShl, []core.Operand{l.value(value), l.value(invMasked)}, 32, core.EffectNone)
+		return l.operation(ins, core.OpOr, []core.Operand{l.value(lo), l.value(hi)}, 32, core.EffectNone)
+	}
+	mask := l.constant(ins.address, 0xff, 32)
+	c := l.operation(ins, core.OpAnd, []core.Operand{l.value(count), l.value(mask)}, 32, core.EffectNone)
+	kind := core.OpShl
+	switch shift {
+	case "lsr":
+		kind = core.OpLShr
+	case "asr":
+		kind = core.OpAShr
+	}
+	return l.operation(ins, kind, []core.Operand{l.value(value), l.value(c)}, 32, core.EffectNone)
 }
 
 func (l *lifter) binary(ins instruction) {
@@ -106,11 +151,27 @@ func (l *lifter) binary(ins instruction) {
 		right = left
 		left = l.readRegister(ins.address, destination, 32)
 	}
-	kind := binaryOpcode(baseOp(ins.inst.Op))
+	base := baseOp(ins.inst.Op)
+	switch base {
+	case armasm.RSB, armasm.RSC:
+		// RSB/RSC Rd, Rn, Op2 computes Op2 - Rn.
+		left, right = right, left
+	case armasm.BIC:
+		// BIC Rd, Rn, Op2 computes Rn & ~Op2.
+		right = l.operation(ins, core.OpNot, []core.Operand{l.value(right)}, 32, core.EffectNone)
+	}
+	kind := binaryOpcode(base)
 	result := l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, 32, core.EffectNone)
-	l.writeRegister(ins.address, destination, 32, result)
+	l.writeResult(ins, destination, 32, result)
 	if setsFlags(ins) {
-		l.setFlags(ins, "op", left, right, result)
+		switch base {
+		case armasm.SUB, armasm.RSB:
+			l.setFlags(ins, "sub", left, right, result)
+		case armasm.ADD:
+			l.setFlags(ins, "add", left, right, result)
+		default:
+			l.setFlags(ins, "op", left, right, result)
+		}
 	}
 }
 
@@ -164,7 +225,13 @@ func (l *lifter) move(ins instruction) {
 	if baseOp(ins.inst.Op) == armasm.MVN {
 		value = l.operation(ins, core.OpNot, []core.Operand{l.value(value)}, 32, core.EffectNone)
 	}
-	l.writeRegister(ins.address, destination, 32, value)
+	if destination == "pc" && baseOp(ins.inst.Op) == armasm.MOV {
+		if srcName, _, srcOK := argRegister(args[1]); srcOK && srcName == "lr" {
+			l.emit(core.OpReturn, nil, nil, nil, core.EffectMayTrap|core.EffectUnknown, ins.address)
+			return
+		}
+	}
+	l.writeResult(ins, destination, 32, value)
 	if setsFlags(ins) {
 		l.setFlags(ins, "op", value)
 	}
@@ -189,7 +256,7 @@ func (l *lifter) moveWide(ins instruction) {
 		return
 	}
 	if baseOp(ins.inst.Op) == armasm.MOVW {
-		l.writeRegister(ins.address, destination, 32, l.constant(ins.address, immediate&0xffff, 32))
+		l.writeResult(ins, destination, 32, l.constant(ins.address, immediate&0xffff, 32))
 		return
 	}
 	current := l.readRegister(ins.address, destination, 32)
@@ -197,7 +264,7 @@ func (l *lifter) moveWide(ins instruction) {
 	low := l.operation(ins, core.OpAnd, []core.Operand{l.value(current), l.value(mask)}, 32, core.EffectNone)
 	high := l.constant(ins.address, immediate<<16, 32)
 	merged := l.operation(ins, core.OpOr, []core.Operand{l.value(low), l.value(high)}, 32, core.EffectNone)
-	l.writeRegister(ins.address, destination, 32, merged)
+	l.writeResult(ins, destination, 32, merged)
 }
 
 func (l *lifter) multiply(ins instruction) {
@@ -228,13 +295,14 @@ func (l *lifter) multiply(ins instruction) {
 			l.unsupported(ins)
 			return
 		}
-		kind := core.OpAdd
 		if baseOp(ins.inst.Op) == armasm.MLS {
-			kind = core.OpSub
+			// MLS Rd, Rn, Rm, Ra computes Ra - Rn * Rm.
+			result = l.operation(ins, core.OpSub, []core.Operand{l.value(addend), l.value(result)}, 32, core.EffectNone)
+		} else {
+			result = l.operation(ins, core.OpAdd, []core.Operand{l.value(result), l.value(addend)}, 32, core.EffectNone)
 		}
-		result = l.operation(ins, kind, []core.Operand{l.value(result), l.value(addend)}, 32, core.EffectNone)
 	}
-	l.writeRegister(ins.address, destination, 32, result)
+	l.writeResult(ins, destination, 32, result)
 	if setsFlags(ins) {
 		l.setFlags(ins, "op", result)
 	}
@@ -281,37 +349,50 @@ func (l *lifter) shift(ins instruction) {
 		l.unsupported(ins)
 		return
 	}
+	shiftKind := lower(baseOp(ins.inst.Op).String())
+	if len(args) == 2 {
+		// Two-operand form (Thumb register shift): destination is shifted by args[1].
+		val := l.readRegister(ins.address, destination, 32)
+		if imm, isImm := immediateValue(args[1]); isImm {
+			result := l.applyShift(ins, val, shiftKind, imm)
+			l.writeResult(ins, destination, 32, result)
+			if setsFlags(ins) {
+				l.setFlags(ins, "op", result)
+			}
+			return
+		}
+		cnt, ok := l.source(ins, args[1], 32)
+		if !ok {
+			l.unsupported(ins)
+			return
+		}
+		result := l.applyShiftDynamic(ins, val, shiftKind, cnt)
+		l.writeResult(ins, destination, 32, result)
+		if setsFlags(ins) {
+			l.setFlags(ins, "op", result)
+		}
+		return
+	}
 	value, ok := l.source(ins, args[1], 32)
 	if !ok {
 		l.unsupported(ins)
 		return
 	}
-	if len(args) == 2 {
-		// Thumb: the shift count is the low byte of the source register.
-		result := l.operation(ins, core.OpIntrinsic, []core.Operand{
-			symbolOperand("arm." + lower(baseOp(ins.inst.Op).String())), l.value(value),
-		}, 32, core.EffectNone)
-		l.writeRegister(ins.address, destination, 32, result)
-		return
+	var result core.ValueID
+	if imm, isImm := immediateValue(args[2]); isImm {
+		result = l.applyShift(ins, value, shiftKind, imm)
+	} else {
+		count, ok := l.source(ins, args[2], 32)
+		if !ok {
+			l.unsupported(ins)
+			return
+		}
+		result = l.applyShiftDynamic(ins, value, shiftKind, count)
 	}
-	count, ok := l.source(ins, args[2], 32)
-	if !ok {
-		l.unsupported(ins)
-		return
+	l.writeResult(ins, destination, 32, result)
+	if setsFlags(ins) {
+		l.setFlags(ins, "op", result)
 	}
-	kind := core.OpShl
-	switch baseOp(ins.inst.Op) {
-	case armasm.LSR:
-		kind = core.OpLShr
-	case armasm.ASR:
-		kind = core.OpAShr
-	case armasm.ROR, armasm.RRX:
-		result := l.operation(ins, core.OpIntrinsic, []core.Operand{symbolOperand("arm.ror"), l.value(value), l.value(count)}, 32, core.EffectNone)
-		l.writeRegister(ins.address, destination, 32, result)
-		return
-	}
-	result := l.operation(ins, kind, []core.Operand{l.value(value), l.value(count)}, 32, core.EffectNone)
-	l.writeRegister(ins.address, destination, 32, result)
 }
 
 // intrinsicValue lifts an operation whose exact data layout is not modeled but
@@ -363,13 +444,20 @@ func (l *lifter) extend(ins instruction) {
 		l.unsupported(ins)
 		return
 	}
+	narrowBits := uint16(8)
 	kind := core.OpZeroExtend
 	switch baseOp(ins.inst.Op) {
-	case armasm.SXTB, armasm.SXTH:
+	case armasm.UXTH:
+		narrowBits = 16
+	case armasm.SXTB:
+		kind = core.OpSignExtend
+	case armasm.SXTH:
+		narrowBits = 16
 		kind = core.OpSignExtend
 	}
-	result := l.operation(ins, kind, []core.Operand{l.value(value)}, 32, core.EffectNone)
-	l.writeRegister(ins.address, destination, 32, result)
+	narrow := l.operation(ins, core.OpTruncate, []core.Operand{l.value(value)}, narrowBits, core.EffectNone)
+	result := l.operation(ins, kind, []core.Operand{l.value(narrow)}, 32, core.EffectNone)
+	l.writeResult(ins, destination, 32, result)
 }
 
 // longMultiply lifts UMULL, UMLAL, SMULL and SMLAL. The result is a 64-bit value
@@ -401,11 +489,19 @@ func (l *lifter) longMultiply(ins instruction) {
 		l.unsupported(ins)
 		return
 	}
-	product := l.operation(ins, core.OpMul, []core.Operand{l.value(left), l.value(right)}, 64, core.EffectNone)
-	if baseOp(ins.inst.Op) == armasm.UMLAL || baseOp(ins.inst.Op) == armasm.SMLAL {
+	extKind := core.OpZeroExtend
+	base := baseOp(ins.inst.Op)
+	if base == armasm.SMULL || base == armasm.SMLAL {
+		extKind = core.OpSignExtend
+	}
+	leftWide := l.operation(ins, extKind, []core.Operand{l.value(left)}, 64, core.EffectNone)
+	rightWide := l.operation(ins, extKind, []core.Operand{l.value(right)}, 64, core.EffectNone)
+	product := l.operation(ins, core.OpMul, []core.Operand{l.value(leftWide), l.value(rightWide)}, 64, core.EffectNone)
+	if base == armasm.UMLAL || base == armasm.SMLAL {
 		low := l.readRegister(ins.address, lowName, 32)
 		high := l.readRegister(ins.address, highName, 32)
-		highWide := l.operation(ins, core.OpShl, []core.Operand{l.value(high), l.value(l.constant(ins.address, 32, 64))}, 64, core.EffectNone)
+		highZext := l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(high)}, 64, core.EffectNone)
+		highWide := l.operation(ins, core.OpShl, []core.Operand{l.value(highZext), l.value(l.constant(ins.address, 32, 64))}, 64, core.EffectNone)
 		lowWide := l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(low)}, 64, core.EffectNone)
 		accumulator := l.operation(ins, core.OpOr, []core.Operand{l.value(highWide), l.value(lowWide)}, 64, core.EffectNone)
 		product = l.operation(ins, core.OpAdd, []core.Operand{l.value(product), l.value(accumulator)}, 64, core.EffectNone)

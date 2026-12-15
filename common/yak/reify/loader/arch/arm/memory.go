@@ -7,11 +7,15 @@ import (
 )
 
 // memoryOperand returns the effective pointer of one memory operand. Pre-indexed
-// and post-indexed forms also update the base register.
+// forms update the base register before the access; post-indexed forms access
+// the unadjusted base address and defer the base update to postUpdate.
 func (l *lifter) memoryOperand(ins instruction, arg armasm.Arg) (core.ValueID, bool) {
 	base, index, shift, displacement, memory, ok := memoryAddress(arg)
 	if !ok {
 		return 0, false
+	}
+	if memory.Mode == armasm.AddrPostIndex {
+		return l.addressFromBase(ins, base, 0), true
 	}
 	pointer := l.addressFromBase(ins, base, displacement)
 	if index != "" {
@@ -44,14 +48,18 @@ func (l *lifter) postUpdate(ins instruction, arg armasm.Arg) {
 	}
 	amount := displacement
 	if index != "" {
-		// A register post-index adds a register, not an immediate.
+		// A register post-index adds or subtracts a register, not an immediate.
 		value := l.readRegister(ins.address, index, 32)
 		if shift != 0 {
 			count := l.constant(ins.address, uint64(shift), 32)
 			value = l.operation(ins, core.OpShl, []core.Operand{l.value(value), l.value(count)}, 32, core.EffectNone)
 		}
 		current := l.readRegister(ins.address, base, 32)
-		updated := l.operation(ins, core.OpAdd, []core.Operand{l.value(current), l.value(value)}, 32, core.EffectNone)
+		kind := core.OpAdd
+		if isSignedIndex(memory) {
+			kind = core.OpSub
+		}
+		updated := l.operation(ins, kind, []core.Operand{l.value(current), l.value(value)}, 32, core.EffectNone)
 		l.writeRegister(ins.address, base, 32, updated)
 		return
 	}
@@ -85,14 +93,18 @@ func (l *lifter) load(ins instruction) {
 	pointer, ok := l.memoryOperand(ins, args[1])
 	if !ok {
 		// A PC-relative literal load has no base register: the address is the
-		// aligned program counter plus the immediate.
+		// aligned program counter plus the immediate (PC+8 in ARM, (PC+4)&^3 in Thumb).
 		if offset, relative := pcRelative(args[1]); relative {
-			pointer = l.pointerConstant(ins.address, ins.address+4+uint64(offset))
+			pointer = l.pointerConstant(ins.address, l.pcValue(ins.address)+uint64(offset))
 			value := l.loadValue(ins.address, pointer, width)
-			if baseOp(ins.inst.Op) == armasm.LDRSB || baseOp(ins.inst.Op) == armasm.LDRSH {
-				value = l.operation(ins, core.OpSignExtend, []core.Operand{l.value(value)}, bits, core.EffectNone)
+			if width < bits {
+				extKind := core.OpZeroExtend
+				if baseOp(ins.inst.Op) == armasm.LDRSB || baseOp(ins.inst.Op) == armasm.LDRSH {
+					extKind = core.OpSignExtend
+				}
+				value = l.operation(ins, extKind, []core.Operand{l.value(value)}, bits, core.EffectNone)
 			}
-			l.writeRegister(ins.address, destination, bits, value)
+			l.writeResult(ins, destination, bits, value)
 			l.postUpdate(ins, args[1])
 			return
 		}
@@ -100,12 +112,16 @@ func (l *lifter) load(ins instruction) {
 		return
 	}
 	value := l.loadValue(ins.address, pointer, width)
-	switch baseOp(ins.inst.Op) {
-	case armasm.LDRSB, armasm.LDRSH, armasm.LDRSBT, armasm.LDRSHT:
-		value = l.operation(ins, core.OpSignExtend, []core.Operand{l.value(value)}, bits, core.EffectNone)
+	if width < bits {
+		extKind := core.OpZeroExtend
+		switch baseOp(ins.inst.Op) {
+		case armasm.LDRSB, armasm.LDRSH, armasm.LDRSBT, armasm.LDRSHT:
+			extKind = core.OpSignExtend
+		}
+		value = l.operation(ins, extKind, []core.Operand{l.value(value)}, bits, core.EffectNone)
 	}
-	l.writeRegister(ins.address, destination, bits, value)
 	l.postUpdate(ins, args[1])
+	l.writeResult(ins, destination, bits, value)
 }
 
 // accessWidth returns the memory access width of a load or store opcode.
@@ -362,15 +378,40 @@ func (l *lifter) registerTransfer(ins instruction) {
 		l.unsupported(ins)
 		return
 	}
-	value := l.pointerFrom(ins.address, l.readRegister(ins.address, name, bits))
 	if baseOp(ins.inst.Op) == armasm.BLX {
+		value := l.pointerFrom(ins.address, l.readRegister(ins.address, name, bits))
 		l.emit(core.OpCall, []core.Operand{l.value(value)}, nil, nil, core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
 		return
 	}
 	if name == "lr" {
+		if !l.suppressPredicate {
+			if code := condition(ins.inst.Op); code != "" && code != "al" && code != "nv" {
+				condVal := l.condition(ins, code)
+				retBlockID := l.allocBlockID()
+				l.extraBlocks = append(l.extraBlocks, core.Block{
+					ID:      retBlockID,
+					Address: ins.address,
+					Instructions: []core.Instruction{{
+						Kind:    core.OpReturn,
+						Effects: core.EffectMayTrap | core.EffectUnknown,
+						Address: ins.address,
+						Size:    uint32(ins.size),
+					}},
+				})
+				targets := []core.BlockID{retBlockID}
+				next := ins.address + uint64(ins.size)
+				if block, ok := l.blockIDs[next]; ok {
+					targets = append(targets, block)
+				}
+				l.emit(core.OpBranch, []core.Operand{l.value(condVal)}, nil, targets, core.EffectNone, ins.address)
+				return
+			}
+		}
+		_ = l.pointerFrom(ins.address, l.readRegister(ins.address, name, bits))
 		l.emit(core.OpReturn, nil, nil, nil, core.EffectMayTrap|core.EffectUnknown, ins.address)
 		return
 	}
+	value := l.pointerFrom(ins.address, l.readRegister(ins.address, name, bits))
 	l.emit(core.OpJump, []core.Operand{l.value(value)}, nil, nil, core.EffectUnknown, ins.address)
 }
 

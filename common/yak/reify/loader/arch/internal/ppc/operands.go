@@ -86,6 +86,7 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 		}
 		result := l.operation(ins, core.OpNeg, []core.Operand{l.value(src)}, bits, core.EffectNone)
 		l.writeRegister(ins.address, destination, bits, result)
+		l.maybeRecordCR0(ins, result)
 		return result, true
 	}
 	kind, ok := binaryOpcode(name)
@@ -126,7 +127,60 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 	} else {
 		right = left
 	}
+	var result core.ValueID
 	switch name {
+	case "mulhw", "mulhwu":
+		// High 32 bits of 32x32->64 signed or unsigned multiply (used for magic-constant division).
+		extOp := core.OpSignExtend
+		if name == "mulhwu" {
+			extOp = core.OpZeroExtend
+		}
+		l32, r32 := left, right
+		if bits == 64 {
+			l32 = l.operation(ins, core.OpTruncate, []core.Operand{l.value(left)}, 32, core.EffectNone)
+			r32 = l.operation(ins, core.OpTruncate, []core.Operand{l.value(right)}, 32, core.EffectNone)
+		}
+		lw := l.operation(ins, extOp, []core.Operand{l.value(l32)}, 64, core.EffectNone)
+		rw := l.operation(ins, extOp, []core.Operand{l.value(r32)}, 64, core.EffectNone)
+		prod := l.operation(ins, core.OpMul, []core.Operand{l.value(lw), l.value(rw)}, 64, core.EffectNone)
+		hi := l.operation(ins, core.OpLShr, []core.Operand{l.value(prod), l.value(l.constant(ins.address, 32, 64))}, 64, core.EffectNone)
+		result = l.operation(ins, core.OpTruncate, []core.Operand{l.value(hi)}, 32, core.EffectNone)
+		if bits == 64 {
+			result = l.operation(ins, extOp, []core.Operand{l.value(result)}, 64, core.EffectNone)
+		}
+		l.writeRegister(ins.address, destination, bits, result)
+		l.maybeRecordCR0(ins, result)
+		return result, true
+	case "slw", "srw", "sraw", "slwi", "srwi", "srawi":
+		// 32-bit word shifts on 64-bit PPC operate on the low 32 bits.
+		if bits == 64 {
+			l32 := l.operation(ins, core.OpTruncate, []core.Operand{l.value(left)}, 32, core.EffectNone)
+			r32 := l.operation(ins, core.OpTruncate, []core.Operand{l.value(right)}, 32, core.EffectNone)
+			r32 = l.operation(ins, core.OpAnd, []core.Operand{l.value(r32), l.value(l.constant(ins.address, 31, 32))}, 32, core.EffectNone)
+			res32 := l.operation(ins, kind, []core.Operand{l.value(l32), l.value(r32)}, 32, core.EffectNone)
+			extOp := core.OpZeroExtend
+			if name == "sraw" || name == "srawi" {
+				extOp = core.OpSignExtend
+			}
+			result = l.operation(ins, extOp, []core.Operand{l.value(res32)}, 64, core.EffectNone)
+			l.writeRegister(ins.address, destination, bits, result)
+			l.maybeRecordCR0(ins, result)
+			return result, true
+		}
+	case "divw", "divwu":
+		if bits == 64 {
+			l32 := l.operation(ins, core.OpTruncate, []core.Operand{l.value(left)}, 32, core.EffectNone)
+			r32 := l.operation(ins, core.OpTruncate, []core.Operand{l.value(right)}, 32, core.EffectNone)
+			res32 := l.operation(ins, kind, []core.Operand{l.value(l32), l.value(r32)}, 32, core.EffectNone)
+			extOp := core.OpZeroExtend
+			if name == "divw" {
+				extOp = core.OpSignExtend
+			}
+			result = l.operation(ins, extOp, []core.Operand{l.value(res32)}, 64, core.EffectNone)
+			l.writeRegister(ins.address, destination, bits, result)
+			l.maybeRecordCR0(ins, result)
+			return result, true
+		}
 	case "subf", "subfc", "subfe", "subfic", "subfme", "subfze":
 		// PowerPC subf* computes RB - RA (or SI - RA), not RA - RB.
 		left, right = right, left
@@ -134,13 +188,37 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 		// andc = RA & ~RB, orc = RA | ~RB.
 		right = l.operation(ins, core.OpNot, []core.Operand{l.value(right)}, bits, core.EffectNone)
 	}
-	result := l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, bits, core.EffectNone)
+	if kind == core.OpIntrinsic {
+		result = l.operation(ins, core.OpIntrinsic, []core.Operand{symbolOperand("ppc." + name), l.value(left), l.value(right)}, bits, core.EffectNone)
+	} else {
+		result = l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, bits, core.EffectNone)
+	}
 	if name == "nor" || name == "eqv" {
 		// nor = ~(RA | RB), eqv = ~(RA ^ RB).
 		result = l.operation(ins, core.OpNot, []core.Operand{l.value(result)}, bits, core.EffectNone)
 	}
 	l.writeRegister(ins.address, destination, bits, result)
+	l.maybeRecordCR0(ins, result)
 	return result, true
+}
+
+// maybeRecordCR0 updates cr0 when a PowerPC record-form instruction (mnemonic
+// ending in ".", e.g. andi., add., subf., rlwinm., rldicl.) sets Rc=1.
+func (l *lifter) maybeRecordCR0(ins instruction, result core.ValueID) {
+	if !strings.HasSuffix(opName(ins.inst.Op), ".") {
+		return
+	}
+	zero := l.constant(ins.address, 0, l.profile.Bits)
+	cmpName := "flags.cmpdi"
+	if l.profile.Bits == 32 {
+		cmpName = "flags.cmpwi"
+	}
+	flags := l.operation(ins, core.OpIntrinsic, []core.Operand{
+		symbolOperand(cmpName), l.value(result), l.value(zero),
+	}, 32, core.EffectWriteRegister)
+	l.writeRegister(ins.address, "cr0", 32, flags)
+	l.flagsValue = flags
+	l.hasFlagsValue = true
 }
 
 func isR0Arg(arg ppc64asm.Arg) bool {
@@ -185,14 +263,26 @@ func (l *lifter) unary(ins instruction, name string) (core.ValueID, bool) {
 	bits := l.profile.Bits
 	var result core.ValueID
 	switch name {
-	case "extsb", "extsh", "extsw":
-		result = l.operation(ins, core.OpSignExtend, []core.Operand{l.value(value)}, bits, core.EffectNone)
+	case "extsb":
+		narrow := l.operation(ins, core.OpTruncate, []core.Operand{l.value(value)}, 8, core.EffectNone)
+		result = l.operation(ins, core.OpSignExtend, []core.Operand{l.value(narrow)}, bits, core.EffectNone)
+	case "extsh":
+		narrow := l.operation(ins, core.OpTruncate, []core.Operand{l.value(value)}, 16, core.EffectNone)
+		result = l.operation(ins, core.OpSignExtend, []core.Operand{l.value(narrow)}, bits, core.EffectNone)
+	case "extsw":
+		if bits == 64 {
+			narrow := l.operation(ins, core.OpTruncate, []core.Operand{l.value(value)}, 32, core.EffectNone)
+			result = l.operation(ins, core.OpSignExtend, []core.Operand{l.value(narrow)}, bits, core.EffectNone)
+		} else {
+			result = value
+		}
 	default:
 		result = l.operation(ins, core.OpIntrinsic, []core.Operand{
 			symbolOperand("ppc." + name), l.value(value),
 		}, bits, core.EffectNone)
 	}
 	l.writeRegister(ins.address, destination, bits, result)
+	l.maybeRecordCR0(ins, result)
 	return result, true
 }
 
@@ -220,12 +310,18 @@ func (l *lifter) compare(ins instruction, name string) (core.ValueID, bool) {
 	if !ok {
 		return 0, false
 	}
+	if l.profile.Bits == 64 && (name == "cmpw" || name == "cmpwi" || name == "cmplw" || name == "cmplwi") {
+		left = l.operation(ins, core.OpTruncate, []core.Operand{l.value(left)}, 32, core.EffectNone)
+		right = l.operation(ins, core.OpTruncate, []core.Operand{l.value(right)}, 32, core.EffectNone)
+	}
 	result := l.operation(ins, core.OpIntrinsic, []core.Operand{
 		symbolOperand("flags." + name), l.value(left), l.value(right),
 	}, 32, core.EffectWriteRegister)
 	l.writeRegister(ins.address, fieldName, 32, result)
-	l.flagsValue = result
-	l.hasFlagsValue = true
+	if fieldName == "cr0" {
+		l.flagsValue = result
+		l.hasFlagsValue = true
+	}
 	return result, true
 }
 
@@ -289,15 +385,58 @@ func (l *lifter) call(ins instruction) {
 	l.writeRegister(ins.address, "lr", l.profile.Bits, l.constant(ins.address, ins.address+uint64(ins.size), l.profile.Bits))
 }
 
-// branch lifts BC and the decrement-count forms: the condition register decides
-// the successor.
+// indirectBranch lifts bctr and bcctr by reading the CTR register as the
+// jump target so jump_table.go can trace switch dispatch tables through mtctr+bctr.
+func (l *lifter) indirectBranch(ins instruction, name string) {
+	target := l.pointerFrom(ins.address, l.readRegister(ins.address, "ctr", l.profile.Bits))
+	if name == "bctr" || unconditionalBranch(ins, name) {
+		l.emit(core.OpJump, []core.Operand{l.value(target)}, nil, nil, core.EffectUnknown, ins.address)
+		return
+	}
+	symbol := "ppc.branch." + name
+	if cc, ok := branchConditionCode(ins); ok {
+		symbol = core.ConditionIntrinsicPrefix + cc
+	}
+	flags := l.branchFlagsValue(ins)
+	cond := l.newValue(core.TypeInteger, 1)
+	l.emit(core.OpIntrinsic, []core.Operand{
+		symbolOperand(symbol), l.value(flags),
+	}, []core.Value{cond}, nil, core.EffectReadRegister, ins.address)
+	var targets []core.BlockID
+	next := ins.address + uint64(ins.size)
+	if block, ok := l.blockIDs[next]; ok {
+		targets = append(targets, block)
+	}
+	l.emit(core.OpBranch, []core.Operand{l.value(cond.ID), l.value(target)}, nil, targets, core.EffectUnknown, ins.address)
+}
+
+func (l *lifter) branchCRField(ins instruction) string {
+	arguments := args(ins)
+	if len(arguments) >= 2 {
+		if field, ok := arguments[1].(ppc64asm.CondReg); ok && int(field) >= 1 {
+			return fmt.Sprintf("cr%d", (int(field)-1)/4)
+		}
+	}
+	return "cr0"
+}
+
+func (l *lifter) branchFlagsValue(ins instruction) core.ValueID {
+	fieldName := l.branchCRField(ins)
+	if fieldName == "cr0" && l.hasFlagsValue {
+		return l.flagsValue
+	}
+	return l.readRegister(ins.address, fieldName, 32)
+}
+
+// branch lifts BC and the decrement-count forms: CTR and/or the condition
+// register decide the successor.
 func (l *lifter) branch(ins instruction) {
 	target, ok := branchTarget(ins)
 	if !ok {
 		l.unsupported(ins)
 		return
 	}
-	name := opName(ins.inst.Op)
+	name := normalize(opName(ins.inst.Op))
 	targets := []core.BlockID{}
 	if block, ok := l.blockIDs[target]; ok {
 		targets = append(targets, block)
@@ -306,53 +445,70 @@ func (l *lifter) branch(ins instruction) {
 	if block, ok := l.blockIDs[next]; ok && !containsBlock(targets, block) {
 		targets = append(targets, block)
 	}
-	// A branch names the condition register bit it tests. Without that bit the
-	// condition reads as the whole compare result, which is what the lifted value
-	// carries anyway.
-	symbol := "ppc.branch." + name
-	if cc, ok := branchConditionCode(ins); ok {
-		symbol = core.ConditionIntrinsicPrefix + cc
-	}
-	// A branch that ignores the condition register has one successor. Listing the
-	// instruction after it as a second successor invents a condition the program
-	// never tests.
-	if len(targets) == 1 {
-		l.emit(core.OpJump, nil, nil, targets[:1], core.EffectNone, ins.address)
-		return
-	}
 	if unconditionalBranch(ins, name) {
-		// An unconditional branch never falls through. Reporting the following
-		// block as a second successor invents an edge the program does not take,
-		// and a two-target jump has no static successor in the SSA layer.
 		if len(targets) > 0 {
 			l.emit(core.OpJump, nil, nil, targets[:1], core.EffectNone, ins.address)
 			return
 		}
-		// An unconditional branch whose target lies outside the decoded region has
-		// no successor to record. Emitting the jump without a target keeps the
-		// control transfer visible; slicing an empty list would panic.
-		l.emit(core.OpJump, nil, nil, targets, core.EffectUnknown, ins.address)
+		l.emit(core.OpJump, []core.Operand{pointerOperand(target, l.profile.Bits)}, nil, nil, core.EffectUnknown, ins.address)
 		return
 	}
-	condition := l.newValue(core.TypeInteger, 1)
-	// Name the comparison itself when this block made one. The condition register
-	// read loses the comparison once the value crosses a block boundary, so it is
-	// only the fallback.
-	var flags core.ValueID
-	if l.hasFlagsValue {
-		flags = l.flagsValue
-	} else {
-		flags = l.readRegister(ins.address, "cr0", 32)
+	// Check BO bits for CTR decrement (bdnz/bdz/bc with BO bit 2 == 0).
+	arguments := args(ins)
+	var bo uint32
+	hasBO := false
+	if len(arguments) >= 1 {
+		if opts, ok := arguments[0].(ppc64asm.Imm); ok {
+			bo = uint32(opts)
+			hasBO = true
+		}
 	}
-	l.emit(core.OpIntrinsic, []core.Operand{
-		symbolOperand(symbol),
-		l.value(flags),
-	}, []core.Value{condition}, nil, core.EffectReadRegister|core.EffectUnknown, ins.address)
+	decCTR := name == "bdnz" || name == "bdz" || name == "bdnza" || name == "bdza" || (hasBO && bo&0x04 == 0)
+	testCR := !((name == "bdnz" || name == "bdz" || name == "bdnza" || name == "bdza") || (hasBO && bo&0x10 != 0))
+	branchIfCTRZero := name == "bdz" || name == "bdza" || (hasBO && bo&0x02 != 0)
+
+	if len(targets) == 1 && !decCTR {
+		l.emit(core.OpJump, nil, nil, targets[:1], core.EffectNone, ins.address)
+		return
+	}
+
+	var condID core.ValueID
+	if decCTR {
+		bits := l.profile.Bits
+		ctr := l.readRegister(ins.address, "ctr", bits)
+		one := l.constant(ins.address, 1, bits)
+		dec := l.operation(ins, core.OpSub, []core.Operand{l.value(ctr), l.value(one)}, bits, core.EffectNone)
+		l.writeRegister(ins.address, "ctr", bits, dec)
+		zero := l.constant(ins.address, 0, bits)
+		eqZero := l.operation(ins, core.OpEqual, []core.Operand{l.value(dec), l.value(zero)}, 1, core.EffectNone)
+		if branchIfCTRZero {
+			condID = eqZero
+		} else {
+			condID = l.operation(ins, core.OpNot, []core.Operand{l.value(eqZero)}, 1, core.EffectNone)
+		}
+	}
+	if testCR || !decCTR {
+		symbol := "ppc.branch." + opName(ins.inst.Op)
+		if cc, ok := branchConditionCode(ins); ok {
+			symbol = core.ConditionIntrinsicPrefix + cc
+		}
+		crCond := l.newValue(core.TypeInteger, 1)
+		flags := l.branchFlagsValue(ins)
+		l.emit(core.OpIntrinsic, []core.Operand{
+			symbolOperand(symbol),
+			l.value(flags),
+		}, []core.Value{crCond}, nil, core.EffectReadRegister, ins.address)
+		if condID != 0 {
+			condID = l.operation(ins, core.OpAnd, []core.Operand{l.value(condID), l.value(crCond.ID)}, 1, core.EffectNone)
+		} else {
+			condID = crCond.ID
+		}
+	}
 	effects := core.EffectNone
 	if len(targets) == 0 {
 		effects = core.EffectUnknown
 	}
-	l.emit(core.OpBranch, []core.Operand{l.value(condition.ID)}, nil, targets, effects, ins.address)
+	l.emit(core.OpBranch, []core.Operand{l.value(condID)}, nil, targets, effects, ins.address)
 }
 
 // jump lifts B and BA.
@@ -543,6 +699,10 @@ func (l *lifter) store(ins instruction) {
 		return
 	}
 	value := l.readRegister(ins.address, source, l.profile.Bits)
+	width := accessWidth(ins.inst.Op, l.profile)
+	if width > 0 && width < l.profile.Bits {
+		value = l.operation(ins, core.OpTruncate, []core.Operand{l.value(value)}, width, core.EffectNone)
+	}
 	l.storeValue(ins.address, pointer, value)
 }
 
@@ -712,6 +872,38 @@ func (l *lifter) specialRegister(ins instruction, name string) (core.ValueID, bo
 			}
 		}
 		return 0, false
+	case "mfctr":
+		value := l.readRegister(ins.address, "ctr", bits)
+		if len(arguments) > 0 {
+			if destination, ok := l.destinationName(arguments[0]); ok {
+				l.writeRegister(ins.address, destination, bits, value)
+			}
+		}
+		return value, true
+	case "mtctr":
+		if len(arguments) > 0 {
+			if value, ok := l.readOperand(ins, arguments[0]); ok {
+				l.writeRegister(ins.address, "ctr", bits, value)
+				return value, true
+			}
+		}
+		return 0, false
+	case "mfxer":
+		value := l.readRegister(ins.address, "xer", bits)
+		if len(arguments) > 0 {
+			if destination, ok := l.destinationName(arguments[0]); ok {
+				l.writeRegister(ins.address, destination, bits, value)
+			}
+		}
+		return value, true
+	case "mtxer":
+		if len(arguments) > 0 {
+			if value, ok := l.readOperand(ins, arguments[0]); ok {
+				l.writeRegister(ins.address, "xer", bits, value)
+				return value, true
+			}
+		}
+		return 0, false
 	}
 	// The remaining special registers are opaque.
 	operands := []core.Operand{symbolOperand("ppc." + name)}
@@ -760,11 +952,26 @@ func sprName(number int) string {
 	}
 }
 
-// rotateMask lifts the rotate-and-mask family. The mask is a bit range, so the
-// operation keeps its positions and stays an intrinsic.
+// ppcMask32 computes the 32-bit IBM big-endian bitmask with 1s from mb to me
+// inclusive (wrapping when mb > me). Bit 0 is MSB (bit 31); bit 31 is LSB (bit 0).
+func ppcMask32(mb, me uint64) uint32 {
+	mb &= 31
+	me &= 31
+	left := ^uint32(0) >> mb
+	right := ^uint32(0) << (31 - me)
+	if mb <= me {
+		return left & right
+	}
+	return left | right
+}
+
+// rotateMask lowers the PowerPC rotate-and-mask instructions (rlwinm, rlwimi,
+// rlwnm, rldicl, rldicr, rldic, rldimi, rldcl, rldcr) into exact LowIR shifts,
+// rotates, and masks so rotates, zero-extensions, and jump-table index shifts
+// remain fully executable instead of opaque intrinsics.
 func (l *lifter) rotateMask(ins instruction, name string) (core.ValueID, bool) {
 	arguments := args(ins)
-	if len(arguments) < 3 {
+	if len(arguments) < 4 {
 		return 0, false
 	}
 	destination, ok := l.destinationName(arguments[0])
@@ -776,18 +983,214 @@ func (l *lifter) rotateMask(ins instruction, name string) (core.ValueID, bool) {
 		return 0, false
 	}
 	bits := l.profile.Bits
-	operands := []core.Operand{symbolOperand("ppc." + name), l.value(source)}
-	for _, arg := range arguments[2:] {
-		if value, ok := signedImmediate(arg); ok {
-			operands = append(operands, l.value(l.constant(ins.address, uint64(value), 8)))
-			continue
+
+	rotl32Imm := func(src core.ValueID, sh uint64) core.ValueID {
+		s32 := src
+		if bits == 64 {
+			s32 = l.operation(ins, core.OpTruncate, []core.Operand{l.value(src)}, 32, core.EffectNone)
 		}
-		if value, ok := l.readOperand(ins, arg); ok {
-			operands = append(operands, l.value(value))
+		sh &= 31
+		if sh == 0 {
+			return s32
 		}
+		hi := l.operation(ins, core.OpShl, []core.Operand{l.value(s32), l.value(l.constant(ins.address, sh, 32))}, 32, core.EffectNone)
+		lo := l.operation(ins, core.OpLShr, []core.Operand{l.value(s32), l.value(l.constant(ins.address, 32-sh, 32))}, 32, core.EffectNone)
+		return l.operation(ins, core.OpOr, []core.Operand{l.value(hi), l.value(lo)}, 32, core.EffectNone)
 	}
-	result := l.operation(ins, core.OpIntrinsic, operands, bits, core.EffectNone)
+	rotl64Imm := func(src core.ValueID, sh uint64) core.ValueID {
+		sh &= 63
+		if sh == 0 {
+			return src
+		}
+		hi := l.operation(ins, core.OpShl, []core.Operand{l.value(src), l.value(l.constant(ins.address, sh, 64))}, 64, core.EffectNone)
+		lo := l.operation(ins, core.OpLShr, []core.Operand{l.value(src), l.value(l.constant(ins.address, 64-sh, 64))}, 64, core.EffectNone)
+		return l.operation(ins, core.OpOr, []core.Operand{l.value(hi), l.value(lo)}, 64, core.EffectNone)
+	}
+
+	var result core.ValueID
+	switch name {
+	case "rlwinm", "rlwimi":
+		if len(arguments) < 5 {
+			return 0, false
+		}
+		shI, ok1 := signedImmediate(arguments[2])
+		mbI, ok2 := signedImmediate(arguments[3])
+		meI, ok3 := signedImmediate(arguments[4])
+		if !ok1 || !ok2 || !ok3 {
+			return 0, false
+		}
+		sh := uint64(shI) & 31
+		mb := uint64(mbI) & 31
+		me := uint64(meI) & 31
+		mask32 := ppcMask32(mb, me)
+		var val32 core.ValueID
+		if name == "rlwinm" && mb == 0 && me == 31-sh && sh != 0 {
+			// Pure left shift (slwi): emit OpShl directly.
+			s32 := source
+			if bits == 64 {
+				s32 = l.operation(ins, core.OpTruncate, []core.Operand{l.value(source)}, 32, core.EffectNone)
+			}
+			val32 = l.operation(ins, core.OpShl, []core.Operand{l.value(s32), l.value(l.constant(ins.address, sh, 32))}, 32, core.EffectNone)
+		} else if name == "rlwinm" && sh != 0 && mb == 32-sh && me == 31 {
+			// Pure logical right shift (srwi): emit OpLShr directly.
+			s32 := source
+			if bits == 64 {
+				s32 = l.operation(ins, core.OpTruncate, []core.Operand{l.value(source)}, 32, core.EffectNone)
+			}
+			val32 = l.operation(ins, core.OpLShr, []core.Operand{l.value(s32), l.value(l.constant(ins.address, 32-sh, 32))}, 32, core.EffectNone)
+		} else {
+			rot := rotl32Imm(source, sh)
+			if mask32 == 0xffffffff {
+				val32 = rot
+			} else {
+				val32 = l.operation(ins, core.OpAnd, []core.Operand{l.value(rot), l.value(l.constant(ins.address, uint64(mask32), 32))}, 32, core.EffectNone)
+			}
+		}
+		if name == "rlwimi" {
+			cur := l.readRegister(ins.address, destination, bits)
+			cur32 := cur
+			if bits == 64 {
+				cur32 = l.operation(ins, core.OpTruncate, []core.Operand{l.value(cur)}, 32, core.EffectNone)
+			}
+			kept := l.operation(ins, core.OpAnd, []core.Operand{l.value(cur32), l.value(l.constant(ins.address, uint64(^mask32), 32))}, 32, core.EffectNone)
+			val32 = l.operation(ins, core.OpOr, []core.Operand{l.value(val32), l.value(kept)}, 32, core.EffectNone)
+		}
+		if bits == 64 {
+			result = l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(val32)}, 64, core.EffectNone)
+		} else {
+			result = val32
+		}
+	case "rlwnm":
+		if len(arguments) < 5 {
+			return 0, false
+		}
+		shReg, ok1 := l.readOperand(ins, arguments[2])
+		mbI, ok2 := signedImmediate(arguments[3])
+		meI, ok3 := signedImmediate(arguments[4])
+		if !ok1 || !ok2 || !ok3 {
+			return 0, false
+		}
+		s32 := source
+		r32 := shReg
+		if bits == 64 {
+			s32 = l.operation(ins, core.OpTruncate, []core.Operand{l.value(source)}, 32, core.EffectNone)
+			r32 = l.operation(ins, core.OpTruncate, []core.Operand{l.value(shReg)}, 32, core.EffectNone)
+		}
+		mask5 := l.constant(ins.address, 31, 32)
+		c := l.operation(ins, core.OpAnd, []core.Operand{l.value(r32), l.value(mask5)}, 32, core.EffectNone)
+		inv := l.operation(ins, core.OpSub, []core.Operand{l.value(l.constant(ins.address, 32, 32)), l.value(c)}, 32, core.EffectNone)
+		inv = l.operation(ins, core.OpAnd, []core.Operand{l.value(inv), l.value(mask5)}, 32, core.EffectNone)
+		hi := l.operation(ins, core.OpShl, []core.Operand{l.value(s32), l.value(c)}, 32, core.EffectNone)
+		lo := l.operation(ins, core.OpLShr, []core.Operand{l.value(s32), l.value(inv)}, 32, core.EffectNone)
+		rot := l.operation(ins, core.OpOr, []core.Operand{l.value(hi), l.value(lo)}, 32, core.EffectNone)
+		mask32 := ppcMask32(uint64(mbI), uint64(meI))
+		val32 := rot
+		if mask32 != 0xffffffff {
+			val32 = l.operation(ins, core.OpAnd, []core.Operand{l.value(rot), l.value(l.constant(ins.address, uint64(mask32), 32))}, 32, core.EffectNone)
+		}
+		if bits == 64 {
+			result = l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(val32)}, 64, core.EffectNone)
+		} else {
+			result = val32
+		}
+	case "rldicl":
+		shI, ok1 := signedImmediate(arguments[2])
+		mbI, ok2 := signedImmediate(arguments[3])
+		if !ok1 || !ok2 {
+			return 0, false
+		}
+		sh := uint64(shI) & 63
+		mb := uint64(mbI) & 63
+		mask := ^uint64(0) >> mb
+		if sh != 0 && sh+mb == 64 {
+			// Pure logical right shift (srdi).
+			result = l.operation(ins, core.OpLShr, []core.Operand{l.value(source), l.value(l.constant(ins.address, mb, 64))}, 64, core.EffectNone)
+		} else {
+			rot := rotl64Imm(source, sh)
+			if mask == ^uint64(0) {
+				result = rot
+			} else {
+				result = l.operation(ins, core.OpAnd, []core.Operand{l.value(rot), l.value(l.constant(ins.address, mask, 64))}, 64, core.EffectNone)
+			}
+		}
+	case "rldicr":
+		shI, ok1 := signedImmediate(arguments[2])
+		meI, ok2 := signedImmediate(arguments[3])
+		if !ok1 || !ok2 {
+			return 0, false
+		}
+		sh := uint64(shI) & 63
+		me := uint64(meI) & 63
+		mask := ^uint64(0) << (63 - me)
+		if sh != 0 && sh+me == 63 {
+			// Pure left shift (sldi): emit OpShl directly for jump-table stride tracing.
+			result = l.operation(ins, core.OpShl, []core.Operand{l.value(source), l.value(l.constant(ins.address, sh, 64))}, 64, core.EffectNone)
+		} else {
+			rot := rotl64Imm(source, sh)
+			if mask == ^uint64(0) {
+				result = rot
+			} else {
+				result = l.operation(ins, core.OpAnd, []core.Operand{l.value(rot), l.value(l.constant(ins.address, mask, 64))}, 64, core.EffectNone)
+			}
+		}
+	case "rldic", "rldimi":
+		shI, ok1 := signedImmediate(arguments[2])
+		mbI, ok2 := signedImmediate(arguments[3])
+		if !ok1 || !ok2 {
+			return 0, false
+		}
+		sh := uint64(shI) & 63
+		mb := uint64(mbI) & 63
+		me := 63 - sh
+		leftM := ^uint64(0) >> mb
+		rightM := ^uint64(0) << (63 - me)
+		var mask uint64
+		if mb <= me {
+			mask = leftM & rightM
+		} else {
+			mask = leftM | rightM
+		}
+		if name == "rldic" && sh > 0 && mb <= me {
+			// Common switch-table index idiom: (idx & preMask) << sh.
+			preMask := mask >> sh
+			masked := source
+			if preMask != ^uint64(0) {
+				masked = l.operation(ins, core.OpAnd, []core.Operand{l.value(source), l.value(l.constant(ins.address, preMask, 64))}, 64, core.EffectNone)
+			}
+			result = l.operation(ins, core.OpShl, []core.Operand{l.value(masked), l.value(l.constant(ins.address, sh, 64))}, 64, core.EffectNone)
+		} else {
+			rot := rotl64Imm(source, sh)
+			result = l.operation(ins, core.OpAnd, []core.Operand{l.value(rot), l.value(l.constant(ins.address, mask, 64))}, 64, core.EffectNone)
+			if name == "rldimi" {
+				cur := l.readRegister(ins.address, destination, 64)
+				kept := l.operation(ins, core.OpAnd, []core.Operand{l.value(cur), l.value(l.constant(ins.address, ^mask, 64))}, 64, core.EffectNone)
+				result = l.operation(ins, core.OpOr, []core.Operand{l.value(result), l.value(kept)}, 64, core.EffectNone)
+			}
+		}
+	case "rldcl", "rldcr":
+		shReg, ok1 := l.readOperand(ins, arguments[2])
+		mI, ok2 := signedImmediate(arguments[3])
+		if !ok1 || !ok2 {
+			return 0, false
+		}
+		mask6 := l.constant(ins.address, 63, 64)
+		c := l.operation(ins, core.OpAnd, []core.Operand{l.value(shReg), l.value(mask6)}, 64, core.EffectNone)
+		inv := l.operation(ins, core.OpSub, []core.Operand{l.value(l.constant(ins.address, 64, 64)), l.value(c)}, 64, core.EffectNone)
+		inv = l.operation(ins, core.OpAnd, []core.Operand{l.value(inv), l.value(mask6)}, 64, core.EffectNone)
+		hi := l.operation(ins, core.OpShl, []core.Operand{l.value(source), l.value(c)}, 64, core.EffectNone)
+		lo := l.operation(ins, core.OpLShr, []core.Operand{l.value(source), l.value(inv)}, 64, core.EffectNone)
+		rot := l.operation(ins, core.OpOr, []core.Operand{l.value(hi), l.value(lo)}, 64, core.EffectNone)
+		m := uint64(mI) & 63
+		mask := ^uint64(0) >> m
+		if name == "rldcr" {
+			mask = ^uint64(0) << (63 - m)
+		}
+		result = l.operation(ins, core.OpAnd, []core.Operand{l.value(rot), l.value(l.constant(ins.address, mask, 64))}, 64, core.EffectNone)
+	default:
+		return 0, false
+	}
 	l.writeRegister(ins.address, destination, bits, result)
+	l.maybeRecordCR0(ins, result)
 	return result, true
 }
 
@@ -893,11 +1296,9 @@ func unconditionalBranch(ins instruction, name string) bool {
 	if !ok {
 		return false
 	}
-	switch uint32(options) {
-	case 18, 20:
-		return true
-	}
-	return false
+	// BO == 20 (0b10100: ignore CR and do not decrement CTR) is unconditional.
+	// Note BO == 18 (0b10010) is bdz (decrement CTR and branch if zero), NOT unconditional.
+	return uint32(options)&0x14 == 0x14
 }
 
 // moveRegister copies one register into another. It is the or rA, rS, rS form
@@ -912,5 +1313,6 @@ func (l *lifter) moveRegister(ins instruction, destination, source ppc64asm.Arg)
 		return 0, false
 	}
 	l.writeRegister(ins.address, name, l.profile.Bits, value)
+	l.maybeRecordCR0(ins, value)
 	return value, true
 }

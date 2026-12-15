@@ -186,10 +186,10 @@
       "function sub_0x1600 @ 0x1600",
       "block b1 @ 0x1600",
       "  0x1600  v1:i64 = read_register %r4 [read_register]",
-      "  0x1600  v2:i8 = constant 0x3",
-      "  0x1600  v3:i8 = constant 0x0",
-      "  0x1600  v4:i8 = constant 0x1c",
-      "  0x1600  v5:i64 = intrinsic @ppc.rlwinm, v1, v2, v3, v4",
+      "  0x1600  v2:i32 = trunc v1",
+      "  0x1600  v3:i32 = constant 0x3",
+      "  0x1600  v4:i32 = shl v2, v3",
+      "  0x1600  v5:i64 = zext v4",
       "  0x1600  write_register %r3, v5 [write_register]",
       "  0x1604  trap @region-end [may_trap, unknown]"
     ]
@@ -205,10 +205,10 @@
       "function sub_0x1700 @ 0x1700",
       "block b1 @ 0x1700",
       "  0x1700  v1:i64 = read_register %r4 [read_register]",
-      "  0x1700  v2:i8 = constant 0x1e",
-      "  0x1700  v3:i8 = constant 0x2",
-      "  0x1700  v4:i8 = constant 0x1f",
-      "  0x1700  v5:i64 = intrinsic @ppc.rlwinm, v1, v2, v3, v4",
+      "  0x1700  v2:i32 = trunc v1",
+      "  0x1700  v3:i32 = constant 0x2",
+      "  0x1700  v4:i32 = lshr v2, v3",
+      "  0x1700  v5:i64 = zext v4",
       "  0x1700  write_register %r3, v5 [write_register]",
       "  0x1704  trap @region-end [may_trap, unknown]"
     ]
@@ -225,8 +225,13 @@
       "block b1 @ 0x1800",
       "  0x1800  v1:i64 = read_register %r4 [read_register]",
       "  0x1800  v2:i64 = constant 0x2",
-      "  0x1800  v3:i64 = ashr v1, v2",
-      "  0x1800  write_register %r3, v3 [write_register]",
+      "  0x1800  v3:i32 = trunc v1",
+      "  0x1800  v4:i32 = trunc v2",
+      "  0x1800  v5:i32 = constant 0x1f",
+      "  0x1800  v6:i32 = and v4, v5",
+      "  0x1800  v7:i32 = ashr v3, v6",
+      "  0x1800  v8:i64 = sext v7",
+      "  0x1800  write_register %r3, v8 [write_register]",
       "  0x1804  trap @region-end [may_trap, unknown]"
     ]
   },
@@ -265,7 +270,8 @@
       "  0x1a00  v3:i64 = constant 0x8",
       "  0x1a00  v4:i64 = add v2, v3",
       "  0x1a00  v5:i64 = read_register %r3 [read_register]",
-      "  0x1a00  store v4, v5 [write_memory]",
+      "  0x1a00  v6:i32 = trunc v5",
+      "  0x1a00  store v4, v6 [write_memory]",
       "  0x1a04  trap @region-end [may_trap, unknown]"
     ]
   },
@@ -304,7 +310,8 @@
       "  0x1c00  v3:i64 = constant 0x1",
       "  0x1c00  v4:i64 = add v2, v3",
       "  0x1c00  v5:i64 = read_register %r3 [read_register]",
-      "  0x1c00  store v4, v5 [write_memory]",
+      "  0x1c00  v6:i8 = trunc v5",
+      "  0x1c00  store v4, v6 [write_memory]",
       "  0x1c04  trap @region-end [may_trap, unknown]"
     ]
   },
@@ -335,8 +342,10 @@
       "block b1 @ 0x1e00",
       "  0x1e00  v1:i64 = read_register %r3 [read_register]",
       "  0x1e00  v2:i64 = read_register %r4 [read_register]",
-      "  0x1e00  v3:i32 = intrinsic @flags.cmpw, v1, v2 [write_register]",
-      "  0x1e00  write_register %cr0, v3 [write_register]",
+      "  0x1e00  v3:i32 = trunc v1",
+      "  0x1e00  v4:i32 = trunc v2",
+      "  0x1e00  v5:i32 = intrinsic @flags.cmpw, v3, v4 [write_register]",
+      "  0x1e00  write_register %cr0, v5 [write_register]",
       "  0x1e04  trap @region-end [may_trap, unknown]"
     ]
   },
@@ -369,8 +378,11 @@
       "block b1 @ 0x2000",
       "  0x2000  v1:i64 = read_register %r4 [read_register]",
       "  0x2000  v2:i64 = read_register %r5 [read_register]",
-      "  0x2000  v3:i64 = sdiv v1, v2",
-      "  0x2000  write_register %r3, v3 [write_register]",
+      "  0x2000  v3:i32 = trunc v1",
+      "  0x2000  v4:i32 = trunc v2",
+      "  0x2000  v5:i32 = sdiv v3, v4",
+      "  0x2000  v6:i64 = sext v5",
+      "  0x2000  write_register %r3, v6 [write_register]",
       "  0x2004  trap @region-end [may_trap, unknown]"
     ]
   },

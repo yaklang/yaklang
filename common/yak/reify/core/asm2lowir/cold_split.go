@@ -2,7 +2,6 @@ package asm2lowir
 
 import (
 	"context"
-	"encoding/binary"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -113,12 +112,15 @@ func mergeColdFragments(
 		}
 	}
 
-	byteOrder := artifact.Target.ByteOrder
 	readTargetConst := func(op core.Operand) (uint64, bool) {
 		if op.Kind != core.OperandConstant || len(op.Literal) == 0 {
 			return 0, false
 		}
-		return decodeLittleOrBigUint(op.Literal, byteOrder), true
+		v, err := core.ReadLiteral(op.Literal, op.Type.Bits)
+		if err != nil {
+			return 0, false
+		}
+		return v, true
 	}
 
 	collectOutward := func(blocks []core.Block) []outwardEdge {
@@ -127,9 +129,10 @@ func mergeColdFragments(
 			for _, ins := range blk.Instructions {
 				switch ins.Kind {
 				case core.OpBranch:
-					for _, op := range ins.Operands[1:] {
-						if addr, ok := readTargetConst(op); ok && addr != 0 {
-							edges = append(edges, outwardEdge{target: addr, conditional: true})
+					slots := ins.ResolveBranchSlots()
+					for _, slot := range slots {
+						if slot.Kind == core.BranchSlotExternal && slot.Address != 0 {
+							edges = append(edges, outwardEdge{target: slot.Address, conditional: true})
 						}
 					}
 				case core.OpJump:
@@ -240,15 +243,21 @@ func mergeColdFragments(
 		annotateInstructionSource(coldFn, coldReader, coldRegion, config.SkipInstructionBytes)
 
 		// Remap BlockIDs and ValueIDs so they don't collide with fn.
-		blockOffset := maxBlockID
+		// If a cold block's address is already present in blockByAddr, alias
+		// its local BlockID directly to the existing block so edges inside the
+		// cold fragment never dangle at a skipped ID.
 		valueOffset := maxValueID
 		localBlockMap := make(map[core.BlockID]core.BlockID, len(coldFn.Blocks))
 		for i := range coldFn.Blocks {
-			newID := blockOffset + coldFn.Blocks[i].ID
-			localBlockMap[coldFn.Blocks[i].ID] = newID
-			if newID > maxBlockID {
-				maxBlockID = newID
+			blk := coldFn.Blocks[i]
+			if blk.Address != 0 {
+				if existing := blockByAddr[blk.Address]; existing != 0 {
+					localBlockMap[blk.ID] = existing
+					continue
+				}
 			}
+			maxBlockID++
+			localBlockMap[blk.ID] = maxBlockID
 		}
 		remapped := make([]core.Block, 0, len(coldFn.Blocks))
 		for _, blk := range coldFn.Blocks {
@@ -291,6 +300,20 @@ func mergeColdFragments(
 						}
 					}
 				}
+				if len(ins.BranchSlots) > 0 {
+					newIns.BranchSlots = make([]core.BranchSlot, len(ins.BranchSlots))
+					for k, slot := range ins.BranchSlots {
+						if slot.Kind == core.BranchSlotLocal {
+							if mapped, okMap := localBlockMap[slot.Block]; okMap {
+								slot.Block = mapped
+							}
+						}
+						newIns.BranchSlots[k] = slot
+					}
+					if newIns.Kind == core.OpBranch && len(newIns.BranchSlots) >= 2 {
+						newIns.SetBranchSlots(newIns.BranchSlots[0], newIns.BranchSlots[1])
+					}
+				}
 				newBlk.Instructions[j] = newIns
 			}
 			if newBlk.Address != 0 {
@@ -331,17 +354,21 @@ func mergeColdFragments(
 			ins := &insts[ii]
 			switch ins.Kind {
 			case core.OpBranch:
-				if len(ins.Operands) >= 2 {
-					if target, ok := readTargetConst(ins.Operands[1]); ok {
-						if bid, okBlock := blockByAddr[target]; okBlock {
-							ins.Operands = ins.Operands[:1]
-							if !containsBlockID(ins.Targets, bid) {
-								// True target goes at Targets[0], fallthrough remains Targets[1].
-								ins.Targets = append([]core.BlockID{bid}, ins.Targets...)
-							}
-							ins.Effects &^= core.EffectUnknown
+				slots := ins.ResolveBranchSlots()
+				changed := false
+				for si := range slots {
+					if slots[si].Kind == core.BranchSlotExternal && slots[si].Address != 0 {
+						if bid, okBlock := blockByAddr[slots[si].Address]; okBlock {
+							slots[si] = core.LocalBranchSlot(bid)
+							changed = true
 						}
 					}
+				}
+				if changed {
+					if len(ins.Operands) > 1 {
+						ins.Operands = ins.Operands[:1]
+					}
+					ins.SetBranchSlots(slots[0], slots[1])
 				}
 			case core.OpJump:
 				if len(ins.Targets) == 0 && len(ins.Operands) == 1 {
@@ -443,33 +470,4 @@ func coldFragmentRegion(artifact *core.Artifact, boundaries []core.FunctionBound
 		Offset:  execSec.Offset + (target - execSec.Address),
 		Size:    size,
 	}, true
-}
-
-func decodeLittleOrBigUint(literal []byte, order core.ByteOrder) uint64 {
-	if len(literal) == 0 {
-		return 0
-	}
-	if order == core.BigEndian {
-		var v uint64
-		for _, b := range literal {
-			v = (v << 8) | uint64(b)
-		}
-		return v
-	}
-	switch len(literal) {
-	case 1:
-		return uint64(literal[0])
-	case 2:
-		return uint64(binary.LittleEndian.Uint16(literal))
-	case 4:
-		return uint64(binary.LittleEndian.Uint32(literal))
-	case 8:
-		return binary.LittleEndian.Uint64(literal)
-	default:
-		var v uint64
-		for i := len(literal) - 1; i >= 0; i-- {
-			v = (v << 8) | uint64(literal[i])
-		}
-		return v
-	}
 }

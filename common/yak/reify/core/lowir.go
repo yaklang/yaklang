@@ -107,9 +107,13 @@ type Instruction struct {
 	Operands []Operand     `json:"operands,omitempty"`
 	Results  []Value       `json:"results,omitempty"`
 	Targets  []BlockID     `json:"targets,omitempty"`
-	Effects  Effect        `json:"effects,omitempty"`
-	Variadic bool          `json:"variadic,omitempty"`
-	Address  uint64        `json:"address"`
+	// BranchSlots carries explicit ordered (taken, fallthrough) destinations for
+	// conditional OpBranch instructions so external and unresolved arms keep
+	// their exact slot polarity across passes, cold-fragment merging, and SSA.
+	BranchSlots []BranchSlot `json:"branch_slots,omitempty"`
+	Effects     Effect       `json:"effects,omitempty"`
+	Variadic    bool         `json:"variadic,omitempty"`
+	Address     uint64       `json:"address"`
 	// Size is the encoded width of the machine instruction at Address. One
 	// machine instruction can lift to several LowIR instructions; each carries
 	// the same size and bytes. Size is zero for synthetic instructions.

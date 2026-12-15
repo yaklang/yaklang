@@ -75,9 +75,9 @@
       "target: linux/s390x (64-bit, big-endian)",
       "function sub_0x1400 @ 0x1400",
       "block b1 @ 0x1400",
-      "  0x1400  v1:i64 = constant 0xff",
-      "  0x1400  v2:i64 = read_register %r2 [read_register]",
-      "  0x1400  v3:i64 = and v2, v1",
+      "  0x1400  v1:i64 = read_register %r2 [read_register]",
+      "  0x1400  v2:i64 = constant 0xffffffff000000ff",
+      "  0x1400  v3:i64 = and v1, v2",
       "  0x1400  write_register %r2, v3 [write_register]",
       "  0x1406  trap @region-end [may_trap, unknown]"
     ]
@@ -92,9 +92,9 @@
       "target: linux/s390x (64-bit, big-endian)",
       "function sub_0x1500 @ 0x1500",
       "block b1 @ 0x1500",
-      "  0x1500  v1:i64 = constant 0x10",
-      "  0x1500  v2:i64 = read_register %r2 [read_register]",
-      "  0x1500  v3:i64 = or v2, v1",
+      "  0x1500  v1:i64 = read_register %r2 [read_register]",
+      "  0x1500  v2:i64 = constant 0x10",
+      "  0x1500  v3:i64 = or v1, v2",
       "  0x1500  write_register %r2, v3 [write_register]",
       "  0x1506  trap @region-end [may_trap, unknown]"
     ]

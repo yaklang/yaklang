@@ -33,11 +33,15 @@ func (l *lifter) carryBinary(ins instruction, kind core.Opcode, name string) {
 		return
 	}
 	carry := l.carry(ins, bits)
-	operands := []core.Operand{l.value(left), l.value(right), l.value(carry)}
-	result := l.operation(ins, kind, operands, bits, core.EffectNone)
+	carryExt := carry
+	if bits > 1 {
+		carryExt = l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(carry)}, bits, core.EffectNone)
+	}
+	partial := l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, bits, core.EffectNone)
+	result := l.operation(ins, kind, []core.Operand{l.value(partial), l.value(carryExt)}, bits, core.EffectNone)
 	// The carry and overflow outputs depend on the carry input, so the flag
-	// update takes all three values.
-	l.setFlags(ins, name, left, right, result)
+	// update carries left, right, carry-in, and result.
+	l.setFlags(ins, name, left, right, carry, result)
 	l.writePlace(ins, destination, result)
 }
 
@@ -175,26 +179,357 @@ func (l *lifter) accumulatorForBits(bits uint16) string {
 	}
 }
 
-// stringOperation lifts the REP-prefixed string moves and comparisons. The
-// source and destination pointers stay implicit in the machine model, so the
-// whole operation is one intrinsic with a memory effect.
-func (l *lifter) stringOperation(ins instruction) {
-	name := "x86." + lowerOp(ins.inst.Op)
-	operands := []core.Operand{symbolOperand(name)}
-	if hasPrefix(ins, x86asm.PrefixREP) {
-		operands = append(operands, symbolOperand("x86.rep"))
+func (l *lifter) allocBlockID() core.BlockID {
+	id := l.nextBlockID
+	l.nextBlockID++
+	return id
+}
+
+func (l *lifter) switchCurrentBlock(nextID core.BlockID, nextAddr uint64) {
+	l.completedBlocks = append(l.completedBlocks, core.Block{
+		ID:           l.currentBlockID,
+		Address:      l.currentBlockAddr,
+		Instructions: l.instructions,
+	})
+	l.currentBlockID = nextID
+	l.currentBlockAddr = nextAddr
+	l.instructions = make([]core.Instruction, 0, 8)
+}
+
+func hasExplicitNonFlatSegmentPrefix(ins instruction) bool {
+	for _, arg := range ins.inst.Args {
+		if arg == nil {
+			break
+		}
+		if mem, ok := arg.(x86asm.Mem); ok && mem.Segment != 0 {
+			switch mem.Segment {
+			case x86asm.FS, x86asm.GS, x86asm.CS, x86asm.SS:
+				return true
+			}
+		}
 	}
-	effects := core.EffectReadMemory | core.EffectWriteMemory
-	switch ins.inst.Op {
-	case x86asm.MOVSB, x86asm.MOVSW, x86asm.MOVSD, x86asm.MOVSQ,
-		x86asm.STOSB, x86asm.STOSW, x86asm.STOSD, x86asm.STOSQ:
-	case x86asm.SCASB, x86asm.SCASW, x86asm.SCASD, x86asm.SCASQ,
-		x86asm.CMPSB, x86asm.CMPSW, x86asm.CMPSD, x86asm.CMPSQ:
-		effects |= core.EffectWriteRegister
+	for _, p := range ins.inst.Prefix {
+		if p == 0 {
+			break
+		}
+		if p&x86asm.PrefixIgnored != 0 {
+			continue
+		}
+		switch p & 0xff {
+		case x86asm.PrefixFS, x86asm.PrefixGS:
+			return true
+		case x86asm.PrefixES, x86asm.PrefixCS, x86asm.PrefixSS, x86asm.PrefixDS:
+			if p&x86asm.PrefixImplicit == 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasActivePrefix(ins instruction, want x86asm.Prefix) bool {
+	for _, p := range ins.inst.Prefix {
+		if p == 0 {
+			break
+		}
+		if p&x86asm.PrefixIgnored != 0 {
+			continue
+		}
+		if p&0xff == want&0xff {
+			return true
+		}
+	}
+	return false
+}
+
+type stringOpSpec struct {
+	kind     string // "movs", "stos", "lods", "cmps", "scas"
+	elemBits uint16
+}
+
+func classifyStringOp(op x86asm.Op) (stringOpSpec, bool) {
+	switch op {
+	case x86asm.MOVSB:
+		return stringOpSpec{"movs", 8}, true
+	case x86asm.MOVSW:
+		return stringOpSpec{"movs", 16}, true
+	case x86asm.MOVSD:
+		return stringOpSpec{"movs", 32}, true
+	case x86asm.MOVSQ:
+		return stringOpSpec{"movs", 64}, true
+	case x86asm.STOSB:
+		return stringOpSpec{"stos", 8}, true
+	case x86asm.STOSW:
+		return stringOpSpec{"stos", 16}, true
+	case x86asm.STOSD:
+		return stringOpSpec{"stos", 32}, true
+	case x86asm.STOSQ:
+		return stringOpSpec{"stos", 64}, true
+	case x86asm.LODSB:
+		return stringOpSpec{"lods", 8}, true
+	case x86asm.LODSW:
+		return stringOpSpec{"lods", 16}, true
+	case x86asm.LODSD:
+		return stringOpSpec{"lods", 32}, true
+	case x86asm.LODSQ:
+		return stringOpSpec{"lods", 64}, true
+	case x86asm.CMPSB:
+		return stringOpSpec{"cmps", 8}, true
+	case x86asm.CMPSW:
+		return stringOpSpec{"cmps", 16}, true
+	case x86asm.CMPSD:
+		return stringOpSpec{"cmps", 32}, true
+	case x86asm.CMPSQ:
+		return stringOpSpec{"cmps", 64}, true
+	case x86asm.SCASB:
+		return stringOpSpec{"scas", 8}, true
+	case x86asm.SCASW:
+		return stringOpSpec{"scas", 16}, true
+	case x86asm.SCASD:
+		return stringOpSpec{"scas", 32}, true
+	case x86asm.SCASQ:
+		return stringOpSpec{"scas", 64}, true
 	default:
-		effects = core.EffectReadMemory
+		return stringOpSpec{}, false
 	}
-	l.emit(core.OpIntrinsic, operands, nil, nil, effects|core.EffectUnknown, ins.address)
+}
+
+func stringAddrRegisters(addrBits uint16) (src, dst, cnt string) {
+	switch addrBits {
+	case 16:
+		return "si", "di", "cx"
+	case 32:
+		return "esi", "edi", "ecx"
+	default:
+		return "rsi", "rdi", "rcx"
+	}
+}
+
+// stringOperation lifts MOVS/STOS/LODS/CMPS/SCAS (with or without REP/REPE/REPNE).
+// In flat 32/64-bit modes without segment overrides or LOCK, it lowers into an
+// exact step-by-step LowIR loop (load -> store -> advance pointers & count) so
+// overlapping copies, DF direction, 0-trip count==0, and precise fault states
+// match x86 hardware semantics. Segmented 16-bit mode and unmodeled prefixes
+// preserve the side-effecting intrinsic event with a diagnostic.
+func (l *lifter) stringOperation(ins instruction) {
+	spec, okSpec := classifyStringOp(ins.inst.Op)
+	hasRep := hasActivePrefix(ins, x86asm.PrefixREP)
+	hasRepN := hasActivePrefix(ins, x86asm.PrefixREPN)
+
+	emitOpaqueFallback := func(diagReason string) {
+		name := "x86." + lowerOp(ins.inst.Op)
+		operands := []core.Operand{symbolOperand(name)}
+		if hasRep {
+			operands = append(operands, symbolOperand("x86.rep"))
+		} else if hasRepN {
+			operands = append(operands, symbolOperand("x86.repne"))
+		}
+		effects := core.EffectReadMemory | core.EffectWriteMemory
+		switch spec.kind {
+		case "stos":
+			effects = core.EffectWriteMemory
+		case "lods":
+			effects = core.EffectReadMemory | core.EffectWriteRegister
+		case "cmps", "scas":
+			effects = core.EffectReadMemory | core.EffectWriteRegister
+		}
+		l.emit(core.OpIntrinsic, operands, nil, nil, effects|core.EffectUnknown, ins.address)
+		if diagReason != "" {
+			l.diagnostics.add("string-op-unmodeled", fmt.Sprintf("%s at 0x%x: %s", name, ins.address, diagReason))
+		}
+	}
+
+	if !okSpec {
+		emitOpaqueFallback("unrecognized string opcode")
+		return
+	}
+	// 16-bit segmented mode does not use flat addressing; preserve as opaque event.
+	if l.profile.Mode == 16 {
+		emitOpaqueFallback("")
+		return
+	}
+	if hasExplicitNonFlatSegmentPrefix(ins) {
+		emitOpaqueFallback("non-flat segment override prefix is not modeled")
+		return
+	}
+	if hasActivePrefix(ins, x86asm.PrefixLOCK) {
+		emitOpaqueFallback("LOCK prefix on string instruction is invalid/unmodeled")
+		return
+	}
+	if hasRep && hasRepN {
+		emitOpaqueFallback("conflicting REP and REPNE prefixes")
+		return
+	}
+
+	addrBits := l.profile.Bits
+	if ins.inst.AddrSize == 16 || ins.inst.AddrSize == 32 || ins.inst.AddrSize == 64 {
+		addrBits = uint16(ins.inst.AddrSize)
+	}
+	if addrBits == 16 {
+		emitOpaqueFallback("16-bit address-size override on string instruction is unmodeled")
+		return
+	}
+	srcReg, dstReg, cntReg := stringAddrRegisters(addrBits)
+	accReg := l.accumulatorForBits(spec.elemBits)
+	elemBytes := uint64(spec.elemBits / 8)
+
+	// computeStep emits (+elemBytes if DF==0 else -elemBytes) at addrBits width.
+	computeStep := func() core.ValueID {
+		pos := l.constant(ins.address, elemBytes, addrBits)
+		if !l.tracksDF {
+			return pos
+		}
+		df := l.readRegister(ins.address, "df", 1)
+		neg := l.constant(ins.address, uint64(-int64(elemBytes)), addrBits)
+		return l.operation(ins, core.OpSelect, []core.Operand{l.value(df), l.value(neg), l.value(pos)}, addrBits, core.EffectNone)
+	}
+
+	// emitOneStep performs a single element operation in strict hardware order:
+	// memory load(s) -> memory store / flag update -> pointer & count commit.
+	// Returns cmpEqual (i1) for cmps/scas when repeated.
+	emitOneStep := func(withCount bool) core.ValueID {
+		var cmpEq core.ValueID
+		switch spec.kind {
+		case "movs":
+			src := l.readRegister(ins.address, srcReg, addrBits)
+			dst := l.readRegister(ins.address, dstReg, addrBits)
+			var cnt core.ValueID
+			if withCount {
+				cnt = l.readRegister(ins.address, cntReg, addrBits)
+			}
+			val := l.load(ins.address, l.pointerFrom(ins.address, src), spec.elemBits)
+			l.store(ins.address, l.pointerFrom(ins.address, dst), val, spec.elemBits)
+			step := computeStep()
+			nextSrc := l.operation(ins, core.OpAdd, []core.Operand{l.value(src), l.value(step)}, addrBits, core.EffectNone)
+			nextDst := l.operation(ins, core.OpAdd, []core.Operand{l.value(dst), l.value(step)}, addrBits, core.EffectNone)
+			l.writeRegister(ins.address, srcReg, addrBits, nextSrc)
+			l.writeRegister(ins.address, dstReg, addrBits, nextDst)
+			if withCount {
+				one := l.constant(ins.address, 1, addrBits)
+				nextCnt := l.operation(ins, core.OpSub, []core.Operand{l.value(cnt), l.value(one)}, addrBits, core.EffectNone)
+				l.writeRegister(ins.address, cntReg, addrBits, nextCnt)
+			}
+		case "stos":
+			dst := l.readRegister(ins.address, dstReg, addrBits)
+			acc := l.readRegister(ins.address, accReg, spec.elemBits)
+			var cnt core.ValueID
+			if withCount {
+				cnt = l.readRegister(ins.address, cntReg, addrBits)
+			}
+			l.store(ins.address, l.pointerFrom(ins.address, dst), acc, spec.elemBits)
+			step := computeStep()
+			nextDst := l.operation(ins, core.OpAdd, []core.Operand{l.value(dst), l.value(step)}, addrBits, core.EffectNone)
+			l.writeRegister(ins.address, dstReg, addrBits, nextDst)
+			if withCount {
+				one := l.constant(ins.address, 1, addrBits)
+				nextCnt := l.operation(ins, core.OpSub, []core.Operand{l.value(cnt), l.value(one)}, addrBits, core.EffectNone)
+				l.writeRegister(ins.address, cntReg, addrBits, nextCnt)
+			}
+		case "lods":
+			src := l.readRegister(ins.address, srcReg, addrBits)
+			var cnt core.ValueID
+			if withCount {
+				cnt = l.readRegister(ins.address, cntReg, addrBits)
+			}
+			val := l.load(ins.address, l.pointerFrom(ins.address, src), spec.elemBits)
+			l.writeRegister(ins.address, accReg, spec.elemBits, val)
+			step := computeStep()
+			nextSrc := l.operation(ins, core.OpAdd, []core.Operand{l.value(src), l.value(step)}, addrBits, core.EffectNone)
+			l.writeRegister(ins.address, srcReg, addrBits, nextSrc)
+			if withCount {
+				one := l.constant(ins.address, 1, addrBits)
+				nextCnt := l.operation(ins, core.OpSub, []core.Operand{l.value(cnt), l.value(one)}, addrBits, core.EffectNone)
+				l.writeRegister(ins.address, cntReg, addrBits, nextCnt)
+			}
+		case "cmps":
+			src := l.readRegister(ins.address, srcReg, addrBits)
+			dst := l.readRegister(ins.address, dstReg, addrBits)
+			var cnt core.ValueID
+			if withCount {
+				cnt = l.readRegister(ins.address, cntReg, addrBits)
+			}
+			a := l.load(ins.address, l.pointerFrom(ins.address, src), spec.elemBits)
+			b := l.load(ins.address, l.pointerFrom(ins.address, dst), spec.elemBits)
+			l.setFlags(ins, "cmp", a, b)
+			step := computeStep()
+			nextSrc := l.operation(ins, core.OpAdd, []core.Operand{l.value(src), l.value(step)}, addrBits, core.EffectNone)
+			nextDst := l.operation(ins, core.OpAdd, []core.Operand{l.value(dst), l.value(step)}, addrBits, core.EffectNone)
+			l.writeRegister(ins.address, srcReg, addrBits, nextSrc)
+			l.writeRegister(ins.address, dstReg, addrBits, nextDst)
+			if withCount {
+				one := l.constant(ins.address, 1, addrBits)
+				nextCnt := l.operation(ins, core.OpSub, []core.Operand{l.value(cnt), l.value(one)}, addrBits, core.EffectNone)
+				l.writeRegister(ins.address, cntReg, addrBits, nextCnt)
+				cmpEq = l.operation(ins, core.OpEqual, []core.Operand{l.value(a), l.value(b)}, 1, core.EffectNone)
+			}
+		case "scas":
+			dst := l.readRegister(ins.address, dstReg, addrBits)
+			acc := l.readRegister(ins.address, accReg, spec.elemBits)
+			var cnt core.ValueID
+			if withCount {
+				cnt = l.readRegister(ins.address, cntReg, addrBits)
+			}
+			b := l.load(ins.address, l.pointerFrom(ins.address, dst), spec.elemBits)
+			l.setFlags(ins, "cmp", acc, b)
+			step := computeStep()
+			nextDst := l.operation(ins, core.OpAdd, []core.Operand{l.value(dst), l.value(step)}, addrBits, core.EffectNone)
+			l.writeRegister(ins.address, dstReg, addrBits, nextDst)
+			if withCount {
+				one := l.constant(ins.address, 1, addrBits)
+				nextCnt := l.operation(ins, core.OpSub, []core.Operand{l.value(cnt), l.value(one)}, addrBits, core.EffectNone)
+				l.writeRegister(ins.address, cntReg, addrBits, nextCnt)
+				cmpEq = l.operation(ins, core.OpEqual, []core.Operand{l.value(acc), l.value(b)}, 1, core.EffectNone)
+			}
+		}
+		return cmpEq
+	}
+
+	if !hasRep && !hasRepN {
+		emitOneStep(false)
+		return
+	}
+
+	// REP / REPE / REPNE: split into header (cnt==0 guard) -> body -> header / cont.
+	hdrID := l.allocBlockID()
+	bodyID := l.allocBlockID()
+	contID := l.allocBlockID()
+
+	l.emit(core.OpJump, nil, nil, []core.BlockID{hdrID}, core.EffectNone, ins.address)
+	l.switchCurrentBlock(hdrID, ins.address)
+
+	cnt := l.readRegister(ins.address, cntReg, addrBits)
+	zero := l.constant(ins.address, 0, addrBits)
+	done := l.operation(ins, core.OpEqual, []core.Operand{l.value(cnt), l.value(zero)}, 1, core.EffectNone)
+	hdrBranch := core.Instruction{
+		Kind:     core.OpBranch,
+		Operands: []core.Operand{l.value(done)},
+		Address:  ins.address,
+		Size:     l.currentSize,
+	}
+	hdrBranch.SetBranchSlots(core.LocalBranchSlot(contID), core.LocalBranchSlot(bodyID))
+	l.instructions = append(l.instructions, hdrBranch)
+
+	l.switchCurrentBlock(bodyID, ins.address)
+	cmpEq := emitOneStep(true)
+	if (spec.kind == "cmps" || spec.kind == "scas") && cmpEq != 0 {
+		// REPE (PrefixREP) continues while ZF==1 (eq); REPNE (PrefixREPN) continues while ZF==0 (!eq).
+		condBranch := core.Instruction{
+			Kind:     core.OpBranch,
+			Operands: []core.Operand{l.value(cmpEq)},
+			Address:  ins.address,
+			Size:     l.currentSize,
+		}
+		if hasRep {
+			condBranch.SetBranchSlots(core.LocalBranchSlot(hdrID), core.LocalBranchSlot(contID))
+		} else {
+			condBranch.SetBranchSlots(core.LocalBranchSlot(contID), core.LocalBranchSlot(hdrID))
+		}
+		l.instructions = append(l.instructions, condBranch)
+	} else {
+		l.emit(core.OpJump, nil, nil, []core.BlockID{hdrID}, core.EffectNone, ins.address)
+	}
+
+	l.switchCurrentBlock(contID, ins.address+uint64(ins.size))
 }
 
 func lowerOp(op x86asm.Op) string {

@@ -101,11 +101,12 @@ func isTerminator(op ppc64asm.Op) bool {
 		return true
 	}
 	switch name {
-	case "b", "ba", "bc", "bca", "blr", "bclr", "bctrl", "bcctrl", "bcctr",
+	case "b", "ba", "bc", "bca", "bdnz", "bdz", "bdnza", "bdza",
+		"blr", "bclr", "bctrl", "bcctrl", "bcctr",
 		"bctr", "rfi", "trap", "tw", "td", "twi", "tdi":
 		return true
 	}
-	return false
+	return strings.HasPrefix(name, "bd")
 }
 
 func isSystemLike(name string) bool {

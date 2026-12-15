@@ -2,7 +2,10 @@ package x86
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
+	"math"
+	"math/big"
 	"sort"
 	"strings"
 
@@ -33,21 +36,28 @@ type lifter struct {
 	jumpOverThunks   map[uint64]pcThunkInfo
 	pushedPCByTarget map[uint64]uint64
 	skipStackPopAt   map[uint64]bool
-	forcedJumps      map[uint64]uint64
+	decodeErrors     map[uint64]string
+	decodeConflicts  map[uint64]string
 	noReturnTargets  map[uint64]bool
 	readMem          func(uint64, int) ([]byte, bool)
 	regionBytes      []byte
 	regionStart      uint64
+	regionEnd        uint64
 	// jumpTables holds resolved indirect switch jumps for this function.
-	jumpTables   map[uint64]resolvedJumpTable
-	captureIndex map[uint64]uint64
-	capturedKeys map[uint64]core.ValueID
-	nextBlockID  core.BlockID
-	extraBlocks  []core.Block
-	pendingMain  []core.Instruction
-	blockInsts   []instruction
-	blockPos     int
-	relocations  []core.Relocation
+	jumpTables       map[uint64]resolvedJumpTable
+	captureIndex     map[uint64]uint64
+	capturedKeys     map[uint64]core.ValueID
+	nextBlockID      core.BlockID
+	currentBlockID   core.BlockID
+	currentBlockAddr uint64
+	completedBlocks  []core.Block
+	extraBlocks      []core.Block
+	pendingMain      []core.Instruction
+	blockInsts       []instruction
+	blockPos         int
+	relocations      []core.Relocation
+	relocIdx         *relocIndex
+	tracksDF         bool
 }
 
 type place struct {
@@ -59,13 +69,17 @@ type place struct {
 
 func liftFunctions(ctx context.Context, profile Profile, target core.Target, functions []function, blockIDs map[uint64]core.BlockID, prog *decodedProgram, request core.ParseRequest, diagnostics *diagnostics) (*core.LowIR, error) {
 	ir := &core.LowIR{Target: target, Frame: profile.FrameFor(target), Registers: profile.RegistersFor(target), Canary: profile.Canary}
+	var relocIdx *relocIndex
+	if len(request.Relocations) > 0 && useRelocIndex.Load() {
+		relocIdx = newRelocIndex(request.Relocations, activeRelocStats.Load())
+	}
 	for index, functionBody := range functions {
 		if ctx != nil {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
 		}
-		fn, err := liftFunction(ctx, profile, target, functionBody, core.FunctionID(index+1), blockIDs, prog, request, diagnostics)
+		fn, err := liftFunction(ctx, profile, target, functionBody, core.FunctionID(index+1), blockIDs, prog, request, relocIdx, diagnostics)
 		if err != nil {
 			return nil, err
 		}
@@ -74,7 +88,7 @@ func liftFunctions(ctx context.Context, profile Profile, target core.Target, fun
 	return ir, nil
 }
 
-func liftFunction(ctx context.Context, profile Profile, target core.Target, functionBody function, id core.FunctionID, blockIDs map[uint64]core.BlockID, prog *decodedProgram, request core.ParseRequest, diagnostics *diagnostics) (core.Function, error) {
+func liftFunction(ctx context.Context, profile Profile, target core.Target, functionBody function, id core.FunctionID, blockIDs map[uint64]core.BlockID, prog *decodedProgram, request core.ParseRequest, relocIdx *relocIndex, diagnostics *diagnostics) (core.Function, error) {
 	blocks := functionBody.blocks
 	function := core.Function{
 		ID:      id,
@@ -103,20 +117,43 @@ func liftFunction(ctx context.Context, profile Profile, target core.Target, func
 			captureIndex[jt.captureAddr] = jmpAddr
 		}
 	}
-	var forcedJumps map[uint64]uint64
+	var decodeErrors map[uint64]string
+	var decodeConflicts map[uint64]string
 	var jumpOverThunks map[uint64]pcThunkInfo
 	var pushedPCByTarget map[uint64]uint64
 	var regionBytes []byte
 	var regionStart uint64
+	var regionEnd uint64
 	if prog != nil {
-		forcedJumps = prog.forcedJumps
+		decodeErrors = prog.decodeErrors
+		decodeConflicts = prog.decodeConflicts
 		jumpOverThunks = prog.jumpOverThunks
 		regionBytes = prog.regionBytes
 		regionStart = prog.regionStart
+		regionEnd = prog.regionEnd
+		if regionEnd == 0 && len(regionBytes) > 0 {
+			regionEnd = regionStart + uint64(len(regionBytes))
+		}
 		if len(jumpOverThunks) > 0 {
 			pushedPCByTarget = make(map[uint64]uint64, len(jumpOverThunks))
 			for _, info := range jumpOverThunks {
 				pushedPCByTarget[info.target] = info.returnAddr
+			}
+		}
+	}
+	hasStringOp := false
+	hasNonZeroDF := false
+	for i := range blocks {
+		for _, ins := range blocks[i].instructions {
+			switch ins.inst.Op {
+			case x86asm.STD, x86asm.POPF, x86asm.POPFD, x86asm.POPFQ:
+				hasNonZeroDF = true
+			case x86asm.MOVSB, x86asm.MOVSW, x86asm.MOVSD, x86asm.MOVSQ,
+				x86asm.STOSB, x86asm.STOSW, x86asm.STOSD, x86asm.STOSQ,
+				x86asm.LODSB, x86asm.LODSW, x86asm.LODSD, x86asm.LODSQ,
+				x86asm.SCASB, x86asm.SCASW, x86asm.SCASD, x86asm.SCASQ,
+				x86asm.CMPSB, x86asm.CMPSW, x86asm.CMPSD, x86asm.CMPSQ:
+				hasStringOp = true
 			}
 		}
 	}
@@ -130,15 +167,19 @@ func liftFunction(ctx context.Context, profile Profile, target core.Target, func
 		capturedKeys:     capturedKeys,
 		nextBlockID:      core.BlockID(len(blocks) + 1),
 		relocations:      request.Relocations,
-		forcedJumps:      forcedJumps,
+		relocIdx:         relocIdx,
+		decodeErrors:     decodeErrors,
+		decodeConflicts:  decodeConflicts,
 		jumpOverThunks:   jumpOverThunks,
 		pushedPCByTarget: pushedPCByTarget,
 		noReturnTargets:  request.NoReturnTargets,
 		readMem:          request.ReadMemory,
 		regionBytes:      regionBytes,
 		regionStart:      regionStart,
+		regionEnd:        regionEnd,
+		tracksDF:         hasStringOp && hasNonZeroDF,
 	}
-	lifter.pcThunks = findPCThunks(blocks, request.Relocations)
+	lifter.pcThunks = findPCThunks(blocks, request.Relocations, relocIdx)
 	for index, block := range blocks {
 		if index&255 == 0 && ctx != nil {
 			if err := ctx.Err(); err != nil {
@@ -146,9 +187,18 @@ func liftFunction(ctx context.Context, profile Profile, target core.Target, func
 			}
 		}
 		lifter.instructions = make([]core.Instruction, 0, len(block.instructions)*2)
+		lifter.currentBlockID = core.BlockID(index + 1)
+		lifter.currentBlockAddr = block.start
+		lifter.completedBlocks = nil
 		lifter.extraBlocks = nil
 		lifter.pendingMain = nil
 		lifter.blockInsts = block.instructions
+		if index == 0 && lifter.tracksDF {
+			// ABI entry guarantee: DF == 0 at function entry.
+			lifter.currentAddress, lifter.currentSize = block.start, 0
+			dfZero := lifter.constant(block.start, 0, 1)
+			lifter.writeRegister(block.start, "df", 1, dfZero)
+		}
 		for pos, instruction := range block.instructions {
 			lifter.blockPos = pos
 			lifter.lift(instruction)
@@ -174,7 +224,10 @@ func liftFunction(ctx context.Context, profile Profile, target core.Target, func
 				diagnostics.add("block-falls-off-region", fmt.Sprintf("block at 0x%x reaches the end of the decoded region", block.start))
 			}
 		}
-		function.Blocks = append(function.Blocks, core.Block{ID: core.BlockID(index + 1), Address: block.start, Instructions: lifter.instructions})
+		if len(lifter.completedBlocks) > 0 {
+			function.Blocks = append(function.Blocks, lifter.completedBlocks...)
+		}
+		function.Blocks = append(function.Blocks, core.Block{ID: lifter.currentBlockID, Address: lifter.currentBlockAddr, Instructions: lifter.instructions})
 		if len(lifter.extraBlocks) > 0 {
 			function.Blocks = append(function.Blocks, lifter.extraBlocks...)
 		}
@@ -320,7 +373,7 @@ func (l *lifter) lift(ins instruction) {
 			return
 		}
 		l.stringOperation(ins)
-	case x86asm.STOSD, x86asm.SCASD, x86asm.CMPSD:
+	case x86asm.STOSD, x86asm.LODSD, x86asm.SCASD, x86asm.CMPSD:
 		if ins.inst.Op == x86asm.CMPSD && l.liftScalarFP(ins) {
 			return
 		}
@@ -356,7 +409,13 @@ func (l *lifter) lift(ins instruction) {
 		l.bitModify(ins, "btc")
 	case x86asm.RDTSC, x86asm.RDTSCP, x86asm.RDPMC, x86asm.CPUID:
 		l.timestamp(ins)
-	case x86asm.MFENCE, x86asm.LFENCE, x86asm.SFENCE, x86asm.PAUSE:
+	case x86asm.MFENCE, x86asm.LFENCE, x86asm.SFENCE:
+		// Memory fences are resultless observable ordering barriers and must be preserved.
+		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("x86." + x86OpName(ins.inst.Op))}, nil, nil,
+			core.EffectReadMemory|core.EffectWriteMemory|core.EffectVolatile|core.EffectAtomic, ins.address)
+	case x86asm.PAUSE:
+		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("x86.pause")}, nil, nil,
+			core.EffectVolatile, ins.address)
 	case x86asm.MUL:
 		l.multiply(ins)
 	case x86asm.DIV:
@@ -400,9 +459,22 @@ func (l *lifter) lift(ins instruction) {
 			width = 64
 		}
 		l.popIntoRegister(ins, l.profile.Flags, width)
-	case x86asm.CLD, x86asm.STD, x86asm.CLI, x86asm.STI, x86asm.CLC, x86asm.STC, x86asm.CMC:
-		// Direction, interrupt and carry control. They change no register the
-		// decompiler tracks, so the flag write stays visible as an intrinsic.
+	case x86asm.CLC, x86asm.STC, x86asm.CMC:
+		// Carry flag control updates only CF in %rflags (preserving all other bits).
+		l.setFlags(ins, x86OpName(ins.inst.Op))
+	case x86asm.CLD, x86asm.STD:
+		// Direction flag control updates DF (0 for CLD, 1 for STD) without touching
+		// arithmetic flags, and preserves the explicit side-effect intrinsic.
+		if l.tracksDF {
+			dfVal := l.constant(ins.address, 0, 1)
+			if ins.inst.Op == x86asm.STD {
+				dfVal = l.constant(ins.address, 1, 1)
+			}
+			l.writeRegister(ins.address, "df", 1, dfVal)
+		}
+		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("x86." + x86OpName(ins.inst.Op))}, nil, nil,
+			core.EffectWriteRegister, ins.address)
+	case x86asm.CLI, x86asm.STI:
 		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("x86." + x86OpName(ins.inst.Op))}, nil, nil,
 			core.EffectWriteRegister|core.EffectUnknown, ins.address)
 	case x86asm.POPCNT, x86asm.LZCNT, x86asm.TZCNT:
@@ -597,11 +669,66 @@ func (l *lifter) lea(ins instruction) {
 		l.unsupported(ins)
 		return
 	}
-	address := l.address(ins, memory)
+	var address core.ValueID
+	if isPointerLikeLEAMem(memory) {
+		address = l.address(ins, memory)
+	} else {
+		address = l.leaArithmetic(ins, memory)
+	}
 	if destinationBits != l.profile.Bits {
 		address = l.operation(ins, core.OpTruncate, []core.Operand{l.value(address)}, destinationBits, core.EffectNone)
 	}
 	l.writePlace(ins, destination, address)
+}
+
+func isPointerLikeLEAMem(memory x86asm.Mem) bool {
+	if memory.Segment != 0 {
+		return true
+	}
+	switch memory.Base {
+	case x86asm.RIP, x86asm.RSP, x86asm.RBP, x86asm.ESP, x86asm.EBP, x86asm.SP, x86asm.BP:
+		return true
+	}
+	return memory.Base == 0 && memory.Index == 0
+}
+
+// leaArithmetic computes non-frame/non-RIP LEA expressions (e.g. `lea eax, [ecx+edx+1]`,
+// `lea eax, [edx+edx*2]`) as integer arithmetic rather than tainting general integer
+// operands as pointers. If the result is later dereferenced by a memory load/store,
+// downstream pointer recovery still propagates pointer width through OpAdd.
+func (l *lifter) leaArithmetic(ins instruction, memory x86asm.Mem) core.ValueID {
+	bits := l.profile.Bits
+	var result core.ValueID
+	if memory.Base != 0 {
+		if base, ok := l.readAddressRegister(ins, memory.Base); ok {
+			result = base
+		}
+	}
+	if memory.Index != 0 && memory.Scale != 0 {
+		if index, ok := l.readAddressRegister(ins, memory.Index); ok {
+			if memory.Scale > 1 {
+				scale := l.constant(ins.address, uint64(memory.Scale), bits)
+				index = l.operation(ins, core.OpMul, []core.Operand{l.value(index), l.value(scale)}, bits, core.EffectNone)
+			}
+			if result == 0 {
+				result = index
+			} else {
+				result = l.operation(ins, core.OpAdd, []core.Operand{l.value(result), l.value(index)}, bits, core.EffectNone)
+			}
+		}
+	}
+	if memory.Disp != 0 {
+		disp := l.constant(ins.address, uint64(l.signedDisp(memory.Disp)), bits)
+		if result == 0 {
+			result = disp
+		} else {
+			result = l.operation(ins, core.OpAdd, []core.Operand{l.value(result), l.value(disp)}, bits, core.EffectNone)
+		}
+	}
+	if result == 0 {
+		result = l.constant(ins.address, 0, bits)
+	}
+	return result
 }
 
 func (l *lifter) binary(ins instruction, kind core.Opcode, flag string) {
@@ -757,6 +884,31 @@ func (l *lifter) divide(ins instruction, name string) {
 		return
 	}
 	bits := l.argBits(ins, args[0], l.profile.Bits)
+	// Evaluate divisor once before division so memory-operand faults precede #DE
+	// and never re-read memory.
+	if bits == 8 {
+		// 8-bit DIV/IDIV reads 16-bit AX (AH:AL) and commits AH:AL atomically
+		// back into AX, preserving bits [63:16] of RAX.
+		ax := l.readRegister(ins.address, "ax", 16)
+		low := l.operation(ins, core.OpTruncate, []core.Operand{l.value(ax)}, 8, core.EffectNone)
+		sh8 := l.constant(ins.address, 8, 16)
+		hi16 := l.operation(ins, core.OpLShr, []core.Operand{l.value(ax), l.value(sh8)}, 16, core.EffectNone)
+		high := l.operation(ins, core.OpTruncate, []core.Operand{l.value(hi16)}, 8, core.EffectNone)
+		divisor, ok := l.readSource(ins, args[0], 8)
+		if !ok {
+			l.unsupported(ins)
+			return
+		}
+		operands := []core.Operand{l.value(high), l.value(low), l.value(divisor)}
+		quot := l.operation(ins, core.OpIntrinsic, append([]core.Operand{symbolOperand("x86." + name + ".quot")}, operands...), 8, core.EffectMayTrap)
+		rem := l.operation(ins, core.OpIntrinsic, append([]core.Operand{symbolOperand("x86." + name + ".rem")}, operands...), 8, core.EffectMayTrap)
+		quot16 := l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(quot)}, 16, core.EffectNone)
+		rem16 := l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(rem)}, 16, core.EffectNone)
+		remHi := l.operation(ins, core.OpShl, []core.Operand{l.value(rem16), l.value(sh8)}, 16, core.EffectNone)
+		packedAX := l.operation(ins, core.OpOr, []core.Operand{l.value(remHi), l.value(quot16)}, 16, core.EffectNone)
+		l.writeRegister(ins.address, "ax", 16, packedAX)
+		return
+	}
 	quotient, remainder := l.profile.accumulatorNames(bits)
 	low := l.readRegister(ins.address, quotient, bits)
 	high := l.readRegister(ins.address, remainder, bits)
@@ -840,7 +992,7 @@ func (l *lifter) unary(ins instruction, kind core.Opcode, flag string) {
 	result := l.operation(ins, kind, []core.Operand{l.value(value)}, bits, core.EffectNone)
 	l.writePlace(ins, destination, result)
 	if flag != "" {
-		l.setFlags(ins, flag, value)
+		l.setFlags(ins, flag, value, result)
 	}
 }
 
@@ -927,14 +1079,81 @@ func (l *lifter) shift(ins instruction, kind core.Opcode, flag string) {
 		l.unsupported(ins)
 		return
 	}
-	count, ok := l.readSource(ins, args[1], bits)
+	maskVal := uint64(31)
+	if bits == 64 {
+		maskVal = 63
+	}
+	// Constant immediate shift count: apply x86 count mask, preserve flags on
+	// effective count 0, and clamp out-of-width 8/16-bit shifts without UB.
+	if imm, okImm := args[1].(x86asm.Imm); okImm {
+		c := uint64(imm) & maskVal
+		if c == 0 {
+			// Effective count 0: result bits unchanged, flags preserved. Writing
+			// destination preserves 32-bit zero-extension semantics on x86-64.
+			l.writePlace(ins, destination, value)
+			return
+		}
+		if c < uint64(bits) {
+			countVal := l.constant(ins.address, c, bits)
+			result := l.operation(ins, kind, []core.Operand{l.value(value), l.value(countVal)}, bits, core.EffectNone)
+			l.writePlace(ins, destination, result)
+			l.setFlags(ins, flag, value, countVal, result)
+			return
+		}
+		// 8-bit or 16-bit shift with masked count c in [bits, 31]:
+		// SAR fills with sign bit; SHL/SHR produce 0.
+		countVal := l.constant(ins.address, c, bits)
+		var result core.ValueID
+		if kind == core.OpAShr {
+			maxShift := l.constant(ins.address, uint64(bits-1), bits)
+			result = l.operation(ins, core.OpAShr, []core.Operand{l.value(value), l.value(maxShift)}, bits, core.EffectNone)
+		} else {
+			result = l.constant(ins.address, 0, bits)
+		}
+		l.writePlace(ins, destination, result)
+		l.setFlags(ins, flag, value, countVal, result)
+		return
+	}
+	// Dynamic shift count (CL): mask to &31 (8/16/32-bit) or &63 (64-bit),
+	// guard 8/16-bit counts >= bits, and preserve previous flags when c == 0.
+	rawCount, ok := l.readSource(ins, args[1], bits)
 	if !ok {
 		l.unsupported(ins)
 		return
 	}
-	result := l.operation(ins, kind, []core.Operand{l.value(value), l.value(count)}, bits, core.EffectNone)
+	count := rawCount
+	if int(rawCount) > 0 && int(rawCount) < len(l.values) && l.values[rawCount].Bits != bits {
+		count = l.coerce(ins, rawCount, l.values[rawCount].Bits, bits, false)
+	}
+	mask := l.constant(ins.address, maskVal, bits)
+	c := l.operation(ins, core.OpAnd, []core.Operand{l.value(count), l.value(mask)}, bits, core.EffectNone)
+	var result core.ValueID
+	if bits < 32 {
+		safeMask := l.constant(ins.address, uint64(bits-1), bits)
+		safeC := l.operation(ins, core.OpAnd, []core.Operand{l.value(c), l.value(safeMask)}, bits, core.EffectNone)
+		inRange := l.operation(ins, kind, []core.Operand{l.value(value), l.value(safeC)}, bits, core.EffectNone)
+		limit := l.constant(ins.address, uint64(bits), bits)
+		isInRange := l.operation(ins, core.OpULess, []core.Operand{l.value(c), l.value(limit)}, 1, core.EffectNone)
+		var over core.ValueID
+		if kind == core.OpAShr {
+			maxShift := l.constant(ins.address, uint64(bits-1), bits)
+			over = l.operation(ins, core.OpAShr, []core.Operand{l.value(value), l.value(maxShift)}, bits, core.EffectNone)
+		} else {
+			over = l.constant(ins.address, 0, bits)
+		}
+		result = l.operation(ins, core.OpSelect, []core.Operand{l.value(isInRange), l.value(inRange), l.value(over)}, bits, core.EffectNone)
+	} else {
+		result = l.operation(ins, kind, []core.Operand{l.value(value), l.value(c)}, bits, core.EffectNone)
+	}
 	l.writePlace(ins, destination, result)
-	l.setFlags(ins, flag, value, count, result)
+	oldFlags := l.readRegister(ins.address, l.profile.Flags, l.profile.Bits)
+	newFlags := l.operation(ins, core.OpIntrinsic, []core.Operand{
+		symbolOperand("flags." + flag), l.value(value), l.value(c), l.value(result),
+	}, l.profile.Bits, core.EffectWriteRegister)
+	zero := l.constant(ins.address, 0, bits)
+	isZero := l.operation(ins, core.OpEqual, []core.Operand{l.value(c), l.value(zero)}, 1, core.EffectNone)
+	mergedFlags := l.operation(ins, core.OpSelect, []core.Operand{l.value(isZero), l.value(oldFlags), l.value(newFlags)}, l.profile.Bits, core.EffectNone)
+	l.writeRegister(ins.address, l.profile.Flags, l.profile.Bits, mergedFlags)
 }
 
 func (l *lifter) doubleShift(ins instruction, left bool) {
@@ -1181,37 +1400,48 @@ func (l *lifter) jump(ins instruction) {
 	l.emit(core.OpJump, []core.Operand{l.value(value)}, nil, nil, core.EffectUnknown, ins.address)
 }
 
-func (l *lifter) branch(ins instruction) {
-	if forcedTarget, ok := l.forcedJumps[ins.address]; ok {
-		if bid, okBlock := l.blockIDs[forcedTarget]; okBlock {
-			l.emit(core.OpJump, nil, nil, []core.BlockID{bid}, core.EffectNone, ins.address)
-			return
-		}
-		l.emit(core.OpJump, []core.Operand{l.pointerOperand(forcedTarget)}, nil, nil, core.EffectUnknown, ins.address)
-		return
+func (l *lifter) resolveBranchSlot(addr uint64, selfStart, selfEnd uint64) core.BranchSlot {
+	if bid, ok := l.blockIDs[addr]; ok {
+		return core.LocalBranchSlot(bid)
 	}
+	if reason := l.decodeConflicts[addr]; reason != "" {
+		return core.UnresolvedBranchSlot("decode-conflict:"+reason, addr)
+	}
+	if reason := l.decodeErrors[addr]; reason != "" {
+		return core.UnresolvedBranchSlot("decode-error:"+reason, addr)
+	}
+	if addr > selfStart && addr < selfEnd {
+		return core.UnresolvedBranchSlot("mid-instruction-self", addr)
+	}
+	if l.regionEnd > l.regionStart && addr >= l.regionStart && addr < l.regionEnd {
+		return core.UnresolvedBranchSlot("undecoded-local", addr)
+	}
+	return core.ExternalBranchSlot(addr, "")
+}
+
+func (l *lifter) branch(ins instruction) {
 	condition := l.condition(ins)
 	if condition == 0 {
 		return
 	}
-	operands := []core.Operand{l.value(condition)}
-	var targets []core.BlockID
+	selfEnd := ins.address + uint64(ins.size)
+	takenSlot := core.UnresolvedBranchSlot("indirect-or-missing-target", 0)
 	if target, ok := directTarget(ins); ok {
-		if block, ok := l.blockIDs[target]; ok {
-			targets = append(targets, block)
-		} else {
-			operands = append(operands, l.pointerOperand(target))
-		}
+		takenSlot = l.resolveBranchSlot(target, ins.address, selfEnd)
 	}
-	next := ins.address + uint64(ins.size)
-	if block, ok := l.blockIDs[next]; ok && !containsBlock(targets, block) {
-		targets = append(targets, block)
+	fallSlot := l.resolveBranchSlot(selfEnd, ins.address, selfEnd)
+	operands := []core.Operand{l.value(condition)}
+	if takenSlot.Kind != core.BranchSlotLocal && takenSlot.Address != 0 {
+		operands = append(operands, l.pointerOperand(takenSlot.Address))
 	}
-	effects := core.EffectNone
-	if len(targets) == 0 {
-		effects = core.EffectUnknown
+	inst := core.Instruction{
+		Kind:     core.OpBranch,
+		Operands: operands,
+		Address:  ins.address,
+		Size:     l.currentSize,
 	}
-	l.emit(core.OpBranch, operands, nil, targets, effects, ins.address)
+	inst.SetBranchSlots(takenSlot, fallSlot)
+	l.instructions = append(l.instructions, inst)
 }
 
 func (l *lifter) call(ins instruction) {
@@ -1236,7 +1466,7 @@ func (l *lifter) call(ins instruction) {
 			l.hasPushedPC = true
 			return
 		}
-		if len(l.relocations) == 0 || !hasRelocInRange(l.relocations, ins.address, next) {
+		if len(l.relocations) == 0 || !l.hasRelocIn(ins.address, next) {
 			if regName, bits, isThunk := detectGetPCThunk(l.profile, target, l.readMem, l.regionBytes, l.regionStart); isThunk {
 				val := l.pointerConstant(ins.address, next)
 				l.writeRegister(ins.address, regName, bits, val)
@@ -1436,19 +1666,272 @@ func (l *lifter) readSource(ins instruction, arg x86asm.Arg, bits uint16) (core.
 	}
 }
 
-func (l *lifter) resolveRIPReloc(ins instruction) (uint64, bool) {
-	start := ins.address
+type ripRelocKind uint8
+
+const (
+	ripRelocNone ripRelocKind = iota
+	ripRelocConcrete
+	ripRelocSymbolic
+)
+
+type ripRelocResult struct {
+	kind   ripRelocKind
+	addr   uint64
+	symbol string
+}
+
+// ripDisp32Address computes the virtual address P of the 4-byte RIP-relative
+// disp32 field inside ins, accounting for any trailing immediate operand bytes
+// (such as `cmp byte ptr [rip+disp32], imm8` where end-P == 5).
+func (l *lifter) ripDisp32Address(ins instruction, memory x86asm.Mem) (uint64, bool) {
+	if ins.size < 6 {
+		return 0, false
+	}
 	end := ins.address + uint64(ins.size)
-	for _, rel := range l.relocations {
-		if rel.Address < start || rel.Address >= end || rel.Value == 0 {
-			continue
-		}
-		switch rel.Type {
-		case "R_X86_64_PC32", "R_X86_64_PLT32", "R_X86_64_GOTPCREL", "R_X86_64_GOTPCRELX", "R_X86_64_REX_GOTPCRELX":
-			return uint64(int64(rel.Value) + int64(end-rel.Address)), true
+	immBytes := l.ripTrailingImmBytes(ins)
+	if uint64(4+immBytes) >= uint64(ins.size) {
+		return 0, false
+	}
+	p := end - 4 - uint64(immBytes)
+	if p < ins.address+2 || p+4 > end {
+		return 0, false
+	}
+	if l.regionEnd > l.regionStart && ins.address >= l.regionStart && end <= l.regionEnd {
+		off := int(p - l.regionStart)
+		if off >= 0 && off+4 <= len(l.regionBytes) {
+			encoded := int32(binary.LittleEndian.Uint32(l.regionBytes[off : off+4]))
+			if encoded != int32(memory.Disp) {
+				// Fallback scan in raw bytes if an exotic prefix/opcode had different imm width.
+				for _, candImm := range []uint64{0, 1, 2, 4} {
+					if 4+candImm >= uint64(ins.size) {
+						continue
+					}
+					cp := end - 4 - candImm
+					if cp < ins.address+2 {
+						continue
+					}
+					coff := int(cp - l.regionStart)
+					if coff >= 0 && coff+4 <= len(l.regionBytes) && int32(binary.LittleEndian.Uint32(l.regionBytes[coff:coff+4])) == int32(memory.Disp) {
+						return cp, true
+					}
+				}
+			}
 		}
 	}
-	return 0, false
+	return p, true
+}
+
+func (l *lifter) ripTrailingImmBytes(ins instruction) uint64 {
+	hasImm := false
+	for _, arg := range ins.inst.Args {
+		if arg == nil {
+			break
+		}
+		if _, ok := arg.(x86asm.Imm); ok {
+			hasImm = true
+			break
+		}
+	}
+	if !hasImm {
+		return 0
+	}
+	end := ins.address + uint64(ins.size)
+	if l.regionEnd > l.regionStart && ins.address >= l.regionStart && end <= l.regionEnd {
+		raw := l.regionBytes[ins.address-l.regionStart : end-l.regionStart]
+		idx := 0
+		has66 := false
+		hasRexW := false
+		for idx < len(raw) {
+			b := raw[idx]
+			switch b {
+			case 0x66:
+				has66 = true
+				idx++
+			case 0x67, 0x26, 0x2e, 0x36, 0x3e, 0x64, 0x65, 0xf0, 0xf2, 0xf3:
+				idx++
+			default:
+				if b >= 0x40 && b <= 0x4f {
+					if b&0x08 != 0 {
+						hasRexW = true
+					}
+					idx++
+					continue
+				}
+				goto donePrefix
+			}
+		}
+	donePrefix:
+		if idx < len(raw) {
+			op := raw[idx]
+			switch op {
+			case 0xd0, 0xd1:
+				return 0
+			case 0x80, 0x83, 0xc0, 0xc1, 0xc6, 0xf6, 0x6b:
+				return 1
+			case 0x81, 0xc7, 0xf7, 0x69:
+				if has66 && !hasRexW {
+					return 2
+				}
+				return 4
+			case 0x0f:
+				return 1
+			}
+		}
+	}
+	switch ins.inst.MemBytes {
+	case 1:
+		return 1
+	case 2:
+		return 2
+	default:
+		if ins.inst.DataSize == 8 {
+			return 1
+		}
+		if ins.inst.DataSize == 16 {
+			return 2
+		}
+		return 4
+	}
+}
+
+func (l *lifter) hasRelocIn(start, end uint64) bool {
+	if l.relocIdx != nil {
+		return l.relocIdx.hasInRange(start, end)
+	}
+	return hasRelocInRange(l.relocations, start, end)
+}
+
+func (l *lifter) resolveRIPReloc(ins instruction, memory x86asm.Mem) ripRelocResult {
+	start := ins.address
+	end := ins.address + uint64(ins.size)
+	dispAddr, hasDispAddr := l.ripDisp32Address(ins, memory)
+	var candidates []core.Relocation
+	if l.relocIdx != nil {
+		candidates = l.relocIdx.rangeForInstruction(start, end, dispAddr, hasDispAddr)
+	} else {
+		candidates = l.relocations
+		if s := activeRelocStats.Load(); s != nil {
+			s.Queries++
+		}
+	}
+	var firstMatch core.Relocation
+	matchCount := 0
+	var stats *RelocLookupStats
+	if l.relocIdx != nil {
+		stats = l.relocIdx.stats
+	} else {
+		stats = activeRelocStats.Load()
+	}
+	for _, rel := range candidates {
+		if stats != nil {
+			stats.CandidateVisits++
+		}
+		if rel.Address < start || rel.Address >= end {
+			if stats != nil {
+				stats.FilteredItems++
+			}
+			continue
+		}
+		fieldWidth := uint64(rel.EffectiveWidth())
+		if fieldWidth == 0 {
+			fieldWidth = 4
+		}
+		if rel.Address+fieldWidth > end {
+			l.diagnostics.add("reloc-out-of-bounds", fmt.Sprintf("relocation at 0x%x (width %d) exceeds instruction [0x%x,0x%x)", rel.Address, fieldWidth, start, end))
+			if !hasDispAddr || (rel.Address < dispAddr+4 && rel.Address+fieldWidth > dispAddr) {
+				return ripRelocResult{kind: ripRelocSymbolic, symbol: rel.Symbol}
+			}
+			if stats != nil {
+				stats.FilteredItems++
+			}
+			continue
+		}
+		if hasDispAddr {
+			if rel.Address != dispAddr {
+				// Relocation targets another operand field (e.g., trailing immediate).
+				if stats != nil {
+					stats.FilteredItems++
+				}
+				continue
+			}
+			if fieldWidth != 4 {
+				l.diagnostics.add("reloc-width-mismatch", fmt.Sprintf("relocation at 0x%x has width %d for 4-byte RIP disp32", rel.Address, fieldWidth))
+				return ripRelocResult{kind: ripRelocSymbolic, symbol: rel.Symbol}
+			}
+		}
+		if matchCount == 0 {
+			firstMatch = rel
+		}
+		matchCount++
+	}
+	if matchCount == 0 {
+		return ripRelocResult{kind: ripRelocNone}
+	}
+	if matchCount > 1 {
+		l.diagnostics.add("reloc-conflict", fmt.Sprintf("multiple conflicting relocations (%d) at 0x%x", matchCount, firstMatch.Address))
+		return ripRelocResult{kind: ripRelocSymbolic, symbol: firstMatch.Symbol}
+	}
+	rel := firstMatch
+	switch rel.Type {
+	case "R_X86_64_PC32", "R_X86_64_PLT32":
+	case "R_X86_64_GOTPCREL", "R_X86_64_GOTPCRELX", "R_X86_64_REX_GOTPCRELX":
+		if rel.State != core.RelocStateResolved {
+			l.diagnostics.add("reloc-unresolved", fmt.Sprintf("unresolved GOT relocation %s for %q at 0x%x", rel.Type, rel.Symbol, rel.Address))
+			return ripRelocResult{kind: ripRelocSymbolic, symbol: rel.Symbol}
+		}
+	default:
+		l.diagnostics.add("reloc-unsupported", fmt.Sprintf("unsupported RIP relocation type %q at 0x%x", rel.Type, rel.Address))
+		return ripRelocResult{kind: ripRelocSymbolic, symbol: rel.Symbol}
+	}
+	if !rel.IsResolved() {
+		l.diagnostics.add("reloc-unresolved", fmt.Sprintf("unresolved relocation %s for %q at 0x%x", rel.Type, rel.Symbol, rel.Address))
+		return ripRelocResult{kind: ripRelocSymbolic, symbol: rel.Symbol}
+	}
+	// Fast path: exact integer arithmetic with zero heap allocations when S+A
+	// does not represent a wrapped negative value. Falls back to big.Int for
+	// negative-addend wraparound near MaxUint64.
+	if !(rel.HasAddend && rel.Addend < 0 && rel.Value > math.MaxUint64-uint64(-rel.Addend)) {
+		if rel.Value >= rel.Address {
+			diff := rel.Value - rel.Address
+			if diff > math.MaxInt32 {
+				l.diagnostics.add("reloc-overflow", fmt.Sprintf("PC32 relocation displacement overflow at 0x%x: disp=%d outside int32", rel.Address, diff))
+				return ripRelocResult{kind: ripRelocSymbolic, symbol: rel.Symbol}
+			}
+			if end > math.MaxUint64-diff {
+				l.diagnostics.add("reloc-overflow", fmt.Sprintf("PC32 relocation target address overflow at 0x%x", rel.Address))
+				return ripRelocResult{kind: ripRelocSymbolic, symbol: rel.Symbol}
+			}
+			return ripRelocResult{kind: ripRelocConcrete, addr: end + diff, symbol: rel.Symbol}
+		}
+		diff := rel.Address - rel.Value
+		if diff > uint64(1)<<31 {
+			l.diagnostics.add("reloc-overflow", fmt.Sprintf("PC32 relocation displacement overflow at 0x%x: disp=-%d outside int32", rel.Address, diff))
+			return ripRelocResult{kind: ripRelocSymbolic, symbol: rel.Symbol}
+		}
+		if end < diff {
+			l.diagnostics.add("reloc-overflow", fmt.Sprintf("PC32 relocation target address overflow at 0x%x", rel.Address))
+			return ripRelocResult{kind: ripRelocSymbolic, symbol: rel.Symbol}
+		}
+		return ripRelocResult{kind: ripRelocConcrete, addr: end - diff, symbol: rel.Symbol}
+	}
+	// Exact big-int fallback for signed-underflow wraparound around 0 / MaxUint64.
+	sPlusA := big.NewInt(int64(rel.Value))
+	pBig := new(big.Int).SetUint64(rel.Address)
+	disp := new(big.Int).Sub(sPlusA, pBig)
+	min32 := big.NewInt(math.MinInt32)
+	max32 := big.NewInt(math.MaxInt32)
+	if disp.Cmp(min32) < 0 || disp.Cmp(max32) > 0 {
+		l.diagnostics.add("reloc-overflow", fmt.Sprintf("PC32 relocation displacement overflow at 0x%x: disp=%s outside int32", rel.Address, disp.String()))
+		return ripRelocResult{kind: ripRelocSymbolic, symbol: rel.Symbol}
+	}
+	endBig := new(big.Int).SetUint64(end)
+	target := new(big.Int).Add(endBig, disp)
+	max64 := new(big.Int).SetUint64(math.MaxUint64)
+	if target.Sign() < 0 || target.Cmp(max64) > 0 {
+		l.diagnostics.add("reloc-overflow", fmt.Sprintf("PC32 relocation target address overflow at 0x%x: target=%s", rel.Address, target.String()))
+		return ripRelocResult{kind: ripRelocSymbolic, symbol: rel.Symbol}
+	}
+	return ripRelocResult{kind: ripRelocConcrete, addr: target.Uint64(), symbol: rel.Symbol}
 }
 
 // signedDisp sign-extends one displacement according to address mode width.
@@ -1465,13 +1948,25 @@ func (l *lifter) signedDisp(disp int64) int64 {
 func (l *lifter) address(ins instruction, memory x86asm.Mem) core.ValueID {
 	var result core.ValueID
 	if memory.Base == x86asm.RIP {
-		target := ins.address + uint64(ins.size) + uint64(l.signedDisp(memory.Disp))
-		if memory.Disp == 0 && len(l.relocations) > 0 {
-			if resolved, ok := l.resolveRIPReloc(ins); ok {
-				target = resolved
+		if len(l.relocations) > 0 {
+			resolved := l.resolveRIPReloc(ins, memory)
+			switch resolved.kind {
+			case ripRelocConcrete:
+				result = l.pointerConstant(ins.address, resolved.addr)
+			case ripRelocSymbolic:
+				symName := resolved.symbol
+				if symName == "" {
+					symName = fmt.Sprintf("reloc_0x%x", ins.address)
+				}
+				ptr := l.newValue(core.TypePointer, l.profile.Bits)
+				l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("x86.reloc." + symName)}, []core.Value{ptr}, nil, core.EffectUnknown, ins.address)
+				result = ptr.ID
 			}
 		}
-		result = l.pointerConstant(ins.address, target)
+		if result == 0 {
+			target := ins.address + uint64(ins.size) + uint64(l.signedDisp(memory.Disp))
+			result = l.pointerConstant(ins.address, target)
+		}
 	} else if memory.Base != 0 {
 		base, ok := l.readAddressRegister(ins, memory.Base)
 		if ok {
@@ -1782,14 +2277,12 @@ func opAtAddress(blocks []block, target uint64) x86asm.Op {
 // it when that instruction pops the value back. Relocated calls inside unlinked
 // object files (.o/.obj) have raw encoding `E8 00 00 00 00` plus a relocation
 // record at ins.address+1 and must never be mistaken for a PIC PC thunk.
-func findPCThunks(blocks []block, relocations []core.Relocation) map[uint64]bool {
+func findPCThunks(blocks []block, relocations []core.Relocation, relocIdx *relocIndex) map[uint64]bool {
 	hasRelocIn := func(start, end uint64) bool {
-		for _, rel := range relocations {
-			if rel.Address >= start && rel.Address < end {
-				return true
-			}
+		if relocIdx != nil {
+			return relocIdx.hasInRange(start, end)
 		}
-		return false
+		return hasRelocInRange(relocations, start, end)
 	}
 	var result map[uint64]bool
 	for _, current := range blocks {

@@ -36,8 +36,41 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 		}
 		destination := registerName(ins.operands[0].register)
 		source := l.readRegister(ins.address, registerName(ins.operands[1].register), bits)
-		count := l.constant(ins.address, uint64(ins.operands[2].immediat), bits)
-		result := l.operation(ins, kind, []core.Operand{l.value(source), l.value(count)}, bits, core.EffectNone)
+		isWord := bits == 64 && (ins.op == "sll" || ins.op == "srl" || ins.op == "sra")
+		opBits := bits
+		if isWord {
+			opBits = 32
+			source = l.operation(ins, core.OpTruncate, []core.Operand{l.value(source)}, 32, core.EffectNone)
+		}
+		count := l.constant(ins.address, uint64(ins.operands[2].immediat), opBits)
+		result := l.operation(ins, kind, []core.Operand{l.value(source), l.value(count)}, opBits, core.EffectNone)
+		if isWord {
+			result = l.operation(ins, core.OpSignExtend, []core.Operand{l.value(result)}, bits, core.EffectNone)
+		}
+		l.writeRegister(ins.address, destination, bits, result)
+		return result, true
+	case "rotr", "drotr", "drotr32":
+		if len(ins.operands) != 3 {
+			return 0, false
+		}
+		destination := registerName(ins.operands[0].register)
+		source := l.readRegister(ins.address, registerName(ins.operands[1].register), bits)
+		isWord := bits == 64 && ins.op == "rotr"
+		opBits := bits
+		if isWord {
+			opBits = 32
+			source = l.operation(ins, core.OpTruncate, []core.Operand{l.value(source)}, 32, core.EffectNone)
+		}
+		c := uint64(ins.operands[2].immediat) & uint64(opBits-1)
+		result := source
+		if c != 0 {
+			lo := l.operation(ins, core.OpLShr, []core.Operand{l.value(source), l.value(l.constant(ins.address, c, opBits))}, opBits, core.EffectNone)
+			hi := l.operation(ins, core.OpShl, []core.Operand{l.value(source), l.value(l.constant(ins.address, uint64(opBits)-c, opBits))}, opBits, core.EffectNone)
+			result = l.operation(ins, core.OpOr, []core.Operand{l.value(lo), l.value(hi)}, opBits, core.EffectNone)
+		}
+		if isWord {
+			result = l.operation(ins, core.OpSignExtend, []core.Operand{l.value(result)}, bits, core.EffectNone)
+		}
 		l.writeRegister(ins.address, destination, bits, result)
 		return result, true
 	case "sllv", "srlv", "srav", "dsllv", "dsrlv", "dsrav":
@@ -47,7 +80,59 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 		destination := registerName(ins.operands[0].register)
 		source := l.readRegister(ins.address, registerName(ins.operands[1].register), bits)
 		count := l.readRegister(ins.address, registerName(ins.operands[2].register), bits)
-		result := l.operation(ins, kind, []core.Operand{l.value(source), l.value(count)}, bits, core.EffectNone)
+		isWord := bits == 64 && (ins.op == "sllv" || ins.op == "srlv" || ins.op == "srav")
+		opBits := bits
+		if isWord {
+			opBits = 32
+			source = l.operation(ins, core.OpTruncate, []core.Operand{l.value(source)}, 32, core.EffectNone)
+			count = l.operation(ins, core.OpTruncate, []core.Operand{l.value(count)}, 32, core.EffectNone)
+		}
+		mask := l.constant(ins.address, uint64(opBits-1), opBits)
+		count = l.operation(ins, core.OpAnd, []core.Operand{l.value(count), l.value(mask)}, opBits, core.EffectNone)
+		result := l.operation(ins, kind, []core.Operand{l.value(source), l.value(count)}, opBits, core.EffectNone)
+		if isWord {
+			result = l.operation(ins, core.OpSignExtend, []core.Operand{l.value(result)}, bits, core.EffectNone)
+		}
+		l.writeRegister(ins.address, destination, bits, result)
+		return result, true
+	case "rotrv", "drotrv":
+		if len(ins.operands) != 3 {
+			return 0, false
+		}
+		destination := registerName(ins.operands[0].register)
+		source := l.readRegister(ins.address, registerName(ins.operands[1].register), bits)
+		count := l.readRegister(ins.address, registerName(ins.operands[2].register), bits)
+		isWord := bits == 64 && ins.op == "rotrv"
+		opBits := bits
+		if isWord {
+			opBits = 32
+			source = l.operation(ins, core.OpTruncate, []core.Operand{l.value(source)}, 32, core.EffectNone)
+			count = l.operation(ins, core.OpTruncate, []core.Operand{l.value(count)}, 32, core.EffectNone)
+		}
+		mask := l.constant(ins.address, uint64(opBits-1), opBits)
+		c := l.operation(ins, core.OpAnd, []core.Operand{l.value(count), l.value(mask)}, opBits, core.EffectNone)
+		inv := l.operation(ins, core.OpSub, []core.Operand{l.value(l.constant(ins.address, uint64(opBits), opBits)), l.value(c)}, opBits, core.EffectNone)
+		inv = l.operation(ins, core.OpAnd, []core.Operand{l.value(inv), l.value(mask)}, opBits, core.EffectNone)
+		lo := l.operation(ins, core.OpLShr, []core.Operand{l.value(source), l.value(c)}, opBits, core.EffectNone)
+		hi := l.operation(ins, core.OpShl, []core.Operand{l.value(source), l.value(inv)}, opBits, core.EffectNone)
+		result := l.operation(ins, core.OpOr, []core.Operand{l.value(lo), l.value(hi)}, opBits, core.EffectNone)
+		if isWord {
+			result = l.operation(ins, core.OpSignExtend, []core.Operand{l.value(result)}, bits, core.EffectNone)
+		}
+		l.writeRegister(ins.address, destination, bits, result)
+		return result, true
+	case "seb", "seh":
+		if len(ins.operands) != 2 {
+			return 0, false
+		}
+		destination := registerName(ins.operands[0].register)
+		source := l.readRegister(ins.address, registerName(ins.operands[1].register), bits)
+		w := uint16(8)
+		if ins.op == "seh" {
+			w = 16
+		}
+		narrow := l.operation(ins, core.OpTruncate, []core.Operand{l.value(source)}, w, core.EffectNone)
+		result := l.operation(ins, core.OpSignExtend, []core.Operand{l.value(narrow)}, bits, core.EffectNone)
 		l.writeRegister(ins.address, destination, bits, result)
 		return result, true
 	case "mfhi", "mflo":
@@ -87,7 +172,7 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 		}
 		l.writeRegister(ins.address, register, bits, value)
 		return value, true
-	case "ext", "dext", "ins", "dins":
+	case "ext", "dext", "dextm", "dextu", "ins", "dins", "dinsm", "dinsu":
 		if len(ins.operands) != 4 {
 			return 0, false
 		}
@@ -99,8 +184,11 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 			return 0, false
 		}
 		mask := uint64(1)<<uint(size) - 1
+		if size == 64 {
+			mask = ^uint64(0)
+		}
 		shift := l.constant(ins.address, uint64(position), bits)
-		if ins.op == "ext" || ins.op == "dext" {
+		if ins.op == "ext" || ins.op == "dext" || ins.op == "dextm" || ins.op == "dextu" {
 			shifted := l.operation(ins, core.OpLShr, []core.Operand{l.value(source), l.value(shift)}, bits, core.EffectNone)
 			field := l.constant(ins.address, mask, bits)
 			result := l.operation(ins, core.OpAnd, []core.Operand{l.value(shifted), l.value(field)}, bits, core.EffectNone)
@@ -122,16 +210,78 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 		}
 		left := l.readRegister(ins.address, registerName(ins.operands[0].register), bits)
 		right := l.readRegister(ins.address, registerName(ins.operands[1].register), bits)
-		low := l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, bits, core.EffectNone)
-		high := l.operation(ins, core.OpIntrinsic, []core.Operand{
-			symbolOperand("mips." + ins.op + ".hi"), l.value(left), l.value(right),
-		}, bits, core.EffectNone)
-		l.writeRegister(ins.address, "lo", bits, low)
-		l.writeRegister(ins.address, "hi", bits, high)
-		return low, true
-	case "movz", "movn", "movt", "movf":
-		// A conditional move: the destination keeps its value when the
-		// condition is false, so the operation stays visible as an intrinsic.
+		switch ins.op {
+		case "div", "divu", "ddiv", "ddivu":
+			isWord := bits == 64 && (ins.op == "div" || ins.op == "divu")
+			opBits := bits
+			lval, rval := left, right
+			if isWord {
+				opBits = 32
+				lval = l.operation(ins, core.OpTruncate, []core.Operand{l.value(left)}, 32, core.EffectNone)
+				rval = l.operation(ins, core.OpTruncate, []core.Operand{l.value(right)}, 32, core.EffectNone)
+			}
+			quot := l.operation(ins, kind, []core.Operand{l.value(lval), l.value(rval)}, opBits, core.EffectNone)
+			prod := l.operation(ins, core.OpMul, []core.Operand{l.value(quot), l.value(rval)}, opBits, core.EffectNone)
+			rem := l.operation(ins, core.OpSub, []core.Operand{l.value(lval), l.value(prod)}, opBits, core.EffectNone)
+			low, high := quot, rem
+			if isWord {
+				low = l.operation(ins, core.OpSignExtend, []core.Operand{l.value(quot)}, bits, core.EffectNone)
+				high = l.operation(ins, core.OpSignExtend, []core.Operand{l.value(rem)}, bits, core.EffectNone)
+			}
+			l.writeRegister(ins.address, "lo", bits, low)
+			l.writeRegister(ins.address, "hi", bits, high)
+			return low, true
+		case "mult", "multu":
+			extOp := core.OpSignExtend
+			if ins.op == "multu" {
+				extOp = core.OpZeroExtend
+			}
+			l32, r32 := left, right
+			if bits == 64 {
+				l32 = l.operation(ins, core.OpTruncate, []core.Operand{l.value(left)}, 32, core.EffectNone)
+				r32 = l.operation(ins, core.OpTruncate, []core.Operand{l.value(right)}, 32, core.EffectNone)
+			}
+			lw := l.operation(ins, extOp, []core.Operand{l.value(l32)}, 64, core.EffectNone)
+			rw := l.operation(ins, extOp, []core.Operand{l.value(r32)}, 64, core.EffectNone)
+			prod := l.operation(ins, core.OpMul, []core.Operand{l.value(lw), l.value(rw)}, 64, core.EffectNone)
+			lo32 := l.operation(ins, core.OpTruncate, []core.Operand{l.value(prod)}, 32, core.EffectNone)
+			hiShifted := l.operation(ins, core.OpLShr, []core.Operand{l.value(prod), l.value(l.constant(ins.address, 32, 64))}, 64, core.EffectNone)
+			hi32 := l.operation(ins, core.OpTruncate, []core.Operand{l.value(hiShifted)}, 32, core.EffectNone)
+			low, high := lo32, hi32
+			if bits == 64 {
+				low = l.operation(ins, core.OpSignExtend, []core.Operand{l.value(lo32)}, 64, core.EffectNone)
+				high = l.operation(ins, core.OpSignExtend, []core.Operand{l.value(hi32)}, 64, core.EffectNone)
+			}
+			l.writeRegister(ins.address, "lo", bits, low)
+			l.writeRegister(ins.address, "hi", bits, high)
+			return low, true
+		default:
+			low := l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, bits, core.EffectNone)
+			high := l.operation(ins, core.OpIntrinsic, []core.Operand{
+				symbolOperand("mips." + ins.op + ".hi"), l.value(left), l.value(right),
+			}, bits, core.EffectNone)
+			l.writeRegister(ins.address, "lo", bits, low)
+			l.writeRegister(ins.address, "hi", bits, high)
+			return low, true
+		}
+	case "movz", "movn":
+		if len(ins.operands) != 3 {
+			return 0, false
+		}
+		destination := registerName(ins.operands[0].register)
+		source := l.readRegister(ins.address, registerName(ins.operands[1].register), bits)
+		condReg := l.readRegister(ins.address, registerName(ins.operands[2].register), bits)
+		oldVal := l.readRegister(ins.address, destination, bits)
+		zero := l.constant(ins.address, 0, bits)
+		cond := l.operation(ins, core.OpEqual, []core.Operand{l.value(condReg), l.value(zero)}, 1, core.EffectNone)
+		if ins.op == "movn" {
+			cond = l.operation(ins, core.OpNot, []core.Operand{l.value(cond)}, 1, core.EffectNone)
+		}
+		result := l.operation(ins, core.OpSelect, []core.Operand{l.value(cond), l.value(source), l.value(oldVal)}, bits, core.EffectNone)
+		l.writeRegister(ins.address, destination, bits, result)
+		return result, true
+	case "movt", "movf":
+		// Floating-point conditional move keeps its FP flag opaque.
 		if len(ins.operands) != 3 {
 			return 0, false
 		}
@@ -266,6 +416,10 @@ func (l *lifter) store(ins instruction) {
 		return
 	}
 	value := l.readRegister(ins.address, source, l.profile.Bits)
+	width := accessWidth(ins.op, l.profile)
+	if width > 0 && width < l.profile.Bits {
+		value = l.operation(ins, core.OpTruncate, []core.Operand{l.value(value)}, width, core.EffectNone)
+	}
 	l.storeValue(ins.address, pointer, value)
 }
 

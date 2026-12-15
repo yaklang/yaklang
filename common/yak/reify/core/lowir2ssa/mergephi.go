@@ -25,42 +25,65 @@ func (c *converter) planMergePhis(function core.Function) {
 		// first block supplies.
 		c.blockOut = make(map[core.BlockID]map[string]ssa.Value)
 	}
-	known := make(map[core.BlockID]bool, len(function.Blocks))
-	for _, block := range function.Blocks {
-		known[block.ID] = true
-	}
-	preds := make(map[core.BlockID][]core.BlockID, len(function.Blocks))
-	succs := make(map[core.BlockID][]core.BlockID, len(function.Blocks))
-	type edgePair struct{ from, to core.BlockID }
-	seenEdges := make(map[edgePair]struct{}, len(function.Blocks)*2)
-	for idx, block := range function.Blocks {
-		if idx&255 == 0 && c.ctx != nil && c.ctx.Err() != nil {
-			return
+	var preds, succs map[core.BlockID][]core.BlockID
+	var entry core.BlockID
+	if c.cfg != nil && c.cfg.Entry != 0 {
+		preds = c.cfg.Preds
+		succs = c.cfg.Succs
+		entry = c.cfg.Entry
+	} else {
+		known := make(map[core.BlockID]bool, len(function.Blocks))
+		for _, block := range function.Blocks {
+			known[block.ID] = true
 		}
-		for _, target := range blockSuccessors(block) {
-			if !known[target] {
-				continue
+		preds = make(map[core.BlockID][]core.BlockID, len(function.Blocks))
+		succs = make(map[core.BlockID][]core.BlockID, len(function.Blocks))
+		type edgePair struct{ from, to core.BlockID }
+		seenEdges := make(map[edgePair]struct{}, len(function.Blocks)*2)
+		for idx, block := range function.Blocks {
+			if idx&255 == 0 && c.ctx != nil && c.ctx.Err() != nil {
+				return
 			}
-			ep := edgePair{from: block.ID, to: target}
-			if _, dup := seenEdges[ep]; dup {
-				continue
+			for _, target := range blockSuccessors(block) {
+				if !known[target] {
+					continue
+				}
+				ep := edgePair{from: block.ID, to: target}
+				if _, dup := seenEdges[ep]; dup {
+					continue
+				}
+				seenEdges[ep] = struct{}{}
+				succs[block.ID] = append(succs[block.ID], target)
+				preds[target] = append(preds[target], block.ID)
 			}
-			seenEdges[ep] = struct{}{}
-			succs[block.ID] = append(succs[block.ID], target)
-			preds[target] = append(preds[target], block.ID)
 		}
+		entry = function.Blocks[0].ID
 	}
 	c.predsOf = preds
-	entry := function.Blocks[0].ID
-	c.idom = dominators(c.ctx, entry, preds, succs)
+	if c.idom == nil || c.cfg == nil {
+		c.idom = dominators(c.ctx, entry, preds, succs)
+	}
 	c.domChildRem = make(map[core.BlockID]int, len(c.idom))
 	for node, parent := range c.idom {
 		if node != parent && parent != 0 {
 			c.domChildRem[parent]++
 		}
 	}
-	frontier := dominanceFrontier(c.ctx, preds, c.idom)
-	c.frontier = frontier
+	var frontier map[core.BlockID][]core.BlockID
+	if c.directIDF {
+		if tr, ok := newIDFTree(c.ctx, entry, preds, succs, c.idom); ok {
+			c.idf = tr
+		} else {
+			if c.ctx != nil && c.ctx.Err() != nil {
+				return
+			}
+			frontier = dominanceFrontier(c.ctx, preds, c.idom)
+			c.frontier = frontier
+		}
+	} else {
+		frontier = dominanceFrontier(c.ctx, preds, c.idom)
+		c.frontier = frontier
+	}
 	// order keeps the registers in the order the function first writes them, which
 	// fixes phi identifiers without sorting on every walk.
 	var order []string
@@ -124,24 +147,70 @@ func (c *converter) planMergePhis(function core.Function) {
 		}
 	}
 	if len(flagDefs) > 0 {
-		work := append([]core.BlockID(nil), flagDefs...)
-		inSeed := flagDefSeen
-		for len(work) > 0 {
-			if c.ctx.Err() != nil {
-				break
-			}
-			b := work[0]
-			work = work[1:]
-			for _, join := range frontier[b] {
-				if c.flagJoinInvalid[join] {
-					continue
+		if c.idf != nil {
+			if joins, ok := c.idf.query(c.ctx, flagDefs, nil); ok {
+				for _, join := range joins {
+					c.flagJoinInvalid[join] = true
 				}
-				c.flagJoinInvalid[join] = true
-				if !inSeed[join] {
-					work = append(work, join)
+			}
+		} else {
+			work := append([]core.BlockID(nil), flagDefs...)
+			inSeed := flagDefSeen
+			for len(work) > 0 {
+				if c.ctx.Err() != nil {
+					break
+				}
+				b := work[0]
+				work = work[1:]
+				for _, join := range frontier[b] {
+					if c.flagJoinInvalid[join] {
+						continue
+					}
+					c.flagJoinInvalid[join] = true
+					if !inSeed[join] {
+						work = append(work, join)
+					}
 				}
 			}
 		}
+	}
+	// If any flag-join block evaluates a condition code (e.g. a shared Jcc
+	// reached from two distinct flag-defining paths like f_jcc), materialize
+	// that 1-bit condition at each flag-defining predecessor and merge it via
+	// a standard SSA Phi instead of dropping the condition to undefined.
+	if len(c.flagJoinInvalid) > 0 {
+		seenCond := make(map[string]bool)
+		for _, block := range function.Blocks {
+			if !c.flagJoinInvalid[block.ID] {
+				continue
+			}
+			for _, inst := range block.Instructions {
+				if inst.Kind == core.OpCall {
+					break
+				}
+				if inst.Kind == core.OpWriteRegister && len(inst.Operands) > 0 {
+					v := c.registerView(inst.Operands[0].Name, inst.Operands[0].Type.Bits)
+					if c.isFlagsRegister(v.canonical) {
+						break
+					}
+				}
+				if inst.Kind == core.OpIntrinsic && len(inst.Operands) >= 2 && inst.Operands[0].Kind == core.OperandSymbol {
+					if cc, ok := conditionSymbolName(inst.Operands[0].Name); ok && cc != "" && !seenCond[cc] {
+						seenCond[cc] = true
+						c.joinFlagConds = append(c.joinFlagConds, cc)
+					}
+				}
+			}
+		}
+		for _, cc := range c.joinFlagConds {
+			key := "reg:flagcond:" + cc
+			for _, defBlock := range flagDefs {
+				addDef(key, defBlock)
+			}
+		}
+	}
+	if c.livenessPrune && len(order) > 0 {
+		c.regLive = c.computeRegisterLiveness(c.ctx, function, preds, succs, order)
 	}
 	// phi identifiers and the printed text follow that order, so nothing here
 	// depends on map iteration.
@@ -156,6 +225,23 @@ func (c *converter) planMergePhis(function core.Function) {
 // insertMergePhi walks the dominance frontier of the defining blocks and creates
 // one phi per join, following the classic construction.
 func (c *converter) insertMergePhi(key string, defs []core.BlockID, frontier map[core.BlockID][]core.BlockID) {
+	if c.idf != nil {
+		var mask []bool
+		if c.regLive != nil {
+			mask = c.regLive.liveMaskForIDF(c.idf, key)
+		}
+		joins, ok := c.idf.queryDense(c.ctx, defs, mask)
+		if !ok {
+			return
+		}
+		for _, join := range joins {
+			if c.blocks[join] == nil {
+				continue
+			}
+			c.newMergePhi(join, key)
+		}
+		return
+	}
 	defined := make(map[core.BlockID]bool, len(defs))
 	for _, id := range defs {
 		defined[id] = true
@@ -170,6 +256,10 @@ func (c *converter) insertMergePhi(key string, defs []core.BlockID, frontier map
 		work = work[1:]
 		for _, join := range frontier[blockID] {
 			if inserted[join] || c.blocks[join] == nil {
+				continue
+			}
+			if c.regLive != nil && !c.regLive.isLiveAt(join, key) {
+				c.regLive.stats.PrunedCandidates++
 				continue
 			}
 			inserted[join] = true
@@ -259,7 +349,7 @@ func (c *converter) fillMergePhis() {
 		}
 		for _, key := range c.mergePhiOrder[blockID] {
 			phi := c.mergePhis[blockID][key]
-			edge := make([]int64, 0, len(block.Preds))
+			vals := make([]ssa.Value, 0, len(block.Preds))
 			var edgeType ssa.Type
 			for _, pred := range block.Preds {
 				value := c.outgoingRegisterValue(c.lowirBySSA[pred], key)
@@ -269,16 +359,16 @@ func (c *converter) fillMergePhis() {
 				if value == nil {
 					break
 				}
-				if edgeType == nil || (edgeType.GetTypeKind() == ssa.UndefinedTypeKind && value.GetType() != nil && value.GetType().GetTypeKind() != ssa.UndefinedTypeKind) ||
-					(!isVec128SSAType(edgeType) && isVec128SSAType(value.GetType())) ||
-					(!isVec128SSAType(edgeType) && !isFloatSSAType(edgeType) && isFloatSSAType(value.GetType())) {
-					edgeType = value.GetType()
-				}
-				edge = append(edge, value.GetId())
-				value.AddUser(phi)
+				edgeType = unifyPhiType(edgeType, value.GetType())
+				vals = append(vals, value)
 			}
-			if len(edge) != len(block.Preds) {
+			if len(vals) != len(block.Preds) {
 				continue
+			}
+			edge := make([]int64, len(vals))
+			for i, value := range vals {
+				edge[i] = value.GetId()
+				value.AddUser(phi)
 			}
 			phi.Edge = edge
 			if edgeType != nil {
@@ -494,16 +584,45 @@ func reversePostorder(entry core.BlockID, succs map[core.BlockID][]core.BlockID)
 
 // dominanceFrontier returns, for every block, the join points its definitions
 // reach, using dense 0..N-1 indices and a timestamp array for O(1) dedup.
+// Blocks are ordered deterministically by BlockID so frontier traversal order
+// never depends on Go map iteration order.
 func dominanceFrontier(ctx context.Context, preds map[core.BlockID][]core.BlockID, idom map[core.BlockID]core.BlockID) map[core.BlockID][]core.BlockID {
 	n := len(idom)
 	if n == 0 {
 		return nil
 	}
-	idxOf := make(map[core.BlockID]int, n)
 	idOf := make([]core.BlockID, 0, n)
 	for id := range idom {
-		idxOf[id] = len(idOf)
 		idOf = append(idOf, id)
+	}
+	// Inline heapsort by BlockID (zero extra imports to preserve standalone probe slicing).
+	siftDown := func(root, end int) {
+		for {
+			child := 2*root + 1
+			if child >= end {
+				return
+			}
+			if child+1 < end && idOf[child] < idOf[child+1] {
+				child++
+			}
+			if idOf[root] >= idOf[child] {
+				return
+			}
+			idOf[root], idOf[child] = idOf[child], idOf[root]
+			root = child
+		}
+	}
+	for start := n/2 - 1; start >= 0; start-- {
+		siftDown(start, n)
+	}
+	for end := n - 1; end > 0; end-- {
+		idOf[0], idOf[end] = idOf[end], idOf[0]
+		siftDown(0, end)
+	}
+
+	idxOf := make(map[core.BlockID]int, n)
+	for i, id := range idOf {
+		idxOf[id] = i
 	}
 	idomIdx := make([]int, n)
 	for i, id := range idOf {
@@ -520,16 +639,13 @@ func dominanceFrontier(ctx context.Context, preds map[core.BlockID][]core.BlockI
 	frontierIdx := make([][]core.BlockID, n)
 	seenStamp := make([]int, n)
 	stamp := 0
-	for id, blockPreds := range preds {
+	for joinIdx, id := range idOf {
+		blockPreds := preds[id]
 		if len(blockPreds) < 2 {
 			continue
 		}
 		if stamp&255 == 0 && ctx.Err() != nil {
 			return nil
-		}
-		joinIdx, ok := idxOf[id]
-		if !ok {
-			continue
 		}
 		parentIdx := idomIdx[joinIdx]
 		stamp++
@@ -567,8 +683,12 @@ func blockSuccessors(block core.Block) []core.BlockID {
 		return nil
 	}
 	last := block.Instructions[len(block.Instructions)-1]
-	if last.Kind != core.OpJump && last.Kind != core.OpBranch && last.Kind != core.OpSwitch {
+	switch last.Kind {
+	case core.OpJump, core.OpSwitch:
+		return last.Targets
+	case core.OpBranch:
+		return last.LocalBranchTargets()
+	default:
 		return nil
 	}
-	return last.Targets
 }

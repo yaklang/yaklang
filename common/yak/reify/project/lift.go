@@ -221,7 +221,11 @@ func (p *Project) StartLift(ctx context.Context, ref string, mode LiftMode, opts
 	if err != nil {
 		return nil, err
 	}
-	if !cfg.force {
+	if cfg.force {
+		if p.parseCache != nil {
+			p.parseCache.invalidate(function.Address, function.Size)
+		}
+	} else {
 		hit, err := p.cachedMode(ctx, function, normalized)
 		if err != nil {
 			return nil, err

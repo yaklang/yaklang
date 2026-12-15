@@ -372,9 +372,6 @@ func TestAuditSEM02SiblingRegisterNoLeak(t *testing.T) {
 func TestAuditSEM03PassesPreserveSemantics(t *testing.T) {
 	t64 := core.ValueType{Kind: core.TypeInteger, Bits: 64}
 	t1 := core.ValueType{Kind: core.TypeInteger, Bits: 1}
-	facts := core.ArchFacts{
-		Frame: core.FrameModel{StackPointer: "rsp", FramePointer: "rbp"},
-	}
 
 	// 1. taildup unique ValueIDs
 	dupFn := &core.Function{
@@ -406,24 +403,40 @@ func TestAuditSEM03PassesPreserveSemantics(t *testing.T) {
 		}
 	}
 
-	// 2. FoldReturnTails preserves abort() call block.
+	// 2. FoldReturnTails preserves abort() call block even when entered via
+	// single-target OpJump under a real x86 return register configuration.
+	abortFacts := core.ArchFacts{
+		Frame: core.FrameModel{StackPointer: "rsp", FramePointer: "rbp"},
+		Registers: core.RegisterModel{
+			Naming: core.RegisterNamingX86,
+			Return: "rax",
+			Width:  64,
+		},
+	}
 	abortFn := &core.Function{
 		ID: 1, Name: "keep_abort", Address: 0x1000,
 		Blocks: []core.Block{
 			{ID: 1, Address: 0x1000, Instructions: []core.Instruction{
-				{Kind: core.OpConstant, Operands: []core.Operand{{Kind: core.OperandConstant, Type: t1, Literal: []byte{1}}}, Results: []core.Value{{ID: 1, Type: t1}}, Address: 0x1000},
-				{Kind: core.OpBranch, Operands: []core.Operand{{Kind: core.OperandValue, Value: 1, Type: t1}}, Targets: []core.BlockID{2, 3}, Address: 0x1004},
+				{Kind: core.OpConstant, Operands: []core.Operand{{Kind: core.OperandConstant, Type: t64, Literal: int64Lit(7)}}, Results: []core.Value{{ID: 1, Type: t64}}, Address: 0x1000},
+				{Kind: core.OpWriteRegister, Operands: []core.Operand{{Kind: core.OperandRegister, Name: "rax", Type: t64}, {Kind: core.OperandValue, Value: 1, Type: t64}}, Effects: core.EffectWriteRegister, Address: 0x1004},
+				{Kind: core.OpJump, Targets: []core.BlockID{2}, Address: 0x1008},
 			}},
 			{ID: 2, Address: 0x1010, Instructions: []core.Instruction{
 				{Kind: core.OpCall, Operands: []core.Operand{{Kind: core.OperandSymbol, Name: "abort"}}, Effects: core.EffectCall | core.EffectMayTrap, Address: 0x1010},
-				{Kind: core.OpTrap, Operands: []core.Operand{{Kind: core.OperandSymbol, Name: "unreachable"}}, Effects: core.EffectMayTrap, Address: 0x1014},
+				{Kind: core.OpReturn, Address: 0x1014},
 			}},
-			{ID: 3, Address: 0x1020, Instructions: []core.Instruction{{Kind: core.OpReturn, Address: 0x1020}}},
 		},
 	}
-	pass.FoldReturnTails(abortFn, facts)
+	pass.FoldReturnTails(abortFn, abortFacts)
+	pass.DropUnreachable(abortFn)
+	if last := abortFn.Blocks[0].Instructions[len(abortFn.Blocks[0].Instructions)-1]; last.Kind != core.OpJump || len(last.Targets) != 1 || last.Targets[0] != 2 {
+		t.Fatalf("FoldReturnTails folded jump into abort() tail: %+v", last)
+	}
 	foundAbort := false
 	for _, blk := range abortFn.Blocks {
+		if blk.ID != 2 {
+			continue
+		}
 		for _, inst := range blk.Instructions {
 			if inst.Kind == core.OpCall && len(inst.Operands) > 0 && inst.Operands[0].Name == "abort" {
 				foundAbort = true
@@ -431,7 +444,7 @@ func TestAuditSEM03PassesPreserveSemantics(t *testing.T) {
 		}
 	}
 	if !foundAbort {
-		t.Fatal("FoldReturnTails erased abort() branch!")
+		t.Fatal("FoldReturnTails + DropUnreachable made abort() unreachable!")
 	}
 
 	// 3. RemoveStackCanary preserves cleanup block calling free() when fail block calls __stack_chk_fail via trampoline.

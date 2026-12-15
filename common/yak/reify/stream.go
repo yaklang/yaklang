@@ -138,6 +138,7 @@ type StreamResult struct {
 	Functions     int
 	Blocks        int
 	Values        int
+	Plan          *ExecutionPlan
 }
 
 // SaveResult summarizes a chunked lift-and-persist operation into ssadb.
@@ -643,6 +644,11 @@ func lowIRBatchStats(ir *core.LowIR) ssaBatchStats {
 func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error, artifact *core.Artifact, boundaries []core.FunctionBoundary, asmOptions []asm2lowir.Option, settings Config, workers int, res *StreamResult) error {
 	batches := buildBatches(boundaries, settings.BatchSize, defaultSSABatchSize, defaultSSABatchMaxBytes)
 	totalBatches := len(batches)
+	plan := buildExecutionPlan(settings, true, totalBatches > 1)
+	res.Plan = &plan
+	if len(plan.Diagnostics) > 0 {
+		res.Diagnostics = append(res.Diagnostics, plan.Diagnostics...)
+	}
 	stringAt := stringAtFunc(artifact)
 	baseConvertOpts := buildBaseConvertOptions(artifact, settings, settings.Mode)
 
@@ -1258,8 +1264,9 @@ func buildBaseConvertOptions(artifact *core.Artifact, settings Config, mode Mode
 	opts := make([]lowir2ssa.Option, 0, 4)
 	passSettings := settings
 	passSettings.Mode = mode
-	if passes := effectiveLowIRPasses(passSettings); len(passes) > 0 {
-		opts = append(opts, lowir2ssa.WithLowIRPasses(passes...))
+	plan := buildExecutionPlan(passSettings, true, false)
+	if len(plan.Transform.LowIRPasses) > 0 {
+		opts = append(opts, lowir2ssa.WithLowIRPasses(plan.Transform.LowIRPasses...))
 	}
 	opts = append(opts,
 		lowir2ssa.WithConsumeIR(),

@@ -78,27 +78,32 @@ func immediateValue(arg armasm.Arg) (uint64, bool) {
 	}
 }
 
-// shiftedRegister returns the register, the shift kind and the shift amount of
-// a shift operand. An empty shift kind means the operand is not shifted.
-func shiftedRegister(arg armasm.Arg) (string, string, uint64, bool) {
+// shiftedRegister returns the register, the shift kind, the immediate count
+// (or shift-count register name for register-shifted operands), and whether
+// the operand was a register/shifted-register.
+func shiftedRegister(arg armasm.Arg) (name, shift string, count uint64, countReg string, ok bool) {
 	switch value := arg.(type) {
 	case armasm.Reg:
-		name, _, ok := registerName(value)
-		return name, "", 0, ok
+		r, _, rok := registerName(value)
+		return r, "", 0, "", rok
 	case armasm.RegShift:
-		name, _, ok := registerName(value.Reg)
-		if !ok {
-			return "", "", 0, false
+		r, _, rok := registerName(value.Reg)
+		if !rok {
+			return "", "", 0, "", false
 		}
-		return name, shiftName(value.Shift), uint64(value.Count), true
+		return r, shiftName(value.Shift), uint64(value.Count), "", true
 	case armasm.RegShiftReg:
-		name, _, ok := registerName(value.Reg)
-		if !ok {
-			return "", "", 0, false
+		r, _, rok := registerName(value.Reg)
+		if !rok {
+			return "", "", 0, "", false
 		}
-		return name, shiftName(value.Shift), 0, true
+		cr, _, crok := registerName(value.RegCount)
+		if !crok {
+			return "", "", 0, "", false
+		}
+		return r, shiftName(value.Shift), 0, cr, true
 	default:
-		return "", "", 0, false
+		return "", "", 0, "", false
 	}
 }
 
@@ -137,7 +142,7 @@ func memoryAddress(arg armasm.Arg) (base, index string, shift uint8, offset int6
 	if !nameOK {
 		return "", "", 0, 0, armasm.Mem{}, false
 	}
-	if memory.Index != 0 && memory.Sign != 0 {
+	if memory.Sign != 0 {
 		index, _, _ = registerName(memory.Index)
 		shift = memory.Count
 	}
