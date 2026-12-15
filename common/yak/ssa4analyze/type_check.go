@@ -48,6 +48,32 @@ func (t *TypeCheck) Run(prog *ssa.Program) {
 	})
 }
 
+// An assignment to a captured error is reflected into the caller by a
+// SideEffect, possibly followed by a phi that merges the old and new
+// values. These bookkeeping nodes alone do not handle an error.
+func errorEffectObserved(effect *ssa.SideEffect) bool {
+	work := []ssa.Value{effect}
+	seen := make(map[int64]struct{})
+	for len(work) != 0 {
+		v := work[len(work)-1]
+		work = work[:len(work)-1]
+		if _, ok := seen[v.GetId()]; ok {
+			continue
+		}
+		seen[v.GetId()] = struct{}{}
+		for _, user := range v.GetUsers() {
+			if phi, ok := ssa.ToPhi(user); ok {
+				work = append(work, phi)
+			} else if next, ok := ssa.ToSideEffect(user); ok {
+				work = append(work, next)
+			} else {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (t *TypeCheck) CheckOnInstruction(inst ssa.Instruction) {
 	var checkError func(value ssa.Value, top ...ssa.Value)
 	errorIds := make(map[int64]struct{})
@@ -72,12 +98,8 @@ func (t *TypeCheck) CheckOnInstruction(inst ssa.Instruction) {
 	checkError = func(v ssa.Value, top ...ssa.Value) {
 		userCount := 0
 		for _, user := range v.GetUsers() {
-			// Mirroring a conditional assignment into the caller is not
-			// itself a handler when the caller never reads the result.
-			if len(top) > 0 {
-				if effect, ok := ssa.ToSideEffect(user); ok && len(effect.GetUsers()) == 0 {
-					continue
-				}
+			if effect, ok := ssa.ToSideEffect(user); ok && !errorEffectObserved(effect) {
+				continue
 			}
 			if len(top) == 0 {
 				userCount++
