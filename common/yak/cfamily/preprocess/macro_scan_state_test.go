@@ -43,6 +43,18 @@ func TestLargeMacroScanPreservesOrderAndState(t *testing.T) {
 	require.Equal(t, comment, tokens[0].text)
 }
 
+func TestMacroScanChunkBoundaries(t *testing.T) {
+	for _, n := range []int{256, 340, 342, 600, 640, 682, 683, 1024, 1200, 4096, 16385} {
+		src := strings.Repeat("a+", n/2)
+		if n%2 != 0 {
+			src += "a"
+		}
+		tokens := tokenizeMacroSource(src)
+		require.Len(t, tokens, n)
+		require.Equal(t, src, tokensToString(tokens))
+	}
+}
+
 func BenchmarkMacroScanDensity(b *testing.B) {
 	for name, src := range map[string]string{
 		"comment": "/*" + strings.Repeat("x", 64<<10) + "*/",
