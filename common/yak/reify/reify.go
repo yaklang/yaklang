@@ -13,7 +13,6 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/asm2lowir"
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowir2ssa"
-	lowirpass "github.com/yaklang/yaklang/common/yak/reify/core/lowir2ssa/pass"
 	"github.com/yaklang/yaklang/common/yak/reify/core/ssa2source"
 	"github.com/yaklang/yaklang/common/yak/reify/core/ssa2source/csource"
 	ssapass "github.com/yaklang/yaklang/common/yak/reify/core/ssa2source/pass"
@@ -106,6 +105,8 @@ type Result struct {
 	// Related lists callers, callees or class methods as metadata. A focused
 	// lift never parses these functions; the caller asks for one explicitly.
 	Related []RelatedFunction
+	// Plan records the explicit MODE-01 execution plan used for this lift.
+	Plan *ExecutionPlan
 }
 
 // RelatedFunction is one caller, callee or class method of a focused lift.
@@ -556,6 +557,11 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 		return nil, err
 	}
 	result := &Result{Mode: settings.Mode, Artifact: artifact, Parser: ParserInfo(artifact)}
+	plan := buildExecutionPlan(settings, false, false)
+	result.Plan = &plan
+	if len(plan.Diagnostics) > 0 {
+		result.Diagnostics = append(result.Diagnostics, plan.Diagnostics...)
+	}
 	ok := false
 	defer func() {
 		if !ok {
@@ -622,14 +628,60 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	if parsed != nil && parsed.IR != nil {
 		materializeLowIRJumpTables(artifact, parsed.IR)
 	}
+	if err := finishLiftFromParsed(ctx, artifact, parsed, settings, result, plan); err != nil {
+		return nil, err
+	}
+	ok = true
+	return result, nil
+}
+
+// LiftParsed runs the post-asm2lowir stages of Lift on an already-open artifact
+// and pre-parsed asm2lowir.Result. Callers retain ownership of artifact: the
+// returned Result.Artifact is nil so Result.Close() only releases Result.Program.
+// Because jump-table materialization and LowIR passes mutate parsed.IR in place,
+// callers reusing a parsed result across multiple views should pass a cloned IR.
+func LiftParsed(ctx context.Context, artifact *core.Artifact, parsed *asm2lowir.Result, options ...Option) (*Result, error) {
+	if artifact == nil {
+		return nil, fmt.Errorf("lift parsed: artifact is nil")
+	}
+	if parsed == nil || parsed.IR == nil {
+		return nil, fmt.Errorf("lift parsed: parsed result is nil")
+	}
+	settings := config(options)
+	if settings.MaxInstructions < 0 {
+		return nil, fmt.Errorf("lift: max-insns must not be negative")
+	}
+	if settings.Size != "" && settings.Address == "" {
+		return nil, fmt.Errorf("lift: --size requires --address")
+	}
+	result := &Result{Mode: settings.Mode, Parser: ParserInfo(artifact)}
+	plan := buildExecutionPlan(settings, false, false)
+	result.Plan = &plan
+	if len(plan.Diagnostics) > 0 {
+		result.Diagnostics = append(result.Diagnostics, plan.Diagnostics...)
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			_ = result.Close()
+		}
+	}()
+	materializeLowIRJumpTables(artifact, parsed.IR)
+	if err := finishLiftFromParsed(ctx, artifact, parsed, settings, result, plan); err != nil {
+		return nil, err
+	}
+	ok = true
+	return result, nil
+}
+
+func finishLiftFromParsed(ctx context.Context, artifact *core.Artifact, parsed *asm2lowir.Result, settings Config, result *Result, plan ExecutionPlan) error {
 	if settings.Mode == ModeSource || settings.Mode == ModeAll || settings.Mode == ModeSSAIR {
 		summarized, err := sourceBudget(ctx, result, parsed, settings)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if summarized {
-			ok = true
-			return result, nil
+			return nil
 		}
 	}
 	result.IR = parsed.IR
@@ -665,22 +717,21 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	}
 
 	if settings.Mode == ModeLowIR {
-		ok = true
-		return result, nil
+		return nil
 	}
 	convertOptions := []lowir2ssa.Option{}
-	if passes := effectiveLowIRPasses(settings); len(passes) > 0 {
-		convertOptions = append(convertOptions, lowir2ssa.WithLowIRPasses(passes...))
+	if len(plan.Transform.LowIRPasses) > 0 {
+		convertOptions = append(convertOptions, lowir2ssa.WithLowIRPasses(plan.Transform.LowIRPasses...))
 	}
-	if settings.DiscardIR {
+	if plan.Output.DiscardIR {
 		convertOptions = append(convertOptions, lowir2ssa.WithConsumeIR())
 	}
-	if settings.Mode == ModeSource || settings.Mode == ModeAll {
+	if plan.Transform.MachineModel {
 		// The source renderer needs the memory effects and frame layout the SSA
 		// conversion folds away, so the conversion records them beside the
 		// program instead of the renderer reading the LowIR again.
 		convertOptions = append(convertOptions, lowir2ssa.WithMachineModel())
-		if settings.Mode == ModeSource && settings.SkipSourceMap && !settings.LineAddresses {
+		if plan.Transform.SkipInstructionSource {
 			convertOptions = append(convertOptions, lowir2ssa.WithSkipInstructionSource())
 		}
 	}
@@ -701,7 +752,7 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	}
 	converted, err := compileSingleBatch(ctx, artifact, parsed.IR, settings.SSAPasses, convertOptions)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if settings.DiscardIR {
 		result.IR = nil
@@ -710,6 +761,7 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	// A failure after conversion must close the program cache. Otherwise a DB
 	// writer can keep flushing a program that the caller never receives, and a
 	// staging program would be recreated after its cleanup.
+	ok := false
 	program := converted.Program
 	defer func() {
 		if !ok && program != nil {
@@ -733,7 +785,7 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 		}
 		rendered, err := ssa2source.RenderDetailed(ctx, converted.Program, artifact, converted.Machine, renderOptions)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		result.Source = rendered.Text
 		result.Data = rendered.Data
@@ -743,14 +795,14 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 		result.Functions = sourceFunctions
 		if settings.Mode == ModeSource {
 			ok = true
-			return result, nil
+			return nil
 		}
 	}
 	if !settings.SkipText && (settings.Mode == ModeSSAIR || settings.Mode == ModeAll) {
 		result.SSAIR = lowir2ssa.Text(converted.Program)
 	}
 	ok = true
-	return result, nil
+	return nil
 }
 
 func buildASMOptions(artifact *core.Artifact, settings Config) ([]asm2lowir.Option, error) {
@@ -792,17 +844,8 @@ func buildASMOptions(artifact *core.Artifact, settings Config) ([]asm2lowir.Opti
 }
 
 func effectiveLowIRPasses(settings Config) []string {
-	if len(settings.LowIRPasses) > 0 {
-		return settings.LowIRPasses
-	}
-	if settings.Mode == ModeSSAIR || settings.Mode == ModeSource || settings.SkipText {
-		defaults := lowirpass.DefaultNames()
-		passes := make([]string, 0, len(defaults)+1)
-		passes = append(passes, defaults...)
-		passes = append(passes, lowirpass.PassDropDeadFlags)
-		return passes
-	}
-	return nil
+	plan := buildExecutionPlan(settings, false, false)
+	return plan.Transform.LowIRPasses
 }
 
 func stringAtFunc(artifact *core.Artifact) func(uint64) (string, bool) {

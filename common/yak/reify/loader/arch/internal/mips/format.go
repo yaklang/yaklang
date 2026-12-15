@@ -228,9 +228,9 @@ func decodeSpecial(raw uint32, rs, rt, rd, sa int, funct uint32, profile Profile
 		0x00: {"sll", "shift"},
 		0x02: {"srl", "shift"},
 		0x03: {"sra", "shift"},
-		0x04: {"sllv", "rrr"},
-		0x06: {"srlv", "rrr"},
-		0x07: {"srav", "rrr"},
+		0x04: {"sllv", "shiftv"},
+		0x06: {"srlv", "shiftv"},
+		0x07: {"srav", "shiftv"},
 		0x08: {"jr", "r1"},
 		0x09: {"jalr", "jalr"},
 		0x01: {"movf", "rrr"},
@@ -243,9 +243,9 @@ func decodeSpecial(raw uint32, rs, rt, rd, sa int, funct uint32, profile Profile
 		0x11: {"mthi", "r1"},
 		0x12: {"mflo", "r1dst"},
 		0x13: {"mtlo", "r1"},
-		0x14: {"dsllv", "rrr"},
-		0x16: {"dsrlv", "rrr"},
-		0x17: {"dsrav", "rrr"},
+		0x14: {"dsllv", "shiftv"},
+		0x16: {"dsrlv", "shiftv"},
+		0x17: {"dsrav", "shiftv"},
 		0x18: {"mult", "rr2"},
 		0x19: {"multu", "rr2"},
 		0x1a: {"div", "rr2"},
@@ -292,10 +292,38 @@ func decodeSpecial(raw uint32, rs, rt, rd, sa int, funct uint32, profile Profile
 		if funct == 0x3c || funct == 0x3e || funct == 0x3f {
 			shift += 32
 		}
+		// MIPS32r2 / MIPS64r2 rotate-right encodings set bit 21 (rs == 1) on srl/dsrl/dsrl32.
+		if rs == 1 {
+			switch funct {
+			case 0x02:
+				mnemonic = "rotr"
+			case 0x3a:
+				mnemonic = "drotr"
+			case 0x3e:
+				mnemonic = "drotr32"
+			}
+		}
 		return instruction{op: mnemonic, operands: []operand{
 			{kind: operandRegister, register: rd},
 			{kind: operandRegister, register: rt},
 			{kind: operandImmediate, immediat: int64(shift)},
+		}}, true
+	case "shiftv":
+		// Variable shifts encode `op rd, rt, rs` (value in rt, count in rs).
+		// MIPS32r2/MIPS64r2 variable rotates set bit 6 (sa == 1) on srlv/dsrlv.
+		mnemonic := item.name
+		if sa == 1 {
+			switch funct {
+			case 0x06:
+				mnemonic = "rotrv"
+			case 0x16:
+				mnemonic = "drotrv"
+			}
+		}
+		return instruction{op: mnemonic, operands: []operand{
+			{kind: operandRegister, register: rd},
+			{kind: operandRegister, register: rt},
+			{kind: operandRegister, register: rs},
 		}}, true
 	case "rrr":
 		return instruction{op: item.name, operands: []operand{
@@ -380,28 +408,65 @@ func decodeSpecial3(raw uint32, rs, rt, rd, sa int, funct uint32, profile Profil
 			{kind: operandRegister, register: rd},
 			{kind: operandRegister, register: rt},
 		}}, true
-	case 0x00, 0x03:
+	case 0x00, 0x01, 0x02, 0x03:
 		name := "ext"
-		if funct == 0x03 {
+		pos := int64(sa)
+		size := int64(rd + 1)
+		switch funct {
+		case 0x01:
+			name = "dextm"
+			size = int64(rd + 33)
+		case 0x02:
+			name = "dextu"
+			pos = int64(sa + 32)
+		case 0x03:
 			name = "dext"
 		}
 		return instruction{op: name, operands: []operand{
 			{kind: operandRegister, register: rt},
 			{kind: operandRegister, register: rs},
-			{kind: operandImmediate, immediat: int64(sa)},
-			{kind: operandImmediate, immediat: int64(rd + 1)},
+			{kind: operandImmediate, immediat: pos},
+			{kind: operandImmediate, immediat: size},
 		}}, true
-	case 0x04, 0x07:
+	case 0x04, 0x05, 0x06, 0x07:
 		name := "ins"
-		if funct == 0x07 {
+		pos := int64(sa)
+		size := int64(rd - sa + 1)
+		switch funct {
+		case 0x05:
+			name = "dinsm"
+			size = int64(rd + 32 - sa + 1)
+		case 0x06:
+			name = "dinsu"
+			pos = int64(sa + 32)
+		case 0x07:
 			name = "dins"
 		}
 		return instruction{op: name, operands: []operand{
 			{kind: operandRegister, register: rt},
 			{kind: operandRegister, register: rs},
-			{kind: operandImmediate, immediat: int64(sa)},
-			{kind: operandImmediate, immediat: int64(rd - sa + 1)},
+			{kind: operandImmediate, immediat: pos},
+			{kind: operandImmediate, immediat: size},
 		}}, true
+	case 0x20:
+		// BSHFL: SEB (sa=0x10), SEH (sa=0x18), WSBH (sa=0x02).
+		switch sa {
+		case 0x10:
+			return instruction{op: "seb", operands: []operand{
+				{kind: operandRegister, register: rd},
+				{kind: operandRegister, register: rt},
+			}}, true
+		case 0x18:
+			return instruction{op: "seh", operands: []operand{
+				{kind: operandRegister, register: rd},
+				{kind: operandRegister, register: rt},
+			}}, true
+		case 0x02:
+			return instruction{op: "wsbh", operands: []operand{
+				{kind: operandRegister, register: rd},
+				{kind: operandRegister, register: rt},
+			}}, true
+		}
 	}
 	return instruction{}, false
 }

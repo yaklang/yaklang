@@ -46,6 +46,9 @@ func (p *Project) Source(ctx context.Context, ref string, opts ...ViewOption) (*
 		opt(&cfg)
 	}
 	if cfg.forceRefresh {
+		if p.parseCache != nil {
+			p.parseCache.invalidate(fn.Address, fn.Size)
+		}
 		if err := p.deleteView(ctx, fn.ID, "source", "default"); err != nil {
 			return nil, err
 		}
@@ -77,6 +80,22 @@ func (p *Project) SSAIR(ctx context.Context, ref string) (*TextView, error) {
 	}
 	if err := checkSource(p.binary.SourcePath, p.binary.SourceSize, p.binary.SourceSample); err != nil {
 		return nil, err
+	}
+	if ProjectShareViewsEnabled {
+		artifact, release, err := p.acquireArtifact(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+		parsed, err := p.getOrParseFunction(ctx, artifact, *fn)
+		if err != nil {
+			return nil, err
+		}
+		text, err := p.renderSSAIRFromParsed(ctx, artifact, *fn, parsed)
+		if err != nil {
+			return nil, err
+		}
+		return &TextView{Function: *fn, View: "ssair", Text: text}, nil
 	}
 	result, err := reify.Lift(ctx, p.binary.SourcePath,
 		reify.WithAddress(fmt.Sprintf("0x%x", fn.Address), fmt.Sprintf("0x%x", fn.Size)),

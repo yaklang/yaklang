@@ -35,15 +35,70 @@ type Section struct {
 	Alloc bool `json:"alloc,omitempty"`
 }
 
+// RelocationState explicitly records whether a relocation's target address was
+// resolved, distinguishing a resolved zero value from an undefined/missing or
+// unsupported entry.
+type RelocationState string
+
+const (
+	// RelocStateUnknown is the zero value for legacy inputs that did not set an
+	// explicit state. Consumers treat Value!=0 or HasValue as resolved and keep
+	// ambiguous Value==0 entries symbolic with a diagnostic.
+	RelocStateUnknown     RelocationState = ""
+	RelocStateResolved    RelocationState = "resolved"
+	RelocStateUnresolved  RelocationState = "unresolved"
+	RelocStateMissing     RelocationState = "missing"
+	RelocStateUnsupported RelocationState = "unsupported"
+)
+
 // Relocation states the value a loader writes at an address before the program
 // runs. A position-independent image leaves zero in the file and relies on the
 // dynamic linker, so reading the bytes alone is not enough. A relocatable object
-// records no value at all; Symbol names the callee the relocation refers to.
+// may leave unresolved symbols symbolic while recording explicit State, Addend,
+// Section, and Width metadata so lifters never confuse Value==0 with undefined.
 type Relocation struct {
-	Address uint64 `json:"address"`
-	Value   uint64 `json:"value"`
-	Type    string `json:"type,omitempty"`
-	Symbol  string `json:"symbol,omitempty"`
+	Address   uint64          `json:"address"`
+	Value     uint64          `json:"value"`
+	Addend    int64           `json:"addend,omitempty"`
+	HasAddend bool            `json:"has_addend,omitempty"`
+	HasValue  bool            `json:"has_value,omitempty"`
+	State     RelocationState `json:"state,omitempty"`
+	Section   string          `json:"section,omitempty"`
+	Width     uint8           `json:"width,omitempty"`
+	Type      string          `json:"type,omitempty"`
+	Symbol    string          `json:"symbol,omitempty"`
+}
+
+// IsResolved reports whether this relocation carries a concrete resolved target
+// value (which may legitimately be 0 when State==RelocStateResolved or HasValue).
+func (r Relocation) IsResolved() bool {
+	switch r.State {
+	case RelocStateResolved:
+		return true
+	case RelocStateUnresolved, RelocStateMissing, RelocStateUnsupported:
+		return false
+	default:
+		return r.HasValue || r.Value != 0
+	}
+}
+
+// EffectiveWidth returns the relocation field byte width, inferring it from
+// common relocation type names when Width is omitted.
+func (r Relocation) EffectiveWidth() uint8 {
+	if r.Width > 0 {
+		return r.Width
+	}
+	switch r.Type {
+	case "R_X86_64_PC32", "R_X86_64_PLT32", "R_X86_64_32", "R_X86_64_32S",
+		"R_X86_64_GOTPCREL", "R_X86_64_GOTPCRELX", "R_X86_64_REX_GOTPCRELX",
+		"R_X86_64_GOT32", "R_X86_64_GOTPC32", "R_AARCH64_ABS32":
+		return 4
+	case "R_X86_64_64", "R_X86_64_PC64", "R_X86_64_RELATIVE", "R_X86_64_GLOB_DAT",
+		"R_X86_64_JUMP_SLOT", "R_X86_64_GOTOFF64", "R_X86_64_IRELATIVE",
+		"R_AARCH64_ABS64", "R_AARCH64_RELATIVE", "R_AARCH64_GLOB_DAT", "R_AARCH64_JUMP_SLOT":
+		return 8
+	}
+	return 0
 }
 
 // ProgramHeader is one ELF program-header entry. Non-ELF loaders leave the

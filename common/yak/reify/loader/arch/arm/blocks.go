@@ -36,6 +36,24 @@ func buildFunctions(decoded []instruction, start, end uint64, diagnostics *diagn
 		switch baseOp(ins.inst.Op) {
 		case armasm.B, armasm.BX, armasm.BLX, armasm.BKPT:
 			starts[next] = true
+		case armasm.POP:
+			if len(ins.inst.Args) > 0 {
+				if list, ok := ins.inst.Args[0].(armasm.RegList); ok && list&(1<<uint(armasm.PC)) != 0 {
+					starts[next] = true
+				}
+			}
+		case armasm.LDM, armasm.LDMDA, armasm.LDMDB, armasm.LDMIB:
+			if len(ins.inst.Args) > 1 {
+				if list, ok := ins.inst.Args[1].(armasm.RegList); ok && list&(1<<uint(armasm.PC)) != 0 {
+					starts[next] = true
+				}
+			}
+		default:
+			if len(ins.inst.Args) > 0 {
+				if reg, ok := ins.inst.Args[0].(armasm.Reg); ok && reg == armasm.PC {
+					starts[next] = true
+				}
+			}
 		}
 		if isConditionalBranch(ins) {
 			starts[next] = true

@@ -735,6 +735,10 @@ type Project struct {
 	artifact      *core.Artifact
 	artifactStamp sourceStamp
 
+	parseCache   *projectParseCache
+	parseCalls   atomic.Int64
+	convertCalls atomic.Int64
+
 	temp     bool
 	tempDir  string
 	tempLock *os.File
@@ -776,7 +780,11 @@ func (p *Project) Close() error {
 		return nil
 	}
 	p.closed = true
+	pc := p.parseCache
 	p.mu.Unlock()
+	if pc != nil {
+		pc.clear()
+	}
 	var first error
 	p.artifactUse.Lock()
 	artifact := p.artifact

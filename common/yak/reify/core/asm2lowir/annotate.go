@@ -309,7 +309,9 @@ func symbolNameAt(a *core.Artifact, address uint64) string {
 }
 
 func literalValue(literal []byte) uint64 {
-	var buffer [8]byte
-	copy(buffer[:], literal)
-	return binary.LittleEndian.Uint64(buffer[:])
+	v, err := core.ReadLiteral(literal, 64)
+	if err != nil {
+		return 0
+	}
+	return v
 }

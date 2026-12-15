@@ -176,10 +176,15 @@ func (c *converter) normalizeUnsigned(value ssa.Value, bits uint16) ssa.Value {
 }
 
 // orderedBinaryFolds computes a division or a shift with the signedness the
-// opcode declares.
+// opcode declares. Never fabricates 0 for divide/mod by zero, guards signed
+// INT_MIN / -1 at every bit width (8/16/32/64), and rejects out-of-width shifts.
 func orderedBinaryFolds(op ssa.BinaryOpcode, signed bool, left, right *ssa.ConstInst, bits uint16) (int64, bool) {
 	if left == nil || right == nil {
 		return 0, false
+	}
+	shiftLimit := uint64(64)
+	if bits > 0 && bits < 64 {
+		shiftLimit = uint64(bits)
 	}
 	if signed {
 		a, ok := signedConstant(left, bits)
@@ -190,25 +195,29 @@ func orderedBinaryFolds(op ssa.BinaryOpcode, signed bool, left, right *ssa.Const
 		if !ok {
 			return 0, false
 		}
+		minVal := int64(math.MinInt64)
+		if bits > 0 && bits < 64 {
+			minVal = -(int64(1) << (bits - 1))
+		}
 		switch op {
 		case ssa.OpDiv:
 			if b == 0 {
-				return 0, true
+				return 0, false
 			}
-			if a == math.MinInt64 && b == -1 {
+			if a == minVal && b == -1 {
 				return 0, false
 			}
 			return a / b, true
 		case ssa.OpMod:
 			if b == 0 {
-				return 0, true
+				return 0, false
 			}
-			if a == math.MinInt64 && b == -1 {
+			if a == minVal && b == -1 {
 				return 0, false
 			}
 			return a % b, true
 		case ssa.OpShr:
-			if b < 0 || b >= 64 {
+			if b < 0 || uint64(b) >= shiftLimit {
 				return 0, false
 			}
 			return a >> uint(b), true
@@ -226,21 +235,29 @@ func orderedBinaryFolds(op ssa.BinaryOpcode, signed bool, left, right *ssa.Const
 	switch op {
 	case ssa.OpDiv:
 		if b == 0 {
-			return 0, true
+			return 0, false
 		}
 		return int64(a / b), true
 	case ssa.OpMod:
 		if b == 0 {
-			return 0, true
+			return 0, false
 		}
 		return int64(a % b), true
 	case ssa.OpShr:
-		if b >= 64 {
+		if b >= shiftLimit {
 			return 0, false
 		}
 		return int64(a >> uint(b)), true
 	}
 	return 0, false
+}
+
+// truncateUnsigned masks value to the low bits without sign-extension.
+func truncateUnsigned(value uint64, bits uint16) int64 {
+	if bits == 0 || bits >= 64 {
+		return int64(value)
+	}
+	return int64(value & ((uint64(1) << bits) - 1))
 }
 
 // it, matching what the machine leaves in the register.
@@ -286,7 +303,11 @@ func (c *converter) emitOrderedBinary(instruction core.Instruction, op ssa.Binar
 	rightConstant, rightOK := ssa.ToConstInst(right)
 	if leftOK && rightOK {
 		if folded, ok := orderedBinaryFolds(op, signed, leftConstant, rightConstant, bits); ok {
-			folded = truncateSigned(folded, bits)
+			if signed {
+				folded = truncateSigned(folded, bits)
+			} else {
+				folded = truncateUnsigned(uint64(folded), bits)
+			}
 			value := c.builder.EmitConstInst(folded)
 			if value != nil {
 				c.setResult(instruction, value)

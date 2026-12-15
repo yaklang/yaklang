@@ -2,10 +2,9 @@ package core
 
 import "testing"
 
-// TestParseConditionCoversEveryFamily checks the mnemonics each loader prints.
-// The x86 cases use the byte condition codes, the AArch64 cases the same
-// comparison under its own spelling, and the s390x cases the names its mask
-// decoder returns.
+// TestParseConditionCoversEveryFamily checks the mnemonics each loader prints,
+// verifying that sign/overflow/parity flag predicates stay strictly distinct
+// from signed relational comparisons (SF^OF).
 func TestParseConditionCoversEveryFamily(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -19,9 +18,11 @@ func TestParseConditionCoversEveryFamily(t *testing.T) {
 		{"l", "x86", Condition{Op: CompareLT, Signed: true}},
 		{"nge", "x86", Condition{Op: CompareLT, Signed: true}},
 		{"le", "x86", Condition{Op: CompareLE, Signed: true}},
+		{"ng", "x86", Condition{Op: CompareLE, Signed: true}},
 		{"g", "x86", Condition{Op: CompareGT, Signed: true}},
 		{"nle", "x86", Condition{Op: CompareGT, Signed: true}},
 		{"ge", "x86", Condition{Op: CompareGE, Signed: true}},
+		{"nl", "x86", Condition{Op: CompareGE, Signed: true}},
 		{"b", "x86", Condition{Op: CompareLT}},
 		{"c", "x86", Condition{Op: CompareLT}},
 		{"nae", "x86", Condition{Op: CompareLT}},
@@ -32,16 +33,24 @@ func TestParseConditionCoversEveryFamily(t *testing.T) {
 		{"ae", "x86", Condition{Op: CompareGE}},
 		{"nb", "x86", Condition{Op: CompareGE}},
 		{"nc", "x86", Condition{Op: CompareGE}},
-		{"s", "x86", Condition{Op: CompareLT, Signed: true}},
-		{"ns", "x86", Condition{Op: CompareGE, Signed: true}},
+		{"s", "x86", Condition{Op: CompareSign}},
+		{"ns", "x86", Condition{Op: CompareNotSign}},
+		{"o", "x86", Condition{Op: CompareOverflow}},
+		{"no", "x86", Condition{Op: CompareNotOverflow}},
+		{"p", "x86", Condition{Op: CompareParity}},
+		{"pe", "x86", Condition{Op: CompareParity}},
+		{"np", "x86", Condition{Op: CompareNotParity}},
+		{"po", "x86", Condition{Op: CompareNotParity}},
 
 		{"eq", "aarch64", Condition{Op: CompareEQ}},
 		{"lt", "aarch64", Condition{Op: CompareLT, Signed: true}},
 		{"le", "aarch64", Condition{Op: CompareLE, Signed: true}},
 		{"gt", "aarch64", Condition{Op: CompareGT, Signed: true}},
 		{"ge", "aarch64", Condition{Op: CompareGE, Signed: true}},
-		{"mi", "aarch64", Condition{Op: CompareLT, Signed: true}},
-		{"pl", "aarch64", Condition{Op: CompareGE, Signed: true}},
+		{"mi", "aarch64", Condition{Op: CompareSign}},
+		{"pl", "aarch64", Condition{Op: CompareNotSign}},
+		{"vs", "aarch64", Condition{Op: CompareOverflow}},
+		{"vc", "aarch64", Condition{Op: CompareNotOverflow}},
 		{"cs", "aarch64", Condition{Op: CompareGE}},
 		{"hs", "aarch64", Condition{Op: CompareGE}},
 		{"cc", "aarch64", Condition{Op: CompareLT}},
@@ -71,23 +80,20 @@ func TestParseConditionCoversEveryFamily(t *testing.T) {
 	}
 }
 
-// TestParseConditionRejectsOverflow keeps the decoder honest: an overflow flag has
-// no SSA value, so it must not become a comparison.
-func TestParseConditionRejectsOverflow(t *testing.T) {
-	for _, name := range []string{"o", "no", "vs", "vc", "", "always"} {
+func TestParseConditionRejectsUnknown(t *testing.T) {
+	for _, name := range []string{"", "always", "xyz"} {
 		if condition, ok := ParseCondition(name); ok {
 			t.Fatalf("condition %q decoded as %+v", name, condition)
 		}
 	}
 }
 
-// TestParseConditionIgnoresCaseAndSpace keeps the loader free of normalization.
 func TestParseConditionIgnoresCaseAndSpace(t *testing.T) {
 	got, ok := ParseCondition(" EQ ")
 	if !ok || got.Op != CompareEQ {
 		t.Fatalf("padded condition = %+v", got)
 	}
-	if got, ok := ParseCondition("Mi"); !ok || got.Op != CompareLT || !got.Signed {
-		t.Fatalf("mixed-case condition = %+v", got)
+	if got, ok := ParseCondition("Mi"); !ok || got.Op != CompareSign || got.Signed {
+		t.Fatalf("mixed-case mi condition = %+v, want CompareSign", got)
 	}
 }

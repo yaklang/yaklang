@@ -269,7 +269,8 @@
       "  0x1c00  v3:ptr32 = copy v2",
       "  0x1c00  v4:i32 = constant 0x1",
       "  0x1c00  v5:i32 = add v3, v4",
-      "  0x1c00  store v5, v1 [write_memory]",
+      "  0x1c00  v6:i8 = trunc v1",
+      "  0x1c00  store v5, v6 [write_memory]",
       "  0x1c04  trap @region-end [may_trap, unknown]"
     ]
   },

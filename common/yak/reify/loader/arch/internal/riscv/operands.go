@@ -156,14 +156,50 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 		opBits = 32
 		left = l.operation(ins, core.OpTruncate, []core.Operand{l.value(left)}, 32, core.EffectNone)
 		right = l.operation(ins, core.OpTruncate, []core.Operand{l.value(right)}, 32, core.EffectNone)
+	} else if trimmed(name) == "add.uw" && bits == 64 {
+		// Zba add.uw rd, rs1, rs2: rd = rs2 + zero_extend_32(rs1).
+		lo := l.operation(ins, core.OpTruncate, []core.Operand{l.value(left)}, 32, core.EffectNone)
+		left = l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(lo)}, 64, core.EffectNone)
 	}
 	var result core.ValueID
-	if kind == core.OpIntrinsic {
-		result = l.operation(ins, core.OpIntrinsic, []core.Operand{
-			symbolOperand("riscv." + trimmed(name)), l.value(left), l.value(right),
-		}, opBits, core.EffectNone)
-	} else {
-		result = l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, opBits, core.EffectNone)
+	tname := trimmed(name)
+	switch tname {
+	case "rem", "remw", "remu", "remuw":
+		divOp := core.OpSDiv
+		if tname == "remu" || tname == "remuw" {
+			divOp = core.OpUDiv
+		}
+		quot := l.operation(ins, divOp, []core.Operand{l.value(left), l.value(right)}, opBits, core.EffectNone)
+		prod := l.operation(ins, core.OpMul, []core.Operand{l.value(quot), l.value(right)}, opBits, core.EffectNone)
+		result = l.operation(ins, core.OpSub, []core.Operand{l.value(left), l.value(prod)}, opBits, core.EffectNone)
+	case "mulh", "mulhu", "mulhsu":
+		if opBits == 32 {
+			leftExtOp := core.OpSignExtend
+			rightExtOp := core.OpSignExtend
+			if tname == "mulhu" {
+				leftExtOp = core.OpZeroExtend
+				rightExtOp = core.OpZeroExtend
+			} else if tname == "mulhsu" {
+				rightExtOp = core.OpZeroExtend
+			}
+			lw := l.operation(ins, leftExtOp, []core.Operand{l.value(left)}, 64, core.EffectNone)
+			rw := l.operation(ins, rightExtOp, []core.Operand{l.value(right)}, 64, core.EffectNone)
+			prod := l.operation(ins, core.OpMul, []core.Operand{l.value(lw), l.value(rw)}, 64, core.EffectNone)
+			hi := l.operation(ins, core.OpLShr, []core.Operand{l.value(prod), l.value(l.constant(ins.address, 32, 64))}, 64, core.EffectNone)
+			result = l.operation(ins, core.OpTruncate, []core.Operand{l.value(hi)}, 32, core.EffectNone)
+		} else {
+			result = l.operation(ins, core.OpIntrinsic, []core.Operand{
+				symbolOperand("riscv." + tname), l.value(left), l.value(right),
+			}, opBits, core.EffectNone)
+		}
+	default:
+		if kind == core.OpIntrinsic {
+			result = l.operation(ins, core.OpIntrinsic, []core.Operand{
+				symbolOperand("riscv." + tname), l.value(left), l.value(right),
+			}, opBits, core.EffectNone)
+		} else {
+			result = l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, opBits, core.EffectNone)
+		}
 	}
 	if wordOp {
 		result = l.operation(ins, core.OpSignExtend, []core.Operand{l.value(result)}, bits, core.EffectNone)
@@ -224,17 +260,21 @@ func (l *lifter) unaryPseudo(ins instruction, arguments []riscv64asm.Arg, name s
 	switch name {
 	case "seqz":
 		zero := l.constant(ins.address, 0, bits)
-		result = l.operation(ins, core.OpEqual, []core.Operand{l.value(value), l.value(zero)}, 1, core.EffectNone)
+		cmp := l.operation(ins, core.OpEqual, []core.Operand{l.value(value), l.value(zero)}, 1, core.EffectNone)
+		result = l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(cmp)}, bits, core.EffectNone)
 	case "snez":
 		zero := l.constant(ins.address, 0, bits)
 		condition := l.operation(ins, core.OpEqual, []core.Operand{l.value(value), l.value(zero)}, 1, core.EffectNone)
-		result = l.operation(ins, core.OpNot, []core.Operand{l.value(condition)}, 1, core.EffectNone)
+		notCond := l.operation(ins, core.OpNot, []core.Operand{l.value(condition)}, 1, core.EffectNone)
+		result = l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(notCond)}, bits, core.EffectNone)
 	case "sltz":
 		zero := l.constant(ins.address, 0, bits)
-		result = l.operation(ins, core.OpSLess, []core.Operand{l.value(value), l.value(zero)}, 1, core.EffectNone)
+		cmp := l.operation(ins, core.OpSLess, []core.Operand{l.value(value), l.value(zero)}, 1, core.EffectNone)
+		result = l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(cmp)}, bits, core.EffectNone)
 	case "sgtz":
 		zero := l.constant(ins.address, 0, bits)
-		result = l.operation(ins, core.OpSLess, []core.Operand{l.value(zero), l.value(value)}, 1, core.EffectNone)
+		cmp := l.operation(ins, core.OpSLess, []core.Operand{l.value(zero), l.value(value)}, 1, core.EffectNone)
+		result = l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(cmp)}, bits, core.EffectNone)
 	case "neg":
 		result = l.operation(ins, core.OpNeg, []core.Operand{l.value(value)}, bits, core.EffectNone)
 	case "negw":
@@ -435,6 +475,10 @@ func (l *lifter) store(ins instruction) {
 		return
 	}
 	pointer := l.addressFromBase(ins, base, displacement)
+	width := accessWidth(ins.inst.Op, l.profile)
+	if width > 0 && width < l.profile.Bits {
+		value = l.operation(ins, core.OpTruncate, []core.Operand{l.value(value)}, width, core.EffectNone)
+	}
 	l.storeValue(ins.address, pointer, value)
 }
 

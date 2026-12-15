@@ -38,7 +38,21 @@ func foldReturnTails(function *core.Function, facts core.ArchFacts) {
 		}
 		last := b.Instructions[len(b.Instructions)-1]
 		switch last.Kind {
-		case core.OpReturn, core.OpJump, core.OpBranch, core.OpSwitch:
+		case core.OpReturn:
+			// Never fold away a return block that returns an explicit computed
+			// OperandValue (e.g. `v = load A; return v`): replacing `jump target`
+			// with `return rax` would drop that value computation.
+			retOK := true
+			for _, op := range last.Operands {
+				if op.Kind == core.OperandValue {
+					retOK = false
+					break
+				}
+			}
+			if retOK && !blockWritesReturnRegister(b, facts, returnView) && !blockHasObservableSideEffect(b) {
+				blockEligible[b.ID] = true
+			}
+		case core.OpJump, core.OpBranch, core.OpSwitch:
 			if !blockWritesReturnRegister(b, facts, returnView) && !blockHasObservableSideEffect(b) {
 				blockEligible[b.ID] = true
 			}
@@ -77,7 +91,7 @@ func foldReturnTails(function *core.Function, facts core.ArchFacts) {
 					}
 					top.targets = last.Targets
 				case core.OpBranch:
-					if len(last.Targets) != 2 {
+					if last.HasNonLocalBranchSlot() || len(last.Targets) != 2 {
 						state[top.id] = 3
 						stack = stack[:len(stack)-1]
 						continue
@@ -204,16 +218,22 @@ func blockWritesReturnRegister(block core.Block, facts core.ArchFacts, returnVie
 }
 
 // blockHasObservableSideEffect reports whether a block performs any call
-// (including non-returning abort/exit/__assert_fail), trap, memory store, or
-// memory-writing intrinsic. Folding past any of these would drop observable
-// program behavior.
+// (including non-returning abort/exit/__assert_fail), trap, memory store,
+// volatile/trapping/unknown-effect operation, or PHI. Folding past any of these
+// would drop observable program behavior.
 func blockHasObservableSideEffect(block core.Block) bool {
 	for _, instruction := range block.Instructions {
 		switch instruction.Kind {
-		case core.OpCall, core.OpTrap, core.OpStore:
+		case core.OpPhi, core.OpCall, core.OpTrap, core.OpStore:
 			return true
+		case core.OpReturn, core.OpJump, core.OpBranch, core.OpSwitch:
+			continue
 		case core.OpIntrinsic:
-			if instruction.Effects&(core.EffectWriteMemory|core.EffectCall) != 0 {
+			if instruction.Effects&(core.EffectWriteMemory|core.EffectCall|core.EffectMayTrap|core.EffectVolatile|core.EffectUnknown) != 0 {
+				return true
+			}
+		default:
+			if instruction.Effects&(core.EffectWriteMemory|core.EffectCall|core.EffectMayTrap|core.EffectVolatile|core.EffectUnknown) != 0 {
 				return true
 			}
 		}

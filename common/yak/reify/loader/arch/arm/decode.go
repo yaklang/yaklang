@@ -185,17 +185,20 @@ func decode(ctx context.Context, request core.ParseRequest, diagnostics *diagnos
 // isUnconditionalTerminator reports whether execution never falls through to the
 // next word. The words after such an instruction are padding or a jump table.
 func isUnconditionalTerminator(inst armasm.Inst) bool {
+	if code := condition(inst.Op); code != "al" && code != "nv" {
+		return false
+	}
 	switch baseOp(inst.Op) {
 	case armasm.B, armasm.BX:
 		return true
 	}
 	// A register write to pc is a branch as well.
-	for _, arg := range inst.Args {
-		if register, ok := arg.(armasm.Reg); ok && register == armasm.PC {
+	if len(inst.Args) > 0 {
+		if register, ok := inst.Args[0].(armasm.Reg); ok && register == armasm.PC {
 			return true
 		}
-		if memory, ok := arg.(armasm.Mem); ok && memory.Base == armasm.PC {
-			continue
+		if list, ok := inst.Args[0].(armasm.RegList); ok && baseOp(inst.Op) == armasm.POP && list&(1<<uint(armasm.PC)) != 0 {
+			return true
 		}
 	}
 	return false
