@@ -186,10 +186,10 @@ func (y *singleFileBuilder) javaParameterSignature(typeType javaparser.ITypeType
 	}
 	if typeType != nil {
 		text = typeType.GetText()
-		// Visiting an unresolved project type would emit a new local
-		// blueprint in the importer. Resolve the owner's type after linking.
-		if key := y.deferredTypeImports[text]; key != "" && brackets == 0 {
-			return javaParamSignature{key: key}
+		// Project imports use their declared name even if the provider
+		// has already published a blueprint with other inferred names.
+		if key := y.projectTypeImports[text]; key != "" && brackets == 0 {
+			return javaParamSignature{key: key, typ: javaImportedParameterType(y.GetProgram(), key)}
 		}
 		sourceType = y.VisitTypeType(typeType)
 		typCtx, _ = typeType.(antlr.ParserRuleContext)
@@ -204,14 +204,19 @@ func (c *javaCallableCandidate) parameterType(i int) ssa.Type {
 	if typ := c.paramType[i]; typ != nil {
 		return typ
 	}
-	key := c.paramTypeKey[i]
-	if dot := strings.LastIndexByte(key, '.'); dot > 0 && c.function != nil {
-		if p := c.function.GetProgram(); p != nil {
-			typ, _ := p.ReadImportTypeWithPkg(key[:dot], key[dot+1:])
-			return typ
-		}
+	if c.function == nil {
+		return nil
 	}
-	return nil
+	return javaImportedParameterType(c.function.GetProgram(), c.paramTypeKey[i])
+}
+
+func javaImportedParameterType(p *ssa.Program, key string) ssa.Type {
+	dot := strings.LastIndexByte(key, '.')
+	if p == nil || dot <= 0 {
+		return nil
+	}
+	typ, _ := p.ReadImportTypeWithPkg(key[:dot], key[dot+1:])
+	return typ
 }
 
 func (y *singleFileBuilder) buildJavaTypeSignatureKey(sourceTypeText string, typ ssa.Type, ctx antlr.ParserRuleContext) string {
