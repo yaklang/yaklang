@@ -266,10 +266,10 @@ func (s *typeStore) flush() error {
 
 	saveBatch := saveIrType(s.program, s.db)
 	batchSize := max(1, s.saveSize)
-	batch := make([]typePersistenceSnapshot, 0, batchSize)
-	fingerprints := make([][sha256.Size]byte, 0, batchSize)
-	batchIdentity := make([]typePersistIdentity, 0, batchSize)
-	batchStable := make([]bool, 0, batchSize)
+	var batch []typePersistenceSnapshot
+	var fingerprints [][sha256.Size]byte
+	var batchIdentity []typePersistIdentity
+	var batchStable []bool
 	type writeRequest struct {
 		rows         []*ssadb.IrType
 		fingerprints [][sha256.Size]byte
@@ -336,16 +336,15 @@ func (s *typeStore) flush() error {
 		startWorker()
 		requests <- request
 		pending++
-		batch = make([]typePersistenceSnapshot, 0, batchSize)
-		fingerprints = make([][sha256.Size]byte, 0, batchSize)
-		batchIdentity = make([]typePersistIdentity, 0, batchSize)
-		batchStable = make([]bool, 0, batchSize)
+		// The worker owns the submitted metadata until collect completes.
+		// Drop our references without clearing or reusing its backing arrays.
+		batch, fingerprints, batchIdentity, batchStable = nil, nil, nil, nil
 		if pending >= 2 {
 			collect()
 		}
 	}
 
-	for _, typ := range types {
+	for i, typ := range types {
 		id := typ.GetId()
 		key, stable := typePersistIdentityOf(typ)
 		if stable && id > 0 && s.identity != nil {
@@ -368,6 +367,15 @@ func (s *typeStore) flush() error {
 			continue
 		}
 		changed++
+		if batch == nil {
+			// Only changed types need storage. A partial batch cannot exceed
+			// the number of types remaining in this snapshot.
+			n := min(batchSize, len(types)-i)
+			batch = make([]typePersistenceSnapshot, 0, n)
+			fingerprints = make([][sha256.Size]byte, 0, n)
+			batchIdentity = make([]typePersistIdentity, 0, n)
+			batchStable = make([]bool, 0, n)
+		}
 		batch = append(batch, snapshot)
 		fingerprints = append(fingerprints, fingerprint)
 		batchIdentity = append(batchIdentity, key)

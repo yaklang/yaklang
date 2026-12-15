@@ -17,7 +17,6 @@ func newRingBufferCore(initialSize int) ringBufferCore {
 		initialSize = 2
 	}
 	return ringBufferCore{
-		buf:         make([]any, initialSize),
 		initialSize: initialSize,
 		size:        initialSize,
 	}
@@ -49,6 +48,11 @@ func (r *ringBufferCore) peek() any {
 }
 
 func (r *ringBufferCore) write(v any) {
+	// UnlimitedChan normally forwards directly to its output. Allocate the
+	// overflow storage only when a value actually has to wait.
+	if r.buf == nil {
+		r.buf = make([]any, r.size)
+	}
 	r.buf[r.w] = v
 	r.w++
 	if r.w == r.size {
@@ -97,7 +101,7 @@ func (r *ringBufferCore) reset() {
 	r.r = 0
 	r.w = 0
 	r.size = r.initialSize
-	r.buf = make([]any, r.initialSize)
+	r.buf = nil
 }
 
 func castRingValue[T any](v any) T {
