@@ -192,18 +192,19 @@ func (y *singleFileBuilder) visitCapturedImportDeclarations(decls []javaImportDe
 				// external imports still use the directory/virtual fallback below.
 				if deferForeignPackage && y.packageIsCompileUnit(pkgName) {
 					unitLibrary = true
+					// The provider may already have exports, or it may be
+					// scheduled later. Both paths must register the same
+					// qualified parameter signature for override matching.
+					if !all && idx == len(pkgNames)-1 {
+						if y.projectTypeImports == nil {
+							y.projectTypeImports = make(map[string]string)
+						}
+						y.projectTypeImports[className] = strings.Join(pkgNames, ".")
+					}
 					if lib, _ := y.GetProgram().GetLibrary(pkgName); lib != nil && (all || hasImportType(lib, className)) {
 						prog = lib
 					} else {
 						ownerBusy = true
-						// A parameter can refer to this type before the owning unit
-						// publishes it. Keep its identity for overload collection.
-						if !all && idx == len(pkgNames)-1 {
-							if y.deferredTypeImports == nil {
-								y.deferredTypeImports = make(map[string]string)
-							}
-							y.deferredTypeImports[className] = strings.Join(pkgNames, ".")
-						}
 					}
 					break
 				}

@@ -152,10 +152,10 @@ type singleFileBuilder struct {
 	constMap map[string]ssa.Value
 
 	// for full type name
-	fullTypeNameMap     map[string][]string
-	deferredTypeImports map[string]string
-	allImportPkgSlice   [][]string
-	selfPkgPath         []string
+	fullTypeNameMap    map[string][]string
+	projectTypeImports map[string]string
+	allImportPkgSlice  [][]string
+	selfPkgPath        []string
 
 	// framework support for spring boot
 	currentUIModel ssa.Value

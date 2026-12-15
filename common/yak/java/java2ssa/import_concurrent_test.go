@@ -128,13 +128,30 @@ func TestJavaImportKeepsProviderEditor(t *testing.T) {
 	require.Equal(t, map[string]string{provider.GetUrl(): provider.GetIrSourceHash()}, app.FileList)
 }
 
-func TestJavaLateParameterImportUsesProvider(t *testing.T) {
+func TestJavaParameterImportUsesProvider(t *testing.T) {
+	t.Run("provider first", func(t *testing.T) { checkJavaParameterImport(t, true) })
+	t.Run("consumer first", func(t *testing.T) { checkJavaParameterImport(t, false) })
+}
+
+func checkJavaParameterImport(t *testing.T, early bool) {
 	app := newJavaUnitTestProgram(t, t.Name())
 	app.ProcessInfof = func(string, ...any) {}
 	app.SetConcurrentUnitBuild(true)
 	app.CompileUnits = []*ssa.CompileUnit{{Key: "java:b", LibraryName: "b"}}
 	app.SetPreHandler(true)
 	fb := app.GetAndCreateFunctionBuilder("", string(ssa.MainFunctionName))
+	var b *ssa.Blueprint
+	publish := func() {
+		provider := app.NewLibrary("b", []string{"b"})
+		b = provider.GetAndCreateFunctionBuilder("b", string(ssa.MainFunctionName)).CreateBlueprint("B")
+		provider.SetExportType("B", b)
+	}
+	if early {
+		publish()
+		// A declaration can carry an inferred alias before all consumers
+		// have registered their overloads.
+		b.AddFullTypeName("alias.B")
+	}
 	frontend := CreateBuilder().(*SSABuilder)
 	frontend.InitHandler(fb)
 	const source = "package a; import b.B; class A { A(B b) {} void take(B b) {} void many(B... bs) {} }"
@@ -150,9 +167,9 @@ func TestJavaLateParameterImportUsesProvider(t *testing.T) {
 	require.False(t, local, "recording an overload must not declare an imported type in a")
 	owner, ok := importer.Blueprint.Get("A")
 	require.True(t, ok)
-	provider := app.NewLibrary("b", []string{"b"})
-	b := provider.GetAndCreateFunctionBuilder("b", string(ssa.MainFunctionName)).CreateBlueprint("B")
-	provider.SetExportType("B", b)
+	if !early {
+		publish()
+	}
 	app.SetPreHandler(false)
 	app.RunDeferredBuilds()
 
