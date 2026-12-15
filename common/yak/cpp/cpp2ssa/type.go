@@ -253,6 +253,9 @@ var typeQualifierPrefixes = []string{
 	"mutable", "thread_local",
 }
 
+// Reuse the byte replacement table across declarations and compilation units.
+var typeWhitespace = strings.NewReplacer(" ", "", "\t", "", "\n", "")
+
 // normalizeTypeText removes whitespace, leading type qualifiers and reference
 // markers. It must not rewrite substrings: type names such as UnsignedValue must
 // survive intact.
@@ -281,7 +284,7 @@ func normalizeTypeText(text string) string {
 			break
 		}
 	}
-	text = strings.NewReplacer(" ", "", "\t", "", "\n", "").Replace(text)
+	text = typeWhitespace.Replace(text)
 	text = strings.TrimSuffix(text, "&&")
 	text = strings.TrimSuffix(text, "&")
 	text = strings.TrimPrefix(text, "::")

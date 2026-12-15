@@ -10,6 +10,30 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
+func TestNormalizeTypeTextWhitespace(t *testing.T) {
+	for in, want := range map[string]string{
+		"const ::ns::Vec< int,\tlong\n> &&": "ns::Vec<int,long>",
+		"volatile struct Constant &":        "Constant",
+		"  UnsignedValue  ":                 "UnsignedValue",
+		"A\rB":                              "A\rB",
+		"const":                             "",
+	} {
+		t.Run(in, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, want, normalizeTypeText(in))
+		})
+	}
+}
+
+func BenchmarkNormalizeTypeText(b *testing.B) {
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if normalizeTypeText("const ::ns::Vec<int>&") != "ns::Vec<int>" {
+			b.Fatal("unexpected normalized spelling")
+		}
+	}
+}
+
 // newTestBuilder builds a bare SSA program with one main function, so a
 // translation unit can be lowered without a full project build. The live
 // blueprint state is what the frontend controls, so tests inspect it directly.
