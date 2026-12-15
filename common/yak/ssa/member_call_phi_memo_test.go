@@ -271,3 +271,77 @@ func TestMemberReadCycleScope(t *testing.T) {
 		require.False(t, ok)
 	}
 }
+
+// Each diamond refers to two active loop headers. Switching between those
+// headers used to evict every cached branch before its sibling could use it.
+func TestMemberReadInterleavedBackEdges(t *testing.T) {
+	_, b := newTestBuilder(t)
+	left, right, exit := emitObject(b, "left"), emitObject(b, "right"), emitObject(b, "exit")
+	field := b.EmitConstInst("field")
+	first, second := b.EmitConstInst("first"), b.EmitConstInst("second")
+	setMemberCallRelationship(left, field, first)
+	setMemberCallRelationship(right, field, second)
+	outer := b.EmitPhi("outer", Values{left, exit})
+	inner := b.EmitPhi("inner", Values{right, exit})
+	outer.ReplaceValue(exit, inner)
+	join := emitPhiDiamond(b, 28, outer, inner)
+	inner.ReplaceValue(exit, join)
+	var trace memberCallReadVisitSet
+	result := b.readMemberCallValueExWithVisited(outer, field, false, &trace)
+	require.False(t, trace.exhausted)
+	require.False(t, b.GetProgram().HasMemberLimits())
+	require.Less(t, trace.nodes, 300)
+	require.True(t, trace.isEmpty())
+
+	reached := make(map[int64]bool)
+	work := Values{result}
+	for len(work) > 0 {
+		v := work[len(work)-1]
+		work = work[:len(work)-1]
+		if reached[v.GetId()] {
+			continue
+		}
+		reached[v.GetId()] = true
+		if phi, ok := ToPhi(v); ok {
+			work = append(work, phi.GetValues()...)
+		}
+	}
+	require.True(t, reached[first.GetId()])
+	require.True(t, reached[second.GetId()])
+}
+
+func TestMemberReadPathConditions(t *testing.T) {
+	_, b := newTestBuilder(t)
+	value := b.EmitConstInst(42)
+	var s memberCallReadVisitSet
+	s.startPaths()
+	p := s.paths
+	key := func(n int64) memberCallReadVisitKey { return memberCallReadVisitKey{objectID: n} }
+	for i := int64(1); i < 80; i++ {
+		p.slot(key(i))
+	}
+	// A descendant reaching an active header and an inactive node
+	// across two bitset words records both decisions.
+	header, child, extra := key(2), key(70), key(71)
+	p.activate(header)
+	p.visit(header)
+	p.visit(child)
+	slot := p.slot(key(1))
+	p.complete(slot, nil, value)
+	p.activate(extra)
+	p.frame = nil
+	v, ok := p.lookup(slot)
+	require.True(t, ok)
+	require.Same(t, value, v)
+	parent := p.slot(key(4))
+	p.complete(parent, nil, value)
+	p.activate(child)
+	_, ok = p.lookup(slot)
+	require.False(t, ok, "a formerly expanded child would now be a back edge")
+	_, ok = p.lookup(parent)
+	require.False(t, ok, "a cache hit must propagate the child's dependencies")
+	p.active[1] = 0
+	p.active[0] = 0
+	_, ok = p.lookup(slot)
+	require.False(t, ok, "a former back edge would now expand")
+}

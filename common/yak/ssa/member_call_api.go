@@ -48,6 +48,7 @@ type memberCallReadVisitSet struct {
 	resultOver map[memberCallReadVisitKey]Value
 	fallbacks  int
 	cycle      *memberReadCycle
+	paths      *memberReadPaths
 	// nodes counts phi nodes this read expanded, including repeats.
 	nodes int
 	// exhausted reports that the node budget was hit, so callers stop caching
@@ -193,6 +194,10 @@ func (s *memberCallReadVisitSet) push(k memberCallReadVisitKey) (inOverflow bool
 }
 
 func (s *memberCallReadVisitSet) pop(k memberCallReadVisitKey, inOverflow bool) {
+	if p := s.paths; p != nil {
+		id := p.slots[k]
+		p.active[id/64] &^= 1 << (id % 64)
+	}
 	if s.cycle != nil && s.cycle.anchor == k {
 		s.cycle = nil
 	}
@@ -342,12 +347,30 @@ func (b *FunctionBuilder) readMemberCallValueExWithVisited(object, key Value, wa
 			keyID:        key.GetId(),
 			wantFunction: wantFunction,
 		}
-		if cached, ok := visited.lookup(vk); ok {
-			return cached
+		// The single-anchor cache is cheap for short reads. Switching
+		// repeatedly between cycles can invalidate it exponentially often.
+		// Keep exact path dependencies only for large cyclic reads.
+		if visited.paths == nil && !visited.exhausted && visited.nodes >= 64 && visited.fallbacks != 0 {
+			visited.startPaths()
 		}
-		if visited.contains(vk) {
-			visited.backEdge(vk)
-			return b.getFieldValue(objectt, key, wantFunction)
+		paths := visited.paths
+		var slot int
+		if paths != nil {
+			slot = paths.visit(vk)
+			if paths.active[slot/64]&(1<<(slot%64)) != 0 {
+				return b.getFieldValue(objectt, key, wantFunction)
+			}
+			if cached, ok := paths.lookup(slot); ok {
+				return cached
+			}
+		} else {
+			if cached, ok := visited.lookup(vk); ok {
+				return cached
+			}
+			if visited.contains(vk) {
+				visited.backEdge(vk)
+				return b.getFieldValue(objectt, key, wantFunction)
+			}
 		}
 		if visited.nodes >= memberCallReadMaxNodes {
 			// The chain does not repeat a node, so the cycle guard never fires.
@@ -355,17 +378,28 @@ func (b *FunctionBuilder) readMemberCallValueExWithVisited(object, key Value, wa
 			if !visited.exhausted {
 				b.reportMemberLimit("phi member read exceeded node budget")
 				visited.exhausted = true
+				visited.paths = nil
 			}
 			visited.fallbacks++
 			return b.getFieldValue(objectt, key, wantFunction)
 		}
 		fallbacks := visited.fallbacks
 		inOverflow := visited.push(vk)
-		defer visited.pop(vk, inOverflow)
+		var parent []memberReadFootprint
+		if paths != nil {
+			parent = paths.frame
+			paths.frame = nil
+			paths.active[slot/64] |= 1 << (slot % 64)
+		}
 
 		res := checkCanMemberCallExist(objectt, key, wantFunction)
 		value := b.readPhiMemberValue(objectt, phi, res, key, wantFunction, visited)
-		visited.complete(vk, value, fallbacks)
+		visited.pop(vk, inOverflow)
+		if paths != nil && !visited.exhausted {
+			paths.complete(slot, parent, value)
+		} else if visited.paths == nil {
+			visited.complete(vk, value, fallbacks)
+		}
 		return value
 	}
 
