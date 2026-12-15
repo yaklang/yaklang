@@ -156,31 +156,7 @@ func (y *singleFileBuilder) collectJavaFormalParameterSignature(raw javaparser.I
 		return sign
 	}
 
-	var (
-		typCtx       antlr.ParserRuleContext
-		sourceType   ssa.Type
-		sourceTypeTx string
-	)
-	if typeType := i.TypeType(); typeType != nil {
-		sourceType = y.VisitTypeType(typeType)
-		sourceTypeTx = typeType.GetText()
-		if p, ok := typeType.(antlr.ParserRuleContext); ok {
-			typCtx = p
-		}
-	}
-	bracketLevel := 0
-	if id := i.VariableDeclaratorId(); id != nil {
-		if p, ok := id.(*javaparser.VariableDeclaratorIdContext); ok {
-			bracketLevel = len(p.AllLBRACK())
-			if typCtx == nil {
-				typCtx = p
-			}
-		}
-	}
-	sourceType = TypeAddBracketLevel(sourceType, bracketLevel)
-	sign.typ = sourceType
-	sign.key = y.buildJavaTypeSignatureKey(sourceTypeTx, sourceType, typCtx)
-	return sign
+	return y.javaParameterSignature(i.TypeType(), i.VariableDeclaratorId())
 }
 
 func (y *singleFileBuilder) collectJavaLastFormalParameterSignature(raw javaparser.ILastFormalParameterContext) (javaParamSignature, bool) {
@@ -196,31 +172,46 @@ func (y *singleFileBuilder) collectJavaLastFormalParameterSignature(raw javapars
 		return sign, false
 	}
 
-	var (
-		typCtx       antlr.ParserRuleContext
-		sourceType   ssa.Type
-		sourceTypeTx string
-	)
-	if typeType := i.TypeType(); typeType != nil {
+	return y.javaParameterSignature(i.TypeType(), i.VariableDeclaratorId()), i.ELLIPSIS() != nil
+}
+
+func (y *singleFileBuilder) javaParameterSignature(typeType javaparser.ITypeTypeContext, id javaparser.IVariableDeclaratorIdContext) javaParamSignature {
+	var typCtx antlr.ParserRuleContext
+	var sourceType ssa.Type
+	var text string
+	brackets := 0
+	if p, ok := id.(*javaparser.VariableDeclaratorIdContext); ok && p != nil {
+		brackets = len(p.AllLBRACK())
+		typCtx = p
+	}
+	if typeType != nil {
+		text = typeType.GetText()
+		// Visiting an unresolved project type would emit a new local
+		// blueprint in the importer. Resolve the owner's type after linking.
+		if key := y.deferredTypeImports[text]; key != "" && brackets == 0 {
+			return javaParamSignature{key: key}
+		}
 		sourceType = y.VisitTypeType(typeType)
-		sourceTypeTx = typeType.GetText()
-		if p, ok := typeType.(antlr.ParserRuleContext); ok {
-			typCtx = p
+		typCtx, _ = typeType.(antlr.ParserRuleContext)
+	}
+	sourceType = TypeAddBracketLevel(sourceType, brackets)
+	return javaParamSignature{key: y.buildJavaTypeSignatureKey(text, sourceType, typCtx), typ: sourceType}
+}
+
+// The post-skeleton import pass links declarations before method bodies
+// run. Consult the declaring package, even for calls from another file.
+func (c *javaCallableCandidate) parameterType(i int) ssa.Type {
+	if typ := c.paramType[i]; typ != nil {
+		return typ
+	}
+	key := c.paramTypeKey[i]
+	if dot := strings.LastIndexByte(key, '.'); dot > 0 && c.function != nil {
+		if p := c.function.GetProgram(); p != nil {
+			typ, _ := p.ReadImportTypeWithPkg(key[:dot], key[dot+1:])
+			return typ
 		}
 	}
-	bracketLevel := 0
-	if id := i.VariableDeclaratorId(); id != nil {
-		if p, ok := id.(*javaparser.VariableDeclaratorIdContext); ok {
-			bracketLevel = len(p.AllLBRACK())
-			if typCtx == nil {
-				typCtx = p
-			}
-		}
-	}
-	sourceType = TypeAddBracketLevel(sourceType, bracketLevel)
-	sign.typ = sourceType
-	sign.key = y.buildJavaTypeSignatureKey(sourceTypeTx, sourceType, typCtx)
-	return sign, i.ELLIPSIS() != nil
+	return nil
 }
 
 func (y *singleFileBuilder) buildJavaTypeSignatureKey(sourceTypeText string, typ ssa.Type, ctx antlr.ParserRuleContext) string {
@@ -480,8 +471,8 @@ func javaCallableMoreSpecific(a, b *javaCallableCandidate) bool {
 	strict := false
 	for i := 0; i < max(aCount, bCount); i++ {
 		ai, bi := min(i, aCount-1), min(i, bCount-1)
-		child, childOK := ssa.ToBluePrintType(a.paramType[ai])
-		parent, parentOK := ssa.ToBluePrintType(b.paramType[bi])
+		child, childOK := ssa.ToBluePrintType(a.parameterType(ai))
+		parent, parentOK := ssa.ToBluePrintType(b.parameterType(bi))
 		if childOK && parentOK {
 			if child == parent {
 				continue
@@ -530,7 +521,7 @@ func (y *singleFileBuilder) scoreJavaCallableCandidate(candidate *javaCallableCa
 			argType = arg.GetType()
 		}
 
-		partScore, ok := y.matchJavaTypeForOverload(argType, candidate.paramType[paramIndex], candidate.paramTypeKey[paramIndex])
+		partScore, ok := y.matchJavaTypeForOverload(argType, candidate.parameterType(paramIndex), candidate.paramTypeKey[paramIndex])
 		if !ok {
 			return 0, 0, false
 		}
