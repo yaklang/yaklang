@@ -23,6 +23,8 @@ const (
 	WebFuzzerSnapshotKey = "web-fuzzer-workspace/snapshot"
 	webFuzzerRevisionKey = "web-fuzzer-workspace/revision"
 	WebFuzzerSequenceKey = "fuzzer_sequence_cache"
+	// A local RPC may reach the engine after the workspace snapshot's project changed.
+	WebFuzzerProjectHeader = "x-yak-web-fuzzer-project"
 )
 
 // The database lock only covers storage. Never wait for the renderer while holding it.
@@ -81,7 +83,12 @@ var workspaceEngineID = uuid.NewString()
 // A reopened project must invalidate both outstanding UI frames and MCP tokens.
 func WebFuzzerProjectID(db *gorm.DB) string {
 	binding := consts.CaptureProjectDatabaseBinding()
-	digest := sha256.Sum256([]byte(fmt.Sprintf("%s/%p/%d", workspaceEngineID, db.DB(), binding.Generation)))
+	binding.Database = db
+	return WebFuzzerBindingID(binding)
+}
+
+func WebFuzzerBindingID(binding consts.ProjectDatabaseBinding) string {
+	digest := sha256.Sum256([]byte(fmt.Sprintf("%s/%p/%d", workspaceEngineID, binding.Database.DB(), binding.Generation)))
 	return fmt.Sprintf("%x", digest[:10])
 }
 

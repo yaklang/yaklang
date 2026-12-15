@@ -14,7 +14,9 @@ import (
 	"github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
 	"github.com/yaklang/yaklang/common/mcp/mcp-go/server"
 	"github.com/yaklang/yaklang/common/schema"
+	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
+	"google.golang.org/grpc/metadata"
 )
 
 type webFuzzerEngineArgs struct {
@@ -33,6 +35,7 @@ type webFuzzerEngineStep struct {
 
 type webFuzzerEnginePlan struct {
 	DB          *gorm.DB
+	ProjectID   string
 	Revision    string
 	ExecutionID string
 	GroupID     string
@@ -68,7 +71,7 @@ func handleEngineWebFuzzerExecution(mode ServerMode, sequence bool) ToolHandlerW
 			if err := s.ensureLocalClient(); err != nil {
 				return nil, err
 			}
-			if s.getProjectDatabase() != plan.DB {
+			if db := s.getProjectDatabase(); db == nil || yakit.WebFuzzerProjectID(db) != plan.ProjectID {
 				return nil, fmt.Errorf("project changed before execution")
 			}
 			return plan.execute(ctx, s.grpcClient, sequence)
@@ -100,6 +103,7 @@ func (plan *webFuzzerEnginePlan) prepare(ctx context.Context, s *MCPServer, call
 		return err
 	}
 	plan.DB, plan.Revision = state.write.db, state.snapshot.Revision
+	plan.ProjectID = state.snapshot.ProjectID
 	plan.Timeout = time.Duration(args.TimeoutSeconds) * time.Second
 	if sequence {
 		if args.TabID != "" {
@@ -178,6 +182,9 @@ func (plan *webFuzzerEnginePlan) addStep(s *MCPServer, state *webFuzzerState, ar
 func (plan *webFuzzerEnginePlan) execute(ctx context.Context, client ypb.YakClient, sequence bool) (*mcp.CallToolResult, error) {
 	run, cancel := context.WithTimeout(ctx, plan.Timeout)
 	defer cancel()
+	if plan.ProjectID != "" {
+		run = metadata.AppendToOutgoingContext(run, yakit.WebFuzzerProjectHeader, plan.ProjectID)
+	}
 	started := time.Now()
 	total, success, failed := 0, 0, 0
 	responses := make([]map[string]any, 0, 10)
@@ -274,6 +281,10 @@ func (plan *webFuzzerEnginePlan) execute(ctx context.Context, client ypb.YakClie
 	}
 	if sequence {
 		result["groupId"], result["steps"] = plan.GroupID, reports
+	}
+	// Task IDs are local to the project that created them.
+	if plan.ProjectID != "" && yakit.WebFuzzerProjectID(plan.DB) != plan.ProjectID {
+		result["projectChanged"] = true
 	}
 	if executionErr != nil {
 		result["operation"], result["ok"], result["reason"] = "failed", false, executionErr.Error()

@@ -93,6 +93,10 @@ func (s *Server) HTTPFuzzerGroup(req *ypb.GroupHTTPFuzzerRequest, stream ypb.Yak
 	}
 
 	ctx := stream.Context()
+	project, err := s.fuzzerProject(ctx)
+	if err != nil {
+		return err
+	}
 	limit := req.GetConcurrent()
 	if limit <= 0 {
 		limit = int64(len(requests))
@@ -141,7 +145,7 @@ func (s *Server) HTTPFuzzerGroup(req *ypb.GroupHTTPFuzzerRequest, stream ypb.Yak
 			defer swg.Done()
 
 			fallback := newHTTPFuzzerGroupFallback(&senderMutex, r, stream)
-			err := s.HTTPFuzzer(r, NewHTTPFuzzerGroupWrapper(fallback))
+			err := s.httpFuzzer(r, NewHTTPFuzzerGroupWrapper(fallback), project)
 			if err != nil {
 				recordErr(err)
 			}

@@ -11,6 +11,7 @@ import (
 
 	uuid "github.com/google/uuid"
 	"github.com/samber/lo"
+	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/lowhttp"
@@ -216,7 +217,7 @@ func (f *fuzzerSequenceFlow) FromFuzzerResponse(response *ypb.FuzzerResponse) *f
 	return f
 }
 
-func (s *Server) execFlow(senderMutex *sync.Mutex, flowMax int64, wg *sync.WaitGroup, f *fuzzerSequenceFlow, stream ypb.Yak_HTTPFuzzerSequenceServer) error {
+func (s *Server) execFlow(project consts.ProjectDatabaseBinding, senderMutex *sync.Mutex, flowMax int64, wg *sync.WaitGroup, f *fuzzerSequenceFlow, stream ypb.Yak_HTTPFuzzerSequenceServer) error {
 	req := f.GetFuzzerRequest()
 	req.FuzzerSequenceIndex = uuid.NewString()
 	runtimeID := uuid.NewString()
@@ -258,7 +259,7 @@ func (s *Server) execFlow(senderMutex *sync.Mutex, flowMax int64, wg *sync.WaitG
 				swg.Add()
 				flow := NewFuzzerSequenceFlow(&copiedReq).FromFuzzerResponse(&copiedRsp)
 				flow.next = f.next.next
-				err := s.execFlow(senderMutex, flowMax, wg, flow, stream)
+				err := s.execFlow(project, senderMutex, flowMax, wg, flow, stream)
 				swg.Done()
 				if err != nil {
 					log.Errorf("execFlow: %v", err)
@@ -266,7 +267,7 @@ func (s *Server) execFlow(senderMutex *sync.Mutex, flowMax int64, wg *sync.WaitG
 			}()
 		}
 	}
-	err := s.HTTPFuzzer(req, NewHTTPFuzzerFallbackWrapper(fallback))
+	err := s.httpFuzzer(req, NewHTTPFuzzerFallbackWrapper(fallback), project)
 	if err != nil {
 		log.Error(err)
 	}
@@ -277,6 +278,10 @@ func (s *Server) HTTPFuzzerSequence(seqreq *ypb.FuzzerRequests, stream ypb.Yak_H
 	reqs := seqreq.GetRequests()
 	if len(reqs) <= 0 {
 		return utils.Error("empty fuzzer request")
+	}
+	project, err := s.fuzzerProject(stream.Context())
+	if err != nil {
+		return err
 	}
 	sequenceFlow := make(chan *fuzzerSequenceFlow, len(reqs))
 	finalErr := make(chan error, 1)
@@ -317,7 +322,7 @@ func (s *Server) HTTPFuzzerSequence(seqreq *ypb.FuzzerRequests, stream ypb.Yak_H
 			return
 		}
 
-		finalErr <- s.execFlow(senderMutex, maxFlow, wg, firstFlow, stream)
+		finalErr <- s.execFlow(project, senderMutex, maxFlow, wg, firstFlow, stream)
 	}()
 	select {
 	case err := <-finalErr:

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/ioutil"
@@ -41,6 +42,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/saintfish/chardet"
+	"google.golang.org/grpc/metadata"
 )
 
 var (
@@ -537,9 +539,10 @@ func detectHTTPFuzzerMode(req *ypb.FuzzerRequest) httpFuzzerMode {
 }
 
 type httpFuzzerRun struct {
-	server *Server
-	req    *ypb.FuzzerRequest
-	stream ypb.Yak_HTTPFuzzerServer
+	project consts.ProjectDatabaseBinding
+	server  *Server
+	req     *ypb.FuzzerRequest
+	stream  ypb.Yak_HTTPFuzzerServer
 
 	mode             httpFuzzerMode
 	runtimeID        string
@@ -563,7 +566,7 @@ type httpFuzzerRun struct {
 	pocSwg                     *utils.SizedWaitGroup
 }
 
-func (s *Server) newHTTPFuzzerRun(req *ypb.FuzzerRequest, stream ypb.Yak_HTTPFuzzerServer) *httpFuzzerRun {
+func (s *Server) newHTTPFuzzerRun(req *ypb.FuzzerRequest, stream ypb.Yak_HTTPFuzzerServer, project consts.ProjectDatabaseBinding) *httpFuzzerRun {
 	var runtimeID string
 	if wrapperStream, ok := stream.(*WrapperHTTPFuzzerStream); ok {
 		// runtimeID from webfuzzer sequence
@@ -573,6 +576,7 @@ func (s *Server) newHTTPFuzzerRun(req *ypb.FuzzerRequest, stream ypb.Yak_HTTPFuz
 	}
 
 	return &httpFuzzerRun{
+		project:          project,
 		server:           s,
 		req:              req,
 		stream:           stream,
@@ -829,7 +833,7 @@ func (r *httpFuzzerRun) handleHistory() error {
 		}
 		return utils.Error("history view requires HistoryWebFuzzerId")
 	}
-	oldIDs, err := yakit.GetWebFuzzerTasksIDByRetryRootID(r.server.GetProjectDatabase(), uint(historyID))
+	oldIDs, err := yakit.GetWebFuzzerTasksIDByRetryRootID(r.project.Database, uint(historyID))
 	latestID := lo.Max(oldIDs)
 	if r.mode == httpFuzzerModeHistoryView {
 		oldIDs = lo.Filter(oldIDs, func(item uint, _ int) bool {
@@ -847,14 +851,14 @@ func (r *httpFuzzerRun) handleHistory() error {
 	return r.handleHistoryView(oldIDs, latestID)
 }
 
-func (r *httpFuzzerRun) handleReMatch(oldIDs []uint, historyID int32) error {
-	task, err := yakit.SaveWebFuzzerTask(r.server.GetProjectDatabase(), r.req, 0, false, "rematch")
+func (r *httpFuzzerRun) handleReMatch(oldIDs []uint, historyID int32) (runErr error) {
+	task, err := yakit.SaveWebFuzzerTask(r.project.Database, r.req, 0, false, "rematch")
 	if err != nil {
 		return utils.Errorf("save to web fuzzer to database failed: %s", err)
 	}
 	defer func() {
-		if db := r.server.GetProjectDatabase().Save(task); db.Error != nil {
-			log.Errorf("update web fuzzer task failed: %s", db.Error)
+		if db := r.project.Database.Save(task); db.Error != nil {
+			runErr = errors.Join(runErr, fmt.Errorf("update web fuzzer task: %w", db.Error))
 		}
 	}()
 	task.RetryRootID = task.ID
@@ -867,7 +871,7 @@ func (r *httpFuzzerRun) handleReMatch(oldIDs []uint, historyID int32) error {
 	// 避免同一请求的新旧响应被重复计入导致 rematch 结果数量抖动。
 	latestTaskID := lo.Max(oldIDs)
 	_, _, getMirrorHTTPFlowParams, _, _, _ := yak.MutateHookCallerChained(r.stream.Context(), r.hotPatchChain, nil)
-	for resp := range yakit.YieldWebFuzzerResponseByTaskIDs(r.server.GetProjectDatabase(), r.stream.Context(), oldIDs) {
+	for resp := range yakit.YieldWebFuzzerResponseByTaskIDs(r.project.Database, r.stream.Context(), oldIDs) {
 		var extractorResults []*ypb.KVPair
 		respModel, err := resp.ToGRPCModel()
 		if err != nil || respModel == nil {
@@ -926,7 +930,7 @@ func (r *httpFuzzerRun) handleReMatch(oldIDs []uint, historyID int32) error {
 		ApplyFuzzerMatcherResultToResponse(respModel, matchResult)
 		respModel.TaskId = int64(task.ID)
 		respModel.ExtractedResults = extractorResults
-		yakit.SaveWebFuzzerResponseEx(int(task.ID), resp.HiddenIndex, respModel)
+		yakit.SaveWebFuzzerResponseTo(r.project.Database, int(task.ID), resp.HiddenIndex, respModel)
 		if matchResult.Discard && r.engineDropPacket {
 			r.discardCount.Add(1)
 			r.doFuzzerServerPushThrottle()
@@ -940,7 +944,7 @@ func (r *httpFuzzerRun) handleReMatch(oldIDs []uint, historyID int32) error {
 func (r *httpFuzzerRun) handleHistoryView(oldIDs []uint, latestID uint) error {
 	// 只展示之前成功的包
 	if len(oldIDs) > 0 {
-		for resp := range yakit.YieldWebFuzzerResponseByTaskIDs(r.server.GetProjectDatabase(), r.stream.Context(), oldIDs, true) {
+		for resp := range yakit.YieldWebFuzzerResponseByTaskIDs(r.project.Database, r.stream.Context(), oldIDs, true) {
 			respModel, err := resp.ToGRPCModel()
 			if err != nil {
 				log.Errorf("convert web fuzzer response to grpc model failed: %s", err)
@@ -951,7 +955,7 @@ func (r *httpFuzzerRun) handleHistoryView(oldIDs []uint, latestID uint) error {
 	}
 
 	// 展示最新任务的所有包
-	for resp := range yakit.YieldWebFuzzerResponses(r.server.GetProjectDatabase(), r.stream.Context(), int(latestID)) {
+	for resp := range yakit.YieldWebFuzzerResponses(r.project.Database, r.stream.Context(), int(latestID)) {
 		respModel, err := resp.ToGRPCModel()
 		if err != nil {
 			log.Errorf("convert web fuzzer response to grpc model failed: %s", err)
@@ -962,20 +966,46 @@ func (r *httpFuzzerRun) handleHistoryView(oldIDs []uint, latestID uint) error {
 	return nil
 }
 
-func (s *Server) HTTPFuzzer(req *ypb.FuzzerRequest, stream ypb.Yak_HTTPFuzzerServer) (finalError error) {
+// Resolve the project once at RPC entry. An in-flight run keeps the original
+// writer even if a different project becomes active before the last response.
+func (s *Server) fuzzerProject(ctx context.Context) (consts.ProjectDatabaseBinding, error) {
+	project := consts.CaptureProjectDatabaseBinding()
+	if s != nil && s.projectDatabase != nil && s.projectDatabase != project.Database {
+		project = consts.ProjectDatabaseBinding{Database: s.projectDatabase, ReadDatabase: s.projectReadDatabase, Generation: project.Generation}
+	}
+	if project.Database == nil {
+		return project, utils.Error("project database unavailable")
+	}
+	if ids := metadata.ValueFromIncomingContext(ctx, yakit.WebFuzzerProjectHeader); len(ids) > 0 {
+		if len(ids) != 1 || ids[0] != yakit.WebFuzzerBindingID(project) {
+			return project, utils.Error("project changed before execution")
+		}
+	}
+	return project, nil
+}
+
+func (s *Server) HTTPFuzzer(req *ypb.FuzzerRequest, stream ypb.Yak_HTTPFuzzerServer) error {
+	project, err := s.fuzzerProject(stream.Context())
+	if err != nil {
+		return err
+	}
+	return s.httpFuzzer(req, stream, project)
+}
+
+func (s *Server) httpFuzzer(req *ypb.FuzzerRequest, stream ypb.Yak_HTTPFuzzerServer, project consts.ProjectDatabaseBinding) (finalError error) {
 	defer func() {
 		if err := recover(); err != nil {
 			finalError = utils.Errorf("panic from httpfuzzer: %v", err)
 			utils.PrintCurrentGoroutineRuntimeStack()
 		}
 	}()
-	run := s.newHTTPFuzzerRun(req, stream)
+	run := s.newHTTPFuzzerRun(req, stream, project)
 	run.initServerPushThrottle()
 	defer run.pushFuzzerServerStatus()
 	return run.handle()
 }
 
-func (r *httpFuzzerRun) handleExecutionMode() error {
+func (r *httpFuzzerRun) handleExecutionMode() (runErr error) {
 	s := r.server
 	req := r.req
 	stream := r.stream
@@ -1046,7 +1076,7 @@ func (r *httpFuzzerRun) handleExecutionMode() error {
 		dialTimeoutSeconds = 5
 	}
 
-	task, err := yakit.SaveWebFuzzerTask(s.GetProjectDatabase(), req, 0, false, "executing...")
+	task, err := yakit.SaveWebFuzzerTask(r.project.Database, req, 0, false, "executing...")
 	if err != nil {
 		return utils.Errorf("save to web fuzzer to database failed: %s", err)
 	}
@@ -1058,7 +1088,7 @@ func (r *httpFuzzerRun) handleExecutionMode() error {
 	if !isRetry {
 		task.RetryRootID = task.ID
 	} else {
-		retryRootID, err = yakit.GetWebFuzzerRetryRootID(s.GetProjectDatabase(), uint(req.RetryTaskID))
+		retryRootID, err = yakit.GetWebFuzzerRetryRootID(r.project.Database, uint(req.RetryTaskID))
 		if err != nil {
 			return err
 		}
@@ -1072,8 +1102,8 @@ func (r *httpFuzzerRun) handleExecutionMode() error {
 	_FuzzerTaskSwitchMap.Store(task.ID, sw)
 
 	defer func() {
-		if db := s.GetProjectDatabase().Save(task); db.Error != nil {
-			log.Errorf("update web fuzzer task failed: %s", db.Error)
+		if db := r.project.Database.Save(task); db.Error != nil {
+			runErr = errors.Join(runErr, fmt.Errorf("update web fuzzer task: %w", db.Error))
 		}
 	}()
 
@@ -1125,7 +1155,7 @@ func (r *httpFuzzerRun) handleExecutionMode() error {
 	} else {
 		// 找到上次任务的包
 		failedResponses := make([]*schema.WebFuzzerResponse, 0)
-		for resp := range yakit.YieldWebFuzzerResponses(s.GetProjectDatabase(), stream.Context(), int(req.RetryTaskID)) {
+		for resp := range yakit.YieldWebFuzzerResponses(r.project.Database, stream.Context(), int(req.RetryTaskID)) {
 			if !resp.OK {
 				failedResponses = append(failedResponses, resp)
 				retryPayloadsMap[resp.Request] = strings.Split(resp.Payload, ",")
@@ -1137,11 +1167,11 @@ func (r *httpFuzzerRun) handleExecutionMode() error {
 		}
 
 		// 回溯找到所有之前重试成功的包
-		oldIDs, err := yakit.GetWebFuzzerTasksIDByRetryRootID(s.GetProjectDatabase(), retryRootID)
+		oldIDs, err := yakit.GetWebFuzzerTasksIDByRetryRootID(r.project.Database, retryRootID)
 		if err != nil {
 			log.Errorf("get old web fuzzer success response failed: %s", err)
 		} else {
-			for resp := range yakit.YieldWebFuzzerResponseByTaskIDs(s.GetProjectDatabase(), stream.Context(), oldIDs, true) {
+			for resp := range yakit.YieldWebFuzzerResponseByTaskIDs(r.project.Database, stream.Context(), oldIDs, true) {
 				respModel, err := resp.ToGRPCModel()
 				if err != nil {
 					log.Errorf("convert web fuzzer response to grpc model failed: %s", err)
@@ -1519,8 +1549,7 @@ func (r *httpFuzzerRun) handleExecutionMode() error {
 				}
 
 				task.HTTPFlowFailedCount++
-				// yakit.SaveWebFuzzerResponse(s.GetProjectDatabase(), int(task.ID), hiddenIndex, rsp)
-				yakit.SaveWebFuzzerResponseEx(int(task.ID), hiddenIndex, rsp)
+				yakit.SaveWebFuzzerResponseTo(r.project.Database, int(task.ID), hiddenIndex, rsp)
 				_ = feedbackResponse(rsp, false, false)
 				if isSSEFinal && sseFinalStreamID != "" {
 					// Cleanup per-stream caches once the final aggregated response has been handled.
@@ -1598,7 +1627,7 @@ func (r *httpFuzzerRun) handleExecutionMode() error {
 					result.LowhttpResponse.Tags = yakit.AppendBrowserInstanceHTTPFlowTags(result.LowhttpResponse.Tags, browserTransform.instance)
 				}
 				ensureLowhttpHiddenIndex(result.LowhttpResponse)
-				yakit.SaveLowHTTPFlow(result.LowhttpResponse, false)
+				yakit.SaveLowHTTPFlowTo(r.project, result.LowhttpResponse, false)
 			}
 
 			_, body := lowhttp.SplitHTTPHeadersAndBodyFromPacket(result.ResponseRaw)
@@ -1812,7 +1841,7 @@ func (r *httpFuzzerRun) handleExecutionMode() error {
 							redirectRes.Tags = yakit.AppendBrowserInstanceHTTPFlowTags(redirectRes.Tags, browserTransform.instance)
 						}
 						ensureLowhttpHiddenIndex(redirectRes)
-						yakit.SaveLowHTTPFlow(redirectRes, false)
+						yakit.SaveLowHTTPFlowTo(r.project, redirectRes, false)
 					}
 
 					redirectRsp := &ypb.FuzzerResponse{
@@ -1882,8 +1911,7 @@ func (r *httpFuzzerRun) handleExecutionMode() error {
 						}
 					}
 					redirectRsp.TaskId = int64(taskID)
-					// yakit.SaveWebFuzzerResponse(s.GetProjectDatabase(), int(task.ID), redirectRes.Uuid, redirectRsp)
-					yakit.SaveWebFuzzerResponseEx(int(task.ID), redirectRsp.HiddenIndex, redirectRsp)
+					yakit.SaveWebFuzzerResponseTo(r.project.Database, int(task.ID), redirectRsp.HiddenIndex, redirectRsp)
 					err := feedbackResponse(redirectRsp, false, false)
 					if err != nil {
 						log.Errorf("send to client failed: %s", err)
@@ -1915,8 +1943,7 @@ func (r *httpFuzzerRun) handleExecutionMode() error {
 				rsp.BrowserTransformProfileId = req.GetBrowserTransformProfileId()
 			}
 			rsp.TaskId = int64(taskID)
-			// yakit.SaveWebFuzzerResponse(s.GetProjectDatabase(), int(task.ID), result.LowhttpResponse.Uuid, rsp)
-			yakit.SaveWebFuzzerResponseEx(int(task.ID), rsp.HiddenIndex, rsp)
+			yakit.SaveWebFuzzerResponseTo(r.project.Database, int(task.ID), rsp.HiddenIndex, rsp)
 			// 流式响应的最终包默认不发，避免整段替换已增量渲染的正文。
 			// 超大标记和落盘路径只在这包上，不发则 Web Fuzzer 没有「完整响应」。
 			if skipSendForSSEFinal && rsp.IsTooLargeResponse {

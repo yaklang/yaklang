@@ -165,6 +165,9 @@ func handleExecuteWebFuzzerTab(s *MCPServer) server.ToolHandlerFunc {
 		if db == nil {
 			return nil, utils.Error("project database is unavailable")
 		}
+		if state.snapshot.ProjectID != yakit.WebFuzzerProjectID(db) {
+			return nil, utils.Error("project changed before execution")
+		}
 		executionID := uuid.NewString()
 		startedAt := time.Now()
 		yakit.BroadcastWebFuzzerExecution(executionID, pageID, startedAt.Add(time.Duration(timeout)*time.Second).UnixMilli(), func(push *yakit.WebFuzzerExecutionPush) {
@@ -175,7 +178,7 @@ func handleExecuteWebFuzzerTab(s *MCPServer) server.ToolHandlerFunc {
 		if err != nil {
 			return nil, err
 		}
-		return NewCommonCallToolResult(map[string]any{
+		result := map[string]any{
 			"operation":        "completed",
 			"executionId":      executionID,
 			"tabId":            pageID,
@@ -186,7 +189,11 @@ func handleExecuteWebFuzzerTab(s *MCPServer) server.ToolHandlerFunc {
 			"totalResponses":   task.HTTPFlowTotal,
 			"successResponses": task.HTTPFlowSuccessCount,
 			"failedResponses":  task.HTTPFlowFailedCount,
-		})
+		}
+		if state.snapshot.ProjectID != yakit.WebFuzzerProjectID(db) {
+			result["projectChanged"] = true
+		}
+		return NewCommonCallToolResult(result)
 	}
 }
 
