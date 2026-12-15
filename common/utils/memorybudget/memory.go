@@ -3,6 +3,9 @@
 package memorybudget
 
 import (
+	"bufio"
+	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -34,8 +37,39 @@ func Total() int64 {
 		total = int64(vm.Total)
 	}
 	groups, _ := os.ReadFile("/proc/self/cgroup")
-	mounts, _ := os.ReadFile("/proc/self/mountinfo")
-	return constrainedTotal(total, string(groups), string(mounts), os.ReadFile)
+	mounts, err := os.Open("/proc/self/mountinfo")
+	if err != nil {
+		return total
+	}
+	defer mounts.Close()
+	return constrainedTotal(total, string(groups), cgroupMounts(mounts), os.ReadFile)
+}
+
+// Keep only candidate mount records. Mount tables can be much larger than
+// the cgroup entries, and limits may change between compile batches.
+func cgroupMounts(r io.Reader) string {
+	reader := bufio.NewReader(r)
+	var out strings.Builder
+	for {
+		line, more, err := reader.ReadLine()
+		if err != nil {
+			break
+		}
+		// A long mount (e.g. overlayfs) must not hide later memory controllers.
+		if more {
+			full := bytes.Clone(line)
+			for more {
+				line, more, _ = reader.ReadLine()
+				full = append(full, line...)
+			}
+			line = full
+		}
+		if bytes.Contains(line, []byte("cgroup")) {
+			out.Write(line)
+			out.WriteByte('\n')
+		}
+	}
+	return out.String()
 }
 
 // Usable is 80% of Total: leave 20% for the OS, cgroup neighbors, and non-Go
