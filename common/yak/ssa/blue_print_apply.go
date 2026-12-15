@@ -1,7 +1,6 @@
 package ssa
 
 import (
-	"github.com/samber/lo"
 	"github.com/yaklang/yaklang/common/utils"
 )
 
@@ -85,8 +84,7 @@ func (c *Blueprint) applyWithVisited(obj Value, visiting map[*Blueprint]struct{}
 			continue
 		}
 		parent.applyWithVisited(obj, visiting)
-		_, i := lo.Difference(c.GetFullTypeNames(), parent.GetFullTypeNames())
-		c.addFullTypeNames(i)
+		c.addFullTypeNames(parent.GetFullTypeNames())
 	}
 
 	for _, bp := range c.InterfaceBlueprints {
@@ -95,8 +93,7 @@ func (c *Blueprint) applyWithVisited(obj Value, visiting map[*Blueprint]struct{}
 			continue
 		}
 		bp.applyWithVisited(obj, visiting)
-		_, i := lo.Difference(c.GetFullTypeNames(), bp.GetFullTypeNames())
-		c.addFullTypeNames(i)
+		c.addFullTypeNames(bp.GetFullTypeNames())
 	}
 
 	if prog != nil && prog.Cache != nil {
