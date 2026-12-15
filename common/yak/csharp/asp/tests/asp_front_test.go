@@ -55,6 +55,18 @@ func TestASPScriptletAndEcho(t *testing.T) {
 	require.LessOrEqual(t, time.Since(start), savedASPFrontFixtureMaxParseDuration)
 }
 
+func TestASPDoctype(t *testing.T) {
+	for _, decl := range []string{`<!DOCTYPE html>`, `<!dOcTyPe html PUBLIC "a>b" 'c'>`} {
+		ast, err := asp.Front(decl + `<%=x%>`)
+		require.NoError(t, err)
+		require.Len(t, ast.AllAspDocument(), 2)
+		require.Equal(t, decl, ast.AspDocument(0).GetText())
+		require.NotNil(t, ast.AspDocument(1).AspScript().AspExpression())
+	}
+	_, err := asp.Front(`<!DOCTYPE html`)
+	require.Error(t, err)
+}
+
 func TestASPEdgeSnippets_Front(t *testing.T) {
 	cases := []struct {
 		name string

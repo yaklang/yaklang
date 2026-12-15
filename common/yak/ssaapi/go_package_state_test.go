@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/test/flow"
 )
 
 func TestGoMutablePackage(t *testing.T) {
@@ -54,10 +55,10 @@ var source = wrap(A)
 					x, y = y, x
 				}
 				subst := strings.NewReplacer("A", x, "B", y)
-				checkObservedFiles(t, ssaconfig.GO, map[string]string{
+				flow.CheckFiles(t, ssaconfig.GO, map[string]string{
 					"decl.go": prelude + subst.Replace(tc.lib),
 					"main.go": "package main\nfunc main(){" + subst.Replace(tc.body) + "}",
-				}, want, observedFlowQuery, forwardObservedQuery)
+				}, want, flow.Backward, flow.Forward)
 			})
 		}
 	}
@@ -96,7 +97,7 @@ func send(a Box){b:=a;current=b}
 func read() int{return current.Inner.X}
 func main(){ %s; observe(read()) }
 `, pointer, body)
-					checkObservedFiles(t, ssaconfig.GO, map[string]string{"main.go": src}, want, observedFlowQuery, forwardObservedQuery)
+					flow.CheckFiles(t, ssaconfig.GO, map[string]string{"main.go": src}, want, flow.Backward, flow.Forward)
 				})
 			}
 		}
@@ -127,7 +128,7 @@ func main(){%s(%s);state.Store(%s);observe(cache.Load())}
 					files[pkg+"/state.go"] = "package " + pkg + "\nvar slot=0\n"
 					files[pkg+"/api.go"] = "package " + pkg + "\nfunc Store(v int){slot=v}\nfunc Load()int{return slot}\n"
 				}
-				checkObservedFiles(t, ssaconfig.GO, files, want, observedFlowQuery, forwardObservedQuery)
+				flow.CheckFiles(t, ssaconfig.GO, files, want, flow.Backward, flow.Forward)
 			})
 		}
 	}
@@ -199,7 +200,7 @@ func main(){save(%s);alt.Store(%s);observe(storage.Read())}
 					files[dir+"/decl.go"] = "package storage\nvar slot = 1"
 					files[dir+"/access.go"] = "package storage\nfunc Store(n int){slot=n}\nfunc Read()int{return slot}"
 				}
-				checkObservedFiles(t, ssaconfig.GO, files, want, observedFlowQuery, forwardObservedQuery)
+				flow.CheckFiles(t, ssaconfig.GO, files, want, flow.Backward, flow.Forward)
 			})
 		}
 	}
@@ -236,7 +237,7 @@ func apply(f func(int),n int){f(n)}
 `, field, addr),
 						"main.go": "package main\nfunc origin()int{return 9}\nfunc observe(n int){}\nfunc main(){" + body + "}",
 					}
-					checkObservedFiles(t, ssaconfig.GO, files, want, observedFlowQuery, forwardObservedQuery)
+					flow.CheckFiles(t, ssaconfig.GO, files, want, flow.Backward, flow.Forward)
 				})
 			}
 		}
@@ -279,7 +280,7 @@ func relay(p,q int){shelf.Put(p,q,false)}
 func main(){x,y:=%s,%s;%s;observe(shelf.Load())}
 `, x, y, tc.call),
 				}
-				checkObservedFiles(t, ssaconfig.GO, files, want, observedFlowQuery, forwardObservedQuery)
+				flow.CheckFiles(t, ssaconfig.GO, files, want, flow.Backward, flow.Forward)
 			})
 		}
 	}
@@ -327,7 +328,7 @@ func last(a,b int) int {return b}
 					"decl.go": decl,
 					"main.go": fmt.Sprintf("package main\nfunc main(){x,y:=%s,%s;p:=Pair{x,y};q:=Pair{y,x};_=p;_=q;%s}\n", x, y, tc.stmt),
 				}
-				checkObservedFiles(t, ssaconfig.GO, files, want, observedFlowQuery, forwardObservedQuery)
+				flow.CheckFiles(t, ssaconfig.GO, files, want, flow.Backward, flow.Forward)
 			})
 		}
 	}

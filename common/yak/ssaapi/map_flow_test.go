@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/test/flow"
 )
 
 // Swap the inputs so even a negative case retains both query endpoints.
@@ -20,7 +21,7 @@ func checkMapInputs(t *testing.T, lang ssaconfig.Language, file, code string, le
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := strings.NewReplacer("FIRST", tc.x, "SECOND", tc.y).Replace(code)
-			checkObservedQueries(t, lang, file, src, tc.want, observedFlowQuery, forwardObservedQuery)
+			flow.CheckQueries(t, lang, file, src, tc.want, flow.Backward, flow.Forward)
 		})
 	}
 }

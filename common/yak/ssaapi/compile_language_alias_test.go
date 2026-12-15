@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/test/flow"
 )
 
 func TestCompileLanguageAlias(t *testing.T) {
@@ -21,7 +22,7 @@ func TestCompileLanguageAlias(t *testing.T) {
 		{"py", ssaconfig.PYTHON, "value = 1\n"},
 	} {
 		t.Run(string(tc.input), func(t *testing.T) {
-			withObservedProgram(t, tc.input, func(t *testing.T, opts ...ssaconfig.Option) (*ssaapi.Program, error) {
+			flow.WithProgram(t, tc.input, func(t *testing.T, opts ...ssaconfig.Option) (*ssaapi.Program, error) {
 				return ssaapi.Parse(tc.source, opts...)
 			}, func(t *testing.T, p *ssaapi.Program) {
 				require.Equal(t, tc.frontend, p.GetLanguage())

@@ -4,13 +4,14 @@ import (
 	"testing"
 
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/test/flow"
 )
 
 func TestHeaderOnlyProjectFlow(t *testing.T) {
 	for _, header := range []string{"lib.hpp", "lib.h", "detail.hh", "include/component/lib.hpp", "lib/includes/detail.hh"} {
 		for _, expr := range []string{"value", "3"} {
 			t.Run(header+"/"+expr, func(t *testing.T) {
-				checkObservedFiles(t, ssaconfig.CPP, map[string]string{
+				flow.CheckFiles(t, ssaconfig.CPP, map[string]string{
 					"include/config.h": `#ifndef CONFIG_H
 #define CONFIG_H
 #define ENABLED 1
@@ -26,16 +27,16 @@ void observe(int v){}
 inline void use(){int value=origin(); observe(` + expr + `);}
 #endif
 #endif
-`}, expr == "value", observedFlowQuery, forwardObservedQuery)
+`}, expr == "value", flow.Backward, flow.Forward)
 			})
 		}
 	}
 	t.Run("translation unit owns its header", func(t *testing.T) {
-		checkObservedFiles(t, ssaconfig.CPP, map[string]string{
+		flow.CheckFiles(t, ssaconfig.CPP, map[string]string{
 			"lib.hpp":  "int origin(){return 2;} void observe(int v){} inline void run(){ observe(origin()); }",
 			"app.cpp":  "#include \"lib.hpp\"\nint main(){run();}",
 			"unused.h": "void broken(",
-		}, true, observedFlowQuery, forwardObservedQuery)
+		}, true, flow.Backward, flow.Forward)
 	})
 }
 
@@ -43,7 +44,7 @@ func TestExtensionlessShellProject(t *testing.T) {
 	for _, interpreter := range []string{"#!/bin/bash", "#!/usr/bin/env bash", "#!/usr/bin/env -S bash -e"} {
 		for _, expr := range []string{"$v", "safe"} {
 			t.Run(interpreter+"/"+expr, func(t *testing.T) {
-				checkObservedFiles(t, ssaconfig.BASH, map[string]string{
+				flow.CheckFiles(t, ssaconfig.BASH, map[string]string{
 					"bin/excluded": "#!/bin/bash\nnot a ( script",
 					"scripts/tool": interpreter + `
 origin() { printf '%s' "$1"; }
@@ -58,7 +59,7 @@ run "sample"
 					"doc":      "#!/usr/bin/python\nunsupported(",
 					"notes":    "not ( a script",
 					"lib.bash": "extra() { echo ok; }",
-				}, expr == "$v", observedFlowQuery, forwardObservedQuery)
+				}, expr == "$v", flow.Backward, flow.Forward)
 			})
 		}
 	}
@@ -68,7 +69,7 @@ func TestCppOrderedIncludeMacros(t *testing.T) {
 	for _, use := range []string{"1", "0"} {
 		for _, headers := range []string{`#include "base.hpp"
 #include "api.hpp"`, `#include "api.hpp"`} {
-			checkObservedFiles(t, ssaconfig.CPP, map[string]string{
+			flow.CheckFiles(t, ssaconfig.CPP, map[string]string{
 				"base.hpp": `#ifndef BASE_HPP
 #define BASE_HPP
 #define FORWARD(x) (x)
@@ -89,7 +90,7 @@ void sample(){
     observe(6);
 #endif
 }`,
-			}, use == "1", observedFlowQuery, forwardObservedQuery)
+			}, use == "1", flow.Backward, flow.Forward)
 		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/test/flow"
 )
 
 func TestPythonImportedClassScope(t *testing.T) {
@@ -22,7 +23,7 @@ func TestPythonImportedClassScope(t *testing.T) {
 				if !want {
 					values = "4,origin()"
 				}
-				checkObservedFiles(t, ssaconfig.PYTHON, map[string]string{
+				flow.CheckFiles(t, ssaconfig.PYTHON, map[string]string{
 					"app.py": tc.imports + `
 def origin(): return 7
 def observe(x): pass
@@ -52,7 +53,7 @@ def swap(a,b): return b
     def take(self):
         return self.x
 `,
-				}, want, observedFlowQuery, forwardObservedQuery)
+				}, want, flow.Backward, flow.Forward)
 			})
 		}
 	}
@@ -96,7 +97,7 @@ class Point(val first:Int,val second:Int){fun pick()=second}
 fun take(p:Point)=p.second
 `,
 				}
-				checkObservedFiles(t, ssaconfig.KOTLIN, files, want, observedFlowQuery, forwardObservedQuery)
+				flow.CheckFiles(t, ssaconfig.KOTLIN, files, want, flow.Backward, flow.Forward)
 			})
 		}
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/test/flow"
 )
 
 func TestDeclaredFunctionsSurviveReload(t *testing.T) {
@@ -92,7 +93,7 @@ func TestDeferredClosureMemberFlow(t *testing.T) {
                 function run(){` + tc.body + `}`
 			for _, file := range []string{"entry.js", "entry.ts"} {
 				t.Run(file, func(t *testing.T) {
-					checkObservedQueries(t, ssaconfig.TS, file, code, tc.want, observedFlowQuery, forwardObservedQuery)
+					flow.CheckQueries(t, ssaconfig.TS, file, code, tc.want, flow.Backward, flow.Forward)
 				})
 			}
 		})

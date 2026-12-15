@@ -52,6 +52,12 @@ func (t *TypeCheck) CheckOnInstruction(inst ssa.Instruction) {
 	var checkError func(value ssa.Value, top ...ssa.Value)
 	errorIds := make(map[int64]struct{})
 	addError := func(value ssa.Value) {
+		// An error captured by a closure is an incoming value, not a new
+		// error produced by the branch that conditionally overwrites it.
+		// Its producer is checked in the enclosing function.
+		if _, captured := ssa.ToFreeValue(value); captured {
+			return
+		}
 		if value.IsSideEffect() {
 			// skip side effect error
 			// if this error not handled, function inner will report error
@@ -66,6 +72,13 @@ func (t *TypeCheck) CheckOnInstruction(inst ssa.Instruction) {
 	checkError = func(v ssa.Value, top ...ssa.Value) {
 		userCount := 0
 		for _, user := range v.GetUsers() {
+			// Mirroring a conditional assignment into the caller is not
+			// itself a handler when the caller never reads the result.
+			if len(top) > 0 {
+				if effect, ok := ssa.ToSideEffect(user); ok && len(effect.GetUsers()) == 0 {
+					continue
+				}
+			}
 			if len(top) == 0 {
 				userCount++
 				continue

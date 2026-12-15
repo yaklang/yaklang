@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/test/flow"
 )
 
 func TestScalarRegionFlow(t *testing.T) {
@@ -32,7 +33,7 @@ func TestScalarRegionFlow(t *testing.T) {
 					fmt.Fprintf(&code, tc.body, i)
 				}
 				code.WriteString(tc.suffix)
-				checkObservedQueries(t, tc.lang, tc.file, code.String(), want, observedFlowQuery, forwardObservedQuery)
+				flow.CheckQueries(t, tc.lang, tc.file, code.String(), want, flow.Backward, flow.Forward)
 			})
 		}
 	}
@@ -55,7 +56,7 @@ func TestRecursiveScalarBindings(t *testing.T) {
 					arg, other = other, arg
 				}
 				fmt.Fprintf(&code, "func run(n int){_=visit0(n,%s);observe(visit0(n,%s))}", other, arg)
-				checkObservedQueries(t, ssaconfig.GO, "ring.go", code.String(), keep, observedFlowQuery, forwardObservedQuery)
+				flow.CheckQueries(t, ssaconfig.GO, "ring.go", code.String(), keep, flow.Backward, flow.Forward)
 			})
 		}
 	}
@@ -78,7 +79,7 @@ func TestNestedLiteralSlots(t *testing.T) {
 					}
 				}
 				code := "function origin(){return 1}function observe(x){}const value=" + strings.Repeat(tc.open, n) + tc.init + strings.Repeat(tc.close, n) + ";observe(value" + strings.Repeat(tc.read, n) + read + ");"
-				checkObservedQueries(t, ssaconfig.TS, tc.file, code, keep, observedFlowQuery, forwardObservedQuery)
+				flow.CheckQueries(t, ssaconfig.TS, tc.file, code, keep, flow.Backward, flow.Forward)
 			})
 		}
 	}
@@ -103,7 +104,7 @@ func TestScalarRegionSharedFolds(t *testing.T) {
 					result = "v+seed"
 				}
 				src := c.prefix + strings.Repeat(c.step, 14) + fmt.Sprintf(c.suffix, result)
-				checkObservedQueries(t, c.lang, c.file, src, want, observedFlowQuery, forwardObservedQuery)
+				flow.CheckQueries(t, c.lang, c.file, src, want, flow.Backward, flow.Forward)
 			})
 		}
 	}

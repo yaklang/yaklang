@@ -27,7 +27,7 @@ func TestUnpack_Basic2(t *testing.T) {
 }
 
 func TestUnpack_Basic3(t *testing.T) {
-	ssatest.CheckSyntaxFlowContain(t, `
+	ssatest.CheckSyntaxFlow(t, `
 	a={"b": f, "c": 2}; 
 	e=a.b+a.b+a.b+a.b+a.b+a.b;
 	`, `e #-> as $res`, map[string][]string{

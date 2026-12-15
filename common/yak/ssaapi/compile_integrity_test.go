@@ -10,6 +10,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/test/flow"
 )
 
 func TestCompileDiagnosticsSurviveReload(t *testing.T) {
@@ -61,10 +62,10 @@ func TestNamedExportBindings(t *testing.T) {
 				if tc.name == "list" {
 					sym = "chosen"
 				}
-				checkObservedFiles(t, ssaconfig.TS, map[string]string{
+				flow.CheckFiles(t, ssaconfig.TS, map[string]string{
 					"constants.ts": fmt.Sprintf("function origin(){return 9} const first=%s; const chosen=%s; const last=3; %s", other, picked, tc.decl),
 					"usage.ts":     fmt.Sprintf("import {%s} from './constants'; function observe(x:number){} observe(%s)", sym, sym),
-				}, want, observedFlowQuery, forwardObservedQuery)
+				}, want, flow.Backward, flow.Forward)
 			})
 		}
 	}
@@ -78,11 +79,11 @@ func TestLuaReturnsAreChunkLocal(t *testing.T) {
 				if !want {
 					arg = "3"
 				}
-				checkObservedFiles(t, ssaconfig.LUA, map[string]string{
+				flow.CheckFiles(t, ssaconfig.LUA, map[string]string{
 					"a.lua": "local value = 9; " + end,
 					"b.lua": "local value = origin(); maker()(value); observe(" + arg + "); return value",
 					"c.lua": "local t = {}; return t",
-				}, want, observedFlowQuery, forwardObservedQuery)
+				}, want, flow.Backward, flow.Forward)
 			})
 		}
 	}

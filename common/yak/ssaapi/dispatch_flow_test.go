@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/test/flow"
 )
 
 // Selecting a field through a concrete implementation must preserve the
@@ -136,7 +137,7 @@ impl Reader for Port{fn read(&self,p:&Point)->i32{p.FIELD}}`,
 					for f, code := range tc.files {
 						files[f] = strings.NewReplacer("LEFT", left, "RIGHT", right, "FIELD", field).Replace(code)
 					}
-					checkObservedFiles(t, tc.lang, files, want, observedFlowQuery, forwardObservedQuery)
+					flow.CheckFiles(t, tc.lang, files, want, flow.Backward, flow.Forward)
 				})
 			}
 		}
@@ -171,7 +172,7 @@ int main(void){
 int read_field(const Pair *p){return %s;}
 `, selector)
 					suffix := string(lang)
-					checkObservedFiles(t, lang, map[string]string{"pair.h": header, "main." + suffix: entry, "reader." + suffix: body}, want, observedFlowQuery, forwardObservedQuery)
+					flow.CheckFiles(t, lang, map[string]string{"pair.h": header, "main." + suffix: entry, "reader." + suffix: body}, want, flow.Backward, flow.Forward)
 				})
 			}
 		}

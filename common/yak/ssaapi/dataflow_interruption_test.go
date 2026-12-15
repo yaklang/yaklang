@@ -13,6 +13,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/test/flow"
 )
 
 const dataflowSample = `package main
@@ -75,7 +76,7 @@ func TestSyntaxFlowIncompleteResultReload(t *testing.T) {
 	require.NoError(t, err)
 	defer ssadb.DeleteProgram(ssadb.GetDB(), name)
 	defer p.Close()
-	for _, q := range []string{observedFlowQuery, forwardObservedQuery} {
+	for _, q := range []string{flow.Backward, flow.Forward} {
 		limit := ssaapi.QueryWithSFOption(sfvm.WithRuntimeOption(ssaapi.WithDepthLimit(1)))
 		save := ssaapi.QueryWithSave(schema.SFResultKindDebug)
 		r, err := p.SyntaxFlowWithError(q, limit, save)
@@ -116,7 +117,7 @@ func TestDataflowLinearCallChain(t *testing.T) {
 				case ssaconfig.PYTHON:
 					files = map[string]string{"entry.py": "def origin(): return 7\ndef observe(x): pass\ndef passOn(x): return x\ndef replace(x): return 0\nx=origin()\n" + calls + "observe(x)\n"}
 				}
-				checkObservedFiles(t, lang, files, keep, observedFlowQuery, forwardObservedQuery)
+				flow.CheckFiles(t, lang, files, keep, flow.Backward, flow.Forward)
 			})
 		}
 	}
@@ -130,7 +131,7 @@ func TestDataflowLinearJoins(t *testing.T) {
 				code += "x=0\n"
 			}
 			code += strings.Repeat("if false{x=9}\n", 540) + "observe(x)}\n"
-			checkObservedQueries(t, ssaconfig.GO, "main.go", code, keep, observedFlowQuery, forwardObservedQuery)
+			flow.CheckQueries(t, ssaconfig.GO, "main.go", code, keep, flow.Backward, flow.Forward)
 		})
 	}
 }
@@ -153,7 +154,7 @@ func TestDataflowNestedCapture(t *testing.T) {
 					fmt.Fprintf(&body, "%sreturn f%d()\n", strings.Repeat("    ", d), d)
 				}
 				body.WriteString("    observe(f1())\nouter()\n")
-				checkObservedQueries(t, ssaconfig.PYTHON, "outer.py", body.String(), use, observedFlowQuery, forwardObservedQuery)
+				flow.CheckQueries(t, ssaconfig.PYTHON, "outer.py", body.String(), use, flow.Backward, flow.Forward)
 			})
 		}
 	}

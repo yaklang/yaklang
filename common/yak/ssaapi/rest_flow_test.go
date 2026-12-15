@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/test/flow"
 )
 
 func TestVariadicPackFlow(t *testing.T) {
@@ -50,7 +51,7 @@ $n=origin();observe(collect(ARGS));`},
 						args = strings.Replace(args, "n", "$n", 1)
 					}
 					code := strings.NewReplacer("OUT", ret, "ARGS", args).Replace(tc.code)
-					checkObservedQueries(t, tc.lang, tc.file, code, want, observedFlowQuery, forwardObservedQuery)
+					flow.CheckQueries(t, tc.lang, tc.file, code, want, flow.Backward, flow.Forward)
 				})
 			}
 		}
@@ -80,7 +81,7 @@ function pick(pair,...items){return OUT}
 					body = "function run(){" + body + "} run();"
 				}
 				code := strings.NewReplacer("OUT", tc.ret, "ARGS", tc.args).Replace(prelude + body)
-				checkObservedQueries(t, ssaconfig.TS, "demo.ts", code, tc.want, observedFlowQuery, forwardObservedQuery)
+				flow.CheckQueries(t, ssaconfig.TS, "demo.ts", code, tc.want, flow.Backward, flow.Forward)
 			})
 		}
 	}
@@ -95,7 +96,7 @@ observe(all(` + strings.Repeat("1,", 128) + "origin()))"
 	p, err := ssaapi.Parse(code, ssaapi.WithLanguage(ssaconfig.TS), ssaapi.WithMemory(true), ssaapi.WithEnableCache(false))
 	require.NoError(t, err)
 	defer p.Close()
-	result, err := p.SyntaxFlowWithError(observedFlowQuery)
+	result, err := p.SyntaxFlowWithError(flow.Backward)
 	require.NoError(t, err)
 	require.Len(t, result.GetValues("source"), 1)
 	require.Len(t, result.GetValues("argument"), 1)
@@ -113,7 +114,7 @@ func TestCSharpVariadicArray(t *testing.T) {
 		for _, index := range []string{"0", "1"} {
 			t.Run(args+"/"+index, func(t *testing.T) {
 				code := strings.NewReplacer("INDEX", index, "ARGS", args).Replace(src)
-				checkObservedQueries(t, ssaconfig.CSHARP, "Entry.cs", code, strings.Contains(args, "n,1") == (index == "0"), observedFlowQuery, forwardObservedQuery)
+				flow.CheckQueries(t, ssaconfig.CSHARP, "Entry.cs", code, strings.Contains(args, "n,1") == (index == "0"), flow.Backward, flow.Forward)
 			})
 		}
 	}

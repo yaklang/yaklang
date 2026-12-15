@@ -596,6 +596,13 @@ func handleInst(inst ssa.Instruction, st *pathState, allocs map[int64]struct{}, 
 		return nil
 	}
 
+	// A literal stored in a field can retain its owner even after constant
+	// folding. Check the access itself, but a copy of the literal does not
+	// point to the containing allocation or transfer its ownership.
+	if ssa.IsConstInst(v) {
+		return checkUses(v, st)
+	}
+
 	// Propagate points-to through casts / unary / simple copies
 	propagateFromOperands(v, st, allocs)
 

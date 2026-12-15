@@ -4,13 +4,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/uuid"
-	"github.com/stretchr/testify/require"
-	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/filesys"
-	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/test/flow"
 )
 
 // Every pair differs only in which argument the callback returns. A search
@@ -100,86 +97,6 @@ run = func(f){ observe(f(5,origin())) }
 run(choose)`},
 }
 
-const observedFlowQuery = `origin() as $source
-observe(* as $argument)
-observe(* #{until: "* & $source"}-> as $reached)`
-
-func checkObservedFlow(t *testing.T, lang ssaconfig.Language, filename, code string, want bool) {
-	t.Helper()
-	checkObservedQueries(t, lang, filename, code, want, observedFlowQuery)
-}
-
-func checkObservedQueries(t *testing.T, lang ssaconfig.Language, filename, code string, want bool, queries ...string) {
-	t.Helper()
-	checkObservedFiles(t, lang, map[string]string{filename: code}, want, queries...)
-}
-
-func checkObservedFiles(t *testing.T, lang ssaconfig.Language, files map[string]string, want bool, queries ...string) {
-	t.Helper()
-	checkObservedCompilation(t, lang, func(t *testing.T, opts ...ssaconfig.Option) (*ssaapi.Program, error) {
-		fs := filesys.NewVirtualFs()
-		for _, filename := range utils.GetSortedMapKeys(files) {
-			fs.AddFile(filename, files[filename])
-		}
-		t.Cleanup(func() {
-			if t.Failed() {
-				t.Logf("input: %v", files)
-			}
-		})
-		ps, err := ssaapi.ParseProjectWithFS(fs, opts...)
-		require.NoError(t, err)
-		require.Len(t, ps, 1)
-		return ps[0], nil
-	}, want, queries...)
-}
-
-func checkObservedCompilation(t *testing.T, lang ssaconfig.Language, compile func(*testing.T, ...ssaconfig.Option) (*ssaapi.Program, error), want bool, queries ...string) {
-	t.Helper()
-	require.NotEmpty(t, queries)
-	withObservedProgram(t, lang, compile, func(t *testing.T, p *ssaapi.Program) {
-		t.Helper()
-		for _, query := range queries {
-			result, err := p.SyntaxFlowWithError(query)
-			require.NoError(t, err)
-			require.NotNil(t, result)
-			require.Empty(t, result.GetErrors())
-			require.False(t, result.IsIncomplete())
-			// Missing code or a broken selector must fail even negative cases.
-			require.Len(t, result.GetValues("source"), 1)
-			require.Len(t, result.GetValues("argument"), 1)
-			require.Equal(t, want, len(result.GetValues("reached")) > 0, "%s", query)
-		}
-	})
-}
-
-func withObservedProgram(t *testing.T, lang ssaconfig.Language, compile func(*testing.T, ...ssaconfig.Option) (*ssaapi.Program, error), check func(*testing.T, *ssaapi.Program)) {
-	t.Helper()
-	for _, mode := range []string{"memory", "reload"} {
-		t.Run(mode, func(t *testing.T) {
-			name := ""
-			if mode == "reload" {
-				name = uuid.NewString()
-				defer ssadb.DeleteProgram(ssadb.GetDB(), name)
-			}
-			p, err := compile(t, ssaapi.WithLanguage(lang),
-				ssaapi.WithMemory(mode == "memory"), ssaapi.WithEnableCache(false), ssaapi.WithProgramName(name))
-			require.NoError(t, err)
-			defer p.Close()
-			diag := p.Program.CompileDiagnostics()
-			require.False(t, diag.Incomplete(), "%+v", diag)
-			if mode == "reload" {
-				ssaapi.ProgramCache.Remove(name)
-				defer ssaapi.ProgramCache.Remove(name)
-				p, err = ssaapi.FromDatabase(name)
-				require.NoError(t, err)
-				defer p.Close()
-				require.True(t, p.IsFromDatabase())
-			}
-			check(t, p)
-		})
-	}
-}
-
 func TestCallbackArgumentFlow(t *testing.T) {
 	for _, tc := range callbackPrograms {
 		t.Run(tc.name, func(t *testing.T) {
@@ -189,7 +106,7 @@ func TestCallbackArgumentFlow(t *testing.T) {
 			}
 			for _, pick := range []string{"a", "b"} {
 				t.Run(pick, func(t *testing.T) {
-					checkObservedQueries(t, tc.lang, "Demo"+ext, strings.ReplaceAll(tc.code, "PICK", pick), pick == "b", observedFlowQuery, forwardObservedQuery)
+					flow.CheckQueries(t, tc.lang, "Demo"+ext, strings.ReplaceAll(tc.code, "PICK", pick), pick == "b", flow.Backward, flow.Forward)
 				})
 			}
 		})
@@ -208,7 +125,7 @@ func run(f func(int,int) int) { observe(f(5,origin())) }
 func main() { run(first);run(OTHER) }`
 	for _, other := range []string{"first", "second"} {
 		t.Run(other, func(t *testing.T) {
-			checkObservedQueries(t, ssaconfig.GO, "main.go", strings.ReplaceAll(src, "OTHER", other), other == "second", observedFlowQuery, forwardObservedQuery)
+			flow.CheckQueries(t, ssaconfig.GO, "main.go", strings.ReplaceAll(src, "OTHER", other), other == "second", flow.Backward, flow.Forward)
 		})
 	}
 }
@@ -235,7 +152,7 @@ func TestBashArgumentFlow(t *testing.T) {
 		{"unrelated", false, `op="<"; x=$(origin); observe "$((3 $op 7))"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			checkObservedFlow(t, ssaconfig.BASH, "demo.sh", prelude+tc.code, tc.want)
+			flow.Check(t, ssaconfig.BASH, "demo.sh", prelude+tc.code, tc.want)
 		})
 	}
 }
@@ -271,7 +188,7 @@ func BenchmarkObservedFlow(b *testing.B) {
 				b.ReportAllocs()
 				b.ResetTimer()
 				for i := 0; i < b.N; i++ {
-					r, err := prog.SyntaxFlowWithError(observedFlowQuery, ssaapi.QueryWithUseCache(false))
+					r, err := prog.SyntaxFlowWithError(flow.Backward, ssaapi.QueryWithUseCache(false))
 					if err != nil || r == nil || len(r.GetErrors()) != 0 || len(r.GetValues("source")) != 1 || len(r.GetValues("argument")) != 1 || len(r.GetValues("reached")) == 0 {
 						b.Fatalf("missing or invalid flow, err=%v", err)
 					}
@@ -297,7 +214,7 @@ observe = func(x){}
 wrapper = func(x){ return selectArg(5,x) }
 selectArg = func(a,b){ return PICK }
 observe(wrapper(origin()))`
-			checkObservedFlow(t, ssaconfig.Yak, "main.yak", strings.ReplaceAll(code, "PICK", pick), pick == "b")
+			flow.Check(t, ssaconfig.Yak, "main.yak", strings.ReplaceAll(code, "PICK", pick), pick == "b")
 		})
 	}
 }
@@ -347,7 +264,7 @@ def run(): Unit = observe(Choice.Two.pick(
 				t.Run(pick, func(t *testing.T) {
 					code := strings.ReplaceAll(tc.code, pick, "origin()")
 					code = strings.NewReplacer("FIRST", "12", "SECOND", "23").Replace(code)
-					checkObservedQueries(t, tc.lang, tc.filename, code, pick == "SECOND", observedFlowQuery, forward)
+					flow.CheckQueries(t, tc.lang, tc.filename, code, pick == "SECOND", flow.Backward, forward)
 				})
 			}
 		})
