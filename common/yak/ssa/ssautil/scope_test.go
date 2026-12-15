@@ -892,3 +892,54 @@ func TestSequentialBranchAssignments(t *testing.T) {
 	assert.Equal(t, "phi[const(1) const(2)]", first.ReadValue("x").String())
 	assert.Equal(t, "phi[const(3) const(4)]", second.ReadValue("x").String())
 }
+
+func TestScopeTablesAfterDetach(t *testing.T) {
+	s := NewRootVersionedTable[value]("", NewVersioned[value])
+	for i := 0; i < 2; i++ {
+		assert.Empty(t, s.GetAllVariables())
+		assert.Nil(t, s.GetExternInfo("lib"))
+		got, bind := s.ReadVariableFromLinkSideEffect("capture")
+		assert.Nil(t, got)
+		assert.Nil(t, bind)
+		s.ForEachCapturedVariable(func(string, VersionedIF[value]) { t.Fatal("stale capture") })
+		s.ForEachCapturedSideEffect(func(string, []VersionedIF[value]) { t.Fatal("stale effect") })
+		writeLocalVariable(s, "n", one)
+		n := s.ReadVariable("n")
+		assert.NotNil(t, n)
+		assert.Same(t, n, s.GetVariableFromValue(one))
+		s.SetCapturedVariable("n", n)
+		s.SetCapturedSideEffect("capture", n, n)
+		s.SetExternInfo("lib", "pkg")
+		assert.Equal(t, "pkg", s.GetExternInfo("lib"))
+		got, bind = s.ReadVariableFromLinkSideEffect("capture")
+		assert.Same(t, n, got)
+		assert.Same(t, n, bind)
+		var names []string
+		s.ForEachCapturedVariable(func(name string, v VersionedIF[value]) {
+			names = append(names, name)
+			assert.Same(t, n, v)
+		})
+		assert.Equal(t, []string{"n"}, names)
+		s.ReleaseDetachedBindings()
+	}
+}
+
+func BenchmarkScopeTables(b *testing.B) {
+	root := NewRootVersionedTable[value]("", NewVersioned[value])
+	for _, local := range []bool{false, true} {
+		name := "empty"
+		if local {
+			name = "local"
+		}
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				child := root.CreateSubScope()
+				if local {
+					writeLocalVariable(child, "n", one)
+				}
+				child.ReadVariable("missing")
+			}
+		})
+	}
+}

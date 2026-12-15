@@ -3,6 +3,7 @@ package ssautil
 import (
 	"reflect"
 	"sync"
+	"sync/atomic"
 
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/omap"
@@ -149,18 +150,9 @@ type ScopedVersionedTable[T versionedValue] struct {
 	linkMu          sync.RWMutex
 	linkValues      linkNodeMap[T]
 	linkVariable    map[T]VersionedIF[T]
-	linkCaptured    *omap.OrderedMap[string, VersionedIF[T]]
-	linkIncomingPhi *omap.OrderedMap[string, VersionedIF[T]]
-	linkSideEffect  *omap.OrderedMap[string, []VersionedIF[T]]
-
-	//// record the lexical variable
-	//values   *omap.OrderedMap[string, *omap.OrderedMap[string, VersionedIF[T]]] // from variable get value, assigned variable
-	//variable *omap.OrderedMap[T, []VersionedIF[T]]                              // from value get variable
-	//
-	//// for closure function or block scope
-	//captured *omap.OrderedMap[string, VersionedIF[T]]
-	//
-	//incomingPhi *omap.OrderedMap[string, VersionedIF[T]]
+	linkCaptured    atomic.Pointer[omap.OrderedMap[string, VersionedIF[T]]]
+	linkIncomingPhi atomic.Pointer[omap.OrderedMap[string, VersionedIF[T]]]
+	linkSideEffect  atomic.Pointer[omap.OrderedMap[string, []VersionedIF[T]]]
 
 	// for loop
 	spin              bool
@@ -175,7 +167,7 @@ type ScopedVersionedTable[T versionedValue] struct {
 	// use GetParent
 	_parent ScopedVersionedTableIF[T]
 
-	externInfo *utils.SafeMap[any]
+	externInfo atomic.Pointer[utils.SafeMap[any]]
 }
 
 // func (s *ScopedVersionedTable[T]) ShouldSaveToDatabase() bool {
@@ -188,6 +180,22 @@ func (s *ScopedVersionedTable[T]) SetCallback(f func(VersionedIF[T])) {
 
 func (s *ScopedVersionedTable[T]) SetForceCapture(b bool) {
 	s.ForceCapture = b
+}
+
+// Most lexical scopes have no captures, loop phis, side effects or externs.
+// Publish each optional table on its first write. Get and ForEach on a nil
+// ordered map already behave like reads of an empty table. Keep callbacks
+// outside linkMu since a visitor may recursively read or write the scope.
+func scopeTableForWrite[M any](slot *atomic.Pointer[M], create func() *M) *M {
+	for {
+		if table := slot.Load(); table != nil {
+			return table
+		}
+		table := create()
+		if slot.CompareAndSwap(nil, table) {
+			return table
+		}
+	}
 }
 
 func NewScope[T versionedValue](
@@ -206,17 +214,9 @@ func NewScope[T versionedValue](
 		offsetFetcher: fetcher,
 		newVersioned:  newVersioned,
 
-		callback: func(vi VersionedIF[T]) {},
-		// linkValues:      newLinkNodeMap[T](callback),
-		linkVariable:    make(map[T]VersionedIF[T]),
-		linkCaptured:    omap.NewEmptyOrderedMap[string, VersionedIF[T]](),
-		linkSideEffect:  omap.NewEmptyOrderedMap[string, []VersionedIF[T]](),
-		linkIncomingPhi: omap.NewEmptyOrderedMap[string, VersionedIF[T]](),
-		externInfo:      utils.NewSafeMap[any](),
+		callback:   func(vi VersionedIF[T]) {},
+		linkValues: newLinkNodeMap[T](),
 	}
-	s.linkValues = newLinkNodeMap[T](func(i VersionedIF[T]) {
-		// s.callback(i)
-	})
 
 	s.SetThis(s)
 	if parent != nil {
@@ -407,7 +407,7 @@ func (v *ScopedVersionedTable[T]) getAllVersionInCurrentLexicalScope(name string
 func (scope *ScopedVersionedTable[T]) ReadVariableFromLinkSideEffect(name string) (VersionedIF[T], VersionedIF[T]) {
 	// This is an exact lookup. Iteration snapshots the whole ordered map for
 	// every returned side effect, creating quadratic work and allocation.
-	if pair, ok := scope.linkSideEffect.Get(name); ok {
+	if pair, ok := scope.linkSideEffect.Load().Get(name); ok {
 		return pair[0], pair[1]
 	}
 	return nil, nil
@@ -451,7 +451,7 @@ func (scope *ScopedVersionedTable[T]) ReadVariable(name string, current ...bool)
 		local := table.GetParent() == origin && ret.GetLocal()
 		phi := table.CreateVariable(name, local)
 		table.AssignVariable(phi, table.createEmptyPhi(name))
-		table.linkIncomingPhi.Set(name, phi)
+		scopeTableForWrite(&table.linkIncomingPhi, omap.NewEmptyOrderedMap[string, VersionedIF[T]]).Set(name, phi)
 		ret = phi
 	}
 	return ret
@@ -616,7 +616,11 @@ func (scope *ScopedVersionedTable[T]) AssignVariable(variable VersionedIF[T], va
 	if !variable.GetLocal() && !scope.IsRoot() {
 		// skip capture only when the captured target is itself a local
 		// version of this name in the current scope
-		if scope.linkValues.HasLocalWithIndex(variable.GetName(), variable.GetCaptured().GetGlobalIndex()) {
+		name, index := variable.GetName(), variable.GetCaptured().GetGlobalIndex()
+		scope.linkMu.RLock()
+		local := scope.linkValues.HasLocalWithIndex(name, index)
+		scope.linkMu.RUnlock()
+		if local {
 			return
 		}
 		scope.tryRegisterCapturedVariable(variable.GetName(), variable)
@@ -698,29 +702,29 @@ func (scope *ScopedVersionedTable[T]) GetVariableFromValue(value T) VersionedIF[
 }
 
 func (ps *ScopedVersionedTable[T]) ForEachCapturedVariable(handler VariableHandler[T]) {
-	ps.linkCaptured.ForEach(func(name string, ver VersionedIF[T]) bool {
+	ps.linkCaptured.Load().ForEach(func(name string, ver VersionedIF[T]) bool {
 		handler(name, ver)
 		return true
 	})
 }
 
 func (ps *ScopedVersionedTable[T]) ForEachCapturedSideEffect(handler func(string, []VersionedIF[T])) {
-	ps.linkSideEffect.ForEach(func(name string, ver []VersionedIF[T]) bool {
+	ps.linkSideEffect.Load().ForEach(func(name string, ver []VersionedIF[T]) bool {
 		handler(name, ver)
 		return true
 	})
 }
 
 func (scope *ScopedVersionedTable[T]) SetCapturedVariable(name string, ver VersionedIF[T]) {
-	scope.linkCaptured.Set(name, ver)
+	scopeTableForWrite(&scope.linkCaptured, omap.NewEmptyOrderedMap[string, VersionedIF[T]]).Set(name, ver)
 }
 
 func (scope *ScopedVersionedTable[T]) SetCapturedSideEffect(name string, ver, bind VersionedIF[T]) {
-	scope.linkSideEffect.Set(name, []VersionedIF[T]{ver, bind})
+	scopeTableForWrite(&scope.linkSideEffect, omap.NewEmptyOrderedMap[string, []VersionedIF[T]]).Set(name, []VersionedIF[T]{ver, bind})
 }
 
 func (scope *ScopedVersionedTable[T]) ChangeCapturedSideEffect(name string, ver VersionedIF[T]) {
-	if vers, ok := scope.linkSideEffect.Get(name); ok {
+	if vers, ok := scope.linkSideEffect.Load().Get(name); ok {
 		vers[0] = ver
 	}
 }
@@ -774,7 +778,7 @@ func (v *ScopedVersionedTable[T]) tryRegisterCapturedVariable(name string, ver V
 		// v.GetParent().AssignVariable(variable, ver.GetValue())
 	}
 	// mark original captured variable
-	v.linkCaptured.Set(name, ver)
+	v.SetCapturedVariable(name, ver)
 	//v.captured.Set(name, ver)
 }
 
@@ -944,14 +948,14 @@ func (s *ScopedVersionedTable[T]) SetExternInfo(key string, value any) {
 	if s == nil {
 		return
 	}
-	s.externInfo.Set(key, value)
+	scopeTableForWrite(&s.externInfo, utils.NewSafeMap[any]).Set(key, value)
 }
 
 func (s *ScopedVersionedTable[T]) GetExternInfo(key string) any {
 	if s == nil {
 		return nil
 	}
-	if v, ok := s.externInfo.Get(key); ok {
+	if v, ok := s.externInfo.Load().Get(key); ok {
 		return v
 	}
 	return nil
@@ -978,23 +982,11 @@ func (scope *ScopedVersionedTable[T]) ReleaseDetachedBindings() {
 	}
 	scope.linkMu.Lock()
 	defer scope.linkMu.Unlock()
-	if len(scope.linkVariable) > 0 {
-		scope.linkVariable = make(map[T]VersionedIF[T])
-	}
-	if scope.linkValues.val.Len() > 0 {
-		scope.linkValues = newLinkNodeMap[T](scope.linkValues.callBack)
-	}
-	if scope.linkCaptured.Len() > 0 {
-		scope.linkCaptured = omap.NewEmptyOrderedMap[string, VersionedIF[T]]()
-	}
-	if scope.linkSideEffect.Len() > 0 {
-		scope.linkSideEffect = omap.NewEmptyOrderedMap[string, []VersionedIF[T]]()
-	}
-	if scope.linkIncomingPhi.Len() > 0 {
-		scope.linkIncomingPhi = omap.NewEmptyOrderedMap[string, VersionedIF[T]]()
-	}
+	scope.linkVariable = nil
+	scope.linkValues = newLinkNodeMap[T](scope.linkValues.callBack)
+	scope.linkCaptured.Store(nil)
+	scope.linkSideEffect.Store(nil)
+	scope.linkIncomingPhi.Store(nil)
 	scope.createEmptyPhi = nil
-	if scope.externInfo != nil {
-		scope.externInfo.Clear()
-	}
+	scope.externInfo.Store(nil)
 }

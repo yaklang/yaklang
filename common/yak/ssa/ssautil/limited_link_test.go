@@ -230,3 +230,19 @@ func BenchmarkScopeRelease(b *testing.B) {
 		})
 	}
 }
+
+func TestLocalIndexesFollowNameLifetime(t *testing.T) {
+	m := newLinkNodeMap[*dummySSAValue]()
+	for _, i := range []int{0, 1, 2, 1} {
+		m.Append("x", NewVersioned[*dummySSAValue](i, "x", true, nil))
+	}
+	for _, i := range []int{0, 1, 2} {
+		require.True(t, m.HasLocalWithIndex("x", i))
+	}
+	require.False(t, m.HasLocalWithIndex("x", 3))
+	m.Delete("x")
+	m.Append("x", NewVersioned[*dummySSAValue](4, "x", true, nil))
+	require.False(t, m.HasLocalWithIndex("x", 0))
+	require.False(t, m.HasLocalWithIndex("x", 1))
+	require.True(t, m.HasLocalWithIndex("x", 4))
+}

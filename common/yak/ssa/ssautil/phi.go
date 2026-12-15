@@ -395,7 +395,7 @@ func (condition *ScopedVersionedTable[T]) Spin(
 ) {
 	condition.spin = false
 	condition.createEmptyPhi = nil
-	condition.linkIncomingPhi.ForEach(func(name string, ver VersionedIF[T]) bool {
+	condition.linkIncomingPhi.Load().ForEach(func(name string, ver VersionedIF[T]) bool {
 		last := latch.ReadValue(name)
 		origin := header.ReadValue(name)
 		if utils.IsNil(last) || utils.IsNil(origin) {
