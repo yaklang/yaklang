@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/gopacket/gopacket"
-	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
+	"github.com/yaklang/shark/pcaputil"
 )
 
 type InspectionView uint8

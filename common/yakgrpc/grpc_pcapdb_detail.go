@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/yaklang/yaklang/common/pcapx/pcapdb"
-	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
+	"github.com/yaklang/shark/pcaputil"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"

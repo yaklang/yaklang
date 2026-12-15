@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/gopacket/gopacket/layers"
-	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
+	"github.com/yaklang/shark/pcaputil"
 )
 
 // udpTupleKey identifies one UDP pseudo-flow independent of packet direction.

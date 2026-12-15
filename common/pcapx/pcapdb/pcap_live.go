@@ -21,7 +21,7 @@ import (
 	"github.com/gopacket/gopacket/pcapgo"
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/pcap"
-	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
+	"github.com/yaklang/shark/pcaputil"
 	"github.com/yaklang/yaklang/common/utils/pcapfix"
 )
 

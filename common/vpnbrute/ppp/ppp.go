@@ -2,8 +2,8 @@ package ppp
 
 import (
 	"bytes"
-	binparser "github.com/yaklang/yaklang/common/bin-parser"
-	"github.com/yaklang/yaklang/common/bin-parser/parser/base"
+	binparser "github.com/yaklang/shark/bin-parser"
+	"github.com/yaklang/shark/bin-parser/parser/base"
 	"github.com/yaklang/yaklang/common/go-funk"
 	"github.com/yaklang/yaklang/common/utils"
 )

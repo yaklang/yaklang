@@ -7,7 +7,7 @@ import (
 
 	"github.com/samber/lo"
 	"github.com/yaklang/gorm"
-	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
+	"github.com/yaklang/shark/pcaputil"
 )
 
 // PacketViewFilter filters original captured frames before counting/paging.

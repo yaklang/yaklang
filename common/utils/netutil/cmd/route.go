@@ -6,7 +6,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/yaklang/yaklang/common/urfavecli"
 	"github.com/yaklang/pcap"
-	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
+	"github.com/yaklang/shark/pcaputil"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/netutil"
 	"os"

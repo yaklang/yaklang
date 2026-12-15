@@ -3,7 +3,7 @@ package engine
 import (
 	"time"
 
-	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
+	"github.com/yaklang/shark/pcaputil"
 	"github.com/yaklang/yaklang/common/suricata/rule"
 )
 

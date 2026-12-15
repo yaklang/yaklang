@@ -3,7 +3,7 @@ package pcapx
 import (
 	"fmt"
 
-	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
+	"github.com/yaklang/shark/pcaputil"
 )
 
 // CaptureOptionProvider is implemented by engines that expose one composed

@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/yaklang/gorm"
-	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
+	"github.com/yaklang/shark/pcaputil"
 )
 
 // protocolBatch is shared by offline replay and live capture. All mutation is

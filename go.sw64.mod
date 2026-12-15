@@ -17,11 +17,14 @@ go 1.22.12
 
 replace github.com/yaklang/yaklang v0.0.0 => ./
 
+// Local branch development override; remove and pin to the tagged release once yaklang/shark is tagged.
+replace github.com/yaklang/shark => ../shark
+
 // Use the locally forked go-sqlite3 (FTS5 enabled by default) without rewriting imports.
 replace github.com/mattn/go-sqlite3 => github.com/yaklang/go-sqlite3 v0.0.2
 
 require (
-	github.com/BurntSushi/toml v1.3.2
+	github.com/BurntSushi/toml v1.5.0
 	github.com/DataDog/mmh3 v0.0.0-20210722141835-012dc69a9e49
 	github.com/Microsoft/go-winio v0.6.1
 	github.com/PuerkitoBio/goquery v1.6.0
@@ -36,7 +39,7 @@ require (
 	github.com/cloudflare/circl v1.5.0
 	github.com/coreos/go-systemd/v22 v22.5.0
 	github.com/corpix/uarand v0.2.0
-	github.com/cpuguy83/go-md2man/v2 v2.0.4
+	github.com/cpuguy83/go-md2man/v2 v2.0.7
 	github.com/dave/jennifer v1.4.1
 	github.com/davecgh/go-spew v1.1.1
 	github.com/deckarep/golang-set/v2 v2.7.0
@@ -66,10 +69,8 @@ require (
 	github.com/gosnmp/gosnmp v1.35.0
 	github.com/h2non/filetype v1.1.3
 	github.com/hashicorp/go-version v1.6.0
-	github.com/ianlancetaylor/demangle v0.0.0-20240312041847-bd984b5ce465
 	github.com/hpcloud/tail v1.0.0
-	github.com/huin/asn1ber v0.0.0-20120622192748-af09f62e6358
-	github.com/icza/bitio v1.1.0
+	github.com/icza/bitio v1.1.0 // indirect
 	github.com/itchyny/gojq v0.12.8
 	github.com/jellydator/ttlcache/v3 v3.3.0
 	github.com/jinzhu/copier v0.0.0-20190625015134-976e0346caa8
@@ -153,7 +154,7 @@ require (
 require (
 	dario.cat/mergo v1.0.0 // indirect
 	github.com/ProtonMail/go-crypto v1.1.3 // indirect
-	github.com/VillanCh/go-pcre2-lite v0.1.6
+	github.com/VillanCh/go-pcre2-lite v0.3.1
 	github.com/andybalholm/cascadia v1.1.0 // indirect
 	github.com/creack/pty v1.1.23
 	github.com/cyphar/filepath-securejoin v0.2.5 // indirect
@@ -181,7 +182,7 @@ require (
 	github.com/pjbgf/sha1cd v0.3.0 // indirect
 	github.com/pmezard/go-difflib v1.0.0 // indirect
 	github.com/power-devops/perfstat v0.0.0-20210106213030-5aafc221ea8c // indirect
-	github.com/quic-go/qpack v0.5.1
+	github.com/quic-go/qpack v0.5.1 // indirect
 	github.com/richardlehane/mscfb v1.0.4 // indirect
 	github.com/richardlehane/msoleps v1.0.4 // indirect
 	github.com/rivo/uniseg v0.2.0 // indirect
@@ -216,12 +217,16 @@ require (
 	gopkg.in/warnings.v0 v0.1.2 // indirect
 )
 
-require github.com/yaklang/minirehs v0.1.2
+require (
+	github.com/urfave/cli v1.22.17
+	github.com/yaklang/minirehs v0.2.3
+	github.com/yaklang/shark v0.0.0-00010101000000-000000000000
+)
 
 replace (
-	golang.org/x/sys => github.com/yaklang/go-sys v0.30.0-sw64.2
-	golang.org/x/net => github.com/yaklang/go-net v0.35.0-sw64.1
 	github.com/creack/pty => github.com/yaklang/go-pty v1.1.23-sw64.1
-	github.com/tklauser/go-sysconf => github.com/yaklang/go-sysconf v0.3.12-sw64.1
 	github.com/josharian/native => github.com/yaklang/go-native v1.1.0-sw64.1
+	github.com/tklauser/go-sysconf => github.com/yaklang/go-sysconf v0.3.12-sw64.1
+	golang.org/x/net => github.com/yaklang/go-net v0.35.0-sw64.1
+	golang.org/x/sys => github.com/yaklang/go-sys v0.30.0-sw64.2
 )

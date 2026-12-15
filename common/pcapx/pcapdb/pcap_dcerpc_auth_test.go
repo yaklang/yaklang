@@ -8,12 +8,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/yaklang/yaklang/internal/trafficfixture"
 )
 
 func TestPCAPDBDcerpcAuthTrailerKeepsFollowingCalls(t *testing.T) {
-	capture, err := trafficfixture.Materialize(filepath.Join("..", "..", "..", "testdata", "enterprise-traffic-analysis", "lateral-movement-psexec", "capture.pcapng"), t.TempDir())
-	require.NoError(t, err)
+	capture := filepath.Join("testdata", "lateral-movement-psexec.pcapng")
 	m := testManager(t)
 	db, err := m.GetOrCreate(capture, WithProtocols(true), WithBatchSize(8))
 	require.NoError(t, err)
