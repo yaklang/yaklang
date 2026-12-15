@@ -44,7 +44,7 @@ var mcpToolSetCatalog = []MCPToolSetCatalogEntry{
 	{Name: "port_scan", Tier: ToolSetTierDefault, Summary: "Port scan and port-result management (can be slow; still high-frequency)"},
 	{Name: "reverse_shell", Tier: ToolSetTierDefault, Summary: "Generate reverse-shell commands; pairs with reverse_platform"},
 	{Name: "reverse_platform", Tier: ToolSetTierDefault, Summary: "Global reverse, DNSLog, random port, bridge log — core OOB workflow"},
-	{Name: webFuzzerToolSetName, Tier: ToolSetTierDefault, Summary: "http_fuzzer returns individual HTTP responses without changing tabs. Workspace tools manage tabs, groups and saved Sequence labels without sending requests. execute_web_fuzzer_tab requires a connected Yakit editor. query_web_fuzzer_execution_result reads task summaries."},
+	{Name: webFuzzerToolSetName, Tier: ToolSetTierDefault, Summary: "Both modes support standalone http_fuzzer, saved tab, group and Sequence management, and task summaries via query_web_fuzzer_execution_result. Only interactive mode with a connected Yakit editor supports execute_web_fuzzer_tab."},
 	{Name: "risk", Tier: ToolSetTierDefault, Summary: "Vulnerability/risk records from scans, MITM, plugins, and OOB"},
 	{Name: "yso", Tier: ToolSetTierDefault, Summary: "Java deserialization (YSO) gadget/class payload generation"},
 	{Name: "syntaxflow", Tier: ToolSetTierDefault, Summary: "SyntaxFlow rule management and code-audit scans"},
