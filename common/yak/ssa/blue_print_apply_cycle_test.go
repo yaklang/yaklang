@@ -70,3 +70,24 @@ func TestBlueprintApplyAllowsDiamondHierarchy(t *testing.T) {
 	require.NotPanics(t, func() { got = top.Apply(obj) })
 	require.NotNil(t, got)
 }
+
+func TestBlueprintApplyMergesTypeNamesInOrder(t *testing.T) {
+	prog := newBlueprintCycleTestProgram(t)
+	obj := prog.GetAndCreateFunctionBuilder("", string(MainFunctionName)).EmitConstInst(1)
+	child, parent, iface := NewBlueprint("Child"), NewBlueprint("Parent"), NewBlueprint("Interface")
+	child.SetFullTypeNames([]string{"pkg.Child", "shared"})
+	parent.SetFullTypeNames([]string{"pkg.Parent", "shared", ""})
+	iface.SetFullTypeNames([]string{"shared", "pkg.Interface", "pkg.Parent"})
+	child.ParentBlueprints = []*Blueprint{parent}
+	child.InterfaceBlueprints = []*Blueprint{iface}
+	child.Apply(obj)
+	want := []string{"pkg.Child", "shared", "pkg.Parent", "pkg.Interface"}
+	require.Equal(t, want, child.GetFullTypeNames())
+	generation := child.fullTypeName.generation()
+	child.Apply(obj)
+	require.Equal(t, generation, child.fullTypeName.generation())
+	require.Equal(t, want, child.GetFullTypeNames())
+	parent.AddFullTypeName("late")
+	child.Apply(obj)
+	require.Equal(t, append(want, "late"), child.GetFullTypeNames())
+}
