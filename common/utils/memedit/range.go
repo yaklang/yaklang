@@ -78,13 +78,14 @@ func (r *Range) CloneOffsets() *Range {
 		return nil
 	}
 	clone := *r
+	var endpoints [2]Position
 	if r.start != nil {
-		p := *r.start
-		clone.start = &p
+		endpoints[0] = *r.start
+		clone.start = &endpoints[0]
 	}
 	if r.end != nil {
-		p := *r.end
-		clone.end = &p
+		endpoints[1] = *r.end
+		clone.end = &endpoints[1]
 	}
 	return &clone
 }
@@ -148,9 +149,12 @@ func NewRangeFromOffsets(editor *MemEditor, startOffset, endOffset int) *Range {
 		return nil
 	}
 	startOffset, endOffset = ClampOffsetPair(editor, startOffset, endOffset)
-	start, _ := editor.GetPositionByOffsetWithError(startOffset)
-	end, _ := editor.GetPositionByOffsetWithError(endOffset)
-	r := NewRange(start, end)
+	// Endpoints are independently mutable, but share one allocation. Keep them
+	// separate from Range so a retained Position cannot pin the editor.
+	var endpoints [2]Position
+	endpoints[0], _ = editor.positionByOffset(startOffset)
+	endpoints[1], _ = editor.positionByOffset(endOffset)
+	r := NewRange(&endpoints[0], &endpoints[1])
 	if r == nil {
 		return nil
 	}
