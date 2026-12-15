@@ -22,33 +22,6 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
-const (
-	// autoScaleWorkLimitLineThreshold is the source-line threshold at which the
-	// CLI default per-rule work limit is auto-scaled. On Hadoop-scale repos
-	// (2-3M lines) the 200k budget bails ~21 rules that would otherwise need a
-	// larger fanout budget; a 5M-instruction graph is simply more work than the
-	// small-project default.
-	autoScaleWorkLimitLineThreshold = 500_000
-	// maxAutoScaledRuleWorkLimit caps the auto-scale so a pathological rule
-	// cannot grow the budget without bound. The per-rule wall-clock budget still
-	// applies as the hard backstop.
-	maxAutoScaledRuleWorkLimit = 1_000_000
-)
-
-// effectiveRuleWorkLimit returns the per-rule work budget for a program. The
-// auto-scale applies only when the caller used the CLI default (200k): non-
-// default explicit limits (including 0=disabled) are never modified.
-func effectiveRuleWorkLimit(configured int64, totalLines int) int64 {
-	if configured != ssaconfig.DefaultScanRuleWorkLimit || totalLines < autoScaleWorkLimitLineThreshold {
-		return configured
-	}
-	scaled := configured * (int64(totalLines)/autoScaleWorkLimitLineThreshold + 1)
-	if scaled > maxAutoScaledRuleWorkLimit {
-		scaled = maxAutoScaledRuleWorkLimit
-	}
-	return scaled
-}
-
 func (m *scanManager) StartQuerySF(startIndex ...int64) (retErr error) {
 	scanStart := time.Now()
 	defer func() {
@@ -285,20 +258,10 @@ func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 	// opcodes so a heavy rule bails at N operations instead of doing tens of
 	// millions of per-element MergeAnchor(Clone)+AppendPredecessor ops that hang
 	// for hours even within the wall-clock budget. Exceeding it cancels ruleCtx
-	// so the existing ctx-bail path surfaces partial results. Zero disables the
-	// rule work cap while preserving usage telemetry and optional library caps.
-	baseWorkLimit := max(int64(0), m.Config.GetScanRuleWorkLimit())
-	totalLines := 0
-	if lineCounter, ok := target.(interface{ TotalLines() int }); ok {
-		totalLines = lineCounter.TotalLines()
-	}
-	workLimit := effectiveRuleWorkLimit(baseWorkLimit, totalLines)
-	if workLimit != baseWorkLimit {
-		if _, loaded := m.autoScaleLogged.LoadOrStore(targetName, struct{}{}); !loaded {
-			log.Infof("rule work limit auto-scaled for program %s: %d -> %d (source lines=%d)",
-				targetName, baseWorkLimit, workLimit, totalLines)
-		}
-	}
+	// so the existing ctx-bail path surfaces partial results. Zero (the default)
+	// keeps the scan complete; a positive value is an explicit opt-in cap and
+	// its partial results are counted as such.
+	workLimit := max(int64(0), m.Config.GetScanRuleWorkLimit())
 	ruleCtx, cancelWork := context.WithCancelCause(ruleCtx)
 	defer cancelWork(nil)
 	workBudget := sfvm.NewScanWorkBudget(workLimit, m.Config.GetScanIncludeWorkLimit(), func() { cancelWork(sfvm.ErrRuleWorkLimitExceeded) })
@@ -397,6 +360,13 @@ func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 			resultStatus = "failed"
 		case workBudget.IncludeTruncated():
 			resultStatus = "partial"
+		}
+		if resultStatus == "partial" {
+			// A partial rule is still a success, so SuccessQuery alone cannot tell
+			// a complete scan from a truncated one. Count it separately so every
+			// status snapshot (and the final summary) can report that the result
+			// set is incomplete.
+			m.processMonitor.PartialQuery.Add(1)
 		}
 		var riskCount int64
 		if res != nil {

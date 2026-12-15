@@ -63,6 +63,20 @@ func TestRuleProgressSnapshotsAreImmutableAndMonotone(t *testing.T) {
 	require.True(t, final.Rules[0].Finished)
 }
 
+func TestPartialQueryIsVisibleInSnapshots(t *testing.T) {
+	pm := newProcessMonitor(context.Background(), time.Second, nil, nil, true)
+	pm.TotalQuery.Store(3)
+	pm.SuccessQuery.Store(3)
+	pm.FinishedQuery.Store(3)
+	pm.PartialQuery.Add(2)
+
+	// A partial rule is a success for the rule itself; only the dedicated
+	// counter tells a caller that the result set is incomplete.
+	snapshot := pm.snapshotInfoList(false)
+	require.Equal(t, int64(3), snapshot.SuccessQuery)
+	require.Equal(t, int64(2), snapshot.PartialQuery)
+}
+
 func TestSharedScanCallbackOptionsForwardRuleDetailAndDebugDir(t *testing.T) {
 	cfg, err := NewConfig(
 		WithProcessRuleDetail(true),

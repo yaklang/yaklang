@@ -25,7 +25,12 @@ type processMonitor struct {
 	SkippedQuery  atomic.Int64 // language not match, skip this rule
 	SuccessQuery  atomic.Int64
 	FinishedQuery atomic.Int64 // total finished queries (success + failed + skip)
-	RiskCount     atomic.Int64 // total risk found
+	// PartialQuery counts finished rules whose results were truncated by an
+	// explicit budget (work limit, include limit or rule timeout). A partial
+	// rule still counts as SuccessQuery, so this counter is the only signal that
+	// the scan's result set is incomplete.
+	PartialQuery atomic.Int64
+	RiskCount    atomic.Int64 // total risk found
 	// query process
 	TotalQuery atomic.Int64
 
@@ -52,6 +57,7 @@ type RuleProcessInfoList struct {
 	SkippedQuery  int64              `json:"skipped_query"`
 	SuccessQuery  int64              `json:"success_query"`
 	FinishedQuery int64              `json:"finished_query"`
+	PartialQuery  int64              `json:"partial_query"`
 	TotalQuery    int64              `json:"total_query"`
 	RiskCount     int64              `json:"risk_count"`
 	// Compile-scale / source-size fields. Collect and review stages carry
@@ -262,6 +268,7 @@ func (p *processMonitor) snapshotInfoList(withRule bool) *RuleProcessInfoList {
 		SkippedQuery:  p.SkippedQuery.Load(),
 		SuccessQuery:  p.SuccessQuery.Load(),
 		FinishedQuery: p.FinishedQuery.Load(),
+		PartialQuery:  p.PartialQuery.Load(),
 		TotalQuery:    p.TotalQuery.Load(),
 		RiskCount:     p.RiskCount.Load(),
 	}
