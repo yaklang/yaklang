@@ -153,10 +153,11 @@ type LoopStmt[T versionedValue] struct {
 
 	ThirdBuilder func(ScopedVersionedTableIF[T]) // third
 
-	global    ScopedVersionedTableIF[T]
-	header    ScopedVersionedTableIF[T]
-	condition ScopedVersionedTableIF[T]
-	body      ScopedVersionedTableIF[T]
+	global         ScopedVersionedTableIF[T]
+	header         ScopedVersionedTableIF[T]
+	conditionEntry ScopedVersionedTableIF[T]
+	condition      ScopedVersionedTableIF[T]
+	body           ScopedVersionedTableIF[T]
 }
 
 // NoneBuilder is a helper function that does nothing.
@@ -170,6 +171,7 @@ func NewLoopStmt[T versionedValue](global ScopedVersionedTableIF[T], NewPhi func
 	}
 	l.header = l.global.CreateShadowScope()
 	l.condition = l.header.CreateShadowScope()
+	l.conditionEntry = l.condition
 	l.condition.SetSpin(NewPhi)
 	l.body = l.condition.CreateShadowScope()
 	l.ThirdBuilder = nil
@@ -184,6 +186,16 @@ func (l *LoopStmt[T]) SetFirst(f func(ScopedVersionedTableIF[T])) {
 // SetCondition sets the condition function for the LoopStmt.
 func (l *LoopStmt[T]) SetCondition(f func(ScopedVersionedTableIF[T])) {
 	f(l.condition)
+}
+
+// SetConditionEndScope carries writes made after a throwing call or a
+// short-circuit branch into the body and false exit. The back edge still
+// closes the pending phis at the entry to the condition.
+func (l *LoopStmt[T]) SetConditionEndScope(end ScopedVersionedTableIF[T]) {
+	if !utils.IsNil(end) && !end.Compare(l.condition) {
+		l.condition = end
+		l.body = end.CreateShadowScope()
+	}
 }
 
 // SetThird sets the third function for the LoopStmt.
@@ -263,9 +275,9 @@ func (l *LoopStmt[T]) BuildWithFallthrough(
 		if l.ThirdBuilder != nil {
 			l.ThirdBuilder(latch)
 		}
-		l.condition.Spin(l.header, latch, SpinHandler)
+		l.conditionEntry.Spin(l.header, latch, SpinHandler)
 	} else {
-		l.condition.Spin(l.header, l.header, SpinHandler)
+		l.conditionEntry.Spin(l.header, l.header, SpinHandler)
 	}
 
 	// end
