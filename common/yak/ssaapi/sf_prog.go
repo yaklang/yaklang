@@ -44,8 +44,7 @@ func (p *Program) compareOpcodeWithFileFilter(
 	// `*?{opcode: const}`-style queries enumerate every instruction of that
 	// opcode in the program. On a large project that is hundreds of thousands
 	// of values, so each materialized one is charged to the rule work budget.
-	pattern := fmt.Sprintf("opcode:%v", opcodeItems.Opcodes)
-	accept := func(id int64) bool { return acceptSearchHit(ctx, p.Program, pattern, id) }
+	accept := func(id int64) bool { return acceptValueWork(ctx, p.Program, id) }
 	insts := ssa.MatchInstructionByOpcodesWithFileFilterAccept(ctx, p.Program, includeFiles, excludeFiles, accept, opcodeItems.Opcodes...)
 	var res Values = lo.FilterMap(
 		insts,
@@ -83,7 +82,7 @@ func (p *Program) compareStringWithCalls(
 		findCalls = func() []ssa.Instruction {
 			// Every call in the program, charged to the rule budget: a string
 			// search over calls materializes one value per call site.
-			accept := func(id int64) bool { return acceptSearchHit(ctx, p.Program, "opcode:call", id) }
+			accept := func(id int64) bool { return acceptValueWork(ctx, p.Program, id) }
 			return ssa.MatchInstructionByOpcodesWithFileFilterAccept(ctx, p.Program, includeFiles, excludeFiles, accept, ssa.SSAOpcodeCall)
 		}
 	}
@@ -113,7 +112,7 @@ func (p *Program) compareStringWithCalls(
 			// Same key as findCalls: already-admitted calls are free here, and a
 			// budget exhausted between building the list and wrapping a value
 			// stops instead of materializing the rest.
-			if !acceptSearchHit(ctx, p.Program, "opcode:call", inst.GetId()) {
+			if !acceptValueWork(ctx, p.Program, inst.GetId()) {
 				break
 			}
 			val, err := p.NewValue(inst)
@@ -345,33 +344,41 @@ func (p *Program) matchVariable(ctx context.Context, compareMode ssadb.CompareMo
 // 	return out
 // }
 
-// searchWorkKey identifies one program-wide name-search hit charged to the
-// rule work budget. The pattern participates because a rule may run several
-// searches over the same instruction, and each result it materializes is work.
-type searchWorkKey struct {
-	pattern string
+// workValueKey identifies one SSA instruction admitted as fanout work. The
+// budget unit is one distinct instruction per allowance: program-wide
+// enumerations (name/opcode/call-string searches) and value fanouts
+// (<typeName>) share this key, so an instruction a search already paid for is
+// free to fan out, and vice versa. Keying by pattern instead would charge the
+// same instruction once per operation and make the documented fixtures
+// (`a*<typeName>` = two units) unreachable.
+type workValueKey struct {
 	program *ssa.Program
 	id      int64
 }
 
-// acceptSearchHit charges one program-wide search result to the budget carried
-// by ctx. It returns false when the budget is exhausted and the search must
+// acceptValueWork charges one enumerated instruction to the budget carried by
+// ctx. It returns false when the budget is exhausted and the enumeration must
 // stop. A search over every name in a multi-million-instruction program is the
 // opcode-level fanout the budget is meant to bound: before this, a single
 // `./param|request|.../` could enumerate hundreds of thousands of rows without
 // ever charging, so --rule-work-limit could not bail it.
-func acceptSearchHit(ctx context.Context, program *ssa.Program, pattern string, id int64) bool {
+func acceptValueWork(ctx context.Context, program *ssa.Program, id int64) bool {
 	budget := sfvm.WorkBudgetFromContext(ctx)
 	if budget == nil {
 		return true
 	}
-	return !budget.EnterDistinctWork(searchWorkKey{pattern: pattern, program: program, id: id})
+	if id <= 0 {
+		// No stable identity to dedupe on (e.g. a temp value): count each
+		// materialization, matching <typeName>'s handling of such values.
+		return !budget.EnterWork()
+	}
+	return !budget.EnterDistinctWork(workValueKey{program: program, id: id})
 }
 
 // matchVariableWithExcludeFiles 搜索变量，支持排除指定文件
 // excludeFiles: 要排除的文件路径列表（规范化后的路径，如 "/test.go"）
 func (p *Program) matchVariableWithExcludeFiles(ctx context.Context, compareMode ssadb.CompareMode, mod ssadb.MatchMode, pattern string, excludeFiles []string) (bool, sfvm.Values, error) {
-	accept := func(id int64) bool { return acceptSearchHit(ctx, p.Program, pattern, id) }
+	accept := func(id int64) bool { return acceptValueWork(ctx, p.Program, id) }
 	var values Values = lo.FilterMap(
 		ssa.MatchInstructionsByVariableWithExcludeFilesFilter(ctx, p.Program, compareMode, mod, pattern, excludeFiles, accept),
 		func(i ssa.Instruction, _ int) (*Value, bool) {
@@ -393,7 +400,7 @@ func (p *Program) matchVariableWithIncludeFiles(ctx context.Context, compareMode
 	if len(includeFiles) == 0 {
 		return false, nil, nil
 	}
-	accept := func(id int64) bool { return acceptSearchHit(ctx, p.Program, pattern, id) }
+	accept := func(id int64) bool { return acceptValueWork(ctx, p.Program, id) }
 	var values Values = lo.FilterMap(
 		ssa.MatchInstructionsByVariableWithIncludeFilesFilter(ctx, p.Program, compareMode, mod, pattern, includeFiles, accept),
 		func(i ssa.Instruction, _ int) (*Value, bool) {
