@@ -97,6 +97,47 @@ func ssa07BlockOrderCalls(fn *ssa.Function, filter func(name string) bool) []str
 	return out
 }
 
+func TestJavaInterfaceTerminatingDefaultMethod(t *testing.T) {
+	prog := ssa07ParseJava(t, `
+		interface Source {
+			default int unsupported() { throw new UnsupportedOperationException(); }
+			int abstractValue();
+			default int supported() { return 42; }
+		}
+	`)
+	if d := prog.Program.CompileDiagnostics(); d.Incomplete() {
+		t.Fatalf("interface compilation incomplete: %+v", d)
+	}
+	throwing := ssa07FindMethod(t, prog, "unsupported")
+	if len(throwing.Return) != 0 {
+		t.Fatalf("throw-only method has a normal return: %v", throwing.Return)
+	}
+	foundThrow := false
+	for _, bid := range throwing.Blocks {
+		block, ok := throwing.GetBasicBlockByID(bid)
+		if !ok || len(block.Insts) == 0 {
+			continue
+		}
+		last, ok := throwing.GetInstructionById(block.Insts[len(block.Insts)-1])
+		if ok && last.GetOpcode() == ssa.SSAOpcodePanic {
+			foundThrow = true
+		}
+	}
+	if !foundThrow {
+		t.Fatal("lost the terminating throw instruction")
+	}
+	for _, name := range []string{"abstractValue", "supported"} {
+		fn := ssa07FindMethod(t, prog, name)
+		if len(fn.Return) != 1 {
+			t.Fatalf("%s has %d return IDs, want one", name, len(fn.Return))
+		}
+		inst, ok := fn.GetInstructionById(fn.Return[0])
+		if !ok || inst.GetOpcode() != ssa.SSAOpcodeReturn {
+			t.Fatalf("%s has an invalid return ID", name)
+		}
+	}
+}
+
 func TestJavaSSA07A_IncDecCompoundAndShift(t *testing.T) {
 	cases := []struct {
 		name, src, want string
