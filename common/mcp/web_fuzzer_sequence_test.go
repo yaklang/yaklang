@@ -89,3 +89,57 @@ func TestWebFuzzerSequenceAmbiguousIDs(t *testing.T) {
 	require.ErrorContains(t, seqs[0].rename("a", "New"), "ambiguous")
 	require.Equal(t, "First", sequenceString(seqs[0].steps[0], "name"))
 }
+
+func TestWebFuzzerSequenceDrafts(t *testing.T) {
+	srv, ctx := newWebFuzzerToolTestServer(t)
+	db := srv.getProjectDatabase()
+	require.NoError(t, yakit.SaveWebFuzzerLiveCache(db, `[{"id":"g-group","groupId":"0"},{"id":"a","groupId":"g-group"}]`))
+	read := func() yakit.WebFuzzerSnapshot {
+		current, err := yakit.ReadWebFuzzerSnapshot(db, true)
+		require.NoError(t, err)
+		return current
+	}
+	call := func(name string, args map[string]any) map[string]any {
+		args["groupId"] = "g-group"
+		return invokeWebFuzzerTool(t, ctx, srv, name, args)
+	}
+	const create = "create_web_fuzzer_sequence_draft"
+	const add = "add_web_fuzzer_sequence_draft_step"
+	const move = "move_web_fuzzer_sequence_draft_step"
+	const remove = "remove_web_fuzzer_sequence_step"
+	const get = "get_web_fuzzer_sequence"
+	before := read()
+	first := call(create, map[string]any{"name": "First"})
+	second := call(add, map[string]any{"name": "Second", "expectedRevision": first["workspaceRevision"]})
+	a, b := first["stepId"], second["stepId"]
+	require.NotEmpty(t, a)
+	require.NotEqual(t, a, b)
+	require.Equal(t, before.Cache, read().Cache)
+	stable := read()
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{create, map[string]any{"name": "Duplicate"}},
+		{add, map[string]any{"name": "Bad", "tabId": "a"}},
+		{add, map[string]any{"name": "  "}},
+		{move, map[string]any{"stepId": a, "beforeStepId": "missing"}},
+		{remove, map[string]any{"stepId": a}},
+	} {
+		tc.args["groupId"] = "g-group"
+		_, err := InvokeBuiltinTool(ctx, srv, tc.tool, tc.args)
+		require.Error(t, err)
+		require.Equal(t, stable, read())
+	}
+	moved := call(move, map[string]any{"stepId": b, "beforeStepId": a})
+	require.EqualValues(t, 2, moved["stepCount"])
+	require.Equal(t, []any{
+		map[string]any{"stepId": b, "name": "Second", "draft": true, "tabId": ""},
+		map[string]any{"stepId": a, "name": "First", "draft": true, "tabId": ""},
+	}, call(get, map[string]any{})["steps"])
+	require.Equal(t, moved["workspaceRevision"], call(move, map[string]any{"stepId": b, "beforeStepId": a})["workspaceRevision"])
+	require.EqualValues(t, 1, call(remove, map[string]any{"stepId": a, "confirm": true})["stepCount"])
+	require.EqualValues(t, 0, call(remove, map[string]any{"stepId": b, "confirm": true})["stepCount"])
+	require.JSONEq(t, "[]", read().Sequence)
+	require.Equal(t, before.Cache, read().Cache)
+}

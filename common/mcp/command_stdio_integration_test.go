@@ -122,6 +122,8 @@ func testMCPStdioWorkspace(t *testing.T, binary string, entryArgs []string) {
 		step{"move_web_fuzzer_tabs", `{"tabIds":["draft-b"],"targetGroupId":"draft-group"}`},
 		step{"update_web_fuzzer_group", `{"groupId":"draft-group","groupName":"Review"}`},
 		step{"set_web_fuzzer_group_tabs", `{"groupId":"draft-group","tabIds":["draft-b","draft-a"]}`},
+		step{"create_web_fuzzer_sequence_draft", `{"groupId":"draft-group","name":"Review"}`},
+		step{"add_web_fuzzer_sequence_draft_step", `{"groupId":"draft-group","name":"Notes"}`},
 	)
 	require.Equal(t, true, created["set_web_fuzzer_group_tabs"]["persisted"])
 
@@ -140,8 +142,15 @@ func testMCPStdioWorkspace(t *testing.T, binary string, entryArgs []string) {
 	require.Equal(t, "Saved draft", reopened["get_web_fuzzer_tab"]["node"].(map[string]any)["name"])
 	require.Equal(t, "Review", reopened["get_web_fuzzer_group"]["node"].(map[string]any)["name"])
 	require.EqualValues(t, 1, reopened["list_web_fuzzer_groups"]["total"])
-	require.EqualValues(t, 0, reopened["list_web_fuzzer_sequences"]["total"])
-	require.Equal(t, []any{}, reopened["get_web_fuzzer_sequence"]["steps"])
+	require.EqualValues(t, 1, reopened["list_web_fuzzer_sequences"]["total"])
+	rows := reopened["get_web_fuzzer_sequence"]["steps"].([]any)
+	require.Len(t, rows, 2)
+	for i, tool := range []string{"create_web_fuzzer_sequence_draft", "add_web_fuzzer_sequence_draft_step"} {
+		row := rows[i].(map[string]any)
+		require.Equal(t, created[tool]["stepId"], row["stepId"])
+		require.Equal(t, true, row["draft"])
+		require.Empty(t, row["tabId"])
+	}
 	require.Equal(t, reopened["get_web_fuzzer_group"]["workspaceRevision"], reopened["get_web_fuzzer_sequence"]["workspaceRevision"])
 	tabs := reopened["list_web_fuzzer_tabs"]["items"].([]any)
 	require.Len(t, tabs, 2)
