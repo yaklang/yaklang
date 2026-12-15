@@ -285,6 +285,7 @@ println(convert("hello", true))
 `
 		check(t, prefix+"if err { return s }"+suffix, []string{})
 		check(t, prefix+suffix, []string{ssa4analyze.ErrorUnhandled()})
+		check(t, prefix+suffix+"if err { println(err) }", []string{})
 	})
 	t.Run("test handler1", func(t *testing.T) {
 		code := `func c(){

@@ -2444,12 +2444,15 @@ func (b *astbuilder) buildShortVarDecl(stmt *gol.ShortVarDeclContext) []ssa.Valu
 			leftvl = append(leftvl, b.CreateVariable("_"))
 			continue
 		}
-		if b.isDeclaredInCurrentBlock(name) {
+		if newCount > 0 && b.isDeclaredInCurrentBlock(name) {
 			// Same-block redeclaration reassigns the existing binding,
 			// preserving pointer (&x) and closure-capture identity.
 			leftvl = append(leftvl, b.CreateVariable(name))
 			continue
 		}
+		// An invalid declaration with no new names is diagnosed above.
+		// Recover with a separate binding so a later typo cannot rewrite
+		// an earlier closure's captured storage.
 		leftv := b.CreateLocalVariable(name)
 		b.markDeclared(name)
 		leftvl = append(leftvl, leftv)
