@@ -29,6 +29,7 @@ type linkNodeCallback[T versionedValue] func(i VersionedIF[T])
 type LinkNode[T versionedValue] struct {
 	last   *node[T]
 	header *node[T]
+	locals *localIndexes
 }
 
 func (n *LinkNode[T]) Append(val VersionedIF[T]) {
@@ -112,7 +113,6 @@ func (n *LinkNode[T]) Find(match func(VersionedIF[T]) bool) VersionedIF[T] {
 
 type linkNodeMap[T versionedValue] struct {
 	val      *omap.OrderedMap[string, *LinkNode[T]]
-	locals   map[string]map[int]struct{}
 	callBack linkNodeCallback[T]
 }
 
@@ -122,7 +122,6 @@ func newLinkNodeMap[T versionedValue](callback ...linkNodeCallback[T]) linkNodeM
 		cb = callback[0]
 	}
 	return linkNodeMap[T]{
-		val:      omap.NewEmptyOrderedMap[string, *LinkNode[T]](),
 		callBack: cb,
 	}
 }
@@ -160,16 +159,12 @@ func (m linkNodeMap[T]) Delete(key string) {
 		return
 	}
 	m.val.Delete(key)
-	if m.locals != nil {
-		delete(m.locals, key)
-	}
 }
 
 func (m *linkNodeMap[T]) dropNames(names map[string]struct{}) {
 	kept := omap.NewEmptyOrderedMap[string, *LinkNode[T]]()
 	for _, key := range m.val.Keys() {
 		if _, drop := names[key]; drop && key != "" {
-			delete(m.locals, key)
 			continue
 		}
 		if chain, ok := m.val.Get(key); ok {
@@ -189,18 +184,31 @@ func (m linkNodeMap[T]) ForEach(handler VariableHandler[T]) {
 // HasLocalWithIndex reports whether a local version with the given global
 // index was appended under key. It backs the O(1) capture check in
 // ScopedVersionedTable.AssignVariable, replacing a full version-chain scan.
-// local and globalIndex are immutable after construction, so the set stays
-// in sync with the chain; a name may hold several local versions, hence a
-// set instead of a single index.
+// Remember indices even after settlement unlinks an older version. Dropping
+// the whole name discards its chain and all its capture metadata together.
 func (m linkNodeMap[T]) HasLocalWithIndex(key string, index int) bool {
-	if m.locals == nil {
+	ln, ok := m.val.Get(key)
+	if !ok || ln.locals == nil {
 		return false
 	}
-	_, ok := m.locals[key][index]
+	if ln.locals.first == index {
+		return true
+	}
+	_, ok = ln.locals.more[index]
 	return ok
 }
 
+// The usual declaration introduces a single local index. Only redeclarations
+// of the same name in this scope need a set.
+type localIndexes struct {
+	first int
+	more  map[int]struct{}
+}
+
 func (m *linkNodeMap[T]) Append(key string, val VersionedIF[T]) {
+	if m.val == nil {
+		m.val = omap.NewEmptyOrderedMap[string, *LinkNode[T]]()
+	}
 	ln, ok := m.val.Get(key)
 	if !ok {
 		ln = &LinkNode[T]{}
@@ -208,22 +216,15 @@ func (m *linkNodeMap[T]) Append(key string, val VersionedIF[T]) {
 	}
 	ln.Append(val)
 	if val.GetLocal() {
-		m.registerLocalIndex(key, val.GetGlobalIndex())
+		index := val.GetGlobalIndex()
+		if ln.locals == nil {
+			ln.locals = &localIndexes{first: index}
+		} else if ln.locals.first != index {
+			if ln.locals.more == nil {
+				ln.locals.more = make(map[int]struct{})
+			}
+			ln.locals.more[index] = struct{}{}
+		}
 	}
 	m.callBack(val)
-}
-
-// registerLocalIndex records a local version's global index for
-// HasLocalWithIndex. A name may hold several local versions, hence the
-// per-name set.
-func (m *linkNodeMap[T]) registerLocalIndex(key string, index int) {
-	if m.locals == nil {
-		m.locals = make(map[string]map[int]struct{})
-	}
-	set, ok := m.locals[key]
-	if !ok {
-		set = make(map[int]struct{})
-		m.locals[key] = set
-	}
-	set[index] = struct{}{}
 }
