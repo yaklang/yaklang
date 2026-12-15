@@ -1135,10 +1135,6 @@ func init() {
 			*/
 			var vals []sfvm.ValueOperator
 			var tmpMap = make(map[string]sfvm.ValueOperator)
-			type typedInput struct {
-				program *Program
-				id      int64
-			}
 			ctx := frame.GetContext()
 			budget := frame.GetConfig().GetWorkBudget()
 			addVals := func(val *Value, typ string) {
@@ -1166,7 +1162,11 @@ func init() {
 				switch val := operator.(type) {
 				case *Value:
 					id := val.GetId()
-					key := typedInput{val.ParentProgram, id}
+					var prog *ssa.Program
+					if val.ParentProgram != nil {
+						prog = val.ParentProgram.Program
+					}
+					key := workValueKey{program: prog, id: id}
 					if err := ctx.Err(); err != nil {
 						return err
 					}

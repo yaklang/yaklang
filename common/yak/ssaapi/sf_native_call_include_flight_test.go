@@ -413,14 +413,23 @@ localValue<typeName> as $local`
 
 func TestIncludeWorkBudgetInputScopedSharesParent(t *testing.T) {
 	program, _ := includeFlightFixture(t)
-	lib, err := sfdb.CheckSyntaxFlowRuleContent("$input<typeName> as $out\nalert $out")
+	// The library enumerates names of its own, so it performs work beyond the
+	// `a*` search that produced its inputs. With the shared unit (one distinct
+	// instruction per allowance) a library that only re-fans its inputs is
+	// free, which would not exercise the shared allowance.
+	lib, err := sfdb.CheckSyntaxFlowRuleContent("b*<typeName> as $out\nalert $out")
 	require.NoError(t, err)
 	ctx := WithTaskLocalSyntaxFlowRuleLibraries(context.Background(), map[string]*schema.SyntaxFlowRule{"lib": lib})
-	budget, _, err := runIncludeBudgetQuery(t, program, ctx, 1, 10, `a*<include("lib")> as $out`)
+	// `a*` costs two units and leaves one in the shared allowance. The library
+	// then admits one `b*` hit and is rejected on the second. An input-scoped
+	// include must not take the independent include limit (two), which would
+	// let it finish without truncating.
+	budget, _, err := runIncludeBudgetQuery(t, program, ctx, 3, 2, `a*<include("lib")> as $out`)
 	require.ErrorIs(t, err, sfvm.ErrRuleWorkLimitExceeded)
-	require.EqualValues(t, 1, budget.Visited())
+	require.EqualValues(t, 3, budget.Visited())
 	require.EqualValues(t, 1, budget.IncludeWorkVisited())
 	require.True(t, budget.IncludeTruncated())
+	require.EqualValues(t, 1, budget.IncludeColdCount())
 	require.Zero(t, GetSFIncludeCache().Count())
 }
 
@@ -443,14 +452,19 @@ alert $inner`)
 	require.Empty(t, result.GetValues("out"))
 	require.True(t, budget.IncludeTruncated())
 	require.EqualValues(t, 2, budget.IncludeColdCount())
-	require.EqualValues(t, 1, budget.IncludeWorkVisited())
+	// Two units are admitted inside the include chain: the outer library's
+	// `localValue` search (its own allowance of one) and the inner library's
+	// first `a*` hit (the second allowance). The inner second hit is rejected
+	// and truncates both levels.
+	require.EqualValues(t, 2, budget.IncludeWorkVisited())
 	require.Zero(t, GetSFIncludeCache().Count())
 
 	budget, result, err = runIncludeBudgetQuery(t, program, ctx, 1, 2, query)
 	require.NoError(t, err)
 	require.Len(t, result.GetValues("out"), 3)
 	require.False(t, budget.IncludeTruncated())
-	require.EqualValues(t, 2, budget.IncludeWorkVisited())
+	// localValue plus the inner library's two `a*` hits.
+	require.EqualValues(t, 3, budget.IncludeWorkVisited())
 }
 
 // TestIncludeFlightLoaderPanicBecomesError asserts a panicking include fails

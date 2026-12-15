@@ -59,6 +59,13 @@ type Config struct {
 
 // RuleWorkBudget charges a rule and its cold includes to the same allowance
 // unless a program-wide cacheable include has an explicit independent limit.
+//
+// The unit is one distinct piece of reachable work per allowance: one dataflow
+// node, or one distinct SSA instruction materialized by a program-wide
+// enumeration or value fanout (ssaapi keys both with workValueKey). Touching
+// the same instruction again in the same allowance is free, so `a*<typeName>`
+// costs two units whether or not the search and the fanout are separate
+// opcodes.
 type RuleWorkBudget struct {
 	allowance      *workAllowance
 	includes       *includeWorkStats

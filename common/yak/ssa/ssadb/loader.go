@@ -9,7 +9,6 @@ import (
 
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/utils/bizhelper"
-	"github.com/yaklang/yaklang/common/utils/chanx"
 	"github.com/yaklang/yaklang/common/utils/diagnostics"
 	"github.com/yaklang/yaklang/common/utils/glob"
 )
@@ -185,14 +184,31 @@ func yieldIrCodes(ctx context.Context, progName string, ids []int64) <-chan *IrC
 	return yieldIrCodesFromDB(GetDB(), ctx, progName, ids)
 }
 
+// irCodeYieldPageSize bounds how many matched rows are decoded at once by
+// yieldIrCodesFromDB. A program-wide search on a multi-million-instruction
+// project can match hundreds of thousands of rows; loading the whole match set
+// before the caller consumes the first instruction pinned ~0.8GB of IrCodes on
+// moodle for the duration of one slow opcode walk. It is a var so tests can
+// exercise page boundaries with a handful of rows.
+var irCodeYieldPageSize = 4096
+
+// irCodeYieldBuffer is the handoff depth between the row loader and the
+// consumer. It must stay small: the consumer can spend minutes per instruction
+// (e.g. a hook that runs an include per value), so anything larger turns into
+// an unbounded queue of live rows.
+const irCodeYieldBuffer = 256
+
 func yieldIrCodesFromDB(db *gorm.DB, ctx context.Context, progName string, ids []int64) <-chan *IrCode {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	deferOffsets, _ := ctx.Value(deferredOffsetsKey{}).(bool)
-	outC := chanx.NewUnlimitedChan[*IrCode](ctx, 100)
+	// A bounded channel is load-bearing: the previous UnlimitedChan let this
+	// producer run ahead of the consumer without limit, so the entire match set
+	// stayed reachable while the caller walked it one instruction at a time.
+	outC := make(chan *IrCode, irCodeYieldBuffer)
 	go func() {
-		defer outC.Close()
+		defer close(outC)
 		_ = diagnostics.TrackLow("ssadb.yieldIrCodes", func() error {
 			idsToLoad := make([]int64, 0, len(ids))
 			cache := GetIrCodeCacheForDB(db, progName)
@@ -204,23 +220,31 @@ func yieldIrCodesFromDB(db *gorm.DB, ctx context.Context, progName string, ids [
 					idsToLoad = append(idsToLoad, id)
 				}
 			}
-			feed := func(rows []*IrCode) {
-				for len(rows) > 0 && ctx.Err() == nil {
+			feed := func(rows []*IrCode) bool {
+				for len(rows) > 0 {
+					if ctx.Err() != nil {
+						return false
+					}
 					n := min(len(rows), 256)
 					batch := rows[:n]
 					if len(ids) >= 16 {
 						preloadYieldRelations(db, progName, batch, deferOffsets)
 					}
 					for _, ir := range batch {
-						if ir != nil {
-							outC.SafeFeed(ir)
+						if ir == nil {
+							continue
+						}
+						select {
+						case outC <- ir:
+						case <-ctx.Done():
+							return false
 						}
 					}
 					rows = rows[n:]
 				}
+				return true
 			}
-			feed(cached)
-			if len(idsToLoad) == 0 || ctx.Err() != nil {
+			if !feed(cached) || len(idsToLoad) == 0 {
 				return nil
 			}
 
@@ -228,35 +252,43 @@ func yieldIrCodesFromDB(db *gorm.DB, ctx context.Context, progName string, ids [
 			// as PreloadIrCodesByIdsFast) to skip GORM's heavy per-page chain
 			// (FastPagination built Scope.Fields/search.clone/DB.clone per page).
 			// On any native error, fall back to the old FastPagination path so a
-			// DB error is never mistaken for an empty result.
-			irs, err := nativeGetIrCodesByIdsContext(ctx, db, progName, idsToLoad)
-			if nativeContextErr(err) {
-				reportQueryError(ctx, err)
-				return err
-			}
-			if err != nil {
-				query := db.Model(&IrCode{}).Where("program_name = ?", progName)
-				ch := bizhelper.FastPagination[*IrCode](ctx, query, nil,
-					bizhelper.WithFastPaginator_IDs(idsToLoad), bizhelper.WithFastPaginator_IndexField("code_id"),
-				)
-				irs = nil
-				for ir := range ch {
-					irs = append(irs, ir)
+			// DB error is never mistaken for an empty result. Pages are fed and
+			// released before the next page is read, so the live row set is one
+			// page deep instead of the whole search result.
+			for start := 0; start < len(idsToLoad); start += irCodeYieldPageSize {
+				end := min(start+irCodeYieldPageSize, len(idsToLoad))
+				page := idsToLoad[start:end]
+				irs, err := nativeGetIrCodesByIdsContext(ctx, db, progName, page)
+				if nativeContextErr(err) {
+					reportQueryError(ctx, err)
+					return err
 				}
-				warmIrConstValues(db, progName, irs)
-			}
-			for _, ir := range irs {
-				if ir == nil {
-					continue
+				if err != nil {
+					query := db.Model(&IrCode{}).Where("program_name = ?", progName)
+					ch := bizhelper.FastPagination[*IrCode](ctx, query, nil,
+						bizhelper.WithFastPaginator_IDs(page), bizhelper.WithFastPaginator_IndexField("code_id"),
+					)
+					irs = nil
+					for ir := range ch {
+						irs = append(irs, ir)
+					}
+					warmIrConstValues(db, progName, irs)
 				}
-				cache.Set(ir.CodeID, ir)
+				for _, ir := range irs {
+					if ir == nil {
+						continue
+					}
+					cache.Set(ir.CodeID, ir)
+				}
+				if !feed(irs) {
+					return nil
+				}
 			}
-			feed(irs)
 			return nil
 		})
 	}()
 
-	return outC.OutputChannel()
+	return outC
 }
 
 // Warm one hop before publishing the roots. Lazy instruction decoding can
