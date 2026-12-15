@@ -155,6 +155,12 @@ func TestManageWorkspaceSelectExisting(t *testing.T) {
 	require.Zero(t, cfg.GetAIWorkSpaceID())
 	require.Contains(t, invoke(`"next_action":{"operation":"join","workspace_id":1}`), "/WorkspaceA")
 	require.Contains(t, invoke(`"operation":"join","name":"WorkspaceB"`), "already has a workspace")
+	for _, target := range []string{`"name":" WorkspaceA "`, `"workspace_id":1`, `"name":"WorkspaceA","workspace_id":1`} {
+		require.JSONEq(t, `{"id":1,"name":"WorkspaceA","directories":["/WorkspaceA"],"message":"当前会话已在该工作区，无需移动，归属未变。"}`,
+			invoke(`"operation":"move",`+target))
+	}
+	// A matching ID alone is insufficient when the supplied name disagrees.
+	require.Contains(t, invoke(`"operation":"move","workspace_id":1,"name":"WorkspaceB"`, "ask_for_clarification"), "缺少明确匹配的目标")
 	cfg.SetClarificationPolicy(func() (bool, bool, int64) { return true, false, 1 })
 	async := invoke(`"operation":"move"`, "ask_for_clarification_async")
 	require.Contains(t, async, "WorkspaceB")
@@ -173,6 +179,14 @@ func TestManageWorkspaceSelectExisting(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, meta.WorkSpaceID)
 	task = newTestTask(ctx)
-	require.Contains(t, invoke(`"operation":"move","name":"WorkspaceB"`), "/WorkspaceB")
+	require.JSONEq(t, `{"id":2,"name":"WorkspaceB","directories":["/WorkspaceB"]}`, invoke(`"operation":"move","name":"WorkspaceB"`))
 	require.EqualValues(t, 2, cfg.GetAIWorkSpaceID())
+
+	// Another client has already moved the session. Refresh the prompt state
+	// even though this request must not report a second move.
+	_, err = yakit.MoveAISessionWorkSpace(db, db, "select", 2, 1, "")
+	require.NoError(t, err)
+	require.Contains(t, invoke(`"operation":"move","workspace_id":1`), "当前会话已在该工作区")
+	require.Equal(t, &aicommon.AIWorkSpaceSnapshot{ID: 1, Name: "WorkspaceA", Directories: []string{"/WorkspaceA"}},
+		cfg.Timeline.CurrentAIWorkSpaceSnapshot())
 }

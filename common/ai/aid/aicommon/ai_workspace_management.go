@@ -73,13 +73,23 @@ type AIWorkSpaceRequest struct {
 	Directories []string `json:"directories"`
 }
 
+// AIWorkSpaceResult keeps action feedback out of the persistent workspace snapshot.
+type AIWorkSpaceResult struct {
+	*AIWorkSpaceSnapshot
+	Message string `json:"message,omitempty"`
+}
+
 func (c *Config) ManageAIWorkSpace(operation, name string, directories []string) (*AIWorkSpaceSnapshot, error) {
-	return c.ApplyAIWorkSpaceRequest(AIWorkSpaceRequest{Operation: operation, Name: name, Directories: directories})
+	result, err := c.ApplyAIWorkSpaceRequest(AIWorkSpaceRequest{Operation: operation, Name: name, Directories: directories})
+	if err != nil || result == nil {
+		return nil, err
+	}
+	return result.AIWorkSpaceSnapshot, nil
 }
 
 // ApplyAIWorkSpaceRequest edits only references. Create/update replace the
 // complete ordered directory list. Join/move change only this session's binding.
-func (c *Config) ApplyAIWorkSpaceRequest(request AIWorkSpaceRequest) (*AIWorkSpaceSnapshot, error) {
+func (c *Config) ApplyAIWorkSpaceRequest(request AIWorkSpaceRequest) (*AIWorkSpaceResult, error) {
 	if c == nil || c.Timeline == nil || strings.TrimSpace(c.PersistentSessionId) == "" {
 		return nil, utils.Error("workspace management requires a persistent session")
 	}
@@ -104,7 +114,7 @@ func (c *Config) ApplyAIWorkSpaceRequest(request AIWorkSpaceRequest) (*AIWorkSpa
 			return nil, err
 		}
 		if request.Operation == "get" {
-			return aiWorkSpaceSnapshot(current), nil
+			return &AIWorkSpaceResult{AIWorkSpaceSnapshot: aiWorkSpaceSnapshot(current)}, nil
 		}
 		workspace = current
 		if name := strings.TrimSpace(request.Name); name != "" {
@@ -136,11 +146,16 @@ func (c *Config) ApplyAIWorkSpaceRequest(request AIWorkSpaceRequest) (*AIWorkSpa
 		return nil, utils.Error("workspace operation must be get, create, update, join or move")
 	}
 	snapshot := aiWorkSpaceSnapshot(workspace)
+	// A no-op move can still need a fresh snapshot after another client moved the session.
 	cleared := snapshot.ID != workspaceID && c.setAIWorkSpaceBinding(snapshot.ID)
 	if c.Timeline.ApplyAIWorkSpaceSnapshot(c.AcquireId(), snapshot) || cleared {
 		c.saveAIWorkSpaceTimeline()
 	}
-	return snapshot, nil
+	result := &AIWorkSpaceResult{AIWorkSpaceSnapshot: snapshot}
+	if request.Operation == "move" && snapshot.ID == workspaceID {
+		result.Message = "当前会话已在该工作区，无需移动，归属未变。"
+	}
+	return result, nil
 }
 
 func aiWorkSpaceSnapshot(workspace *schema.AIWorkSpace) *AIWorkSpaceSnapshot {
