@@ -51275,9 +51275,11 @@ type FuzzerRequests struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Requests []*FuzzerRequest       `protobuf:"bytes,1,rep,name=Requests,proto3" json:"Requests,omitempty"`
 	// concurrent flow
-	Concurrent    int64 `protobuf:"varint,2,opt,name=Concurrent,proto3" json:"Concurrent,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Concurrent int64 `protobuf:"varint,2,opt,name=Concurrent,proto3" json:"Concurrent,omitempty"`
+	// Opt in to a final status frame for each step. Legacy clients only receive responses.
+	ReportStepStatus bool `protobuf:"varint,3,opt,name=ReportStepStatus,proto3" json:"ReportStepStatus,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *FuzzerRequests) Reset() {
@@ -51322,6 +51324,13 @@ func (x *FuzzerRequests) GetConcurrent() int64 {
 		return x.Concurrent
 	}
 	return 0
+}
+
+func (x *FuzzerRequests) GetReportStepStatus() bool {
+	if x != nil {
+		return x.ReportStepStatus
+	}
+	return false
 }
 
 type GroupHTTPFuzzerOverrides struct {
@@ -52532,9 +52541,12 @@ func (x *ExtractedUrl) GetUrlWithoutQuery() string {
 }
 
 type FuzzerSequenceResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Request       *FuzzerRequest         `protobuf:"bytes,1,opt,name=Request,proto3" json:"Request,omitempty"`
-	Response      *FuzzerResponse        `protobuf:"bytes,2,opt,name=Response,proto3" json:"Response,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Request  *FuzzerRequest         `protobuf:"bytes,1,opt,name=Request,proto3" json:"Request,omitempty"`
+	Response *FuzzerResponse        `protobuf:"bytes,2,opt,name=Response,proto3" json:"Response,omitempty"`
+	// Set on terminal frames only. No HTTP response is attached to these frames.
+	StepStatus    string `protobuf:"bytes,3,opt,name=StepStatus,proto3" json:"StepStatus,omitempty"` // completed, skipped, failed, not_executed
+	StepReason    string `protobuf:"bytes,4,opt,name=StepReason,proto3" json:"StepReason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -52581,6 +52593,20 @@ func (x *FuzzerSequenceResponse) GetResponse() *FuzzerResponse {
 		return x.Response
 	}
 	return nil
+}
+
+func (x *FuzzerSequenceResponse) GetStepStatus() string {
+	if x != nil {
+		return x.StepStatus
+	}
+	return ""
+}
+
+func (x *FuzzerSequenceResponse) GetStepReason() string {
+	if x != nil {
+		return x.StepReason
+	}
+	return ""
 }
 
 type FuzzerResponse struct {
@@ -88592,12 +88618,13 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\x03Key\x18\x01 \x01(\tR\x03Key\x12\x14\n" +
 	"\x05Value\x18\x02 \x01(\tR\x05Value\x12\x12\n" +
 	"\x04Type\x18\x03 \x01(\tR\x04Type\x12\"\n" +
-	"\fMarshalValue\x18\x04 \x01(\tR\fMarshalValue\"`\n" +
+	"\fMarshalValue\x18\x04 \x01(\tR\fMarshalValue\"\x8c\x01\n" +
 	"\x0eFuzzerRequests\x12.\n" +
 	"\bRequests\x18\x01 \x03(\v2\x12.ypb.FuzzerRequestR\bRequests\x12\x1e\n" +
 	"\n" +
 	"Concurrent\x18\x02 \x01(\x03R\n" +
-	"Concurrent\"\xe0\x01\n" +
+	"Concurrent\x12*\n" +
+	"\x10ReportStepStatus\x18\x03 \x01(\bR\x10ReportStepStatus\"\xe0\x01\n" +
 	"\x18GroupHTTPFuzzerOverrides\x12 \n" +
 	"\vRepeatTimes\x18\x01 \x01(\x03R\vRepeatTimes\x12\x1e\n" +
 	"\n" +
@@ -88731,10 +88758,16 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\aIsGmTLS\x18\v \x01(\bR\aIsGmTLS\"J\n" +
 	"\fExtractedUrl\x12\x10\n" +
 	"\x03Url\x18\x01 \x01(\tR\x03Url\x12(\n" +
-	"\x0fUrlWithoutQuery\x18\x02 \x01(\tR\x0fUrlWithoutQuery\"w\n" +
+	"\x0fUrlWithoutQuery\x18\x02 \x01(\tR\x0fUrlWithoutQuery\"\xb7\x01\n" +
 	"\x16FuzzerSequenceResponse\x12,\n" +
 	"\aRequest\x18\x01 \x01(\v2\x12.ypb.FuzzerRequestR\aRequest\x12/\n" +
-	"\bResponse\x18\x02 \x01(\v2\x13.ypb.FuzzerResponseR\bResponse\"\x9f\x0f\n" +
+	"\bResponse\x18\x02 \x01(\v2\x13.ypb.FuzzerResponseR\bResponse\x12\x1e\n" +
+	"\n" +
+	"StepStatus\x18\x03 \x01(\tR\n" +
+	"StepStatus\x12\x1e\n" +
+	"\n" +
+	"StepReason\x18\x04 \x01(\tR\n" +
+	"StepReason\"\x9f\x0f\n" +
 	"\x0eFuzzerResponse\x12\x16\n" +
 	"\x06Method\x18\x01 \x01(\tR\x06Method\x12\x1e\n" +
 	"\n" +

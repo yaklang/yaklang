@@ -3,7 +3,6 @@
 package yakgrpc
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"sync"
@@ -17,6 +16,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils/lowhttp"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 	"google.golang.org/grpc"
+	"google.golang.org/protobuf/proto"
 )
 
 type WrapperHTTPFuzzerStream struct {
@@ -158,7 +158,6 @@ func ConvertLowhttpResponseToFuzzerResponseBase(r *lowhttp.LowhttpResponse) *ypb
 type fuzzerSequenceFlow struct {
 	hijack func(request *ypb.FuzzerRequest) *ypb.FuzzerRequest
 	origin *ypb.FuzzerRequest
-	next   *fuzzerSequenceFlow
 }
 
 func NewFuzzerSequenceFlow(request *ypb.FuzzerRequest) *fuzzerSequenceFlow {
@@ -217,115 +216,124 @@ func (f *fuzzerSequenceFlow) FromFuzzerResponse(response *ypb.FuzzerResponse) *f
 	return f
 }
 
-func (s *Server) execFlow(project consts.ProjectDatabaseBinding, senderMutex *sync.Mutex, flowMax int64, wg *sync.WaitGroup, f *fuzzerSequenceFlow, stream ypb.Yak_HTTPFuzzerSequenceServer) error {
+// One step can have several invocations. Keep the first error even if a
+// sibling finishes successfully afterwards. Only report after all branches join.
+type fuzzerSequenceStep struct {
+	ran, emitted   bool
+	err            error
+	responseFailed bool
+}
+
+type fuzzerSequenceRun struct {
+	server   *Server
+	project  consts.ProjectDatabaseBinding
+	stream   ypb.Yak_HTTPFuzzerSequenceServer
+	requests []*ypb.FuzzerRequest
+	limit    int
+	wg       sync.WaitGroup
+	sendMu   sync.Mutex
+	mu       sync.Mutex
+	steps    []fuzzerSequenceStep
+}
+
+func (r *fuzzerSequenceRun) execFlow(index int, f *fuzzerSequenceFlow) {
 	req := f.GetFuzzerRequest()
 	req.FuzzerSequenceIndex = uuid.NewString()
-	runtimeID := uuid.NewString()
-	fallback := newHTTPFuzzerFallback(senderMutex, runtimeID, req, stream)
-	if f.next != nil {
-		swg := utils.NewSizedWaitGroup(int(flowMax))
-		originRequest := f.next.origin
-		fallback.onEveryResponse = func(response *ypb.FuzzerResponse) {
-			/*
-				copy fuzzer request
-			*/
-			copiedReq := ypb.FuzzerRequest{}
-			raw, err := json.Marshal(originRequest)
-			if err != nil {
-				log.Errorf("json marshal ypb.FuzzerRequest failed: %s", err)
-				return
-			}
-			err = json.Unmarshal(raw, &copiedReq)
-			if err != nil {
-				log.Errorf("json unmarshal FuzzerRequest failed: %s", err)
-				return
-			}
+	fallback := newHTTPFuzzerFallback(&r.sendMu, uuid.NewString(), req, r.stream)
+	step := &r.steps[index]
+	var swg *utils.SizedWaitGroup
+	if index+1 < len(r.requests) {
+		swg = utils.NewSizedWaitGroup(r.limit)
+	}
+	fallback.onEveryResponse = func(response *ypb.FuzzerResponse) {
+		r.mu.Lock()
+		step.emitted = true
+		step.responseFailed = step.responseFailed || !response.Ok
+		r.mu.Unlock()
+		if swg == nil {
+			return
+		}
+		next := cloneFuzzerRequest(r.requests[index+1])
+		previous := proto.Clone(response).(*ypb.FuzzerResponse)
+		r.wg.Add(1)
+		go func() {
+			defer r.wg.Done()
+			swg.Add()
+			defer swg.Done()
+			r.execFlow(index+1, NewFuzzerSequenceFlow(next).FromFuzzerResponse(previous))
+		}()
+	}
+	err := r.server.httpFuzzer(req, NewHTTPFuzzerFallbackWrapper(fallback), r.project)
+	r.mu.Lock()
+	step.ran = true
+	if step.err == nil {
+		step.err = err
+	}
+	r.mu.Unlock()
+}
 
-			copiedRsp := ypb.FuzzerResponse{}
-			raw, err = json.Marshal(response)
-			if err != nil {
-				log.Errorf("json marshal ypb.FuzzerRequest failed: %s", err)
-				return
+// A missing child is a normal skip only if its upstream completed without
+// producing input (e.g. every response was filtered), or was itself skipped.
+func (r *fuzzerSequenceRun) finish(report bool) error {
+	var firstErr error
+	var skip bool
+	for i, step := range r.steps {
+		status, reason := "completed", ""
+		switch {
+		case step.err != nil:
+			status, reason = "failed", step.err.Error()
+			if firstErr == nil {
+				firstErr = fmt.Errorf("sequence step %d: %w", i+1, step.err)
 			}
-			err = json.Unmarshal(raw, &copiedRsp)
-			if err != nil {
-				log.Errorf("json unmarshal FuzzerRequest failed: %s", err)
-				return
+		case step.responseFailed:
+			status, reason = "failed", "one or more responses failed"
+		case !step.ran && skip:
+			status, reason = "skipped", "no upstream output"
+		case !step.ran:
+			status, reason = "not_executed", "upstream execution did not reach this step"
+			if firstErr == nil {
+				firstErr = fmt.Errorf("sequence step %d was not executed", i+1)
 			}
-
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				swg.Add()
-				flow := NewFuzzerSequenceFlow(&copiedReq).FromFuzzerResponse(&copiedRsp)
-				flow.next = f.next.next
-				err := s.execFlow(project, senderMutex, flowMax, wg, flow, stream)
-				swg.Done()
-				if err != nil {
-					log.Errorf("execFlow: %v", err)
-				}
-			}()
+		}
+		skip = status == "skipped" || (status == "completed" && !step.emitted)
+		if report {
+			req := r.requests[i]
+			if err := r.stream.Send(&ypb.FuzzerSequenceResponse{
+				Request:    &ypb.FuzzerRequest{FuzzerIndex: req.FuzzerIndex, FuzzerTabIndex: req.FuzzerTabIndex},
+				StepStatus: status, StepReason: reason,
+			}); err != nil {
+				return err
+			}
 		}
 	}
-	err := s.httpFuzzer(req, NewHTTPFuzzerFallbackWrapper(fallback), project)
-	if err != nil {
-		log.Error(err)
-	}
-	return err
+	return firstErr
 }
 
 func (s *Server) HTTPFuzzerSequence(seqreq *ypb.FuzzerRequests, stream ypb.Yak_HTTPFuzzerSequenceServer) error {
 	reqs := seqreq.GetRequests()
-	if len(reqs) <= 0 {
+	if len(reqs) == 0 {
 		return utils.Error("empty fuzzer request")
+	}
+	for i, req := range reqs {
+		if req == nil {
+			return utils.Errorf("empty sequence step %d", i+1)
+		}
 	}
 	project, err := s.fuzzerProject(stream.Context())
 	if err != nil {
 		return err
 	}
-	sequenceFlow := make(chan *fuzzerSequenceFlow, len(reqs))
-	finalErr := make(chan error, 1)
-	defer func() {
-		close(finalErr)
-	}()
-
-	senderMutex := new(sync.Mutex)
-	maxFlow := seqreq.GetConcurrent()
-	if maxFlow <= 0 {
-		maxFlow = 5
+	run := &fuzzerSequenceRun{
+		server: s, project: project, stream: stream, requests: reqs,
+		limit: int(seqreq.GetConcurrent()), steps: make([]fuzzerSequenceStep, len(reqs)),
 	}
-
-	wg := new(sync.WaitGroup)
-	wg.Add(1)
-	defer wg.Wait()
-	go func() {
-		defer wg.Done()
-		defer func() {
-			close(sequenceFlow)
-		}()
-
-		var firstFlow *fuzzerSequenceFlow
-		var lastFlow *fuzzerSequenceFlow
-		for _, i := range reqs {
-			flow := NewFuzzerSequenceFlow(i)
-			if firstFlow == nil {
-				firstFlow = flow
-			}
-			if lastFlow != nil {
-				lastFlow.next = flow
-			}
-			lastFlow = flow
-		}
-
-		if firstFlow == nil {
-			finalErr <- utils.Errorf("BUG: empty first flow")
-			return
-		}
-
-		finalErr <- s.execFlow(project, senderMutex, maxFlow, wg, firstFlow, stream)
-	}()
-	select {
-	case err := <-finalErr:
+	if run.limit <= 0 {
+		run.limit = 5
+	}
+	run.execFlow(0, NewFuzzerSequenceFlow(cloneFuzzerRequest(reqs[0])))
+	run.wg.Wait()
+	if err := stream.Context().Err(); err != nil {
 		return err
 	}
+	return run.finish(seqreq.GetReportStepStatus())
 }

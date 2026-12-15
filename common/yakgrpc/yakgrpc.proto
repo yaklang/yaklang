@@ -7115,6 +7115,8 @@ message FuzzerRequests {
   repeated FuzzerRequest Requests = 1;
   // concurrent flow
   int64 Concurrent = 2;
+  // Opt in to a final status frame for each step. Legacy clients only receive responses.
+  bool ReportStepStatus = 3;
 }
 
 message GroupHTTPFuzzerOverrides {
@@ -7329,6 +7331,9 @@ message ExtractedUrl {
 message FuzzerSequenceResponse {
   FuzzerRequest Request = 1;
   FuzzerResponse Response = 2;
+  // Set on terminal frames only. No HTTP response is attached to these frames.
+  string StepStatus = 3; // completed, skipped, failed, not_executed
+  string StepReason = 4;
 }
 
 message FuzzerResponse {
