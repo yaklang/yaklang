@@ -938,8 +938,8 @@
   {
     "rule_id": "dc9276ba-671d-4160-9544-51849fc6b72d",
     "rule_name": "结构匹配：检测Java Zip未检查返回值的API",
-    "hash": "5cb063e114cb44e2e907b8edc2cf5299aa80762f97d9cfc0271917d51fd7e0e1",
-    "version": "20261203.0001"
+    "hash": "25d5fbd3b5f9c216190014a06a701c64d8fb63f84374fe411d7fa18db89dc765",
+    "version": "20261215.0001"
   },
   {
     "rule_id": "cf5bbdfd-fd95-4e50-8adc-119e7629fd38",
