@@ -34,10 +34,15 @@ SOLUTION
 POS
 	"safefile://neg/pos.html": <<<NEG
 <p>{{ value|escape }}</p>
+<p>{{ $src | safeURL }}</p>
+<p {{ printf " %s=%q" $k $v | safeHTMLAttr }}></p>
+<p>{{ value | safes }}</p>
 NEG
 )
 
-${/\.(html|htm)$/}.pattern_regex(/{{.*?\|\s*safe(\s*}})?/) as $p0
+// 只匹配 Jinja2/Flask 的 `| safe` 过滤器本身：`safe` 后面必须紧跟 `}}` 或行尾。
+// Go 模板的 `safeURL`、`safeHTMLAttr`、`safeHTML` 是完全不同的 API，不能按前缀命中。
+${/\.(html|htm)$/}.pattern_regex(/(?m){{[^\n}]*\|\s*safe(?:\s*}}|\s*$)/) as $p0
 $p0 as $hit
 alert $hit for {
 	level: "middle",

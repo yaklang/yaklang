@@ -20,7 +20,9 @@ REFERENCE
 util.EscapeHTML(* as $safe);
 html.EscapeString(* as $safe);
 
-*.Writer.Write(*<slice(index=2)> as $param);
+// Goldmark 的 html.Writer.Write 自带转义（util.EscapeHTML），是安全写入；
+// 只有 RawWrite 会把属性值原样写进 HTML 属性上下文。按 Write 匹配会把
+// Hugo/Goldmark 自带的安全 render 默认实现全部误报。
 *.Writer.RawWrite(*<slice(index=2)> as $param);
 
 $param #{
@@ -65,7 +67,7 @@ type hookedRenderer struct {
 func (r *hookedRenderer) renderLinkDefault(w util.BufWriter, node ast.Node) {
 	n := node.(*ast.Link)
 	if n.Title != nil {
-		r.Writer.Write(w, n.Title)
+		r.Writer.RawWrite(w, n.Title)
 	}
 }
 PARAM
@@ -90,6 +92,31 @@ func (r *hookedRenderer) renderLinkDefault(w util.BufWriter, node ast.Node) {
 	n := node.(*ast.Link)
 	if n.Title != nil {
 		r.Writer.Write(w, util.EscapeHTML(n.Title))
+	}
+}
+PARAM
+)
+
+desc(
+	lang: golang
+	'safefile://goldmark_escaped_writer.go': <<<PARAM
+package demo
+
+import (
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/renderer/html"
+	"github.com/yuin/goldmark/util"
+)
+
+type hookedRenderer struct {
+	html.Config
+}
+
+// html.Writer.Write 内部会调用 util.EscapeHTML，标题值不会原样写入属性。
+func (r *hookedRenderer) renderLinkDefault(w util.BufWriter, node ast.Node) {
+	n := node.(*ast.Link)
+	if n.Title != nil {
+		r.Writer.Write(w, n.Title)
 	}
 }
 PARAM
