@@ -78,6 +78,8 @@ func checkWebFuzzerWireMode(t *testing.T, mode ServerMode) {
 		seen[tool.Name] = true
 		t.Run(tool.Name, func(t *testing.T) {
 			require.NotEmpty(t, examples)
+			require.Contains(t, guide, tool.Name)
+			checkWebFuzzerModeContract(t, mode, tool.Name, tool.Description, tool.InputSchema)
 			checkWebFuzzerParameterDocs(t, tool.Name, tool.InputSchema)
 			require.True(t, strings.HasPrefix(tool.Description, map[ServerMode]string{ModeInteractive: "Interactive mode.", ModeHeadless: "Headless mode."}[mode]))
 			properties := tool.InputSchema["properties"].(map[string]any)
@@ -121,6 +123,65 @@ func checkWebFuzzerWireMode(t *testing.T, mode ServerMode) {
 	}
 }
 
+// Keep the expected public contract independent of the registration helpers.
+// A missing argument must fail the test even if the description also disappears.
+func checkWebFuzzerModeContract(t *testing.T, mode ServerMode, name, description string, schema map[string]any) {
+	t.Helper()
+	properties := schema["properties"].(map[string]any)
+	_, revision := properties["expectedRevision"]
+	flag, focus := properties["openFlag"].(map[string]any)
+	var wantWrite, wantFocus, defaultFocus bool
+	switch name {
+	case "http_fuzzer":
+		require.Contains(t, description, "No tab or editor")
+	case "query_web_fuzzer_execution_result":
+		require.Contains(t, description, "No editor")
+		require.Contains(t, description, "active tab unchanged")
+	case "execute_web_fuzzer_tab":
+		if mode == ModeHeadless {
+			require.Contains(t, description, "INTERACTIVE_MODE_REQUIRED")
+			require.Contains(t, description, "No request is sent")
+		} else {
+			require.Contains(t, description, "WORKSPACE_EDITOR_UNAVAILABLE")
+			require.NotContains(t, description, "INTERACTIVE_MODE_REQUIRED")
+		}
+	case "get_web_fuzzer_workspace", "get_web_fuzzer_tab", "get_web_fuzzer_group",
+		"list_web_fuzzer_tabs", "list_web_fuzzer_groups", "list_web_fuzzer_sequences", "get_web_fuzzer_sequence":
+		require.Contains(t, description, "saved project snapshot")
+		require.Contains(t, description, "workspaceRevision")
+	case "create_web_fuzzer_tabs", "create_web_fuzzer_group":
+		wantWrite, wantFocus, defaultFocus = true, true, mode == ModeInteractive
+	case "update_web_fuzzer_tab", "update_web_fuzzer_group", "set_web_fuzzer_group_tabs",
+		"move_web_fuzzer_tabs", "delete_web_fuzzer_group":
+		wantWrite, wantFocus = true, true
+	case "close_web_fuzzer_tabs", "rename_web_fuzzer_sequence_step", "clear_web_fuzzer_sequence":
+		wantWrite = true
+		require.Contains(t, description, "No focus request")
+	default:
+		t.Fatalf("missing mode contract for %s", name)
+	}
+	require.Equal(t, wantWrite, revision)
+	require.Equal(t, wantFocus, focus)
+	if wantWrite {
+		for _, term := range []string{"persisted", "uiSync", "WORKSPACE_CHANGED", "WORKSPACE_EDITOR_UNAVAILABLE", "No HTTP request"} {
+			require.Contains(t, description, term)
+		}
+		if mode == ModeHeadless {
+			require.Contains(t, description, "shared editor")
+			require.Contains(t, description, "never request focus")
+		}
+	}
+	if wantFocus {
+		require.Equal(t, defaultFocus, flag["default"])
+		require.Contains(t, description, flag["description"].(string))
+		if mode == ModeHeadless {
+			require.Contains(t, description, "openFlag is ignored")
+		} else {
+			require.Contains(t, description, "True requests focus")
+		}
+	}
+}
+
 func TestWebFuzzerInstructionsRespectEnabledTools(t *testing.T) {
 	guide := func(opts ...McpServerOption) string {
 		t.Helper()
@@ -134,6 +195,17 @@ func TestWebFuzzerInstructionsRespectEnabledTools(t *testing.T) {
 	require.Empty(t, guide(WithEnableDefaultToolSets(), WithDisableToolSet("http_fuzzer")))
 	metadata := guide(WithEnableTool("get_web_fuzzer_sequence"))
 	require.Contains(t, metadata, "stepId")
+	require.Contains(t, metadata, "get_web_fuzzer_sequence")
+	require.NotContains(t, metadata, "expectedRevision")
+	require.NotContains(t, metadata, "clear_web_fuzzer_sequence")
+	for _, mode := range []ServerMode{ModeInteractive, ModeHeadless} {
+		edit := guide(WithMode(mode), WithEnableTool("rename_web_fuzzer_sequence_step"))
+		require.Contains(t, edit, "rename_web_fuzzer_sequence_step")
+		require.Contains(t, edit, "expectedRevision")
+		require.Contains(t, edit, "WORKSPACE_CHANGED")
+		require.NotContains(t, edit, "get_web_fuzzer_workspace")
+		require.NotContains(t, edit, "create_web_fuzzer_group")
+	}
 	require.NotContains(t, metadata, "http_fuzzer")
 	require.NotContains(t, metadata, "execute_web_fuzzer_tab")
 	standalone := guide(WithEnableTool("http_fuzzer"))

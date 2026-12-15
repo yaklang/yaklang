@@ -1,56 +1,81 @@
 package mcp
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
 )
 
-// Clients receive this once at initialization. Keep per-tool descriptions
-// self-contained as some clients only display tools/list.
+// initialize describes only tools exposed by this server. Keep the groups in a
+// stable order even when the client enables a single tool or a legacy alias.
 func webFuzzerInstructions(mode ServerMode, active map[string]bool) string {
 	lines := []string{"Web Fuzzer (" + string(mode) + ")"}
 	if active["http_fuzzer"] {
-		lines = append(lines, "Standalone HTTP — http_fuzzer sends the supplied request immediately and returns individual responses. It leaves workspace tabs unchanged.")
+		lines = append(lines, "Standalone HTTP — http_fuzzer sends the supplied request and returns individual responses. It needs no editor and leaves workspace tabs unchanged.")
 	}
 	var workspace []string
-	for name := range active {
-		switch name {
-		case "http_fuzzer", "execute_web_fuzzer_tab", "query_web_fuzzer_execution_result",
-			"list_web_fuzzer_sequences", "get_web_fuzzer_sequence", "rename_web_fuzzer_sequence_step", "clear_web_fuzzer_sequence":
-			continue
+	addGroup := func(summary string, names ...string) bool {
+		var enabled []string
+		for _, name := range names {
+			if active[name] {
+				enabled = append(enabled, name)
+			}
 		}
-		text := "Tab and group changes save drafts without sending HTTP requests. Group order is independent of Sequence steps."
-		if active["get_web_fuzzer_workspace"] {
-			text = "get_web_fuzzer_workspace shows the saved tree. " + text
+		if len(enabled) == 0 {
+			return false
 		}
-		if mode == ModeInteractive {
-			text += " The user shares this workspace in Yakit. On WORKSPACE_CHANGED, read the latest state and review the user's changes before editing again."
-		} else {
-			text += " Changes persist in the project without opening a window."
-		}
-		workspace = append(workspace, text)
-		break
+		workspace = append(workspace, summary+" — "+strings.Join(enabled, ", "))
+		return true
+	}
+
+	addGroup("Read saved project data and workspaceRevision without flushing or focusing an editor",
+		"get_web_fuzzer_workspace", "list_web_fuzzer_tabs", "get_web_fuzzer_tab",
+		"list_web_fuzzer_groups", "get_web_fuzzer_group",
+		"list_web_fuzzer_sequences", "get_web_fuzzer_sequence")
+	if addGroup("Edit saved data without sending HTTP requests",
+		"create_web_fuzzer_tabs", "create_web_fuzzer_group", "update_web_fuzzer_tab", "update_web_fuzzer_group",
+		"set_web_fuzzer_group_tabs", "move_web_fuzzer_tabs", "close_web_fuzzer_tabs", "delete_web_fuzzer_group",
+		"rename_web_fuzzer_sequence_step", "clear_web_fuzzer_sequence") {
+		workspace = append(workspace, webFuzzerWriteContract(mode))
 	}
 	if active["list_web_fuzzer_sequences"] || active["get_web_fuzzer_sequence"] || active["rename_web_fuzzer_sequence_step"] || active["clear_web_fuzzer_sequence"] {
-		workspace = append(workspace, "Each group can have one saved Sequence. A stepId identifies one occurrence of a tab. Sequence metadata changes never send requests or change group membership.")
+		workspace = append(workspace, "A group can have one saved Sequence. Each stepId identifies one occurrence of a tab. Tab order and Sequence order are independent. Sequence tools never execute steps or request focus.")
 	}
 	if active["execute_web_fuzzer_tab"] {
 		if mode == ModeInteractive {
-			workspace = append(workspace, "execute_web_fuzzer_tab visibly activates and sends one existing tab in Yakit and returns a taskId and counts. It does not run a group or Sequence.")
+			workspace = append(workspace, "execute_web_fuzzer_tab visibly activates one existing tab in a connected Yakit editor and returns a taskId and counts. It cannot run a group or Sequence.")
 		} else {
-			workspace = append(workspace, "execute_web_fuzzer_tab is unavailable in headless mode. There is no automatic fallback.")
+			workspace = append(workspace, "execute_web_fuzzer_tab is unavailable in headless mode (INTERACTIVE_MODE_REQUIRED), even with a shared editor. There is no automatic fallback.")
 		}
-	}
-	if active["query_web_fuzzer_execution_result"] {
-		workspace = append(workspace, "query_web_fuzzer_execution_result reads a completed task by taskId and returns response metadata without bodies. It sends no requests.")
 	}
 	if len(workspace) > 0 {
 		lines = append(lines, "Saved workspace", "- "+strings.Join(workspace, "\n- "))
 	}
+	if active["query_web_fuzzer_execution_result"] {
+		lines = append(lines, "Task history — query_web_fuzzer_execution_result reads a completed task by taskId without bodies. It needs no editor, sends no requests and preserves focus.")
+	}
 	return strings.Join(lines, "\n")
 }
 
+// A headless endpoint can share an engine with an interactive endpoint. Editor
+// presence controls the handoff, while server mode controls focus and execution.
+func webFuzzerWriteContract(mode ServerMode) string {
+	var editor string
+	switch mode {
+	case ModeInteractive:
+		editor = "A connected Yakit editor and expectedRevision are required. Yakit locks editing, saves pending changes and reloads after commit. "
+	case ModeHeadless:
+		editor = "With no editor, expectedRevision is optional and uiSync is not_attached. A shared editor requires expectedRevision and participates in locking, saving and reloading. Headless edits never request focus. "
+	default:
+		return ""
+	}
+	return editor + "Use workspaceRevision as expectedRevision. WORKSPACE_EDITOR_UNAVAILABLE means a required editor is missing. " +
+		"WORKSPACE_CHANGED rejects the edit. Re-read the snapshot and review changes (changedBy=user or mcp). " +
+		"If persisted=true, uiSync=timeout or failed does not undo the commit."
+}
+
+// Clients that skip initialize.instructions still need the mode contract in tools/list.
 func webFuzzerDescription(mode ServerMode, name, description string, write bool) string {
 	prefix := ""
 	switch mode {
@@ -64,43 +89,55 @@ func webFuzzerDescription(mode ServerMode, name, description string, write bool)
 		prefix += "Standalone HTTP. No tab or editor is needed. "
 	case "execute_web_fuzzer_tab":
 		if mode == ModeHeadless {
-			return prefix + "Tab execution. Unavailable in this mode (INTERACTIVE_MODE_REQUIRED). A connected Yakit editor is required."
+			return prefix + "Tab execution. Unavailable in this mode (INTERACTIVE_MODE_REQUIRED), even with a shared editor. No request is sent."
 		}
-		prefix += "Tab execution. "
+		prefix += "Tab execution. Without a connected editor, the server returns WORKSPACE_EDITOR_UNAVAILABLE. "
 	case "query_web_fuzzer_execution_result":
-		prefix += "Task history. Reading a task leaves the active tab unchanged. "
+		prefix += "Task history. No editor is needed. Reading a task leaves the active tab unchanged. "
 	default:
 		if write {
 			prefix += "Workspace edit. "
-			switch mode {
-			case ModeInteractive:
-				prefix += "Yakit saves pending user edits before the change and reloads afterward. A connected editor and expectedRevision are required. On WORKSPACE_CHANGED, re-read the workspace and review any user edits (changedBy=user). A uiSync timeout or failure does not undo a persisted edit. "
-			case ModeHeadless:
-				prefix += "Without an editor, expectedRevision is optional and uiSync is not_attached. A shared editor requires a revision and synchronizes without taking focus. "
+			description += " Returns persisted, workspaceRevision and uiSync. No HTTP request is sent."
+			if mode != "" {
+				description += "\n" + webFuzzerFocusNote(mode, name) + webFuzzerWriteContract(mode)
 			}
 		} else {
-			prefix += "Workspace read. "
-			if mode == ModeInteractive {
-				prefix += "The user may have unsaved changes in Yakit. Edits require the latest workspaceRevision as expectedRevision. "
-			}
+			prefix += "Workspace read. No editor is needed. Reads use the saved project snapshot without flushing pending edits or changing focus. "
 		}
 	}
 	return prefix + description + webFuzzerExampleDescription(name, write && mode == ModeInteractive)
 }
 
 func webFuzzerRevisionOption(mode ServerMode) mcp.ToolOption {
-	const token = "Opaque workspaceRevision from the latest workspace read or successful edit."
+	const token = "Opaque workspaceRevision from the latest workspace read or successful edit. A stale value rejects the edit."
 	if mode == ModeInteractive {
 		return mcp.WithString("expectedRevision", mcp.Description(token), mcp.Required())
 	}
 	return mcp.WithString("expectedRevision", mcp.Description(token+" Optional unless an editor is attached."))
 }
 
-func webFuzzerFocusOption(mode ServerMode, focus bool) mcp.ToolOption {
-	description := "Focus the affected tab in Yakit. Turning this off preserves the current selection when possible and still synchronizes the workspace."
-	if mode == ModeHeadless {
-		description = "Ignored in headless mode. This edit never requests editor focus."
-		focus = false
+// Only these seven edits accept openFlag. The same defaults and focus targets
+// are published in the tool description and the parameter schema.
+var webFuzzerFocusOptions = map[string]struct {
+	byDefault bool
+	target    string
+}{
+	"create_web_fuzzer_tabs":    {true, "the first new tab"},
+	"create_web_fuzzer_group":   {true, "the first group member"},
+	"update_web_fuzzer_tab":     {false, "the updated tab"},
+	"update_web_fuzzer_group":   {false, "the group, keeping its current member or view when possible"},
+	"set_web_fuzzer_group_tabs": {false, "the first requested member"},
+	"move_web_fuzzer_tabs":      {false, "the first tab that actually moved"},
+	"delete_web_fuzzer_group":   {false, "the first ungrouped tab, if any"},
+}
+
+func webFuzzerFocusNote(mode ServerMode, name string) string {
+	focus, ok := webFuzzerFocusOptions[name]
+	if !ok {
+		return "No focus request. "
 	}
-	return mcp.WithBool("openFlag", mcp.Description(description), mcp.Default(focus))
+	if mode == ModeHeadless {
+		return "openFlag is ignored. "
+	}
+	return "openFlag defaults to " + strconv.FormatBool(focus.byDefault) + ". True requests focus on " + focus.target + ". False preserves selection when possible. "
 }

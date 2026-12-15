@@ -43,27 +43,27 @@ var webFuzzerToolExamples = map[string][]webFuzzerToolExample{
 		{"Inspect the tree including group members", `{"depth":2}`},
 	},
 	"create_web_fuzzer_tabs": {
-		{"Create one standalone tab without executing it", `{"tabs":[{"tabName":"01 Status","request":"GET /status HTTP/1.1\r\nHost: example.test\r\n\r\n","isHttps":false}],"openFlag":true}`},
-		{"Append a new step to an existing group", `{"targetGroupId":"login-group","tabs":[{"tabName":"03 Confirm","request":"GET /confirm HTTP/1.1\r\nHost: example.test\r\n\r\n","isHttps":false,"proxy":"http://127.0.0.1:8080","concurrent":2,"minDelaySeconds":0.25,"maxDelaySeconds":0.75}],"openFlag":false}`},
+		{"Create one standalone tab without executing it", `{"tabs":[{"tabName":"01 Status","request":"GET /status HTTP/1.1\r\nHost: example.test\r\n\r\n","isHttps":false}]}`},
+		{"Append a new tab to an existing group", `{"targetGroupId":"login-group","tabs":[{"tabName":"03 Confirm","request":"GET /confirm HTTP/1.1\r\nHost: example.test\r\n\r\n","isHttps":false,"proxy":"http://127.0.0.1:8080","concurrent":2,"minDelaySeconds":0.25,"maxDelaySeconds":0.75}]}`},
 	},
 	"create_web_fuzzer_group": {
-		{"Create a named, colored flow with new requests", `{"groupName":"Login flow","color":"#3A7AFE","expand":true,"initialTabs":[{"tabName":"01 Login page","request":"GET /login HTTP/1.1\r\nHost: example.test\r\n\r\n","isHttps":false},{"tabName":"02 Profile","request":"GET /profile HTTP/1.1\r\nHost: example.test\r\n\r\n","isHttps":false}],"openFlag":true}`},
-		{"Move existing tabs into a new group", `{"groupName":"Review flow","tabIds":["tab-login","tab-profile"],"color":"green","openFlag":false}`},
+		{"Create a named, colored flow with new requests", `{"groupName":"Login flow","color":"#3A7AFE","expand":true,"initialTabs":[{"tabName":"01 Login page","request":"GET /login HTTP/1.1\r\nHost: example.test\r\n\r\n","isHttps":false},{"tabName":"02 Profile","request":"GET /profile HTTP/1.1\r\nHost: example.test\r\n\r\n","isHttps":false}]}`},
+		{"Move existing tabs into a new group", `{"groupName":"Review flow","tabIds":["tab-login","tab-profile"],"color":"green"}`},
 	},
 	"update_web_fuzzer_tab": {
-		{"Rename and clear a per-tab proxy without changing the request", `{"tabId":"tab-login","tabName":"01 Login baseline","proxy":"","openFlag":false}`},
+		{"Rename and clear a per-tab proxy without changing the request", `{"tabId":"tab-login","tabName":"01 Login baseline","proxy":""}`},
 		{"Disable saved random delay", `{"tabId":"tab-login","minDelaySeconds":0,"maxDelaySeconds":0}`},
 	},
 	"update_web_fuzzer_group": {
 		{"Rename, recolor and collapse a group", `{"groupId":"login-group","groupName":"Login retest","color":"#16A085","expand":false}`},
 	},
 	"set_web_fuzzer_group_tabs": {
-		{"Set the complete member order", `{"groupId":"login-group","tabIds":["tab-profile","tab-login"],"openFlag":false}`},
+		{"Set the complete member order", `{"groupId":"login-group","tabIds":["tab-profile","tab-login"]}`},
 		{"Replace membership; omitted former members move to root", `{"groupId":"login-group","tabIds":["tab-login","tab-status"]}`},
 	},
 	"move_web_fuzzer_tabs": {
 		{"Append an existing tab to a group", `{"tabIds":["tab-status"],"targetGroupId":"login-group"}`},
-		{"Ungroup an existing tab without closing it", `{"tabIds":["tab-profile"],"targetGroupId":"0","openFlag":false}`},
+		{"Ungroup an existing tab without closing it", `{"tabIds":["tab-profile"],"targetGroupId":"0"}`},
 	},
 	"close_web_fuzzer_tabs": {
 		{"Close specified tabs and remove their group if it becomes empty", `{"tabIds":["tab-login","tab-profile"]}`},
