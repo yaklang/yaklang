@@ -2,23 +2,43 @@
 
 `web_fuzzer` 在两种模式下都注册 27 个工具。Headless 可用其中 26 个。`focus_web_fuzzer_sequence` 需要 Interactive 与在线编辑器。选择工具集时兼容旧名称 `http_fuzzer`。按工具名称调用 `http_fuzzer` 时，只涉及独立 HTTP 工具。
 
-模式属于每个 MCP 服务实例。CLI 和直接构造的默认服务使用 Headless。gRPC 启动时优先采用显式 `mode`，旧客户端省略此字段时，启动时有编辑器连接就选 Interactive，否则选 Headless。编辑器后来连接或断开不会改变实例的模式。同一引擎可以同时提供这两种服务。
+模式属于每个 MCP 服务实例。同一引擎可以同时提供这两种服务，编辑器后来连接或断开不会改变实例的模式。
 
-## 逐工具行为
+- CLI 和直接构造的默认服务使用 Headless。
+- Yakit 通过 gRPC 启动服务。支持 Web Fuzzer 缓存的版本显式选择 Interactive，其他版本选择 Headless。
+- 旧版 gRPC 客户端省略 `mode` 时，启动时有编辑器连接就选 Interactive，否则选 Headless。
 
-两种模式都从项目读取已保存的工作区快照。读取不触发前端回写、编辑锁或焦点切换，因此可能看不到尚未保存的输入。工作区读取会返回 `workspaceRevision`，历史查询走单独的任务记录。
+## 版本和编辑器要求
+
+下表的版本指入参 `expectedRevision`。共享编辑器指同一引擎上已订阅工作区同步的 Yakit。Headless 的参数定义允许省略版本，是否必填由调用时的连接状态决定。
+
+| 操作 | Interactive | Headless 独立运行 | Headless 共享编辑器 |
+| --- | --- | --- | --- |
+| 7 个工作区查询、任务历史查询、独立 HTTP | 无需编辑器或版本 | 无需版本 | 无需版本，不触发同步 |
+| 15 个工作区写入 | 编辑器在线，版本必填 | 版本可选，直接提交 | 版本必填，同步编辑器 |
+| 执行单个标签 | 编辑器在线，不接受版本参数 | 版本可选 | 版本必填，同步编辑器 |
+| 执行序列 | 编辑器在线，版本必填 | 版本可选 | 版本必填，同步编辑器 |
+| 定位序列步骤 | 编辑器在线，版本必填 | 不可用 | 不可用 |
+
+工作区同步只支持一个在线编辑器。若同一引擎有多个编辑器订阅了工作区同步，工作区写入、Headless 单标签执行、两种模式的序列执行以及 Interactive 序列定位都会被拒绝。Interactive 单标签执行通过界面广播触发，跳过这项检查。
+
+## 查询工作区（7 个）
+
+两种模式都读取已保存的项目快照，返回 `workspaceRevision` 和 `changedBy`。即使结果中有 `source=live-cache`，查询也不会触发编辑器回写、编辑锁或焦点切换，可能看不到尚未保存的输入。任务历史单独查询。
 
 | 工具 | Interactive | Headless |
 | --- | --- | --- |
-| `get_web_fuzzer_workspace` | 读取根节点和可选的组内标签 | 相同 |
-| `list_web_fuzzer_tabs` | 分页读取标签，可按范围过滤 | 相同 |
-| `get_web_fuzzer_tab` | 读取单个标签和配置 | 相同 |
+| `get_web_fuzzer_workspace` | 读取工作区树，默认含组内标签，不含请求正文和序列步骤 | 相同 |
+| `list_web_fuzzer_tabs` | 按全部、未分组或指定组分页，默认省略请求正文 | 相同 |
+| `get_web_fuzzer_tab` | 按 ID 读取单个标签，默认含请求正文和已保存的常用配置 | 相同 |
 | `list_web_fuzzer_groups` | 分页读取分组和颜色概览 | 相同 |
-| `get_web_fuzzer_group` | 读取单个分组和成员数 | 相同 |
+| `get_web_fuzzer_group` | 读取单个分组和成员数，成员列表由标签查询返回 | 相同 |
 | `list_web_fuzzer_sequences` | 列出保存了非空序列的分组 | 相同 |
-| `get_web_fuzzer_sequence` | 按保存顺序读取步骤，保留同一标签的多次出现 | 相同 |
+| `get_web_fuzzer_sequence` | 按保存顺序分页返回步骤、草稿状态和继承设置，同一标签可对应多个步骤 | 相同 |
 
-以下 15 个工具只修改工作区，不发送 HTTP 请求。Interactive 要求编辑器在线并提供 `expectedRevision`。Headless 使用下文的共享编辑器规则，始终不请求焦点。
+## 修改工作区（15 个）
+
+这些工具只修改项目数据，不执行请求。Interactive 与共享编辑器的 Headless 都先锁定编辑并回写待保存内容，后端校验版本并提交，编辑器重新读取快照后解锁。独立 Headless 直接保存，返回 `uiSync=not_attached`。
 
 | 工具 | 保存的变化 | Interactive 的焦点行为 | Headless |
 | --- | --- | --- | --- |
@@ -30,7 +50,7 @@
 | `move_web_fuzzer_tabs` | 移动标签并清理空组 | 默认保留，可聚焦首个实际移动的标签 | 忽略 `openFlag` |
 | `delete_web_fuzzer_group` | 删除分组，明确保留或关闭成员 | 默认保留，解组时可聚焦首个保留的标签 | 忽略 `openFlag` |
 | `close_web_fuzzer_tabs` | 关闭标签并清理配置、空组和序列引用，保留历史 | 无 `openFlag` | 无 `openFlag` |
-| `set_web_fuzzer_sequence` | 设置完整有序步骤和继承配置，可重复引用同组标签 | 无 `openFlag` | 无 `openFlag` |
+| `set_web_fuzzer_sequence` | 创建或完整替换有序步骤，可重复引用同组标签。保留已有 `stepId` 可延续步骤身份，省略的旧步骤被移除 | 无 `openFlag` | 无 `openFlag` |
 | `create_web_fuzzer_sequence_draft` | 在已有分组新建首个具名空白步骤，已有序列时拒绝覆盖 | 无 `openFlag` | 无 `openFlag` |
 | `add_web_fuzzer_sequence_draft_step` | 追加一个具名空白步骤 | 无 `openFlag` | 无 `openFlag` |
 | `move_web_fuzzer_sequence_draft_step` | 移动未绑定的草稿，省略 `beforeStepId` 时移至末尾 | 无 `openFlag` | 无 `openFlag` |
@@ -38,35 +58,41 @@
 | `rename_web_fuzzer_sequence_step` | 按 `stepId` 改步骤显示名，保留标签和顺序 | 无 `openFlag` | 无 `openFlag` |
 | `clear_web_fuzzer_sequence` | 确认后清空指定组的步骤和设置，保留分组、标签及历史 | 无 `openFlag` | 无 `openFlag` |
 
-`openFlag` 只控制是否请求焦点。关闭聚焦仍会同步已连接的编辑器。若当前选中项已被移除，前端会选择仍然存在的页面。分组成员顺序与序列步骤顺序独立。草稿只保存显示名称，`draft=true` 且 `tabId` 为空。系统自动显示的占位行不落库。草稿工具不能绑定请求、改变已绑定步骤的相对顺序或执行序列。
+`openFlag` 只控制是否请求焦点。Interactive 仅两个创建工具默认请求焦点，其他支持该参数的工具默认保留选择。Headless 始终不请求焦点。若当前选中项已被移除，前端会选择仍然存在的页面。
+
+分组成员顺序与序列步骤顺序独立。每个步骤有自己的 `stepId`。未绑定的草稿有 `draft=true` 且 `tabId` 为空，可用 `set_web_fuzzer_sequence` 保留其 ID 并绑定同组标签。界面自动显示的占位行不落库。
+
+## 执行、定位与任务历史（5 个）
 
 | 工具 | Interactive | Headless |
 | --- | --- | --- |
 | `http_fuzzer` | 独立 HTTP 操作，返回逐条响应，无需编辑器，不修改标签 | 相同 |
 | `focus_web_fuzzer_sequence` | 需要 `expectedRevision`，选择指定步骤，默认选择首步。界面确认选中后返回 `uiSync=synced`，未确认返回 `SEQUENCE_FOCUS_FAILED`。定位本身不改版本 | `INTERACTIVE_MODE_REQUIRED` |
-| `execute_web_fuzzer_tab` | 激活在线编辑器中的标签并执行，等待超时后前端任务可能继续 | 捕获保存配置后由引擎执行，超时或 MCP 取消会取消引擎流，返回已有任务标识 |
-| `execute_web_fuzzer_sequence` | 同步在线编辑器并校验版本后捕获序列，由引擎执行，返回各步骤任务 ID | 无编辑器时直接执行保存序列，有编辑器时先同步并校验版本 |
-| `query_web_fuzzer_execution_result` | 读取已完成任务的响应摘要，不含响应体，无需编辑器，不改变焦点 | 相同 |
+| `execute_web_fuzzer_tab` | 激活 Yakit 标签，使用编辑器当前配置执行，界面显示响应。跳过快照交接和版本校验，超时后界面任务可能继续 | 引擎执行已保存的标签快照，返回任务 ID 和统计，不请求焦点 |
+| `execute_web_fuzzer_sequence` | 编辑器同步并确认快照后，由引擎执行已保存的序列，不切换视图 | 引擎执行已保存的序列，共享编辑器时先同步，不请求焦点 |
+| `query_web_fuzzer_execution_result` | 按当前项目的 `taskId` 读取已保存的响应摘要，不含响应体，不重发请求，不切换焦点 | 相同 |
 
-## 写入、冲突与界面同步
+## 如何判断调用结果
 
-| 场景 | 版本要求 | 保存和同步 |
-| --- | --- | --- |
-| Interactive | 必填 | 编辑器锁定编辑并回写待保存内容，后端校验版本并提交，编辑器重新读取快照后解锁 |
-| Headless 独立运行 | 可省略，传入时仍校验 | 直接保存到当前项目，返回 `uiSync=not_attached` |
-| Headless 共享已连接的编辑器 | 运行时必填 | 同样经过编辑锁、回写、版本校验和刷新，且不会请求焦点 |
-| 同一引擎有需要编辑器的 Interactive 服务，编辑器断开 | 不能绕过编辑器直接写入 | 写入被拒绝，返回 `WORKSPACE_EDITOR_UNAVAILABLE` |
+### 工作区和焦点
 
-- `expectedRevision` 取自最近一次工作区读取或成功写入返回的 `workspaceRevision`。标签、分组和序列共用一个版本。独立 Headless 省略版本时，无法判断两次调用之间是否发生了变更。
-- `WORKSPACE_CHANGED` 表示本次编辑未提交。读取最新状态，核对 `changedBy` 和变更内容后，再决定是否重试。`user` 与 `mcp` 表示最近一次变更来源。
-- `persisted=true` 表示提交成功。`uiSync=synced` 表示编辑器已确认刷新。`timeout` 或 `failed` 只表示没有收到成功确认，不能据此重复提交。
-- Headless 标签执行以及两种模式的序列执行共用快照交接协议。Interactive 序列执行必填 `expectedRevision`，Headless 无编辑器时可省略。有编辑器时必须传版本。执行阶段已释放界面编辑锁，使用捕获的配置。
-- 每次执行生成独立 `executionId`。序列按 `stepId` 返回 `taskIds`，同一标签多次出现和上游多个响应各自保留历史。Cookie 与提取变量按步骤继承，空白草稿或错误引用会在发包前拒绝整个调用。
-- 引擎执行返回最多 10 条响应摘要。通过 `query_web_fuzzer_execution_result` 读取每个任务的持久化结果。引擎执行不会向前端响应表推送实时结果，可以从历史查看。
-- 引擎执行的 `timeoutSeconds` 控制整个执行期限，MCP 取消也会关闭引擎流。已发出的请求可能已生效，失败返回中保留已有任务 ID。取消后的统计可能只包含收到的部分响应。
+- `expectedRevision` 取自最近一次工作区读取或成功写入返回的 `workspaceRevision`。标签、分组和序列共用一个版本。独立 Headless 传入时仍会校验，省略时无法判断两次调用之间的变更。
+- `WORKSPACE_CHANGED` 表示版本缺失或不匹配，当前操作被拒绝。重新读取快照并核对变更后再决定是否重试。`changedBy` 为 `user` 或 `mcp` 时只表示最近一次变更来源。
+- `WORKSPACE_EDITOR_UNAVAILABLE` 表示操作所需的编辑器不可用。若同一引擎仍有要求编辑器在线的 Interactive 服务，编辑器断开时，Headless 写入也会在提交阶段被拒绝。
+- 写入时先看 `persisted`。`persisted=true` 表示提交成功。`uiSync=synced` 表示编辑器已确认刷新。`uiSync=timeout` 或 `failed` 不会撤销提交，不能据此重复写入。
+- 定位序列需要编辑器确认选中的 `groupId` 和 `stepId`。仅确认工作区版本仍会返回 `SEQUENCE_FOCUS_FAILED`。
+
+### 标签和序列执行
+
+- Interactive 单标签由 Yakit 执行，读取当前编辑器配置，返回 `executionId`、`taskId` 和统计。超时只结束 MCP 等待，界面任务可能继续。
+- Headless 单标签和两种模式的序列都由引擎执行。引擎只使用已保存的配置，编辑器中未持久化的设置不会进入快照。有编辑器时先同步，确认后释放编辑锁，再开始执行。若返回 `WORKSPACE_SYNC_FAILED` 和 `executed=false`，执行尚未开始。
+- 序列按步骤设置继承 Cookie 和提取变量。未绑定的草稿或无效的标签引用会让整个调用在执行前失败。每次执行有独立的 `executionId`，同一标签重复出现时按 `stepId` 区分。每步的 `taskIds` 可能有多个值，也可能为空。即使 `ok=true`，也不能据此认定所有步骤都已执行。
+- 引擎最多返回 10 条响应摘要，不向 Yakit 响应表实时推送结果。可按各个 `taskId` 调用 `query_web_fuzzer_execution_result` 查询当前项目中已完成任务的摘要。
+- `timeoutSeconds` 默认为 60 秒，范围为 1 到 300 秒。引擎在取得快照后开始计时，整段序列共用一个期限。超时会取消引擎流，单独发送 MCP 的 `notifications/cancelled` 通知不会停止执行。已发出的请求可能已生效，失败时的任务 ID 和统计可能不完整。
 
 ## 实现和验证
 
 - [模式说明与焦点参数](web_fuzzer_mode.go)、[工具注册](web_fuzzer_tools.go)
-- [工作区写入和同步](web_fuzzer_handoff.go)、[gRPC 启动](../yakgrpc/grpc_mcp.go)、[CLI 启动](command.go)
+- [工作区写入和同步](web_fuzzer_handoff.go)、[引擎执行](web_fuzzer_engine.go)、[Yakit 标签执行和任务查询](web_fuzzer_tab.go)
+- [gRPC 启动](../yakgrpc/grpc_mcp.go)、[CLI 启动](command.go)
 - [MCP 协议测试](web_fuzzer_tool_documentation_test.go)、[工作区交接测试](web_fuzzer_handoff_test.go)、[CLI 测试](command_stdio_integration_test.go)
