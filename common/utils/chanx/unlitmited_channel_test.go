@@ -9,6 +9,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestOverflowBufferAllocatesOnlyOnWrite(t *testing.T) {
+	r := NewRingBuffer[int](4)
+	for cycle := 0; cycle < 2; cycle++ {
+		require.Nil(t, r.core.buf)
+		require.Equal(t, 4, r.Capacity())
+		require.True(t, r.IsEmpty())
+		_, err := r.Read()
+		require.ErrorIs(t, err, ErrIsEmpty)
+		for i := 0; i < 10; i++ {
+			r.Write(i)
+		}
+		for i := 0; i < 6; i++ {
+			require.Equal(t, i, r.Peek())
+			require.Equal(t, i, r.Pop())
+		}
+		require.Equal(t, 4, r.Len())
+		r.Reset()
+	}
+}
+
 func TestFeedWithDoneRejectsClosedInputs(t *testing.T) {
 	input := make(chan int, 1)
 	ch := &UnlimitedChan[int]{innerIn: input}

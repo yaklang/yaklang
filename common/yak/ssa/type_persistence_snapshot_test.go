@@ -63,6 +63,42 @@ func TestTypePersistenceBlueprintJSONAndMutableFields(t *testing.T) {
 	require.JSONEq(t, `{"name":"A","kind":"class","fullTypeName":["other.A"],"parentBlueprints":[4],"interfaceBlueprints":[3],"container":-1}`, load().ExtraInformation)
 }
 
+func TestTypePersistencePartialBatchAndSparseEdits(t *testing.T) {
+	db, store := newTypeSnapshotStore(t, "partial")
+	store.saveSize = 3
+	types := make([]*Blueprint, 8)
+	for i := range types {
+		bp := NewBlueprint(fmt.Sprintf("T%d", i))
+		bp.SetId(int64(i + 1))
+		bp.SetFullTypeNames([]string{fmt.Sprintf("old.T%d", i)})
+		store.remember(bp)
+		types[i] = bp
+	}
+	require.NoError(t, store.flush())
+	rows := make([]uint, len(types))
+	for i, bp := range types {
+		rows[i] = typeRowID(t, db, "partial", bp.GetId())
+	}
+	require.NoError(t, store.flush())
+	for i, bp := range types {
+		require.Equal(t, rows[i], typeRowID(t, db, "partial", bp.GetId()))
+		if i%2 == 0 {
+			bp.SetFullTypeNames([]string{fmt.Sprintf("new.T%d", i)})
+		}
+	}
+	require.NoError(t, store.flush())
+	for i, bp := range types {
+		row := ssadb.GetIrTypeItemById(db, "partial", bp.GetId())
+		require.NotNil(t, row)
+		if i%2 == 0 {
+			require.Contains(t, row.ExtraInformation, fmt.Sprintf("new.T%d", i))
+		} else {
+			require.Equal(t, rows[i], typeRowID(t, db, "partial", bp.GetId()))
+			require.Contains(t, row.ExtraInformation, fmt.Sprintf("old.T%d", i))
+		}
+	}
+}
+
 func TestTypePersistenceFailedWriteCanRetry(t *testing.T) {
 	db, err := gorm.Open("sqlite3", filepath.Join(t.TempDir(), "retry.db"))
 	require.NoError(t, err)
