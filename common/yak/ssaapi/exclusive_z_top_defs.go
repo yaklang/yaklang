@@ -315,7 +315,7 @@ func (i *Value) visitedDefs(actx *AnalyzeContext, opt ...OperationOption) (resul
 			shadow = i.NewValue(i.getValue())
 		}
 		for _, def := range maskable.GetMask() {
-			if utils.IsNil(def) || actx.HasUntilNode() && deferredMask(i, def) {
+			if utils.IsNil(def) || actx.HasUntilNode() && deferredMask(i, def) || closureMaskUninvoked(i, def) {
 				continue
 			}
 			if ret := shadow.NewValue(def).getTopDefs(actx, opt...); len(ret) > 0 {
@@ -1443,6 +1443,20 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 			}
 		}
 		return Values{i}
+	case *ssa.TypeCast:
+		var results Values
+		if inner, ok := actx.getResolvedValue(inst, inst.Value); ok && inner != nil {
+			if innerVal := i.NewValue(inner); innerVal != nil {
+				results = append(results, innerVal.getTopDefs(actx, opt...)...)
+			}
+		}
+		if extra := i.memoryAliasTopDefs(actx, opt...); len(extra) > 0 {
+			results = append(results, extra...)
+		}
+		if len(results) == 0 {
+			return Values{i}
+		}
+		return results
 	case *ssa.Next:
 		// Next operations: track the iterator
 		if iter, ok := actx.getResolvedValue(inst, inst.Iter); ok && iter != nil {
@@ -1480,6 +1494,55 @@ func virtualImplementations(fn *ssa.Function) []*ssa.Function {
 // A closure that can run only during Go function exit cannot change
 // earlier reads in its caller. The result at exit has an explicit edge
 // to the deferred write. Keep masks for escaping or mixed-use closures.
+// closureMaskUninvoked reports true when a closure's captured write mask
+// belongs to a child closure that is provably never invoked and never escapes
+// (for example, passed only to a known SSA function that ignores its parameter).
+func closureMaskUninvoked(original *Value, write ssa.Value) bool {
+	if original == nil || utils.IsNil(original.getValue()) || utils.IsNil(write) {
+		return false
+	}
+	owner := original.getValue().GetFunc()
+	fn := write.GetFunc()
+	if owner == nil || fn == nil || fn.GetId() == owner.GetId() {
+		return false
+	}
+	users := fn.GetUsers()
+	if len(users) == 0 {
+		// Unreferenced closures retain historical conservative mask behavior
+		// (expected by TypeScript uninvoked-closure matrix tests). Only skip
+		// masks when the closure is passed exclusively to known SSA callees
+		// proved never to invoke or escape that argument.
+		return false
+	}
+	for _, user := range users {
+		call, ok := ssa.ToCall(user)
+		if !ok || call == nil || call.Method == fn.GetId() {
+			return false
+		}
+		calleeVal, ok := call.GetValueById(call.Method)
+		if !ok || utils.IsNil(calleeVal) {
+			return false
+		}
+		calleeFn, isFn := ssa.ToFunction(calleeVal)
+		if !isFn || calleeFn == nil || len(calleeFn.Blocks) == 0 {
+			return false
+		}
+		matchedArg := false
+		for argIdx, argID := range call.Args {
+			if argID == fn.GetId() {
+				matchedArg = true
+				if !ssa.IsParameterNeverCalledOrEscaped(calleeFn, argIdx) {
+					return false
+				}
+			}
+		}
+		if !matchedArg {
+			return false
+		}
+	}
+	return true
+}
+
 func deferredMask(original *Value, write ssa.Value) bool {
 	if original.ParentProgram == nil || original.ParentProgram.GetLanguage() != ssaconfig.GO {
 		return false

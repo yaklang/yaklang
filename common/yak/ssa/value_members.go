@@ -483,7 +483,7 @@ func (n *anValue) latestMemberByKey(key Value) (Value, bool) {
 		if !ok {
 			continue
 		}
-		lit, ok := ToConstInst(keyVal)
+		lit, ok := unwrapConstKey(keyVal)
 		if !ok || fmt.Sprint(lit.value) != want {
 			continue
 		}
@@ -507,7 +507,7 @@ func (n *anValue) GetMembersByKeyString(key string) []Value {
 		if !ok {
 			continue
 		}
-		lit, ok := ToConstInst(keyVal)
+		lit, ok := unwrapConstKey(keyVal)
 		if !ok || fmt.Sprint(lit.value) != key {
 			continue
 		}

@@ -36,14 +36,23 @@ func (a *AnalyzeContext) loopInputs(phi *ssa.Phi) *loopInputs {
 		return nil
 	}
 	block := phi.GetBlock()
-	if block == nil || len(block.Preds) != 2 {
+	if block == nil {
 		return nil
 	}
-	instr, ok := branchInstruction(block).(*ssa.Loop)
-	if !ok {
+	header := block
+	instr, ok := branchInstruction(header).(*ssa.Loop)
+	if !ok && len(phi.LoopCarriedEdges) > 0 && len(block.Succs) == 1 {
+		if next, found := block.GetInstructionById(block.Succs[0]); found {
+			if hb, isBlk := ssa.ToBasicBlock(next); isBlk {
+				header = hb
+				instr, ok = branchInstruction(header).(*ssa.Loop)
+			}
+		}
+	}
+	if !ok || len(header.Preds) != 2 {
 		return nil
 	}
-	return &loopInputs{header: block, loop: instr}
+	return &loopInputs{header: header, loop: instr}
 }
 
 func (l *loopInputs) literal(id int64) (int64, bool) {
@@ -123,14 +132,55 @@ func (l *loopInputs) excluded(v ssa.Value) bool {
 		}
 		branch := branchInstruction(parent)
 		// When the inner body always transfers control to an enclosing
-		// loop its latch has no predecessors. This sole exit path can
-		// then be taken only if the first condition fails.
-		if nested, ok := branch.(*ssa.Loop); ok && nested.Exit == block.GetId() && len(parent.Preds) == 2 {
-			latch, _ := parent.GetInstructionById(parent.Preds[1])
-			if blk, ok := ssa.ToBasicBlock(latch); ok && len(blk.Preds) == 0 {
-				inner := loopInputs{header: parent, loop: nested}
-				if n, known := inner.count(); known && n > 0 {
-					return true
+		// loop its latch is absent or has no predecessors. This sole exit
+		// path can then be taken only if the first condition fails.
+		if nested, ok := branch.(*ssa.Loop); ok && nested.Exit == block.GetId() {
+			if len(parent.Preds) == 1 {
+				if condVal, ok := parent.GetValueById(nested.Cond); ok {
+					if truth, known := branchTruth(condVal); known && truth {
+						return true
+					}
+					if cmp, ok := ssa.ToBinOp(condVal); ok {
+						inner := loopInputs{header: parent, loop: nested}
+						if x, xok := inner.literal(cmp.X); xok {
+							if y, yok := inner.literal(cmp.Y); yok {
+								switch cmp.Op {
+								case ssa.OpLt:
+									if x < y {
+										return true
+									}
+								case ssa.OpLtEq:
+									if x <= y {
+										return true
+									}
+								case ssa.OpGt:
+									if x > y {
+										return true
+									}
+								case ssa.OpGtEq:
+									if x >= y {
+										return true
+									}
+								case ssa.OpEq:
+									if x == y {
+										return true
+									}
+								case ssa.OpNotEq:
+									if x != y {
+										return true
+									}
+								}
+							}
+						}
+					}
+				}
+			} else if len(parent.Preds) == 2 {
+				latch, _ := parent.GetInstructionById(parent.Preds[1])
+				if blk, ok := ssa.ToBasicBlock(latch); ok && len(blk.Preds) == 0 {
+					inner := loopInputs{header: parent, loop: nested}
+					if n, known := inner.count(); known && n > 0 {
+						return true
+					}
 				}
 			}
 		}

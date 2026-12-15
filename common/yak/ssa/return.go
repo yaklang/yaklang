@@ -372,18 +372,31 @@ func (f *Function) Finish() {
 	f.typeMu.Lock()
 	funType.SetFreeValue(result)
 	f.typeMu.Unlock()
-	f.builder.SetReturnSideEffects()
+	// Record an implicit fallthrough exit only when the current block can
+	// actually fall through normally (or when no explicit return exits were
+	// recorded at all). A finished block after an explicit return must not
+	// fabricate an extra empty exit that would mark must-writes as may-writes.
+	hasImplicitFallthrough := f.builder.CurrentBlock != nil && !f.builder.CurrentBlock.finish
+	if hasImplicitFallthrough || len(f.sideEffectReturnExits) == 0 {
+		f.builder.SetReturnSideEffects()
+	}
 	ses := funType.SideEffects
-	tmpSideEffects := make(map[*Variable]*FunctionSideEffect)
+	tmpSideEffects := make(map[sideEffectLocKey]*FunctionSideEffect)
 
-	for _, seReturn := range f.SideEffectsReturn {
-		for v, se := range seReturn {
-			tmpSideEffects[v] = se
+	for _, exitEffects := range f.sideEffectReturnExits {
+		for loc, se := range exitEffects {
+			if prev, exists := tmpSideEffects[loc]; exists && prev != nil && prev.storeOrder > 0 && (se.storeOrder == 0 || prev.storeOrder < se.storeOrder) {
+				seCopy := *se
+				seCopy.storeOrder = prev.storeOrder
+				tmpSideEffects[loc] = &seCopy
+			} else {
+				tmpSideEffects[loc] = se
+			}
 		}
 	}
 
 	// Materializing a merged effect allocates a phi. Both the merges and
-	// their call-site application must retain the same order.
+	// their call-site application must retain the same deterministic source order.
 	effects := lo.Keys(tmpSideEffects)
 	sort.Slice(effects, func(i, j int) bool {
 		a, b := effects[i], effects[j]
@@ -397,27 +410,52 @@ func (f *Function) Finish() {
 		if x.Name != y.Name {
 			return x.Name < y.Name
 		}
-		// Effects restored from a function type may have no lexical slot.
-		if a == nil || b == nil {
-			return a == nil && b != nil
+		if x.VerboseName != y.VerboseName {
+			return x.VerboseName < y.VerboseName
 		}
-		return a.GetGlobalIndex() < b.GetGlobalIndex()
+		// Effects restored from a function type may have no lexical slot.
+		if a.varPtr == nil || b.varPtr == nil {
+			return a.varPtr == nil && b.varPtr != nil
+		}
+		return a.varPtr.GetGlobalIndex() < b.varPtr.GetGlobalIndex()
 	})
-	for _, variable := range effects {
-		tse := tmpSideEffects[variable]
+	totalExits := len(f.sideEffectReturnExits)
+	for _, loc := range effects {
+		tse := tmpSideEffects[loc]
 		vs := []Value{}
-		for _, ses := range f.SideEffectsReturn {
-			if value, ok := ses[variable]; ok {
+		wroteCount := 0
+		anyMayWrite := tse.MayWrite
+		for _, exitEffects := range f.sideEffectReturnExits {
+			if value, ok := exitEffects[loc]; ok {
+				wroteCount++
+				if value.MayWrite {
+					anyMayWrite = true
+				}
 				modifyValue, ok := f.GetValueById(value.Modify)
 				if ok {
-					vs = append(vs, modifyValue)
+					dup := false
+					for _, prev := range vs {
+						if SameValue(prev, modifyValue) {
+							dup = true
+							break
+						}
+					}
+					if !dup {
+						vs = append(vs, modifyValue)
+					}
 				}
 			}
 		}
+		// If any reachable normal exit did not write this location (for
+		// example, an early return before the assignment), mark the summary
+		// as a may-write so callers preserve the pre-call value alongside it.
+		if wroteCount < totalExits || anyMayWrite {
+			tse.MayWrite = true
+		}
 		if len(vs) > 1 {
 			name := tse.Name
-			if variable != nil {
-				name = variable.GetName()
+			if loc.varPtr != nil && (tse.parameterMemberInner == nil || tse.MemberCallKind == NoMemberCall) {
+				name = loc.varPtr.GetName()
 			}
 			phi := f.builder.EmitPhi(name, vs)
 			if phi != nil {
@@ -427,8 +465,8 @@ func (f *Function) Finish() {
 		}
 	}
 
-	for _, variable := range effects {
-		se := tmpSideEffects[variable]
+	for _, loc := range effects {
+		se := tmpSideEffects[loc]
 		modifyValue, ok := f.GetValueById(se.Modify)
 		if ok && modifyValue.GetBlock() != nil {
 			scope := modifyValue.GetBlock().ScopeTable
@@ -521,6 +559,8 @@ func (f *Function) Finish() {
 	// SideEffectReturnSites so backends that run after Finish still see where a
 	// captured value has to be written back.
 	f.SideEffectsReturn = nil
+	f.sideEffectReturnExits = nil
+	f.allCandidateSideEffects = nil
 }
 
 // Two branch-local versions of a parameter member can resolve to the same

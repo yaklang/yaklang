@@ -68,12 +68,14 @@ func (y *singleFileBuilder) VisitExpression(raw javaparser.IExpressionContext) s
 	var opcode ssa.BinaryOpcode
 	var unaryOpcode ssa.UnaryOpcode
 	var handlerJumpExpression = func(cond func(string) ssa.Value, trueExpr, falseExpr func() ssa.Value, name string) ssa.Value {
-		// 为了聚合产生Phi指令
-		id := name
-		variable := y.CreateVariable(id)
+		// Use a unique local temporary per expression so nested ternaries never
+		// collide on a shared variable name, and only rename freshly created Phis.
+		id := y.nextJavaStableTemp(name)
+		variable := y.CreateLocalVariable(id)
 		y.AssignVariable(variable, y.EmitValueOnlyDeclare(id))
-		// 只需要使用b.WriteValue设置value到此ID，并最后调用b.ReadValue可聚合产生Phi指令，完成语句预期行为
 		ifb := y.CreateIfBuilder()
+		ifb.PruneConstantBranches = true
+		ifb.ConstantCondition = y.javaConstantBool
 		ifb.AppendItem(
 			func() ssa.Value {
 				return cond(id)
@@ -90,9 +92,10 @@ func (y *singleFileBuilder) VisitExpression(raw javaparser.IExpressionContext) s
 			y.AssignVariable(variable, v)
 		})
 		ifb.Build()
-		// generator phi instruction
 		v := y.ReadValue(id)
-		v.SetName(raw.GetText())
+		if _, isPhi := ssa.ToPhi(v); isPhi {
+			v.SetName(raw.GetText())
+		}
 		return v
 	}
 
@@ -205,49 +208,25 @@ func (y *singleFileBuilder) VisitExpression(raw javaparser.IExpressionContext) s
 		value := y.VisitSwitchExpression(ret.SwitchExpression(), true)
 		return value
 	case *javaparser.PostfixExpression1Context:
-		// 处理后缀表达式，如自增、自减操作
-		var variable *ssa.Variable
-		var value ssa.Value
-
-		obj := y.VisitExpression(ret.Expression())
-		if lsc := ret.LeftSliceCall(); lsc != nil {
-			variable = y.VisitLeftSliceCall(lsc, obj)
-		} else if lmc := ret.LeftMemberCall(); lmc != nil {
-			variable = y.VisitLeftMemberCall(lmc, obj)
+		// JLS §15.14: evaluate lvalue once, write updated value, return old value.
+		lv := y.evalJavaMemberOrSliceLValue(ret.Expression(), ret.LeftSliceCall(), ret.LeftMemberCall())
+		var op ssa.BinaryOpcode = ssa.OpAdd
+		if ret.GetPostfix().GetText() == "--" {
+			op = ssa.OpSub
 		}
-
-		if variable == nil {
-			//log.Errorf("javaast %s: %s", y.CurrentRange.String(), yak2ssa.AssignLeftSideEmpty())
-			return y.EmitUndefined(raw.GetText())
-		}
-		if postfix := ret.GetPostfix().GetText(); postfix == "++" {
-			value = y.EmitBinOp(ssa.OpAdd, y.ReadValueByVariable(variable), y.EmitConstInst(1))
-		} else if postfix == "--" {
-			value = y.EmitBinOp(ssa.OpSub, y.ReadValueByVariable(variable), y.EmitConstInst(1))
-		}
-		y.AssignVariable(variable, value)
-		return value
+		return y.evalJavaIncDec(lv, op, false, raw.GetText())
 
 	case *javaparser.PostfixExpression2Context:
-		var variable *ssa.Variable
-		var value ssa.Value
-		if s := ret.Identifier(); s != nil {
-			text := s.GetText()
-			variable = y.CreateVariable(text)
-		}
-		if variable == nil {
+		lv := y.evalJavaIdentLValue(ret.Identifier())
+		if !lv.valid() {
 			log.Errorf("javaast %s: %s", y.CurrentRange.String(), yak2ssa.AssignLeftSideEmpty())
 			return y.EmitUndefined(raw.GetText())
 		}
-
-		if postfix := ret.GetPostfix().GetText(); postfix == "++" {
-			value = y.EmitBinOp(ssa.OpAdd, y.ReadValueByVariable(variable), y.EmitConstInst(1))
-		} else if postfix == "--" {
-			value = y.EmitBinOp(ssa.OpSub, y.ReadValueByVariable(variable), y.EmitConstInst(1))
+		var op ssa.BinaryOpcode = ssa.OpAdd
+		if ret.GetPostfix().GetText() == "--" {
+			op = ssa.OpSub
 		}
-
-		y.AssignVariable(variable, value)
-		return value
+		return y.evalJavaIncDec(lv, op, false, raw.GetText())
 
 	case *javaparser.PrefixUnaryExpressionContext:
 		// 处理前缀表达式，如正负号、逻辑非等
@@ -273,47 +252,25 @@ func (y *singleFileBuilder) VisitExpression(raw javaparser.IExpressionContext) s
 		}
 		return y.EmitUnOp(unaryOpcode, value)
 	case *javaparser.PrefixBinayExpression1Context:
-		// 处理前缀表达式中的"--"和"++"
-		var variable *ssa.Variable
-		var value ssa.Value
-		obj := y.VisitExpression(ret.Expression())
-		if lsc := ret.LeftSliceCall(); lsc != nil {
-			variable = y.VisitLeftSliceCall(lsc, obj)
-		} else if lmc := ret.LeftMemberCall(); lmc != nil {
-			variable = y.VisitLeftMemberCall(lmc, obj)
+		// JLS §15.15: evaluate lvalue once, write updated value, return new value.
+		lv := y.evalJavaMemberOrSliceLValue(ret.Expression(), ret.LeftSliceCall(), ret.LeftMemberCall())
+		var op ssa.BinaryOpcode = ssa.OpAdd
+		if ret.GetPrefix().GetText() == "--" {
+			op = ssa.OpSub
 		}
-		if variable == nil {
-			//log.Errorf("javaast %s: %s", y.CurrentRange.String(), yak2ssa.AssignLeftSideEmpty())
-			return y.EmitUndefined(raw.GetText())
-		}
-
-		value = y.ReadValueByVariable(variable)
-		if prefix := ret.GetPrefix().GetText(); prefix == "++" {
-			y.AssignVariable(variable, y.EmitBinOp(ssa.OpAdd, value, y.EmitConstInst(1)))
-		} else if prefix == "--" {
-			y.AssignVariable(variable, y.EmitBinOp(ssa.OpSub, value, y.EmitConstInst(1)))
-		}
-		return value
+		return y.evalJavaIncDec(lv, op, true, raw.GetText())
 
 	case *javaparser.PrefixBinayExpression2Context:
-		var variable *ssa.Variable
-		var value ssa.Value
-		if s := ret.Identifier(); s != nil {
-			text := s.GetText()
-			variable = y.CreateVariable(text)
-		}
-		if variable == nil {
+		lv := y.evalJavaIdentLValue(ret.Identifier())
+		if !lv.valid() {
 			log.Errorf("javaast %s: %s", y.CurrentRange.String(), yak2ssa.AssignLeftSideEmpty())
 			return y.EmitUndefined(raw.GetText())
 		}
-
-		value = y.ReadValueByVariable(variable)
-		if prefix := ret.GetPrefix().GetText(); prefix == "++" {
-			y.AssignVariable(variable, y.EmitBinOp(ssa.OpAdd, value, y.EmitConstInst(1)))
-		} else if prefix == "--" {
-			y.AssignVariable(variable, y.EmitBinOp(ssa.OpSub, value, y.EmitConstInst(1)))
+		var op ssa.BinaryOpcode = ssa.OpAdd
+		if ret.GetPrefix().GetText() == "--" {
+			op = ssa.OpSub
 		}
-		return value
+		return y.evalJavaIncDec(lv, op, true, raw.GetText())
 	case *javaparser.CastExpressionContext:
 		// 处理类型转换表达式
 		var castType ssa.Type
@@ -346,8 +303,10 @@ func (y *singleFileBuilder) VisitExpression(raw javaparser.IExpressionContext) s
 		case "*":
 			opcode = ssa.OpMul
 		case "/":
+			y.recordJavaThrowSite()
 			opcode = ssa.OpDiv
 		case "%":
+			y.recordJavaThrowSite()
 			opcode = ssa.OpMod
 		default:
 			log.Errorf("javaast %s: %s", y.CurrentRange.String(), yak2ssa.BinaryOperatorNotSupport(ret.GetText()))
@@ -395,15 +354,15 @@ func (y *singleFileBuilder) VisitExpression(raw javaparser.IExpressionContext) s
 		}
 		if ltNum == 2 {
 			opcode = ssa.OpShl
-		} else if rtNum == 2 || rtNum == 3 {
+		} else if rtNum == 2 {
 			opcode = ssa.OpShr
+		} else if rtNum == 3 {
+			opcode = ssa.OpUShr
 		} else {
 			log.Errorf("javaast %s: %s", y.CurrentRange.String(), yak2ssa.BinaryOperatorNotSupport(ret.GetText()))
 			return y.EmitUndefined(raw.GetText())
 		}
-		return y.EmitBinOpWithConstantFold(opcode, op1, op2, func(left, right *ssa.ConstInst, op ssa.BinaryOpcode) *ssa.ConstInst {
-			return foldJavaShift(left, right, op, rtNum == 3)
-		})
+		return y.emitJavaShift(opcode, op1, op2)
 	case *javaparser.RelationalExpressionContext:
 		// 处理关系运算表达式，如大于、小于等
 		op1 := y.VisitExpression(ret.Expression(0))
@@ -483,14 +442,17 @@ func (y *singleFileBuilder) VisitExpression(raw javaparser.IExpressionContext) s
 		}
 		return y.EmitBinOp(opcode, op1, op2)
 	case *javaparser.LogicANDExpressionContext:
-		return y.BuildShortCircuit(func() ssa.Value { return y.VisitExpression(ret.Expression(0)) },
+		return y.buildJavaShortCircuit(func() ssa.Value { return y.VisitExpression(ret.Expression(0)) },
 			func() ssa.Value { return y.VisitExpression(ret.Expression(1)) }, true)
 	case *javaparser.LogicORExpressionContext:
-		return y.BuildShortCircuit(func() ssa.Value { return y.VisitExpression(ret.Expression(0)) },
+		return y.buildJavaShortCircuit(func() ssa.Value { return y.VisitExpression(ret.Expression(0)) },
 			func() ssa.Value { return y.VisitExpression(ret.Expression(1)) }, false)
 	case *javaparser.TernaryExpressionContext:
 		condition := y.VisitExpression(ret.Expression(0))
-		if constant, known := ssa.ConstantBoolean(condition); known {
+		if y.IsBlockFinish() {
+			return condition
+		}
+		if constant, known := y.javaConstantBool(condition); known {
 			if constant {
 				return y.VisitExpression(ret.Expression(1))
 			}
@@ -503,127 +465,38 @@ func (y *singleFileBuilder) VisitExpression(raw javaparser.IExpressionContext) s
 			ssa.TernaryExpressionVariable,
 		)
 	case *javaparser.AssignmentExpression1Context:
-		// 处理赋值表达式，包括所有赋值运算符
-		var variable *ssa.Variable
-		var value ssa.Value
-		obj := y.VisitExpression(ret.Expression(0))
-		if lsc := ret.LeftSliceCall(); lsc != nil {
-			variable = y.VisitLeftSliceCall(lsc, obj)
-		} else if lmc := ret.LeftMemberCall(); lmc != nil {
-			variable = y.VisitLeftMemberCall(lmc, obj)
-		}
-		if variable == nil {
-			log.Errorf("javaast %s: %s", y.CurrentRange.String(), yak2ssa.AssignLeftSideEmpty())
-			return y.EmitUndefined(raw.GetText())
-		}
-		v := y.VisitExpression(ret.Expression(1))
-		switch ret.GetBop().GetText() {
-		case "+=":
-			opcode = ssa.OpAdd
-		case "-=":
-			opcode = ssa.OpSub
-		case "*=":
-			opcode = ssa.OpMul
-		case "/=":
-			opcode = ssa.OpDiv
-		case "%=":
-			opcode = ssa.OpMod
-		case "<<=":
-			opcode = ssa.OpShl
-		case ">>=":
-			opcode = ssa.OpShr
-		case ">>>=":
-			opcode = ssa.OpShr
-		case "&=":
-			opcode = ssa.OpAnd
-		case "|=":
-			opcode = ssa.OpOr
-		case "^=":
-			opcode = ssa.OpXor
-		default:
-			log.Errorf("javaast %s: %s", y.CurrentRange.String(), yak2ssa.BinaryOperatorNotSupport(ret.GetText()))
-			return y.EmitUndefined(raw.GetText())
-		}
-		value = y.EmitBinOp(opcode, y.ReadValueByVariable(variable), v)
-		y.AssignVariable(variable, value)
-		return value
+		// JLS §15.26.2: evaluate LHS target and read old value before RHS.
+		lv := y.evalJavaMemberOrSliceLValue(ret.Expression(0), ret.LeftSliceCall(), ret.LeftMemberCall())
+		return y.evalJavaCompoundAssign(lv, ret.GetBop().GetText(), ret.Expression(1), raw.GetText())
 
 	case *javaparser.AssignmentExpression2Context:
-		// 处理赋值表达式，包括所有赋值运算符
-		var variable *ssa.Variable
-		var value ssa.Value
-		variable = y.CreateVariable(ret.Identifier().GetText())
-		if variable == nil {
-			log.Errorf("javaast %s: %s", y.CurrentRange.String(), yak2ssa.AssignLeftSideEmpty())
-			return y.EmitUndefined(raw.GetText())
-		}
-		v := y.VisitExpression(ret.Expression())
-		switch ret.GetBop().GetText() {
-		case "+=":
-			opcode = ssa.OpAdd
-		case "-=":
-			opcode = ssa.OpSub
-		case "*=":
-			opcode = ssa.OpMul
-		case "/=":
-			opcode = ssa.OpDiv
-		case "%=":
-			opcode = ssa.OpMod
-		case "<<=":
-			opcode = ssa.OpShl
-		case ">>=":
-			opcode = ssa.OpShr
-		case ">>>=":
-			opcode = ssa.OpShr
-		case "&=":
-			opcode = ssa.OpAnd
-		case "|=":
-			opcode = ssa.OpOr
-		case "^=":
-			opcode = ssa.OpXor
-		default:
-			log.Errorf("javaast %s: %s", y.CurrentRange.String(), yak2ssa.BinaryOperatorNotSupport(ret.GetText()))
-			return y.EmitUndefined(raw.GetText())
-		}
-		value = y.EmitBinOp(opcode, y.ReadValueByVariable(variable), v)
-		y.AssignVariable(variable, value)
-		return value
+		lv := y.evalJavaIdentLValue(ret.Identifier())
+		return y.evalJavaCompoundAssign(lv, ret.GetBop().GetText(), ret.Expression(), raw.GetText())
 
 	case *javaparser.AssignmentEqExpression1Context:
-		// 处理赋值表达式的等于号
-		var variable *ssa.Variable
-		var value ssa.Value
-		obj := y.VisitExpression(ret.Expression(0))
-		if lsc := ret.LeftSliceCall(); lsc != nil {
-			variable = y.VisitLeftSliceCall(lsc, obj)
-		} else if lmc := ret.LeftMemberCall(); lmc != nil {
-			variable = y.VisitLeftMemberCall(lmc, obj)
-		}
-		if variable == nil {
+		// JLS §15.26.1: evaluate receiver & index first, then RHS, then store.
+		lv := y.evalJavaMemberOrSliceLValue(ret.Expression(0), ret.LeftSliceCall(), ret.LeftMemberCall())
+		if !lv.valid() {
 			return y.EmitUndefined(raw.GetText())
 		}
-
+		var value ssa.Value
 		if id := ret.Identifier(); id != nil {
 			value = y.ReadValue(id.GetText())
 		} else if expr := ret.Expression(1); expr != nil {
 			value = y.VisitExpression(expr)
 		}
-		y.AssignVariable(variable, value)
+		lv.write(y, value)
 		return value
 	case *javaparser.AssignmentEqExpression2Context:
 		// 处理赋值表达式的等于号
-		var variable *ssa.Variable
+		lv := y.evalJavaIdentLValue(ret.Identifier(0))
 		var value ssa.Value
-		s := ret.Identifier(0)
-		if s != nil {
-			variable, _ = y.VisitIdentifier(s, true)
-		}
 		if id := ret.Identifier(1); id != nil {
 			_, value = y.VisitIdentifier(id)
 		} else if expr := ret.Expression(); expr != nil {
 			value = y.VisitExpression(expr)
 		}
-		y.AssignVariable(variable, value)
+		lv.write(y, value)
 		return value
 	case *javaparser.Java8LambdaExpressionContext:
 		// 处理 Java 8 的 lambda 表达式
@@ -666,6 +539,10 @@ func (y *singleFileBuilder) VisitMethodCall(raw javaparser.IMethodCallContext, o
 		var args []ssa.Value
 		if argument := i.Arguments(); argument != nil {
 			args = y.VisitArguments(i.Arguments())
+			if y.IsBlockFinish() {
+				return y.EmitUndefined(raw.GetText())
+			}
+			y.recordJavaThrowSite()
 			if class := y.MarkedThisClassBlueprint; class != nil && callName != "" {
 				thisArg := y.PeekValue("this")
 				if resolved := y.resolveJavaMethodOverload(class, callName, args, thisArg == nil); resolved != nil {
@@ -720,6 +597,10 @@ func (y *singleFileBuilder) VisitMethodCall(raw javaparser.IMethodCallContext, o
 		var args []ssa.Value
 		if argument := i.Arguments(); argument != nil {
 			args = y.VisitArguments(i.Arguments())
+			if y.IsBlockFinish() {
+				return y.EmitUndefined(raw.GetText())
+			}
+			y.recordJavaThrowSite()
 		}
 		if fn, ok := ssa.ToFunction(object); ok && methodName != "" && y.lambdaMethods[fn] == methodName {
 			if recover != nil {
@@ -909,11 +790,17 @@ func (y *singleFileBuilder) VisitBlockOrState(raw javaparser.IBlockOrStateContex
 }
 
 func (y *singleFileBuilder) VisitStatement(raw javaparser.IStatementContext) {
-	if y.IsBlockFinish() {
-		return
-	}
 	if y == nil || raw == nil || y.IsStop() {
 		return
+	}
+	if y.IsBlockFinish() {
+		// Preserve unreachable try/catch/finally syntax on an isolated
+		// unreachable entry block while skipping ordinary dead statements.
+		switch raw.(type) {
+		case *javaparser.TryStatementContext, *javaparser.TryWithResourcesStatementContext:
+		default:
+			return
+		}
 	}
 
 	recoverRange := y.SetRange(raw)
@@ -954,6 +841,8 @@ func (y *singleFileBuilder) VisitStatement(raw javaparser.IStatementContext) {
 			loop := y.visitForControlWithLabel(ret.ForControl(), pendingLabel)
 			//设置循环体
 			loop.SetBody(func() {
+				y.pushControlTarget(javaTargetLoop, pendingLabel)
+				defer y.popControlTarget()
 				if state := ret.BlockOrState(); state != nil {
 					y.VisitBlockOrState(state)
 				}
@@ -976,6 +865,8 @@ func (y *singleFileBuilder) VisitStatement(raw javaparser.IStatementContext) {
 			})
 		}
 		loop.SetBody(func() {
+			y.pushControlTarget(javaTargetLoop, pendingLabel)
+			defer y.popControlTarget()
 			if state := ret.BlockOrState(); state != nil {
 				y.VisitBlockOrState(state)
 			}
@@ -1002,6 +893,8 @@ func (y *singleFileBuilder) VisitStatement(raw javaparser.IStatementContext) {
 		})
 
 		loop.SetBody(func() {
+			y.pushControlTarget(javaTargetLoop, pendingLabel)
+			defer y.popControlTarget()
 			// Java allows a single statement as the do-while body: `do x++;
 			// while (cond);`. Accepting only a block rejected valid sources that
 			// ship inside jars (coremail's weixin.war ZipInputStream.java).
@@ -1012,95 +905,12 @@ func (y *singleFileBuilder) VisitStatement(raw javaparser.IStatementContext) {
 
 		loop.Finish()
 	case *javaparser.TryStatementContext:
-		// 处理 try 语句
-		if ret.TRY() == nil {
-			return
-		}
-		tryBuilder := y.BuildTry()
-		tryBuilder.BuildTryBlock(func() {
-			recover := y.SetRange(ret.Block())
-			defer recover()
-			y.CurrentBlock.SetRange(y.CurrentRange)
-
-			if block := ret.Block(); block != nil {
-				y.VisitBlock(block)
-			}
-		})
-		for _, catch := range ret.AllCatchClause() {
-			catchClause := catch.(*javaparser.CatchClauseContext)
-			tryBuilder.BuildErrorCatch(func() string {
-				return catchClause.Identifier().GetText()
-			}, func() {
-				recover := y.SetRange(catchClause)
-				defer recover()
-				y.CurrentBlock.SetRange(y.CurrentRange)
-
-				if block := catchClause.Block(); block != nil {
-					y.VisitBlock(block)
-				}
-			}, func(v ssa.Value) {
-				typ := y.VisitCatchType(catchClause.CatchType())
-				v.SetType(typ)
-
-				recover := y.SetRange(catchClause.Identifier())
-				defer recover()
-				v.SetRange(y.CurrentRange)
-			})
-		}
-		if finallyBlock := ret.FinallyBlock(); finallyBlock != nil {
-			tryBuilder.BuildFinally(func() {
-				recover := y.SetRange(finallyBlock)
-				defer recover()
-				y.CurrentBlock.SetRange(y.CurrentRange)
-
-				final := finallyBlock.(*javaparser.FinallyBlockContext)
-				y.VisitBlock(final.Block())
-			})
-		}
-		tryBuilder.Finish()
+		y.visitJavaTryStatement(ret)
 	case *javaparser.TryWithResourcesStatementContext:
-		// 处理 try with resources 语句
-		if ret.TRY() == nil {
-			return
-		}
-		tryBuilder := y.BuildTry()
-		var shouldClosedValue []ssa.Value
-		tryBuilder.BuildTryBlock(func() {
-			if r := ret.ResourceSpecification(); r != nil {
-				shouldClosedValue = y.VisitResourceSpecification(r)
-			}
-			if b := ret.Block(); ret != nil {
-				y.VisitBlock(b)
-			}
-		})
-		for _, catch := range ret.AllCatchClause() {
-			catchClause := catch.(*javaparser.CatchClauseContext)
-			tryBuilder.BuildErrorCatch(func() string {
-				return catchClause.Identifier().GetText()
-			}, func() {
-				if block := catchClause.Block(); block != nil {
-					y.VisitBlock(block)
-				}
-			})
-		}
-		if finallyBlock := ret.FinallyBlock(); finallyBlock != nil {
-			tryBuilder.BuildFinally(func() {
-				y.VisitBlock(finallyBlock.(*javaparser.FinallyBlockContext).Block())
-				key := y.EmitConstInstPlaceholder("close")
-				for _, value := range shouldClosedValue {
-					y.ReadMemberCallValue(value, key)
-				}
-			})
-		} else {
-			tryBuilder.BuildFinally(func() {
-				key := y.EmitConstInstPlaceholder("close")
-				for _, value := range shouldClosedValue {
-					y.ReadMemberCallMethod(value, key)
-				}
-			})
-		}
-		tryBuilder.Finish()
+		y.visitJavaTryWithResources(ret)
 	case *javaparser.PureSwitchStatementContext:
+		y.pushControlTarget(javaTargetSwitch, pendingLabel)
+		defer y.popControlTarget()
 		y.VisitSwitchStatement(ret.SwitchStatement())
 	case *javaparser.SynchronizedStatementContext:
 		//TODO 处理 synchronized 语句
@@ -1109,39 +919,33 @@ func (y *singleFileBuilder) VisitStatement(raw javaparser.IStatementContext) {
 		// 处理 return 语句
 		if ret.Expression() != nil {
 			value := y.VisitExpression(ret.Expression())
-			if utils.IsNil(value) {
+			if utils.IsNil(value) || y.IsBlockFinish() {
 				return
 			}
-			if funcTyp := y.GetCurrentReturnType(); funcTyp != nil {
-				value.SetType(funcTyp)
-			}
-			y.HookReturn(value)
-			y.EmitReturn([]ssa.Value{value})
+			y.routeJavaReturn(value, true)
 		} else {
-			y.EmitReturn(nil)
+			y.routeJavaReturn(nil, false)
 		}
 	case *javaparser.ThrowStatementContext:
 		value := y.VisitExpression(ret.Expression())
-		y.EmitPanic(value)
-		// 处理 throw 语句
+		if y.IsBlockFinish() {
+			return
+		}
+		y.routeJavaThrow(value)
 	case *javaparser.BreakStatementContext:
 		// 处理 break 语句
+		label := ""
 		if id := ret.Identifier(); id != nil {
-			if !y.BreakWithLabelName(id.GetText()) && !y.Break() {
-				log.Errorf("javaast %s: %s", y.CurrentRange.String(), yak2ssa.UnexpectedBreakStmt())
-			}
-		} else if !y.Break() {
-			log.Errorf("javaast %s: %s", y.CurrentRange.String(), yak2ssa.UnexpectedBreakStmt())
+			label = id.GetText()
 		}
+		y.routeJavaBranch(false, label)
 	case *javaparser.ContinueStatementContext:
 		// 处理 continue 语句
+		label := ""
 		if id := ret.Identifier(); id != nil {
-			if !y.ContinueWithLabelName(id.GetText()) && !y.Continue() {
-				log.Errorf("javaast %s: %s", y.CurrentRange.String(), yak2ssa.UnexpectedContinueStmt())
-			}
-		} else if !y.Continue() {
-			log.Errorf("javaast %s: %s", y.CurrentRange.String(), yak2ssa.UnexpectedContinueStmt())
+			label = id.GetText()
 		}
+		y.routeJavaBranch(true, label)
 	case *javaparser.YieldStatementContext:
 		v := y.VisitExpression(ret.Expression())
 		if y.yieldResult != nil {
@@ -1170,6 +974,8 @@ func (y *singleFileBuilder) VisitStatement(raw javaparser.IStatementContext) {
 		label := y.CreateLabelBlockBuilder(labelName)
 		label.SetMergeFallthrough(true)
 		label.SetLabelBlock(func() {
+			y.pushControlTarget(javaTargetLabel, labelName)
+			defer y.popControlTarget()
 			prev := y.pendingLoopLabel
 			y.pendingLoopLabel = labelName
 			defer func() { y.pendingLoopLabel = prev }()
@@ -1402,6 +1208,9 @@ func (y *singleFileBuilder) VisitExpressionList(raw javaparser.IExpressionListCo
 	}
 	values := make([]ssa.Value, 0, len(i.AllExpression()))
 	for _, expr := range i.AllExpression() {
+		if y.IsBlockFinish() {
+			break
+		}
 		if v := y.VisitExpression(expr); !utils.IsNil(v) {
 			values = append(values, v)
 		}
@@ -1541,12 +1350,7 @@ func (y *singleFileBuilder) VisitIfStmt(raw javaparser.IIfstmtContext) interface
 
 	builder := y.CreateIfBuilder()
 	builder.PruneConstantBranches = true
-	builder.ConstantCondition = func(value ssa.Value) (bool, bool) {
-		// A class field can express a configuration choice. Keep both
-		// branches visible when its initializer came from another function.
-		constant, known := ssa.ConstantBoolean(value)
-		return constant, known && value.GetFunc() == y.Function
-	}
+	builder.ConstantCondition = y.javaConstantBool
 
 	var build func(raw javaparser.IIfstmtContext) func()
 	build = func(raw javaparser.IIfstmtContext) func() {
@@ -2424,6 +2228,21 @@ func (y *singleFileBuilder) VisitResource(raw javaparser.IResourceContext) ssa.V
 	i, _ := raw.(*javaparser.ResourceContext)
 	if i == nil {
 		return nil
+	}
+	// Java 9 effectively-final resource variable reference: `try (r) { ... }` or `try (obj.r) { ... }`.
+	if qn := i.QualifiedName(); qn != nil {
+		ids := qn.AllIdentifier()
+		if len(ids) == 0 {
+			return nil
+		}
+		_, obj := y.VisitIdentifier(ids[0])
+		for _, id := range ids[1:] {
+			if utils.IsNil(obj) {
+				break
+			}
+			obj = y.ReadMemberCallValue(obj, y.EmitConstInstPlaceholder(id.GetText()))
+		}
+		return obj
 	}
 	var variable *ssa.Variable
 	var value ssa.Value

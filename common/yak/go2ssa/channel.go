@@ -76,17 +76,43 @@ func (b *astbuilder) sendChannel(channel, value ssa.Value) ssa.Value {
 
 func (b *astbuilder) receiveChannel(channel ssa.Value) ssa.Value {
 	var message ssa.Value
+	closedEmpty := false
 	if q := b.localQueue(channel); q != nil {
 		if len(q.pending) > 0 {
 			message, _ = channel.GetValueById(q.pop())
+		} else if q.closed {
+			closedEmpty = true
 		} else {
 			delete(b.channels, channel.GetId())
 		}
 	}
-	if message == nil && !b.inSelect {
+	if message == nil && !closedEmpty && !b.inSelect {
 		message = b.singleChannelSource(channel)
 	}
-	return b.EmitReceive(channel, message)
+	rec := b.EmitReceive(channel, message)
+	if closedEmpty && rec != nil {
+		var elemTyp ssa.Type = ssa.CreateAnyType()
+		if channel != nil && channel.GetType() != nil {
+			t := channel.GetType()
+			for {
+				if alias, ok := t.(*ssa.AliasType); ok && alias.GetType() != nil {
+					t = alias.GetType()
+					continue
+				}
+				break
+			}
+			if ct, ok := t.(*ssa.ChanType); ok && ct != nil && ct.Elem != nil {
+				elemTyp = ct.Elem
+			} else if objTyp := ssa.UnderlyingObjectType(t); objTyp != nil && objTyp.FieldType != nil {
+				elemTyp = objTyp.FieldType
+			}
+		}
+		if b.closedReceives == nil {
+			b.closedReceives = make(map[int64]ssa.Type)
+		}
+		b.closedReceives[rec.GetId()] = elemTyp
+	}
+	return rec
 }
 
 // Nested lexical blocks form a single-predecessor chain. Never walk

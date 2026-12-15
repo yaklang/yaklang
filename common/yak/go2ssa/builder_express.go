@@ -418,12 +418,204 @@ func (b *astbuilder) buildPrimaryExpression(exp *gol.PrimaryExprContext, IslValu
 		if ret := exp.TypeAssertion(); ret != nil {
 			if t := ret.(*gol.TypeAssertionContext).Type_(); t != nil {
 				ssatyp := b.buildType(t.(*gol.Type_Context))
-				rv.SetType(ssatyp)
-				rightv = rv
+				rightv = b.evalSingleTypeAssertion(rv, ssatyp)
 			}
 		}
 	}
 	return rightv, leftv
+}
+
+// unwrapParenGoExpr strips grouping parentheses around a Go expression.
+func unwrapParenGoExpr(expr *gol.ExpressionContext) *gol.ExpressionContext {
+	for expr != nil {
+		p, ok := expr.PrimaryExpr().(*gol.PrimaryExprContext)
+		if !ok || p == nil || p.Operand() == nil {
+			break
+		}
+		op, ok := p.Operand().(*gol.OperandContext)
+		if !ok || op == nil || op.Expression() == nil {
+			break
+		}
+		inner, ok := op.Expression().(*gol.ExpressionContext)
+		if !ok || inner == nil {
+			break
+		}
+		expr = inner
+	}
+	return expr
+}
+
+// staticTypeAssertMatch classifies whether rv's statically known concrete runtime
+// type matches target: +1 proven match, -1 proven mismatch, 0 unknown.
+func staticTypeAssertMatch(rv ssa.Value, target ssa.Type) int {
+	if utils.IsNil(rv) || utils.IsNil(target) {
+		return 0
+	}
+	targetBase := target
+	for {
+		if alias, ok := targetBase.(*ssa.AliasType); ok && alias.GetType() != nil {
+			targetBase = alias.GetType()
+			continue
+		}
+		break
+	}
+	tk := targetBase.GetTypeKind()
+	if tk == ssa.AnyTypeKind {
+		return 1
+	}
+	// Interface target checks require method-set verification; stay conservative.
+	if tk == ssa.InterfaceTypeKind {
+		return 0
+	}
+	// Concrete constant value has an exact runtime kind.
+	if ci, ok := ssa.ToConstInst(rv); ok && ci != nil {
+		if ci.GetRawValue() == nil {
+			return -1
+		}
+		rk := rv.GetType().GetTypeKind()
+		if rk == ssa.AnyTypeKind || rk == ssa.UndefinedTypeKind {
+			return 0
+		}
+		if rk != tk {
+			return -1
+		}
+		return 1
+	}
+	// Concrete local Make allocation has a fixed runtime kind.
+	if mk, ok := ssa.ToMake(rv); ok && mk != nil && mk.GetType() != nil {
+		rk := mk.GetType().GetTypeKind()
+		if rk != ssa.AnyTypeKind && rk != ssa.InterfaceTypeKind && rk != ssa.UndefinedTypeKind {
+			if rk != tk {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
+}
+
+// evalSingleTypeAssertion produces a typed result for `x.(T)` without mutating
+// the original value's type in place.
+func (b *astbuilder) evalSingleTypeAssertion(rv ssa.Value, ssatyp ssa.Type) ssa.Value {
+	if utils.IsNil(rv) || utils.IsNil(ssatyp) {
+		return rv
+	}
+	if cast := b.EmitTypeCast(rv, ssatyp); cast != nil {
+		return cast
+	}
+	return rv
+}
+
+// evalCommaOkExpression handles Go's three 2-value comma-ok forms when assigned
+// to exactly two targets: map lookup `m[k]`, type assertion `x.(T)`, and
+// channel receive `<-ch`.
+func (b *astbuilder) evalCommaOkExpression(expr *gol.ExpressionContext) ([]ssa.Value, bool) {
+	expr = unwrapParenGoExpr(expr)
+	if expr == nil {
+		return nil, false
+	}
+	// 1. Channel receive: `v, ok := <-ch`
+	if op := expr.GetUnary_op(); op != nil && op.GetText() == "<-" {
+		if sub, ok := expr.Expression(0).(*gol.ExpressionContext); ok && sub != nil {
+			ch, _ := b.buildExpression(sub, false)
+			rec := b.receiveChannel(ch)
+			if r, ok := ssa.ToUnOp(rec); ok && r.Op == ssa.OpChan {
+				if elemTyp, closed := b.closedReceives[r.GetId()]; closed {
+					return []ssa.Value{b.GetDefaultValue(elemTyp), b.EmitConstInst(false)}, true
+				}
+				if r.Message > 0 {
+					return []ssa.Value{rec, b.EmitConstInst(true)}, true
+				}
+			}
+			status := b.EmitUndefined(b.nextGoStableName("receive_ok"))
+			status.SetType(ssa.CreateBooleanType())
+			return []ssa.Value{rec, status}, true
+		}
+	}
+
+	p, ok := expr.PrimaryExpr().(*gol.PrimaryExprContext)
+	if !ok || p == nil || p.PrimaryExpr() == nil {
+		return nil, false
+	}
+
+	// 2. Type assertion: `v, ok := x.(T)` (never mutates x's type!)
+	if ta := p.TypeAssertion(); ta != nil {
+		tctx := ta.(*gol.TypeAssertionContext).Type_()
+		if tctx == nil {
+			return nil, false
+		}
+		rv, _ := b.buildPrimaryExpression(p.PrimaryExpr().(*gol.PrimaryExprContext), false)
+		ssatyp := b.buildType(tctx.(*gol.Type_Context))
+		switch staticTypeAssertMatch(rv, ssatyp) {
+		case -1:
+			return []ssa.Value{b.GetDefaultValue(ssatyp), b.EmitConstInst(false)}, true
+		case 1:
+			return []ssa.Value{b.evalSingleTypeAssertion(rv, ssatyp), b.EmitConstInst(true)}, true
+		default:
+			status := b.EmitUndefined(b.nextGoStableName("assert_ok"))
+			status.SetType(ssa.CreateBooleanType())
+			return []ssa.Value{b.evalSingleTypeAssertion(rv, ssatyp), status}, true
+		}
+	}
+
+	// 3. Map index: `v, ok := m[k]`
+	if idx := p.Index(); idx != nil {
+		rv, _ := b.buildPrimaryExpression(p.PrimaryExpr().(*gol.PrimaryExprContext), false)
+		index := b.buildIndexExpression(idx.(*gol.IndexContext))
+		if rv == nil || rv.GetType() == nil {
+			return nil, false
+		}
+		objTyp := ssa.UnderlyingObjectType(rv.GetType())
+		if objTyp == nil || objTyp.GetTypeKind() != ssa.MapTypeKind {
+			return nil, false
+		}
+		val, okVal := b.evalMapCommaOk(rv, index, objTyp)
+		return []ssa.Value{val, okVal}, true
+	}
+
+	return nil, false
+}
+
+func (b *astbuilder) evalMapCommaOk(rv, index ssa.Value, mapTyp *ssa.ObjectType) (ssa.Value, ssa.Value) {
+	var elemTyp ssa.Type = ssa.CreateAnyType()
+	if mapTyp != nil && mapTyp.FieldType != nil {
+		elemTyp = mapTyp.FieldType
+	}
+	// Statically resolve constant key lookup on a local non-escaped Make map
+	// when no dynamic-key write or external mutation could have added/removed it.
+	if mk, isMake := ssa.ToMake(rv); isMake && mk != nil && mk.GetBlock() == b.CurrentBlock && !mk.Masked() {
+		if keyConst, isConst := ssa.ToConstInst(index); isConst && keyConst != nil {
+			dynamicOrEscaped := false
+			for _, u := range mk.GetUsers() {
+				if c, ok := ssa.ToCall(u); ok && c != nil {
+					dynamicOrEscaped = true
+					break
+				}
+			}
+			pairs := mk.GetMemberPairs()
+			for _, pair := range pairs {
+				if pair.Key != nil {
+					if _, kc := ssa.ToConstInst(pair.Key); !kc {
+						dynamicOrEscaped = true
+						break
+					}
+				}
+			}
+			if !dynamicOrEscaped {
+				// Look up concrete entry in current scope / member pairs.
+				if existing, found := ssa.GetLatestMemberByKey(mk, index); found && !utils.IsNil(existing) {
+					if _, isUndef := ssa.ToUndefined(existing); !isUndef {
+						return b.ReadMemberCallValue(rv, index), b.EmitConstInst(true)
+					}
+				}
+				return b.GetDefaultValue(elemTyp), b.EmitConstInst(false)
+			}
+		}
+	}
+	val := b.ReadMemberCallValue(rv, index)
+	status := b.EmitUndefined(b.nextGoStableName("map_ok"))
+	status.SetType(ssa.CreateBooleanType())
+	return val, status
 }
 
 func isGoStringsBuilder(typ ssa.Type) bool {

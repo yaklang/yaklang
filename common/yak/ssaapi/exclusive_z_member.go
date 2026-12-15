@@ -283,13 +283,25 @@ func (v *Value) returnedMember(result, key ssa.Value) (ssa.Value, bool) {
 // The object stack for f()[i][j] holds the read of f()[i] on top of
 // the read of its child. Only consume a child if the owners line up.
 func (v *Value) projectedReturn(actx *AnalyzeContext, result ssa.Value, key *Value) *Value {
+	typedResult := result
+	for depth := 0; depth < 8; depth++ {
+		tc, ok := ssa.ToTypeCast(result)
+		if !ok || tc == nil || tc.Value <= 0 {
+			break
+		}
+		inner, ok := actx.getResolvedValue(tc, tc.Value)
+		if !ok || utils.IsNil(inner) || inner.GetId() == result.GetId() {
+			break
+		}
+		result = inner
+	}
 	if actx.HasUntilNode() && v.runtimeCtx != nil {
 		if site, ok := v.GetContextValue(ANALYZE_RUNTIME_CTX_TOPDEF_CALL_ENTRY); ok && site != nil {
 			if selected := site.returnedSequenceElement(nil, key.getValue()); selected != nil {
 				return v.NewValue(selected)
 			}
 			if actual := actx.returnedArgument(result, site); actual != nil {
-				if target := goReturnedRecord(actual, result, site); target != nil && ssa.GetKeyString(key.getValue()) != "@value" && ssa.GetKeyString(key.getValue()) != "@pointer" {
+				if target := goReturnedRecord(actual, typedResult, site); target != nil && ssa.GetKeyString(key.getValue()) != "@value" && ssa.GetKeyString(key.getValue()) != "@pointer" {
 					result = target
 				} else if _, present := v.returnedMember(actual, key.getValue()); present {
 					if v.ParentProgram == nil || v.ParentProgram.GetLanguage() != ssaconfig.GO || actx._objectStack.Len() <= 1 {

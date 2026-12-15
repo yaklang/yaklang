@@ -486,6 +486,9 @@ func TestYaklangBasic_CFG_Break(t *testing.T) {
 	})
 
 	t.Run("test while with break", func(t *testing.T) {
+		// Unconditional break makes the loop latch unreachable (SSA-03): the
+		// first iteration sees i==1 (never 2), and the loop exit joins the
+		// break path (i==2) with the zero-trip condition-false path (i==1).
 		CheckJavaPrintlnValue(`
 		i = 1;
 		while(i<10) { 
@@ -495,8 +498,8 @@ func TestYaklangBasic_CFG_Break(t *testing.T) {
 		    println(i);
 		}
 		println(i);`, []string{
-			"phi(i)[1,2]",
-			"phi(i)[2,phi(i)[1,2]]",
+			"1",
+			"phi(i)[2,1]",
 		}, t)
 	})
 

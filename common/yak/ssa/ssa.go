@@ -494,6 +494,14 @@ type Function struct {
 	// function side effects
 	SideEffects       []*FunctionSideEffect
 	SideEffectsReturn []map[*Variable]*FunctionSideEffect
+	// allCandidateSideEffects retains every side-effect template written in
+	// this function so early returns do not discard writes from dominating
+	// blocks before later exits are recorded. Cleared by Finish.
+	allCandidateSideEffects []*FunctionSideEffect
+	// sideEffectReturnExits records per-exit side effects keyed by canonical
+	// storage location (distinguishing fields on the same captured object) so
+	// Finish can compute path-sensitive must-vs-may write summaries. Cleared by Finish.
+	sideEffectReturnExits []map[sideEffectLocKey]*FunctionSideEffect
 	// SideEffectReturnSites is the scope-free copy of SideEffectsReturn.
 	// SetReturnSideEffects appends one entry per recorded side effect, and
 	// Finish releases SideEffectsReturn because its Variable keys retain the
@@ -821,6 +829,7 @@ func (p *Phi) MarkLoopCarriedEdge(index int) {
 		}
 	}
 	p.LoopCarriedEdges = append(p.LoopCarriedEdges, int64(index))
+	p.markPersistenceDirty()
 }
 
 // IsLoopCarriedEdge reports whether Edge[index] is a folded "unchanged" edge.

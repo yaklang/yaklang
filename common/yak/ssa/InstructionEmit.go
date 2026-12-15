@@ -930,9 +930,77 @@ func (f *FunctionBuilder) EmitPhi(name string, vs Values) *Phi {
 func (f *FunctionBuilder) SetReturnSideEffects() {
 	defer f.Function.markPersistenceDirty()
 	SideEffectsReturn := make(map[*Variable]*FunctionSideEffect)
+	exitLocEffects := make(map[sideEffectLocKey]*FunctionSideEffect)
 	scope := f.CurrentBlock.ScopeTable
 
-	for _, se := range f.SideEffects {
+	// Merge any newly recorded side effects into the function's candidate list
+	// so dominating writes remain visible at subsequent return exits.
+	if len(f.SideEffects) > 0 {
+		seen := make(map[*FunctionSideEffect]struct{}, len(f.allCandidateSideEffects))
+		for _, existing := range f.allCandidateSideEffects {
+			seen[existing] = struct{}{}
+		}
+		for _, se := range f.SideEffects {
+			if se == nil {
+				continue
+			}
+			if _, ok := seen[se]; !ok {
+				seen[se] = struct{}{}
+				f.allCandidateSideEffects = append(f.allCandidateSideEffects, se)
+			}
+		}
+	}
+
+	candidates := f.allCandidateSideEffects
+	if len(candidates) == 0 {
+		candidates = f.SideEffects
+	}
+
+	blockCanReach := func(src, dst *BasicBlock) bool {
+		if src == nil || dst == nil {
+			return true
+		}
+		if src == dst || src.GetId() == dst.GetId() {
+			return true
+		}
+		visited := map[int64]bool{dst.GetId(): true}
+		queue := []*BasicBlock{dst}
+		for len(queue) > 0 {
+			cur := queue[0]
+			queue = queue[1:]
+			for _, pid := range cur.Preds {
+				if pid == 0 {
+					continue
+				}
+				if pid == src.GetId() {
+					return true
+				}
+				if !visited[pid] {
+					visited[pid] = true
+					if raw, ok := f.GetValueById(pid); ok {
+						if pred, ok := ToBasicBlock(raw); ok && pred != nil {
+							queue = append(queue, pred)
+						}
+					}
+				}
+			}
+		}
+		return false
+	}
+
+	scopeIsAncestor := func(anc, desc ScopeIF) bool {
+		if utils.IsNil(anc) || utils.IsNil(desc) {
+			return false
+		}
+		for cur := desc; !utils.IsNil(cur); cur = cur.GetParent() {
+			if cur == anc {
+				return true
+			}
+		}
+		return false
+	}
+
+	for _, se := range candidates {
 		if se == nil {
 			continue
 		}
@@ -941,11 +1009,26 @@ func (f *FunctionBuilder) SetReturnSideEffects() {
 		copied := *se
 		ser := &copied
 
-		if variable := scope.ReadVariable(se.Name); variable != nil {
+		var scopeVar ssautil.VersionedIF[Value]
+		if !utils.IsNil(scope) {
+			scopeVar = scope.ReadVariable(se.Name)
+		}
+		// When this side effect was recorded by a write inside THIS function,
+		// skip it at exits that are not reachable from se.writtenBlock (e.g.
+		// an early return in a sibling branch). Also accept lexical ancestor
+		// scopes because IfBuilder may evaluate a branch body before linking
+		// its CFG entry edge.
+		if se.writtenBlock != nil && se.writtenBlock.GetFunc() == f.Function {
+			if !blockCanReach(se.writtenBlock, f.CurrentBlock) && !scopeIsAncestor(se.writtenBlock.ScopeTable, scope) {
+				continue
+			}
+		}
+
+		if scopeVar != nil {
 			if find, bind := scope.ReadVariableFromLinkSideEffect(se.Name); find != nil && bind == se.Variable {
 				value = find.GetValue()
 			} else {
-				value = variable.GetValue()
+				value = scopeVar.GetValue()
 			}
 			// Classify the instruction itself even if the scope reloaded its ID.
 			if !utils.IsNil(value) && value.GetOpcode() != SSAOpcodeSideEffect && value.GetOpcode() != SSAOpcodeFreeValue {
@@ -956,11 +1039,11 @@ func (f *FunctionBuilder) SetReturnSideEffects() {
 			}
 		}
 		variable := se.Variable
+		ser.storeOrder = len(f.SideEffectReturnSites) + 1
 		if ser.isPointee() {
 			// A later store replaces an earlier one to the same formal.
 			// Different formals can alias at a call site, so retain source
 			// order even if the assigned values were defined in reverse.
-			ser.storeOrder = len(f.SideEffectReturnSites) + 1
 			if target := GetFristLocalVariableFromScopeAndParent(scope, se.Name); target != nil {
 				variable = target
 				if member, ok := ToParameterMember(target.GetValue()); ok {
@@ -983,6 +1066,7 @@ func (f *FunctionBuilder) SetReturnSideEffects() {
 		}
 
 		SideEffectsReturn[variable] = ser
+		exitLocEffects[makeSideEffectLocKey(variable, ser)] = ser
 		variableName := ""
 		if variable != nil {
 			variableName = variable.GetName()
@@ -997,6 +1081,7 @@ func (f *FunctionBuilder) SetReturnSideEffects() {
 	}
 	f.SideEffects = nil
 	f.SideEffectsReturn = append(f.SideEffectsReturn, SideEffectsReturn)
+	f.sideEffectReturnExits = append(f.sideEffectReturnExits, exitLocEffects)
 }
 
 func (f *FunctionBuilder) SwitchFreevalueInSideEffect(name string, se *SideEffect, scopeif ...ScopeIF) *SideEffect {

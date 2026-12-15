@@ -173,6 +173,8 @@ type singleFileBuilder struct {
 	collectionBlock     *ssa.BasicBlock
 	localCollections    map[int64]*javaLocalCollection
 	localTypes          *javaLocalType
+	tryStack            []*javaTryFrame
+	controlTargets      []javaControlTarget
 }
 
 // forkForLazyBuild gives a deferred task its own mutable frontend state. A
@@ -191,6 +193,8 @@ func (b *singleFileBuilder) forkForLazyBuild() *singleFileBuilder {
 	fork.nonNullResults = nil
 	fork.collectionBlock = nil
 	fork.localCollections = nil
+	fork.tryStack = nil
+	fork.controlTargets = nil
 	fork.constMap = make(map[string]ssa.Value, len(b.constMap))
 	for key, value := range b.constMap {
 		fork.constMap[key] = value
