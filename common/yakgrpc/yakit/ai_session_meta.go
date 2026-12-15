@@ -17,36 +17,34 @@ import (
 )
 
 const aiSessionMetaMigrationKey = "yakit.ai_session_meta.migrated.v1"
-const defaultAISessionTitle = "<未命名>"
+const DefaultAISessionTitle = "<未命名>"
+const defaultAISessionTitle = DefaultAISessionTitle
+const fallbackAISessionTitleMaxRunes = 50
 const emptyRelatedRuntimeIDsJSON = "[]"
+
+// IsDefaultAISessionTitle reports whether title is empty or the uninitialized
+// "<未命名>" placeholder.
+func IsDefaultAISessionTitle(title string) bool {
+	trimmed := strings.TrimSpace(title)
+	return trimmed == "" || trimmed == defaultAISessionTitle
+}
+
+// FormatFallbackAISessionTitle normalizes and truncates raw user input into a
+// concise display title suitable as a provisional fallback when AI title
+// summarization is disabled, skipped, or fails.
+func FormatFallbackAISessionTitle(userInput string) string {
+	normalized := normalizeTitle(userInput)
+	if normalized == "" || normalized == defaultAISessionTitle {
+		return ""
+	}
+	return truncateTitle(normalized, fallbackAISessionTitleMaxRunes)
+}
 
 // RegisterAIAgentSession ensures project DB has a row for a yak/aim ReAct session id.
 // source is optional (e.g. yak, cli) and is written when the session row is first created.
 func RegisterAIAgentSession(db *gorm.DB, sessionID string, source ...string) error {
-	if db == nil {
-		return utils.Errorf("database is nil")
-	}
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		return utils.Errorf("session_id is empty")
-	}
-	record, err := CreateOrUpdateAISessionMeta(db, sessionID, defaultAISessionTitle)
-	if err != nil {
-		return err
-	}
-	src := ""
-	if len(source) > 0 {
-		src = strings.TrimSpace(source[0])
-	}
-	if src == "" || record == nil {
-		return nil
-	}
-	if strings.TrimSpace(record.Source) != "" {
-		return nil
-	}
-	return db.Model(&schema.AISession{}).
-		Where("session_id = ?", sessionID).
-		UpdateColumn("source", src).Error
+	_, err := EnsureAISessionMeta(db, sessionID, source...)
+	return err
 }
 
 func CreateOrUpdateAISessionMeta(db *gorm.DB, sessionID, title string) (*schema.AISession, error) {
@@ -779,6 +777,42 @@ func IsAISessionTitleInitialized(db *gorm.DB, sessionID string) (bool, error) {
 		return false, err
 	}
 	return meta.TitleInitialized, nil
+}
+
+// InitAISessionFallbackTitleIfNeeded writes a provisional title derived from
+// the first user input only when the session has not yet been initialized and
+// still holds an empty or "<未命名>" placeholder title.
+//
+// It intentionally keeps title_initialized=false so that:
+//   - subsequent turns do not overwrite the first user input fallback, and
+//   - a later AI title summarization (including after switching from single-model
+//     to multi-model mode) can still upgrade the title via InitAISessionTitleIfNeeded.
+func InitAISessionFallbackTitleIfNeeded(db *gorm.DB, sessionID, userInput string) (string, bool, error) {
+	if db == nil {
+		return "", false, utils.Errorf("database is nil")
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return "", false, utils.Errorf("session_id is empty")
+	}
+	title := FormatFallbackAISessionTitle(userInput)
+	if title == "" {
+		return "", false, nil
+	}
+
+	result := db.Model(&schema.AISession{}).
+		Where(
+			"session_id = ? AND (title_initialized = ? OR title_initialized IS NULL) AND (title = '' OR title IS NULL OR title = ?)",
+			sessionID, false, defaultAISessionTitle,
+		).
+		Updates(map[string]any{
+			"title":             title,
+			"title_initialized": false,
+		})
+	if result.Error != nil {
+		return "", false, result.Error
+	}
+	return title, result.RowsAffected > 0, nil
 }
 
 // InitAISessionTitleIfNeeded sets title only when title_initialized is false.

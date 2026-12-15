@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/yaklang/yaklang/common/ai"
@@ -125,6 +126,9 @@ type ReAct struct {
 	attachedFileMonitors   map[string]*attachedFileMonitor
 
 	miniAITaskRegistry *MiniAITaskRegistry
+
+	sessionTitleGenerating      atomic.Bool
+	sessionTitleFallbackEmitted atomic.Bool
 }
 
 func (r *ReAct) SetCurrentTask(task aicommon.AIStatefulTask) {
@@ -503,16 +507,28 @@ func NewReAct(opts ...aicommon.ConfigOption) (*ReAct, error) {
 	return react, nil
 }
 
-// restoreInitializedSessionTitle restores only a real, durable session title.
-// New session metadata deliberately contains the non-empty "<未命名>" placeholder
-// with TitleInitialized=false. Treating that placeholder as a generated title
-// sets sessionTitleGeneratedKey too early and permanently skips title generation
-// for the first user input.
+// restoreInitializedSessionTitle restores a persisted session title into the
+// runtime config.
+//   - Durable titles (TitleInitialized=true) mark sessionTitleGeneratedKey so
+//     AI title summarization will not overwrite them.
+//   - Provisional fallback titles (TitleInitialized=false, non-placeholder) are
+//     restored into runtime config without marking sessionTitleGeneratedKey, so
+//     later AI summarization (e.g. after switching to multi-model mode) can still
+//     replace them.
+//   - The "<未命名>" placeholder (TitleInitialized=false) is ignored completely.
 func (r *ReAct) restoreInitializedSessionTitle(meta *schema.AISession) bool {
-	if r == nil || r.config == nil || meta == nil || !meta.TitleInitialized {
+	if r == nil || r.config == nil || meta == nil {
 		return false
 	}
 	title := strings.TrimSpace(meta.Title)
+	if !meta.TitleInitialized {
+		if yakit.IsDefaultAISessionTitle(title) {
+			return false
+		}
+		r.config.SetConfig("session_title", title)
+		r.config.SetSessionTitle(title)
+		return false
+	}
 	if title == "" {
 		return false
 	}
