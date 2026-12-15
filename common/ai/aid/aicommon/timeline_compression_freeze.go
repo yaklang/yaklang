@@ -222,8 +222,11 @@ func (m *Timeline) promptBlocksLocked(excludeToolCache bool, onlyUserInput bool,
 			if promoteUserInput || !isTimelineUserInput(item) {
 				op = timelinePromotionForItem(item)
 			}
+			// Lightweight prompts need the same live workspace overrides as full
+			// prompts, or they keep using the previous frozen workspace after a move.
 			if onlyUserInput && (op == nil || (op.Kind != TimelinePromotedKindUserInput &&
-				op.Kind != TimelinePromotedKindEvidence && op.Kind != TimelinePromotedKindSkillContent && op.Kind != TimelinePromotedKindReportedRisk)) {
+				op.Kind != TimelinePromotedKindEvidence && op.Kind != TimelinePromotedKindSkillContent &&
+				op.Kind != TimelinePromotedKindReportedRisk && op.Kind != TimelinePromotedKindAIWorkSpace)) {
 				continue
 			}
 			if op != nil {

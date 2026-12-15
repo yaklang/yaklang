@@ -183,3 +183,64 @@ func TestManageAIWorkSpacePreservesDefaultAndClearsMissingBinding(t *testing.T) 
 		})
 	}
 }
+
+func TestManageAIWorkSpaceJoinMoveAndRestore(t *testing.T) {
+	db := newAIWorkSpaceMonitorTestDB(t)
+	require.NoError(t, db.AutoMigrate(&schema.AISession{}).Error)
+	require.NoError(t, db.Create(&schema.AISession{SessionID: "SessionA"}).Error)
+	source := &schema.AIWorkSpace{Name: "WorkspaceA"}
+	source.SetDirectories([]string{"/previous"})
+	target := &schema.AIWorkSpace{Name: "WorkspaceB"}
+	target.SetDirectories([]string{"/new-primary", "/new-secondary"})
+	require.NoError(t, yakit.CreateAIWorkSpace(db, source))
+	require.NoError(t, yakit.CreateAIWorkSpace(db, target))
+	provider := func() *gorm.DB { return db }
+	newConfig := func() *Config {
+		return NewTestConfig(context.Background(), WithPersistentSessionId("SessionA"),
+			WithAIWorkSpaceMonitorDB(provider), WithAIWorkSpaceSessionDB(provider))
+	}
+	cfg, observer := newConfig(), newConfig()
+	require.True(t, observer.StartAIWorkSpaceMonitor())
+	t.Cleanup(observer.StopAIWorkSpaceMonitor)
+	artifacts := t.TempDir()
+	cfg.SetWorkDir(artifacts)
+	joined, err := cfg.ManageAIWorkSpace("join", source.Name, nil)
+	require.NoError(t, err)
+	require.Equal(t, aiWorkSpaceSnapshot(source), joined)
+	require.Equal(t, joined, cfg.Timeline.CurrentAIWorkSpaceSnapshot())
+	waitForAIWorkSpaceTimeline(t, 2*time.Second, func() bool {
+		return aiWorkSpaceSnapshotEqual(joined, observer.Timeline.CurrentAIWorkSpaceSnapshot())
+	})
+	cfg.Timeline.FreezeAll()
+	_, err = cfg.ManageAIWorkSpace("move", "unknown", nil)
+	require.ErrorIs(t, err, yakit.ErrAIWorkSpaceTargetNotFound)
+	require.Equal(t, joined, cfg.Timeline.CurrentAIWorkSpaceSnapshot())
+	require.Empty(t, RenderTimelineFrozenOpen(cfg.Timeline).Open)
+
+	moved, err := cfg.ManageAIWorkSpace("move", target.Name, nil)
+	require.NoError(t, err)
+	require.Equal(t, aiWorkSpaceSnapshot(target), moved)
+	require.Equal(t, moved.ID, cfg.GetAIWorkSpaceID())
+	require.Equal(t, moved, cfg.Timeline.CurrentAIWorkSpaceSnapshot())
+	require.Equal(t, artifacts, cfg.GetOrCreateWorkDir())
+	waitForAIWorkSpaceTimeline(t, 2*time.Second, func() bool {
+		return observer.GetAIWorkSpaceID() == moved.ID && aiWorkSpaceSnapshotEqual(moved, observer.Timeline.CurrentAIWorkSpaceSnapshot())
+	})
+	blocks := RenderTimelineFrozenOpen(cfg.Timeline)
+	require.Contains(t, blocks.AIWorkSpaceContext, "/previous")
+	require.Contains(t, blocks.Open, "TOMBSTONE")
+	require.Contains(t, blocks.Open, "primary directory: /new-primary")
+	_, err = cfg.ManageAIWorkSpace("move", target.Name, nil)
+	require.NoError(t, err)
+	require.Equal(t, blocks.Open, RenderTimelineFrozenOpen(cfg.Timeline).Open)
+
+	cfg.Timeline.FreezeAll()
+	raw, err := MarshalTimeline(cfg.Timeline)
+	require.NoError(t, err)
+	restored, err := UnmarshalTimeline(raw)
+	require.NoError(t, err)
+	require.Equal(t, moved, restored.CurrentAIWorkSpaceSnapshot())
+	clean := RenderTimelineFrozenOpen(restored).AIWorkSpaceContext
+	require.NotContains(t, clean, "/previous")
+	require.Contains(t, clean, "directories:\n- /new-primary\n- /new-secondary")
+}

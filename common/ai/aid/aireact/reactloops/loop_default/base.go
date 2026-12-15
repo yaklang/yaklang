@@ -66,9 +66,17 @@ func resolveMaxIterations(cfg aicommon.AICallerConfigIf) int {
 
 func buildDefaultReactiveDataBuilder() reactloops.ReActLoopOption {
 	return reactloops.WithReactiveDataBuilder(func(loop *reactloops.ReActLoop, feedbacker *bytes.Buffer, nonce string) (string, error) {
+		feedback := feedbacker.String()
+		// Native tool results already carry the choices in the conversation.
+		// Text feedback alone would lose them after one independent action.
+		if !loop.FunctionCallModeEnabled() {
+			if pending := loop.PendingWorkspaceSelection(loop.GetCurrentTask()); pending != "" && !strings.Contains(feedback, pending) {
+				feedback += "\n" + pending
+			}
+		}
 		renderMap := map[string]any{
 			"Nonce":            nonce,
-			"FeedbackMessages": feedbacker.String(),
+			"FeedbackMessages": feedback,
 		}
 		return utils.RenderTemplate(reactiveDataTemplate, renderMap)
 	})
@@ -108,14 +116,17 @@ func NewLoop(name string, r aicommon.AIInvokeRuntime, opts ...reactloops.ReActLo
 				// model summary here delays the root task's terminal event.
 				return
 			}
-			if strings.TrimSpace(loop.Get("intent_hint")) == "simple_query" {
+			pending := loop.PendingWorkspaceSelection(task)
+			if pending == "" && strings.TrimSpace(loop.Get("intent_hint")) == "simple_query" {
 				log.Infof("iteration %d: simple query task, skip post-iteration summary", iteration)
 				return
 			}
 
-			directlySummary, _ := loop.GetInvoker().DirectlyAnswer(
-				task.GetContext(), buildPostSummaryPrompt(task.GetUserInput()), nil, nil,
-			)
+			query := buildPostSummaryPrompt(task.GetUserInput())
+			if pending != "" {
+				query = "本轮工作区归属未变。答复中列出候选名称和 ID，没有候选则直接说明，等待用户下一轮指示。\n" + pending + "\n" + query
+			}
+			directlySummary, _ := loop.GetInvoker().DirectlyAnswer(task.GetContext(), query, nil, nil)
 			if directlySummary != "" {
 				loop.GetInvoker().AddToTimeline("final_summary", directlySummary)
 			}
