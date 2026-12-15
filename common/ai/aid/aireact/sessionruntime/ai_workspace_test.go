@@ -52,11 +52,31 @@ func TestReActSessionRuntimeKeepsExistingWorkSpaceBinding(t *testing.T) {
 	t.Cleanup(func() { _ = connection.Close() })
 
 	cfg := connection.(*reActConnection).react.GetConfig().(*aicommon.Config)
-	require.EqualValues(t, bound.ID, cfg.AIWorkSpaceID, "the durable binding must win over a reconnect request")
+	require.EqualValues(t, bound.ID, cfg.GetAIWorkSpaceID(), "the durable binding must win over a reconnect request")
 
 	meta, err := yakit.GetAISessionMetaBySessionID(projectDB, sessionID)
 	require.NoError(t, err)
 	require.EqualValues(t, bound.ID, meta.WorkSpaceID)
+
+	// An explicit move wins even if the client reconnects with the old ID.
+	target := &schema.AIWorkSpace{Name: "existing-workspace"}
+	target.SetDirectories([]string{})
+	require.NoError(t, yakit.CreateAIWorkSpace(profileDB, target))
+	moved, err := cfg.ManageAIWorkSpace("move", target.Name, nil)
+	require.NoError(t, err)
+	require.EqualValues(t, target.ID, moved.ID)
+	require.NoError(t, connection.Close())
+	reconnected, err := runtime.connectWithOptions(ctx, ConnectRequest{StartParams: &ypb.AIStartParams{
+		TimelineSessionID:    sessionID,
+		WorkSpaceId:          int64(bound.ID),
+		DisableAISearchForge: true,
+	}}, nil, false, options...)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reconnected.Close() })
+	restored := reconnected.(*reActConnection).react.GetConfig().(*aicommon.Config)
+	require.NotSame(t, cfg, restored)
+	require.Equal(t, moved.ID, restored.GetAIWorkSpaceID())
+	require.Equal(t, moved, restored.Timeline.CurrentAIWorkSpaceSnapshot())
 }
 
 func TestReActSessionRuntimeProvidesProfileDBToWorkspaceMonitor(t *testing.T) {

@@ -511,6 +511,7 @@ func (r *ReActLoop) getRenderValues() (string, map[string]any, error) {
 	if r.actions != nil {
 		_, hasLoadCap := r.actions.Get(schema.AI_REACT_LOOP_ACTION_LOAD_CAPABILITY)
 		info["HasLoadCapability"] = hasLoadCap
+		info["HasManageWorkspace"] = r.actions.Have("manage_workspace") && r.actionAllowed("manage_workspace")
 	}
 
 	return temp, info, nil
@@ -1043,6 +1044,23 @@ func (r *ReActLoop) GetInt(k string) int {
 		return utils.InterfaceToInt(resultRaw)
 	}
 	return 0
+}
+
+// Keep unresolved choices available through independent work and the final
+// answer. They are task-local feedback, never a workspace snapshot.
+const pendingWorkspaceSelection = "workspace_selection_pending:"
+
+func (r *ReActLoop) SetPendingWorkspaceSelection(task aicommon.AIStatefulTask, choices string) {
+	if task != nil {
+		r.Set(pendingWorkspaceSelection+task.GetUUID(), choices)
+	}
+}
+
+func (r *ReActLoop) PendingWorkspaceSelection(task aicommon.AIStatefulTask) string {
+	if task == nil {
+		return ""
+	}
+	return r.Get(pendingWorkspaceSelection + task.GetUUID())
 }
 
 // SubAgentDepthLoopVar is the loop variable recording how deep the current

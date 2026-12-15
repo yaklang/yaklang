@@ -157,7 +157,7 @@ func TestAIWorkSpaceTimelineDeleteKeepsRunningSessionUnbound(t *testing.T) {
 
 	blocks := RenderTimelineFrozenOpen(tl)
 	require.Contains(t, blocks.Open, "TOMBSTONE")
-	require.Contains(t, blocks.Open, "不会切换到其他工作区")
+	require.Contains(t, blocks.Open, "若无新快照则会话未绑定")
 
 	tl.FreezeAll()
 	require.Empty(t, RenderTimelineFrozenOpen(tl).AIWorkSpaceContext)

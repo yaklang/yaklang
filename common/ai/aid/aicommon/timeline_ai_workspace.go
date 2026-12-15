@@ -174,7 +174,7 @@ func (m *Timeline) ApplyAIWorkSpaceSnapshot(timelineID int64, snapshot *AIWorkSp
 	current := m.CurrentAIWorkSpaceSnapshot()
 	if current != nil && current.ID != snapshot.ID {
 		// Never silently switch identity through an update notification.
-		// Explicit creation clears the stale workspace state before applying this.
+		// An explicit move retires the previous identity before applying this.
 		return false
 	}
 	if aiWorkSpaceSnapshotEqual(current, snapshot) {
@@ -251,7 +251,7 @@ func timelineAIWorkSpaceOpenPrompt(op *PromotableTimelineItem) string {
 	}
 	nonce := StablePromptNonce("ai-workspace-open", fmt.Sprint(op.ID))
 	if op.Operation == TimelinePromotedOperationDelete {
-		return fmt.Sprintf("<|AI_WORKSPACE_DELTA_%s|>\n[workspace_delta]\nworkspace: %s\n[TOMBSTONE] 该工作区已从本会话上下文移除；本会话不会切换到其他工作区，除非显式创建并绑定新工作区。\n<|AI_WORKSPACE_DELTA_END_%s|>",
+		return fmt.Sprintf("<|AI_WORKSPACE_DELTA_%s|>\n[workspace_delta]\nworkspace: %s\n[TOMBSTONE] 该工作区已从本会话上下文移除，旧目录不再适用。以此后的最新工作区快照为准，若无新快照则会话未绑定。\n<|AI_WORKSPACE_DELTA_END_%s|>",
 			nonce, op.Key, nonce)
 	}
 	payload, ok := decodeAIWorkSpaceTimelinePayload(op)
@@ -319,7 +319,7 @@ func renderAIWorkSpaceCleanStatePayload(payload *aiWorkSpaceTimelinePayload, non
 	var buf strings.Builder
 	fmt.Fprintf(&buf, "<|AI_WORKSPACE_CONTEXT_%s|>\n", nonce)
 	buf.WriteString("== Frozen AI Workspace State (from Timeline) ==\n")
-	buf.WriteString("If Timeline Open contains a newer workspace_delta, use its complete directory state instead of this base state.\n")
+	buf.WriteString("A newer workspace_initial or workspace_delta in Timeline Open supersedes this base state.\n")
 	fmt.Fprintf(&buf, "workspace: %s (id: %d)\n", payload.Name, payload.WorkspaceID)
 	if len(payload.Directories) > 0 {
 		fmt.Fprintf(&buf, "primary directory: %s\n", payload.Directories[0])

@@ -222,6 +222,76 @@ func GetAIWorkSpaceByID(db *gorm.DB, id int64) (*schema.AIWorkSpace, error) {
 	return &workspace, nil
 }
 
+// AIWorkSpaceChoice deliberately omits other workspaces' directory paths.
+type AIWorkSpaceChoice struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+func ListAIWorkSpaceChoices(db *gorm.DB) ([]AIWorkSpaceChoice, error) {
+	if db == nil {
+		return nil, utils.Error("workspace database is unavailable")
+	}
+	choices := make([]AIWorkSpaceChoice, 0)
+	err := db.Model(&schema.AIWorkSpace{}).Select("id, name").Order("id ASC").Scan(&choices).Error
+	return choices, err
+}
+
+// Only explicit workspace actions can replace a binding. A stale request must
+// not overwrite a concurrent change or recreate a deleted session.
+func changeAISessionWorkSpace(db *gorm.DB, sessionID string, expectedID, targetID int64) error {
+	query := db.Model(&schema.AISession{}).
+		Where("session_id = ? AND COALESCE(work_space_id, 0) = ?", strings.TrimSpace(sessionID), expectedID)
+	if expectedID == targetID {
+		// Check the precondition even for a no-op, without publishing a change.
+		return query.Select("id").First(&schema.AISession{}).Error
+	}
+	result := query.UpdateColumn("work_space_id", targetID)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return utils.Error("session workspace binding changed; reload before retrying")
+	}
+	schema.NotifyAIWorkSpaceChanged()
+	return nil
+}
+
+var ErrAIWorkSpaceTargetNotFound = errors.New("specify an existing workspace by exact name or ID")
+
+// MoveAISessionWorkSpace resolves an existing target by exact name or ID.
+// When both are supplied they must still identify the same workspace.
+func MoveAISessionWorkSpace(projectDB, profileDB *gorm.DB, sessionID string, expectedID, targetID int64, name string) (*schema.AIWorkSpace, error) {
+	if projectDB == nil || profileDB == nil {
+		return nil, utils.Error("session and workspace databases are required")
+	}
+	name = strings.TrimSpace(name)
+	if strings.TrimSpace(sessionID) == "" || expectedID < 0 {
+		return nil, utils.Error("invalid session or workspace binding")
+	}
+	if targetID < 0 || (targetID == 0 && name == "") {
+		return nil, ErrAIWorkSpaceTargetNotFound
+	}
+	query := profileDB.Model(&schema.AIWorkSpace{})
+	if targetID > 0 {
+		query = query.Where("id = ?", targetID)
+	}
+	if name != "" {
+		query = query.Where("name = ?", name)
+	}
+	var target schema.AIWorkSpace
+	if err := query.First(&target).Error; err != nil {
+		if gorm.IsRecordNotFoundError(err) {
+			return nil, ErrAIWorkSpaceTargetNotFound
+		}
+		return nil, utils.Errorf("find target workspace: %w", err)
+	}
+	if err := changeAISessionWorkSpace(projectDB, sessionID, expectedID, int64(target.ID)); err != nil {
+		return nil, err
+	}
+	return &target, nil
+}
+
 // CreateAISessionWorkSpace creates a dedicated workspace for an unbound
 // session. Ordinary start/attach requests still cannot replace an existing
 // binding. The compare-and-swap prevents concurrent requests from moving the
@@ -239,21 +309,14 @@ func CreateAISessionWorkSpace(projectDB, profileDB *gorm.DB, sessionID string, e
 		return utils.Error("session workspace binding changed; reload before creating a workspace")
 	}
 	if expectedID > 0 {
-		return utils.Error("session already has a workspace; update it instead")
+		return utils.Error("session already has a workspace; use move to switch or update to edit it")
 	}
 	if err := CreateAIWorkSpace(profileDB, workspace); err != nil {
 		return err
 	}
-	result := projectDB.Model(&schema.AISession{}).
-		Where("session_id = ? AND COALESCE(work_space_id, 0) = ?", strings.TrimSpace(sessionID), expectedID).
-		UpdateColumn("work_space_id", int64(workspace.ID))
-	if result.Error == nil && result.RowsAffected == 1 {
-		schema.NotifyAIWorkSpaceChanged()
-		return nil
-	}
-	bindErr := result.Error
+	bindErr := changeAISessionWorkSpace(projectDB, sessionID, expectedID, int64(workspace.ID))
 	if bindErr == nil {
-		bindErr = utils.Error("session workspace binding changed while creating workspace")
+		return nil
 	}
 	if err := profileDB.Unscoped().Delete(workspace).Error; err != nil {
 		return utils.Errorf("bind workspace failed: %v; cleanup workspace %d failed: %v", bindErr, workspace.ID, err)

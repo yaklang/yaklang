@@ -28,7 +28,7 @@ func (c *Config) aiWorkSpaceBindingDatabase() *gorm.DB {
 	return c.GetDB()
 }
 
-// Called under aiWorkSpaceStateMu. Configs forked before explicit creation and
+// Called under aiWorkSpaceStateMu. Configs forked before a binding change and
 // restored timelines also follow the session column, including an explicit unbind.
 func (c *Config) syncAIWorkSpaceBinding() error {
 	db := c.aiWorkSpaceBindingDatabase()
@@ -45,20 +45,41 @@ func (c *Config) syncAIWorkSpaceBinding() error {
 	if err != nil {
 		return err
 	}
-	if current := c.Timeline.CurrentAIWorkSpaceSnapshot(); current != nil && current.ID != workspaceID {
-		if c.Timeline.ClearAIWorkSpace(c.AcquireId(), current.ID) {
-			c.saveAIWorkSpaceTimeline()
-		}
+	if c.setAIWorkSpaceBinding(workspaceID) {
+		c.saveAIWorkSpaceTimeline()
 	}
-	atomic.StoreInt64(&c.AIWorkSpaceID, workspaceID)
 	return nil
 }
 
-// ManageAIWorkSpace is the session-scoped natural-language action backend.
-// Directories is a complete ordered replacement, with primary first. Empty
-// directories keep the workspace binding and fall back to the session Artifacts directory. It edits only
-// references, never creates, moves or removes the referenced disk content.
+// Only a committed binding change can retire the old Timeline identity.
+// The caller holds aiWorkSpaceStateMu and saves after applying the new snapshot.
+func (c *Config) setAIWorkSpaceBinding(id int64) bool {
+	atomic.StoreInt64(&c.AIWorkSpaceID, id)
+	current := c.Timeline.CurrentAIWorkSpaceSnapshot()
+	return current != nil && current.ID != id && c.Timeline.ClearAIWorkSpace(c.AcquireId(), current.ID)
+}
+
+func (c *Config) ListAIWorkSpaces() ([]yakit.AIWorkSpaceChoice, error) {
+	if c == nil || strings.TrimSpace(c.PersistentSessionId) == "" {
+		return nil, utils.Error("workspace management requires a persistent session")
+	}
+	return yakit.ListAIWorkSpaceChoices(c.aiWorkSpaceDatabase())
+}
+
+type AIWorkSpaceRequest struct {
+	Operation   string   `json:"operation"`
+	Name        string   `json:"name"`
+	WorkspaceID int64    `json:"workspace_id"`
+	Directories []string `json:"directories"`
+}
+
 func (c *Config) ManageAIWorkSpace(operation, name string, directories []string) (*AIWorkSpaceSnapshot, error) {
+	return c.ApplyAIWorkSpaceRequest(AIWorkSpaceRequest{Operation: operation, Name: name, Directories: directories})
+}
+
+// ApplyAIWorkSpaceRequest edits only references. Create/update replace the
+// complete ordered directory list. Join/move change only this session's binding.
+func (c *Config) ApplyAIWorkSpaceRequest(request AIWorkSpaceRequest) (*AIWorkSpaceSnapshot, error) {
 	if c == nil || c.Timeline == nil || strings.TrimSpace(c.PersistentSessionId) == "" {
 		return nil, utils.Error("workspace management requires a persistent session")
 	}
@@ -72,41 +93,51 @@ func (c *Config) ManageAIWorkSpace(operation, name string, directories []string)
 		return nil, err
 	}
 	workspaceID := c.GetAIWorkSpaceID()
-	if operation == "get" {
-		if workspaceID <= 0 {
+	var workspace *schema.AIWorkSpace
+	switch request.Operation {
+	case "get", "update":
+		if request.Operation == "get" && workspaceID <= 0 {
 			return nil, nil
 		}
-		workspace, err := yakit.GetAIWorkSpaceByID(db, workspaceID)
-		if err != nil {
-			return nil, err
-		}
-		return aiWorkSpaceSnapshot(workspace), nil
-	}
-	if operation != "create" && operation != "update" {
-		return nil, utils.Error("workspace operation must be get, create or update")
-	}
-	workspace := &schema.AIWorkSpace{Name: strings.TrimSpace(name)}
-	workspace.SetDirectories(directories)
-	if operation == "create" {
-		if err := yakit.CreateAISessionWorkSpace(c.aiWorkSpaceBindingDatabase(), db, c.PersistentSessionId, workspaceID, workspace); err != nil {
-			return nil, err
-		}
-		atomic.StoreInt64(&c.AIWorkSpaceID, int64(workspace.ID))
-	} else {
 		current, err := yakit.GetAIWorkSpaceByID(db, workspaceID)
 		if err != nil {
 			return nil, err
 		}
-		workspace.ID = current.ID
-		if workspace.Name == "" {
-			workspace.Name = current.Name
+		if request.Operation == "get" {
+			return aiWorkSpaceSnapshot(current), nil
 		}
+		workspace = current
+		if name := strings.TrimSpace(request.Name); name != "" {
+			workspace.Name = name
+		}
+		workspace.SetDirectories(request.Directories)
 		if err := yakit.UpdateAIWorkSpace(db, workspace); err != nil {
 			return nil, err
 		}
+	case "join", "move":
+		if request.Directories != nil {
+			return nil, utils.Error("join/move do not accept directories")
+		}
+		if request.Operation == "join" && workspaceID > 0 {
+			return nil, utils.Error("session already has a workspace; use move to switch workspaces")
+		}
+		target, err := yakit.MoveAISessionWorkSpace(c.aiWorkSpaceBindingDatabase(), db, c.PersistentSessionId, workspaceID, request.WorkspaceID, request.Name)
+		if err != nil {
+			return nil, err
+		}
+		workspace = target
+	case "create":
+		workspace = &schema.AIWorkSpace{Name: strings.TrimSpace(request.Name)}
+		workspace.SetDirectories(request.Directories)
+		if err := yakit.CreateAISessionWorkSpace(c.aiWorkSpaceBindingDatabase(), db, c.PersistentSessionId, workspaceID, workspace); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, utils.Error("workspace operation must be get, create, update, join or move")
 	}
 	snapshot := aiWorkSpaceSnapshot(workspace)
-	if c.Timeline.ApplyAIWorkSpaceSnapshot(c.AcquireId(), snapshot) {
+	cleared := snapshot.ID != workspaceID && c.setAIWorkSpaceBinding(snapshot.ID)
+	if c.Timeline.ApplyAIWorkSpaceSnapshot(c.AcquireId(), snapshot) || cleared {
 		c.saveAIWorkSpaceTimeline()
 	}
 	return snapshot, nil

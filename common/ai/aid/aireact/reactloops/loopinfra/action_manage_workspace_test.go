@@ -103,3 +103,71 @@ func TestManageWorkspaceUnavailableToSubAgents(t *testing.T) {
 	_, err = loop.GetActionHandler("manage_workspace")
 	require.ErrorContains(t, err, "denied by runtime policy")
 }
+
+func TestManageWorkspaceSelectExisting(t *testing.T) {
+	db, err := gorm.Open("sqlite3", filepath.Join(t.TempDir(), "workspace.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	require.NoError(t, db.AutoMigrate(&schema.AIWorkSpace{}, &schema.AISession{}).Error)
+	require.NoError(t, db.Create(&schema.AISession{SessionID: "select"}).Error)
+	ctx := context.Background()
+	provider := func() *gorm.DB { return db }
+	cfg := aicommon.NewConfig(ctx, aicommon.WithPersistentSessionId("select"),
+		aicommon.WithAIWorkSpaceMonitorDB(provider), aicommon.WithAIWorkSpaceSessionDB(provider),
+		aicommon.WithAllowRequireForUserInteract(true), aicommon.WithClientUI(`{"protocol":"memfit.ui/1","questions":true}`))
+	invoker := newTestInvoker(ctx)
+	invoker.SetConfig(cfg)
+	loop, err := reactloops.NewReActLoop("workspace-test", invoker)
+	require.NoError(t, err)
+	handler, err := loop.GetActionHandler("manage_workspace")
+	require.NoError(t, err)
+	task := newTestTask(ctx)
+	invoke := func(params string, next ...string) string {
+		t.Helper()
+		action := parseToolBatchPromptExample(t, `{"@action":"manage_workspace",`+params+`}`, "manage_workspace")
+		op := reactloops.NewActionHandlerOperator(task)
+		handler.ActionHandler(loop, action, op)
+		require.True(t, op.IsContinued())
+		require.ElementsMatch(t, next, op.GetNextActionMustUse())
+		return op.GetFeedback().String()
+	}
+	require.JSONEq(t, "[]", invoke(`"operation":"list"`))
+	require.Contains(t, invoke(`"operation":"join"`), "没有可选择")
+	task = newTestTask(ctx)
+	for _, name := range []string{"WorkspaceA", "WorkspaceB"} {
+		workspace := &schema.AIWorkSpace{Name: name}
+		workspace.SetDirectories([]string{"/" + name})
+		require.NoError(t, yakit.CreateAIWorkSpace(db, workspace))
+	}
+	require.JSONEq(t, `[{"id":1,"name":"WorkspaceA"},{"id":2,"name":"WorkspaceB"}]`, invoke(`"operation":"list"`))
+	for _, params := range []string{`"operation":"join"`, `"operation":"join","name":"Workspace"`, `"operation":"join","workspace_id":999`} {
+		reply := invoke(params, "ask_for_clarification")
+		require.Contains(t, reply, "WorkspaceA")
+		require.Contains(t, reply, "WorkspaceB")
+		require.NotContains(t, reply, "/WorkspaceA")
+	}
+	for _, id := range []string{"0", "-1", "1.5", "null", `"1"`} {
+		require.Contains(t, invoke(`"operation":"join","name":"WorkspaceA","workspace_id":`+id), "workspace_id")
+	}
+	require.Contains(t, invoke(`"operation":"join","name":"WorkspaceA","directories":[]`), "do not accept directories")
+	require.Zero(t, cfg.GetAIWorkSpaceID())
+	require.Contains(t, invoke(`"next_action":{"operation":"join","workspace_id":1}`), "/WorkspaceA")
+	require.Contains(t, invoke(`"operation":"join","name":"WorkspaceB"`), "already has a workspace")
+	cfg.SetClarificationPolicy(func() (bool, bool, int64) { return true, false, 1 })
+	require.Contains(t, invoke(`"operation":"move"`, "ask_for_clarification_async"), "WorkspaceB")
+	cfg.SetClarificationPolicy(nil)
+	require.NoError(t, aicommon.WithAllowRequireForUserInteract(false)(cfg))
+	reply := invoke(`"operation":"move"`)
+	require.Contains(t, reply, "先完成不依赖目标工作区的任务")
+	require.Contains(t, reply, "下一轮")
+	require.NotContains(t, reply, "WorkspaceA")
+	require.Contains(t, reply, "WorkspaceB")
+	require.Contains(t, invoke(`"operation":"move","name":"WorkspaceB"`), "等待用户下一轮")
+	require.EqualValues(t, 1, cfg.GetAIWorkSpaceID())
+	meta, err := yakit.GetAISessionMetaBySessionID(db, "select")
+	require.NoError(t, err)
+	require.EqualValues(t, 1, meta.WorkSpaceID)
+	task = newTestTask(ctx)
+	require.Contains(t, invoke(`"operation":"move","name":"WorkspaceB"`), "/WorkspaceB")
+	require.EqualValues(t, 2, cfg.GetAIWorkSpaceID())
+}
