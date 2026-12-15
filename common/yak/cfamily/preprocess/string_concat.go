@@ -7,7 +7,12 @@ import "strings"
 // are dropped. Raw string literals are left alone, because joining their source
 // text would change the resulting contents.
 func concatAdjacentStringLiterals(tokens []macroToken) []macroToken {
-	var out []macroToken
+	// Most translation units have no adjacent literals. Keep the token slice
+	// as-is in that case instead of copying every token into a new slice.
+	if !hasAdjacentStringLiterals(tokens) {
+		return tokens
+	}
+	out := make([]macroToken, 0, len(tokens))
 	for i := 0; i < len(tokens); i++ {
 		if tokens[i].kind != macroTokString || stringTokenIsRaw(tokens, i) {
 			out = append(out, tokens[i])
@@ -30,6 +35,24 @@ func concatAdjacentStringLiterals(tokens []macroToken) []macroToken {
 		i = next - 1
 	}
 	return out
+}
+
+// hasAdjacentStringLiterals reports whether phase 6 would actually merge any
+// literals. It lets callers skip building an output slice for the common case.
+func hasAdjacentStringLiterals(tokens []macroToken) bool {
+	for i := 0; i < len(tokens); i++ {
+		if tokens[i].kind != macroTokString || stringTokenIsRaw(tokens, i) {
+			continue
+		}
+		j := i + 1
+		for j < len(tokens) && (isMacroWhitespaceToken(tokens[j]) || tokens[j].kind == macroTokComment) {
+			j++
+		}
+		if j < len(tokens) && tokens[j].kind == macroTokString && !stringTokenIsRaw(tokens, j) {
+			return true
+		}
+	}
+	return false
 }
 
 // stringTokenIsRaw reports whether tokens[index] belongs to a raw string
