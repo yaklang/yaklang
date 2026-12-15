@@ -62,10 +62,13 @@ func webFuzzerInstructions(mode ServerMode, active map[string]bool) string {
 		}
 	}
 	if active["execute_web_fuzzer_sequence"] {
-		workspace = append(workspace, "execute_web_fuzzer_sequence runs saved steps in the engine. Each stepId has its own taskIds list. An empty list does not confirm execution.")
+		workspace = append(workspace, "execute_web_fuzzer_sequence runs saved steps in the engine. Check each stepId's status and reason. Only operation=completed confirms every step completed. completed_with_skips includes intentionally skipped steps. Missing results or failures return ok=false.")
 	}
 	if active["execute_web_fuzzer_sequence"] || (mode == ModeHeadless && active["execute_web_fuzzer_tab"]) {
 		workspace = append(workspace, "Engine execution — "+webFuzzerExecutionContract(mode))
+	}
+	if active["execute_web_fuzzer_tab"] || active["execute_web_fuzzer_sequence"] {
+		workspace = append(workspace, webFuzzerTaskProjectNote)
 	}
 	if len(workspace) > 0 {
 		lines = append(lines, "Saved workspace", "- "+strings.Join(workspace, "\n- "))
@@ -135,8 +138,13 @@ func webFuzzerDescription(mode ServerMode, name, description string, write bool)
 			prefix += "Workspace read. No editor is needed. Reads use the saved project snapshot without flushing pending edits or changing focus. "
 		}
 	}
+	if name == "execute_web_fuzzer_tab" || name == "execute_web_fuzzer_sequence" {
+		description += " " + webFuzzerTaskProjectNote
+	}
 	return prefix + description + webFuzzerExampleDescription(name, (write || name == "focus_web_fuzzer_sequence" || name == "execute_web_fuzzer_sequence") && mode == ModeInteractive)
 }
+
+const webFuzzerTaskProjectNote = "Task IDs belong to the original project. If projectChanged=true, return to that project before reading task history."
 
 func webFuzzerExecutionContract(mode ServerMode) string {
 	var requirement string

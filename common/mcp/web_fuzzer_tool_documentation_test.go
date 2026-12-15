@@ -154,7 +154,9 @@ func checkWebFuzzerModeContract(t *testing.T, mode ServerMode, name, description
 		}
 	case "execute_web_fuzzer_sequence":
 		require.Contains(t, description, "Sequence execution")
-		require.Contains(t, description, "empty taskIds")
+		for _, term := range []string{"status", "reason", "completed_with_skips", "failed", "not_executed", "incomplete"} {
+			require.Contains(t, description, term)
+		}
 	case "focus_web_fuzzer_sequence":
 		if mode == ModeHeadless {
 			require.Contains(t, description, "INTERACTIVE_MODE_REQUIRED")
@@ -179,6 +181,9 @@ func checkWebFuzzerModeContract(t *testing.T, mode ServerMode, name, description
 		require.Contains(t, description, "No focus request")
 	default:
 		t.Fatalf("missing mode contract for %s", name)
+	}
+	if name == "execute_web_fuzzer_sequence" || name == "execute_web_fuzzer_tab" {
+		require.Contains(t, description, "projectChanged=true")
 	}
 	require.Equal(t, wantWrite || (mode == ModeInteractive && name == "focus_web_fuzzer_sequence") || name == "execute_web_fuzzer_sequence" || (mode == ModeHeadless && name == "execute_web_fuzzer_tab"), revision)
 	require.Equal(t, wantFocus, focus)

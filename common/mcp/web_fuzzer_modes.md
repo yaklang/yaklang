@@ -86,9 +86,25 @@
 
 - Interactive 单标签由 Yakit 执行，读取当前编辑器配置，返回 `executionId`、`taskId` 和统计。超时只结束 MCP 等待，界面任务可能继续。
 - Headless 单标签和两种模式的序列都由引擎执行。引擎只使用已保存的配置，编辑器中未持久化的设置不会进入快照。有编辑器时先同步，确认后释放编辑锁，再开始执行。若返回 `WORKSPACE_SYNC_FAILED` 和 `executed=false`，执行尚未开始。
-- 序列按步骤设置继承 Cookie 和提取变量。未绑定的草稿或无效的标签引用会让整个调用在执行前失败。每次执行有独立的 `executionId`，同一标签重复出现时按 `stepId` 区分。每步的 `taskIds` 可能有多个值，也可能为空。即使 `ok=true`，也不能据此认定所有步骤都已执行。
+- 序列按步骤设置继承 Cookie 和提取变量。未绑定的草稿或无效的标签引用会让整个调用在执行前失败。每次执行有独立的 `executionId`，同一标签重复出现时按 `stepId` 区分。
+- 引擎在执行开始时确定所属项目。执行中切换项目，后续步骤、任务、响应和 HTTP 历史仍写入原项目。MCP 发现切换后会返回 `projectChanged=true`。不同项目可能有相同的 `taskId`，查询历史前应先切回原项目。
 - 引擎最多返回 10 条响应摘要，不向 Yakit 响应表实时推送结果。可按各个 `taskId` 调用 `query_web_fuzzer_execution_result` 查询当前项目中已完成任务的摘要。
 - `timeoutSeconds` 默认为 60 秒，范围为 1 到 300 秒。引擎在取得快照后开始计时，整段序列共用一个期限。超时会取消引擎流，单独发送 MCP 的 `notifications/cancelled` 通知不会停止执行。已发出的请求可能已生效，失败时的任务 ID 和统计可能不完整。
+
+### 判断序列是否完整执行
+
+两种模式都按保存顺序返回 `steps`。每步的 `status` 表示结果，`reason` 说明失败或跳过的原因。一个步骤可能产生多个任务，`taskIds` 仅供查询历史。判断所有步骤是否执行成功时，应同时检查 `ok=true` 和 `operation=completed`。
+
+| 步骤状态 | 判定依据 | 对整段序列的影响 |
+| --- | --- | --- |
+| `completed` | 步骤执行完成，未发现失败 | 所有步骤都完成时返回 `completed` |
+| `skipped` | 引擎确认上游正常结束且没有可传递的输出，例如全部响应被过滤 | 无其他错误时返回 `completed_with_skips` 和 `ok=true` |
+| `failed` | 步骤报错、响应失败或任务失败。任一分支失败都会保留失败状态 | 返回 `failed` 和 `ok=false` |
+| `not_executed` | 上游失败后未到达该步，或没有执行证据且引擎未确认正常跳过 | 没有明确错误时返回 `incomplete` 和 `ok=false`，已有失败时保留 `failed` |
+
+例如两步序列只收到第一步的成功响应，随后流正常结束。若第二步没有任务、响应或状态确认，MCP 会返回 `incomplete`，第二步为 `not_executed`。失败、结果不完整和取消都会设置 MCP 的 `isError=true`，保留已知步骤结果。执行超时或上下文取消时，顶层 `operation=cancelled` 优先。
+
+MCP 会在 gRPC 请求中启用 `ReportStepStatus`。引擎等待所有分支结束后发送每步的最终状态。这些消息不计入响应数，未启用此选项的客户端仍只接收 HTTP 响应。
 
 ## 实现和验证
 
@@ -96,3 +112,4 @@
 - [工作区写入和同步](web_fuzzer_handoff.go)、[引擎执行](web_fuzzer_engine.go)、[Yakit 标签执行和任务查询](web_fuzzer_tab.go)
 - [gRPC 启动](../yakgrpc/grpc_mcp.go)、[CLI 启动](command.go)
 - [MCP 协议测试](web_fuzzer_tool_documentation_test.go)、[工作区交接测试](web_fuzzer_handoff_test.go)、[CLI 测试](command_stdio_integration_test.go)
+- [序列状态测试](web_fuzzer_sequence_result_test.go)、[切换项目测试](web_fuzzer_project_test.go)
