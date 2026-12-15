@@ -7,7 +7,7 @@ import (
 	"github.com/miekg/dns"
 	"github.com/samber/lo"
 	"github.com/yaklang/yaklang/common/log"
-	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
+	"github.com/yaklang/shark/pcaputil"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/netutil"
 	"github.com/yaklang/yaklang/common/utils/omap"
@@ -162,7 +162,7 @@ func StartReserveDNSCache(ctx context.Context) (*PcapReserveDNSCache, error) {
 				close(start)
 			}),
 			pcaputil.WithDevice(startDeviceList...),
-			pcaputil.WithTLSClientHello(func(flow *pcaputil.TrafficFlow, hello *tlsutils.HandshakeClientHello) {
+			WithTLSClientHello(func(flow *pcaputil.TrafficFlow, hello *tlsutils.HandshakeClientHello) {
 				srcIP := flow.ClientConn.LocalAddr().String()
 				dstIP := flow.ClientConn.RemoteAddr().String()
 				targetIP := dstIP

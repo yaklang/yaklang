@@ -17,7 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yaklang/gorm"
-	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
+	"github.com/yaklang/shark/pcaputil"
 )
 
 const maxHTTPBodyProfileBytes = 16 << 20

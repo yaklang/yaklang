@@ -222,7 +222,7 @@ var generatedSharedGroups = map[string][]string{
 		"github.com/yaklang/yaklang/common/cybertunnel/tpb",
 		"github.com/yaklang/yaklang/common/domainextractor",
 		"github.com/yaklang/yaklang/common/minimartian/mitm",
-		"github.com/yaklang/yaklang/common/pcapx/pcaputil",
+		"github.com/yaklang/shark/pcaputil",
 		"github.com/yaklang/yaklang/common/sca",
 		"github.com/yaklang/yaklang/common/sca/analyzer",
 		"github.com/yaklang/yaklang/common/sca/analyzer/dep-parser/c/conan",

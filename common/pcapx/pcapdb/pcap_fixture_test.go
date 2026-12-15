@@ -14,8 +14,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
-	"github.com/yaklang/yaklang/internal/trafficfixture"
+	"github.com/yaklang/shark/pcaputil"
 )
 
 type comprehensiveManifest struct {
@@ -43,7 +42,7 @@ func comprehensiveCapture(t testing.TB) (string, []byte, comprehensiveManifest) 
 	require.NoError(t, err)
 	var manifest comprehensiveManifest
 	require.NoError(t, json.Unmarshal(raw, &manifest))
-	compressed, err := trafficfixture.ReadFile("testdata/comprehensive.pcapng.gz")
+	compressed, err := os.ReadFile("testdata/comprehensive.pcapng.gz")
 	require.NoError(t, err)
 	require.Len(t, compressed, manifest.CompressedBytes)
 	require.GreaterOrEqual(t, len(compressed), 190<<10)
@@ -240,8 +239,7 @@ func BenchmarkPCAPDBComprehensiveImport(b *testing.B) {
 }
 
 func TestPCAPDBIncompleteReplayRetainsDiagnostics(t *testing.T) {
-	input, err := trafficfixture.Materialize("../../bin-parser/testdata/protocol-corpus/captures/ndpi/ndpi-tls.pcap", t.TempDir())
-	require.NoError(t, err)
+	input := filepath.Join("testdata", "ndpi-tls.pcap")
 	m := testManager(t)
 	db, err := m.GetOrCreate(input, WithProtocols(true), WithBatchSize(1))
 	require.NoError(t, err)
@@ -266,10 +264,9 @@ func TestPCAPDBIncompleteReplayRetainsDiagnostics(t *testing.T) {
 }
 
 func TestPCAPDBIncompleteReplayFailureAndPacketOnlyRetry(t *testing.T) {
-	input, err := trafficfixture.Materialize("../../bin-parser/testdata/protocol-corpus/captures/ndpi/ndpi-tls.pcap", t.TempDir())
-	require.NoError(t, err)
+	input := filepath.Join("testdata", "ndpi-tls.pcap")
 	m := testManager(t)
-	_, err = m.GetOrCreate(input, WithProtocols(true), WithStrictTCPReassembly(true), WithBatchSize(1))
+	_, err := m.GetOrCreate(input, WithProtocols(true), WithStrictTCPReassembly(true), WithBatchSize(1))
 	require.ErrorContains(t, err, "unfilled sequence gap")
 	entries, err := m.List()
 	require.NoError(t, err)

@@ -7,15 +7,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/yaklang/yaklang/internal/trafficfixture"
 )
 
 func TestPCAPDBTLSKeyLogReindexesExistingCapture(t *testing.T) {
-	fixture := filepath.Join("..", "..", "..", "testdata", "enterprise-traffic-analysis", "https-keylog-dridex")
-	capture, err := trafficfixture.Materialize(filepath.Join(fixture, "capture.pcap"), t.TempDir())
-	require.NoError(t, err)
-	keyLogPath, err := trafficfixture.Materialize(filepath.Join(fixture, "capture.keys"), t.TempDir())
-	require.NoError(t, err)
+	capture := filepath.Join("testdata", "https-keylog-dridex.pcap")
+	keyLogPath := filepath.Join("testdata", "https-keylog-dridex.keys")
 	keyLog, err := os.ReadFile(keyLogPath)
 	require.NoError(t, err)
 

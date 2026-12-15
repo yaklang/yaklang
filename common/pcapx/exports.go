@@ -5,7 +5,7 @@ import (
 	"github.com/gopacket/gopacket"
 	"github.com/gopacket/gopacket/layers"
 	"github.com/yaklang/yaklang/common/log"
-	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
+	"github.com/yaklang/yaklang/common/pcapx/pcapxexports"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/lowhttp"
 	"github.com/yaklang/yaklang/common/utils/pcapfix"
@@ -483,10 +483,12 @@ var (
 	}
 )
 
+var WithTLSClientHello = pcapxexports.WithTLSClientHello
+
 func init() {
-	for k, v := range pcaputil.Exports {
+	for k, v := range pcapxexports.Exports {
 		if _, ok := Exports[k]; ok {
-			log.Warnf("pcaputil.Exports[%s] already exists", k)
+			log.Warnf("pcapxexports.Exports[%s] already exists", k)
 		}
 		Exports[k] = v
 	}

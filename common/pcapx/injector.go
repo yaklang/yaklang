@@ -6,7 +6,7 @@ import (
 	"github.com/gopacket/gopacket/layers"
 	"github.com/yaklang/pcap"
 	"github.com/yaklang/yaklang/common/netx"
-	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
+	"github.com/yaklang/shark/pcaputil"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/lowhttp"
 	"math/rand"

@@ -5,8 +5,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yaklang/yaklang/common/bin-parser/parser"
-	"github.com/yaklang/yaklang/common/bin-parser/parser/base"
+	"github.com/yaklang/shark/bin-parser/parser"
+	"github.com/yaklang/shark/bin-parser/parser/base"
 )
 
 // FrameDirection indicates the direction of data flow.

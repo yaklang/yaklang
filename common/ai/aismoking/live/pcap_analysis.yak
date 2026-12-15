@@ -12,12 +12,8 @@ root = os.Getenv("PCAP_SKILL_OUTPUT")
 assert root != "" && !file.IsExisted(file.Join(root,"summary.json")), "Choose a fresh PCAP_SKILL_OUTPUT"
 file.MkdirAll(root)~
 fixtureName = "common/ai/aismoking/live/testdata/pcap_analysis.pcap"
-fixtureIndex = json.loads(file.ReadFile("internal/trafficfixture/testdata/captures.manifest.json")~)
-fixtureArchive = file.ReadFile("internal/trafficfixture/testdata/captures.zip")~
-assert len(fixtureArchive) == fixtureIndex.archive_bytes && codec.Sha256(fixtureArchive) == fixtureIndex.archive_sha256
-fixture = zip.ExtractFileFromRaw(fixtureArchive, fixtureName)~
-fixtureExpected = fixtureIndex.members[fixtureName]
-assert len(fixture) == fixtureExpected.bytes && codec.Sha256(fixture) == fixtureExpected.sha256
+fixture = file.ReadFile(fixtureName)~
+assert len(fixture) == 709 && codec.Sha256(fixture) == "685eb9d0d0c42a562be4bc791522049182b0a5d45634d8b1627a355cde687b17"
 source = file.Join(root,"proof.pcap")
 file.Save(source,fixture)~
 modelOptions = [ai.apiKey(key),ai.model(model),ai.timeout(90)]

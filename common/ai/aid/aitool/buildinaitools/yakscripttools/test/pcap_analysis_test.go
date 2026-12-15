@@ -23,7 +23,6 @@ import (
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/pcapx/pcapdb"
 	"github.com/yaklang/yaklang/common/schema"
-	"github.com/yaklang/yaklang/internal/trafficfixture"
 )
 
 // Keep the oracle independent of the parser: one TCP conversation, a request
@@ -195,7 +194,7 @@ func TestPCAPAnalysisTools(t *testing.T) {
 	})
 	capture := pcapAnalysisCapture(t, "skill.example")
 	// The live-model harness consumes the exact same bytes and known answers.
-	liveFixture, err := trafficfixture.ReadFile(filepath.Join("..", "..", "..", "..", "..", "aismoking", "live", "testdata", "pcap_analysis.pcap"))
+	liveFixture, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "aismoking", "live", "testdata", "pcap_analysis.pcap"))
 	require.NoError(t, err)
 	require.Equal(t, capture, liveFixture)
 	path := filepath.Join(home, "proof.pcap")
@@ -471,11 +470,9 @@ func TestPCAPAnalysisTools(t *testing.T) {
 		require.Len(t, retried.Items, 1)
 	})
 	t.Run("tls_keylog_import_and_query", func(t *testing.T) {
-		fixtureRoot := filepath.Join("..", "..", "..", "..", "..", "..", "..", "testdata", "enterprise-traffic-analysis", "https-keylog-dridex")
-		capturePath, err := trafficfixture.Materialize(filepath.Join(fixtureRoot, "capture.pcap"), t.TempDir())
-		require.NoError(t, err)
-		keyLogPath, err := trafficfixture.Materialize(filepath.Join(fixtureRoot, "capture.keys"), t.TempDir())
-		require.NoError(t, err)
+		fixtureRoot := filepath.Join("..", "..", "..", "..", "..", "..", "pcapx", "pcapdb", "testdata")
+		capturePath := filepath.Join(fixtureRoot, "https-keylog-dridex.pcap")
+		keyLogPath := filepath.Join(fixtureRoot, "https-keylog-dridex.keys")
 
 		autoImported := invoke("query_pcapdb", map[string]any{
 			"pcapfile":        capturePath,

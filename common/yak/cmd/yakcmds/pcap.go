@@ -10,7 +10,8 @@ import (
 	"github.com/yaklang/pcap"
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/log"
-	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
+	"github.com/yaklang/shark/pcaputil"
+	"github.com/yaklang/yaklang/common/pcapx/pcapxexports"
 	"github.com/yaklang/yaklang/common/suricata/match"
 	"github.com/yaklang/yaklang/common/suricata/rule"
 	"github.com/yaklang/yaklang/common/utils"
@@ -106,7 +107,7 @@ var pcapCommand = cli.Command{
 					log.Errorf("save traffic failed: %s", err)
 				}
 			}),
-			pcaputil.WithTLSClientHello(func(flow *pcaputil.TrafficFlow, hello *tlsutils.HandshakeClientHello) {
+			pcapxexports.WithTLSClientHello(func(flow *pcaputil.TrafficFlow, hello *tlsutils.HandshakeClientHello) {
 				if group == nil {
 					log.Infof("%v SNI: %v", flow.String(), hello.SNI())
 					return

@@ -28,7 +28,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils/lowhttp"
 	"golang.org/x/net/http/httpguts"
 
-	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
+	"github.com/yaklang/shark/pcaputil"
 )
 
 type HttpFlow struct {

@@ -178,9 +178,9 @@ var moduleRegistry = map[string]ModuleImportSpec{
 	// filters, protocol decode). It needs no project database, unlike pcapdb.
 	"pcapx": {
 		ModuleName:   "pcapx",
-		GoImportPath: "github.com/yaklang/yaklang/common/pcapx/pcaputil",
-		ImportAlias:  "pcaputil",
-		ExportExpr:   "pcaputil.Exports",
+		GoImportPath: "github.com/yaklang/yaklang/common/pcapx/pcapxexports",
+		ImportAlias:  "pcapxexports",
+		ExportExpr:   "pcapxexports.Exports",
 	},
 	"json": {
 		ModuleName: "json",

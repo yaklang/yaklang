@@ -94,7 +94,7 @@ func TestDefaultProfilesProtectScriptReflectedPackages(t *testing.T) {
 		"common/utils/dbcache",
 		"common/yak/ssa/ssadb",
 		"common/cybertunnel/tpb",
-		"common/bin-parser",
+		"github.com/yaklang/shark",
 	}
 	for name, patterns := range DefaultProfiles {
 		for _, pat := range patterns {
@@ -121,7 +121,7 @@ func TestOnProfileProtectsScriptReachableReflectionPackages(t *testing.T) {
 	}
 
 	guarded := []string{
-		"!common/bin-parser",
+		"!github.com/yaklang/shark",
 		"!common/yak/ssaapi.",
 		"!common/yak/ssa/ssadb",
 		"!common/cybertunnel/tpb",
@@ -181,7 +181,7 @@ func TestOnProfileProtectsScriptReachableReflectionPackages(t *testing.T) {
 		"common/cybertunnel/tpb",
 		"common/utils/omap.",
 		"common/utils/dbcache",
-		"common/bin-parser",
+		"github.com/yaklang/shark",
 		"github.com/yaklang/goja",
 		"github.com/gopacket/gopacket",
 		"common/pcapx",

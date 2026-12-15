@@ -69,7 +69,7 @@ var DefaultProfiles = map[string][]string{
 
 		// Explicit safety guards: script-reflected types that must stay
 		// reflectable regardless of any broader pattern above.
-		"!common/bin-parser",
+		"!github.com/yaklang/shark",
 		"!common/yak/ssaapi.",
 		"!common/yak/ssa/ssadb",
 		"!common/cybertunnel/tpb",

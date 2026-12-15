@@ -13,7 +13,7 @@ import (
 	"github.com/segmentio/ksuid"
 	"github.com/yaklang/pcap"
 	"github.com/yaklang/yaklang/common/log"
-	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
+	"github.com/yaklang/shark/pcaputil"
 	"github.com/yaklang/yaklang/common/utils/diagnostics"
 )
 

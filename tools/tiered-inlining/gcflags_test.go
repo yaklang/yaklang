@@ -36,7 +36,7 @@ var protectedHotPaths = []string{
 	"github.com/yaklang/yaklang/common/utils",
 	"github.com/yaklang/yaklang/common/pcapx",
 	// Empirically regressed +4.96%~+36.61% and guards the #5646 pcap hot path.
-	"github.com/yaklang/yaklang/common/bin-parser",
+	"github.com/yaklang/shark",
 	// Empirically regressed +8.03%~+35.51%.
 	"github.com/yaklang/yaklang/common/ai/ytoken",
 	// Empirically regressed +144%~+194% raw / +4.1% prod API.
@@ -123,7 +123,7 @@ func TestHotPathBidirectionalGuardCatchesViolations(t *testing.T) {
 		pkgPrefix + "pcapx/arphandler/...",
 		pkgPrefix + "ai/ytoken",
 		pkgPrefix + "ai/rag/hnsw",
-		pkgPrefix + "bin-parser/codec",
+		"github.com/yaklang/shark/bin-parser/codec",
 	} {
 		if got := hotPathViolations("synthetic", []string{pattern}); len(got) == 0 {
 			t.Errorf("hot-path guard accepted subpackage pattern %q of a protected hot path", pattern)

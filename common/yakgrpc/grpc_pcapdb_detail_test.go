@@ -16,9 +16,8 @@ import (
 	"github.com/gopacket/gopacket/pcapgo"
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/pcapx/pcapdb"
-	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
+	"github.com/yaklang/shark/pcaputil"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
-	"github.com/yaklang/yaklang/internal/trafficfixture"
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 )
@@ -233,8 +232,7 @@ func TestPCAPBuildMessageNodesUsesDecodedSnapshotsWithoutParsedFields(t *testing
 
 func TestPCAPGRPCMessageDetailRestoresTLSRange(t *testing.T) {
 	s, client := newPCAPTestClient(t)
-	input, err := trafficfixture.Materialize("../bin-parser/testdata/protocol-corpus/captures/ndpi/ndpi-tls.pcap", t.TempDir())
-	require.NoError(t, err)
+	input := filepath.Join("..", "pcapx", "pcapdb", "testdata", "ndpi-tls.pcap")
 	imports := importPCAPForTest(t, client, input)
 	id := imports[len(imports)-1].GetDatasetID()
 	ctx := context.Background()
