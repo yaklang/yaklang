@@ -148,24 +148,22 @@ func webFuzzerTools(mode ServerMode) ToolSetOption {
 		}
 		add("focus_web_fuzzer_sequence", "Show a saved Sequence and select one step in Yakit. Returns groupId, stepId, workspaceRevision and uiSync after the editor confirms selection. No HTTP request is sent.", focus, focusOptions...)
 
+		tabOptions := []mcp.ToolOption{
+			mcp.WithString("tabId", mcp.Description(webFuzzerTabID), mcp.Required()),
+			mcp.WithNumber("minDelaySeconds", mcp.Description("Override delay for this execution only. Supply both bounds with 0 <= min <= max. Omit both to use the tab's settings."), mcp.Min(0)),
+			mcp.WithNumber("maxDelaySeconds", mcp.Description("Maximum random delay for this execution only; must be supplied together with minDelaySeconds. Both must be finite and 0 <= min <= max. Set both to 0 to disable delay without changing saved settings."), mcp.Min(0)),
+			mcp.WithNumber("timeoutSeconds", mcp.Description("Time limit in seconds, 1-300, default 60. See the tool description for timeout behavior in this mode."), mcp.Default(60), mcp.Min(1), mcp.Max(300)),
+		}
 		execute := handleEngineWebFuzzerExecution(mode, false)
 		if mode == ModeInteractive {
 			execute = handleExecuteWebFuzzerTab
+		} else {
+			tabOptions = append(tabOptions, webFuzzerRevisionOption(mode))
 		}
-		add("execute_web_fuzzer_tab", "Runs one saved tab. Interactive activates and executes it in Yakit. Headless captures saved settings and executes directly in the engine. Groups and Sequences are outside the scope of this tool. Returns JSON in content[0].text with taskId, tabId, executionId, elapsedMs, ok, reason and response counts. Completion alone does not mean every response succeeded. Each call starts a new execution. Headless timeout or client cancellation cancels the engine stream and returns available task IDs with an error. Already sent requests may have taken effect. Interactive timeout stops waiting and the UI task may continue.", execute,
-			mcp.WithString("tabId", mcp.Description(webFuzzerTabID), mcp.Required()),
-			mcp.WithString("expectedRevision", mcp.Description("Headless execution snapshot revision. Optional without an editor, required when sharing an editor. Interactive tab execution uses its live editor and does not accept this argument.")),
-			mcp.WithNumber("minDelaySeconds", mcp.Description("Override delay for this execution only; supply both bounds with 0 <= min <= max. Omit both to use saved settings. Supported in both modes."), mcp.Min(0)),
-			mcp.WithNumber("maxDelaySeconds", mcp.Description("Maximum random delay for this execution only; must be supplied together with minDelaySeconds. Both must be finite and 0 <= min <= max. Set both to 0 to disable delay without changing saved settings."), mcp.Min(0)),
-			mcp.WithNumber("timeoutSeconds", mcp.Description("Execution timeout in seconds, 1-300, default 60. Headless cancels its engine stream at the deadline. Interactive stops waiting for the UI task, which may continue."), mcp.Default(60), mcp.Min(1), mcp.Max(300)),
-			func(tool *mcp.Tool) {
-				if mode == ModeInteractive {
-					tool.InputSchema.Properties.Delete("expectedRevision")
-				}
-			})
-		add("execute_web_fuzzer_sequence", "Execute a saved Sequence directly in the engine in step order, in either mode. Captures all settings after the editor handoff, then releases the editing lock before sending requests. Preserves cookie and variable inheritance. Every upstream response can produce a downstream execution. Returns executionId, workspaceRevision, counts, up to 10 response summaries and steps with stepId, tabId and taskIds. Use query_web_fuzzer_execution_result for each task. Unbound or invalid steps reject the entire call before sending. Timeout and client cancellation cancel the stream. Sent requests may already have taken effect.", handleEngineWebFuzzerExecution(mode, true),
+		add("execute_web_fuzzer_tab", "Runs one existing tab. Each call starts a new execution. Returns taskId, tabId, executionId, elapsedMs, ok, reason and response counts. Completion alone does not mean every response succeeded. Sent requests may already have taken effect.", execute, tabOptions...)
+		add("execute_web_fuzzer_sequence", "Runs saved steps in order with their cookie and variable inheritance settings. Unbound drafts or invalid tab references reject the call before sending. Returns executionId, workspaceRevision, counts, up to 10 response summaries and steps with stepId, tabId and taskIds. A step can have multiple tasks. An empty taskIds list does not confirm that the step ran, even when ok=true. Sent requests may already have taken effect.", handleEngineWebFuzzerExecution(mode, true),
 			group, webFuzzerRevisionOption(mode),
-			mcp.WithNumber("timeoutSeconds", mcp.Description("Whole execution deadline in seconds, 1-300, default 60. Cancels engine execution when reached."), mcp.Min(1), mcp.Max(300), mcp.Default(60)))
+			mcp.WithNumber("timeoutSeconds", mcp.Description("Time limit for the entire engine run after snapshot capture, 1-300 seconds, default 60."), mcp.Min(1), mcp.Max(300), mcp.Default(60)))
 		mutate("set_web_fuzzer_sequence", "Create or replace the complete ordered Sequence in an existing group. Repeated tab IDs are allowed. Copy an existing stepId to retain its identity and settings, or omit it to create a new occurrence. Omitted old steps are removed. Tabs must belong to the group. Returns groupId and stepCount. Read get_web_fuzzer_sequence after saving to obtain generated IDs.", handleSetWebFuzzerSequence,
 			group,
 			mcp.WithStructArray("steps", []mcp.PropertyOption{mcp.Description("Nonempty ordered list of step occurrences."), mcp.Required(), webFuzzerNonEmptyArray},

@@ -144,17 +144,24 @@ func checkWebFuzzerModeContract(t *testing.T, mode ServerMode, name, description
 	case "execute_web_fuzzer_tab":
 		if mode == ModeHeadless {
 			require.Contains(t, description, "Runs in the engine")
+			require.NotContains(t, description, "UI task may continue")
 		} else {
 			require.Contains(t, description, "WORKSPACE_EDITOR_UNAVAILABLE")
+			require.Contains(t, description, "live editor settings")
+			require.Contains(t, description, "UI task may continue")
+			require.NotContains(t, schema["required"], "expectedRevision")
+			require.NotContains(t, description, "Timeout cancels the engine stream")
 		}
 	case "execute_web_fuzzer_sequence":
 		require.Contains(t, description, "Sequence execution")
+		require.Contains(t, description, "empty taskIds")
 	case "focus_web_fuzzer_sequence":
 		if mode == ModeHeadless {
 			require.Contains(t, description, "INTERACTIVE_MODE_REQUIRED")
 			require.Contains(t, description, "No request is sent")
 		} else {
 			require.Contains(t, description, "WORKSPACE_EDITOR_UNAVAILABLE")
+			require.Contains(t, description, "SEQUENCE_FOCUS_FAILED")
 			require.NotContains(t, description, "INTERACTIVE_MODE_REQUIRED")
 		}
 	case "get_web_fuzzer_workspace", "get_web_fuzzer_tab", "get_web_fuzzer_group",
@@ -175,6 +182,11 @@ func checkWebFuzzerModeContract(t *testing.T, mode ServerMode, name, description
 	}
 	require.Equal(t, wantWrite || (mode == ModeInteractive && name == "focus_web_fuzzer_sequence") || name == "execute_web_fuzzer_sequence" || (mode == ModeHeadless && name == "execute_web_fuzzer_tab"), revision)
 	require.Equal(t, wantFocus, focus)
+	if name == "execute_web_fuzzer_sequence" || (name == "execute_web_fuzzer_tab" && mode == ModeHeadless) {
+		require.Contains(t, description, "WORKSPACE_SYNC_FAILED")
+		require.Contains(t, description, "does not request focus")
+		require.Contains(t, description, "Timeout cancels the engine stream")
+	}
 	if wantWrite {
 		for _, term := range []string{"persisted", "uiSync", "WORKSPACE_CHANGED", "WORKSPACE_EDITOR_UNAVAILABLE", "No HTTP request"} {
 			require.Contains(t, description, term)
@@ -218,6 +230,23 @@ func TestWebFuzzerInstructionsRespectEnabledTools(t *testing.T) {
 		require.Contains(t, edit, "WORKSPACE_CHANGED")
 		require.NotContains(t, edit, "get_web_fuzzer_workspace")
 		require.NotContains(t, edit, "create_web_fuzzer_group")
+		// A client can enable a single executor without requesting workspace tools.
+		// Its initialization guide must still explain the revision and UI contract.
+		sequence := guide(WithMode(mode), WithEnableTool("execute_web_fuzzer_sequence"))
+		require.NotContains(t, sequence, "execute_web_fuzzer_tab")
+		require.Contains(t, sequence, "WORKSPACE_CHANGED")
+		tab := guide(WithMode(mode), WithEnableTool("execute_web_fuzzer_tab"))
+		require.NotContains(t, tab, "execute_web_fuzzer_sequence")
+		if mode == ModeInteractive {
+			require.Contains(t, sequence, "expectedRevision are required")
+			require.Contains(t, tab, "accepts no expectedRevision")
+			require.NotContains(t, tab, "WORKSPACE_CHANGED")
+		} else {
+			for _, instructions := range []string{tab, sequence} {
+				require.Contains(t, instructions, "required with a shared editor")
+				require.Contains(t, instructions, "does not request focus")
+			}
+		}
 	}
 	require.NotContains(t, metadata, "http_fuzzer")
 	require.NotContains(t, metadata, "execute_web_fuzzer_tab")
