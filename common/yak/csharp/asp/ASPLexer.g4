@@ -2,6 +2,12 @@ lexer grammar ASPLexer;
 
 ASP_COMMENT: '<%--' .*? '--%>' -> skip;
 HTML_COMMENT: '<!--' .*? '-->' -> skip;
+// A document type is static markup. Quoted public/system IDs can contain '>'.
+HTML_DOCTYPE
+    : '<!' [dD] [oO] [cC] [tT] [yY] [pP] [eE] [ \t\r\n]+ [a-zA-Z_:] [a-zA-Z0-9_.:-]*
+      ( '"' ~["]* '"' | '\'' ~[']* '\'' | ~[<>"'] )* '>'
+      -> type(ASP_STATIC_CONTENT_CHARS)
+    ;
 
 SCRIPT_OPEN: '<script' .*? '>' -> pushMode(SCRIPT);
 STYLE_OPEN: '<style' .*? '>' -> pushMode(STYLE);

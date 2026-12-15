@@ -8,6 +8,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils/omap"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/test/flow"
 )
 
 func TestInitialContextFlow(t *testing.T) {
@@ -30,7 +31,7 @@ void other(){observe(3);}
 int main(){int n=origin();observe(n+1);return 0;}`},
 	} {
 		t.Run(tc.lang.String(), func(t *testing.T) {
-			withObservedProgram(t, tc.lang, func(t *testing.T, opts ...ssaconfig.Option) (*ssaapi.Program, error) {
+			flow.WithProgram(t, tc.lang, func(t *testing.T, opts ...ssaconfig.Option) (*ssaapi.Program, error) {
 				return ssaapi.Parse(tc.code, opts...)
 			}, func(t *testing.T, p *ssaapi.Program) {
 				observed, err := p.SyntaxFlowWithError(`origin() as $s

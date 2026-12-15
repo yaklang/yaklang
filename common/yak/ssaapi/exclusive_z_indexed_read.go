@@ -103,6 +103,21 @@ func (actx *AnalyzeContext) indexedHistory(v *Value) []ssa.MemberPair {
 	return pairs
 }
 
+// An unresolved value explicitly stored in a map literal defines its slot.
+// Walking the whole map would mix in siblings and revisit the same read.
+// An undefined member synthesized for a missing key is not a stored value.
+func storedMapInput(m *ssa.Make, key, read *Value) bool {
+	if key == nil || !key.IsConstInst() || read == nil || !read.IsUndefined() {
+		return false
+	}
+	u, ok := ssa.ToUndefined(read.getValue())
+	if !ok || (u.Kind != ssa.UndefinedValueInValid && u.Kind != ssa.UndefinedValueValid) {
+		return false
+	}
+	stored, ok := ssa.GetLatestMemberByKey(m, key.getValue())
+	return ok && ssa.SameValue(stored, u)
+}
+
 func (v *Value) indexedInputs(actx *AnalyzeContext, key, read *Value, opt ...OperationOption) (Values, bool) {
 	if !actx.HasUntilNode() || key == nil || read == nil {
 		return nil, false

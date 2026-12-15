@@ -469,8 +469,8 @@ func crossFunctionMemberTopDefs(i *Value, actx *AnalyzeContext, opt ...Operation
 	return writers, readIsDefault
 }
 
-// The unresolved method and its receiver are both origins of an external
-// result. Do not rely on a repeated receiver visit to retain the callee.
+// Keep an unresolved method on a symbolic receiver. An imported package
+// already supplies the origin for an ordinary external call.
 func (i *Value) unresolvedGoCallee(inst *ssa.Undefined, actx *AnalyzeContext) bool {
 	if actx.HasUntilNode() || inst.Kind != ssa.UndefinedMemberInValid || inst.GetReference() != nil ||
 		i.ParentProgram == nil || i.ParentProgram.GetLanguage() != ssaconfig.GO {
@@ -485,7 +485,23 @@ func (i *Value) unresolvedGoCallee(inst *ssa.Undefined, actx *AnalyzeContext) bo
 		return false
 	}
 	obj := inst.GetObject()
-	return !utils.IsNil(obj) && (obj.GetOpcode() == ssa.SSAOpcodeExternLib || obj.GetOpcode() == ssa.SSAOpcodeParameterMember)
+	if utils.IsNil(obj) {
+		return false
+	}
+	if obj.GetOpcode() != ssa.SSAOpcodeExternLib {
+		return obj.GetOpcode() == ssa.SSAOpcodeParameterMember
+	}
+	// In a chained call the factory also identifies the receiver of the
+	// next method. Preserve that boundary for paths through the receiver.
+	consumer := actx.nodeStack.PeekN(2)
+	if consumer == nil {
+		return false
+	}
+	method := consumer.getValue()
+	if next, ok := ssa.ToCall(method); ok {
+		method, _ = next.GetValueById(next.Method)
+	}
+	return !utils.IsNil(method) && method.IsMember() && ssa.SameValue(method.GetObject(), call)
 }
 
 // A mutable Go field is represented by a package input, not by a write
@@ -1318,6 +1334,9 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 		values = append(values, i)
 
 		if obj, key, read := actx.getCurrentObject(); obj != nil && obj.GetId() == i.GetId() && !isBlueprintValue(i) {
+			if i.GetTypeKind() == ssa.MapTypeKind && storedMapInput(inst, key, read) {
+				return Values{read}
+			}
 			if inputs, ok := i.indexedInputs(actx, key, read, opt...); ok {
 				return append(values, inputs...)
 			}

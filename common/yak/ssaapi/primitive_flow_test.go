@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/test/flow"
 )
 
 func TestIndexedArithmeticUpdate(t *testing.T) {
@@ -22,7 +23,7 @@ i=0
 ((%s))
 observe "${a[%d]}"
 `, update, pick)
-				checkObservedQueries(t, ssaconfig.BASH, "test.sh", src, want, observedFlowQuery, forwardObservedQuery)
+				flow.CheckQueries(t, ssaconfig.BASH, "test.sh", src, want, flow.Backward, flow.Forward)
 			})
 		}
 	}
@@ -50,7 +51,7 @@ $other=2; $n=origin(); $value=$n+LITERAL; observe($PICK);`, []string{"9223372036
 						pick = "other"
 					}
 					src := strings.NewReplacer("LITERAL", literal, "PICK", pick).Replace(tc.code)
-					checkObservedQueries(t, tc.lang, tc.file, src, want, observedFlowQuery, forwardObservedQuery)
+					flow.CheckQueries(t, tc.lang, tc.file, src, want, flow.Backward, flow.Forward)
 				})
 			}
 		}
@@ -69,7 +70,7 @@ func TestCShortCircuitResults(t *testing.T) {
 					src := fmt.Sprintf(`int origin(void){return 5;}
 void observe(int n){}
 void run(int n){int a=%s%s; int b=%s%s n; observe(a);}`, lhs, strings.Repeat(" "+op+" n", size), rhs, op)
-					checkObservedQueries(t, ssaconfig.C, "flow.c", src, want, observedFlowQuery, forwardObservedQuery)
+					flow.CheckQueries(t, ssaconfig.C, "flow.c", src, want, flow.Backward, flow.Forward)
 				})
 			}
 		}

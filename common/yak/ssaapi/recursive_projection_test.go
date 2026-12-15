@@ -12,6 +12,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/test/flow"
 )
 
 const recursiveRecord = `package example
@@ -52,12 +53,12 @@ func TestRecursiveFieldReads(t *testing.T) {
 		} {
 			t.Run(fmt.Sprintf("%s/%t", tc.name, want), func(t *testing.T) {
 				files := map[string]string{"a.go": "package example\nfunc run(k int){x:=" + root + ";" + tc.call + "}\n", "z.go": recursiveRecord + tc.helper}
-				checkObservedFiles(t, ssaconfig.GO, files, want, observedFlowQuery, forwardObservedQuery)
+				flow.CheckFiles(t, ssaconfig.GO, files, want, flow.Backward, flow.Forward)
 			})
 		}
 		t.Run(fmt.Sprintf("countdown/%t", want), func(t *testing.T) {
 			code := recursiveRecord + recursiveLookup + "func run(){x:=" + tail + ";x.next=x;observe(lookup(x,256))}"
-			checkObservedQueries(t, ssaconfig.GO, "t.go", code, want, observedFlowQuery, forwardObservedQuery)
+			flow.CheckQueries(t, ssaconfig.GO, "t.go", code, want, flow.Backward, flow.Forward)
 		})
 		t.Run(fmt.Sprintf("chain/%t", want), func(t *testing.T) {
 			var code strings.Builder
@@ -67,14 +68,14 @@ func TestRecursiveFieldReads(t *testing.T) {
 				fmt.Fprintf(&code, "e%d:=&Entry{0,1,e%d}\n", i, i-1)
 			}
 			code.WriteString("observe(lookup(e128,128))\n}")
-			checkObservedQueries(t, ssaconfig.GO, "t.go", code.String(), want, observedFlowQuery, forwardObservedQuery)
+			flow.CheckQueries(t, ssaconfig.GO, "t.go", code.String(), want, flow.Backward, flow.Forward)
 		})
 		t.Run(fmt.Sprintf("javascript/%t", want), func(t *testing.T) {
 			code := `function origin(){return 4;}
 function observe(n){}
 function read(p,n){if(!p)return 0; if(n<=0)return p.val; return read(p.next,n-1);}
 function use(n){let a={val:0,extra:1,next:{val:` + field + `,extra:` + other + `,next:null}}; observe(read(a,n));}`
-			checkObservedQueries(t, ssaconfig.TS, "t.js", code, want, observedFlowQuery, forwardObservedQuery)
+			flow.CheckQueries(t, ssaconfig.TS, "t.js", code, want, flow.Backward, flow.Forward)
 		})
 		t.Run(fmt.Sprintf("python/%t", want), func(t *testing.T) {
 			code := `def origin(): return 4
@@ -89,7 +90,7 @@ def run(n):
     x={"val":1,"extra":0,"next":{"val":` + field + `,"extra":` + other + `,"next":None}}
     observe(read(x,n))
 `
-			checkObservedQueries(t, ssaconfig.PYTHON, "t.py", code, want, observedFlowQuery, forwardObservedQuery)
+			flow.CheckQueries(t, ssaconfig.PYTHON, "t.py", code, want, flow.Backward, flow.Forward)
 		})
 	}
 }
@@ -157,7 +158,7 @@ func TestRecursiveReadLimits(t *testing.T) {
 					defer p.Close()
 				}
 				require.False(t, p.Program.CompileDiagnostics().Incomplete())
-				for _, query := range []string{observedFlowQuery, forwardObservedQuery} {
+				for _, query := range []string{flow.Backward, flow.Forward} {
 					result, err := p.SyntaxFlowWithError(query)
 					require.NoError(t, err)
 					require.True(t, result.IsIncomplete())
@@ -183,7 +184,7 @@ observe "$(count 2 "$(origin)")"
 		{"used", `"$2"`, true}, {"discarded", "7", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			checkObservedQueries(t, ssaconfig.BASH, "t.sh", start+tc.base+end, tc.want, observedFlowQuery, forwardObservedQuery)
+			flow.CheckQueries(t, ssaconfig.BASH, "t.sh", start+tc.base+end, tc.want, flow.Backward, flow.Forward)
 		})
 	}
 }
@@ -204,7 +205,7 @@ func TestRecursiveFieldReadsOverwrite(t *testing.T) {
 				}
 				code += strings.Replace(recursiveLookup, "if n==0", write+"if n==0", 1)
 				code += "func run(n int){v:=&Entry{0,0,&Entry{" + before + ",3,nil}};observe(lookup(v,n))}"
-				checkObservedQueries(t, ssaconfig.GO, "t.go", code, want, observedFlowQuery, forwardObservedQuery)
+				flow.CheckQueries(t, ssaconfig.GO, "t.go", code, want, flow.Backward, flow.Forward)
 			})
 		}
 	}

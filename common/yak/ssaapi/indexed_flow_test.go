@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/test/flow"
 )
 
 func TestIndexedFactoryFlow(t *testing.T) {
@@ -61,10 +62,10 @@ a(0) = origin()
 observe(a(i))`},
 	} {
 		t.Run("kotlin/"+tc.name, func(t *testing.T) {
-			checkObservedFlow(t, ssaconfig.KOTLIN, "Demo.kt", kotlin+tc.kt+"\n}", tc.want)
+			flow.Check(t, ssaconfig.KOTLIN, "Demo.kt", kotlin+tc.kt+"\n}", tc.want)
 		})
 		t.Run("scala/"+tc.name, func(t *testing.T) {
-			checkObservedFlow(t, ssaconfig.SCALA, "Demo.scala", scala+tc.sc+"\n} }", tc.want)
+			flow.Check(t, ssaconfig.SCALA, "Demo.scala", scala+tc.sc+"\n} }", tc.want)
 		})
 	}
 }
@@ -108,7 +109,7 @@ run(first)
 run(second)`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			checkObservedFlow(t, tc.lang, "Demo"+tc.lang.GetFileExt(), tc.code, tc.want)
+			flow.Check(t, tc.lang, "Demo"+tc.lang.GetFileExt(), tc.code, tc.want)
 		})
 	}
 }

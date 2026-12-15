@@ -268,6 +268,24 @@ for i in infos {
 }
 
 func TestHandlerError(t *testing.T) {
+	t.Run("captured error on conditional assignment", func(t *testing.T) {
+		const prefix = `
+_, err = codec.GBKSafe("init")
+if err { println(err) }
+convert = (s, enabled) => {
+    if enabled {
+        res, err = codec.GBKSafe(s)
+`
+		const suffix = `
+        return res
+    }
+    return s
+}
+println(convert("hello", true))
+`
+		check(t, prefix+"if err { return s }"+suffix, []string{})
+		check(t, prefix+suffix, []string{ssa4analyze.ErrorUnhandled()})
+	})
 	t.Run("test handler1", func(t *testing.T) {
 		code := `func c(){
 	a = randn(1, 2)

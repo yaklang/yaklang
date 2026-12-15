@@ -9,6 +9,15 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssaapi/test/ssatest"
 )
 
+func TestGoExternalCallOrigins(t *testing.T) {
+	ssatest.CheckSyntaxFlow(t, `package main
+import "fmt"
+func main() { observe(fmt.Sprint(42)) }
+`, `observe(* #-> as $defs)`, map[string][]string{
+		"defs": {"ExternLib-fmt", "42"},
+	}, ssaapi.WithLanguage(ssaconfig.GO))
+}
+
 func TestSyntaxflow_Rule(t *testing.T) {
 	t.Run("golang-extendlib-gin", func(t *testing.T) {
 		ssatest.CheckSyntaxFlowContain(t, `package main

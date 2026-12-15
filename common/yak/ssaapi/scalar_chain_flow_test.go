@@ -9,6 +9,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/test/flow"
 )
 
 // The use chain crosses many call boundaries. One constant return in the
@@ -40,7 +41,7 @@ func TestDataflowScalarWrappers(t *testing.T) {
 				if tc.lang == ssaconfig.GO {
 					files["entry.go"] = "package main\nfunc origin() int{return 8}\nfunc observe(x int){}\n"
 				}
-				checkObservedFiles(t, tc.lang, files, keep, observedFlowQuery, forwardObservedQuery)
+				flow.CheckFiles(t, tc.lang, files, keep, flow.Backward, flow.Forward)
 			})
 		}
 	}
@@ -102,7 +103,7 @@ observe(r)`},
 				if keep {
 					val = "x"
 				}
-				checkObservedQueries(t, tc.lang, tc.file, strings.Replace(tc.code, "LEFT", val, 1), keep, observedFlowQuery, forwardObservedQuery)
+				flow.CheckQueries(t, tc.lang, tc.file, strings.Replace(tc.code, "LEFT", val, 1), keep, flow.Backward, flow.Forward)
 			})
 		}
 	}

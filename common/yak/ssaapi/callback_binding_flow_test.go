@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/test/flow"
 )
 
 // These calls share the same callback formal. A query that starts
@@ -46,7 +47,7 @@ route(INPUT,lambda k: observe(k))
 					input, other = other, input
 				}
 				src := strings.NewReplacer("INPUT", input, "OTHER", other).Replace(tc.code)
-				checkObservedQueries(t, tc.lang, tc.file, src, keep, observedFlowQuery, forwardObservedQuery)
+				flow.CheckQueries(t, tc.lang, tc.file, src, keep, flow.Backward, flow.Forward)
 			})
 		}
 	}
@@ -73,7 +74,7 @@ let v=origin()
 					fmt.Fprintf(&src, "},%s)\n", next)
 				}
 				src.WriteString("}")
-				checkObservedQueries(t, ssaconfig.TS, "test.js", src.String(), keep, observedFlowQuery, forwardObservedQuery)
+				flow.CheckQueries(t, ssaconfig.TS, "test.js", src.String(), keep, flow.Backward, flow.Forward)
 			})
 		}
 	}
