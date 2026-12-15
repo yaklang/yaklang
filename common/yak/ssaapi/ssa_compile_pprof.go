@@ -118,6 +118,8 @@ func setLargeProjectHeapLimit(limit int64) {
 	if limit <= 0 {
 		return
 	}
+	compileUnitMemoryLimits.Lock()
+	defer compileUnitMemoryLimits.Unlock()
 	largeProjectHeapLimit.Store(limit)
 	updateCompileUnitMemoryLimit()
 }
@@ -127,10 +129,14 @@ func setLargeProjectHeapLimit(limit int64) {
 // budget never sits on top of it.
 func refreshCompileUnitMemoryLimit() {
 	if largeProjectHeapLimit.Load() > 0 {
+		compileUnitMemoryLimits.Lock()
+		defer compileUnitMemoryLimits.Unlock()
 		updateCompileUnitMemoryLimit()
 	}
 }
 
+// Caller holds compileUnitMemoryLimits. Both active budgets and the SQLite
+// user count can change as another project starts or finishes compiling.
 func updateCompileUnitMemoryLimit() {
 	var largest int64
 	for budget := range compileUnitMemoryLimits.active {
