@@ -184,7 +184,22 @@ func (l *lifter) lift(ins instruction) {
 		// Ordering, prefetch and hint instructions have no data-flow result.
 		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("arm64." + lower(ins.inst.Op))}, nil, nil,
 			core.EffectUnknown, ins.address)
-	case arm64asm.SVC, arm64asm.BRK, arm64asm.HLT:
+	case arm64asm.SVC:
+		// Linux AArch64 syscall ABI: x8 = syscall nr, x0..x5 = args, x0 = return.
+		nr := l.readRegister(ins.address, "x8", 64)
+		a0 := l.readRegister(ins.address, "x0", 64)
+		a1 := l.readRegister(ins.address, "x1", 64)
+		a2 := l.readRegister(ins.address, "x2", 64)
+		a3 := l.readRegister(ins.address, "x3", 64)
+		a4 := l.readRegister(ins.address, "x4", 64)
+		a5 := l.readRegister(ins.address, "x5", 64)
+		ret := l.operation(ins, core.OpIntrinsic, []core.Operand{
+			symbolOperand("arm64.svc"),
+			l.value(nr), l.value(a0), l.value(a1), l.value(a2),
+			l.value(a3), l.value(a4), l.value(a5),
+		}, 64, core.EffectCall|core.EffectReadMemory|core.EffectWriteMemory|core.EffectMayTrap|core.EffectUnknown)
+		l.writeRegister(ins.address, "x0", 64, ret)
+	case arm64asm.BRK, arm64asm.HLT:
 		l.emit(core.OpTrap, []core.Operand{symbolOperand("arm64." + lower(ins.inst.Op))}, nil, nil, core.EffectMayTrap|core.EffectUnknown, ins.address)
 	case arm64asm.SXTW, arm64asm.SXTB, arm64asm.SXTH, arm64asm.UXTB, arm64asm.UXTH:
 		l.extend(ins)

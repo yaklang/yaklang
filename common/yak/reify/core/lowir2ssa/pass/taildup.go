@@ -132,7 +132,7 @@ func isReturnEpilogue(block core.Block) bool {
 	}
 	for _, instruction := range block.Instructions {
 		switch instruction.Kind {
-		case core.OpCall, core.OpStore, core.OpBranch, core.OpJump, core.OpTrap:
+		case core.OpCall, core.OpStore, core.OpBranch, core.OpSwitch, core.OpJump, core.OpTrap:
 			return false
 		}
 	}

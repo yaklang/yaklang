@@ -41,17 +41,21 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 		if !ok {
 			return 0, false
 		}
+		var target uint64
 		if ins.hasTarget {
-			value := l.pointerConstant(ins.address, ins.target)
-			l.writeRegister(ins.address, destination, bits, value)
-			return value, true
+			target = ins.target
+		} else {
+			immediate, ok := upperImmediate(arguments[1])
+			if !ok {
+				return 0, false
+			}
+			target = ins.address + uint64(immediate)<<12
 		}
-		immediate, ok := upperImmediate(arguments[1])
-		if !ok {
-			return 0, false
-		}
-		value := l.pointerConstant(ins.address, ins.address+uint64(immediate)<<12)
+		value := l.pointerConstant(ins.address, target)
 		l.writeRegister(ins.address, destination, bits, value)
+		if !isZeroRegister(destination) {
+			l.auipc[destination] = target
+		}
 		return value, true
 	case "nop", "c.nop":
 		l.emit(core.OpNop, nil, nil, nil, core.EffectNone, ins.address)
@@ -64,11 +68,24 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 		if !ok {
 			return 0, false
 		}
+		var propagated uint64
+		var hasPropagated bool
+		if name == "mv" || name == "c.mv" {
+			if src, _, ok := registerName(argRegister(arguments[1])); ok {
+				if addr, ok := l.auipc[src]; ok {
+					propagated = addr
+					hasPropagated = true
+				}
+			}
+		}
 		value, ok := l.readOperand(ins, arguments[1])
 		if !ok {
 			return 0, false
 		}
 		l.writeRegister(ins.address, destination, bits, value)
+		if hasPropagated && !isZeroRegister(destination) {
+			l.auipc[destination] = propagated
+		}
 		return value, true
 	case "c.addi16sp":
 		if len(arguments) < 1 {
@@ -151,7 +168,30 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 	if wordOp {
 		result = l.operation(ins, core.OpSignExtend, []core.Operand{l.value(result)}, bits, core.EffectNone)
 	}
+	var nextAuipc uint64
+	var hasNextAuipc bool
+	if kind == core.OpAdd && (name == "addi" || name == "c.addi") {
+		srcReg := destination
+		immArg := arguments[1]
+		if len(arguments) >= 3 {
+			if r, _, ok := registerName(argRegister(arguments[1])); ok {
+				srcReg = r
+			} else {
+				srcReg = ""
+			}
+			immArg = arguments[2]
+		}
+		if baseAddr, ok := l.auipc[srcReg]; ok {
+			if imm, ok := signedImmediate(immArg); ok {
+				nextAuipc = uint64(int64(baseAddr) + imm)
+				hasNextAuipc = true
+			}
+		}
+	}
 	l.writeRegister(ins.address, destination, bits, result)
+	if hasNextAuipc && !isZeroRegister(destination) {
+		l.auipc[destination] = nextAuipc
+	}
 	return result, true
 }
 
@@ -239,8 +279,10 @@ func binaryOpcode(name string) (core.Opcode, bool) {
 		return core.OpLShr, true
 	case "sra", "srai", "sraw", "sraiw", "c.srai":
 		return core.OpAShr, true
-	case "mul", "mulw", "mulh", "mulhu", "mulhsu":
+	case "mul", "mulw":
 		return core.OpMul, true
+	case "mulh", "mulhu", "mulhsu":
+		return core.OpIntrinsic, true
 	case "div", "divw":
 		return core.OpSDiv, true
 	case "divu", "divuw":
@@ -400,10 +442,19 @@ func (l *lifter) store(ins instruction) {
 func accessWidth(op riscv64asm.Op, profile Profile) uint16 {
 	name := trimmed(opName(op))
 	switch name {
-	case "c.lwsp", "c.swsp", "c.flwsp", "c.fswsp":
+	case "lb", "lbu", "sb":
+		return 8
+	case "lh", "lhu", "sh":
+		return 16
+	case "lw", "lwu", "sw", "flw", "fsw", "lr.w", "sc.w",
+		"c.lw", "c.sw", "c.flw", "c.fsw", "c.lwsp", "c.swsp", "c.flwsp", "c.fswsp":
 		return 32
-	case "c.ldsp", "c.sdsp", "c.fldsp", "c.fsdsp":
+	case "ld", "sd", "fld", "fsd", "lr.d", "sc.d",
+		"c.ld", "c.sd", "c.fld", "c.fsd", "c.ldsp", "c.sdsp", "c.fldsp", "c.fsdsp":
 		return 64
+	}
+	if len(name) >= 3 && name[len(name)-1] == 'u' {
+		name = name[:len(name)-1]
 	}
 	switch {
 	case len(name) >= 2 && name[len(name)-1] == 'b':
@@ -547,6 +598,7 @@ func (l *lifter) jumpOrCall(ins instruction) {
 		}
 		l.emit(core.OpCall, []core.Operand{pointerOperand(target, l.profile.Bits)}, nil, nil,
 			core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
+		clear(l.auipc)
 		l.writeRegister(ins.address, destination, l.profile.Bits, l.constant(ins.address, ins.address+uint64(ins.size), l.profile.Bits))
 	case "c.jalr":
 		if len(arguments) == 0 {
@@ -558,9 +610,18 @@ func (l *lifter) jumpOrCall(ins instruction) {
 			l.unsupported(ins)
 			return
 		}
+		if baseAddr, ok := l.auipc[base]; ok {
+			target := baseAddr &^ 1
+			l.emit(core.OpCall, []core.Operand{pointerOperand(target, l.profile.Bits)}, nil, nil,
+				core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
+			clear(l.auipc)
+			l.writeRegister(ins.address, "x1", l.profile.Bits, l.constant(ins.address, ins.address+uint64(ins.size), l.profile.Bits))
+			return
+		}
 		pointer := l.addressFromBase(ins, base, 0)
 		l.emit(core.OpCall, []core.Operand{l.value(l.pointerFrom(ins.address, pointer))}, nil, nil,
 			core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
+		clear(l.auipc)
 		l.writeRegister(ins.address, "x1", l.profile.Bits, l.constant(ins.address, ins.address+uint64(ins.size), l.profile.Bits))
 	case "c.jr", "jr":
 		if len(arguments) == 0 {
@@ -570,6 +631,15 @@ func (l *lifter) jumpOrCall(ins instruction) {
 		base, _, ok := registerName(argRegister(arguments[0]))
 		if !ok || base == "" {
 			l.unsupported(ins)
+			return
+		}
+		if baseAddr, ok := l.auipc[base]; ok {
+			target := baseAddr &^ 1
+			if block, ok := l.blockIDs[target]; ok {
+				l.emit(core.OpJump, nil, nil, []core.BlockID{block}, core.EffectNone, ins.address)
+				return
+			}
+			l.emit(core.OpJump, []core.Operand{pointerOperand(target, l.profile.Bits)}, nil, nil, core.EffectUnknown, ins.address)
 			return
 		}
 		if base == "x1" {
@@ -597,6 +667,7 @@ func (l *lifter) jumpOrCall(ins instruction) {
 		}
 		l.emit(core.OpCall, []core.Operand{pointerOperand(target, l.profile.Bits)}, nil, nil,
 			core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
+		clear(l.auipc)
 		l.writeRegister(ins.address, "x1", l.profile.Bits, l.constant(ins.address, ins.address+uint64(ins.size), l.profile.Bits))
 	case "ret":
 		l.emit(core.OpReturn, nil, nil, nil, core.EffectMayTrap|core.EffectUnknown, ins.address)
@@ -613,9 +684,25 @@ func (l *lifter) jumpOrCall(ins instruction) {
 			l.unsupported(ins)
 			return
 		}
+		if baseAddr, ok := l.auipc[base]; ok {
+			target := uint64(int64(baseAddr)+displacement) &^ 1
+			if destination == "" || destination == "x0" {
+				if block, ok := l.blockIDs[target]; ok {
+					l.emit(core.OpJump, nil, nil, []core.BlockID{block}, core.EffectNone, ins.address)
+					return
+				}
+				l.emit(core.OpJump, []core.Operand{pointerOperand(target, l.profile.Bits)}, nil, nil, core.EffectUnknown, ins.address)
+				return
+			}
+			l.emit(core.OpCall, []core.Operand{pointerOperand(target, l.profile.Bits)}, nil, nil,
+				core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
+			clear(l.auipc)
+			l.writeRegister(ins.address, destination, l.profile.Bits, l.constant(ins.address, ins.address+uint64(ins.size), l.profile.Bits))
+			return
+		}
 		pointer := l.addressFromBase(ins, base, displacement)
 		if destination == "" || destination == "x0" {
-			if base == "x1" {
+			if base == "x1" && displacement == 0 {
 				l.emit(core.OpReturn, nil, nil, nil, core.EffectMayTrap|core.EffectUnknown, ins.address)
 				return
 			}
@@ -624,6 +711,7 @@ func (l *lifter) jumpOrCall(ins instruction) {
 		}
 		l.emit(core.OpCall, []core.Operand{l.value(l.pointerFrom(ins.address, pointer))}, nil, nil,
 			core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
+		clear(l.auipc)
 		l.writeRegister(ins.address, destination, l.profile.Bits, l.constant(ins.address, ins.address+uint64(ins.size), l.profile.Bits))
 	default:
 		l.unsupported(ins)
@@ -642,15 +730,37 @@ func pointerOperand(value uint64, bits uint16) core.Operand {
 // result the decompiler models.
 func (l *lifter) system(ins instruction) {
 	name := opName(ins.inst.Op)
+	if name == "ecall" {
+		// Linux RISC-V syscall ABI: a7 (x17) = nr, a0..a5 (x10..x15) = args, a0 (x10) = return.
+		bits := l.profile.Bits
+		sym := "riscv.ecall"
+		if bits == 32 {
+			sym = "riscv.ecall32"
+		}
+		nr := l.readRegister(ins.address, "x17", bits)
+		a0 := l.readRegister(ins.address, "x10", bits)
+		a1 := l.readRegister(ins.address, "x11", bits)
+		a2 := l.readRegister(ins.address, "x12", bits)
+		a3 := l.readRegister(ins.address, "x13", bits)
+		a4 := l.readRegister(ins.address, "x14", bits)
+		a5 := l.readRegister(ins.address, "x15", bits)
+		ret := l.operation(ins, core.OpIntrinsic, []core.Operand{
+			symbolOperand(sym),
+			l.value(nr), l.value(a0), l.value(a1), l.value(a2),
+			l.value(a3), l.value(a4), l.value(a5),
+		}, bits, core.EffectCall|core.EffectReadMemory|core.EffectWriteMemory|core.EffectMayTrap|core.EffectUnknown)
+		l.writeRegister(ins.address, "x10", bits, ret)
+		return
+	}
 	effects := core.EffectUnknown
 	switch name {
-	case "ecall", "ebreak", "mret", "sret", "uret":
+	case "ebreak", "mret", "sret", "uret":
 		effects |= core.EffectCall | core.EffectMayTrap
 	case "fence", "fence.i", "fence.tso", "sfence.vma":
 		effects |= core.EffectReadMemory | core.EffectWriteMemory
 	}
 	l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("riscv." + name)}, nil, nil, effects, ins.address)
-	if name == "ecall" || name == "ebreak" {
+	if name == "ebreak" {
 		l.emit(core.OpTrap, []core.Operand{symbolOperand("riscv." + name)}, nil, nil,
 			core.EffectMayTrap|core.EffectUnknown, ins.address)
 	}

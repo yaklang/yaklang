@@ -964,8 +964,37 @@ func dataTableCodeTargets(ir *core.LowIR, artifact *core.Artifact, fnStarts map[
 	seenRef := make(map[uint64]bool)
 	ptrBits := uint16(artifact.Target.Bits)
 	isExec := strings.EqualFold(artifact.Image.ObjectType, "ET_EXEC")
+	addDataRef := func(addr uint64) {
+		if addr == 0 || seenRef[addr] || inExecRegions(addr, execRegions) {
+			return
+		}
+		sec, secOK := artifact.Image.SectionAt(addr)
+		if !secOK || sec.VirtualAddress == 0 || isNonUserBundleSection(sec.Name) {
+			return
+		}
+		if _, err := artifact.RegionAt(addr, ptrSize); err != nil {
+			return
+		}
+		seenRef[addr] = true
+		dataRefs = append(dataRefs, addr)
+	}
 	for _, fn := range ir.Functions {
 		for _, blk := range fn.Blocks {
+			valConst := make(map[core.ValueID]uint64)
+			regConst := make(map[string]uint64)
+			resolveOp := func(op core.Operand) (uint64, bool) {
+				switch op.Kind {
+				case core.OperandConstant:
+					if len(op.Literal) == 0 {
+						return 0, false
+					}
+					return bundleLiteralUint64(op.Literal), true
+				case core.OperandValue:
+					v, ok := valConst[op.Value]
+					return v, ok
+				}
+				return 0, false
+			}
 			for _, inst := range blk.Instructions {
 				for _, op := range inst.Operands {
 					if op.Kind != core.OperandConstant || len(op.Literal) == 0 {
@@ -983,15 +1012,71 @@ func dataTableCodeTargets(ir *core.LowIR, artifact *core.Artifact, fnStarts map[
 							continue
 						}
 					}
-					sec, secOK := artifact.Image.SectionAt(addr)
-					if !secOK || sec.VirtualAddress == 0 || isNonUserBundleSection(sec.Name) {
-						continue
+					addDataRef(addr)
+				}
+				// Fold intra-block PC-relative pointer pairs (RISC-V AUIPC+ADDI,
+				// ARM64 ADRP+ADD/LDR, ARM MOVW+MOVT, LoongArch PCADDU12I+ADDI, etc.)
+				// so static structs in .data (e.g. musl FILE/stdout, vtables, callback
+				// tables) are discovered even when constructed in two instructions.
+				switch inst.Kind {
+				case core.OpConstant:
+					if len(inst.Results) > 0 && len(inst.Operands) > 0 {
+						if v, ok := resolveOp(inst.Operands[0]); ok {
+							valConst[inst.Results[0].ID] = v
+						}
 					}
-					if _, err := artifact.RegionAt(addr, ptrSize); err != nil {
-						continue
+				case core.OpCopy, core.OpZeroExtend, core.OpSignExtend, core.OpTruncate:
+					if len(inst.Results) > 0 && len(inst.Operands) > 0 {
+						if v, ok := resolveOp(inst.Operands[0]); ok {
+							valConst[inst.Results[0].ID] = v
+						}
 					}
-					seenRef[addr] = true
-					dataRefs = append(dataRefs, addr)
+				case core.OpWriteRegister:
+					if len(inst.Operands) >= 2 && inst.Operands[0].Kind == core.OperandRegister {
+						if v, ok := resolveOp(inst.Operands[1]); ok {
+							regConst[inst.Operands[0].Name] = v
+						} else {
+							delete(regConst, inst.Operands[0].Name)
+						}
+					}
+				case core.OpReadRegister:
+					if len(inst.Results) > 0 && len(inst.Operands) > 0 && inst.Operands[0].Kind == core.OperandRegister {
+						if v, ok := regConst[inst.Operands[0].Name]; ok {
+							valConst[inst.Results[0].ID] = v
+						}
+					}
+				case core.OpAdd, core.OpSub, core.OpOr:
+					if len(inst.Results) > 0 && len(inst.Operands) >= 2 {
+						v0, ok0 := resolveOp(inst.Operands[0])
+						v1, ok1 := resolveOp(inst.Operands[1])
+						if ok0 && ok1 {
+							var res uint64
+							switch inst.Kind {
+							case core.OpAdd:
+								res = v0 + v1
+							case core.OpSub:
+								res = v0 - v1
+							case core.OpOr:
+								res = v0 | v1
+							}
+							valConst[inst.Results[0].ID] = res
+							addDataRef(res)
+						}
+					}
+				case core.OpLoad:
+					if len(inst.Operands) > 0 {
+						if slotAddr, ok := resolveOp(inst.Operands[0]); ok {
+							addDataRef(slotAddr)
+							if len(inst.Results) > 0 {
+								if ptrVal, ok := readPtr(slotAddr); ok && ptrVal != 0 {
+									valConst[inst.Results[0].ID] = ptrVal
+									addDataRef(ptrVal)
+								}
+							}
+						}
+					}
+				case core.OpCall:
+					clear(regConst)
 				}
 			}
 		}
@@ -1057,6 +1142,9 @@ func dataTableCodeTargets(ir *core.LowIR, artifact *core.Artifact, fnStarts map[
 				continue
 			}
 			foundReloc = true
+			if artifact.Target.Architecture == core.ArchARM {
+				target &^= 1
+			}
 			if !inExecRegions(target, execRegions) {
 				if !seenRef[target] && len(dataRefs) < 64 {
 					if sec2, ok2 := artifact.Image.SectionAt(target); ok2 && sec2.VirtualAddress != 0 && !isNonUserBundleSection(sec2.Name) {
@@ -1087,7 +1175,11 @@ func dataTableCodeTargets(ir *core.LowIR, artifact *core.Artifact, fnStarts map[
 			if v == 0 {
 				continue
 			}
-			if !inExecRegions(v, execRegions) {
+			codeV := v
+			if artifact.Target.Architecture == core.ArchARM {
+				codeV &^= 1
+			}
+			if !inExecRegions(codeV, execRegions) {
 				if !seenRef[v] && len(dataRefs) < 64 {
 					if sec2, ok2 := artifact.Image.SectionAt(v); ok2 && sec2.VirtualAddress != 0 && !isNonUserBundleSection(sec2.Name) {
 						seenRef[v] = true
@@ -1096,12 +1188,12 @@ func dataTableCodeTargets(ir *core.LowIR, artifact *core.Artifact, fnStarts map[
 				}
 				continue
 			}
-			if !fnStarts[v] {
+			if !fnStarts[codeV] {
 				continue
 			}
-			if !seenTarget[v] {
-				seenTarget[v] = true
-				out = append(out, bundleCallTarget{addr: v})
+			if !seenTarget[codeV] {
+				seenTarget[codeV] = true
+				out = append(out, bundleCallTarget{addr: codeV})
 			}
 		}
 	}
@@ -1258,6 +1350,9 @@ func expandBundleCallees(ctx context.Context, artifact *core.Artifact, parsed *a
 		name := item.target.name
 		addr := item.target.addr
 		if addr != 0 {
+			if artifact.Target.Architecture == core.ArchARM {
+				addr &^= 1
+			}
 			if seenAddr[addr] {
 				continue
 			}

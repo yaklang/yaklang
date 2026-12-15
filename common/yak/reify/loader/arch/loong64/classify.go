@@ -77,7 +77,7 @@ func isIndirectCall(inst loong64asm.Inst) bool {
 // isTerminator reports whether execution never falls through.
 func isTerminator(name string) bool {
 	switch trimmed(name) {
-	case "jirl", "jr", "ret", "b", "bl", "break", "syscall", "idle":
+	case "jirl", "jr", "ret", "b", "bl", "break", "idle":
 		return true
 	}
 	return false

@@ -177,8 +177,16 @@ type Config struct {
 	// a producer that writes ssadb asks for ProgramCacheDBWrite.
 	CacheKind ssa.ProgramCacheKind
 	// Format forces one loader. It is needed only for a format that carries no
-	// magic, such as a COM image.
+	// magic, such as a COM image or a raw firmware binary.
 	Format string
+	// Arch, Bits, Endian, BaseAddr, HasBaseAddr and TargetMode supply explicit
+	// target metadata for headerless firmware loaders (raw, ihex, srec).
+	Arch        string
+	Bits        int
+	Endian      string
+	BaseAddr    uint64
+	HasBaseAddr bool
+	TargetMode  string
 	// DiscardIR releases LowIR function bodies right after SSA conversion so
 	// callers that only query SSA do not retain both IR layers simultaneously.
 	DiscardIR bool
@@ -312,8 +320,28 @@ func WithClassScopeLimit(limit int) Option {
 }
 
 // WithFormat forces one loader by format name. It is needed only for a format
-// that carries no magic, such as a COM image.
+// that carries no magic, such as a COM image or a raw firmware binary.
 func WithFormat(name string) Option { return func(config *Config) { config.Format = name } }
+
+// WithArch sets the target architecture for headerless firmware formats.
+func WithArch(arch string) Option { return func(config *Config) { config.Arch = arch } }
+
+// WithBits sets the target address width (16, 32, or 64) for firmware formats.
+func WithBits(bits int) Option { return func(config *Config) { config.Bits = bits } }
+
+// WithEndian sets the target byte order ("little" or "big") for firmware formats.
+func WithEndian(endian string) Option { return func(config *Config) { config.Endian = endian } }
+
+// WithBaseAddr sets the load base address for raw binary firmware images.
+func WithBaseAddr(addr uint64) Option {
+	return func(config *Config) {
+		config.BaseAddr = addr
+		config.HasBaseAddr = true
+	}
+}
+
+// WithTargetMode sets an ISA execution mode override (for example "thumb").
+func WithTargetMode(mode string) Option { return func(config *Config) { config.TargetMode = mode } }
 
 // WithProgramName names the YakSSA program produced by a lift.
 func WithProgramName(name string) Option {
@@ -437,6 +465,24 @@ func Loaders() []core.LoaderInfo { return loader.Default.Loaders() }
 // Parsers lists every registered architecture parser.
 func Parsers() []core.ParserInfo { return loader.Default.Parsers() }
 
+func buildLoadOptions(settings Config) core.LoadOptions {
+	return core.LoadOptions{
+		SkipSymbols:     settings.SkipSymbols,
+		SkipRelocations: settings.SkipRelocations,
+		SkipHints:       settings.SkipHints,
+		SkipDebug:       settings.SkipDebug,
+		SkipLanguage:    settings.SkipLanguageDetect,
+		Target: core.TargetOverrides{
+			Arch:        core.Architecture(settings.Arch),
+			Bits:        settings.Bits,
+			ByteOrder:   core.ByteOrder(settings.Endian),
+			BaseAddr:    settings.BaseAddr,
+			HasBaseAddr: settings.HasBaseAddr,
+			Mode:        settings.TargetMode,
+		},
+	}
+}
+
 // Check validates one file header.
 func Check(ctx context.Context, path string, options ...Option) (*loader.CheckResult, error) {
 	settings := config(options)
@@ -444,7 +490,7 @@ func Check(ctx context.Context, path string, options ...Option) (*loader.CheckRe
 	if err != nil {
 		return nil, err
 	}
-	return loader.Default.CheckFileAs(ctx, path, format)
+	return loader.Default.CheckFileAs(ctx, path, format, buildLoadOptions(settings))
 }
 
 // Inspect loads one file and returns the artifact plus the selected parser.
@@ -455,13 +501,7 @@ func Inspect(ctx context.Context, path string, options ...Option) (*core.Artifac
 	if err != nil {
 		return nil, nil, err
 	}
-	artifact, err := loader.Default.OpenFileAs(ctx, path, format, core.LoadOptions{
-		SkipSymbols:     settings.SkipSymbols,
-		SkipRelocations: settings.SkipRelocations,
-		SkipHints:       settings.SkipHints,
-		SkipDebug:       settings.SkipDebug,
-		SkipLanguage:    settings.SkipLanguageDetect,
-	})
+	artifact, err := loader.Default.OpenFileAs(ctx, path, format, buildLoadOptions(settings))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -511,7 +551,7 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	if err != nil {
 		return nil, err
 	}
-	artifact, err := loader.Default.OpenFileAs(ctx, path, format)
+	artifact, err := loader.Default.OpenFileAs(ctx, path, format, buildLoadOptions(settings))
 	if err != nil {
 		return nil, err
 	}
@@ -665,6 +705,7 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	}
 	if settings.DiscardIR {
 		result.IR = nil
+		parsed.IR = nil
 	}
 	// A failure after conversion must close the program cache. Otherwise a DB
 	// writer can keep flushing a program that the caller never receives, and a

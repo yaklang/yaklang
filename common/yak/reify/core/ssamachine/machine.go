@@ -55,6 +55,14 @@ type Function struct {
 	Address uint64
 }
 
+// EHDescriptor records the catch/cleanup table associated with a single
+// `__reify_eh_push` SSA call so the C renderer emits the exact type-info filter
+// table for Itanium C++ ABI unwinding.
+type EHDescriptor struct {
+	ID      int
+	Actions []core.ExceptionAction
+}
+
 // Machine is the side table produced alongside an SSA program.
 type Machine struct {
 	Target    core.Target
@@ -66,6 +74,9 @@ type Machine struct {
 	// that produced it. A source renderer joins it with its output lines to
 	// build a source map back to machine bytes.
 	InstructionSource map[int64]core.InstructionLocation
+	// EHDescriptors lists Itanium C++ EH handler descriptors referenced by
+	// `__reify_eh_push(descID)` calls.
+	EHDescriptors []EHDescriptor
 }
 
 // New returns an empty machine model for the given architecture facts.
@@ -107,29 +118,37 @@ func AnalyzeFrame(function core.Function, facts core.ArchFacts, pointerSize int6
 		return frame
 	}
 
-	defs := make(map[core.ValueID]core.Instruction)
-	for _, block := range function.Blocks {
-		for _, instruction := range block.Instructions {
-			for _, result := range instruction.Results {
-				defs[result.ID] = instruction
-			}
-		}
-	}
-	offsets := make(map[core.ValueID]int64)
+	defs := make(map[core.ValueID]*core.Instruction, 64)
+	offsets := make(map[core.ValueID]int64, 32)
 	sp := int64(0)
 	minSP := int64(0)
-	blockIndex := make(map[core.BlockID]int, len(function.Blocks))
-	for i := range function.Blocks {
-		blockIndex[function.Blocks[i].ID] = i
+	blockIndex := make(map[core.BlockID]int, min(len(function.Blocks), 64))
+	findBlockIdx := func(id core.BlockID) (int, bool) {
+		if idx, ok := blockIndex[id]; ok {
+			return idx, true
+		}
+		for i := range function.Blocks {
+			if function.Blocks[i].ID == id {
+				blockIndex[id] = i
+				return i, true
+			}
+		}
+		return -1, false
 	}
 	visitedBlocks := make(map[core.BlockID]bool, 4)
 	curIdx := 0
 	for curIdx >= 0 && curIdx < len(function.Blocks) && len(visitedBlocks) < 4 {
-		blk := function.Blocks[curIdx]
+		blk := &function.Blocks[curIdx]
 		if visitedBlocks[blk.ID] {
 			break
 		}
 		visitedBlocks[blk.ID] = true
+		for i := range blk.Instructions {
+			inst := &blk.Instructions[i]
+			for _, result := range inst.Results {
+				defs[result.ID] = inst
+			}
+		}
 		nextIdx := -1
 		for _, instruction := range blk.Instructions {
 			switch instruction.Kind {
@@ -146,11 +165,11 @@ func AnalyzeFrame(function core.Function, facts core.ArchFacts, pointerSize int6
 				if !isProbe {
 					goto done
 				}
-			case core.OpBranch, core.OpReturn, core.OpTrap:
+			case core.OpBranch, core.OpSwitch, core.OpReturn, core.OpTrap:
 				goto done
 			case core.OpJump:
 				if len(instruction.Targets) == 1 {
-					if idx, ok := blockIndex[instruction.Targets[0]]; ok {
+					if idx, ok := findBlockIdx(instruction.Targets[0]); ok {
 						nextIdx = idx
 					}
 				}
@@ -299,9 +318,9 @@ func canonicalRegister(name string, facts core.ArchFacts) string {
 	return name
 }
 
-func constantOf(defs map[core.ValueID]core.Instruction, id core.ValueID) (uint64, bool) {
+func constantOf(defs map[core.ValueID]*core.Instruction, id core.ValueID) (uint64, bool) {
 	instruction, ok := defs[id]
-	if !ok || instruction.Kind != core.OpConstant || len(instruction.Operands) == 0 {
+	if !ok || instruction == nil || instruction.Kind != core.OpConstant || len(instruction.Operands) == 0 {
 		return 0, false
 	}
 	return literalUint64(instruction.Operands[0].Literal), true

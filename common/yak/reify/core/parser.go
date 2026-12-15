@@ -46,6 +46,14 @@ type ParseRequest struct {
 	// instead of lowering resolved jump tables into equality branch chains.
 	// Used by jump-table analyzers that inspect LowIR OpJump directly.
 	RawIndirectJumps bool
+	// ExtraEntries lists additional reachable code entry addresses inside this
+	// region (for example, C++ LSDA landing pads or return targets jumped back
+	// to from a split .text.unlikely cold fragment).
+	ExtraEntries []uint64
+	// NoReturnTargets optionally identifies direct call target addresses known
+	// never to return (such as longjmp, abort, exit, __cxa_throw). Parsers use
+	// this to avoid treating trailing data or adjacent cold blocks as fallthrough.
+	NoReturnTargets map[uint64]bool
 }
 
 // AsmSyntax selects the textual assembly dialect. The empty value uses the

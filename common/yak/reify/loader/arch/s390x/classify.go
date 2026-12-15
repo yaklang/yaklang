@@ -80,7 +80,7 @@ func isRegisterBranch(name string) bool {
 // isTerminator reports whether execution never falls through.
 func isTerminator(name string) bool {
 	switch name {
-	case "br", "brc", "brcl", "bcr", "bc", "svc", "trap2", "trap4",
+	case "br", "brc", "brcl", "bcr", "bc", "trap2", "trap4",
 		"stosm", "ssm", "stnsm", "lpsw", "lpswe":
 		return true
 	}
@@ -93,7 +93,7 @@ func isTerminator(name string) bool {
 func isUnconditionalTerminator(inst s390xasm.Inst) bool {
 	name := nameOf(inst.Op)
 	switch name {
-	case "br", "svc", "trap2", "trap4", "lpsw", "lpswe":
+	case "br", "trap2", "trap4", "lpsw", "lpswe":
 		return true
 	case "brc", "brcl", "bcr", "bc", "j", "jg":
 		return maskOf(instruction{inst: inst}) == 15

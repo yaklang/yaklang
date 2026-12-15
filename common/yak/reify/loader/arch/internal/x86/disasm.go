@@ -19,33 +19,32 @@ func disassemble(ctx context.Context, profile Profile, request core.ParseRequest
 		return nil, fmt.Errorf("%s: empty code region", profile.Name)
 	}
 	diagnostics := &diagnostics{profile: profile}
-	decoded, err := decodeInstructions(ctx, profile, request, diagnostics, true)
+	prog, err := decodeReachable(ctx, profile, request, diagnostics, true)
 	if err != nil {
 		return nil, err
 	}
-	if len(decoded) == 0 {
+	if len(prog.decoded) == 0 {
 		message := fmt.Sprintf("%s: no instruction decoded at 0x%x", profile.Name, request.Address)
 		if len(diagnostics.items) > 0 {
 			message += ": " + diagnostics.items[0].Message
 		}
 		return nil, fmt.Errorf("%s", message)
 	}
-	jumpTables := resolveJumpTables(decoded, profile, request.ReadMemory)
-	functions, blockIDs, err := buildFunctions(ctx, decoded, diagnostics, jumpTables)
+	functions, blockIDs, err := buildFunctions(ctx, profile, prog, request, diagnostics)
 	if err != nil {
 		return nil, err
 	}
 	// Assembly and LowIR are two views of the same decode-and-lift pipeline.
 	// Report lift diagnostics in both modes so a region cannot look clean only
 	// because the caller asked for text.
-	if _, err := liftFunctions(ctx, profile, request.Target, functions, blockIDs, jumpTables, request.Relocations, diagnostics); err != nil {
+	if _, err := liftFunctions(ctx, profile, request.Target, functions, blockIDs, prog, request, diagnostics); err != nil {
 		return nil, err
 	}
-	text := renderAssembly(profile, decoded, request.Syntax)
+	text := renderAssembly(profile, prog.decoded, request.Syntax)
 	return &core.Disassembly{
 		Text:         text,
-		Lines:        disassemblyLines(text, decoded),
-		Instructions: len(decoded),
+		Lines:        disassemblyLines(text, prog.decoded),
+		Instructions: len(prog.decoded),
 		Diagnostics:  diagnostics.finish(),
 	}, nil
 }

@@ -256,8 +256,10 @@ func binaryOpcode(name string) (core.Opcode, bool) {
 		return core.OpAShr, true
 	case "srw", "srd", "srwi", "srdi":
 		return core.OpLShr, true
-	case "mulld", "mullw", "mulli", "mulhd", "mulhdu", "mulhw", "mulhwu":
+	case "mulld", "mullw", "mulli":
 		return core.OpMul, true
+	case "mulhd", "mulhdu", "mulhw", "mulhwu":
+		return core.OpIntrinsic, true
 	case "divd", "divw":
 		return core.OpSDiv, true
 	case "divdu", "divwu":

@@ -68,7 +68,7 @@ func (c *converter) operandWidth(operand core.Operand, fallback uint16) uint16 {
 				return bits
 			}
 		}
-		if definition, ok := c.defs[operand.Value]; ok && len(definition.Results) > 0 {
+		if definition, ok := c.defOf(operand.Value); ok && len(definition.Results) > 0 {
 			if bits := definition.Results[0].Type.Bits; bits > 0 {
 				return bits
 			}

@@ -71,9 +71,13 @@ func (Parser) DiscoverBoundaries(reader *core.ByteReader, hints core.BoundaryHin
 		entries: make(map[uint64]*armBoundary),
 		data:    make(map[uint64][]byte),
 	}
-	// The entry point records the encoding of the code the compiler emitted
-	// most of: an odd address means Thumb.
+	// The target default mode or entry point records the encoding of the code
+	// the compiler emitted most of: an odd address or Thumb-only target (e.g.
+	// Cortex-M) means Thumb.
 	scanner.defaultMode = "arm"
+	if isThumbMode(hints.DefaultMode) {
+		scanner.defaultMode = "thumb"
+	}
 	if entry := image.Entry; entry != nil && *entry%2 == 1 {
 		scanner.defaultMode = "thumb"
 	}
@@ -287,7 +291,10 @@ func (s *boundaryScanner) nextBoundary(address uint64) uint64 {
 
 func (s *boundaryScanner) walkDirectCalls() error {
 	queue := make([]uint64, 0, len(s.entries))
-	for address := range s.entries {
+	for address, entry := range s.entries {
+		if entry != nil && entry.Mode == "thumb" {
+			continue
+		}
 		queue = append(queue, address)
 	}
 	sort.Slice(queue, func(i, j int) bool { return queue[i] < queue[j] })
@@ -450,8 +457,11 @@ func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {
 			if !isRet {
 				work = append(work, end)
 			}
-		case armasm.BX, armasm.BKPT, armasm.SVC:
-			// Conditional BX/SVC also falls through.
+		case armasm.SVC:
+			// Supervisor calls (Linux EABI syscalls) return to the following instruction.
+			work = append(work, end)
+		case armasm.BX, armasm.BKPT:
+			// Conditional BX also falls through.
 			if cond := condition(inst.Op); cond != "al" && cond != "nv" {
 				work = append(work, end)
 			}

@@ -173,7 +173,22 @@ func (l *lifter) lift(ins instruction) {
 		l.pop(ins)
 	case armasm.UNDEF:
 		l.emit(core.OpTrap, []core.Operand{symbolOperand("arm.undef")}, nil, nil, core.EffectMayTrap|core.EffectUnknown, ins.address)
-	case armasm.SVC, armasm.BKPT:
+	case armasm.SVC:
+		// Linux ARM EABI / Thumb-2 syscall ABI: r7 = syscall nr, r0..r5 = args, r0 = return.
+		nr := l.readRegister(ins.address, "r7", 32)
+		a0 := l.readRegister(ins.address, "r0", 32)
+		a1 := l.readRegister(ins.address, "r1", 32)
+		a2 := l.readRegister(ins.address, "r2", 32)
+		a3 := l.readRegister(ins.address, "r3", 32)
+		a4 := l.readRegister(ins.address, "r4", 32)
+		a5 := l.readRegister(ins.address, "r5", 32)
+		ret := l.operation(ins, core.OpIntrinsic, []core.Operand{
+			symbolOperand("arm.svc"),
+			l.value(nr), l.value(a0), l.value(a1), l.value(a2),
+			l.value(a3), l.value(a4), l.value(a5),
+		}, 32, core.EffectCall|core.EffectReadMemory|core.EffectWriteMemory|core.EffectMayTrap|core.EffectUnknown)
+		l.writeRegister(ins.address, "r0", 32, ret)
+	case armasm.BKPT:
 		l.emit(core.OpTrap, []core.Operand{symbolOperand("arm." + lower(base.String()))}, nil, nil, core.EffectMayTrap|core.EffectUnknown|core.EffectCall, ins.address)
 	default:
 		if isCoprocessor(ins.inst.Op) {

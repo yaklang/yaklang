@@ -86,7 +86,7 @@ func isConditionalJump(op x86asm.Op) bool {
 // controlTransfer reports whether an opcode ends a basic block.
 func controlTransfer(kind core.Opcode) bool {
 	switch kind {
-	case core.OpJump, core.OpBranch, core.OpReturn, core.OpTrap:
+	case core.OpJump, core.OpBranch, core.OpSwitch, core.OpReturn, core.OpTrap:
 		return true
 	default:
 		return false

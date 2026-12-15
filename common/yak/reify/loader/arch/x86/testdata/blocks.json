@@ -45,12 +45,8 @@
       "block b1 @ 0x402020",
       "  0x402020  call 0x40202a [call, may_trap, unknown]",
       "  0x402025  nop",
-      "  0x402026  jump -> b3",
-      "block b2 @ 0x402028",
-      "  0x402028  nop",
-      "  0x402029  nop",
-      "  0x40202a  jump -> b3",
-      "block b3 @ 0x40202a",
+      "  0x402026  jump -> b2",
+      "block b2 @ 0x40202a",
       "  0x40202a  return [may_trap, unknown]"
     ]
   }

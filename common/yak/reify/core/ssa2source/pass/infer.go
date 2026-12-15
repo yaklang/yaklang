@@ -32,6 +32,11 @@ func detectInferPtrBits(function *ssa.Function, valByID map[int64]ssa.Value) int
 		}
 		return false
 	}
+	for _, id := range function.Params {
+		if v, ok := function.GetValueById(id); ok && v != nil && checkType(v.GetType()) {
+			return 64
+		}
+	}
 	for _, v := range valByID {
 		if v != nil && checkType(v.GetType()) {
 			return 64
@@ -57,12 +62,28 @@ func detectInferPtrBits(function *ssa.Function, valByID map[int64]ssa.Value) int
 }
 
 func collectInferFunc(function *ssa.Function) inferFuncCache {
-	valByID := make(map[int64]ssa.Value, len(function.Blocks)*4+len(function.Params))
-	cf := inferFuncCache{name: function.GetName(), valByID: valByID, active: true}
-	for _, id := range function.Params {
-		if v, ok := function.GetValueById(id); ok && v != nil {
-			valByID[id] = v
+	// Skip duplicating every value into a map[int64]ssa.Value on very large
+	// functions: instructionStore.Get is already an O(1) dense page lookup.
+	var valByID map[int64]ssa.Value
+	totalValues := len(function.Params)
+	for _, blockID := range function.Blocks {
+		if block, ok := function.GetBasicBlockByID(blockID); ok && block != nil {
+			totalValues += len(block.Phis) + len(block.Insts)
 		}
+	}
+	if len(function.Blocks) <= 512 {
+		valByID = make(map[int64]ssa.Value, totalValues)
+		for _, id := range function.Params {
+			if v, ok := function.GetValueById(id); ok && v != nil {
+				valByID[id] = v
+			}
+		}
+	}
+	cf := inferFuncCache{
+		name:    function.GetName(),
+		vals:    make([]ssa.Value, 0, totalValues),
+		valByID: valByID,
+		active:  true,
 	}
 	var seenCalls map[string]struct{}
 	for _, blockID := range function.Blocks {
@@ -74,7 +95,9 @@ func collectInferFunc(function *ssa.Function) inferFuncCache {
 			if instruction, ok := function.GetInstructionById(id); ok && instruction != nil {
 				if value, ok := ssa.ToValue(instruction); ok && value != nil {
 					cf.vals = append(cf.vals, value)
-					valByID[id] = value
+					if valByID != nil {
+						valByID[id] = value
+					}
 				}
 			}
 		}
@@ -98,7 +121,9 @@ func collectInferFunc(function *ssa.Function) inferFuncCache {
 						}
 					}
 					cf.vals = append(cf.vals, value)
-					valByID[id] = value
+					if valByID != nil {
+						valByID[id] = value
+					}
 				}
 			}
 		}

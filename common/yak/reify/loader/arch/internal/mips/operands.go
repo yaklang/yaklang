@@ -518,9 +518,36 @@ func pointerOperand(value uint64, bits uint16) core.Operand {
 
 // system lifts synchronization, cache and trap instructions.
 func (l *lifter) system(ins instruction) {
+	if ins.op == "syscall" {
+		// Linux MIPS O32/N64 syscall ABI: v0 = nr, a0..a3 (+ t0,t1 on N64) = args, v0 = return, a3 = error flag.
+		bits := l.profile.Bits
+		sym := "mips.syscall"
+		nr := l.readRegister(ins.address, "v0", bits)
+		a0 := l.readRegister(ins.address, "a0", bits)
+		a1 := l.readRegister(ins.address, "a1", bits)
+		a2 := l.readRegister(ins.address, "a2", bits)
+		a3 := l.readRegister(ins.address, "a3", bits)
+		var a4, a5 core.ValueID
+		if bits == 64 {
+			sym = "mips64.syscall"
+			a4 = l.readRegister(ins.address, "t0", bits)
+			a5 = l.readRegister(ins.address, "t1", bits)
+		} else {
+			a4 = l.constant(ins.address, 0, bits)
+			a5 = l.constant(ins.address, 0, bits)
+		}
+		ret := l.operation(ins, core.OpIntrinsic, []core.Operand{
+			symbolOperand(sym),
+			l.value(nr), l.value(a0), l.value(a1), l.value(a2),
+			l.value(a3), l.value(a4), l.value(a5),
+		}, bits, core.EffectCall|core.EffectReadMemory|core.EffectWriteMemory|core.EffectMayTrap|core.EffectUnknown)
+		l.writeRegister(ins.address, "v0", bits, ret)
+		l.writeRegister(ins.address, "a3", bits, l.constant(ins.address, 0, bits))
+		return
+	}
 	effects := core.EffectUnknown
 	switch ins.op {
-	case "syscall", "break", "sdbbp", "teq", "tne", "tlt", "tltu", "tge", "tgeu":
+	case "break", "sdbbp", "teq", "tne", "tlt", "tltu", "tge", "tgeu":
 		effects |= core.EffectMayTrap | core.EffectCall
 	case "sync", "cache", "pref":
 		effects |= core.EffectReadMemory | core.EffectWriteMemory

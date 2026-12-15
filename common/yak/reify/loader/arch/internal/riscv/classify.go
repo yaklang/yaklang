@@ -93,7 +93,7 @@ func isCallInst(inst riscv64asm.Inst) bool {
 func isTerminator(op riscv64asm.Op) bool {
 	name := opName(op)
 	switch name {
-	case "jal", "jalr", "j", "jr", "c.j", "c.jr", "ret", "tail", "ecall", "ebreak", "mret", "sret", "uret", "c.ebreak":
+	case "jal", "jalr", "j", "jr", "c.j", "c.jr", "ret", "tail", "ebreak", "mret", "sret", "uret", "c.ebreak":
 		return true
 	}
 	if isBranch(name) {
@@ -105,7 +105,7 @@ func isTerminator(op riscv64asm.Op) bool {
 func isTerminatorInst(inst riscv64asm.Inst) bool {
 	name := opName(inst.Op)
 	switch name {
-	case "j", "jr", "c.j", "c.jr", "ret", "tail", "ecall", "ebreak", "mret", "sret", "uret", "c.ebreak":
+	case "j", "jr", "c.j", "c.jr", "ret", "tail", "ebreak", "mret", "sret", "uret", "c.ebreak":
 		return true
 	case "jal", "jalr":
 		return !isCallInst(inst)

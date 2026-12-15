@@ -16,7 +16,7 @@ func reorderReversePostorder(function *core.Function) {
 	successors := make(map[int][]int, len(function.Blocks))
 	for position, block := range function.Blocks {
 		for _, instruction := range block.Instructions {
-			if instruction.Kind != core.OpJump && instruction.Kind != core.OpBranch {
+			if instruction.Kind != core.OpJump && instruction.Kind != core.OpBranch && instruction.Kind != core.OpSwitch {
 				continue
 			}
 			targets := append([]core.BlockID(nil), instruction.Targets...)

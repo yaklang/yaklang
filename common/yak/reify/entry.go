@@ -108,6 +108,9 @@ func ResolveEntryInArtifact(ctx context.Context, artifact *core.Artifact) (*Entr
 		}, nil
 	}
 	entry := *artifact.Image.Entry
+	if artifact.Target.Architecture == core.ArchARM {
+		entry &^= 1
+	}
 	boundaries, _, err := asm2lowir.DiscoverContext(ctx, artifact, asm2lowir.WithAll())
 	if err != nil {
 		return nil, err
@@ -161,9 +164,18 @@ type entryWalker struct {
 	chain      *EntryChain
 	register   string
 	writes     []entryRegisterWrite
+	argRegs    map[string]int
+	stubArgs   map[string]bool
 	// ambiguous counts writes that could not be resolved to one constant; the
 	// main candidate then keeps the last resolved value and lowers confidence.
 	ambiguous int
+}
+
+func (w *entryWalker) normalizeCodeAddr(address uint64) uint64 {
+	if w.artifact != nil && w.artifact.Target.Architecture == core.ArchARM {
+		return address &^ 1
+	}
+	return address
 }
 
 func (w *entryWalker) walk(ctx context.Context, index int) error {
@@ -211,6 +223,16 @@ func (w *entryWalker) walk(ctx context.Context, index int) error {
 			w.appendEvidence(fmt.Sprintf("%s forwards to %s at 0x%x", entryFunctionLabel(w.chain.Entry, boundary), transfer.name, transfer.Address))
 			return nil
 		}
+		// Stripped static libc (e.g. musl `_start -> _start_c -> __libc_start_main`)
+		// has no symbol name on __libc_start_main. When a stub has populated arg0
+		// with a distinct executable code address (user main) alongside other
+		// start_main argument registers (argc/argv/_init/_fini), stop here so we
+		// do not descend into __libc_start_main and clobber the main candidate.
+		if transfer.name == "" && transfer.target != 0 && w.looksLikeStrippedStartMain(boundary.Address, transfer.target) {
+			w.chain.StartMainCall = &transfer.EntryTransfer
+			w.appendEvidence(fmt.Sprintf("%s forwards to stripped start routine 0x%x at 0x%x", entryFunctionLabel(w.chain.Entry, boundary), transfer.target, transfer.Address))
+			return nil
+		}
 		if len(w.chain.Stubs) >= EntryStubMaxHops {
 			w.stop("entry-stub-hop-limit", fmt.Sprintf("stub hop limit reached at 0x%x after %d hops", boundary.Address, EntryStubMaxHops))
 			return nil
@@ -237,11 +259,36 @@ func (w *entryWalker) learnRegister(ir *core.LowIR) {
 	if w.register != "" || len(ir.Registers.Arguments) == 0 {
 		return
 	}
+	w.argRegs = make(map[string]int, len(ir.Registers.Arguments))
+	for i, arg := range ir.Registers.Arguments {
+		canon := strings.ToLower(strings.TrimSpace(arg))
+		if alias, ok := ir.Registers.AliasOf(canon); ok {
+			canon = strings.ToLower(strings.TrimSpace(alias.Name))
+		}
+		if canon != "" {
+			w.argRegs[canon] = i
+		}
+	}
 	argument := ir.Registers.Arguments[0]
 	if alias, ok := ir.Registers.AliasOf(argument); ok {
 		argument = alias.Name
 	}
 	w.register = strings.ToLower(strings.TrimSpace(argument))
+}
+
+func (w *entryWalker) looksLikeStrippedStartMain(curFuncAddr, targetAddr uint64) bool {
+	if len(w.writes) == 0 || len(w.stubArgs) < 2 {
+		return false
+	}
+	last := w.writes[len(w.writes)-1]
+	if !last.ok || last.value == 0 {
+		return false
+	}
+	cand := w.normalizeCodeAddr(last.value)
+	if cand == 0 || cand == curFuncAddr || cand == w.chain.Entry || cand == targetAddr {
+		return false
+	}
+	return entryExecutable(w.artifact, cand)
 }
 
 // entryBody is one parsed function flattened for the entry walk. A jump inside
@@ -274,9 +321,11 @@ func (w *entryWalker) scanBody(ir *core.LowIR, current int) (entryTransfer, bool
 		}
 	}
 	sort.SliceStable(body.instructions, func(i, j int) bool { return body.instructions[i].Address < body.instructions[j].Address })
+	regConst := make(map[string]uint64, 16)
+	w.stubArgs = make(map[string]bool, 8)
 	for _, instruction := range body.instructions {
-		if instruction.Kind == core.OpWriteRegister && w.register != "" {
-			w.recordWrite(ir, instruction, body.definitions)
+		if instruction.Kind == core.OpWriteRegister {
+			w.recordWrite(ir, instruction, body.definitions, regConst)
 			continue
 		}
 		if instruction.Kind != core.OpCall && instruction.Kind != core.OpJump {
@@ -287,7 +336,7 @@ func (w *entryWalker) scanBody(ir *core.LowIR, current int) (entryTransfer, bool
 		if instruction.Size == 0 {
 			continue
 		}
-		transfer, ok := w.resolveTransfer(ir, instruction, body)
+		transfer, ok := w.resolveTransfer(ir, instruction, body, regConst)
 		if !ok {
 			continue
 		}
@@ -299,18 +348,29 @@ func (w *entryWalker) scanBody(ir *core.LowIR, current int) (entryTransfer, bool
 	return entryTransfer{}, false
 }
 
-func (w *entryWalker) recordWrite(ir *core.LowIR, instruction *core.Instruction, definitions map[core.ValueID]*core.Instruction) {
+func (w *entryWalker) recordWrite(ir *core.LowIR, instruction *core.Instruction, definitions map[core.ValueID]*core.Instruction, regConst map[string]uint64) {
 	if len(instruction.Operands) < 2 || instruction.Operands[0].Kind != core.OperandRegister {
 		return
 	}
 	canonical := strings.ToLower(strings.TrimSpace(instruction.Operands[0].Name))
 	if alias, ok := ir.Registers.AliasOf(canonical); ok {
-		canonical = alias.Name
+		canonical = strings.ToLower(strings.TrimSpace(alias.Name))
+	}
+	if canonical == "" {
+		return
+	}
+	value, ok := w.constantOperand(ir, instruction.Operands[1], definitions, regConst, 0)
+	if ok {
+		regConst[canonical] = value
+	} else {
+		delete(regConst, canonical)
+	}
+	if _, isArg := w.argRegs[canonical]; isArg {
+		w.stubArgs[canonical] = true
 	}
 	if canonical != w.register {
 		return
 	}
-	value, ok := w.constantOperand(instruction.Operands[1], definitions, 0)
 	write := entryRegisterWrite{address: instruction.Address, value: value, ok: ok}
 	if ok {
 		write.text = disassembleInstructionText(context.Background(), w.artifact, core.LocationOf(*instruction))
@@ -323,7 +383,7 @@ func (w *entryWalker) recordWrite(ir *core.LowIR, instruction *core.Instruction,
 // resolveTransfer gives one call or jump an address and a name. A symbol operand
 // carries a name but not an address, so the name is resolved to the symbol a
 // loader recorded.
-func (w *entryWalker) resolveTransfer(ir *core.LowIR, instruction *core.Instruction, body *entryBody) (entryTransfer, bool) {
+func (w *entryWalker) resolveTransfer(ir *core.LowIR, instruction *core.Instruction, body *entryBody, regConst map[string]uint64) (entryTransfer, bool) {
 	transfer := entryTransfer{EntryTransfer: EntryTransfer{
 		Address: instruction.Address,
 		Kind:    map[core.Opcode]string{core.OpCall: "call", core.OpJump: "jump"}[instruction.Kind],
@@ -339,22 +399,22 @@ func (w *entryWalker) resolveTransfer(ir *core.LowIR, instruction *core.Instruct
 		if !ok {
 			return entryTransfer{}, false
 		}
-		return w.namedTransfer(transfer, address), true
+		return w.namedTransfer(transfer, w.normalizeCodeAddr(address)), true
 	}
 	operand := instruction.Operands[0]
 	if operand.Kind == core.OperandSymbol && operand.Name != "" {
 		transfer.name = operand.Name
 		transfer.Symbol = true
 		transfer.CallTargetName = operand.Name
-		transfer.CallTarget = entrySymbolAddress(w.artifact, operand.Name)
+		transfer.CallTarget = w.normalizeCodeAddr(entrySymbolAddress(w.artifact, operand.Name))
 		transfer.target = transfer.CallTarget
 		return transfer, transfer.target != 0 || isStartMain(operand.Name)
 	}
-	address, ok := w.constantOperand(operand, body.definitions, 0)
+	address, ok := w.constantOperand(ir, operand, body.definitions, regConst, 0)
 	if !ok {
 		return entryTransfer{}, false
 	}
-	return w.namedTransfer(transfer, address), true
+	return w.namedTransfer(transfer, w.normalizeCodeAddr(address)), true
 }
 
 // namedTransfer fills the target name from the symbol a loader recorded at the
@@ -368,10 +428,11 @@ func (w *entryWalker) namedTransfer(transfer entryTransfer, address uint64) entr
 	return transfer
 }
 
-// constantOperand resolves an operand to one constant through the definitions of
-// the function it belongs to. A load or an arithmetic result is not a constant.
-func (w *entryWalker) constantOperand(operand core.Operand, definitions map[core.ValueID]*core.Instruction, depth int) (uint64, bool) {
-	if depth > 8 {
+// constantOperand resolves an operand to one constant through the definitions
+// and tracked register state of the current stub, including PC-relative
+// ADRP+ADD/LDR (GOT/literal pool), LUI+ADDI, AUIPC+JALR, and MOVW+MOVT pairs.
+func (w *entryWalker) constantOperand(ir *core.LowIR, operand core.Operand, definitions map[core.ValueID]*core.Instruction, regConst map[string]uint64, depth int) (uint64, bool) {
+	if depth > 12 {
 		return 0, false
 	}
 	switch operand.Kind {
@@ -387,15 +448,110 @@ func (w *entryWalker) constantOperand(operand core.Operand, definitions map[core
 			if len(definition.Operands) == 0 {
 				return 0, false
 			}
-			return w.constantOperand(definition.Operands[0], definitions, depth+1)
-		case core.OpCopy:
+			return w.constantOperand(ir, definition.Operands[0], definitions, regConst, depth+1)
+		case core.OpCopy, core.OpZeroExtend, core.OpSignExtend, core.OpTruncate:
 			if len(definition.Operands) == 0 {
 				return 0, false
 			}
-			return w.constantOperand(definition.Operands[0], definitions, depth+1)
+			return w.constantOperand(ir, definition.Operands[0], definitions, regConst, depth+1)
+		case core.OpReadRegister:
+			if len(definition.Operands) == 0 || definition.Operands[0].Kind != core.OperandRegister {
+				return 0, false
+			}
+			name := strings.ToLower(strings.TrimSpace(definition.Operands[0].Name))
+			if ir != nil {
+				if alias, ok := ir.Registers.AliasOf(name); ok {
+					name = strings.ToLower(strings.TrimSpace(alias.Name))
+				}
+			}
+			switch name {
+			case "zero", "xzr", "wzr", "x0":
+				if w.artifact != nil && w.artifact.Target.Architecture == core.ArchRISCV64 || (w.artifact != nil && w.artifact.Target.Architecture == core.ArchRISCV32) {
+					if name == "x0" || name == "zero" {
+						return 0, true
+					}
+				} else if name == "zero" || name == "xzr" || name == "wzr" {
+					return 0, true
+				}
+			}
+			if v, exists := regConst[name]; exists {
+				return v, true
+			}
+			return 0, false
+		case core.OpAdd, core.OpSub, core.OpOr, core.OpAnd, core.OpShl:
+			if len(definition.Operands) < 2 {
+				return 0, false
+			}
+			a, okA := w.constantOperand(ir, definition.Operands[0], definitions, regConst, depth+1)
+			b, okB := w.constantOperand(ir, definition.Operands[1], definitions, regConst, depth+1)
+			if !okA || !okB {
+				return 0, false
+			}
+			switch definition.Kind {
+			case core.OpAdd:
+				return a + b, true
+			case core.OpSub:
+				return a - b, true
+			case core.OpOr:
+				return a | b, true
+			case core.OpAnd:
+				return a & b, true
+			case core.OpShl:
+				return a << (b & 63), true
+			}
+		case core.OpLoad:
+			if len(definition.Operands) == 0 {
+				return 0, false
+			}
+			addr, okAddr := w.constantOperand(ir, definition.Operands[0], definitions, regConst, depth+1)
+			if !okAddr || addr == 0 {
+				return 0, false
+			}
+			return w.resolvePointerAt(addr)
 		}
 	}
 	return 0, false
+}
+
+func (w *entryWalker) resolvePointerAt(address uint64) (uint64, bool) {
+	if w.artifact == nil || w.artifact.Image == nil {
+		return 0, false
+	}
+	for _, rel := range w.artifact.Image.RelocationsInRange(address, address+1) {
+		if rel.Address == address && rel.Value != 0 {
+			return rel.Value, true
+		}
+	}
+	ptrSize := uint64(w.artifact.Target.Bits / 8)
+	if ptrSize != 4 && ptrSize != 8 {
+		ptrSize = 8
+	}
+	region, err := w.artifact.RegionAt(address, ptrSize)
+	if err != nil {
+		return 0, false
+	}
+	raw, err := w.artifact.Reader.Bytes(region.Offset, ptrSize)
+	if err != nil || uint64(len(raw)) < ptrSize {
+		return 0, false
+	}
+	var val uint64
+	if w.artifact.Target.ByteOrder == core.BigEndian {
+		if ptrSize == 4 {
+			val = uint64(binary.BigEndian.Uint32(raw))
+		} else {
+			val = binary.BigEndian.Uint64(raw)
+		}
+	} else {
+		if ptrSize == 4 {
+			val = uint64(binary.LittleEndian.Uint32(raw))
+		} else {
+			val = binary.LittleEndian.Uint64(raw)
+		}
+	}
+	if val == 0 {
+		return 0, false
+	}
+	return val, true
 }
 
 func (w *entryWalker) decodeLiteral(literal []byte) uint64 {
@@ -490,29 +646,32 @@ func (w *entryWalker) mainCandidate() *EntryMain {
 	if w.register == "" || len(w.writes) == 0 {
 		return nil
 	}
-	var last entryRegisterWrite
-	for _, write := range w.writes {
-		if write.ok {
-			last = write
-		}
-	}
-	if !last.ok {
+	// Use strictly the final write to the argument register before the transfer.
+	// If a later instruction (such as an unresolved LDR after ADRP) overwrote
+	// the register without resolving to a constant, never fall back to the
+	// stale earlier page address.
+	last := w.writes[len(w.writes)-1]
+	if !last.ok || last.value == 0 {
 		return nil
 	}
-	main := &EntryMain{Address: last.value, Register: w.register, SetAt: last.address}
-	if name := entrySymbolName(w.artifact, last.value); name != "" {
+	addr := w.normalizeCodeAddr(last.value)
+	if !entryExecutable(w.artifact, addr) && !entryKnownFunctionSymbol(w.artifact, addr) {
+		return nil
+	}
+	main := &EntryMain{Address: addr, Register: w.register, SetAt: last.address}
+	if name := entrySymbolName(w.artifact, addr); name != "" {
 		main.Name = name
 		main.Symbol = name == "main"
 	} else {
-		main.Name = fmt.Sprintf("sub_0x%x", last.value)
+		main.Name = fmt.Sprintf("sub_0x%x", addr)
 	}
-	if index := w.exactBoundary(last.value); index >= 0 {
+	if index := w.exactBoundary(addr); index >= 0 {
 		main.Source = w.boundaries[index].Source
 		main.Confidence = w.boundaries[index].Confidence
 	} else {
 		main.Source, main.Confidence = core.BoundaryScan, core.BoundaryHint
 	}
-	w.appendEvidence(fmt.Sprintf("entry writes %s with 0x%x at 0x%x", w.register, last.value, last.address))
+	w.appendEvidence(fmt.Sprintf("entry writes %s with 0x%x at 0x%x", w.register, addr, last.address))
 	return main
 }
 
@@ -615,6 +774,22 @@ func entryExecutable(artifact *core.Artifact, address uint64) bool {
 	}
 	for _, region := range artifact.Hints.ExecSections {
 		if address >= region.Address && address-region.Address < region.Size {
+			return true
+		}
+	}
+	return false
+}
+
+func entryKnownFunctionSymbol(artifact *core.Artifact, address uint64) bool {
+	if artifact == nil || artifact.Image == nil || address == 0 {
+		return false
+	}
+	// Reject addresses mapped inside non-executable data/GOT sections.
+	if _, err := artifact.RegionAt(address, 1); err == nil && !entryExecutable(artifact, address) {
+		return false
+	}
+	for _, symbol := range artifact.Image.SymbolsAt(address) {
+		if symbol.Kind == sym.SymbolFunction && !symbol.Imported {
 			return true
 		}
 	}

@@ -27,14 +27,27 @@ type resolvedJumpTable struct {
 	defaultTarget uint64
 }
 
-func resolveJumpTables(decoded []instruction, profile Profile, readMem func(uint64, int) ([]byte, bool)) map[uint64]resolvedJumpTable {
+func resolveJumpTables(decoded []instruction, profile Profile, readMem func(uint64, int) ([]byte, bool), regionStart, regionEnd uint64, canDecodeAt func(uint64) bool) map[uint64]resolvedJumpTable {
 	if readMem == nil || len(decoded) == 0 {
 		return nil
 	}
-	funcStart := decoded[0].address
-	funcEnd := decoded[len(decoded)-1].address + uint64(decoded[len(decoded)-1].size)
+	funcStart := regionStart
+	funcEnd := regionEnd
+	if funcEnd <= funcStart {
+		funcStart = decoded[0].address
+		funcEnd = decoded[len(decoded)-1].address + uint64(decoded[len(decoded)-1].size)
+	}
 	isCodeTarget := func(addr uint64) bool {
-		return addr >= funcStart && addr < funcEnd && hasDecodedAddress(decoded, addr)
+		if addr < funcStart || addr >= funcEnd {
+			return false
+		}
+		if hasDecodedAddress(decoded, addr) {
+			return true
+		}
+		if canDecodeAt != nil {
+			return canDecodeAt(addr)
+		}
+		return false
 	}
 
 	var tables map[uint64]resolvedJumpTable
@@ -93,14 +106,57 @@ func matchJumpTableAt(decoded []instruction, jmpIdx int, profile Profile, readMe
 }
 
 func matchDirectMemJumpTable(decoded []instruction, jmpIdx int, captureAddr uint64, mem x86asm.Mem, profile Profile, readMem func(uint64, int) ([]byte, bool), isCodeTarget func(uint64) bool) (resolvedJumpTable, bool) {
-	if mem.Index == 0 || mem.Base != 0 || mem.Disp <= 0 {
+	if mem.Index == 0 {
 		return resolvedJumpTable{}, false
 	}
 	elemSize := int(mem.Scale)
 	if (profile.Mode == 32 && elemSize != 4) || (profile.Mode == 64 && elemSize != 8 && elemSize != 4) {
 		return resolvedJumpTable{}, false
 	}
-	tableAddr := uint64(mem.Disp)
+	var tableAddr uint64
+	if mem.Base == 0 {
+		if mem.Disp <= 0 {
+			return resolvedJumpTable{}, false
+		}
+		tableAddr = uint64(mem.Disp)
+	} else {
+		// Position-independent computed-goto / switch table:
+		// `lea base, [rip + disp]; ...; jmp qword ptr [base + idx*8 (+ disp2)]`.
+		baseCanon := canonicalX86Reg(mem.Base)
+		if baseCanon == "" {
+			return resolvedJumpTable{}, false
+		}
+		limit := jmpIdx - 512
+		if limit < 0 {
+			limit = 0
+		}
+		for j := jmpIdx - 1; j >= limit; j-- {
+			leaIns := decoded[j]
+			if leaIns.inst.Op == x86asm.LEA {
+				la := args(leaIns)
+				if len(la) == 2 {
+					ldst, ok1 := la[0].(x86asm.Reg)
+					lmem, ok2 := la[1].(x86asm.Mem)
+					if ok1 && ok2 && canonicalX86Reg(ldst) == baseCanon && lmem.Index == 0 {
+						if lmem.Base == x86asm.RIP {
+							tableAddr = uint64(int64(leaIns.address+uint64(leaIns.size)) + lmem.Disp + mem.Disp)
+							break
+						}
+						if lmem.Base == 0 && lmem.Disp > 0 {
+							tableAddr = uint64(lmem.Disp + mem.Disp)
+							break
+						}
+					}
+				}
+			}
+			if insClobbersReg(leaIns, baseCanon) {
+				break
+			}
+		}
+		if tableAddr == 0 {
+			return resolvedJumpTable{}, false
+		}
+	}
 	bound, defTarget := findSwitchBound(decoded, jmpIdx, isCodeTarget)
 	targets := readAbsoluteTargets(tableAddr, elemSize, bound, readMem, isCodeTarget)
 	if len(targets) < 2 {
@@ -316,18 +372,23 @@ func matchIndirectLoadJumpTable(decoded []instruction, jmpIdx int, jmpCanon stri
 				}
 			}
 		}
-		if mem.Base != 0 && mem.Disp == 0 && int(mem.Scale) == int(profile.Bits/8) {
+		if mem.Base != 0 && int(mem.Scale) == int(profile.Bits/8) {
 			baseCanon := canonicalX86Reg(mem.Base)
 			// Look for hoisted or nearby `lea base, [rip + disp]`.
-			for j := i - 1; j >= 0 && j >= i-128; j-- {
+			for j := i - 1; j >= 0 && j >= i-512; j-- {
 				leaIns := decoded[j]
 				if leaIns.inst.Op == x86asm.LEA {
 					la := args(leaIns)
 					if len(la) == 2 {
 						ldst, ok1 := la[0].(x86asm.Reg)
 						lmem, ok2 := la[1].(x86asm.Mem)
-						if ok1 && ok2 && canonicalX86Reg(ldst) == baseCanon && lmem.Base == x86asm.RIP && lmem.Index == 0 {
-							tableAddr := uint64(int64(leaIns.address+uint64(leaIns.size)) + lmem.Disp)
+						if ok1 && ok2 && canonicalX86Reg(ldst) == baseCanon && lmem.Index == 0 && (lmem.Base == x86asm.RIP || (lmem.Base == 0 && lmem.Disp > 0)) {
+							var tableAddr uint64
+							if lmem.Base == x86asm.RIP {
+								tableAddr = uint64(int64(leaIns.address+uint64(leaIns.size)) + lmem.Disp + mem.Disp)
+							} else {
+								tableAddr = uint64(lmem.Disp + mem.Disp)
+							}
 							bound, defTarget := findSwitchBound(decoded, i, isCodeTarget)
 							targets := readAbsoluteTargets(tableAddr, int(mem.Scale), bound, readMem, isCodeTarget)
 							if len(targets) >= 2 {
@@ -604,68 +665,24 @@ func (l *lifter) emitJumpTableDispatch(ins instruction, jt resolvedJumpTable) bo
 		keyVal = l.readRegister(ins.address, name, bits)
 	}
 
-	// For large switch tables (>32 arms, e.g. 1000-state flattened dispatchers),
-	// emit a balanced binary search tree (depth O(log N)) instead of a linear chain
-	// of N blocks so LowIR->SSA, csource structuring, and clang compilation stay fast.
+	// For large switch tables (>32 arms, e.g. 15,000-state flattened dispatchers),
+	// emit a single LowIR OpSwitch instruction instead of 2N synthetic BST blocks
+	// so LowIR, SSA, and C rendering stay O(N) in block count and emit a native C switch.
 	if len(arms) > 32 {
-		type treeNode struct {
-			blockIdx int // -1 means current main block
-			lo, hi   int
-		}
-		queue := []treeNode{{blockIdx: -1, lo: 0, hi: len(arms)}}
-		savedMain := false
-		for len(queue) > 0 {
-			node := queue[0]
-			queue = queue[1:]
-			sub := arms[node.lo:node.hi]
-			var insts []core.Instruction
-			if node.blockIdx == -1 {
-				insts = l.instructions
-			} else {
-				insts = make([]core.Instruction, 0, 4)
+		operands := make([]core.Operand, 1+len(arms))
+		operands[0] = l.value(keyVal)
+		targets := make([]core.BlockID, 1+len(arms))
+		targets[0] = fallback
+		caseType := core.ValueType{Kind: core.TypeInteger, Bits: keyBits}
+		for i, arm := range arms {
+			operands[1+i] = core.Operand{
+				Kind:    core.OperandConstant,
+				Type:    caseType,
+				Literal: literal(arm.index, keyBits),
 			}
-			l.instructions = insts
-			if len(sub) == 1 {
-				caseConst := l.constant(ins.address, sub[0].index, keyBits)
-				condVal := l.operation(ins, core.OpEqual, []core.Operand{
-					l.value(keyVal),
-					l.value(caseConst),
-				}, 1, core.EffectNone)
-				l.emit(core.OpBranch, []core.Operand{l.value(condVal)}, nil, []core.BlockID{sub[0].target, fallback}, core.EffectNone, ins.address)
-			} else {
-				mid := len(sub) / 2
-				pivotConst := l.constant(ins.address, sub[mid].index, keyBits)
-				condVal := l.operation(ins, core.OpULess, []core.Operand{
-					l.value(keyVal),
-					l.value(pivotConst),
-				}, 1, core.EffectNone)
-				leftID := l.nextBlockID
-				l.nextBlockID++
-				leftIdx := len(l.extraBlocks)
-				l.extraBlocks = append(l.extraBlocks, core.Block{ID: leftID, Address: ins.address})
-
-				rightID := l.nextBlockID
-				l.nextBlockID++
-				rightIdx := len(l.extraBlocks)
-				l.extraBlocks = append(l.extraBlocks, core.Block{ID: rightID, Address: ins.address})
-
-				l.emit(core.OpBranch, []core.Operand{l.value(condVal)}, nil, []core.BlockID{leftID, rightID}, core.EffectNone, ins.address)
-				queue = append(queue,
-					treeNode{blockIdx: leftIdx, lo: node.lo, hi: node.lo + mid},
-					treeNode{blockIdx: rightIdx, lo: node.lo + mid, hi: node.hi},
-				)
-			}
-			if node.blockIdx == -1 {
-				l.pendingMain = l.instructions
-				savedMain = true
-			} else {
-				l.extraBlocks[node.blockIdx].Instructions = l.instructions
-			}
+			targets[1+i] = arm.target
 		}
-		if savedMain {
-			l.instructions = l.pendingMain
-			l.pendingMain = nil
-		}
+		l.emit(core.OpSwitch, operands, nil, targets, core.EffectNone, ins.address)
 		return true
 	}
 

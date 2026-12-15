@@ -128,6 +128,11 @@ type BoundaryHints struct {
 	// format records. ARM images mix ARM and Thumb code, and the linker writes
 	// the PLT and .init sections in ARM mode even when .text is Thumb.
 	ModeRegions []ModeRegion
+
+	// DefaultMode carries the target's default execution mode (e.g. "thumb" for
+	// Cortex-M firmware) so boundary discovery does not fall back to ARM mode
+	// when symbol addresses are normalized even addresses.
+	DefaultMode string
 }
 
 // ModeRegion is one address range with a fixed execution mode.

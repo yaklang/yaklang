@@ -434,8 +434,10 @@ func binaryOpcode(name string) (core.Opcode, bool) {
 		return core.OpAdd, true
 	case "sub.w", "sub.d":
 		return core.OpSub, true
-	case "mul.w", "mul.d", "mulh.w", "mulh.d", "mulh.wu", "mulh.du":
+	case "mul.w", "mul.d":
 		return core.OpMul, true
+	case "mulh.w", "mulh.d", "mulh.wu", "mulh.du":
+		return core.OpIntrinsic, true
 	case "div.w", "div.d":
 		return core.OpSDiv, true
 	case "div.wu", "div.du":

@@ -34,7 +34,7 @@ func buildFunctions(decoded []instruction, start, end uint64, diagnostics *diagn
 			}
 		}
 		switch baseOp(ins.inst.Op) {
-		case armasm.B, armasm.BX, armasm.BLX, armasm.BKPT, armasm.SVC:
+		case armasm.B, armasm.BX, armasm.BLX, armasm.BKPT:
 			starts[next] = true
 		}
 		if isConditionalBranch(ins) {

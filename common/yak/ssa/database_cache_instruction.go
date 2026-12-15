@@ -1829,6 +1829,9 @@ func (c *ProgramCache) InstructionPersistedCount() int {
 }
 
 func (s *instructionStore) memSet(id int64, inst Instruction) {
+	if utils.IsNil(inst) {
+		return
+	}
 	if s.hasOpcodeIndex.Load() {
 		s.opcodeMu.Lock()
 		s.opcodeIndex = nil
@@ -1875,7 +1878,7 @@ func (s *instructionStore) memGet(id int64) (Instruction, bool) {
 		if page := s.memPages[id>>memInstPageShift].Load(); page != nil {
 			if box := page.slots[id&memInstPageMask].Load(); box != nil {
 				inst := *box
-				return inst, !utils.IsNil(inst)
+				return inst, inst != nil
 			}
 		}
 		return nil, false
@@ -1884,7 +1887,7 @@ func (s *instructionStore) memGet(id int64) (Instruction, bool) {
 		s.memMu.RLock()
 		inst, ok := s.memSparse[id]
 		s.memMu.RUnlock()
-		return inst, ok && !utils.IsNil(inst)
+		return inst, ok && inst != nil
 	}
 	return nil, false
 }

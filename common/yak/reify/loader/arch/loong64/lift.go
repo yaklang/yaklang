@@ -528,7 +528,22 @@ func (l *lifter) selectMask(ins instruction, name string) {
 func (l *lifter) system(ins instruction) {
 	name := nameOf(ins.inst.Op)
 	switch trimmed(name) {
-	case "break", "syscall":
+	case "syscall":
+		// Linux LoongArch64 syscall ABI: a7 (r11) = nr, a0..a5 (r4..r9) = args, a0 (r4) = return.
+		nr := l.readRegister(ins.address, "r11", 64)
+		a0 := l.readRegister(ins.address, "r4", 64)
+		a1 := l.readRegister(ins.address, "r5", 64)
+		a2 := l.readRegister(ins.address, "r6", 64)
+		a3 := l.readRegister(ins.address, "r7", 64)
+		a4 := l.readRegister(ins.address, "r8", 64)
+		a5 := l.readRegister(ins.address, "r9", 64)
+		ret := l.operation(ins, core.OpIntrinsic, []core.Operand{
+			symbolOperand("loong64.syscall"),
+			l.value(nr), l.value(a0), l.value(a1), l.value(a2),
+			l.value(a3), l.value(a4), l.value(a5),
+		}, 64, core.EffectCall|core.EffectReadMemory|core.EffectWriteMemory|core.EffectMayTrap|core.EffectUnknown)
+		l.writeRegister(ins.address, "r4", 64, ret)
+	case "break":
 		l.emit(core.OpTrap, []core.Operand{symbolOperand("loong64." + name)}, nil, nil,
 			core.EffectMayTrap|core.EffectUnknown|core.EffectCall, ins.address)
 	case "dbar", "ibar", "idle", "preld":

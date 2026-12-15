@@ -212,22 +212,29 @@ func readJumpEntries(artifact *core.Artifact, table JumpTable, limit int) ([]uin
 	if relBase == 0 {
 		relBase = table.Base
 	}
-	var relocByAddr map[uint64]uint64
+	var relocByAddr map[uint64]core.Relocation
 	if artifact.Image != nil && len(artifact.Image.Relocations) > 0 {
 		tableEnd := table.Base + uint64(limit*table.EntrySize)
 		for _, r := range artifact.Image.RelocationsInRange(table.Base, tableEnd) {
 			if r.Value != 0 {
 				if relocByAddr == nil {
-					relocByAddr = make(map[uint64]uint64, 16)
+					relocByAddr = make(map[uint64]core.Relocation, 16)
 				}
-				relocByAddr[r.Address] = r.Value
+				relocByAddr[r.Address] = r
 			}
 		}
 	}
 	entries := make([]uint64, 0, min(limit, 1024))
 	for position := 0; position < limit; position++ {
 		address := table.Base + uint64(position*table.EntrySize)
-		if relTarget, ok := relocByAddr[address]; ok {
+		if rel, ok := relocByAddr[address]; ok {
+			relTarget := rel.Value
+			if table.Relative && isPCRelativeJumpReloc(rel.Type) {
+				// In an unlinked ET_REL table, a PC-relative relocation at
+				// address P = relBase + delta encodes S + A - P, so at runtime
+				// relBase + (S + A - P) == (S + A) - (P - relBase).
+				relTarget = uint64(int64(rel.Value) - int64(address-relBase))
+			}
 			if _, err := artifact.ExecutableRegionAt(relTarget, 1); err == nil {
 				entries = append(entries, relTarget)
 				continue
@@ -279,6 +286,18 @@ func readJumpEntries(artifact *core.Artifact, table JumpTable, limit int) ([]uin
 		entries = append(entries, target)
 	}
 	return entries, false
+}
+
+func isPCRelativeJumpReloc(relType string) bool {
+	switch relType {
+	case "R_X86_64_PC32", "R_X86_64_PC64", "R_386_PC32",
+		"R_AARCH64_PREL32", "R_AARCH64_PREL64", "R_ARM_REL32",
+		"R_RISCV_32_PCREL", "R_LARCH_32_PCREL", "R_LARCH_64_PCREL",
+		"R_PPC64_REL32", "R_PPC_REL32", "R_390_PC32":
+		return true
+	default:
+		return strings.Contains(relType, "PC32") || strings.Contains(relType, "PCREL") || strings.Contains(relType, "PREL32")
+	}
 }
 
 // indexLowIR answers the two questions a table trace needs: which instruction
@@ -993,7 +1012,7 @@ func (i *lowIRIndex) switchBound(block core.BlockID, position int) int {
 				continue
 			}
 			value, ok := i.operandConstant(instruction, 2)
-			if !ok || value < 1 || value > 255 {
+			if !ok || value < 2 || value > 255 {
 				continue
 			}
 			count := int(value) + 1

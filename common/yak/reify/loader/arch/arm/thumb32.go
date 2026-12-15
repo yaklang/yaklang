@@ -322,7 +322,7 @@ func thumb32PlainImmediate(first, second uint16) (thumbInstruction, bool) {
 	opcode := first >> 4 & 0x1f
 	rn := uint32(first & 0x0f)
 	rd := uint32(second >> 8 & 0x0f)
-	imm12 := uint32(second>>12&0x07)<<8 | uint32(second&0xff)
+	imm12 := uint32(first>>10&0x01)<<11 | uint32(second>>12&0x07)<<8 | uint32(second&0xff)
 	imm16 := uint32(first&0x000f)<<12 | imm12
 	switch opcode {
 	case 0x04:
@@ -380,9 +380,9 @@ func thumb32Branch(first, second uint16) (thumbInstruction, bool) {
 	switch second >> 14 & 0x03 {
 	case 0x2:
 		if second&0x1000 == 0 {
-			// B<c>.W: imm32 = S:J2:J1:imm6:imm11:'0'
+			// B<c>.W: imm32 = S:J2:J1:imm6:imm11:'0' (21-bit signed)
 			imm32 := sign<<20 | j2<<19 | j1<<18 | imm6<<12 | imm11<<1
-			offset := (imm32 << 7) >> 7
+			offset := (imm32 << 11) >> 11
 			return thumb32Set(int(first>>6&0x0f), armasm.B, pcrel(offset)), true
 		}
 		// B.W: imm32 = S:I1:I2:imm10:imm11:'0'

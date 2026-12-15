@@ -111,9 +111,20 @@ func (c *Catalog) ParseFormat(name string) (core.Format, bool) {
 	if name == "" {
 		return core.FormatUnknown, false
 	}
+	normalized := strings.ToLower(strings.TrimSpace(name))
+	switch normalized {
+	case "rawbin", "bin":
+		normalized = string(core.FormatRaw)
+	case "hex", "intelhex", "intel-hex":
+		normalized = string(core.FormatIntelHEX)
+	case "srecord", "s-record", "mot":
+		normalized = string(core.FormatSREC)
+	case "wasm32":
+		normalized = string(core.FormatWASM)
+	}
 	for _, loader := range c.loaders {
-		if loader.Kind() == core.Format(name) {
-			return core.Format(name), true
+		if loader.Kind() == core.Format(normalized) {
+			return core.Format(normalized), true
 		}
 	}
 	return core.FormatUnknown, false
@@ -142,7 +153,7 @@ func (c *Catalog) CheckFile(ctx context.Context, path string) (*CheckResult, err
 
 // CheckFileAs validates a regular file with a forced format. An empty format
 // selects the loader from the magic bytes.
-func (c *Catalog) CheckFileAs(ctx context.Context, path string, forced core.Format) (*CheckResult, error) {
+func (c *Catalog) CheckFileAs(ctx context.Context, path string, forced core.Format, options ...core.LoadOptions) (*CheckResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -151,7 +162,7 @@ func (c *Catalog) CheckFileAs(ctx context.Context, path string, forced core.Form
 		return nil, err
 	}
 	defer file.Close()
-	return c.CheckAs(ctx, path, file, size, forced)
+	return c.CheckAs(ctx, path, file, size, forced, options...)
 }
 
 // Check validates a borrowed source. The source is not closed.
@@ -160,9 +171,13 @@ func (c *Catalog) Check(ctx context.Context, name string, src io.ReaderAt, size 
 }
 
 // CheckAs validates a borrowed source with a forced format.
-func (c *Catalog) CheckAs(ctx context.Context, name string, src io.ReaderAt, size int64, forced core.Format) (*CheckResult, error) {
+func (c *Catalog) CheckAs(ctx context.Context, name string, src io.ReaderAt, size int64, forced core.Format, options ...core.LoadOptions) (*CheckResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	profile := core.LoadOptions{}
+	if len(options) > 0 {
+		profile = options[0]
 	}
 	reader, err := core.NewByteReader(name, src, size)
 	if err != nil {
@@ -172,7 +187,16 @@ func (c *Catalog) CheckAs(ctx context.Context, name string, src io.ReaderAt, siz
 	if err != nil {
 		return nil, err
 	}
-	checked, err := loader.Check(reader)
+	var checked *core.CheckResult
+	if profile != (core.LoadOptions{}) {
+		if pc, ok := loader.(core.ProfileChecker); ok {
+			checked, err = pc.CheckProfile(reader, profile)
+		} else {
+			checked, err = loader.Check(reader)
+		}
+	} else {
+		checked, err = loader.Check(reader)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("loader %s: %w", loader.Name(), err)
 	}
@@ -216,7 +240,13 @@ func (c *Catalog) OpenFileAs(ctx context.Context, path string, forced core.Forma
 		return nil, err
 	}
 	if artifact.Reader != nil {
-		artifact.Reader = artifact.Reader.WithOwner()
+		if artifact.Reader.Source() == file {
+			artifact.Reader = artifact.Reader.WithOwner()
+		} else {
+			_ = file.Close()
+		}
+	} else {
+		_ = file.Close()
 	}
 	return artifact, nil
 }
