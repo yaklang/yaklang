@@ -30,7 +30,16 @@ $md5.Sum(*) as $mid
 $sha1.New() as $mid
 $sha1.Sum(*) as $mid
 
-alert $mid for {
+// 缓存键、对象指纹、对象存储校验和等非安全用途不告警：Hugo 一类项目大量在
+// checksum/etag/remote walk 辅助函数里用 MD5 做内容指纹，这些都不是口令、
+// 签名或安全完整性判定。函数名带安全语义（password/hmac/signature/...）时
+// 仍然保留，即使同时出现 hash/digest 这类词。
+$mid?{<getFunc><name>?{!have: /(?i)(cache|checksum|fingerprint|etag|sprite|digest|hash|md5|sha1|remote|blob|upload|deploy|asset|lookup)/}} as $benignFree
+$mid?{<getFunc><name>?{have: /(?i)(password|passwd|pwd|credential|secret|token|hmac|signature|csrf|session|authenticat|authoriz|salt|verif)/}} as $security
+
+$benignFree + $security as $hit
+
+alert $hit for {
 	type: "vuln",
 	level: "middle",
 	name: "mid",
@@ -82,4 +91,41 @@ import (
 
 func main() {}
 SAFE
+	'safefile://cache-and-fingerprint.go': <<<SAFE
+package main
+
+import (
+	"crypto/md5"
+	"encoding/hex"
+)
+
+// 缓存键 / 对象指纹 / 内容校验和不是安全用途。
+func cacheKey(data []byte) string {
+	h := md5.New()
+	_, _ = h.Write(data)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func objectETag(data []byte) string {
+	sum := md5.Sum(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func remoteObjectMD5(data []byte) []byte {
+	h := md5.New()
+	_, _ = h.Write(data)
+	return h.Sum(nil)
+}
+SAFE
+	'file://hash-password.go': <<<UNSAFE
+package main
+
+import "crypto/md5"
+
+// 函数名同时带 hash 和 password：安全语义优先，仍然告警。
+func hashPassword(password []byte) []byte {
+	sum := md5.Sum(password)
+	return sum[:]
+}
+UNSAFE
 )

@@ -43,7 +43,14 @@ sha1.Sum as $call
 sha1.New as $call
 sha1.Sum(* as $d) as $call
 sha1.New() as $call
-alert $call for {
+
+// 与 golang-weak-hash-md5-sha1 保持一致：缓存键、指纹、对象校验和等
+// 非安全用途不告警；函数名带安全语义时即使包含 hash/digest 也保留。
+$call?{<getFunc><name>?{!have: /(?i)(cache|checksum|fingerprint|etag|sprite|digest|hash|md5|sha1|remote|blob|upload|deploy|asset|lookup)/}} as $benignFree
+$call?{<getFunc><name>?{have: /(?i)(password|passwd|pwd|credential|secret|token|hmac|signature|csrf|session|authenticat|authoriz|salt|verif)/}} as $security
+
+$benignFree + $security as $hit
+alert $hit for {
 	level: "middle",
 	title: "Struct scan: Go crypto/sha1",
 	title_zh: "结构扫描：Go crypto/sha1",

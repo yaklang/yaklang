@@ -47,8 +47,18 @@ import "reflect"
 func ok(v reflect.Value) { v.MethodByName("Known") }
 
 NEG
+	"safefile://template-ident.go": <<<NEG
+package main
+import "reflect"
+// 模板引擎按标识符解析方法名：fieldName 是本函数形参，常量方法名也不告警。
+func evalField(v reflect.Value, fieldName string) { v.MethodByName(fieldName) }
+
+NEG
 )
-MethodByName(*?{!opcode: const && !opcode: param} as $dyn) as $call
+// *<slice(index=1)> 只取调用的方法名实参；不带 slice 会把接收者一起绑定，
+// 导致接收者（非常量、非形参）永远满足过滤条件，常量方法名也照样告警。
+MethodByName(*<slice(index=1)> as $name)
+$name?{!opcode: const}?{!opcode: param} as $dyn
 alert $dyn for {
 	level: "high",
 	title: "数据流：Go MethodByName 使用外部名字",

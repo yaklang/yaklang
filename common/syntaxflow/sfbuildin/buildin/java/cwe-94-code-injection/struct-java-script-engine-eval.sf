@@ -1,31 +1,48 @@
 desc(
-	mode: "struct"
+	mode: "ssa"
 	language: "java"
-	title: "结构匹配：Java ScriptEngine.eval"
-	title_zh: "结构匹配：Java ScriptEngine.eval 调用"
+	title: "数据流：Java ScriptEngine.eval"
+	title_zh: "数据流：Java ScriptEngine.eval 调用"
 	type: vuln
 	level: "high"
 	rule_id: "struct-java-script-engine-eval"
 	risk: "code-injection"
 	desc: <<<DESC
 ### 规则说明
-检测到脚本引擎 eval。若脚本内容外部可控，可导致服务端代码执行。
+检测到 `javax.script.ScriptEngine.eval` 调用。若脚本内容外部可控，可导致服务端代码执行。
 
 ### 风险类型
 code-injection
 
 ### 影响
-该用法属于已知危险 API 或弱密码学原语，若处理外部数据或用于安全场景，可能导致命令执行、代码执行、反序列化或机密性破坏。
+脚本引擎执行任意脚本，可读写文件、发起网络请求或执行系统命令。
 
 ### 检测方式
-结构扫描在编译单元内匹配真实调用，而不是注释或字符串字面量。
+按接收者类型绑定到 `javax.script.ScriptEngine`。业务代码里同名的 `evaluator.eval(...)`、
+`predicate.evaluate(...)` 等自定义方法不是脚本引擎，不应告警。
 DESC
 	solution: <<<SOLUTION
 ### 修复建议
 不要对外部输入调用 ScriptEngine.eval；如必须执行，使用沙箱与白名单。
 SOLUTION
+)
+
+// 只匹配真实脚本引擎：接收者类型必须解析为 javax.script.ScriptEngine。
+// 结构模式只按方法名匹配，会把 Iceberg 的 Evaluator.eval、Predicate.evaluate
+// 等业务同名方法一并报出来。
+*.eval?{<getObject><typeName>?{have: /(^|\.)javax\.script\.ScriptEngine$/}}(* as $code) as $call
+alert $call for {
+	level: "high",
+	title: "ScriptEngine.eval Call",
+	title_zh: "ScriptEngine.eval 调用",
+	message: "检测到 javax.script.ScriptEngine.eval 调用，脚本内容可能被外部控制。",
+	risk: "code-injection",
+}
+
+desc(
+	lang: java
 	alert_min: 1
-	"file://Dyn.java": <<<POS
+	'file://Dyn.java': <<<POS
 import javax.script.ScriptEngine;
 import javax.script.ScriptEngineManager;
 class Dyn {
@@ -35,20 +52,12 @@ class Dyn {
   }
 }
 POS
-	"safefile://DynSafe.java": <<<NEG
+	'safefile://DynSafe.java': <<<NEG
 class DynSafe {
-  int ok() {
-    return 1 + 1;
+  interface Predicate { boolean evaluate(Object o); }
+  boolean ok(Predicate evaluator, Object file) {
+    return evaluator.evaluate(file);
   }
 }
 NEG
 )
-
-*.eval(* as $code) as $call
-alert $call for {
-	level: "high",
-	title: "ScriptEngine.eval Call",
-	title_zh: "ScriptEngine.eval 调用",
-	message: "结构扫描：Java ScriptEngine.eval 调用",
-	risk: "code-injection",
-}

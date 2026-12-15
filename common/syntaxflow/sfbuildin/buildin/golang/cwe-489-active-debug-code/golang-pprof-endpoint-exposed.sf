@@ -22,7 +22,9 @@ pprof?{<fullTypeName>?{have: "net/http/pprof"}} as $pprof
 http?{<fullTypeName>?{have: "net/http"}} as $http
 
 $http.ListenAndServe(* as $addr, *)
-$addr?{opcode: const} as $entry
+// 只监听回环地址（localhost/127.0.0.1/[::1]）时 pprof 不对外暴露，不用告警。
+// 形如 ":8080"、"0.0.0.0:8080"、"[::]:8080" 的通配绑定仍然命中。
+$addr?{opcode: const}?{!have: /(?:localhost|127\.0\.0\.1|\[::1\])/} as $entry
 
 alert $entry for {
 	type: "vuln",
@@ -59,6 +61,20 @@ UNSAFE
 package main
 
 func main() {
+}
+SAFE
+	'safefile://loopback.go': <<<SAFE
+package main
+
+import (
+	"net/http"
+	_ "net/http/pprof"
+)
+
+func devServer() {
+	_ = http.ListenAndServe("localhost:8080", nil)
+	_ = http.ListenAndServe("127.0.0.1:6060", nil)
+	_ = http.ListenAndServe("[::1]:6061", nil)
 }
 SAFE
 )
