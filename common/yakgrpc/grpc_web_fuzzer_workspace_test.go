@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
+	"google.golang.org/grpc/metadata"
 )
 
 // Exercise the real duplex subscription, project KV and acknowledgement path.
@@ -102,4 +103,26 @@ func TestWebFuzzerWorkspaceDuplex(t *testing.T) {
 	go func() { synced <- op.Finish(snapshot.Revision, "") }()
 	require.Equal(t, id, ack("finish", "synced"))
 	require.Equal(t, "synced", <-synced)
+}
+
+func TestWebFuzzerSaveRejectsStaleProject(t *testing.T) {
+	yakit.GuardConfigurationForTest(t)
+	client, err := NewLocalClient(true)
+	require.NoError(t, err)
+	ctx := context.Background()
+	read := func() yakit.WebFuzzerSnapshot {
+		t.Helper()
+		res, err := client.GetProjectKey(ctx, &ypb.GetKeyRequest{Key: yakit.WebFuzzerSnapshotKey})
+		require.NoError(t, err)
+		var snap yakit.WebFuzzerSnapshot
+		require.NoError(t, json.Unmarshal([]byte(res.Value), &snap))
+		return snap
+	}
+	before := read()
+	for _, key := range []string{yakit.WebFuzzerCacheProjectKey, yakit.WebFuzzerSequenceKey} {
+		stale := metadata.AppendToOutgoingContext(ctx, yakit.WebFuzzerProjectHeader, "previous-session")
+		_, err = client.SetProjectKey(stale, &ypb.SetKeyRequest{Key: key, Value: "[]"})
+		require.ErrorContains(t, err, "project changed")
+		require.Equal(t, before, read())
+	}
 }
