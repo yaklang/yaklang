@@ -1343,6 +1343,15 @@ func buildModulePackageMap(modules []string) map[string][]string {
 			"text/template",
 			"vendor/golang.org/x/net",
 		},
+		// javajive is reached strictly through the sharednet closure (http/poc/ssa),
+		// never by the base runtime or core tier. Claiming its module root here keeps
+		// newly added subpackages (such as javajive/serialization, whose init calls
+		// javajive/internal/log.Errorf) in sharednet instead of falling back to the
+		// shared prefix above and tripping the init-leak check. Keeping javajive in
+		// sharedGroup as well preserves the unsplit shared_allowed.txt regeneration.
+		"sharednet": {
+			"github.com/yaklang/javajive",
+		},
 		"poc": {
 			"github.com/oschwald/maxminddb-golang",
 			"github.com/yaklang/yaklang/common/crep",
