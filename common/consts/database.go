@@ -143,15 +143,138 @@ func checkpointPages(pages, pageSize int) int {
 	return max(1, int(int64(pages)*4096/int64(pageSize)))
 }
 
-func DeleteDatabaseFile(path string) error {
-	err := os.RemoveAll(path)
-	if err != nil {
-		return err
+// ResolveLocalSQLiteDatabasePath extracts the local filesystem path from a
+// SQLite path or URI (e.g. sqlite:///path, file:/path?mode=rw). It returns an
+// empty string for empty inputs, in-memory databases, or non-SQLite DSNs
+// (mysql://, postgres://, dm://, etc.).
+func ResolveLocalSQLiteDatabasePath(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
 	}
-	// delete wal log and shm file
-	os.RemoveAll(path + "-wal")
-	os.RemoveAll(path + "-shm")
-	return nil
+	lower := strings.ToLower(raw)
+	if strings.HasPrefix(lower, "file:") {
+		if u, err := url.Parse(raw); err == nil {
+			if strings.EqualFold(u.Query().Get("mode"), "memory") {
+				return ""
+			}
+			p := u.Opaque
+			if p == "" {
+				p = u.Path
+			}
+			if p == "" || strings.EqualFold(p, ":memory:") {
+				return ""
+			}
+			if runtime.GOOS == "windows" && len(p) >= 3 && p[0] == '/' && p[2] == ':' {
+				p = p[1:]
+			}
+			return filepath.Clean(filepath.FromSlash(p))
+		}
+		trimmed := raw[len("file:"):]
+		if idx := strings.IndexByte(trimmed, '?'); idx >= 0 {
+			trimmed = trimmed[:idx]
+		}
+		if trimmed == "" || strings.EqualFold(trimmed, ":memory:") {
+			return ""
+		}
+		return filepath.Clean(filepath.FromSlash(trimmed))
+	}
+	if idx := strings.Index(raw, "://"); idx >= 0 {
+		scheme := strings.ToLower(raw[:idx])
+		if scheme != "sqlite" && scheme != "sqlite3" {
+			return ""
+		}
+		raw = raw[idx+3:]
+	}
+	if idx := strings.IndexByte(raw, '?'); idx >= 0 {
+		raw = raw[:idx]
+	}
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.EqualFold(raw, ":memory:") {
+		return ""
+	}
+	return filepath.Clean(raw)
+}
+
+func normalizeSQLitePathKey(raw string) string {
+	p := ResolveLocalSQLiteDatabasePath(raw)
+	if p == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	p = filepath.Clean(p)
+	if runtime.GOOS == "windows" {
+		p = strings.ToLower(p)
+	}
+	return p
+}
+
+// SameLocalSQLiteDatabasePath reports whether two SQLite paths/URIs refer to
+// the same local database file.
+func SameLocalSQLiteDatabasePath(a, b string) bool {
+	ka := normalizeSQLitePathKey(a)
+	if ka == "" {
+		return false
+	}
+	return ka == normalizeSQLitePathKey(b)
+}
+
+func closeGormDB(db *gorm.DB) error {
+	if db == nil {
+		return nil
+	}
+	if sqlDB := db.DB(); sqlDB != nil {
+		return sqlDB.Close()
+	}
+	return db.Close()
+}
+
+func removeFileWithRetry(target string) error {
+	delays := []time.Duration{
+		20 * time.Millisecond,
+		40 * time.Millisecond,
+		80 * time.Millisecond,
+		160 * time.Millisecond,
+		320 * time.Millisecond,
+	}
+	var lastErr error
+	for attempt := 0; attempt <= len(delays); attempt++ {
+		err := os.RemoveAll(target)
+		if err == nil {
+			return nil
+		}
+		if _, statErr := os.Stat(target); os.IsNotExist(statErr) {
+			return nil
+		}
+		lastErr = err
+		if attempt == len(delays) {
+			break
+		}
+		time.Sleep(delays[attempt])
+	}
+	return lastErr
+}
+
+func DeleteDatabaseFile(path string) error {
+	path = ResolveLocalSQLiteDatabasePath(path)
+	if path == "" {
+		return nil
+	}
+	targets := []string{
+		path,
+		path + "-wal",
+		path + "-shm",
+		path + "-journal",
+	}
+	var errs []error
+	for _, target := range targets {
+		if err := removeFileWithRetry(target); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return utils.JoinErrors(errs...)
 }
 
 func registerDriver() {

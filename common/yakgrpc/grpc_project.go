@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
@@ -51,9 +52,9 @@ func (s *Server) SetCurrentProject(ctx context.Context, req *ypb.SetCurrentProje
 			if err := s.retireReActSessionRuntime(ctx); err != nil {
 				return nil, utils.Errorf("stop AI ReAct runtime before closing project: %s", err)
 			}
-			consts.GetGormProjectDatabase().Close()
+			_ = consts.CloseCurrentProjectDatabase()
 		case yakit.TypeSSAProject:
-			consts.GetGormSSAProjectDataBase().Close()
+			_ = consts.CloseCurrentSSAProjectDatabase()
 		default:
 			return nil, utils.Errorf("invalid project type: %s", req.GetType())
 		}
@@ -633,23 +634,41 @@ func (s *Server) ImportProject(req *ypb.ImportProjectRequest, stream ypb.Yak_Imp
 	return nil
 }
 
+func normalizeProjectType(typ string) string {
+	if typ == "" {
+		return yakit.TypeProject
+	}
+	return typ
+}
+
 func CheckDefault(ProjectName, Type string, FolderId, ChildFolderId int64) bool {
+	typ := normalizeProjectType(Type)
 	if ProjectName == yakit.INIT_DATABASE_RECORD_NAME && //  default name
-		(Type == yakit.TypeProject || Type == yakit.TypeSSAProject) && // yakit/sast project
+		(typ == yakit.TypeProject || typ == yakit.TypeSSAProject) && // yakit/sast project
 		FolderId == 0 && ChildFolderId == 0 { // no parent/child folder
 		return true
 	}
 	return false
 }
 
+func CheckTemporary(ProjectName, Type string, FolderId, ChildFolderId int64) bool {
+	typ := normalizeProjectType(Type)
+	if ProjectName == yakit.TEMPORARY_PROJECT_NAME &&
+		(typ == yakit.TypeProject || typ == yakit.TypeSSAProject) &&
+		FolderId == 0 && ChildFolderId == 0 {
+		return true
+	}
+	return false
+}
+
 func (s *Server) DeleteProject(ctx context.Context, req *ypb.DeleteProjectRequest) (*ypb.Empty, error) {
-	if req.GetId() == 0 {
+	if req.GetId() <= 0 {
 		return &ypb.Empty{}, utils.Error("invalid id")
 	}
 
 	//  get delete target programs
-	db := s.GetProfileDatabase()
-	db = db.Where(" id = ? or folder_id = ? or child_folder_id = ? ", req.GetId(), req.GetId(), req.GetId())
+	profileDB := s.GetProfileDatabase()
+	db := profileDB.Where(" id = ? or folder_id = ? or child_folder_id = ? ", req.GetId(), req.GetId(), req.GetId())
 	projectCh := yakit.YieldProject(db, ctx)
 	if projectCh == nil {
 		return nil, utils.Error("project is not exist")
@@ -664,51 +683,157 @@ func (s *Server) DeleteProject(ctx context.Context, req *ypb.DeleteProjectReques
 		return nil, utils.Error("project is not exist")
 	}
 
-	deletingCurrent := false
-	if current, err := yakit.GetCurrentProject(s.GetProfileDatabase(), req.GetType()); err == nil && current != nil {
-		for _, proj := range projects {
-			if int64(proj.ID) == int64(current.ID) {
-				deletingCurrent = true
-				break
-			}
-		}
-	}
-
-	// only close/switch when the current project itself is being deleted
-	if deletingCurrent {
-		switch req.GetType() {
-		case yakit.TypeProject:
-			consts.GetGormProjectDatabase().Close()
-		case yakit.TypeSSAProject:
-			consts.GetGormSSAProjectDataBase().Close()
-		}
-
-		defaultProg, err := s.GetDefaultProjectEx(ctx, &ypb.GetDefaultProjectExRequest{Type: req.GetType()})
-		if err != nil {
-			return nil, utils.Errorf("get default project err: %v", err)
-		}
-		_, _ = s.SetCurrentProject(ctx, &ypb.SetCurrentProjectRequest{Id: defaultProg.Id, Type: req.GetType()})
-	}
-
-	// delete selected projects
-	for _, k := range projects {
-		if CheckDefault(k.ProjectName, k.Type, k.FolderID, k.ChildFolderID) {
+	var deletable []*schema.Project
+	presentTypes := make(map[string]bool)
+	for _, proj := range projects {
+		if CheckDefault(proj.ProjectName, proj.Type, proj.FolderID, proj.ChildFolderID) {
 			log.Info("[default] cannot be deleted")
-			break
+			continue
 		}
-		if req.IsDeleteLocal {
-			err := consts.DeleteDatabaseFile(k.DatabasePath)
-			if err != nil {
-				log.Errorf("delete local database error: %v", err)
+		deletable = append(deletable, proj)
+		typ := normalizeProjectType(proj.Type)
+		if typ == yakit.TypeProject || typ == yakit.TypeSSAProject {
+			presentTypes[typ] = true
+		}
+	}
+	if len(deletable) == 0 {
+		return &ypb.Empty{}, nil
+	}
+
+	defaultDBPathByType := make(map[string]string)
+	for _, typ := range []string{yakit.TypeProject, yakit.TypeSSAProject} {
+		if !presentTypes[typ] {
+			continue
+		}
+		deletingCurrent := false
+		if current, err := yakit.GetCurrentProject(profileDB, typ); err == nil && current != nil {
+			for _, proj := range deletable {
+				if int64(proj.ID) == int64(current.ID) {
+					deletingCurrent = true
+					break
+				}
+			}
+		}
+		if !deletingCurrent {
+			for _, proj := range deletable {
+				if normalizeProjectType(proj.Type) != typ {
+					continue
+				}
+				switch typ {
+				case yakit.TypeProject:
+					if consts.IsCurrentProjectDatabasePath(proj.DatabasePath) {
+						deletingCurrent = true
+					}
+				case yakit.TypeSSAProject:
+					if consts.IsCurrentSSAProjectDatabasePath(proj.DatabasePath) {
+						deletingCurrent = true
+					}
+				}
+				if deletingCurrent {
+					break
+				}
 			}
 		}
 
-		err := yakit.DeleteProjectById(s.GetProfileDatabase(), int64(k.ID))
-		if err != nil {
-			log.Errorf("delete project error: %v", err)
+		// Switch to [default] BEFORE closing handles so schedulers/runtime retire
+		// cleanly and global handles rebind away from the project being deleted.
+		if deletingCurrent {
+			defaultProg, err := s.GetDefaultProjectEx(ctx, &ypb.GetDefaultProjectExRequest{Type: typ})
+			if err != nil {
+				return nil, utils.Errorf("get default project err: %v", err)
+			}
+			defaultDBPathByType[typ] = defaultProg.GetDatabasePath()
+			if _, err := s.SetCurrentProject(ctx, &ypb.SetCurrentProjectRequest{Id: defaultProg.Id, Type: typ}); err != nil {
+				return nil, utils.Errorf("switch to default project err: %v", err)
+			}
 		}
 	}
 
+	// Delete projects before child folders, and child folders before root folders,
+	// so a failed child deletion keeps its parent folder record intact.
+	deleteOrderRank := func(p *schema.Project) int {
+		if normalizeProjectType(p.Type) != yakit.TypeFile {
+			return 0
+		}
+		if p.FolderID > 0 {
+			return 1
+		}
+		return 2
+	}
+	sort.SliceStable(deletable, func(i, j int) bool {
+		return deleteOrderRank(deletable[i]) < deleteOrderRank(deletable[j])
+	})
+
+	failedFolders := make(map[int64]bool)
+	markFailedFolders := func(p *schema.Project) {
+		if p.FolderID > 0 {
+			failedFolders[p.FolderID] = true
+		}
+		if p.ChildFolderID > 0 {
+			failedFolders[p.ChildFolderID] = true
+		}
+	}
+
+	var deleteErrs []error
+	for _, k := range deletable {
+		typ := normalizeProjectType(k.Type)
+		if typ == yakit.TypeFile && failedFolders[int64(k.ID)] {
+			continue
+		}
+
+		localPath := ""
+		if typ != yakit.TypeFile {
+			localPath = consts.ResolveLocalSQLiteDatabasePath(k.DatabasePath)
+		}
+		if localPath != "" {
+			if _, ok := defaultDBPathByType[typ]; !ok {
+				if defProj, err := yakit.GetDefaultProject(profileDB, typ); err == nil && defProj != nil {
+					defaultDBPathByType[typ] = defProj.DatabasePath
+				} else {
+					defaultDBPathByType[typ] = ""
+				}
+			}
+			if defPath := defaultDBPathByType[typ]; defPath != "" && consts.SameLocalSQLiteDatabasePath(localPath, defPath) {
+				log.Warnf("skip closing/deleting local database for project[%d:%s]: path matches default project (%s)", k.ID, k.ProjectName, localPath)
+				localPath = ""
+			}
+		}
+
+		// Always release all tracked SQLite handles (including previous generations
+		// left open across SetCurrentProject) before removing local database files.
+		if localPath != "" {
+			switch typ {
+			case yakit.TypeProject:
+				if err := consts.CloseProjectDatabaseByPath(localPath); err != nil {
+					log.Warnf("close project database[%s] error: %v", localPath, err)
+				}
+			case yakit.TypeSSAProject:
+				if err := consts.CloseSSAProjectDatabaseByPath(localPath); err != nil {
+					log.Warnf("close ssa project database[%s] error: %v", localPath, err)
+				}
+			}
+		}
+
+		shouldDeleteLocal := req.GetIsDeleteLocal() || CheckTemporary(k.ProjectName, typ, k.FolderID, k.ChildFolderID)
+		if shouldDeleteLocal && localPath != "" {
+			if err := consts.DeleteDatabaseFile(localPath); err != nil {
+				log.Errorf("delete local database error: %v", err)
+				deleteErrs = append(deleteErrs, utils.Errorf("delete local database[%s] failed: %v", localPath, err))
+				markFailedFolders(k)
+				continue
+			}
+		}
+
+		if err := yakit.DeleteProjectById(profileDB, int64(k.ID)); err != nil {
+			log.Errorf("delete project error: %v", err)
+			deleteErrs = append(deleteErrs, utils.Errorf("delete project[%d] failed: %v", k.ID, err))
+			markFailedFolders(k)
+		}
+	}
+
+	if len(deleteErrs) > 0 {
+		return nil, utils.JoinErrors(deleteErrs...)
+	}
 	return &ypb.Empty{}, nil
 }
 

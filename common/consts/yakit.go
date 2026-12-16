@@ -35,6 +35,10 @@ var (
 
 	projectDatabaseBinding    atomic.Pointer[ProjectDatabaseBinding]
 	projectDatabaseGeneration atomic.Uint64
+
+	projectDBHandlesMu     sync.Mutex
+	projectDBWritersByPath = make(map[string]map[*gorm.DB]struct{})
+	projectDBReadersByPath = make(map[string]map[*gorm.DB]struct{})
 )
 
 // ProjectDatabaseBinding is an immutable snapshot of the active project DB.
@@ -68,8 +72,161 @@ func publishProjectDatabaseBinding(
 	// Queued writes and in-flight queries can retain the previous generation.
 	// Its writer already follows this deferred lifecycle, so the optional reader
 	// must not be closed eagerly during an atomic project rebind either.
+	// Track every generation's handles by path so DeleteProject can release all
+	// OS file locks (critical on Windows) once the database is explicitly removed.
+	trackProjectDatabaseHandles(db, readDB, path)
 	projectDatabaseBinding.Store(binding)
 	return *binding
+}
+
+func trackProjectDatabaseHandles(db *gorm.DB, readDB *gorm.DB, path string) {
+	key := normalizeSQLitePathKey(path)
+	if key == "" || (db == nil && readDB == nil) {
+		return
+	}
+	projectDBHandlesMu.Lock()
+	defer projectDBHandlesMu.Unlock()
+	if db != nil {
+		if projectDBWritersByPath[key] == nil {
+			projectDBWritersByPath[key] = make(map[*gorm.DB]struct{})
+		}
+		projectDBWritersByPath[key][db] = struct{}{}
+	}
+	if readDB != nil && readDB != db {
+		if projectDBReadersByPath[key] == nil {
+			projectDBReadersByPath[key] = make(map[*gorm.DB]struct{})
+		}
+		projectDBReadersByPath[key][readDB] = struct{}{}
+	}
+}
+
+func closeTrackedGormHandles(readers []*gorm.DB, writers []*gorm.DB) error {
+	seenSQL := make(map[any]struct{})
+	seenGorm := make(map[*gorm.DB]struct{})
+	var errs []error
+	closeOne := func(db *gorm.DB) {
+		if db == nil {
+			return
+		}
+		if _, ok := seenGorm[db]; ok {
+			return
+		}
+		seenGorm[db] = struct{}{}
+		if sqlDB := db.DB(); sqlDB != nil {
+			if _, ok := seenSQL[sqlDB]; ok {
+				return
+			}
+			seenSQL[sqlDB] = struct{}{}
+		}
+		if err := closeGormDB(db); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	// Close read-only connections before writers so WAL/SHM mappings are released cleanly.
+	for _, db := range readers {
+		closeOne(db)
+	}
+	for _, db := range writers {
+		closeOne(db)
+	}
+	return utils.JoinErrors(errs...)
+}
+
+// IsCurrentProjectDatabasePath reports whether path matches the currently bound
+// project database without triggering lazy database initialization.
+func IsCurrentProjectDatabasePath(path string) bool {
+	key := normalizeSQLitePathKey(path)
+	if key == "" {
+		return false
+	}
+	if binding := projectDatabaseBinding.Load(); binding != nil && binding.Path != "" {
+		return normalizeSQLitePathKey(binding.Path) == key
+	}
+	if currentProjectDatabasePath != "" {
+		return normalizeSQLitePathKey(currentProjectDatabasePath) == key
+	}
+	return false
+}
+
+// CloseCurrentProjectDatabase closes both the writer and optional read-only
+// handles of the currently active project database.
+func CloseCurrentProjectDatabase() error {
+	var readers []*gorm.DB
+	var writers []*gorm.DB
+	var key string
+
+	if binding := projectDatabaseBinding.Load(); binding != nil {
+		key = normalizeSQLitePathKey(binding.Path)
+		if binding.ReadDatabase != nil && binding.ReadDatabase != binding.Database {
+			readers = append(readers, binding.ReadDatabase)
+		}
+		if binding.Database != nil {
+			writers = append(writers, binding.Database)
+		}
+	}
+	if len(writers) == 0 && projectDataBase != nil {
+		if key == "" {
+			key = normalizeSQLitePathKey(currentProjectDatabasePath)
+		}
+		writers = append(writers, projectDataBase)
+	}
+
+	if key != "" {
+		projectDBHandlesMu.Lock()
+		for _, r := range readers {
+			delete(projectDBReadersByPath[key], r)
+		}
+		if len(projectDBReadersByPath[key]) == 0 {
+			delete(projectDBReadersByPath, key)
+		}
+		for _, w := range writers {
+			delete(projectDBWritersByPath[key], w)
+		}
+		if len(projectDBWritersByPath[key]) == 0 {
+			delete(projectDBWritersByPath, key)
+		}
+		projectDBHandlesMu.Unlock()
+	}
+
+	return closeTrackedGormHandles(readers, writers)
+}
+
+// CloseProjectDatabaseByPath closes all tracked project DB writer and reader
+// handles (including previous generations left open across SetCurrentProject)
+// that point to the given SQLite file path.
+func CloseProjectDatabaseByPath(path string) error {
+	key := normalizeSQLitePathKey(path)
+	if key == "" {
+		return nil
+	}
+
+	var readers []*gorm.DB
+	var writers []*gorm.DB
+
+	projectDBHandlesMu.Lock()
+	for r := range projectDBReadersByPath[key] {
+		readers = append(readers, r)
+	}
+	delete(projectDBReadersByPath, key)
+	for w := range projectDBWritersByPath[key] {
+		writers = append(writers, w)
+	}
+	delete(projectDBWritersByPath, key)
+
+	if binding := projectDatabaseBinding.Load(); binding != nil && normalizeSQLitePathKey(binding.Path) == key {
+		if binding.ReadDatabase != nil && binding.ReadDatabase != binding.Database {
+			readers = append(readers, binding.ReadDatabase)
+		}
+		if binding.Database != nil {
+			writers = append(writers, binding.Database)
+		}
+	}
+	if normalizeSQLitePathKey(currentProjectDatabasePath) == key && projectDataBase != nil {
+		writers = append(writers, projectDataBase)
+	}
+	projectDBHandlesMu.Unlock()
+
+	return closeTrackedGormHandles(readers, writers)
 }
 
 func DebugProjectDatabase() {
