@@ -88,7 +88,8 @@ func webFuzzerGuide(mode ServerMode, active map[string]bool) string {
 	}
 	if enabled[webFuzzerTaskHistory] {
 		lines = append(lines, "## Task history", "query_web_fuzzer_execution_result reads a completed task by taskId without "+
-			"bodies. It needs no editor, sends no requests and preserves focus.")
+			"bodies. Task totals cover all pages. Copy nextAfterResponseId into afterResponseId for the same task until it is absent. "+
+			"It needs no editor, sends no requests and preserves focus.")
 	}
 	return strings.Join(lines, "\n\n") + "\n"
 }

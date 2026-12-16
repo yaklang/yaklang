@@ -87,6 +87,7 @@ func checkWebFuzzerWireMode(t *testing.T, mode ServerMode) {
 	require.Contains(t, guide, "stepId")
 	for _, term := range []string{
 		"Web Fuzzer Sequence", "independent of tab order", "same tabId", "tab owns",
+		"nextAfterResponseId", "afterResponseId",
 		"nextOffset", "Omitted steps are deleted", "completed_with_skips", "separate evidence",
 	} {
 		require.Contains(t, guide, term)
@@ -228,7 +229,7 @@ func checkWebFuzzerSequenceGuide(t *testing.T, name, description string) {
 	case "execute_web_fuzzer_sequence":
 		terms = []string{"stepId", "multiple taskIds", "even when ok=true", "matcher hit"}
 	case "query_web_fuzzer_execution_result":
-		terms = []string{"extracted values and matcher results are omitted"}
+		terms = []string{"nextAfterResponseId", "extracted values and matcher results are omitted"}
 	}
 	for _, term := range terms {
 		require.Contains(t, description, term)

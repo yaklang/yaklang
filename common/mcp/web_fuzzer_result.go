@@ -229,8 +229,9 @@ func handleQueryWebFuzzerExecutionResult(s *MCPServer) server.ToolHandlerFunc {
 			return nil, err
 		}
 		var args struct {
-			TaskID int64 `mapstructure:"taskId"`
-			Limit  int64 `mapstructure:"limit"`
+			TaskID          int64 `mapstructure:"taskId"`
+			Limit           *int  `mapstructure:"limit"`
+			AfterResponseID int64 `mapstructure:"afterResponseId"`
 		}
 		if err := decodeWebFuzzerArguments(request.Params.Arguments, &args); err != nil {
 			return nil, err
@@ -238,39 +239,32 @@ func handleQueryWebFuzzerExecutionResult(s *MCPServer) server.ToolHandlerFunc {
 		if args.TaskID < 1 {
 			return nil, utils.Error("taskId must be positive")
 		}
-		if args.Limit == 0 {
-			args.Limit = 10
+		limit := 10
+		if args.Limit != nil {
+			limit = *args.Limit
 		}
-		if args.Limit < 1 || args.Limit > 100 {
+		if limit < 1 || limit > 100 {
 			return nil, utils.Error("limit must be between 1 and 100")
+		}
+		if args.AfterResponseID < 0 {
+			return nil, utils.Error("afterResponseId must be nonnegative")
 		}
 		db := s.getProjectDatabase()
 		if db == nil {
 			return nil, utils.Error("project database is unavailable")
 		}
-		task, err := yakit.GetWebFuzzerTaskById(db, int(args.TaskID))
+		task, err := yakit.GetWebFuzzerTaskSummary(db, int(args.TaskID))
 		if err != nil {
 			if gorm.IsRecordNotFoundError(err) {
 				return nil, utils.Errorf("Web Fuzzer task %d was not found", args.TaskID)
 			}
 			return nil, utils.Wrap(err, "query Web Fuzzer task")
 		}
-		responses, err := yakit.QueryWebFuzzerResponsesByTaskId(db, int64(task.ID), int(args.Limit))
+		summaries, more, err := yakit.QueryWebFuzzerResponseSummaries(db, task.ID, args.AfterResponseID, limit)
 		if err != nil {
 			return nil, utils.Wrap(err, "query Web Fuzzer responses")
 		}
-		summaries := make([]map[string]any, 0, len(responses))
-		for _, response := range responses {
-			summaries = append(summaries, map[string]any{
-				"responseId":  response.ID,
-				"ok":          response.OK,
-				"statusCode":  response.StatusCode,
-				"durationMs":  response.DurationMs,
-				"url":         response.Url,
-				"storedBytes": len(response.Content),
-			})
-		}
-		return NewCommonCallToolResult(map[string]any{
+		result := map[string]any{
 			"taskId":            task.ID,
 			"ok":                task.Ok,
 			"reason":            task.Reason,
@@ -279,6 +273,10 @@ func handleQueryWebFuzzerExecutionResult(s *MCPServer) server.ToolHandlerFunc {
 			"failedResponses":   task.HTTPFlowFailedCount,
 			"returnedResponses": len(summaries),
 			"responses":         summaries,
-		})
+		}
+		if more {
+			result["nextAfterResponseId"] = summaries[len(summaries)-1].ID
+		}
+		return NewCommonCallToolResult(result)
 	}
 }

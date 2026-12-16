@@ -100,7 +100,7 @@
 | `focus_web_fuzzer_sequence` | 需要 `expectedRevision`，选择指定步骤，默认选择首步。界面确认选中后返回 `uiSync=synced`，未确认返回 `SEQUENCE_FOCUS_FAILED`。定位本身不改版本 | `INTERACTIVE_MODE_REQUIRED` |
 | `execute_web_fuzzer_tab` | 激活 Yakit 标签，使用编辑器当前配置执行，界面显示响应。跳过快照交接和版本校验，超时后界面任务可能继续 | 引擎执行已保存的标签快照，返回任务 ID 和统计，不请求焦点 |
 | `execute_web_fuzzer_sequence` | 编辑器同步并确认快照后，由引擎执行已保存的序列，不切换视图 | 引擎执行已保存的序列，共享编辑器时先同步，不请求焦点 |
-| `query_web_fuzzer_execution_result` | 按当前项目的 `taskId` 读取已保存的响应摘要，不含响应体，不重发请求，不切换焦点 | 相同 |
+| `query_web_fuzzer_execution_result` | 按当前项目的 `taskId` 分页读取已保存的响应摘要，不含响应体，不重发请求，不切换焦点 | 相同 |
 
 ## 如何判断调用结果
 
@@ -120,6 +120,10 @@
 - 引擎在执行开始时确定所属项目。执行中切换项目，后续步骤、任务、响应和 HTTP 历史仍写入原项目。MCP 发现切换后会返回 `projectChanged=true`。不同项目可能有相同的 `taskId`，查询历史前应先切回原项目。
 - 引擎最多返回 10 条响应摘要，不向 Yakit 响应表实时推送结果。可按各个 `taskId` 调用 `query_web_fuzzer_execution_result` 查询当前项目中已完成任务的摘要。
 - `timeoutSeconds` 默认为 60 秒，范围为 1 到 300 秒。引擎在取得快照后开始计时，整段序列共用一个期限。超时会取消引擎流，单独发送 MCP 的 `notifications/cancelled` 通知不会停止执行。已发出的请求可能已生效，失败时的任务 ID 和统计可能不完整。
+
+### 翻阅任务历史
+
+`query_web_fuzzer_execution_result` 按响应 ID 升序返回摘要。每页默认 10 条，`limit` 范围为 1 到 100。保持项目和任务不变，把 `nextAfterResponseId` 传入下一次调用的 `afterResponseId`。没有该字段表示已经读完。`returnedResponses` 是当前页的记录数，任务级计数可能与可查的记录数不同。`storedBytes` 是存储内容的字节数，摘要不含原始报文、变量值或匹配器结果。
 
 ### 判断序列是否完整执行
 

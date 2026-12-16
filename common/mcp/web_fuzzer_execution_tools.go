@@ -59,7 +59,7 @@ func queryWebFuzzerExecutionResultOptions() []mcp.ToolOption {
 			"Read persisted response metadata for a completed task without rerunning requests. Returns " +
 				"JSON in content[0].text with taskId, ok, reason, " +
 				"totalResponses/successResponses/failedResponses, returnedResponses and responses (responseId, " +
-				"ok, statusCode, durationMs, url, storedBytes). Only the first responses are summarized. " +
+				"ok, statusCode, durationMs, url, storedBytes). Counts cover the task. nextAfterResponseId indicates another page. " +
 				"Bodies, extracted values and matcher results are omitted. One taskId covers only that task. " +
 				"A missing task ID is an error.",
 		),
@@ -68,8 +68,11 @@ func queryWebFuzzerExecutionResultOptions() []mcp.ToolOption {
 		mcp.WithNumber("limit",
 			mcp.Description(
 				"Maximum response summaries to return in stored response ID order, 1-100; default 10. "+
-					"returnedResponses may be less than totalResponses. There is no cursor.",
+					"returnedResponses is the size of this page.",
 			),
 			mcp.Default(10), mcp.Min(1), mcp.Max(100)),
+		mcp.WithNumber("afterResponseId",
+			mcp.Description("Start at zero. Copy nextAfterResponseId from this task in this project until absent."),
+			mcp.Default(0), mcp.Min(0)),
 	}
 }

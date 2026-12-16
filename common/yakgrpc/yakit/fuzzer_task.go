@@ -191,6 +191,41 @@ func GetLatestWebFuzzerTaskByFuzzerIndex(db *gorm.DB, fuzzerIndex, fuzzerTabInde
 	return &t, nil
 }
 
+// GetWebFuzzerTaskSummary reads the task counters without the raw request configuration.
+func GetWebFuzzerTaskSummary(db *gorm.DB, id int) (*schema.WebFuzzerTask, error) {
+	return GetWebFuzzerTaskById(db.Select("id, ok, reason, http_flow_total, http_flow_success_count, http_flow_failed_count"), id)
+}
+
+// WebFuzzerResponseSummary deliberately excludes requests, responses and payloads.
+type WebFuzzerResponseSummary struct {
+	ID          uint   `json:"responseId"`
+	OK          bool   `json:"ok"`
+	StatusCode  int    `json:"statusCode"`
+	DurationMs  int    `json:"durationMs"`
+	Url         string `json:"url"`
+	StoredBytes int64  `json:"storedBytes"`
+}
+
+// QueryWebFuzzerResponseSummaries counts bytes in SQLite without loading packet
+// contents into the server. An extra row distinguishes a full page from EOF.
+func QueryWebFuzzerResponseSummaries(db *gorm.DB, taskID uint, afterID int64, limit int) ([]WebFuzzerResponseSummary, bool, error) {
+	if limit < 1 || limit > 100 || afterID < 0 {
+		return nil, false, utils.Error("invalid response page")
+	}
+	rows := make([]WebFuzzerResponseSummary, 0, limit+1)
+	err := db.Model(&schema.WebFuzzerResponse{}).
+		Select("id, ok, status_code, duration_ms, url, length(CAST(content AS BLOB)) AS stored_bytes").
+		Where("web_fuzzer_task_id = ? AND id > ?", taskID, afterID).
+		Order("id ASC").Limit(limit + 1).Scan(&rows).Error
+	if err != nil {
+		return nil, false, err
+	}
+	if len(rows) > limit {
+		return rows[:limit], true, nil
+	}
+	return rows, false, nil
+}
+
 // QueryWebFuzzerResponsesByTaskId returns up to limit WebFuzzerResponse records
 // for the given task, ordered by id ascending. Unlike QueryWebFuzzerResponse,
 // this does not require pagination params and is suitable for lightweight
