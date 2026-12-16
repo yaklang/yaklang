@@ -2060,8 +2060,8 @@
   {
     "rule_id": "source-config-mcp-tool-poisoning-generic",
     "rule_name": "检测到 MCP 工具投毒",
-    "hash": "4039bf1fcfeebaac80df9215688a40af83d8f80fb1304b0b2af1a09801e7c896",
-    "version": "20261112.0001"
+    "hash": "637167e7a6913296e06626e6d5835e1562ff2a81d028a1ac6c8b538c82e5b83c",
+    "version": "20261216.0001"
   },
   {
     "rule_id": "source-config-skill-md-base64-payload-generic",
@@ -2132,8 +2132,8 @@
   {
     "rule_id": "source-insecure-api-avoid-v-html",
     "rule_name": "检测到使用 v-html",
-    "hash": "da040ba9cfd6a30e067469565a3dc4970886e5b90055889933a6307d1cee0145",
-    "version": "20261112.0001"
+    "hash": "029bf6ae24018a57abeb9edb23a445c6ba36b5e3b9b27b19c2bb71c1bd9142a4",
+    "version": "20261216.0001"
   },
   {
     "rule_id": "source-insecure-api-debug-template-tag",
