@@ -9,33 +9,42 @@ desc(
 	risk: "sca"
 	desc: <<<DESC
 ### 规则说明
-npm 依赖使用了变体版本范围，可能引入未经充分验证的版本，带来供应链风险。
+npm 依赖使用了不可控的版本来源（latest、通配符、git、远程 tarball、本地路径），
+安装结果随上游变化，可能引入未经充分验证的版本，带来供应链风险。
 
 ### 风险类型
 依赖与供应链风险（sca）
 
 ### 影响
-依赖版本使用可变范围或存在已知漏洞，可能引入供应链攻击。
+依赖版本不可控时，上游分支变更、远程包替换或本地路径缺失都会改变构建结果，可能引入供应链攻击。
 
 ### 检测方式
-源码模式正则匹配，检测 package.json 中的 ^/~/latest 等版本范围。
+源码模式正则匹配，检测 package.json 中 `latest`、`*`/`x` 通配符、`git:`/`https:`/`file:`/`npm:`
+等不可控版本来源。
 只检查生产依赖（`dependencies` / `optionalDependencies`）：`devDependencies` 和
 `peerDependencies` 不进入运行时依赖树，不再告警。
-版本范围是依赖卫生问题，不是已确认漏洞，因此按 audit/low 报告；仓库应同时提供 lockfile。
+`^1.2.3`、`~1.2.3`、`>=1.2.3` 属于常规 semver 范围（由 lockfile 锁定），按依赖卫生处理，
+不作为安全告警。
 
 ### 参考
 - CWE-427
 DESC
 	solution: <<<SOLUTION
 ### 修复建议
-锁定依赖版本，使用精确版本号或 lockfile，避免变体版本范围。
+锁定依赖版本，使用精确版本号或 lockfile；把 `latest`、通配符、git/远程 tarball 引用
+替换为发布到 registry 的固定版本。
 SOLUTION
 	alert_min: 1
 	"file://package.json": <<<POS
 {
   "dependencies": {
     "colors": "latest",
-    "left-pad": "^1.3.0"
+    "any-version": "*",
+    "floating-major": "1.x",
+    "floating-minor": "2.3.*",
+    "from-repo": "git+https://github.com/acme/dep.git",
+    "from-tarball": "https://example.com/dep.tgz",
+    "from-local": "file:../local-dep"
   }
 }
 POS
@@ -43,6 +52,9 @@ POS
 {
   "dependencies": {
     "colors": "1.4.0",
+    "caret": "^1.3.0",
+    "tilde": "~2.1.1",
+    "range": ">=1.2.0",
     "safe-dep": "1.2.3-beta.1"
   },
   "devDependencies": {
@@ -57,19 +69,18 @@ NEG
 )
 
 // `devDependencies` / `peerDependencies` are not installed into the production
-// dependency tree, so a `^`/`~` range there is not a supply-chain finding.
+// dependency tree, so a range there is not a supply-chain finding.
 ${*package.json}.pattern_regex(/"(?:dependencies|optionalDependencies)"\s*:\s*\{[\s\S]*?\n[\t ]*\}/) as $ctx
 ${*package.json}.pattern_regex(/"_shrinkwrap"\s*:\s*\{[\s\S]*?\n[\t ]*\}/) as $excluded
-${*package.json}.pattern_regex(/"[\w\-.]*"\s*:\s*"latest"/) as $latest
-${*package.json}.pattern_regex(/"[\w\-.]*"\s*:\s*"[^~\-\^><="x]*[~\-\^><=x]+.*"/) as $variant
-$latest inside $ctx as $a
-$a not_inside $excluded as $b
-$variant inside $ctx as $c
-$c not_inside $excluded as $d
-${*package.json}.pattern_regex(/"[\w\-.]*"\s*:\s*"[\d.]+-[\w.]+"/) as $prerelease
-$b - $prerelease as $e
-$d - $prerelease as $f
-$e + $f as $hit
+// 只保留真正不可控的来源：latest、通配符，以及 git/远程 tarball/本地路径等非 registry 引用。
+// `^`/`~`/`>=` 属于常规 semver 范围，交给 lockfile 与依赖卫生流程处理。
+${*package.json}.pattern_regex(/"[\w\-.]*"\s*:\s*"(?:latest|\*|[0-9]+(?:\.(?:x|X|\*)){1,2}|x|X)"/) as $floating
+${*package.json}.pattern_regex(/"[\w\-.]*"\s*:\s*"(?:(?:git|git\+ssh|git\+https|git\+http|https?|file|link|npm|github|gist):[^"]*)"/) as $remote
+$floating inside $ctx as $a
+$remote inside $ctx as $b
+$a not_inside $excluded as $c
+$b not_inside $excluded as $d
+$c + $d as $hit
 alert $hit for {
 	level: "low",
 	title: "检测到 npm 依赖使用变体版本",

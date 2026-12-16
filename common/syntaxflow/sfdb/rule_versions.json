@@ -3206,8 +3206,8 @@
   {
     "rule_id": "source-insecure-api-package-dependencies-check",
     "rule_name": "检测到 npm 依赖使用变体版本",
-    "hash": "5df4f3d5134be75c8ff6c27b9766065197c422c1730250d72e3e8bd54f65a82e",
-    "version": "20261209.0001"
+    "hash": "fe2e4378519297a72c3d226fb3d296b220626ee40ad1a0fe17dcc21893665766",
+    "version": "20261216.0001"
   },
   {
     "rule_id": "source-insecure-api-playwright-exposed-chrome-devtools",
@@ -5762,8 +5762,8 @@
   {
     "rule_id": "ssa-python-path-traversal-open",
     "rule_name": "数据流：Python 路径穿越：用户输入作为文件路径",
-    "hash": "9f3bba8ccfbd8bb6fb5068f79019280c4be5b2fd15ecad398acefecbdc189383",
-    "version": "20261207.0001"
+    "hash": "c35c1bde0561f28ac04fa8c84e29a70e28cc0dbc98ed020e11e516faed02204c",
+    "version": "20261216.0001"
   },
   {
     "rule_id": "ssa-python-sql-concat",
@@ -5812,12 +5812,6 @@
     "rule_name": "结构匹配：Node.js LLM 越权：模型输出直接选择工具",
     "hash": "d8f7bfb1db733314d58090321cc9a5f8c3650d0654cde5f3fdc4a9ac534a2da6",
     "version": "20261126.0001"
-  },
-  {
-    "rule_id": "source-java-system-set-property",
-    "rule_name": "结构匹配：Java System.setProperty 接受外部值",
-    "hash": "cfd26fda2205f2ec061b7cb3f060946c91c474ef44331c4b42d37f3f59f6ac34",
-    "version": "20261109.0001"
   },
   {
     "rule_id": "bash-ansi-c-command",
@@ -5966,14 +5960,14 @@
   {
     "rule_id": "source-unquoted-command-substitution-in-command-regexp",
     "rule_name": "检测到命令中未加引号的命令替换",
-    "hash": "89f45e22080a0baf3b91b0d68f247ec53a8ec67112daca53a35f9f2a307e014b",
-    "version": "20261210.0001"
+    "hash": "8d38e5c5075fb09d18c6ca479bbc5d51ca68dce0d6e0085aeea39f9abb0f52f2",
+    "version": "20261216.0001"
   },
   {
     "rule_id": "source-unquoted-variable-expansion-in-command-regexp",
     "rule_name": "检测到命令中未加引号的变量展开",
-    "hash": "8edf8cc7458667c77720c15821565fa22c73d8b6af91fdd341116eb5f7936a24",
-    "version": "20261209.0001"
+    "hash": "47a99f3c1ebca7715a6856acefd77649a152a54f73014573e458f99322fce699",
+    "version": "20261216.0001"
   },
   {
     "rule_id": "source-c-alloca-overflow",

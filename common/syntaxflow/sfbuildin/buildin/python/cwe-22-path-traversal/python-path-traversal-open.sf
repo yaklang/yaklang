@@ -38,6 +38,10 @@ REFERENCE
 )
 
 <include('python-user-input')> as $source;
+// CLI 参数（sys.argv）不是 Web 请求边界：构建脚本/容器内工具读取 argv 路径
+// 不属于路径穿越。这里从 source 集合中扣除 argv，请求参数仍然保留。
+sys.argv as $argv;
+$source - $argv as $requestSource;
 open(* as $arg,) as $open;
 codecs.open(* as $arg,) as $open;
 io.open(* as $arg,) as $open;
@@ -70,7 +74,7 @@ $resolved?{<getUsers>?{opcode: neq}} as $compared;
 $pathOperation?{<getActualParams><slice(index=0)> & $compared}?{<cfgGuards()>.text?{have: /\b\w+\s*!=\s*\w+\s+and\s+\w+\s+not\s+in\s+\w+\.parents\b/}} as $guarded;
 $pathOperation - $guarded as $unsafePathOperation;
 $source + $pathClean as $stop;
-$arg?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $stop`}-> & $source} as $tainted;
+$arg?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $stop`}-> & $requestSource} as $tainted;
 $open?{<getActualParams><slice(index=0)> & $tainted} as $hit;
 $copy?{<getActualParams><slice(index=0)> & $tainted || <getActualParams><slice(index=1)> & $tainted} as $hit;
 $unsafePathOperation?{<getActualParams><slice(index=0)> & $paths & $tainted} as $hit;
@@ -135,10 +139,14 @@ def read_file():
 CASE
 	"safefile://fixed_path.py": <<<CASE
 import codecs
+import sys
 from flask import request
 
 def read_file():
     request.cookies.get("name", "")
     return codecs.open("/var/data/default.txt", "r").read()
+
+def read_cli():
+    return open(sys.argv[1], "r").read()
 CASE
 )
