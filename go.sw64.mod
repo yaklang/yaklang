@@ -17,9 +17,6 @@ go 1.22.12
 
 replace github.com/yaklang/yaklang v0.0.0 => ./
 
-// Local branch development override; remove and pin to the tagged release once yaklang/shark is tagged.
-replace github.com/yaklang/shark => ../shark
-
 // Use the locally forked go-sqlite3 (FTS5 enabled by default) without rewriting imports.
 replace github.com/mattn/go-sqlite3 => github.com/yaklang/go-sqlite3 v0.0.2
 
@@ -220,7 +217,7 @@ require (
 require (
 	github.com/urfave/cli v1.22.17
 	github.com/yaklang/minirehs v0.2.3
-	github.com/yaklang/shark v0.0.0-00010101000000-000000000000
+	github.com/yaklang/shark v0.1.0
 )
 
 replace (
