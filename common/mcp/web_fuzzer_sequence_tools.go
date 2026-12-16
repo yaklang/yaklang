@@ -1,8 +1,6 @@
 package mcp
 
-import (
-	"github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
-)
+import "github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
 
 func webFuzzerSequencePage(tool *mcp.Tool) {
 	mcp.WithNumber("offset", mcp.Description("Number of saved items to skip. Defaults to zero."), mcp.Min(0))(tool)

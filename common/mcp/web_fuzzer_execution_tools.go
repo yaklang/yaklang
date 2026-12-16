@@ -1,8 +1,6 @@
 package mcp
 
-import (
-	"github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
-)
+import "github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
 
 func executeWebFuzzerTabOptions() []mcp.ToolOption {
 	return []mcp.ToolOption{
