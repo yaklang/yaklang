@@ -26,7 +26,7 @@ func webFuzzerWriteContract(mode ServerMode) string {
 		"editor is missing. " +
 		"WORKSPACE_CHANGED rejects the edit. Re-read the snapshot and review changes (changedBy=user " +
 		"or mcp). " +
-		"If persisted=true, uiSync=timeout or failed does not undo the commit."
+		"If persisted=true, the edit is committed. Report uiSync=timeout or failed separately and do not repeat the edit."
 }
 
 // Clients without resource support still need the mode contract in tools/list.

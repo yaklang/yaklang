@@ -87,15 +87,16 @@ func listWebFuzzerTabsOptions() []mcp.ToolOption {
 func getWebFuzzerTabOptions() []mcp.ToolOption {
 	return []mcp.ToolOption{
 		mcp.WithDescription(
-			"Read one tab and its execution settings without sending a request. Returns node with tabId, " +
+			"Read one tab and common settings without sending a request. Returns node with tabId, " +
 				"name, parent groupId ('0' for root), sort, requestLine and isHttps, plus settings when " +
-				"includeRequest=true. A missing ID or a group ID is an error." + webFuzzerReadContext,
+				"includeRequest=true. Variable definitions, extractors and matchers are omitted even if " +
+				"configured. A missing ID or a group ID is an error." + webFuzzerReadContext,
 		),
 		webFuzzerRequiredTabID(),
 		mcp.WithBool("includeRequest",
 			mcp.Description(
-				"True (default) includes the complete request and saved execution settings; false returns a "+
-					"compact summary. proxy is returned as an array of URLs.",
+				"True (default) includes the request, proxy URLs, concurrent, delay bounds, hotPatchCode and actualAddr. "+
+					"False returns a compact summary.",
 			),
 			mcp.Default(true)),
 	}

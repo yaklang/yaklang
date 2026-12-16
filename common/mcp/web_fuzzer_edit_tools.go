@@ -139,7 +139,7 @@ func setWebFuzzerGroupTabsOptions() []mcp.ToolOption {
 		mcp.WithDescription(
 			"Replace a group's ENTIRE membership with the non-empty tabIds list, in exactly that order. " +
 				"Omitted former members move to the root; listed tabs move from their previous groups. " +
-				"Retained tabs keep their IDs and requests. Query all current members first. Empty source " +
+				"Reordering members does not reorder Sequence steps. Query all current members first. Empty source " +
 				"groups are removed. For incremental moves use move_web_fuzzer_tabs.",
 		),
 		webFuzzerRequiredGroupID(),
