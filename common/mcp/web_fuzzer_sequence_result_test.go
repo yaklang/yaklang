@@ -75,6 +75,36 @@ func TestWebFuzzerSequencePartialResults(t *testing.T) {
 	}
 }
 
+func TestWebFuzzerSequenceFailureOutsideResponseSample(t *testing.T) {
+	srv, ctx := newWebFuzzerToolTestServer(t)
+	request := &ypb.FuzzerRequest{FuzzerIndex: "sample/a"}
+	plan := webFuzzerEnginePlan{
+		DB: srv.getProjectDatabase(), Timeout: time.Second,
+		Steps: []webFuzzerEngineStep{{ID: "a", TabID: "one", Request: request}},
+	}
+	var frames []*ypb.FuzzerSequenceResponse
+	for id := int64(1); id <= 11; id++ {
+		frames = append(frames, &ypb.FuzzerSequenceResponse{
+			Request: request, Response: &ypb.FuzzerResponse{TaskId: id, Ok: true},
+		})
+	}
+	frames = append(frames, &ypb.FuzzerSequenceResponse{
+		Request: request, Response: &ypb.FuzzerResponse{TaskId: 12, Reason: "late failure"},
+	})
+	res, err := plan.execute(ctx, sequenceResultClient{frames: frames}, true)
+	require.NoError(t, err)
+	require.True(t, res.IsError)
+	payload := decodeWebFuzzerToolResult(t, res)
+	require.Equal(t, "failed", payload["operation"])
+	require.EqualValues(t, 12, payload["totalResponses"])
+	require.EqualValues(t, 11, payload["successResponses"])
+	require.EqualValues(t, 1, payload["failedResponses"])
+	require.Len(t, payload["responses"], 10)
+	step := payload["steps"].([]any)[0].(map[string]any)
+	require.Equal(t, "late failure", step["reason"])
+	require.Len(t, step["taskIds"], 12)
+}
+
 func TestWebFuzzerSequenceChildFailureAndFilteredOutput(t *testing.T) {
 	srv, ctx := newWebFuzzerToolTestServer(t)
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
