@@ -127,22 +127,10 @@ var webFuzzerCatalog = []webFuzzerToolSpec{
 	},
 
 	{
-		name: "create_web_fuzzer_sequence_draft", kind: webFuzzerSequenceEdit,
-		intent:  "Save the first placeholder in a group with no saved steps.",
-		options: createWebFuzzerSequenceDraftOptions,
-		handler: handleNewSequenceDraft(true),
-	},
-	{
-		name: "add_web_fuzzer_sequence_draft_step", kind: webFuzzerSequenceEdit,
-		intent:  "Append a placeholder to an existing Sequence.",
-		options: addWebFuzzerSequenceDraftStepOptions,
-		handler: handleNewSequenceDraft(false),
-	},
-	{
-		name: "move_web_fuzzer_sequence_draft_step", kind: webFuzzerSequenceEdit,
-		intent:  "Move an unbound draft only.",
-		options: moveWebFuzzerSequenceDraftStepOptions,
-		handler: handleMoveSequenceDraft,
+		name: "edit_web_fuzzer_sequence_draft", kind: webFuzzerSequenceEdit,
+		intent:  "Use action=add with name for a new draft, including the first row. Use action=move with stepId for an existing draft. Omit beforeStepId to place it last.",
+		options: editWebFuzzerSequenceDraftOptions,
+		handler: handleEditSequenceDraft,
 	},
 	{
 		name: "remove_web_fuzzer_sequence_step", kind: webFuzzerSequenceEdit,
