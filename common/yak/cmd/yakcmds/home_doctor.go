@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/yaklang/yaklang/common/consts"
-	"github.com/yaklang/yaklang/common/urfavecli"
+	"github.com/yaklang/urfavecli"
 	"github.com/yaklang/yaklang/common/utils"
 )
 

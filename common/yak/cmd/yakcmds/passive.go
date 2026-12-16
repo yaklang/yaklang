@@ -1,6 +1,6 @@
 package yakcmds
 
-import "github.com/yaklang/yaklang/common/urfavecli"
+import "github.com/yaklang/urfavecli"
 
 var PassiveCommands = cli.Command{
 	Name:      "passive-scan",

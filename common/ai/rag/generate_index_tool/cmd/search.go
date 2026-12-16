@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/yaklang/yaklang/common/urfavecli"
+	"github.com/yaklang/urfavecli"
 	"github.com/yaklang/yaklang/common/ai/rag/generate_index_tool"
 )
 

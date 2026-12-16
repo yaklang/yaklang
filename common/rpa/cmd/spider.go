@@ -8,7 +8,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 	"os"
 
-	"github.com/yaklang/yaklang/common/urfavecli"
+	"github.com/yaklang/urfavecli"
 )
 
 func main() {

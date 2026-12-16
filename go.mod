@@ -9,7 +9,7 @@ replace github.com/yaklang/yaklang v0.0.0 => ./
 replace github.com/mattn/go-sqlite3 => github.com/yaklang/go-sqlite3 v0.0.2
 
 require (
-	github.com/BurntSushi/toml v1.5.0
+	github.com/BurntSushi/toml v1.3.2
 	github.com/DataDog/mmh3 v0.0.0-20210722141835-012dc69a9e49
 	github.com/Microsoft/go-winio v0.6.1
 	github.com/PuerkitoBio/goquery v1.6.0
@@ -24,7 +24,7 @@ require (
 	github.com/cloudflare/circl v1.5.0
 	github.com/coreos/go-systemd/v22 v22.5.0
 	github.com/corpix/uarand v0.2.0
-	github.com/cpuguy83/go-md2man/v2 v2.0.7
+	github.com/cpuguy83/go-md2man/v2 v2.0.4 // indirect
 	github.com/dave/jennifer v1.4.1
 	github.com/davecgh/go-spew v1.1.1
 	github.com/deckarep/golang-set/v2 v2.7.0
@@ -203,7 +203,7 @@ require (
 )
 
 require (
-	github.com/urfave/cli v1.22.17
 	github.com/yaklang/minirehs v0.2.3
-	github.com/yaklang/shark v0.1.0
+	github.com/yaklang/shark v0.1.1
+	github.com/yaklang/urfavecli v0.1.0
 )

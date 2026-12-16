@@ -3,7 +3,7 @@ package yakcmds
 import (
 	"strings"
 
-	"github.com/yaklang/yaklang/common/urfavecli"
+	"github.com/yaklang/urfavecli"
 	"github.com/yaklang/yaklang/common/utils"
 )
 

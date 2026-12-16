@@ -16,8 +16,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/yaklang/gorm"
+	cli "github.com/yaklang/urfavecli"
 	"github.com/yaklang/yaklang/common/consts"
-	cli "github.com/yaklang/yaklang/common/urfavecli"
 	"github.com/yaklang/yaklang/common/yak/reify"
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowirtext"

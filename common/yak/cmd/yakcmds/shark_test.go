@@ -8,12 +8,8 @@ import (
 )
 
 func TestSharkCommandRegistered(t *testing.T) {
-	require.NotNil(t, SharkCommand)
-	require.NotNil(t, SharkWorkerCommand)
-	require.Equal(t, sharkcli.Command.Name, SharkCommand.Name)
-	require.Equal(t, sharkcli.WorkerCommand.Name, SharkWorkerCommand.Name)
-	require.True(t, SharkCommand.SkipFlagParsing)
-	require.True(t, SharkWorkerCommand.SkipFlagParsing)
+	require.Same(t, sharkcli.Command, SharkCommand)
+	require.Same(t, sharkcli.WorkerCommand, SharkWorkerCommand)
 	require.True(t, SharkWorkerCommand.Hidden)
 	for _, command := range TrafficUtilCommands {
 		if command == SharkCommand {

@@ -7,7 +7,7 @@ import (
 	"syscall"
 
 	"github.com/yaklang/yaklang/common/log"
-	cli "github.com/yaklang/yaklang/common/urfavecli"
+	cli "github.com/yaklang/urfavecli"
 	"github.com/yaklang/yaklang/common/yakgrpc/aivizhttp"
 )
 

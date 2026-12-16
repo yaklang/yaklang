@@ -12,7 +12,7 @@ import (
 	"github.com/yaklang/yaklang/common/gadget/dotnet"
 	"github.com/yaklang/yaklang/common/gadget/php"
 	"github.com/yaklang/yaklang/common/gadget/pickle"
-	"github.com/yaklang/yaklang/common/urfavecli"
+	"github.com/yaklang/urfavecli"
 	"github.com/yaklang/yaklang/common/yso"
 )
 
