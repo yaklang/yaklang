@@ -206,6 +206,15 @@ func yieldIrCodesFromDB(db *gorm.DB, ctx context.Context, progName string, ids [
 	// A bounded channel is load-bearing: the previous UnlimitedChan let this
 	// producer run ahead of the consumer without limit, so the entire match set
 	// stayed reachable while the caller walked it one instruction at a time.
+	//
+	// The handoff must not drop rows: chanx.SafeFeed gave up after 3 seconds and
+	// silently lost the item, while consumers here can spend minutes on one
+	// instruction (e.g. a hook that runs an include per value). The producer
+	// therefore parks on the send, but only on the channel: by this point the
+	// page query has completed and released its connection, so a stopped
+	// consumer cannot pin a DB connection or a lock. It also selects ctx.Done();
+	// scan rules cancel their context when the rule finishes, bails or is
+	// stopped, so the producer cannot stay parked for the process lifetime.
 	outC := make(chan *IrCode, irCodeYieldBuffer)
 	go func() {
 		defer close(outC)
