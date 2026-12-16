@@ -60,7 +60,7 @@ func queryWebFuzzerExecutionResultOptions() []mcp.ToolOption {
 				"JSON in content[0].text with taskId, ok, reason, " +
 				"totalResponses/successResponses/failedResponses, returnedResponses and responses (responseId, " +
 				"ok, statusCode, durationMs, url, storedBytes). Counts cover the task. nextAfterResponseId indicates another page. " +
-				"Bodies, extracted values and matcher results are omitted. One taskId covers only that task. " +
+				"Bodies, extracted values and matcher results are omitted from this list; use get_web_fuzzer_response with a returned responseId for details. One taskId covers only that task. " +
 				"A missing task ID is an error.",
 		),
 		mcp.WithNumber("taskId",

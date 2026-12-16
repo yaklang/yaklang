@@ -38,7 +38,7 @@ func TestCreateWebFuzzerTabToolRegistered(t *testing.T) {
 		require.NotContains(t, set.Tools, retired)
 		require.Nil(t, GetBuiltinToolByName(retired))
 	}
-	require.Len(t, set.Tools, 25)
+	require.Len(t, set.Tools, 26)
 
 	if _, exists := set.Tools["http_fuzzer"]; !exists {
 		t.Fatalf("tool not registered: http_fuzzer")

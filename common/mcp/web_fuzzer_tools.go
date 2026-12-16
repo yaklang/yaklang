@@ -179,6 +179,7 @@ var webFuzzerCatalog = []webFuzzerToolSpec{
 		options: queryWebFuzzerExecutionResultOptions,
 		handler: handleQueryWebFuzzerExecutionResult,
 	},
+	{name: "get_web_fuzzer_response", kind: webFuzzerTaskHistory, options: getWebFuzzerResponseOptions, handler: handleGetWebFuzzerResponse},
 }
 
 func init() {
