@@ -117,7 +117,16 @@ func startMCPListToolNames(t *testing.T, req *ypb.StartMcpServerRequest) []strin
 
 func startMCPListToolNamesWithClient(t *testing.T, client ypb.YakClient, req *ypb.StartMcpServerRequest) []string {
 	t.Helper()
+	tools := startMCPListToolsWithClient(t, client, req)
+	names := make([]string, 0, len(tools))
+	for _, tool := range tools {
+		names = append(names, tool.Name)
+	}
+	return names
+}
 
+func startMCPListToolsWithClient(t *testing.T, client ypb.YakClient, req *ypb.StartMcpServerRequest) []*rawmcp.Tool {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 
@@ -169,16 +178,28 @@ func startMCPListToolNamesWithClient(t *testing.T, client ypb.YakClient, req *yp
 		require.NoError(t, err)
 	}
 
-	names := make([]string, 0, len(toolsResult.Tools))
-	for _, tool := range toolsResult.Tools {
-		names = append(names, tool.Name)
-	}
-
 	// Tear down the streaming StartMcpServer call so bridge MCP clients release
 	// their outbound connections before httptest mock servers are closed.
 	cancel()
 	time.Sleep(200 * time.Millisecond)
-	return names
+	return toolsResult.Tools
+}
+
+func TestGRPC_StartMcpServer_InteractiveBeforeEditorConnects(t *testing.T) {
+	client, err := NewLocalClient()
+	require.NoError(t, err)
+	require.False(t, yakit.WebFuzzerEditorConnected())
+	tools := startMCPListToolsWithClient(t, client, &ypb.StartMcpServerRequest{
+		Host: "127.0.0.1", Tool: []string{"web_fuzzer"},
+	})
+	for _, tool := range tools {
+		if tool.Name == "focus_web_fuzzer_sequence" {
+			require.True(t, strings.HasPrefix(tool.Description, "Interactive mode."), tool.Description)
+			require.Contains(t, tool.InputSchema.Required, "expectedRevision")
+			return
+		}
+	}
+	t.Fatal("missing focus_web_fuzzer_sequence")
 }
 
 func containsTool(names []string, target string) bool {

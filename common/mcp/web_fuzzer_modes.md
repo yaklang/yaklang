@@ -2,15 +2,14 @@
 
 工具集 `web_fuzzer` 在两种模式下都注册 25 个工具，其中 `http_fuzzer` 是独立 HTTP 工具。Headless 可用其中 24 个。`focus_web_fuzzer_sequence` 需要 Interactive 与在线编辑器。
 
-模式属于每个 MCP 服务实例。同一引擎可以同时提供这两种服务，编辑器后来连接或断开不会改变实例的模式。
+对外提供两个启动入口。传输协议和编辑器连接状态都不会改变服务实例的模式。
 
-- CLI 和直接构造的默认服务使用 Headless。
-- Yakit 通过 gRPC 启动服务。支持 Web Fuzzer 缓存的版本显式选择 Interactive，其他版本选择 Headless。
-- 旧版 gRPC 客户端省略 `mode` 时，启动时有编辑器连接就选 Interactive，否则选 Headless。
+- CLI 使用 Headless。`yak mcp` 和独立 MCP 可执行文件共用同一个命令入口。
+- gRPC 的 `StartMcpServer` 使用 Interactive。Yakit 和其他调用方都无需传递模式。编辑器尚未连接或不支持工作区同步时，依赖编辑器的操作会被拒绝，查询仍可用。
 
 ## 版本和编辑器要求
 
-下表的版本指入参 `expectedRevision`。共享编辑器指同一引擎上已订阅工作区同步的 Yakit。Headless 的参数定义允许省略版本，是否必填由调用时的连接状态决定。
+下表的版本指入参 `expectedRevision`。常规 CLI 对应「Headless 独立运行」。「Headless 共享编辑器」描述直接构造服务时的内部行为，例如测试将 Headless 实例和已订阅工作区同步的编辑器放在同一引擎内。gRPC 不提供切换到 Headless 的选项。
 
 | 操作 | Interactive | Headless 独立运行 | Headless 共享编辑器 |
 | --- | --- | --- | --- |
