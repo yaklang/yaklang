@@ -12,7 +12,7 @@ import (
 
 	"github.com/samber/lo"
 	"github.com/segmentio/ksuid"
-	"github.com/yaklang/yaklang/common/urfavecli"
+	"github.com/yaklang/urfavecli"
 	"github.com/yaklang/javajive/classparser"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/utils"

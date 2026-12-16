@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	cli "github.com/yaklang/yaklang/common/urfavecli"
+	cli "github.com/yaklang/urfavecli"
 	"github.com/yaklang/yaklang/common/yak/distyak"
 )
 

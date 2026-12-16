@@ -22,7 +22,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils/netutil"
 
 	"github.com/yaklang/yaklang/common/netstackvm"
-	"github.com/yaklang/yaklang/common/urfavecli"
+	"github.com/yaklang/urfavecli"
 )
 
 var (

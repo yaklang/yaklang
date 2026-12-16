@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	cli "github.com/yaklang/yaklang/common/urfavecli"
+	cli "github.com/yaklang/urfavecli"
 )
 
 func TestYakFormatterCLI(t *testing.T) {

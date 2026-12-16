@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/yaklang/yaklang/common/gadget"
-	cli "github.com/yaklang/yaklang/common/urfavecli"
+	cli "github.com/yaklang/urfavecli"
 )
 
 type ysoMockProvider struct {

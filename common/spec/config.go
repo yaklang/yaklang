@@ -2,7 +2,7 @@ package spec
 
 import (
 	"fmt"
-	"github.com/yaklang/yaklang/common/urfavecli"
+	"github.com/yaklang/urfavecli"
 	"runtime"
 )
 

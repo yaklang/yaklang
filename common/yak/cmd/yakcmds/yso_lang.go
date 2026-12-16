@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/yaklang/yaklang/common/gadget"
-	"github.com/yaklang/yaklang/common/urfavecli"
+	"github.com/yaklang/urfavecli"
 )
 
 type ysoOutputOptions struct {
