@@ -1,6 +1,6 @@
 # Web Fuzzer MCP 的两种模式
 
-工具集 `web_fuzzer` 在两种模式下都注册 25 个工具，其中 `http_fuzzer` 是独立 HTTP 工具。Headless 可用其中 24 个。`focus_web_fuzzer_sequence` 需要 Interactive 与在线编辑器。
+工具集 `web_fuzzer` 在两种模式下都注册 26 个工具，其中 `http_fuzzer` 是独立 HTTP 工具。Headless 可用其中 25 个。`focus_web_fuzzer_sequence` 需要 Interactive 与在线编辑器。
 
 对外提供两个启动入口。传输协议和编辑器连接状态都不会改变服务实例的模式。
 
@@ -159,3 +159,11 @@ MCP 会在 gRPC 请求中启用 `ReportStepStatus`。引擎等待所有分支结
 - [gRPC 启动](../yakgrpc/grpc_mcp.go)、[CLI 启动](command.go)
 - [MCP 协议测试](web_fuzzer_tool_documentation_test.go)、[工作区交接测试](web_fuzzer_handoff_test.go)、[CLI 测试](command_stdio_integration_test.go)
 - [序列状态测试](web_fuzzer_sequence_result_test.go)、[切换项目测试](web_fuzzer_project_test.go)
+
+## 配置与结果详情
+
+`create_web_fuzzer_tabs`、`create_web_fuzzer_group.initialTabs` 和 `update_web_fuzzer_tab` 均支持 `params`、`extractors`、`matchers`。数组省略时保留，空数组清空；匹配器使用前端的分组结构（`SubMatchers`、`SubMatcherCondition`、`filterMode`）。`get_web_fuzzer_tab` 的 `includeParams`、`includeExtractors`、`includeMatchers` 可按需读取完整定义。
+
+`settings` 部分更新高级配置，字段和单位与前端一致，包括单请求超时、重试、重定向、重复次数、Fuzztag 模式、DNS、连接选项及 GET/POST/Header/Cookie 参数替换。`includeSettings=true` 返回已保存的覆盖值；缺失字段沿用编辑器、引擎或 Profile 默认值。热加载代码与开关独立：`hotPatchCode` 保存代码，`settings.disableHotPatch=false` 启用，`true` 关闭。
+
+`query_web_fuzzer_execution_result` 保持轻量分页列表。通过返回的 `responseId` 和对应 `taskId` 调用 `get_web_fuzzer_response`，获取实际提取值、匹配标记、失败标记及报文。`packet` 选择 `request`、`response` 或 `none`；报文按字节分页，单页默认 16 KiB、上限 64 KiB，使用 `nextOffset` 继续读取。二进制块返回 Base64。大响应从引擎记录的分片文件按页读取，记录或文件缺失时报错，不重发请求。

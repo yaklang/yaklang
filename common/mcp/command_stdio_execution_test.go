@@ -22,6 +22,9 @@ func testMCPStdioExecution(t *testing.T, binary string, entryArgs []string) {
 	var received atomic.Int64
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		received.Add(1)
+		if r.URL.Path != "/stdio" || r.Header.Get("X-CLI") != "enabled" {
+			t.Errorf("CLI configuration was not applied: %s %q", r.URL.Path, r.Header.Get("X-CLI"))
+		}
 		_, _ = w.Write([]byte("stdio-response"))
 	}))
 	defer target.Close()
@@ -73,9 +76,15 @@ func testMCPStdioExecution(t *testing.T, binary string, entryArgs []string) {
 	tool := func(name string, args map[string]any) map[string]any {
 		return map[string]any{"name": name, "arguments": args}
 	}
-	packet := fmt.Sprintf("GET /stdio HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", strings.TrimPrefix(target.URL, "http://"))
+	packet := fmt.Sprintf("GET /{{params(route)}} HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", strings.TrimPrefix(target.URL, "http://"))
 	results := run(
-		tool("create_web_fuzzer_group", map[string]any{"groupId": "stdio-group", "groupName": "CLI", "initialTabs": []any{map[string]any{"tabId": "stdio-tab", "request": packet, "isHttps": false}}}),
+		tool("create_web_fuzzer_group", map[string]any{"groupId": "stdio-group", "groupName": "CLI", "initialTabs": []any{map[string]any{"tabId": "stdio-tab", "request": packet, "isHttps": false,
+			"params":       []any{map[string]any{"Key": "route", "Value": "stdio", "Type": "raw"}},
+			"extractors":   []any{map[string]any{"Name": "result", "Type": "regex", "Groups": []string{"stdio-response"}}},
+			"matchers":     []any{map[string]any{"SubMatchers": []any{map[string]any{"MatcherType": "word", "Group": []string{"stdio-response"}}}}},
+			"hotPatchCode": `beforeRequest = func(isHttps, originReq, req) { return poc.ReplaceHTTPPacketHeader(req, "X-CLI", "enabled") }`,
+			"settings":     map[string]any{"disableHotPatch": false, "timeout": 5},
+		}}}),
 		tool("execute_web_fuzzer_tab", map[string]any{"tabId": "stdio-tab"}),
 		tool("set_web_fuzzer_sequence", map[string]any{"groupId": "stdio-group", "steps": []any{map[string]any{"tabId": "stdio-tab"}, map[string]any{"tabId": "stdio-tab"}}}),
 		tool("execute_web_fuzzer_sequence", map[string]any{"groupId": "stdio-group"}),
@@ -92,5 +101,10 @@ func testMCPStdioExecution(t *testing.T, binary string, entryArgs []string) {
 	require.EqualValues(t, 3, received.Load())
 	history := run(tool("query_web_fuzzer_execution_result", map[string]any{"taskId": results[3]["taskId"]}))
 	require.EqualValues(t, 1, history[2]["returnedResponses"])
+	responseID := history[2]["responses"].([]any)[0].(map[string]any)["responseId"]
+	detail := run(tool("get_web_fuzzer_response", map[string]any{"taskId": results[3]["taskId"], "responseId": responseID}))
+	require.Equal(t, true, detail[2]["matchedByMatcher"])
+	require.Contains(t, detail[2]["data"], "stdio-response")
+	require.NotEmpty(t, detail[2]["extractedResults"])
 	require.EqualValues(t, 3, received.Load(), "history lookup must not resend")
 }

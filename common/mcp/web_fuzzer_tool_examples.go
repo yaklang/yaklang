@@ -18,6 +18,7 @@ var webFuzzerToolExamples = map[string][]webFuzzerToolExample{
 		{"Send directly without creating a UI tab", `{"request":"GET /status HTTP/1.1\r\nHost: example.test\r\n\r\n","isHttps":false,"fuzzTagMode":"close","concurrent":1}`},
 	},
 	"get_web_fuzzer_tab": {
+		{"Read all editable rules and advanced settings", `{"tabId":"tab-login","includeParams":true,"includeMatchers":true,"includeExtractors":true,"includeSettings":true}`},
 		{"Read extraction rules before replacing them", `{"tabId":"tab-login","includeRequest":false,"includeExtractors":true}`},
 		{"Read the request and common settings", `{"tabId":"tab-login","includeRequest":true}`},
 	},
@@ -63,6 +64,8 @@ var webFuzzerToolExamples = map[string][]webFuzzerToolExample{
 		{"Move existing tabs into a new group", `{"groupName":"Review flow","tabIds":["tab-login","tab-profile"],"color":"green"}`},
 	},
 	"update_web_fuzzer_tab": {
+		{"Define a variable and enable the saved hot patch", `{"tabId":"tab-login","params":[{"Key":"who","Value":"local","Type":"raw"}],"settings":{"disableHotPatch":false,"timeout":15,"noFollowRedirect":true}}`},
+		{"Mark responses containing a token", `{"tabId":"tab-login","matchers":[{"filterMode":"onlyMatch","HitColor":"red","SubMatchers":[{"MatcherType":"word","Scope":"body","Group":["token"]}]}]}`},
 		{"Extract a JSON response field for later steps", `{"tabId":"tab-login","extractors":[{"Name":"token","Type":"json","Scope":"body","Groups":[".token"]}]}`},
 		{"Clear all extraction rules", `{"tabId":"tab-login","extractors":[]}`},
 		{"Rename and clear a per-tab proxy without changing the request", `{"tabId":"tab-login","tabName":"01 Login baseline","proxy":""}`},
@@ -90,6 +93,7 @@ var webFuzzerToolExamples = map[string][]webFuzzerToolExample{
 		{"Execute one existing tab", `{"tabId":"tab-login","timeoutSeconds":60}`},
 		{"Execute once with delay disabled; saved settings are unchanged", `{"tabId":"tab-login","minDelaySeconds":0,"maxDelaySeconds":0,"timeoutSeconds":60}`},
 	},
+	"get_web_fuzzer_response": {{"Read a stored response and extracted values", `{"taskId":123,"responseId":456,"packet":"response","limitBytes":16384}`}},
 	"query_web_fuzzer_execution_result": {
 		{"Read summaries using the returned taskId", `{"taskId":42,"limit":10}`},
 	},

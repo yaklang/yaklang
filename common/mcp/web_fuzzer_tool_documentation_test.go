@@ -253,7 +253,7 @@ func checkWebFuzzerModeContract(t *testing.T, mode ServerMode, name, description
 	switch name {
 	case "http_fuzzer":
 		require.Contains(t, description, "No tab or editor")
-	case "query_web_fuzzer_execution_result":
+	case "query_web_fuzzer_execution_result", "get_web_fuzzer_response":
 		require.Contains(t, description, "No editor")
 		require.Contains(t, description, "active tab unchanged")
 	case "execute_web_fuzzer_tab":
@@ -457,13 +457,20 @@ func TestWebFuzzerDocumentationExamplesRun(t *testing.T) {
 					_, err := yakit.SaveWebFuzzerSequence(ctx, srv.getProjectDatabase(), nil, `[{"groupId":"login-group","cacheData":[{"id":"step-1","pageId":"tab-login","name":"Draft"},{"id":"draft-2","pageId":"","name":"Notes","draft":true}]}]`, 0)
 					require.NoError(t, err)
 				}
-				if name == "query_web_fuzzer_execution_result" {
+				if name == "query_web_fuzzer_execution_result" || name == "get_web_fuzzer_response" {
 					db := srv.getProjectDatabase()
 					require.NotNil(t, db)
 					task := &schema.WebFuzzerTask{Ok: true, Reason: "normal exit"}
 					require.NoError(t, db.Create(task).Error)
 					t.Cleanup(func() { _ = db.Delete(task).Error })
 					args["taskId"] = task.ID
+					if name == "get_web_fuzzer_response" {
+						row := &schema.WebFuzzerResponse{WebFuzzerTaskId: int(task.ID), Content: `{"Ok":true}`}
+						require.NoError(t, db.Create(row).Error)
+						t.Cleanup(func() { db.Delete(row) })
+						args["responseId"] = row.ID
+					}
+
 				}
 				result := invokeWebFuzzerTool(t, ctx, srv, name, args)
 				if name == "create_web_fuzzer_tabs" || name == "create_web_fuzzer_group" {
