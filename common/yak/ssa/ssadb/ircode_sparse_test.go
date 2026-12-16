@@ -32,6 +32,20 @@ func TestSparseSQLiteIrCodeBindings(t *testing.T) {
 	}
 }
 
+func TestSparseSQLiteIrCodeSmallIntegers(t *testing.T) {
+	// Small nonzero integers must not turn a reusable dense statement
+	// into a different SQL statement for each row pattern.
+	dense := []any{int64(1), int64(27), int64(33), int64(99)}
+	query, bound := sparseSQLiteIrCodeQuery("INSERT INTO data", "", 4, 0, dense)
+	require.Empty(t, query)
+	require.Equal(t, dense, bound)
+
+	args := []any{int64(0), false, "", Int64Slice(nil), int64(1), int64(99), int64(100), int64(-1), "27"}
+	query, bound = sparseSQLiteIrCodeQuery("INSERT INTO data", "", len(args), 0, args)
+	require.Equal(t, "INSERT INTO data VALUES (0,0,'','',1,99,?,?,?)", query)
+	require.Equal(t, []any{int64(100), int64(-1), "27"}, bound)
+}
+
 func TestSparseSQLiteIrCodeStatements(t *testing.T) {
 	// Each group of three has the same set of varying columns. Move the
 	// nonempty row across groups so a reused mask alone would bind the
