@@ -37,7 +37,7 @@ func TestBroadcastAISessionChanged(t *testing.T) {
 	}
 }
 
-func TestBroadcastWebFuzzerExecution(t *testing.T) {
+func TestSendWebFuzzerExecution(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
@@ -48,17 +48,41 @@ func TestBroadcastWebFuzzerExecution(t *testing.T) {
 	})
 	t.Cleanup(func() { UnRegisterServerPushCallback(t.Name()) })
 
-	BroadcastWebFuzzerExecution("mcp-execution", "mcp-tab", 123456789)
+	command := WebFuzzerExecutionPush{ProjectID: "project", ExecutionID: "mcp-execution", PageID: "mcp-tab", ExpiresAt: 123456789}
+	require.False(t, SendWebFuzzerExecution(command))
+	require.True(t, SetServerPushSubscription(t.Name(), WorkspaceEvent, true))
+	observer := t.Name() + "-observer"
+	other := make(chan *ypb.DuplexConnectionResponse, 2)
+	registerServerPushCallback(observer, ctx, 2, func(response *ypb.DuplexConnectionResponse) error {
+		other <- response
+		return nil
+	})
+	t.Cleanup(func() { UnRegisterServerPushCallback(observer) })
+	require.True(t, SetServerPushSubscription(observer, WorkspaceEvent, true))
+	require.False(t, SendWebFuzzerExecution(command))
+	require.True(t, SetServerPushSubscription(observer, WorkspaceEvent, false))
+	require.True(t, SendWebFuzzerExecution(command))
 	select {
 	case response := <-responses:
 		require.Equal(t, ServerPushType_WebFuzzerExecution, response.GetMessageType())
 		var push WebFuzzerExecutionPush
 		require.NoError(t, json.Unmarshal(response.GetData(), &push))
+		require.Equal(t, "project", push.ProjectID)
 		require.Equal(t, "mcp-execution", push.ExecutionID)
 		require.Equal(t, "mcp-tab", push.PageID)
 		require.EqualValues(t, 123456789, push.ExpiresAt)
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for Web Fuzzer execution server push")
+	}
+	// FIFO markers ensure all earlier commands have been processed.
+	broadcastRaw(&ypb.DuplexConnectionResponse{MessageType: "end"})
+	for _, ch := range []chan *ypb.DuplexConnectionResponse{responses, other} {
+		select {
+		case msg := <-ch:
+			require.Equal(t, "end", msg.MessageType)
+		case <-time.After(time.Second):
+			t.Fatal("missing queue marker")
+		}
 	}
 }
 

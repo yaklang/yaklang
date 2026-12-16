@@ -109,10 +109,13 @@ func handleExecuteWebFuzzerTab(s *MCPServer) server.ToolHandlerFunc {
 		}
 		executionID := uuid.NewString()
 		startedAt := time.Now()
-		yakit.BroadcastWebFuzzerExecution(executionID, pageID, startedAt.Add(time.Duration(timeout)*time.Second).UnixMilli(), func(push *yakit.WebFuzzerExecutionPush) {
-			push.MinDelaySeconds = args.MinDelaySeconds
-			push.MaxDelaySeconds = args.MaxDelaySeconds
-		})
+		if !yakit.SendWebFuzzerExecution(yakit.WebFuzzerExecutionPush{
+			ProjectID: state.snapshot.ProjectID, ExecutionID: executionID, PageID: pageID,
+			ExpiresAt:       startedAt.Add(time.Duration(timeout) * time.Second).UnixMilli(),
+			MinDelaySeconds: args.MinDelaySeconds, MaxDelaySeconds: args.MaxDelaySeconds,
+		}) {
+			return editorUnavailable()
+		}
 		task, err := waitForWebFuzzerExecution(ctx, db, pageID, executionID, time.Duration(timeout)*time.Second)
 		if err != nil {
 			return nil, err

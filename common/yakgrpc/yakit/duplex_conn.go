@@ -287,6 +287,7 @@ type WebFuzzerTabPush struct {
 }
 
 type WebFuzzerExecutionPush struct {
+	ProjectID       string   `json:"projectId"`
 	ExecutionID     string   `json:"executionId"`
 	PageID          string   `json:"pageId"`
 	ExpiresAt       int64    `json:"expiresAt"`
@@ -352,25 +353,21 @@ func BroadcastWebFuzzerTabChanged(action string, openFlag bool, changedData []*y
 	})
 }
 
-// BroadcastWebFuzzerExecution asks Yakit to activate and execute one existing
-// Web Fuzzer tab through its normal UI request pipeline. executionID is later
-// written into FuzzerIndex by the renderer, allowing MCP to wait for this
-// exact task rather than an unrelated manual request in the same tab.
-func BroadcastWebFuzzerExecution(executionID, pageID string, expiresAt int64, options ...func(*WebFuzzerExecutionPush)) {
-	executionID = strings.TrimSpace(executionID)
-	pageID = strings.TrimSpace(pageID)
-	if executionID == "" || pageID == "" || expiresAt <= 0 {
-		return
+// SendWebFuzzerExecution delivers a command to exactly one subscribed editor.
+// Never broadcast or retry a command whose delivery is ambiguous.
+func SendWebFuzzerExecution(push WebFuzzerExecutionPush) bool {
+	if push.ProjectID == "" || strings.TrimSpace(push.ExecutionID) == "" || strings.TrimSpace(push.PageID) == "" || push.ExpiresAt <= 0 {
+		return false
 	}
-	push := &WebFuzzerExecutionPush{
-		ExecutionID: executionID,
-		PageID:      pageID,
-		ExpiresAt:   expiresAt,
+	peers := snapshotServerPushSubscribers(WorkspaceEvent)
+	if len(peers) != 1 {
+		return false
 	}
-	for _, option := range options {
-		option(push)
-	}
-	BroadcastData(ServerPushType_WebFuzzerExecution, push)
+	return peers[0].enqueue(&ypb.DuplexConnectionResponse{
+		MessageType: ServerPushType_WebFuzzerExecution,
+		Data:        utils.Jsonify(push),
+		Timestamp:   time.Now().UnixNano(),
+	})
 }
 
 func BroadcastProjectChanged(action string, id int64, projectName, projectType string) {
