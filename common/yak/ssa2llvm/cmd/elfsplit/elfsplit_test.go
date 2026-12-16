@@ -278,3 +278,42 @@ func TestBuildModulePackageMap(t *testing.T) {
 		t.Error("expected unknown_module to be absent from map")
 	}
 }
+
+func TestJavaJiveGroupedInSharedNet(t *testing.T) {
+	// With both shared and sharednet active (normal tier builds), every javajive
+	// package — including newly added subpackages like serialization — must land
+	// in sharednet alongside javajive/internal/log so package init cannot leak
+	// from .modtext.shared into .modtext.sharednet.
+	withSharedNet := buildModulePackageMap([]string{"codec", "os", "yakit", "cli", "http", "poc", "pcapx", "shared", "sharednet"})
+	for _, pkg := range []string{
+		"github.com/yaklang/javajive",
+		"github.com/yaklang/javajive/serialization",
+		"github.com/yaklang/javajive/internal/log",
+		"github.com/yaklang/javajive/classparser/jarwar",
+	} {
+		if got := matchModule(pkg, withSharedNet); got != "sharednet" {
+			t.Errorf("matchModule(%q) with sharednet = %q, want %q", pkg, got, "sharednet")
+		}
+	}
+
+	// Verify the exact init-leak edge that broke net tier builds after javajive
+	// v1.4.0 no longer reports a leak.
+	caller := "github.com/yaklang/javajive/serialization.init.0"
+	callee := "github.com/yaklang/javajive/internal/log.Errorf"
+	placements := []codePlacement{
+		{name: caller, module: matchModule(classifyPackage(caller), withSharedNet)},
+		{name: callee, module: matchModule(classifyPackage(callee), withSharedNet)},
+	}
+	g := newCallGraph(len(placements))
+	g.addReference(placements, 0, 1)
+	if leaks := g.initLeaks(placements); len(leaks) != 0 {
+		t.Fatalf("unexpected init leaks for javajive/serialization: %v", formatInitLeaks(leaks))
+	}
+
+	// Without sharednet (e.g. unsplit shared_allowed.txt regeneration), javajive
+	// still falls back to shared.
+	withoutSharedNet := buildModulePackageMap([]string{"codec", "os", "yakit", "cli", "http", "poc", "shared"})
+	if got := matchModule("github.com/yaklang/javajive/serialization", withoutSharedNet); got != "shared" {
+		t.Errorf("matchModule(javajive/serialization) without sharednet = %q, want %q", got, "shared")
+	}
+}
