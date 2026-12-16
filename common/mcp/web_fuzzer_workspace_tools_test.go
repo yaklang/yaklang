@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/base64"
 	"testing"
 
 	"github.com/google/uuid"
@@ -104,6 +105,59 @@ func TestWebFuzzerWorkspaceToolsRejectAmbiguousAndEmptyGroups(t *testing.T) {
 	}
 	_, err = InvokeBuiltinTool(context.Background(), srv, "delete_web_fuzzer_group", map[string]any{"groupId": "g-group"})
 	require.ErrorContains(t, err, "tabDisposition")
+}
+
+func TestWebFuzzerWorkspaceReadOrderAndPagination(t *testing.T) {
+	srv, ctx := newWebFuzzerToolTestServer(t)
+	// Equal root positions use cache order. Members use their own sort order.
+	const cache = `[
+		{"id":"read-second","groupId":"read-a-group","sortFieId":2,"verbose":"Step B"},
+		{"id":"read-a-group","sortFieId":2,"verbose":"Group A"},
+		{"id":"read-root","sortFieId":2,"verbose":"Root"},
+		{"id":"read-first","groupId":"read-a-group","sortFieId":1,"verbose":"Step A"},
+		{"id":"read-b-group","sortFieId":1,"verbose":"Group B"},
+		{"id":"read-other","groupId":"read-b-group","sortFieId":1,"verbose":"Other"}
+	]`
+	_, err := srv.grpcClient.SetProjectKey(ctx, &ypb.SetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey, Value: cache})
+	require.NoError(t, err)
+
+	workspace := invokeWebFuzzerTool(t, ctx, srv, "get_web_fuzzer_workspace", nil)
+	require.Equal(t, "live-cache", workspace["source"])
+	require.NotEmpty(t, workspace["workspaceRevision"])
+	require.Contains(t, workspace, "changedBy")
+	roots := workspace["nodes"].([]any)
+	require.Len(t, roots, 3)
+	require.Equal(t, "read-b-group", roots[0].(map[string]any)["groupId"])
+	group := roots[1].(map[string]any)
+	require.Equal(t, "read-a-group", group["groupId"])
+	require.Equal(t, "read-root", roots[2].(map[string]any)["tabId"])
+	members := group["tabs"].([]any)
+	require.Len(t, members, 2)
+	require.Equal(t, "read-first", members[0].(map[string]any)["tabId"])
+	require.Equal(t, "read-second", members[1].(map[string]any)["tabId"])
+
+	first := invokeWebFuzzerTool(t, ctx, srv, "list_web_fuzzer_tabs", map[string]any{"limit": 2})
+	require.Equal(t, workspace["workspaceRevision"], first["workspaceRevision"])
+	require.Equal(t, workspace["changedBy"], first["changedBy"])
+	require.EqualValues(t, 4, first["total"])
+	require.Equal(t, []any{roots[0].(map[string]any)["tabs"].([]any)[0], members[0]}, first["items"])
+	// Existing cursors remain valid when the page size changes.
+	cursor := base64.RawURLEncoding.EncodeToString([]byte(`{"Filter":"[\"list_web_fuzzer_tabs\",\"\",\"\",[],false]","Offset":2}`))
+	require.Equal(t, cursor, first["nextCursor"])
+	last := invokeWebFuzzerTool(t, ctx, srv, "list_web_fuzzer_tabs", map[string]any{"cursor": cursor})
+	require.Equal(t, []any{members[1], roots[2]}, last["items"])
+	require.NotContains(t, last, "nextCursor")
+	_, err = InvokeBuiltinTool(ctx, srv, "list_web_fuzzer_groups", map[string]any{"cursor": cursor})
+	require.ErrorContains(t, err, "changed filters")
+
+	filtered := invokeWebFuzzerTool(t, ctx, srv, "list_web_fuzzer_tabs", map[string]any{
+		"scope": "group", "groupId": " read-a-group ", "nameContains": " STEP ",
+		"tabIds": []string{"read-root", "read-second", "read-second"},
+	})
+	require.Equal(t, []any{members[1]}, filtered["items"])
+	empty := invokeWebFuzzerTool(t, ctx, srv, "list_web_fuzzer_groups", map[string]any{"groupIds": []string{"missing"}})
+	require.Equal(t, []any{}, empty["items"])
+	require.Equal(t, workspace["colorOverview"], empty["colorOverview"])
 }
 
 func TestWebFuzzerListTabsWithInvalidParent(t *testing.T) {

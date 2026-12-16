@@ -867,6 +867,12 @@ func (state *webFuzzerState) nextGroupSort(groupID string) int64 {
 	return maximum + 1
 }
 
+func sortWebFuzzerSiblings(items []*webFuzzerStoredItem) {
+	sort.SliceStable(items, func(i, j int) bool {
+		return items[i].Item.SortField < items[j].Item.SortField
+	})
+}
+
 func (state *webFuzzerState) tabsInGroup(groupID string) []*webFuzzerStoredItem {
 	if state.tabsByGroup == nil {
 		state.tabsByGroup = make(map[string][]*webFuzzerStoredItem)
@@ -876,7 +882,7 @@ func (state *webFuzzerState) tabsInGroup(groupID string) []*webFuzzerStoredItem 
 			}
 		}
 		for _, members := range state.tabsByGroup {
-			sort.SliceStable(members, func(i, j int) bool { return members[i].Item.SortField < members[j].Item.SortField })
+			sortWebFuzzerSiblings(members)
 		}
 	}
 	return state.tabsByGroup[groupID]
@@ -994,43 +1000,6 @@ func (state *webFuzzerState) groupColorOverview() map[string]any {
 		"presetColorCollisionAvoidable": len(availableColors) > 0,
 		"colorCollisionAvoidable":       true,
 	}
-}
-
-func webFuzzerRecordSummary(record *webFuzzerStoredItem, includeRequest bool) map[string]any {
-	result := map[string]any{"name": record.Item.Verbose, "sort": record.Item.SortField}
-	if record.IsGroup {
-		result["kind"] = "group"
-		result["groupId"] = record.Config.PageId
-		result["expand"] = record.Item.Expand
-		color := strings.TrimSpace(record.Item.Color)
-		if normalized, normalizeErr := yakit.NormalizeWebFuzzerGroupColor(color); normalizeErr == nil {
-			color = normalized
-		}
-		result["color"] = color
-		return result
-	}
-	result["kind"] = "tab"
-	result["tabId"] = record.Config.PageId
-	result["groupId"] = record.Item.GroupID
-	if record.Item.PageParams == nil {
-		return result
-	}
-	requestLine := record.Item.PageParams.Request
-	if index := strings.IndexAny(requestLine, "\r\n"); index >= 0 {
-		requestLine = requestLine[:index]
-	}
-	result["requestLine"] = requestLine
-	result["isHttps"] = record.Item.PageParams.IsHttps
-	if includeRequest {
-		result["request"] = record.Item.PageParams.Request
-		result["actualAddr"] = record.Item.PageParams.ActualHost
-		result["proxy"] = record.Item.PageParams.Proxy
-		result["concurrent"] = record.Item.PageParams.Concurrent
-		result["minDelaySeconds"] = record.Item.PageParams.MinDelaySeconds
-		result["maxDelaySeconds"] = record.Item.PageParams.MaxDelaySeconds
-		result["hotPatchCode"] = record.Item.PageParams.HotPatchCode
-	}
-	return result
 }
 
 func mutateWebFuzzerConfig(config *ypb.FuzzerConfig, mutate func(map[string]any) error) (*ypb.FuzzerConfig, error) {
@@ -1246,17 +1215,4 @@ func boolArgumentDefault(value *bool, fallback bool) bool {
 		return fallback
 	}
 	return *value
-}
-
-func numericMapValue(value map[string]any, key string) int64 {
-	switch number := value[key].(type) {
-	case int64:
-		return number
-	case int:
-		return int64(number)
-	case float64:
-		return int64(number)
-	default:
-		return 0
-	}
 }
