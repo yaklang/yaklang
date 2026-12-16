@@ -278,36 +278,60 @@ func (s *SSABuilder) recordGoModVersion(dir, ver string) {
 }
 
 func (s *SSABuilder) resolveLoopVarMode(builder *ssa.FunctionBuilder) goLoopVarMode {
+	var src string
+	var dir string
+	if ed := builder.GetEditor(); ed != nil {
+		src = ed.GetSourceCode()
+		if ed.GetFilename() != "" {
+			clean := path.Clean(strings.ReplaceAll(ed.GetFilename(), "\\", "/"))
+			dir = path.Dir(clean)
+		}
+	}
+	// Go 1.21+ allows a file's //go:build line to pin its language version.
+	// When present it applies to this file alone and overrides the module's
+	// go directive (go/types uses max(fileVersion, go1.21)), so two files in
+	// one module can lower `for ... := range` differently.
+	if fileVersion := goBuildConstraintVersion(src); fileVersion != "" {
+		if mode := goVersionUsesPerIterLoopVar(fileVersion); mode != goLoopVarUnknown {
+			return mode
+		}
+		// A bare "go1" tag pins the file below go1.22.
+		return goLoopVarShared
+	}
+	if dir == "" {
+		if prog := builder.GetProgram(); prog != nil {
+			unit := prog.CurrentCompileUnit()
+			if strings.HasPrefix(unit, "dir:") {
+				dir = strings.TrimPrefix(unit, "dir:")
+			}
+		}
+	}
+	return goVersionUsesPerIterLoopVar(s.moduleVersionForDir(dir))
+}
+
+// moduleVersionForDir returns the go directive of the nearest enclosing
+// go.mod, or "" when the file is outside every registered module.
+func (s *SSABuilder) moduleVersionForDir(dir string) string {
 	s.goModMu.RLock()
 	defer s.goModMu.RUnlock()
 	if len(s.goModVersions) == 0 {
-		return goLoopVarUnknown
-	}
-	var dir string
-	if ed := builder.GetEditor(); ed != nil && ed.GetFilename() != "" {
-		clean := path.Clean(strings.ReplaceAll(ed.GetFilename(), "\\", "/"))
-		dir = path.Dir(clean)
-	} else if prog := builder.GetProgram(); prog != nil {
-		unit := prog.CurrentCompileUnit()
-		if strings.HasPrefix(unit, "dir:") {
-			dir = strings.TrimPrefix(unit, "dir:")
-		}
+		return ""
 	}
 	if dir == "" {
 		dir = "."
 	}
 	for parent := dir; ; parent = path.Dir(parent) {
 		if ver, ok := s.goModVersions[parent]; ok {
-			return goVersionUsesPerIterLoopVar(ver)
+			return ver
 		}
 		if parent == "." || parent == "/" || parent == "" {
 			break
 		}
 	}
 	if ver, ok := s.goModVersions["."]; ok {
-		return goVersionUsesPerIterLoopVar(ver)
+		return ver
 	}
-	return goLoopVarUnknown
+	return ""
 }
 
 func (b *astbuilder) pushDeclScope() {
