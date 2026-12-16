@@ -33,6 +33,10 @@ type PreprocessConfig struct {
 	// always use the latter policy.
 	InlineProjectHeaders bool
 	MaxIncludeDepth      int
+	// Per translation unit, count only header bodies actually entered.
+	// Zero uses the default of 4096 expansions and 32 MiB of header input.
+	MaxIncludeExpansions int
+	MaxIncludeBytes      int
 }
 
 // DefaultConfig returns sensible defaults for project preprocessing.

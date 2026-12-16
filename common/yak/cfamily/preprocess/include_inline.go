@@ -2,11 +2,23 @@ package preprocess
 
 import (
 	"errors"
+	"maps"
 	"strings"
 )
 
-// ErrIncludeDepth means a reachable, previously unseen header was skipped.
+// ErrIncludeDepth means a reachable header would exceed the nesting limit.
 var ErrIncludeDepth = errors.New("preprocessor include depth exceeded")
+
+// ErrIncludeBudget bounds fan-out independently of the active include depth.
+var ErrIncludeBudget = errors.New("preprocessor include expansion budget exceeded")
+
+// A header can be expanded repeatedly with different macro bindings. Only
+// active recursion and an executed pragma once unconditionally suppress it.
+type includeState struct {
+	active bool
+	once   bool
+	guard  string
+}
 
 type tuExpandCtx struct {
 	tu           *tuProcessor
@@ -16,8 +28,10 @@ type tuExpandCtx struct {
 	expandEnv    *macroEnv
 	commentState *macroScanState
 	fromPath     string
-	included     map[string]bool
+	headers      map[string]*includeState
 	includeDepth int
+	includesLeft int
+	bytesLeft    int
 	collectOnly  int
 	typeAcc      headerStmtAcc
 	// pendingExpand holds a macro invocation split over several source lines.
@@ -31,6 +45,10 @@ func (tu *tuProcessor) run(src string) (string, error) {
 	// whole macro table (three map passes) only to be mutated immediately.
 	localTables := tu.base
 	env := &MacroEnvironment{tables: localTables}
+	// An #undef in an included file also affects the parent, but not other TUs.
+	if len(tu.defs) != 0 {
+		tu.defs = maps.Clone(tu.defs)
+	}
 	cond := NewConditionalStack(env, tu.defs)
 	var commentState macroScanState
 
@@ -42,9 +60,17 @@ func (tu *tuProcessor) run(src string) (string, error) {
 		expandEnv:    newMacroEnvFromTables(localTables),
 		commentState: &commentState,
 		fromPath:     tu.entryPath,
-		included:     map[string]bool{tu.entryPath: true},
+		headers:      map[string]*includeState{tu.entryPath: {active: true}},
+		includesLeft: tu.project.config.MaxIncludeExpansions,
+		bytesLeft:    tu.project.config.MaxIncludeBytes,
 	}
-	outLines := ctx.expandSource(src, tu.entryPath)
+	if ctx.includesLeft <= 0 {
+		ctx.includesLeft = 4096
+	}
+	if ctx.bytesLeft <= 0 {
+		ctx.bytesLeft = 32 << 20
+	}
+	outLines := ctx.expandSource(directiveLogicalLines(src), tu.entryPath)
 	if ctx.expandEnv.err != nil {
 		return "", ctx.expandEnv.err
 	}
@@ -58,13 +84,13 @@ func (tu *tuProcessor) run(src string) (string, error) {
 	return ConcatAdjacentStringLiterals(out), nil
 }
 
-func (ctx *tuExpandCtx) expandSource(src, filePath string) []string {
+func (ctx *tuExpandCtx) expandSource(lines []string, filePath string) []string {
 	prevFrom := ctx.fromPath
 	ctx.fromPath = normalizeSlash(filePath)
 	defer func() { ctx.fromPath = prevFrom }()
 
 	var outLines []string
-	for _, line := range directiveLogicalLines(src) {
+	for _, line := range lines {
 		if ctx.expandEnv.err != nil {
 			return nil
 		}
@@ -95,7 +121,14 @@ func (ctx *tuExpandCtx) expandSource(src, filePath string) []string {
 			continue
 		}
 
-		switch DirectiveName(line) {
+		directive := DirectiveName(line)
+		if directive == "pragma" {
+			if args := directiveTokens(line); len(args) == 1 && args[0].isIdent("once") {
+				ctx.headers[ctx.fromPath].once = true
+				continue
+			}
+		}
+		switch directive {
 		case "define":
 			if applyDefineLineIncremental(line, &ctx.localTables, ctx.expandEnv) {
 				continue
@@ -106,6 +139,7 @@ func (ctx *tuExpandCtx) expandSource(src, filePath string) []string {
 			outLines = append(outLines, line)
 		case "undef":
 			if macro := ppFirstIdent(DirectiveRest(line)); macro != "" {
+				delete(ctx.tu.defs, macro)
 				undefineMacroIncremental(macro, &ctx.localTables, ctx.expandEnv)
 			}
 			if ctx.collectOnly > 0 {
@@ -192,52 +226,59 @@ func (ctx *tuExpandCtx) ingestInclude(incPath string, system bool) []string {
 	if !ok {
 		return nil
 	}
-	key := h.Path
-	if ctx.included[key] {
+	state := ctx.headers[h.Path]
+	if state != nil && (state.active || state.once || ctx.cond.isMacroDefined(state.guard)) {
 		return nil
 	}
 	if ctx.includeDepth >= max {
 		ctx.expandEnv.err = ErrIncludeDepth
 		return nil
 	}
-	ctx.included[key] = true
+	if ctx.includesLeft == 0 || len(h.Content) > ctx.bytesLeft {
+		ctx.expandEnv.err = ErrIncludeBudget
+		return nil
+	}
+	lines := directiveLogicalLines(string(h.Content))
+	if state == nil {
+		state = &includeState{guard: detectHeaderIncludeGuardLines(lines)}
+		ctx.headers[h.Path] = state
+	}
+	ctx.includesLeft--
+	ctx.bytesLeft -= len(h.Content)
+	state.active = true
 
 	savedCond := ctx.cond
 	savedAcc := ctx.typeAcc
+	savedCollect := ctx.collectOnly
 	ctx.cond = NewConditionalStack(ctx.env, ctx.tu.defs)
 	ctx.typeAcc = headerStmtAcc{}
 	ctx.includeDepth++
-	if ctx.tu.headerUnit {
-		ctx.collectOnly++
-		ctx.expandSource(string(h.Content), h.Path)
-		ctx.collectOnly--
+	defer func() {
+		state.active = false
 		ctx.includeDepth--
+		ctx.collectOnly = savedCollect
 		ctx.cond = savedCond
 		ctx.typeAcc = savedAcc
+	}()
+	if ctx.tu.headerUnit {
+		ctx.collectOnly++
+		ctx.expandSource(lines, h.Path)
 		return nil
 	}
 	if ctx.tu.project.config.InlineProjectHeaders && !h.External {
 		// Project headers may define functions and classes. Keep the header body
 		// instead of extracting type declarations only.
-		lines := ctx.expandSource(string(h.Content), h.Path)
-		ctx.includeDepth--
-		ctx.cond = savedCond
-		ctx.typeAcc = savedAcc
+		body := ctx.expandSource(lines, h.Path)
 		// Macro-only headers often leave blank lines after preprocessing.
 		// They contribute no tokens. Preserve the caller's include line in
 		// that case, and keep the entire expansion when there is any code.
-		for _, line := range lines {
+		for _, line := range body {
 			if strings.TrimSpace(line) != "" {
-				return lines
+				return body
 			}
 		}
 		return nil
 	}
 	ctx.collectOnly++
-	lines := ctx.expandSource(string(h.Content), h.Path)
-	ctx.collectOnly--
-	ctx.includeDepth--
-	ctx.cond = savedCond
-	ctx.typeAcc = savedAcc
-	return lines
+	return ctx.expandSource(lines, h.Path)
 }

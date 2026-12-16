@@ -3,6 +3,7 @@ package preprocess
 import (
 	"io/fs"
 	"path"
+	"sort"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/utils/filesys"
@@ -18,6 +19,7 @@ type HeaderEntry struct {
 // HeaderRegistry indexes project .h headers for include resolution.
 type HeaderRegistry struct {
 	byPath map[string]*HeaderEntry
+	byBase map[string]*HeaderEntry // nil marks an ambiguous basename
 }
 
 // BuildHeaderRegistry walks fs and indexes .h files.
@@ -38,6 +40,7 @@ func BuildHeaderRegistryWithExtensions(filesystem fi.FileSystem, extensions []st
 	}
 	reg := &HeaderRegistry{
 		byPath: make(map[string]*HeaderEntry),
+		byBase: make(map[string]*HeaderEntry),
 	}
 	_ = filesys.Recursive(".", filesys.WithFileSystem(filesystem), filesys.WithFileStat(func(filePath string, info fs.FileInfo) error {
 		if info.IsDir() {
@@ -57,73 +60,59 @@ func (r *HeaderRegistry) indexPath(filesystem fi.FileSystem, filePath string, ac
 	if !accepted[strings.ToLower(filesystem.Ext(name))] {
 		return
 	}
-	rel := normalizeSlash(trimDot(filePath))
+	rel := projectPath(filePath)
 	data, err := filesystem.ReadFile(filePath)
 	if err != nil {
 		return
 	}
-	r.registerEntry(rel, data)
-	r.registerAliasKeys(rel, rel)
-}
-
-func (r *HeaderRegistry) registerEntry(storedPath string, content []byte) {
-	storedPath = normalizeSlash(storedPath)
-	r.byPath[storedPath] = &HeaderEntry{
-		Path:    storedPath,
-		Content: content,
+	entry := &HeaderEntry{Path: rel, Content: data}
+	r.byPath[rel] = entry
+	// A basename is only a last resort for projects without build flags.
+	// Never let traversal order choose between different files.
+	base := path.Base(rel)
+	if old, ok := r.byBase[base]; ok && (old == nil || old.Path != rel) {
+		r.byBase[base] = nil
+	} else {
+		r.byBase[base] = entry
 	}
 }
 
-func (r *HeaderRegistry) registerAliasKeys(canonical, stored string) {
-	canonical = normalizeSlash(canonical)
-	stored = normalizeSlash(stored)
-	entry := r.byPath[stored]
-	if entry == nil {
-		return
-	}
-	r.byPath[canonical] = entry
-	r.byPath[path.Base(canonical)] = entry
-	if strings.HasPrefix(canonical, "include/") {
-		r.byPath[strings.TrimPrefix(canonical, "include/")] = entry
-	}
+func projectPath(p string) string {
+	return trimDot(path.Clean(normalizeSlash(p)))
 }
 
-// Lookup returns a header by normalized path.
-func (r *HeaderRegistry) Lookup(normalizedPath string) (*HeaderEntry, bool) {
-	normalizedPath = normalizeSlash(normalizedPath)
-	if e, ok := r.byPath[normalizedPath]; ok && e != nil {
+// Lookup checks the canonical path before the conventional include root
+// and unambiguous short names. Never discard an explicit directory.
+func (r *HeaderRegistry) Lookup(requested string) (*HeaderEntry, bool) {
+	key := projectPath(requested)
+	if e := r.byPath[key]; e != nil {
 		return e, true
 	}
-	return nil, false
+	if e := r.byPath["include/"+key]; e != nil {
+		return e, true
+	}
+	e := r.byBase[key]
+	return e, e != nil
 }
 
 // ResolveStoredPath maps a requested include path to the registry key.
 func (r *HeaderRegistry) ResolveStoredPath(requested string) (string, bool) {
-	requested = normalizeSlash(requested)
-	if e, ok := r.byPath[requested]; ok && e != nil {
-		return e.Path, true
-	}
-	base := path.Base(requested)
-	if e, ok := r.byPath[base]; ok && e != nil {
+	if e, ok := r.Lookup(requested); ok {
 		return e.Path, true
 	}
 	return "", false
 }
 
-// UniqueEntries returns each indexed header once.
+// UniqueEntries returns each indexed header once in a stable merge order.
 func (r *HeaderRegistry) UniqueEntries() []*HeaderEntry {
 	if r == nil {
 		return nil
 	}
-	seen := make(map[string]bool)
-	var out []*HeaderEntry
+	out := make([]*HeaderEntry, 0, len(r.byPath))
 	for _, e := range r.byPath {
-		if e == nil || seen[e.Path] {
-			continue
-		}
-		seen[e.Path] = true
 		out = append(out, e)
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out
 }
 

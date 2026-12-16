@@ -140,7 +140,7 @@ func (p *CPreprocessProject) PreprocessTU(entryPath, src string) (string, error)
 
 	tu := &tuProcessor{
 		project:   p,
-		entryPath: normalizeSlash(entryPath),
+		entryPath: projectPath(entryPath),
 		base:      baseTables,
 		defs:      p.config.Defines,
 	}
@@ -162,7 +162,7 @@ func (p *CPreprocessProject) PreprocessHeaderUnit(path, src string) string {
 // PreprocessHeaderUnitChecked reports limits reached in the header or any
 // of its imports. Compiler entry points should use this variant.
 func (p *CPreprocessProject) PreprocessHeaderUnitChecked(path, src string) (string, error) {
-	tu := tuProcessor{project: p, entryPath: normalizeSlash(path), base: NewMacroTables(), defs: p.config.Defines, headerUnit: true}
+	tu := tuProcessor{project: p, entryPath: projectPath(path), base: NewMacroTables(), defs: p.config.Defines, headerUnit: true}
 	return tu.run(src)
 }
 
