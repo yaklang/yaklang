@@ -292,12 +292,27 @@ func MoveAISessionWorkSpace(projectDB, profileDB *gorm.DB, sessionID string, exp
 	return &target, nil
 }
 
-// CreateAISessionWorkSpace creates a dedicated workspace for an unbound
-// session. Ordinary start/attach requests still cannot replace an existing
-// binding. The compare-and-swap prevents concurrent requests from moving the
-// same session twice. Profile and project data live in separate databases, so
-// a failed bind compensates by deleting only the newly created workspace row.
+// UnbindAISessionWorkSpace detaches just the selected session. A missing
+// target in the AI move action still means "ask for a target".
+func UnbindAISessionWorkSpace(db *gorm.DB, sessionID string, expectedID int64) error {
+	if db == nil || strings.TrimSpace(sessionID) == "" || expectedID < 0 {
+		return utils.Error("invalid session or workspace binding")
+	}
+	return changeAISessionWorkSpace(db, sessionID, expectedID, 0)
+}
+
+// CreateAISessionWorkSpace only permits the AI create action on unbound sessions.
 func CreateAISessionWorkSpace(projectDB, profileDB *gorm.DB, sessionID string, expectedID int64, workspace *schema.AIWorkSpace) error {
+	if expectedID > 0 {
+		return utils.Error("session already has a workspace; use move to switch or update to edit it")
+	}
+	return MoveAISessionToNewWorkSpace(projectDB, profileDB, sessionID, expectedID, workspace)
+}
+
+// MoveAISessionToNewWorkSpace also supports explicit moves from a bound
+// session. Profile and project data live in separate databases, so a failed
+// bind compensates by deleting only the newly created workspace row.
+func MoveAISessionToNewWorkSpace(projectDB, profileDB *gorm.DB, sessionID string, expectedID int64, workspace *schema.AIWorkSpace) error {
 	if projectDB == nil || profileDB == nil {
 		return utils.Error("session and workspace databases are required")
 	}
@@ -307,9 +322,6 @@ func CreateAISessionWorkSpace(projectDB, profileDB *gorm.DB, sessionID string, e
 	}
 	if meta.WorkSpaceID != expectedID {
 		return utils.Error("session workspace binding changed; reload before creating a workspace")
-	}
-	if expectedID > 0 {
-		return utils.Error("session already has a workspace; use move to switch or update to edit it")
 	}
 	if err := CreateAIWorkSpace(profileDB, workspace); err != nil {
 		return err
