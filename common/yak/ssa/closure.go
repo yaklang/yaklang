@@ -1061,25 +1061,20 @@ func analyzeParameterCallStatusRec(callSite *Call, calleeFunc *Function, paramIn
 
 	// Collect param and any local Phi/SideEffect values carrying param.
 	tracked := map[int64]bool{paramId: true}
-	work := []Value{param}
+	work := []Node{param}
 	for len(work) > 0 {
 		cur := work[0]
 		work = work[1:]
 		for _, user := range cur.GetUsers() {
-			if user == nil {
+			if user == nil || tracked[user.GetId()] {
 				continue
 			}
-			switch u := user.(type) {
-			case *Phi:
-				if !tracked[u.GetId()] {
-					tracked[u.GetId()] = true
-					work = append(work, u)
-				}
-			case *SideEffect:
-				if !tracked[u.GetId()] {
-					tracked[u.GetId()] = true
-					work = append(work, u)
-				}
+			// Reloaded users are LazyInstructions. Their opcode identifies
+			// callback aliases without materializing unrelated instructions.
+			switch user.GetOpcode() {
+			case SSAOpcodePhi, SSAOpcodeSideEffect:
+				tracked[user.GetId()] = true
+				work = append(work, user)
 			}
 		}
 	}
@@ -1092,6 +1087,9 @@ func analyzeParameterCallStatusRec(callSite *Call, calleeFunc *Function, paramIn
 			continue
 		}
 		for _, user := range val.GetUsers() {
+			if user == nil || user.GetOpcode() != SSAOpcodeCall {
+				continue
+			}
 			call, isCall := ToCall(user)
 			if !isCall || call == nil {
 				continue

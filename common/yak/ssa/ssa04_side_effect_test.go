@@ -7,6 +7,44 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
+func TestCallbackParameterThroughSpilledUsers(t *testing.T) {
+	for _, kind := range []string{"phi", "side-effect", "unused"} {
+		t.Run(kind, func(t *testing.T) {
+			prog := newSplitWriteProgram(t)
+			defer closeUnsavedFlushFixture(t, prog)()
+			fn := prog.NewFunction("invoke")
+			b := fn.GetOrCreateBuilder()
+			cb := b.NewParam("cb")
+			var alias Value
+			switch kind {
+			case "side-effect":
+				call := b.EmitCall(b.NewCall(b.EmitUndefined("produce"), nil))
+				alias = b.EmitSideEffect("alias", call, cb)
+			default:
+				// A fallback callback can replace the incoming argument.
+				alias = b.EmitPhi("alias", Values{cb, b.EmitUndefined("fallback")})
+			}
+			want := paramCallMaybe
+			if kind == "unused" {
+				want = paramCallNever
+			} else {
+				b.EmitCall(b.NewCall(alias, nil))
+			}
+			b.EmitReturn(nil)
+			b.Finish()
+			require.Equal(t, want, analyzeParameterCallStatus(fn, 0))
+
+			prog.Cache.FlushCompileUnit("invoke")
+			prog.Cache.FlushInstructionSaver()
+			prog.ReleasePersistedOrdinaryValues()
+			loaded, ok := prog.GetInstructionById(alias.GetId())
+			require.True(t, ok)
+			require.True(t, loaded.IsLazy())
+			require.Equal(t, want, analyzeParameterCallStatus(fn, 0))
+		})
+	}
+}
+
 // TestSSA04_HandleSideEffectUnresolvedModifyID verifies the stale-ok fix in
 // handleSideEffect: when se.Modify cannot be resolved to a value, it must NOT
 // silently substitute se.GetActualParam(c) (the target object) as the written
