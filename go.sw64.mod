@@ -18,7 +18,7 @@ go 1.22.12
 replace github.com/yaklang/yaklang v0.0.0 => ./
 
 // Use the locally forked go-sqlite3 (FTS5 enabled by default) without rewriting imports.
-replace github.com/mattn/go-sqlite3 => github.com/yaklang/go-sqlite3 v0.0.2
+replace github.com/mattn/go-sqlite3 => github.com/yaklang/go-sqlite3 v0.0.3-0.20261216062635-04a6d3f78efa
 
 require (
 	github.com/BurntSushi/toml v1.3.2
@@ -117,7 +117,7 @@ require (
 	github.com/yaklang/go-llvm v0.0.0-20261117100009-9cebf763572c
 	// Yaklang's maintained hard fork combines goja and goja_nodejs in one Go 1.22 module.
 	github.com/yaklang/goja v0.1.0
-	github.com/yaklang/gorm v1.9.18-0.20261027075104-00c777df9a43
+	github.com/yaklang/gorm v1.9.18-0.20261216062430-51fe3d26f956
 	github.com/yaklang/javajive v1.3.1
 	github.com/yaklang/pcap v1.0.7-0.20261013042911-fa4332334a4a
 	github.com/ysmood/gson v0.7.3
