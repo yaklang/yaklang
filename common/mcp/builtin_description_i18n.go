@@ -34,6 +34,7 @@ var builtinToolDescriptionI18n = map[string]*schema.I18n{
 	"execute_web_fuzzer_sequence":       schema.NewI18n("两种模式均由引擎执行已保存的序列，按步骤返回状态、原因和任务 ID 列表", "Run a saved Sequence in the engine in either mode and return status, reason and task IDs by step"),
 	"set_web_fuzzer_sequence":           schema.NewI18n("设置分组内完整的序列步骤、顺序和继承配置", "Set a group's ordered Sequence and inheritance settings"),
 	"execute_web_fuzzer_tab":            schema.NewI18n("Interactive 在 Yakit 中激活并执行标签，Headless 由引擎执行保存的配置", "Interactive activates and runs the tab in Yakit. Headless runs saved settings in the engine"),
+	"get_web_fuzzer_response":           schema.NewI18n("查看 Web Fuzzer 已保存的单条响应、匹配结果和提取值", "Inspect a stored Web Fuzzer response, matcher results and extracted values"),
 	"query_web_fuzzer_execution_result": schema.NewI18n("查询 Web Fuzzer 已完成任务的响应摘要", "Query response summaries for a completed Web Fuzzer task"),
 	"create_web_fuzzer_tabs":            schema.NewI18n("批量保存 Web Fuzzer 标签页，不发送请求", "Save Web Fuzzer tabs without sending requests"),
 	"update_web_fuzzer_tab":             schema.NewI18n("部分更新已有 Web Fuzzer 标签页的请求与执行设置", "Partially update Web Fuzzer request and execution settings"),
