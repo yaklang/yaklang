@@ -19,6 +19,8 @@ desc(
 
 ### 检测方式
 源码模式正则匹配，检测代码或配置中符合该风险模式的位置。
+同一 Vue SFC 内，如果 `v-html` 绑定的变量由 `computed` + `sanitize-html` / `DOMPurify.sanitize`
+产出，并且文件内所有 `v-html` 都绑定同一个已净化变量，则不告警；混用已净化/未净化绑定时仍会告警。
 
 ### 参考
 - CWE-79
@@ -37,10 +39,48 @@ POS
   <div v-text="message"></div>
 </template>
 NEG
+	"safefile://sanitized.vue": <<<NEG
+<script setup>
+import sanitizeHtml from "sanitize-html";
+import { computed } from "vue";
+const props = defineProps({ html: String });
+const sanitizedContent = computed(() => sanitizeHtml(props.html));
+</script>
+<template>
+  <div v-html="sanitizedContent"></div>
+</template>
+NEG
+	"safefile://dompurify.vue": <<<NEG
+<script setup>
+import DOMPurify from "dompurify";
+import { computed } from "vue";
+const props = defineProps({ html: String });
+const safe = computed(() => DOMPurify.sanitize(props.html));
+</script>
+<template>
+  <div v-html="safe"></div>
+</template>
+NEG
+	"file://mixed.vue": <<<POS
+<script setup>
+import sanitizeHtml from "sanitize-html";
+import { computed } from "vue";
+const props = defineProps({ html: String });
+const content = computed(() => sanitizeHtml(props.html));
+</script>
+<template>
+  <div v-html="content"></div>
+  <div v-html="rawHtml"></div>
+</template>
+POS
 )
 
 ${*.vue}.pattern_regex(/<[^<>]*v-html=/) as $p0
-$p0 as $hit
+// 同一 SFC 内，v-html 绑定的变量如果由 computed + sanitize-html/DOMPurify 产出，
+// 且该文件所有 v-html 都绑定同一个已净化变量，则视为已净化。
+// 文件里混用已净化/未净化绑定时不做排除，避免把未净化的绑定一起漏掉。
+${*.vue}.pattern_regex(/(?s)\A(?=[\s\S]*?<[^<>]*v-html\s*=\s*"\s*(?<vh>[A-Za-z_$][\w$]*)\s*")(?=[\s\S]*?\b\k<vh>\s*=\s*computed\s*\([\s\S]{0,400}?(?:sanitize(?:Html|HTML)?|DOMPurify\s*\.\s*sanitize)\s*\()(?![\s\S]*?v-html\s*=\s*"\s*(?!\k<vh>\s*")[A-Za-z_$])[\s\S]*\z/) as $sanitized
+$p0 not_inside $sanitized as $hit
 alert $hit for {
 	level: "middle",
 	title: "检测到使用 v-html",
