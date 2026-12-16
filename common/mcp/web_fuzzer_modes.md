@@ -102,7 +102,7 @@
 
 分组成员顺序与序列步骤顺序独立。每个步骤有自己的 `stepId`。未绑定的草稿有 `draft=true` 且 `tabId` 为空，可用 `set_web_fuzzer_sequence` 保留其 ID 并绑定同组标签。新建的已绑定步骤默认开启两个继承开关，MCP 新建的草稿默认关闭。沿用已有 `stepId` 时，省略开关会保留已保存的值。界面自动显示的占位行不落库。
 
-## 执行、定位与任务历史（5 个）
+## 执行、定位与任务历史（6 个）
 
 | 工具 | Interactive | Headless |
 | --- | --- | --- |
@@ -111,6 +111,7 @@
 | `execute_web_fuzzer_tab` | 激活 Yakit 标签，使用编辑器当前配置执行，界面显示响应。跳过快照交接和版本校验，超时后界面任务可能继续 | 引擎执行已保存的标签快照，返回任务 ID 和统计，不请求焦点 |
 | `execute_web_fuzzer_sequence` | 编辑器同步并确认快照后，由引擎执行已保存的序列，不切换视图 | 引擎执行已保存的序列，共享编辑器时先同步，不请求焦点 |
 | `query_web_fuzzer_execution_result` | 按当前项目的 `taskId` 分页读取已保存的响应摘要，不含响应体，不重发请求，不切换焦点 | 相同 |
+| `get_web_fuzzer_response` | 按 `taskId` 和 `responseId` 读取实际提取值、匹配结果及分页报文，不重发请求 | 相同 |
 
 ## 如何判断调用结果
 
@@ -165,5 +166,7 @@ MCP 会在 gRPC 请求中启用 `ReportStepStatus`。引擎等待所有分支结
 `create_web_fuzzer_tabs`、`create_web_fuzzer_group.initialTabs` 和 `update_web_fuzzer_tab` 均支持 `params`、`extractors`、`matchers`。数组省略时保留，空数组清空；匹配器使用前端的分组结构（`SubMatchers`、`SubMatcherCondition`、`filterMode`）。`get_web_fuzzer_tab` 的 `includeParams`、`includeExtractors`、`includeMatchers` 可按需读取完整定义。
 
 `settings` 部分更新高级配置，字段和单位与前端一致，包括单请求超时、重试、重定向、重复次数、Fuzztag 模式、DNS、连接选项及 GET/POST/Header/Cookie 参数替换。`includeSettings=true` 返回已保存的覆盖值；缺失字段沿用编辑器、引擎或 Profile 默认值。热加载代码与开关独立：`hotPatchCode` 保存代码，`settings.disableHotPatch=false` 启用，`true` 关闭。
+
+前端回写和重新加载会保留这些设置，包括显式恢复默认值。仅补齐默认值不会使工作区版本变化；实际配置变更仍会触发版本校验。上传的批量目标文件 `batchTarget` 不属于持久化配置。
 
 `query_web_fuzzer_execution_result` 保持轻量分页列表。通过返回的 `responseId` 和对应 `taskId` 调用 `get_web_fuzzer_response`，获取实际提取值、匹配标记、失败标记及报文。`packet` 选择 `request`、`response` 或 `none`；报文按字节分页，单页默认 16 KiB、上限 64 KiB，使用 `nextOffset` 继续读取。二进制块返回 Base64。大响应从引擎记录的分片文件按页读取，记录或文件缺失时报错，不重发请求。
