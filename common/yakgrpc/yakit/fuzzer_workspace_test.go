@@ -61,7 +61,7 @@ func TestWebFuzzerRevisionIgnoresViewState(t *testing.T) {
 }
 
 func TestWebFuzzerEditorRoundTripKeepsRevision(t *testing.T) {
-	const saved = `[{"id":"tab","groupId":"a-group","sortFieId":1,"pageParams":{"groupId":"a-group","request":"draft"}},{"id":"a-group","groupId":"0","sortFieId":1,"pageParams":null}]`
+	const saved = `[{"id":"tab","groupId":"a-group","sortFieId":1,"pageParams":{"groupId":"a-group","proxy":[],"request":"draft"}},{"id":"a-group","groupId":"0","sortFieId":1,"pageParams":null}]`
 	const rendered = `[{"id":"a-group","groupId":"0","sortFieId":1,"pageParams":{"request":"placeholder"}},{"id":"tab","groupId":"a-group","sortFieId":1,"pageParams":{"request":"draft","concurrent":20,"proxy":[],"matchers":[],"extractors":[],"repeatTimes":0,"minDelaySeconds":0,"maxDelaySeconds":0,"hotPatchCode":"","actualHost":"","lastSelectedHistory":{"showAll":false}}}]`
 	require.True(t, sameWorkspaceContent(saved, rendered))
 	for _, edit := range []string{`"concurrent":7`, `"proxy":["local"]`, `"repeatTimes":2`, `"hotPatchCode":"edited"`, `"matchers":[{}]`} {
@@ -169,4 +169,23 @@ func TestWebFuzzerSequenceRevision(t *testing.T) {
 	require.Equal(t, initial.Cache, snapshot().Cache)
 	_, err = CommitWebFuzzerWorkspace(ctx, db, WebFuzzerChange{Base: &saved, Cache: "[]"})
 	require.ErrorAs(t, err, new(*WebFuzzerConflict))
+}
+
+func TestWebFuzzerExplicitProfileOverridesAdvanceRevision(t *testing.T) {
+	const inherited = `[{"id":"tab","groupId":"0","pageParams":{"request":"draft"}}]`
+	for _, field := range []string{`"disableUseConnPool":false`, `"noSystemProxy":false`, `"proxy":[]`, `"dnsServers":[]`, `"etcHosts":[]`} {
+		t.Run(field, func(t *testing.T) {
+			db := fuzzerCacheTestDB(t)
+			require.NoError(t, SaveWebFuzzerLiveCache(db, inherited))
+			before, err := ReadWebFuzzerSnapshot(db, false)
+			require.NoError(t, err)
+			explicit := strings.Replace(inherited, `"request":`, field+`,"request":`, 1)
+			require.NoError(t, SaveWebFuzzerLiveCache(db, explicit))
+			after, err := ReadWebFuzzerSnapshot(db, false)
+			require.NoError(t, err)
+			require.NotEqual(t, before.Revision, after.Revision)
+			require.Equal(t, "user", after.ChangedBy)
+			require.False(t, sameWorkspaceContent(explicit, inherited))
+		})
+	}
 }
