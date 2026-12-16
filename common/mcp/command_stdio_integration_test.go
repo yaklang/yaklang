@@ -128,7 +128,7 @@ func testMCPStdioWorkspace(t *testing.T, binary string, entryArgs []string) {
 	)
 	require.Equal(t, true, created["set_web_fuzzer_group_tabs"]["persisted"])
 
-	reopened := run([]string{"--transport", "stdio", "--tool", "http_fuzzer"},
+	reopened := run([]string{"--transport", "stdio", "--tool", "web_fuzzer"},
 		step{"get_web_fuzzer_tab", `{"tabId":"draft-a"}`},
 		step{"get_web_fuzzer_group", `{"groupId":"draft-group"}`},
 		step{"list_web_fuzzer_tabs", `{"scope":"group","groupId":"draft-group"}`},

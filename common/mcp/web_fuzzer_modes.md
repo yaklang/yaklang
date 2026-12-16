@@ -1,6 +1,6 @@
 # Web Fuzzer MCP 的两种模式
 
-`web_fuzzer` 在两种模式下都注册 27 个工具。Headless 可用其中 26 个。`focus_web_fuzzer_sequence` 需要 Interactive 与在线编辑器。选择工具集时兼容旧名称 `http_fuzzer`。按工具名称调用 `http_fuzzer` 时，只涉及独立 HTTP 工具。
+工具集 `web_fuzzer` 在两种模式下都注册 27 个工具，其中 `http_fuzzer` 是独立 HTTP 工具。Headless 可用其中 26 个。`focus_web_fuzzer_sequence` 需要 Interactive 与在线编辑器。
 
 模式属于每个 MCP 服务实例。同一引擎可以同时提供这两种服务，编辑器后来连接或断开不会改变实例的模式。
 

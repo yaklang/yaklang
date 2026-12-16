@@ -51,7 +51,7 @@ Optional ToolSets (enable with -t): ` + strings.Join(OptionalMCPToolSets, ", ") 
 
 All ToolSets: ` + strings.Join(AllMCPToolSetNames(), ", ") + `
 
-web_fuzzer (legacy set name http_fuzzer) includes standalone HTTP, saved tabs, groups, Sequences and task history.
+web_fuzzer includes the standalone http_fuzzer tool, saved tabs, groups, Sequences and task history.
 CLI uses Headless mode. Saved tabs and Sequences run in the engine without Yakit.
 Only Sequence focus requires an Interactive server with a connected editor.
 

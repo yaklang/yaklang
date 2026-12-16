@@ -172,7 +172,7 @@ func WithEnableTool(name string) McpServerOption {
 
 func WithEnableToolSet(name string) McpServerOption {
 	return func(cfg *MCPServerConfig) error {
-		toolSet, ok := cfg.toolSets[canonicalToolSetName(name)]
+		toolSet, ok := cfg.toolSets[name]
 		if !ok {
 			return utils.Errorf("undefined tool set: %s", name)
 		}
@@ -218,7 +218,7 @@ func WithDisableTool(name string) McpServerOption {
 
 func WithDisableToolSet(name string) McpServerOption {
 	return func(cfg *MCPServerConfig) error {
-		toolSet, ok := cfg.toolSets[canonicalToolSetName(name)]
+		toolSet, ok := cfg.toolSets[name]
 		if !ok {
 			return utils.Errorf("undefined tool set: %s", name)
 		}

@@ -3,7 +3,7 @@ package mcp
 import "strings"
 
 // initialize describes only tools exposed by this server. Keep the groups in a
-// stable order even when the client enables a single tool or a legacy alias.
+// stable order even when the client enables only a subset of tools.
 func webFuzzerInstructions(mode ServerMode, active map[string]bool) string {
 	var reads, edits []string
 	enabled := make(map[webFuzzerToolKind]bool)

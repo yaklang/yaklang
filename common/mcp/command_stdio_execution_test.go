@@ -30,7 +30,7 @@ func testMCPStdioExecution(t *testing.T, binary string, entryArgs []string) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, binary, append(append([]string{}, entryArgs...), "--transport", "stdio", "--tool", "http_fuzzer")...)
+		cmd := exec.CommandContext(ctx, binary, append(append([]string{}, entryArgs...), "--transport", "stdio", "--tool", "web_fuzzer")...)
 		cmd.Env = appendWithoutEnvKeys(os.Environ(), "YAKIT_HOME", "YAK_MCP_STDIO", "YAK_MCP_WORKER", "YAK_MCP_WORKER_ADDRESS", "YAK_MCP_WORKER_TOKEN", "YAK_DEFAULT_PROJECT_DATABASE_NAME", "YAK_DEFAULT_PROFILE_DATABASE_NAME", "SSA_DATABASE_RAW")
 		cmd.Env = append(cmd.Env, "YAKIT_HOME="+home)
 		var input bytes.Buffer

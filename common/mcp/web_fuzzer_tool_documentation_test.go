@@ -247,7 +247,7 @@ func TestWebFuzzerInstructionsRespectEnabledTools(t *testing.T) {
 		return reply.Result.(mcp.InitializeResult).Instructions
 	}
 	require.Empty(t, guide(WithEnableToolSet("codec")))
-	require.Empty(t, guide(WithEnableDefaultToolSets(), WithDisableToolSet("http_fuzzer")))
+	require.Empty(t, guide(WithEnableDefaultToolSets(), WithDisableToolSet("web_fuzzer")))
 	metadata := guide(WithEnableTool("get_web_fuzzer_sequence"))
 	require.Contains(t, metadata, "stepId")
 	require.Contains(t, metadata, "get_web_fuzzer_sequence")
@@ -288,7 +288,7 @@ func TestWebFuzzerInstructionsRespectEnabledTools(t *testing.T) {
 	require.NotContains(t, history, "http_fuzzer")
 	require.NotContains(t, history, "execute_web_fuzzer_tab")
 	require.NotContains(t, history, "get_web_fuzzer_workspace")
-	filtered := guide(WithEnableToolSet("http_fuzzer"), WithDisableTool("http_fuzzer"), WithDisableTool("execute_web_fuzzer_tab"))
+	filtered := guide(WithEnableToolSet("web_fuzzer"), WithDisableTool("http_fuzzer"), WithDisableTool("execute_web_fuzzer_tab"))
 	require.NotContains(t, filtered, "http_fuzzer")
 	require.NotContains(t, filtered, "execute_web_fuzzer_tab")
 	require.Contains(t, filtered, "get_web_fuzzer_workspace")
