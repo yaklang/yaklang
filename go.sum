@@ -383,6 +383,8 @@ github.com/yaklang/minirehs v0.2.3 h1:vYmzEpnlOfh/1/2xn+uIS9lN9Coyeh/PuoCV6JzxyQ
 github.com/yaklang/minirehs v0.2.3/go.mod h1:jz4hGjI5TkSCc0dCyw9XhTwdtd8tPVjJKUMLSkhzu6E=
 github.com/yaklang/pcap v1.0.7-0.20261013042911-fa4332334a4a h1:slrwu0qOSR7hAbGpt0MDurG/ZkEPxT36MrUbiU8dEVI=
 github.com/yaklang/pcap v1.0.7-0.20261013042911-fa4332334a4a/go.mod h1:JDglFyNaXnntS5KmdIVlhnZBAYFc0oEGPrmJlOI3MDg=
+github.com/yaklang/shark v0.1.0 h1:qdp1Jn1MU6tLYGiwYzQrw7yjOZbbbtf3zDUUWp0wD1A=
+github.com/yaklang/shark v0.1.0/go.mod h1:sWyYWXJY2iKJi9Y2dxjX3dWhJkMYlJDULwmZnASY6oQ=
 github.com/ysmood/fetchup v0.2.3 h1:ulX+SonA0Vma5zUFXtv52Kzip/xe7aj4vqT5AJwQ+ZQ=
 github.com/ysmood/fetchup v0.2.3/go.mod h1:xhibcRKziSvol0H1/pj33dnKrYyI2ebIvz5cOOkYGns=
 github.com/ysmood/goob v0.4.0 h1:HsxXhyLBeGzWXnqVKtmT9qM7EuVs/XOgkX7T6r1o1AQ=
