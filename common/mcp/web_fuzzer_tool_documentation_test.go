@@ -16,6 +16,31 @@ import (
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 )
 
+// A duplicate name silently replaces an earlier binding in ToolSet.Tools.
+// Check the neutral entry, both handlers and the guide for each isolated tool.
+func TestWebFuzzerCatalogBindings(t *testing.T) {
+	set := globalToolSets[webFuzzerToolSetName]
+	seen := make(map[string]bool)
+	for _, spec := range webFuzzerCatalog {
+		require.False(t, seen[spec.name], "duplicate tool %s", spec.name)
+		seen[spec.name] = true
+		base := set.Tools[spec.name]
+		require.NotNil(t, base, spec.name)
+		require.NotNil(t, base.handler, spec.name)
+		for _, mode := range []ServerMode{ModeInteractive, ModeHeadless} {
+			binding := base.byMode[mode]
+			require.NotNil(t, binding, "%s in %s", spec.name, mode)
+			require.NotNil(t, binding.handler, "%s in %s", spec.name, mode)
+			require.Equal(t, spec.name, binding.tool.Name)
+			require.NotSame(t, base.tool, binding.tool)
+			only := set.instructions(mode, map[string]bool{spec.name: true})
+			require.Contains(t, only, spec.name)
+		}
+		require.NotSame(t, base.byMode[ModeInteractive].tool, base.byMode[ModeHeadless].tool)
+	}
+	require.Len(t, set.Tools, len(seen))
+}
+
 // Inspect the actual tools/list response: external clients never see Go comments
 // or the separate UI i18n descriptions. Examples must pass the advertised schema.
 func TestWebFuzzerDocumentationOnMCPWire(t *testing.T) {

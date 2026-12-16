@@ -14,9 +14,13 @@ import (
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
-func httpFuzzerTool(mode ServerMode) ToolSetOption {
-	return WithTool(mcp.NewTool("http_fuzzer",
-		mcp.WithDescription(webFuzzerDescription(mode, "http_fuzzer", "Sends the supplied HTTP request immediately and leaves workspace tabs unchanged. Returns one JSON text entry per response with host, request, response, durationMs and firstByteDurationMs. Individual entries can fail even when the tool call succeeds.", false)),
+func httpFuzzerOptions() []mcp.ToolOption {
+	return []mcp.ToolOption{
+		mcp.WithDescription(
+			"Sends the supplied HTTP request immediately and leaves workspace tabs unchanged. Returns one " +
+				"JSON text entry per response with host, request, response, durationMs and " +
+				"firstByteDurationMs. Individual entries can fail even when the tool call succeeds.",
+		),
 		mcp.WithString("request",
 			mcp.Description("Complete HTTP request including request line, Host header and CRLF separator; encode line breaks as \\r\\n in JSON. Fuzztags are expanded only when fuzzTagMode=standard."),
 			mcp.Required(),
@@ -94,7 +98,7 @@ func httpFuzzerTool(mode ServerMode) ToolSetOption {
 		mcp.WithBool("disableUseConnPool",
 			mcp.Description("Disables the use of connection pool"),
 		),
-	), handleHTTPFuzzer)
+	}
 }
 
 func handleHTTPFuzzer(s *MCPServer) server.ToolHandlerFunc {

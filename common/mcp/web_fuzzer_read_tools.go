@@ -1,8 +1,6 @@
 package mcp
 
-import (
-	"github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
-)
+import "github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
 
 const (
 	webFuzzerReadResult = " Returns JSON in content[0].text with source='live-cache' and invalidItems diagnostics; nodes " +
