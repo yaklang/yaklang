@@ -3,11 +3,13 @@ package mcp
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/consts"
+	"github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
@@ -105,6 +107,76 @@ func TestWebFuzzerWorkspaceToolsRejectAmbiguousAndEmptyGroups(t *testing.T) {
 	}
 	_, err = InvokeBuiltinTool(context.Background(), srv, "delete_web_fuzzer_group", map[string]any{"groupId": "g-group"})
 	require.ErrorContains(t, err, "tabDisposition")
+}
+
+func TestWebFuzzerRuleCountsOnMCPWire(t *testing.T) {
+	for _, mode := range []ServerMode{ModeInteractive, ModeHeadless} {
+		t.Run(string(mode), func(t *testing.T) {
+			srv, ctx := newWebFuzzerToolTestServer(t, WithMode(mode))
+			// These are pre-existing editor rules. The MCP edit below only renames the tab.
+			const saved = `[
+				{"id":"g-group","groupId":"0","verbose":"Review"},
+				{"id":"saved","groupId":"g-group","verbose":"Original","pageParams":{
+					"params":[{"Key":"","Value":""},{"Key":"private-key","Value":"private-value"}],
+					"extractors":[{"Name":"private-rule"}],"matchers":[{"Name":"private-check"},{}]}},
+				{"id":"empty","groupId":"0","pageParams":{}},
+				{"id":"unknown","groupId":"0"}
+			]`
+			db := srv.getProjectDatabase()
+			require.NoError(t, yakit.SaveWebFuzzerLiveCache(db, saved))
+			_, err := yakit.SaveWebFuzzerSequence(ctx, db, nil, `[{"groupId":"g-group","cacheData":[
+				{"id":"one","pageId":"saved","inheritVariables":false}]}]`, 0)
+			require.NoError(t, err)
+			call := func(name string, args map[string]any) map[string]any {
+				t.Helper()
+				raw, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+					"params": map[string]any{"name": name, "arguments": args}})
+				require.NoError(t, err)
+				reply := srv.server.HandleMessage(ctx, raw)
+				require.IsType(t, mcp.JSONRPCResponse{}, reply)
+				result := reply.(mcp.JSONRPCResponse).Result.(*mcp.CallToolResult)
+				require.False(t, result.IsError, "%s: %v", name, result.Content)
+				payload, err := json.Marshal(result)
+				require.NoError(t, err)
+				require.NotContains(t, string(payload), "private-")
+				return decodeWebFuzzerToolResult(t, result)
+			}
+			want := map[string]any{"params": float64(1), "extractors": float64(1), "matchers": float64(2)}
+			workspace := call("get_web_fuzzer_workspace", map[string]any{"depth": 2})
+			group := workspace["nodes"].([]any)[0].(map[string]any)
+			require.Equal(t, want, group["tabs"].([]any)[0].(map[string]any)["ruleCounts"])
+			require.NotContains(t, group, "ruleCounts")
+			page := call("list_web_fuzzer_tabs", map[string]any{})
+			byID := map[string]map[string]any{}
+			for _, item := range page["items"].([]any) {
+				tab := item.(map[string]any)
+				byID[tab["tabId"].(string)] = tab
+			}
+			require.Equal(t, want, byID["saved"]["ruleCounts"])
+			require.NotContains(t, byID["saved"], "proxyCount")
+			require.NotContains(t, byID["saved"], "hasHotPatchCode")
+			require.Contains(t, byID, "unknown")
+			require.NotContains(t, byID["unknown"], "ruleCounts")
+			require.Equal(t, map[string]any{"params": float64(0), "extractors": float64(0), "matchers": float64(0)}, byID["empty"]["ruleCounts"])
+			seq := call("get_web_fuzzer_sequence", map[string]any{"groupId": "g-group"})
+			require.Equal(t, false, seq["steps"].([]any)[0].(map[string]any)["inheritVariables"])
+			require.Equal(t, want, seq["tabsById"].(map[string]any)["saved"].(map[string]any)["ruleCounts"])
+			if mode == ModeHeadless {
+				before, err := loadWebFuzzerState(ctx, srv)
+				require.NoError(t, err)
+				edited := call("update_web_fuzzer_tab", map[string]any{"tabId": "saved", "tabName": "Renamed", "expectedRevision": page["workspaceRevision"]})
+				require.Equal(t, true, edited["persisted"])
+				after, err := loadWebFuzzerState(ctx, srv)
+				require.NoError(t, err)
+				require.Equal(t, "Renamed", after.ByID["saved"].Item.Verbose)
+				require.Equal(t, before.ByID["saved"].Item.PageParams, after.ByID["saved"].Item.PageParams)
+			}
+			for _, include := range []bool{false, true} {
+				detail := call("get_web_fuzzer_tab", map[string]any{"tabId": "saved", "includeRequest": include})
+				require.Equal(t, want, detail["node"].(map[string]any)["ruleCounts"])
+			}
+		})
+	}
 }
 
 func TestWebFuzzerWorkspaceReadOrderAndPagination(t *testing.T) {

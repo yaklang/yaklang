@@ -65,6 +65,7 @@ func webFuzzerTabName() mcp.ToolOption {
 // Both creation entry points expose the same request settings.
 func webFuzzerNewTabOptions() []mcp.ToolOption {
 	return []mcp.ToolOption{
+		webFuzzerExtractorsOption(),
 		mcp.WithString("request",
 			mcp.Description(
 				"Complete non-empty HTTP request, including request line, Host header and CRLF header/body "+

@@ -14,10 +14,11 @@ import (
 )
 
 type webFuzzerReadArgs struct {
-	Depth          int
-	TabID          string
-	GroupID        string
-	IncludeRequest *bool
+	Depth             int
+	TabID             string
+	GroupID           string
+	IncludeRequest    *bool
+	IncludeExtractors bool
 
 	Scope        string
 	TabIDs       []string
@@ -65,13 +66,20 @@ func getWebFuzzerTab(state *webFuzzerState, args webFuzzerReadArgs) (map[string]
 	}
 	includeRequest := boolArgumentDefault(args.IncludeRequest, true)
 	node := state.recordSummary(tab, includeRequest)
-	tab.addConfigSummary(node)
+	tab.addConfigFlags(node)
+	if args.IncludeExtractors && tab.Item.PageParams != nil {
+		rules := tab.Item.PageParams.Extractors
+		if rules == nil {
+			rules = []json.RawMessage{}
+		}
+		node["extractors"] = rules
+	}
 	return map[string]any{"node": node}, nil
 }
 
-// Share the same metadata across the tab and Sequence views. Omit counts for a
-// missing configuration so clients can distinguish unknown from zero.
-func (tab *webFuzzerStoredItem) addConfigSummary(node map[string]any) {
+// Report saved configuration, never rule contents or evidence of a match.
+// Omit counts for a missing configuration so clients can distinguish unknown from zero.
+func (tab *webFuzzerStoredItem) addRuleCounts(node map[string]any) {
 	config := tab.Item.PageParams
 	if config == nil {
 		return
@@ -85,8 +93,13 @@ func (tab *webFuzzerStoredItem) addConfigSummary(node map[string]any) {
 	node["ruleCounts"] = map[string]int{
 		"params": params, "extractors": len(config.Extractors), "matchers": len(config.Matchers),
 	}
-	node["hasHotPatchCode"] = config.HotPatchCode != ""
-	node["proxyCount"] = len(config.Proxy)
+}
+
+func (tab *webFuzzerStoredItem) addConfigFlags(node map[string]any) {
+	if config := tab.Item.PageParams; config != nil {
+		node["hasHotPatchCode"] = config.HotPatchCode != ""
+		node["proxyCount"] = len(config.Proxy)
+	}
 }
 
 func getWebFuzzerGroup(state *webFuzzerState, args webFuzzerReadArgs) (map[string]any, error) {
@@ -146,6 +159,7 @@ func (state *webFuzzerState) recordSummary(record *webFuzzerStoredItem, includeR
 	if record.Item.PageParams == nil {
 		return result
 	}
+	record.addRuleCounts(result)
 	requestLine := record.Item.PageParams.Request
 	if index := strings.IndexAny(requestLine, "\r\n"); index >= 0 {
 		requestLine = requestLine[:index]
