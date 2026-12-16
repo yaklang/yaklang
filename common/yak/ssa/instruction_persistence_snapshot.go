@@ -6,42 +6,70 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"sync"
 
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
-// Fingerprint the complete IR payload, including in-place relation edits.
-// Database row identity and timestamps are assigned by GORM, not the compiler.
-func irCodePersistenceFingerprint(ir *ssadb.IrCode) ([sha256.Size]byte, error) {
-	snapshot := *ir
-	snapshot.Model = ssadb.Model{}
-	// Match the actual write hook before JSON's invalid-UTF-8 replacement.
-	// Copy the string slice so normalization cannot mutate the source record.
-	snapshot.Variable = slices.Clone(ir.Variable)
-	if err := snapshot.BeforeSave(nil); err != nil {
-		return [sha256.Size]byte{}, err
-	}
-	// Int64Map contains private key/value fields, so ordinary JSON loses the
-	// relation IDs. Use every column's SQL value, also equating nil/empty
-	// slices whose driver.Valuer stores the same empty string.
-	row := reflect.ValueOf(&snapshot).Elem()
-	columns := make([]any, 0, row.NumField()-1)
+// Bind column addresses once per scratch row. Plain fields can be encoded
+// through pointers, while SQL-valued fields must be converted on each use.
+type irFingerprintRow struct {
+	snapshot ssadb.IrCode
+	columns  []any
+	sql      []irFingerprintValuer
+}
+
+type irFingerprintValuer struct {
+	index int
+	value driver.Valuer
+}
+
+var irFingerprintRows = sync.Pool{New: func() any {
+	r := new(irFingerprintRow)
+	row := reflect.ValueOf(&r.snapshot).Elem()
+	r.columns = make([]any, 0, row.NumField()-1)
 	for i := 0; i < row.NumField(); i++ {
-		field := row.Type().Field(i)
-		if field.Name == "Model" {
+		if row.Type().Field(i).Name == "Model" {
 			continue
 		}
-		value := row.Field(i).Interface()
-		if valuer, ok := value.(driver.Valuer); ok {
-			var err error
-			value, err = valuer.Value()
-			if err != nil {
-				return [sha256.Size]byte{}, err
-			}
+		ptr := row.Field(i).Addr().Interface()
+		if v, ok := ptr.(driver.Valuer); ok {
+			r.sql = append(r.sql, irFingerprintValuer{index: len(r.columns), value: v})
 		}
-		columns = append(columns, value)
+		r.columns = append(r.columns, ptr)
 	}
-	encoded, err := json.Marshal(columns)
+	return r
+}}
+
+// Fingerprint the complete IR payload, including in-place relation edits.
+// Database identity and timestamps are assigned by GORM, not the compiler.
+func irCodePersistenceFingerprint(ir *ssadb.IrCode) ([sha256.Size]byte, error) {
+	r := irFingerprintRows.Get().(*irFingerprintRow)
+	defer func() {
+		// Do not keep strings or relation slices alive between calls.
+		r.snapshot = ssadb.IrCode{}
+		for _, col := range r.sql {
+			r.columns[col.index] = nil
+		}
+		irFingerprintRows.Put(r)
+	}()
+	r.snapshot = *ir
+	r.snapshot.Model = ssadb.Model{}
+	// BeforeSave normalizes strings in place, including slice elements.
+	r.snapshot.Variable = slices.Clone(ir.Variable)
+	if err := r.snapshot.BeforeSave(nil); err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	// Int64Map contains private fields. Hash the SQL representation so
+	// relation IDs and SQL-equivalent nil/empty slices retain their meaning.
+	for _, col := range r.sql {
+		value, err := col.value.Value()
+		if err != nil {
+			return [sha256.Size]byte{}, err
+		}
+		r.columns[col.index] = value
+	}
+	encoded, err := json.Marshal(r.columns)
 	if err != nil {
 		return [sha256.Size]byte{}, err
 	}
