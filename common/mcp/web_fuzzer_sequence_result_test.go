@@ -156,3 +156,19 @@ func TestWebFuzzerSequenceChildFailureAndFilteredOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestWebFuzzerCancelledStreamWithCleanEOF(t *testing.T) {
+	srv, ctx := newWebFuzzerToolTestServer(t)
+	run, cancel := context.WithCancel(ctx)
+	cancel()
+	request := &ypb.FuzzerRequest{FuzzerIndex: "cancel/one"}
+	plan := webFuzzerEnginePlan{DB: srv.getProjectDatabase(), Timeout: time.Second, Steps: []webFuzzerEngineStep{
+		{ID: "one", TabID: "tab", Request: request},
+	}}
+	res, err := plan.execute(run, sequenceResultClient{}, true)
+	require.NoError(t, err)
+	require.True(t, res.IsError)
+	result := decodeWebFuzzerToolResult(t, res)
+	require.Equal(t, "cancelled", result["operation"])
+	require.Equal(t, false, result["ok"])
+}
