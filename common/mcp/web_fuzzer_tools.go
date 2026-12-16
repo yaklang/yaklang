@@ -24,12 +24,13 @@ type webFuzzerFocus struct {
 type webFuzzerToolSpec struct {
 	name    string
 	kind    webFuzzerToolKind
+	intent  string // Short selection hint for Sequence reads and edits in the guide.
 	options func() []mcp.ToolOption
 	handler ToolHandlerWrapperFunc // resolve supplies the engine handlers.
 	focus   *webFuzzerFocus
 }
 
-// Registration and initialize.instructions share this order. Each binding
+// Registration and the Markdown guide share this order. Each binding
 // builds fresh options so the neutral catalog and both modes stay independent.
 var webFuzzerCatalog = []webFuzzerToolSpec{
 	{
@@ -66,11 +67,13 @@ var webFuzzerCatalog = []webFuzzerToolSpec{
 
 	{
 		name: "list_web_fuzzer_sequences", kind: webFuzzerSequenceRead,
+		intent:  "Find groups with saved steps, including drafts.",
 		options: listWebFuzzerSequencesOptions,
 		handler: handleReadWebFuzzerSequences(false),
 	},
 	{
 		name: "get_web_fuzzer_sequence", kind: webFuzzerSequenceRead,
+		intent:  "Review steps by groupId. Follow nextOffset. Use tabsById to distinguish the step label from the shared tab and flag unresolved references.",
 		options: getWebFuzzerSequenceOptions,
 		handler: handleReadWebFuzzerSequences(true),
 	},
@@ -125,36 +128,43 @@ var webFuzzerCatalog = []webFuzzerToolSpec{
 
 	{
 		name: "create_web_fuzzer_sequence_draft", kind: webFuzzerSequenceEdit,
+		intent:  "Save the first placeholder in a group with no saved steps.",
 		options: createWebFuzzerSequenceDraftOptions,
 		handler: handleNewSequenceDraft(true),
 	},
 	{
 		name: "add_web_fuzzer_sequence_draft_step", kind: webFuzzerSequenceEdit,
+		intent:  "Append a placeholder to an existing Sequence.",
 		options: addWebFuzzerSequenceDraftStepOptions,
 		handler: handleNewSequenceDraft(false),
 	},
 	{
 		name: "move_web_fuzzer_sequence_draft_step", kind: webFuzzerSequenceEdit,
+		intent:  "Move an unbound draft only.",
 		options: moveWebFuzzerSequenceDraftStepOptions,
 		handler: handleMoveSequenceDraft,
 	},
 	{
 		name: "remove_web_fuzzer_sequence_step", kind: webFuzzerSequenceEdit,
+		intent:  "Remove one occurrence, keeping the tab.",
 		options: removeWebFuzzerSequenceStepOptions,
 		handler: handleRemoveSequenceStep,
 	},
 	{
 		name: "rename_web_fuzzer_sequence_step", kind: webFuzzerSequenceEdit,
+		intent:  "Change one step label, keeping the tab name.",
 		options: renameWebFuzzerSequenceStepOptions,
 		handler: handleRenameWebFuzzerSequenceStep,
 	},
 	{
 		name: "clear_web_fuzzer_sequence", kind: webFuzzerSequenceEdit,
+		intent:  "Remove all steps, keeping the group and tabs.",
 		options: clearWebFuzzerSequenceOptions,
 		handler: handleClearWebFuzzerSequence,
 	},
 	{
 		name: "set_web_fuzzer_sequence", kind: webFuzzerSequenceEdit,
+		intent:  "Replace the entire order. Review every page first and preserve retained step IDs. Omitted steps are deleted.",
 		options: setWebFuzzerSequenceOptions,
 		handler: handleSetWebFuzzerSequence,
 	},
@@ -185,7 +195,7 @@ var webFuzzerCatalog = []webFuzzerToolSpec{
 
 func init() {
 	AddGlobalToolSet(webFuzzerToolSetName, WithModeTools(webFuzzerTools),
-		func(set *ToolSet) { set.instructions = webFuzzerInstructions })
+		WithToolSetGuide("Web Fuzzer guide", "Tool selection, saved workspace state and result semantics for the enabled Web Fuzzer tools.", webFuzzerGuide))
 }
 
 func webFuzzerTools(mode ServerMode) ToolSetOption {

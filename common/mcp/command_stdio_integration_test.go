@@ -60,9 +60,11 @@ func testMCPStdioWorkspace(t *testing.T, binary string, entryArgs []string) {
 			`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"workspace","version":"1"}}}`,
 			`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 			`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
+			`{"jsonrpc":"2.0","id":3,"method":"resources/list"}`,
+			`{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"` + webFuzzerGuideURI + `"}}`,
 		}
 		for i, call := range steps {
-			requests = append(requests, fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":%q,"arguments":%s}}`, i+3, call.tool, call.args))
+			requests = append(requests, fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":%q,"arguments":%s}}`, i+5, call.tool, call.args))
 		}
 		cmd.Stdin = strings.NewReader(strings.Join(requests, "\n") + "\n")
 		output, err := cmd.Output()
@@ -72,6 +74,8 @@ func testMCPStdioWorkspace(t *testing.T, binary string, entryArgs []string) {
 			Error  *struct{ Message string }
 			Result struct {
 				Instructions string
+				Resources    []struct{ URI string }
+				Contents     []struct{ URI, MIMEType, Text string }
 				Tools        []struct{ Name, Description string }
 				IsError      bool
 				Content      []struct{ Text string }
@@ -83,8 +87,16 @@ func testMCPStdioWorkspace(t *testing.T, binary string, entryArgs []string) {
 			require.NoError(t, json.Unmarshal(line, &r))
 			replies[r.ID] = r
 		}
-		require.Contains(t, replies[1].Result.Instructions, "Web Fuzzer (headless)")
-		require.Contains(t, replies[1].Result.Instructions, "unavailable in headless mode")
+		require.Contains(t, replies[1].Result.Instructions, "resources/read")
+		require.NotContains(t, replies[1].Result.Instructions, "Web Fuzzer")
+		require.Contains(t, replies[3].Result.Resources, struct{ URI string }{webFuzzerGuideURI})
+		require.Nil(t, replies[4].Error)
+		require.Len(t, replies[4].Result.Contents, 1)
+		doc := replies[4].Result.Contents[0]
+		require.Equal(t, webFuzzerGuideURI, doc.URI)
+		require.Equal(t, "text/markdown", doc.MIMEType)
+		require.Contains(t, doc.Text, "Web Fuzzer (headless)")
+		require.Contains(t, doc.Text, "unavailable in headless mode")
 		descriptions := make(map[string]string)
 		for _, tool := range replies[2].Result.Tools {
 			descriptions[tool.Name] = tool.Description
@@ -94,7 +106,7 @@ func testMCPStdioWorkspace(t *testing.T, binary string, entryArgs []string) {
 		}
 		results := make(map[string]map[string]any)
 		for i, call := range steps {
-			r := replies[i+3]
+			r := replies[i+5]
 			if call.tool == "query_web_fuzzer_execution_result" {
 				// A fresh project has no tasks. A failed DB binding gives a different error.
 				require.NotNil(t, r.Error)

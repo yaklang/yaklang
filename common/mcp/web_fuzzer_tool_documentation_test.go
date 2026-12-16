@@ -16,6 +16,8 @@ import (
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 )
 
+const webFuzzerGuideURI = "yaklang://docs/toolsets/web_fuzzer.md"
+
 // A duplicate name silently replaces an earlier binding in ToolSet.Tools.
 // Check the neutral entry, both handlers and the guide for each isolated tool.
 func TestWebFuzzerCatalogBindings(t *testing.T) {
@@ -33,8 +35,17 @@ func TestWebFuzzerCatalogBindings(t *testing.T) {
 			require.NotNil(t, binding.handler, "%s in %s", spec.name, mode)
 			require.Equal(t, spec.name, binding.tool.Name)
 			require.NotSame(t, base.tool, binding.tool)
-			only := set.instructions(mode, map[string]bool{spec.name: true})
+			only := set.guide.render(mode, map[string]bool{spec.name: true})
 			require.Contains(t, only, spec.name)
+			if spec.kind == webFuzzerSequenceRead || spec.kind == webFuzzerSequenceEdit {
+				require.NotEmpty(t, spec.intent, spec.name)
+				require.Contains(t, only, spec.name+" — "+spec.intent)
+			}
+			for _, other := range webFuzzerCatalog {
+				if other.name != spec.name {
+					require.NotContains(t, only, other.name, "guide for %s mentions a disabled tool", spec.name)
+				}
+			}
 		}
 		require.NotSame(t, base.byMode[ModeInteractive].tool, base.byMode[ModeHeadless].tool)
 	}
@@ -64,11 +75,22 @@ func checkWebFuzzerWireMode(t *testing.T, mode ServerMode) {
 	var initReply struct{ Result mcp.InitializeResult }
 	require.NoError(t, json.NewDecoder(initialized.Body).Decode(&initReply))
 	initialized.Body.Close()
-	guide := initReply.Result.Instructions
+	require.NotNil(t, initReply.Result.Capabilities.Resources)
+	require.Contains(t, initReply.Result.Instructions, "resources/list")
+	require.Contains(t, initReply.Result.Instructions, "resources/read")
+	require.NotContains(t, initReply.Result.Instructions, "Web Fuzzer")
+	require.NotContains(t, initReply.Result.Instructions, "web_fuzzer")
+	guide := readWebFuzzerGuideOnWire(t, endpoint)
 	for _, term := range []string{"Web Fuzzer (" + string(mode) + ")", "Standalone HTTP", "http_fuzzer", "Saved workspace", "get_web_fuzzer_workspace", "execute_web_fuzzer_tab", "query_web_fuzzer_execution_result", "taskId", "without bodies"} {
 		require.Contains(t, guide, term)
 	}
 	require.Contains(t, guide, "stepId")
+	for _, term := range []string{
+		"Web Fuzzer Sequence", "independent of tab order", "same tabId", "tab owns",
+		"nextOffset", "Omitted steps are deleted", "completed_with_skips", "separate evidence",
+	} {
+		require.Contains(t, guide, term)
+	}
 	if mode == ModeInteractive {
 		require.Contains(t, guide, "WORKSPACE_CHANGED")
 		require.NotContains(t, guide, "unavailable")
@@ -150,6 +172,42 @@ func checkWebFuzzerWireMode(t *testing.T, mode ServerMode) {
 	for name := range globalToolSets[webFuzzerToolSetName].Tools {
 		require.NotEmpty(t, webFuzzerToolExamples[name], "tool has no public example: %s", name)
 	}
+}
+
+func readWebFuzzerGuideOnWire(t *testing.T, endpoint string) string {
+	t.Helper()
+	list := postMcpJSONRequest(t, endpoint, map[string]any{
+		"jsonrpc": "2.0", "id": 3, "method": "resources/list", "params": map[string]any{},
+	})
+	defer list.Body.Close()
+	require.Equal(t, http.StatusAccepted, list.StatusCode)
+	var listed struct{ Result mcp.ListResourcesResult }
+	require.NoError(t, json.NewDecoder(list.Body).Decode(&listed))
+	var guide *mcp.Resource
+	for _, resource := range listed.Result.Resources {
+		if resource.URI == webFuzzerGuideURI {
+			guide = resource
+		}
+	}
+	require.NotNil(t, guide)
+	require.Equal(t, "text/markdown", guide.MIMEType)
+	require.NotEmpty(t, guide.Description)
+	require.NotContains(t, guide.Description, "stepId")
+	read := postMcpJSONRequest(t, endpoint, map[string]any{
+		"jsonrpc": "2.0", "id": 4, "method": "resources/read", "params": map[string]any{"uri": guide.URI},
+	})
+	defer read.Body.Close()
+	require.Equal(t, http.StatusAccepted, read.StatusCode)
+	var reply struct {
+		Result struct{ Contents []mcp.TextResourceContents }
+	}
+	require.NoError(t, json.NewDecoder(read.Body).Decode(&reply))
+	require.Len(t, reply.Result.Contents, 1)
+	doc := reply.Result.Contents[0]
+	require.Equal(t, guide.URI, doc.URI)
+	require.Equal(t, guide.MIMEType, doc.MIMEType)
+	require.True(t, strings.HasPrefix(doc.Text, "# Web Fuzzer"))
+	return doc.Text
 }
 
 // Keep the expected public contract independent of the registration helpers.
@@ -237,14 +295,32 @@ func checkWebFuzzerModeContract(t *testing.T, mode ServerMode, name, description
 	}
 }
 
-func TestWebFuzzerInstructionsRespectEnabledTools(t *testing.T) {
+func TestWebFuzzerGuideRespectsEnabledTools(t *testing.T) {
 	guide := func(opts ...McpServerOption) string {
 		t.Helper()
 		srv, err := NewMCPServer(opts...)
 		require.NoError(t, err)
 		msg := []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","clientInfo":{"name":"test","version":"1"}}}`)
-		reply := srv.server.HandleMessage(context.Background(), msg).(mcp.JSONRPCResponse)
-		return reply.Result.(mcp.InitializeResult).Instructions
+		ctx := context.Background()
+		reply := srv.server.HandleMessage(ctx, msg).(mcp.JSONRPCResponse)
+		hint := reply.Result.(mcp.InitializeResult).Instructions
+		list := srv.server.HandleMessage(ctx, []byte(`{"jsonrpc":"2.0","id":2,"method":"resources/list"}`)).(mcp.JSONRPCResponse)
+		found := false
+		for _, resource := range list.Result.(mcp.ListResourcesResult).Resources {
+			if resource.URI == webFuzzerGuideURI {
+				found = true
+			}
+		}
+		read := srv.server.HandleMessage(ctx, []byte(`{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"`+webFuzzerGuideURI+`"}}`))
+		if !found {
+			require.IsType(t, mcp.JSONRPCError{}, read, "guessing the URI must not bypass tool selection")
+			require.Empty(t, hint)
+			return ""
+		}
+		require.Contains(t, hint, "resources/read")
+		contents := read.(mcp.JSONRPCResponse).Result.(mcp.ReadResourceResult).Contents
+		require.Len(t, contents, 1)
+		return contents[0].(mcp.TextResourceContents).Text
 	}
 	require.Empty(t, guide(WithEnableToolSet("codec")))
 	require.Empty(t, guide(WithEnableDefaultToolSets(), WithDisableToolSet("web_fuzzer")))
@@ -253,6 +329,9 @@ func TestWebFuzzerInstructionsRespectEnabledTools(t *testing.T) {
 	require.Contains(t, metadata, "get_web_fuzzer_sequence")
 	require.NotContains(t, metadata, "expectedRevision")
 	require.NotContains(t, metadata, "clear_web_fuzzer_sequence")
+	require.NotContains(t, metadata, "Omitted steps are deleted")
+	require.Contains(t, metadata, "nextOffset")
+	require.Contains(t, metadata, "Restart pagination")
 	for _, mode := range []ServerMode{ModeInteractive, ModeHeadless} {
 		edit := guide(WithMode(mode), WithEnableTool("rename_web_fuzzer_sequence_step"))
 		require.Contains(t, edit, "rename_web_fuzzer_sequence_step")
@@ -261,7 +340,7 @@ func TestWebFuzzerInstructionsRespectEnabledTools(t *testing.T) {
 		require.NotContains(t, edit, "get_web_fuzzer_workspace")
 		require.NotContains(t, edit, "create_web_fuzzer_group")
 		// A client can enable a single executor without requesting workspace tools.
-		// Its initialization guide must still explain the revision and UI contract.
+		// Its resource must still explain the revision and UI contract.
 		sequence := guide(WithMode(mode), WithEnableTool("execute_web_fuzzer_sequence"))
 		require.NotContains(t, sequence, "execute_web_fuzzer_tab")
 		require.Contains(t, sequence, "WORKSPACE_CHANGED")
