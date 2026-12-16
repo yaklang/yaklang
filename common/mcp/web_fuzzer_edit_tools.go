@@ -2,8 +2,8 @@ package mcp
 
 import "github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
 
-const webFuzzerRuleEditNote = "Tab creation and updates accept extractors. Omitted rules are preserved, and [] clears them. " +
-	"Variable definitions (params) and matchers are preserved and cannot be edited with these tools."
+const webFuzzerRuleEditNote = "Tab creation and updates accept params, extractors and matchers. Omitted lists are preserved, and [] clears them. " +
+	"Advanced settings are patched field by field. Set settings.disableHotPatch=false to enable saved hotPatchCode."
 
 func createWebFuzzerTabsOptions() []mcp.ToolOption {
 	return []mcp.ToolOption{
@@ -64,6 +64,7 @@ func createWebFuzzerGroupOptions() []mcp.ToolOption {
 func updateWebFuzzerTabOptions() []mcp.ToolOption {
 	return []mcp.ToolOption{
 		webFuzzerExtractorsOption(),
+		webFuzzerParamsOption(), webFuzzerMatchersOption(), webFuzzerSettingsOption(),
 		mcp.WithDescription(
 			"Partially update an existing tab without executing it. Omitted fields are preserved; send " +
 				"only fields you intend to change. Do not use this tool to create a missing tab. Use " +
