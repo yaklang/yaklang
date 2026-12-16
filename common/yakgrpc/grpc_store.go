@@ -164,20 +164,24 @@ func (s *Server) GetProjectKey(ctx context.Context, req *ypb.GetKeyRequest) (*yp
 
 func (s *Server) SetProjectKey(ctx context.Context, req *ypb.SetKeyRequest) (*ypb.Empty, error) {
 	value := req.GetValue()
-	if req.GetKey() == yakit.WebFuzzerCacheProjectKey {
-		if err := yakit.SaveWebFuzzerLiveCache(s.GetProjectDatabase(), value); err != nil {
+	if req.GetKey() == yakit.WebFuzzerCacheProjectKey || req.GetKey() == yakit.WebFuzzerSequenceKey {
+		// A delayed renderer write must use the exact binding checked at RPC entry.
+		project, err := s.fuzzerProject(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if req.GetKey() == yakit.WebFuzzerCacheProjectKey {
+			_, err = yakit.CommitWebFuzzerWorkspace(ctx, project.Database, yakit.WebFuzzerChange{Cache: value})
+		} else {
+			_, err = yakit.SaveWebFuzzerSequence(ctx, project.Database, nil, value, int(req.GetTTL()))
+		}
+		if err != nil {
 			return nil, err
 		}
 		return &ypb.Empty{}, nil
 	}
 
 	db := s.GetProjectDatabase()
-	if req.GetKey() == yakit.WebFuzzerSequenceKey {
-		if _, err := yakit.SaveWebFuzzerSequence(ctx, db, nil, value, int(req.GetTTL())); err != nil {
-			return nil, err
-		}
-		return &ypb.Empty{}, nil
-	}
 	if req.GetTTL() > 0 {
 		err := yakit.SetProjectKeyWithTTL(db, req.GetKey(), value, int(req.GetTTL()))
 		if err != nil {
