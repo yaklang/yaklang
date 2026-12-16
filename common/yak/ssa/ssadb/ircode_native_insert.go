@@ -251,6 +251,10 @@ func sparseSQLiteIrCodeQuery(prefix, suffix string, width int, common uint64, ar
 			}
 			if literal := sqliteIrCodeLiteral(v); literal != "" {
 				q.WriteString(literal)
+			} else if n, ok := v.(int64); ok && n > 0 && n < 100 {
+				// Opcodes and storage flags fit in two decimal digits. Only
+				// specialize statements already selected for sparse encoding.
+				q.WriteString(strconv.FormatInt(n, 10))
 			} else {
 				q.WriteByte('?')
 				args[write] = v
