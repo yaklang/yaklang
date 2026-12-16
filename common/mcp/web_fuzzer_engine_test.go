@@ -104,7 +104,7 @@ func TestWebFuzzerEngineExecution(t *testing.T) {
 		require.Len(t, report.(map[string]any)["taskIds"], want)
 	}
 	// All references and revision tokens are validated before the first send.
-	call("add_web_fuzzer_sequence_draft_step", map[string]any{"groupId": "engine-group", "name": "Unbound"})
+	call("edit_web_fuzzer_sequence_draft", map[string]any{"action": "add", "groupId": "engine-group", "name": "Unbound"})
 	rejected, err := InvokeBuiltinTool(ctx, srv, "execute_web_fuzzer_sequence", map[string]any{"groupId": "engine-group", "expectedRevision": saved["workspaceRevision"]})
 	require.NoError(t, err)
 	require.True(t, rejected.IsError)

@@ -92,17 +92,28 @@ func (seq *savedSequence) rename(stepID, label string) error {
 	return nil
 }
 
+func (seq *savedSequence) insertionIndex(beforeID string) (int, error) {
+	if beforeID == "" {
+		return len(seq.steps), nil
+	}
+	return seq.index(beforeID)
+}
+
 // A named, unbound row survives reload. Yakit's automatic empty row does not.
 // Never accept raw configuration, references or client-supplied IDs for a draft.
-func (seq *savedSequence) addDraft(label string) (string, error) {
+func (seq *savedSequence) addDraft(label, beforeID string) (string, error) {
 	name, err := sequenceLabel(label)
+	if err != nil {
+		return "", err
+	}
+	at, err := seq.insertionIndex(beforeID)
 	if err != nil {
 		return "", err
 	}
 	id := uuid.NewString()
 	rawID, _ := json.Marshal(id)
 	group, _ := json.Marshal(seq.groupID)
-	seq.steps = append(seq.steps, sequenceFields{
+	seq.steps = slices.Insert(seq.steps, at, sequenceFields{
 		"id": rawID, "name": name, "pageGroupId": group,
 		"pageId": json.RawMessage("\"\""), "pageName": json.RawMessage("\"\""),
 		"draft":          json.RawMessage("true"),
@@ -123,12 +134,9 @@ func (seq *savedSequence) moveDraft(stepID, beforeID string) error {
 	if !isSequenceDraft(seq.steps[from]) {
 		return fmt.Errorf("only unbound drafts can be moved")
 	}
-	to := len(seq.steps)
-	if beforeID != "" {
-		to, err = seq.index(beforeID)
-		if err != nil {
-			return err
-		}
+	to, err := seq.insertionIndex(beforeID)
+	if err != nil {
+		return err
 	}
 	if from == to || from+1 == to {
 		return nil

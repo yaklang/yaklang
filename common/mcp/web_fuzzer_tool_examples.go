@@ -31,11 +31,12 @@ var webFuzzerToolExamples = map[string][]webFuzzerToolExample{
 	"list_web_fuzzer_groups": {
 		{"Find groups while inspecting global color usage", `{"nameContains":"Login","limit":50}`},
 	},
-	"create_web_fuzzer_sequence_draft":    {{"Create a named blank draft", `{"groupId":"login-group","name":"Review"}`}},
-	"add_web_fuzzer_sequence_draft_step":  {{"Append another draft", `{"groupId":"login-group","name":"Notes"}`}},
-	"move_web_fuzzer_sequence_draft_step": {{"Move a draft before a row", `{"groupId":"login-group","stepId":"draft-2","beforeStepId":"step-1"}`}},
-	"remove_web_fuzzer_sequence_step":     {{"Remove one saved row", `{"groupId":"login-group","stepId":"step-1","confirm":true}`}},
-	"focus_web_fuzzer_sequence":           {{"Show a saved step in the editor", `{"groupId":"login-group","stepId":"step-1"}`}},
+	"edit_web_fuzzer_sequence_draft": {
+		{"Add a draft to an empty or populated group", `{"groupId":"login-group","action":"add","name":"Review"}`},
+		{"Move a draft before a row", `{"groupId":"login-group","action":"move","stepId":"draft-2","beforeStepId":"step-1"}`},
+	},
+	"remove_web_fuzzer_sequence_step": {{"Remove one saved row", `{"groupId":"login-group","stepId":"step-1","confirm":true}`}},
+	"focus_web_fuzzer_sequence":       {{"Show a saved step in the editor", `{"groupId":"login-group","stepId":"step-1"}`}},
 	"list_web_fuzzer_sequences": {
 		{"List saved Sequences", `{"limit":20}`},
 	},

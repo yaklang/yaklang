@@ -87,7 +87,7 @@ func checkWebFuzzerWireMode(t *testing.T, mode ServerMode) {
 	require.Contains(t, guide, "stepId")
 	for _, term := range []string{
 		"Web Fuzzer Sequence", "independent of tab order", "same tabId", "tab owns",
-		"structureStatus", "nextAfterResponseId", "afterResponseId",
+		"structureStatus", "action=add", "action=move", "beforeStepId", "nextAfterResponseId", "afterResponseId",
 		"nextOffset", "Omitted steps are deleted", "completed_with_skips", "separate evidence",
 	} {
 		require.Contains(t, guide, term)
@@ -218,6 +218,8 @@ func checkWebFuzzerSequenceGuide(t *testing.T, name, description string) {
 	t.Helper()
 	var terms []string
 	switch name {
+	case "edit_web_fuzzer_sequence_draft":
+		terms = []string{"unbound", "empty", "saved draft"}
 	case "list_web_fuzzer_sequences":
 		terms = []string{"structureStatus", "draftCount", "nextOffset", "stepCount"}
 	case "get_web_fuzzer_sequence":
@@ -285,7 +287,7 @@ func checkWebFuzzerModeContract(t *testing.T, mode ServerMode, name, description
 		"move_web_fuzzer_tabs", "delete_web_fuzzer_group":
 		wantWrite, wantFocus = true, true
 	case "close_web_fuzzer_tabs", "rename_web_fuzzer_sequence_step", "clear_web_fuzzer_sequence",
-		"create_web_fuzzer_sequence_draft", "add_web_fuzzer_sequence_draft_step", "move_web_fuzzer_sequence_draft_step", "remove_web_fuzzer_sequence_step", "set_web_fuzzer_sequence":
+		"edit_web_fuzzer_sequence_draft", "remove_web_fuzzer_sequence_step", "set_web_fuzzer_sequence":
 		wantWrite = true
 		require.Contains(t, description, "No focus request")
 	default:
@@ -442,7 +444,7 @@ func TestWebFuzzerDocumentationExamplesRun(t *testing.T) {
 				})
 				var args map[string]any
 				require.NoError(t, json.Unmarshal([]byte(example.Arguments), &args))
-				if strings.Contains(name, "_sequence") && name != "create_web_fuzzer_sequence_draft" {
+				if strings.Contains(name, "_sequence") && args["action"] != "add" {
 					_, err := yakit.SaveWebFuzzerSequence(ctx, srv.getProjectDatabase(), nil, `[{"groupId":"login-group","cacheData":[{"id":"step-1","pageId":"tab-login","name":"Draft"},{"id":"draft-2","pageId":"","name":"Notes","draft":true}]}]`, 0)
 					require.NoError(t, err)
 				}

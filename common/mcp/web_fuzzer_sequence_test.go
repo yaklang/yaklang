@@ -194,15 +194,14 @@ func TestWebFuzzerSequenceDrafts(t *testing.T) {
 		args["groupId"] = "g-group"
 		return invokeWebFuzzerTool(t, ctx, srv, name, args)
 	}
-	const create = "create_web_fuzzer_sequence_draft"
-	const add = "add_web_fuzzer_sequence_draft_step"
-	const move = "move_web_fuzzer_sequence_draft_step"
+	const draft = "edit_web_fuzzer_sequence_draft"
 	const remove = "remove_web_fuzzer_sequence_step"
 	const get = "get_web_fuzzer_sequence"
 	before := read()
-	first := call(create, map[string]any{"name": "First"})
-	second := call(add, map[string]any{"name": "Second", "expectedRevision": first["workspaceRevision"]})
+	first := call(draft, map[string]any{"action": "add", "name": "First"})
+	second := call(draft, map[string]any{"action": "add", "name": "Second", "expectedRevision": first["workspaceRevision"]})
 	a, b := first["stepId"], second["stepId"]
+	require.Equal(t, "draft", call(get, map[string]any{})["structureStatus"])
 	require.NotEmpty(t, a)
 	require.NotEqual(t, a, b)
 	require.Equal(t, before.Cache, read().Cache)
@@ -211,10 +210,15 @@ func TestWebFuzzerSequenceDrafts(t *testing.T) {
 		tool string
 		args map[string]any
 	}{
-		{create, map[string]any{"name": "Duplicate"}},
-		{add, map[string]any{"name": "Bad", "tabId": "a"}},
-		{add, map[string]any{"name": "  "}},
-		{move, map[string]any{"stepId": a, "beforeStepId": "missing"}},
+		{draft, map[string]any{"name": "Missing action"}},
+		{draft, map[string]any{"action": "other"}},
+		{draft, map[string]any{"action": "add", "name": "Bad", "tabId": "a"}},
+		{draft, map[string]any{"action": "add", "name": "Bad", "stepId": a}},
+		{draft, map[string]any{"action": "add", "name": "  "}},
+		{draft, map[string]any{"action": "add", "name": "No anchor", "beforeStepId": "missing"}},
+		{draft, map[string]any{"action": "move", "stepId": a, "name": "Bad"}},
+		{draft, map[string]any{"action": "move", "stepId": a, "beforeStepId": "missing"}},
+		{draft, map[string]any{"action": "move"}},
 		{remove, map[string]any{"stepId": a}},
 	} {
 		tc.args["groupId"] = "g-group"
@@ -222,13 +226,18 @@ func TestWebFuzzerSequenceDrafts(t *testing.T) {
 		require.Error(t, err)
 		require.Equal(t, stable, read())
 	}
-	moved := call(move, map[string]any{"stepId": b, "beforeStepId": a})
+	moved := call(draft, map[string]any{"action": "move", "stepId": b, "beforeStepId": a})
 	require.EqualValues(t, 2, moved["stepCount"])
 	require.Equal(t, []any{
 		map[string]any{"stepId": b, "name": "Second", "draft": true, "tabId": "", "inheritCookies": false, "inheritVariables": false},
 		map[string]any{"stepId": a, "name": "First", "draft": true, "tabId": "", "inheritCookies": false, "inheritVariables": false},
 	}, call(get, map[string]any{})["steps"])
-	require.Equal(t, moved["workspaceRevision"], call(move, map[string]any{"stepId": b, "beforeStepId": a})["workspaceRevision"])
+	require.Equal(t, moved["workspaceRevision"], call(draft, map[string]any{"action": "move", "stepId": b, "beforeStepId": a})["workspaceRevision"])
+	inserted := call(draft, map[string]any{"action": "add", "name": "Middle", "beforeStepId": a})
+	rows := call(get, map[string]any{})["steps"].([]any)
+	require.Len(t, rows, 3)
+	require.Equal(t, inserted["stepId"], rows[1].(map[string]any)["stepId"])
+	require.EqualValues(t, 2, call(remove, map[string]any{"stepId": inserted["stepId"], "confirm": true})["stepCount"])
 	require.EqualValues(t, 1, call(remove, map[string]any{"stepId": a, "confirm": true})["stepCount"])
 	require.EqualValues(t, 0, call(remove, map[string]any{"stepId": b, "confirm": true})["stepCount"])
 	require.JSONEq(t, "[]", read().Sequence)

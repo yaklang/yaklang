@@ -188,29 +188,33 @@ func handleReadWebFuzzerSequences(single bool) ToolHandlerWrapperFunc {
 	}
 }
 
-func handleNewSequenceDraft(create bool) ToolHandlerWrapperFunc {
-	return func(s *MCPServer) server.ToolHandlerFunc {
-		return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			var args struct{ GroupID, Name string }
-			if err := decodeWebFuzzerArguments(req.Params.Arguments, &args); err != nil {
-				return nil, err
-			}
-			return editSequenceMetadata(ctx, s, args.GroupID, create, func(seq *savedSequence) (string, error) {
-				return seq.addDraft(args.Name)
-			})
-		}
-	}
-}
-
-func handleMoveSequenceDraft(s *MCPServer) server.ToolHandlerFunc {
+func handleEditSequenceDraft(s *MCPServer) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		var args struct{ GroupID, StepID, BeforeStepID string }
+		var args struct {
+			GroupID, Action, BeforeStepID string
+			Name, StepID                  *string
+		}
 		if err := decodeWebFuzzerArguments(req.Params.Arguments, &args); err != nil {
 			return nil, err
 		}
-		return editSequenceMetadata(ctx, s, args.GroupID, false, func(seq *savedSequence) (string, error) {
-			return args.StepID, seq.moveDraft(args.StepID, args.BeforeStepID)
-		})
+		switch args.Action {
+		case "add":
+			if args.Name == nil || args.StepID != nil {
+				return nil, fmt.Errorf("add requires name and does not accept stepId")
+			}
+			return editSequenceMetadata(ctx, s, args.GroupID, true, func(seq *savedSequence) (string, error) {
+				return seq.addDraft(*args.Name, args.BeforeStepID)
+			})
+		case "move":
+			if args.StepID == nil || args.Name != nil {
+				return nil, fmt.Errorf("move requires stepId and does not accept name")
+			}
+			return editSequenceMetadata(ctx, s, args.GroupID, false, func(seq *savedSequence) (string, error) {
+				return *args.StepID, seq.moveDraft(*args.StepID, args.BeforeStepID)
+			})
+		default:
+			return nil, fmt.Errorf("action must be add or move")
+		}
 	}
 }
 
@@ -287,17 +291,14 @@ func readSequenceGroup(ctx context.Context, s *MCPServer, groupID string) (*webF
 	return state, sequences, index, nil
 }
 
-func editSequenceMetadata(ctx context.Context, s *MCPServer, groupID string, create bool, edit func(*savedSequence) (string, error)) (*mcp.CallToolResult, error) {
+func editSequenceMetadata(ctx context.Context, s *MCPServer, groupID string, allowCreate bool, edit func(*savedSequence) (string, error)) (*mcp.CallToolResult, error) {
 	groupID = strings.TrimSpace(groupID)
 	state, sequences, index, err := readSequenceGroup(ctx, s, groupID)
 	if err != nil {
 		return nil, err
 	}
 	exists := index >= 0 && len(sequences[index].steps) > 0
-	if create && exists {
-		return nil, fmt.Errorf("group %q already has a saved sequence", groupID)
-	}
-	if !create && !exists {
+	if !allowCreate && !exists {
 		return nil, fmt.Errorf("no saved sequence for groupId %q", groupID)
 	}
 	if index < 0 {

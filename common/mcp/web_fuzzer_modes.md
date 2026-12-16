@@ -1,6 +1,6 @@
 # Web Fuzzer MCP 的两种模式
 
-工具集 `web_fuzzer` 在两种模式下都注册 27 个工具，其中 `http_fuzzer` 是独立 HTTP 工具。Headless 可用其中 26 个。`focus_web_fuzzer_sequence` 需要 Interactive 与在线编辑器。
+工具集 `web_fuzzer` 在两种模式下都注册 25 个工具，其中 `http_fuzzer` 是独立 HTTP 工具。Headless 可用其中 24 个。`focus_web_fuzzer_sequence` 需要 Interactive 与在线编辑器。
 
 模式属于每个 MCP 服务实例。同一引擎可以同时提供这两种服务，编辑器后来连接或断开不会改变实例的模式。
 
@@ -15,7 +15,7 @@
 | 操作 | Interactive | Headless 独立运行 | Headless 共享编辑器 |
 | --- | --- | --- | --- |
 | 7 个工作区查询、任务历史查询、独立 HTTP | 无需编辑器或版本 | 无需版本 | 无需版本，不触发同步 |
-| 15 个工作区写入 | 编辑器在线，版本必填 | 版本可选，直接提交 | 版本必填，同步编辑器 |
+| 13 个工作区写入 | 编辑器在线，版本必填 | 版本可选，直接提交 | 版本必填，同步编辑器 |
 | 执行单个标签 | 编辑器在线，不接受版本参数 | 版本可选 | 版本必填，同步编辑器 |
 | 执行序列 | 编辑器在线，版本必填 | 版本可选 | 版本必填，同步编辑器 |
 | 定位序列步骤 | 编辑器在线，版本必填 | 不可用 | 不可用 |
@@ -66,6 +66,8 @@
 
 `invalidStepIdCount` 统计缺失或重复 ID 涉及的所有行，`unresolvedTabCount` 统计无法关联同组标签的非草稿行。两个计数可能有重叠。
 
+原先创建首条、追加、移动三个草稿工具统一为 `edit_web_fuzzer_sequence_draft`。调用方原来创建或追加草稿的地方改传 `action=add` 和 `name`，移动草稿改传 `action=move` 和 `stepId`。可选的 `beforeStepId` 指定同组锚点，省略时放在末尾。插入和定位在同一笔保存中完成。
+
 | 用户意图 | 调用方应如何判断 |
 | --- | --- |
 | “解释一下这组序列” | 以 `groupId` 读取保存的步骤。按 `steps` 顺序展示步骤名，用 `tabsById[tabId].tabName` 区分步骤名与标签名。标明草稿和无法解析的引用。 |
@@ -77,7 +79,7 @@
 
 `tabsById` 只包含当前页引用的标签，每个标签只列一次。草稿没有对应标签。无法从当前组解析的引用标记为 `unresolvedTab=true`。可选的 `ruleCounts` 只统计已保存的参数、提取器和匹配器数量，空白参数行不计。缺少统计表示未知。统计不含规则定义、变量值或匹配结果。继承开关只描述步骤设置。标签详情和序列标签摘要都提供 `proxyCount` 和 `hasHotPatchCode`，分别表示代理条目数量和是否保存了热加载代码。仅检查配置摘要时，可以给标签详情传 `includeRequest=false`。
 
-## 修改工作区（15 个）
+## 修改工作区（13 个）
 
 这些工具只修改项目数据，不执行请求。Interactive 与共享编辑器的 Headless 都先锁定编辑并回写待保存内容，后端校验版本并提交，编辑器重新读取快照后解锁。独立 Headless 直接保存，返回 `uiSync=not_attached`。
 
@@ -92,9 +94,7 @@
 | `delete_web_fuzzer_group` | 删除分组，明确保留或关闭成员 | 默认保留，解组时可聚焦首个保留的标签 | 忽略 `openFlag` |
 | `close_web_fuzzer_tabs` | 关闭标签并清理配置、空组和序列引用，保留历史 | 无 `openFlag` | 无 `openFlag` |
 | `set_web_fuzzer_sequence` | 创建或完整替换有序步骤，可重复引用同组标签。保留已有 `stepId` 可延续步骤身份，省略的旧步骤被移除 | 无 `openFlag` | 无 `openFlag` |
-| `create_web_fuzzer_sequence_draft` | 在已有分组新建首个具名空白步骤，已有序列时拒绝覆盖 | 无 `openFlag` | 无 `openFlag` |
-| `add_web_fuzzer_sequence_draft_step` | 追加一个具名空白步骤 | 无 `openFlag` | 无 `openFlag` |
-| `move_web_fuzzer_sequence_draft_step` | 移动未绑定的草稿，省略 `beforeStepId` 时移至末尾 | 无 `openFlag` | 无 `openFlag` |
+| `edit_web_fuzzer_sequence_draft` | `action=add` 新增具名草稿，`action=move` 移动已有草稿，支持 `beforeStepId` 指定位置 | 无 `openFlag` | 无 `openFlag` |
 | `remove_web_fuzzer_sequence_step` | 确认后仅移除指定步骤，最后一步移除后序列清空 | 无 `openFlag` | 无 `openFlag` |
 | `rename_web_fuzzer_sequence_step` | 按 `stepId` 改步骤显示名，保留标签和顺序 | 无 `openFlag` | 无 `openFlag` |
 | `clear_web_fuzzer_sequence` | 确认后清空指定组的步骤和设置，保留分组、标签及历史 | 无 `openFlag` | 无 `openFlag` |

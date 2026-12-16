@@ -51,40 +51,20 @@ func getWebFuzzerSequenceOptions() []mcp.ToolOption {
 	}
 }
 
-func createWebFuzzerSequenceDraftOptions() []mcp.ToolOption {
+func editWebFuzzerSequenceDraftOptions() []mcp.ToolOption {
 	return []mcp.ToolOption{
 		mcp.WithDescription(
-			"Save a named placeholder only when the group has no saved steps. This creates a draft with no " +
-				"tab and both inheritance flags off. Existing steps cause rejection. Returns groupId, stepId and stepCount.",
+			"Edit one unbound placeholder without replacing the Sequence. Add works for an empty or populated " +
+				"group. New drafts have no tab and both inheritance flags off. Move accepts only a saved draft. " +
+				"Bound steps keep their relative order. Returns groupId, stepId and stepCount.",
 		),
 		webFuzzerRequiredGroupID(),
-		webFuzzerStepLabel(),
-	}
-}
-
-func addWebFuzzerSequenceDraftStepOptions() []mcp.ToolOption {
-	return []mcp.ToolOption{
-		mcp.WithDescription(
-			"Append a named placeholder when at least one step is already saved. The draft has no tab and " +
-				"both inheritance flags off. Returns groupId, stepId and stepCount.",
-		),
-		webFuzzerRequiredGroupID(),
-		webFuzzerStepLabel(),
-	}
-}
-
-func moveWebFuzzerSequenceDraftStepOptions() []mcp.ToolOption {
-	return []mcp.ToolOption{
-		mcp.WithDescription(
-			"Move one draft=true step within the group. A bound stepId is rejected. Bound steps keep their " +
-				"relative order. Returns groupId, stepId and stepCount.",
-		),
-		webFuzzerRequiredGroupID(),
-		webFuzzerRequiredStepID(),
-		mcp.WithString("beforeStepId",
-			mcp.Description(
-				"Existing step in this group to place the draft before. Omit to move it to the end.",
-			)),
+		mcp.WithString("action", mcp.Required(), mcp.Enum("add", "move"),
+			mcp.Description("add requires name only. move requires stepId only. Both allow beforeStepId.")),
+		mcp.WithString("name", mcp.MaxLength(20),
+			mcp.Description("For add only. Single-line draft label of 1 to 20 UTF-16 code units.")),
+		mcp.WithString("stepId", mcp.Description("For move only. Exact ID of a saved draft in this group.")),
+		mcp.WithString("beforeStepId", mcp.Description("Insert before this step in the same group. Omit to place last.")),
 	}
 }
 
