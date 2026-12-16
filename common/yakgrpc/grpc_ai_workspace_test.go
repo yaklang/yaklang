@@ -234,3 +234,80 @@ func TestGRPCMUSTPASS_AIWorkSpace_DefaultNameIsOrdinary(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, remaining.Data)
 }
+
+func TestGRPCMUSTPASS_AIWorkSpace_MoveSession(t *testing.T) {
+	client, server, err := NewLocalClientAndServerWithTempDatabase(t)
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	project := server.GetProjectDatabase()
+	a := createAIWorkSpaceForDeleteTest(t, client, ctx, "A")
+	b := createAIWorkSpaceForDeleteTest(t, client, ctx, "B")
+	_, err = yakit.CreateOrUpdateAISessionMeta(project, "selected", "preserve title")
+	require.NoError(t, err)
+	_, err = yakit.CreateOrUpdateAISessionMetaOnStart(project, "other", &ypb.AIStartParams{WorkSpaceId: a}, time.Now())
+	require.NoError(t, err)
+	check := func(want int64) {
+		t.Helper()
+		item, err := yakit.GetAISessionMetaBySessionID(project, "selected")
+		require.NoError(t, err)
+		require.Equal(t, want, item.WorkSpaceID)
+		require.Equal(t, "preserve title", item.Title)
+		other, err := yakit.GetAISessionMetaBySessionID(project, "other")
+		require.NoError(t, err)
+		require.Equal(t, a, other.WorkSpaceID)
+	}
+	move := func(from, to int64) (*ypb.AIWorkSpace, error) {
+		return client.MoveAISessionWorkSpace(ctx, &ypb.MoveAISessionWorkSpaceRequest{
+			SessionID: "selected", ExpectedWorkSpaceId: from,
+			Target: &ypb.MoveAISessionWorkSpaceRequest_WorkSpaceId{WorkSpaceId: to},
+		})
+	}
+	joined, err := move(0, a)
+	require.NoError(t, err)
+	require.Equal(t, a, joined.Id)
+	check(a)
+	for _, id := range []int64{-1, b + 999} {
+		_, err = move(a, id)
+		require.Error(t, err)
+	}
+	_, err = client.MoveAISessionWorkSpace(ctx, &ypb.MoveAISessionWorkSpaceRequest{SessionID: "selected", ExpectedWorkSpaceId: a})
+	require.ErrorContains(t, err, "target is required")
+	_, err = move(0, b)
+	require.ErrorContains(t, err, "binding changed")
+	check(a)
+	moved, err := move(a, b)
+	require.NoError(t, err)
+	require.Equal(t, b, moved.Id)
+	check(b)
+	_, err = move(a, 0)
+	require.ErrorContains(t, err, "binding changed")
+	check(b)
+	directory := t.TempDir()
+	create := func(from int64, name string) (*ypb.AIWorkSpace, error) {
+		return client.MoveAISessionWorkSpace(ctx, &ypb.MoveAISessionWorkSpaceRequest{
+			SessionID: "selected", ExpectedWorkSpaceId: from,
+			Target: &ypb.MoveAISessionWorkSpaceRequest_NewWorkSpace{NewWorkSpace: &ypb.AIWorkSpace{Name: name, Directories: []string{directory}}},
+		})
+	}
+	_, err = create(a, "stale")
+	require.Error(t, err)
+	_, err = create(b, "A")
+	require.Error(t, err)
+	check(b)
+	created, err := create(b, "C")
+	require.NoError(t, err)
+	require.Positive(t, created.Id)
+	require.Equal(t, []string{directory}, created.Directories)
+	check(created.Id)
+	detached, err := move(created.Id, 0)
+	require.NoError(t, err)
+	require.Zero(t, detached.Id)
+	check(0)
+	created, err = create(0, "D")
+	require.NoError(t, err)
+	check(created.Id)
+	list, err := client.QueryAIWorkSpace(ctx, &ypb.QueryAIWorkSpaceRequest{})
+	require.NoError(t, err)
+	require.Len(t, list.Data, 4)
+}

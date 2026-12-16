@@ -2,6 +2,7 @@ package yakgrpc
 
 import (
 	"context"
+	"strings"
 
 	"github.com/samber/lo"
 	"github.com/yaklang/yaklang/common/schema"
@@ -11,6 +12,39 @@ import (
 )
 
 const aiWorkSpaceTableName = "ai_workspaces_v1"
+
+func (s *Server) MoveAISessionWorkSpace(ctx context.Context, req *ypb.MoveAISessionWorkSpaceRequest) (*ypb.AIWorkSpace, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	sessionID, expected := strings.TrimSpace(req.GetSessionID()), req.GetExpectedWorkSpaceId()
+	if sessionID == "" || expected < 0 {
+		return nil, utils.Error("invalid session or workspace binding")
+	}
+	project, profile := s.GetProjectDatabase(), s.GetProfileDatabase()
+	switch target := req.GetTarget().(type) {
+	case *ypb.MoveAISessionWorkSpaceRequest_WorkSpaceId:
+		if target.WorkSpaceId == 0 {
+			if err := yakit.UnbindAISessionWorkSpace(project, sessionID, expected); err != nil {
+				return nil, err
+			}
+			return &ypb.AIWorkSpace{}, nil
+		}
+		workspace, err := yakit.MoveAISessionWorkSpace(project, profile, sessionID, expected, target.WorkSpaceId, "")
+		if err != nil {
+			return nil, err
+		}
+		return workspace.ToGRPC(), nil
+	case *ypb.MoveAISessionWorkSpaceRequest_NewWorkSpace:
+		workspace := schema.GRPC2AIWorkSpace(target.NewWorkSpace)
+		if err := yakit.MoveAISessionToNewWorkSpace(project, profile, sessionID, expected, workspace); err != nil {
+			return nil, err
+		}
+		return workspace.ToGRPC(), nil
+	default:
+		return nil, utils.Error("workspace target is required")
+	}
+}
 
 func (s *Server) CreateAIWorkSpace(ctx context.Context, req *ypb.AIWorkSpace) (*ypb.DbOperateMessage, error) {
 	workspace := schema.GRPC2AIWorkSpace(req)
