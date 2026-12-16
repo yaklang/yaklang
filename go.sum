@@ -365,12 +365,12 @@ github.com/yaklang/go-llvm/native/linux-amd64 v0.0.0-20261117093357-b6b843bac29d
 github.com/yaklang/go-llvm/native/linux-amd64 v0.0.0-20261117093357-b6b843bac29d/go.mod h1:y0BoS65tGzksZvHL6mI5nlkflRo71f7JAoDLgJVKEAs=
 github.com/yaklang/go-llvm/native/windows-amd64 v0.0.0-20261117093357-b6b843bac29d h1:lHbRLaWT0qzXbinUlMK+mfRvAJXPMB6S9uwdtOzwcyo=
 github.com/yaklang/go-llvm/native/windows-amd64 v0.0.0-20261117093357-b6b843bac29d/go.mod h1:xHuy7wP/srx3dPRkpBKmMvlcvgpZqKn3SHh1b4UaoGs=
-github.com/yaklang/go-sqlite3 v0.0.2 h1:PFp1aIHBKBA0Ss7i/NaVtB2eHbueRxWJI7QGSCNHgOk=
-github.com/yaklang/go-sqlite3 v0.0.2/go.mod h1:RCLoOuANeSNMmFMCABJyusomiGXnZjkLk20oZSAAh5U=
+github.com/yaklang/go-sqlite3 v0.0.3-0.20261216062635-04a6d3f78efa h1:GyVddJxDYWt6JFu2c762yx+TIrR0vb7qNLtF+/+7BWA=
+github.com/yaklang/go-sqlite3 v0.0.3-0.20261216062635-04a6d3f78efa/go.mod h1:RCLoOuANeSNMmFMCABJyusomiGXnZjkLk20oZSAAh5U=
 github.com/yaklang/goja v0.1.0 h1:BuL3VDLvPjuOzadxgnQCNSoFFqpr/5sMpTNK7udQqpk=
 github.com/yaklang/goja v0.1.0/go.mod h1:SEDMqlqnSIvWRKAe0MZ7ECemsAJt6LaLX5ZH8SeZx/k=
-github.com/yaklang/gorm v1.9.18-0.20261027075104-00c777df9a43 h1:yQsVrUIrSJ43YyhXoNVck7+WXITSxvk+Dviyl0BZ2ZY=
-github.com/yaklang/gorm v1.9.18-0.20261027075104-00c777df9a43/go.mod h1:niLO14AGLMYTyzdEP29xp3/Wq+igEpa8nR/dlN0HmMg=
+github.com/yaklang/gorm v1.9.18-0.20261216062430-51fe3d26f956 h1:gVcjDkQKVXUWKfFjtbmUAdIHsD1wlURQDYJhn//sCNM=
+github.com/yaklang/gorm v1.9.18-0.20261216062430-51fe3d26f956/go.mod h1:niLO14AGLMYTyzdEP29xp3/Wq+igEpa8nR/dlN0HmMg=
 github.com/yaklang/gorm/dm v0.0.0-20261027074109-c09736ed36a6 h1:DUcGjIVIIQqzQmY5sM2OggN4SzeNOriqhJOvST/YuQI=
 github.com/yaklang/gorm/dm v0.0.0-20261027074109-c09736ed36a6/go.mod h1:P6O+pD1hupHoiA4Dt102vGH5YxCt+vNNnfaJEE204PM=
 github.com/yaklang/javajive v1.3.1 h1:F2Ri/+B3tGL5HlA2dqrBjviyJRxSA/S4LGqCDV5usNg=
