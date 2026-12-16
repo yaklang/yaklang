@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -41,19 +40,11 @@ func TestWebFuzzerEngineExecution(t *testing.T) {
 	call("create_web_fuzzer_group", map[string]any{"groupId": "engine-group", "groupName": "Local",
 		"initialTabs": []any{map[string]any{"tabId": "engine-first", "isHttps": false, "request": packet("/first")},
 			map[string]any{"tabId": "engine-next", "isHttps": false, "request": strings.Replace(packet("/next"), "Connection:", "X-Token: {{params(token)}}\r\nConnection:", 1)}}})
-	// Persist the same extractor shape produced by the editor.
-	snapshot, err := yakit.ReadWebFuzzerSnapshot(srv.getProjectDatabase(), true)
-	require.NoError(t, err)
-	var nodes []map[string]any
-	require.NoError(t, json.Unmarshal([]byte(snapshot.Cache), &nodes))
-	for _, node := range nodes {
-		if node["id"] == "engine-first" {
-			node["pageParams"].(map[string]any)["extractors"] = []any{map[string]any{"Name": "token", "Type": "json", "Scope": "body", "Groups": []string{".token"}}}
-		}
-	}
-	raw, err := json.Marshal(nodes)
-	require.NoError(t, err)
-	require.NoError(t, yakit.SaveWebFuzzerLiveCache(srv.getProjectDatabase(), string(raw)))
+	call("update_web_fuzzer_tab", map[string]any{"tabId": "engine-first", "extractors": []any{
+		map[string]any{"Name": "token", "Type": "json", "Scope": "body", "Groups": []string{".token"}},
+	}})
+	readback := call("get_web_fuzzer_tab", map[string]any{"tabId": "engine-first", "includeRequest": false, "includeExtractors": true})
+	require.Len(t, readback["node"].(map[string]any)["extractors"], 1)
 	single := call("execute_web_fuzzer_tab", map[string]any{"tabId": "engine-first"})
 	require.Equal(t, "completed", single["operation"])
 	require.Equal(t, true, single["ok"])

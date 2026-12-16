@@ -18,6 +18,7 @@ var webFuzzerToolExamples = map[string][]webFuzzerToolExample{
 		{"Send directly without creating a UI tab", `{"request":"GET /status HTTP/1.1\r\nHost: example.test\r\n\r\n","isHttps":false,"fuzzTagMode":"close","concurrent":1}`},
 	},
 	"get_web_fuzzer_tab": {
+		{"Read extraction rules before replacing them", `{"tabId":"tab-login","includeRequest":false,"includeExtractors":true}`},
 		{"Read the request and common settings", `{"tabId":"tab-login","includeRequest":true}`},
 	},
 	"get_web_fuzzer_group": {
@@ -62,6 +63,8 @@ var webFuzzerToolExamples = map[string][]webFuzzerToolExample{
 		{"Move existing tabs into a new group", `{"groupName":"Review flow","tabIds":["tab-login","tab-profile"],"color":"green"}`},
 	},
 	"update_web_fuzzer_tab": {
+		{"Extract a JSON response field for later steps", `{"tabId":"tab-login","extractors":[{"Name":"token","Type":"json","Scope":"body","Groups":[".token"]}]}`},
+		{"Clear all extraction rules", `{"tabId":"tab-login","extractors":[]}`},
 		{"Rename and clear a per-tab proxy without changing the request", `{"tabId":"tab-login","tabName":"01 Login baseline","proxy":""}`},
 		{"Disable saved random delay", `{"tabId":"tab-login","minDelaySeconds":0,"maxDelaySeconds":0}`},
 	},

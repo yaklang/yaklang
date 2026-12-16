@@ -218,6 +218,10 @@ func checkWebFuzzerSequenceGuide(t *testing.T, name, description string) {
 	t.Helper()
 	var terms []string
 	switch name {
+	case "get_web_fuzzer_workspace", "list_web_fuzzer_tabs":
+		terms = []string{"ruleCounts", "Missing counts mean unknown", "does not confirm variable extraction"}
+	case "create_web_fuzzer_tabs", "create_web_fuzzer_group", "update_web_fuzzer_tab":
+		terms = []string{"updates accept extractors"}
 	case "edit_web_fuzzer_sequence_draft":
 		terms = []string{"unbound", "empty", "saved draft"}
 	case "list_web_fuzzer_sequences":
@@ -225,9 +229,9 @@ func checkWebFuzzerSequenceGuide(t *testing.T, name, description string) {
 	case "get_web_fuzzer_sequence":
 		terms = []string{"structureStatus", "unresolvedTabCount", "invalidStepIdCount", "nextOffset", "draftCount", "unresolvedTab", "ruleCounts", "tabsById", "tabName", "stepId"}
 	case "set_web_fuzzer_sequence":
-		terms = []string{"entire Sequence", "deleted", "partial page", "unbound drafts", "stepId"}
+		terms = []string{"entire Sequence", "deleted", "partial page", "unbound drafts", "stepId", "inheritVariables controls inheritance only", "updates accept extractors"}
 	case "get_web_fuzzer_tab":
-		terms = []string{"extractors and matchers are omitted"}
+		terms = []string{"includeExtractors=true"}
 	case "execute_web_fuzzer_sequence":
 		terms = []string{"stepId", "multiple taskIds", "even when ok=true", "matcher hit"}
 	case "query_web_fuzzer_execution_result":
@@ -353,6 +357,11 @@ func TestWebFuzzerGuideRespectsEnabledTools(t *testing.T) {
 	require.Empty(t, guide(WithEnableToolSet("codec")))
 	require.Empty(t, guide(WithEnableDefaultToolSets(), WithDisableToolSet("web_fuzzer")))
 	metadata := guide(WithEnableTool("get_web_fuzzer_sequence"))
+	require.Contains(t, metadata, "ruleCounts")
+	require.NotContains(t, metadata, "updates accept extractors")
+	tabEdit := guide(WithEnableTool("update_web_fuzzer_tab"))
+	require.Contains(t, tabEdit, "updates accept extractors")
+	require.NotContains(t, tabEdit, "ruleCounts")
 	require.Contains(t, metadata, "stepId")
 	require.Contains(t, metadata, "get_web_fuzzer_sequence")
 	require.NotContains(t, metadata, "expectedRevision")

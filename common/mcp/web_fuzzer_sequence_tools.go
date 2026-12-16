@@ -42,9 +42,8 @@ func getWebFuzzerSequenceOptions() []mcp.ToolOption {
 				"at one workspaceRevision before reporting the full order. An existing group can have zero steps. " +
 				"Each stepId has its own name and saved inheritCookies/inheritVariables. Repeated tabIds share " +
 				"one tab. draft=true has an empty tabId. Look up each tabId in this page's tabsById for its current " +
-				"tabName or unresolvedTab=true if missing from the group. Optional ruleCounts summarizes saved params, " +
-				"extractors and matchers. proxyCount and hasHotPatchCode summarize other saved settings. " +
-				"Missing counts are unknown. Counts cannot establish values or matches. " + webFuzzerSequenceStructure,
+				"tabName or unresolvedTab=true if missing from the group. " + webFuzzerRuleSummary +
+				" proxyCount and hasHotPatchCode summarize other saved settings. " + webFuzzerSequenceStructure,
 		),
 		webFuzzerSequencePage,
 		webFuzzerRequiredGroupID(),
@@ -112,7 +111,8 @@ func setWebFuzzerSequenceOptions() []mcp.ToolOption {
 				"partial page as the full order. Review every page at one workspaceRevision before replacing. " +
 				"Every row requires a tabId in this group. This operation cannot preserve unbound drafts. " +
 				"Keep each retained stepId exactly once to preserve its label and flags. Tab order is unchanged. " +
-				"Returns groupId and stepCount. Read back the saved steps for generated IDs.",
+				"Returns groupId and stepCount. Read back the saved steps for generated IDs. " +
+				"inheritVariables controls inheritance only. " + webFuzzerRuleEditNote,
 		),
 		webFuzzerRequiredGroupID(),
 		mcp.WithStructArray("steps",

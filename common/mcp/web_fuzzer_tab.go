@@ -23,6 +23,7 @@ type webFuzzerTabCreateInput struct {
 	MaxDelaySeconds float64 `mapstructure:"maxDelaySeconds"`
 	HotPatchCode    string  `mapstructure:"hotPatchCode"`
 	ActualAddr      string  `mapstructure:"actualAddr"`
+	Extractors      any     `mapstructure:"extractors"`
 }
 
 func (input webFuzzerTabCreateInput) build(groupID string, sortField int64, fallbackName string) (*ypb.FuzzerConfig, error) {
@@ -51,7 +52,7 @@ func (input webFuzzerTabCreateInput) build(groupID string, sortField int64, fall
 	if input.Concurrent != nil {
 		req.Concurrent = *input.Concurrent
 	}
-	return yakit.BuildWebFuzzerConfig(req, func(opts *yakit.WebFuzzerPageBuildOptions) {
+	config, err := yakit.BuildWebFuzzerConfig(req, func(opts *yakit.WebFuzzerPageBuildOptions) {
 		if pageID := strings.TrimSpace(input.TabID); pageID != "" {
 			opts.PageID = pageID
 		}
@@ -62,6 +63,17 @@ func (input webFuzzerTabCreateInput) build(groupID string, sortField int64, fall
 		}
 		opts.GroupID = groupID
 		opts.SortField = sortField
+	})
+	if err != nil || input.Extractors == nil {
+		return config, err
+	}
+	rules, err := parseWebFuzzerExtractors(input.Extractors)
+	if err != nil {
+		return nil, err
+	}
+	return mutateWebFuzzerConfig(config, func(root map[string]any) error {
+		ensureWebFuzzerPageParams(root)["extractors"] = rules
+		return nil
 	})
 }
 
@@ -174,6 +186,7 @@ func handleUpdateWebFuzzerTab(s *MCPServer) server.ToolHandlerFunc {
 			ActualAddr      string   `mapstructure:"actualAddr"`
 			Sort            int64    `mapstructure:"sort"`
 			OpenFlag        *bool    `mapstructure:"openFlag"`
+			Extractors      any      `mapstructure:"extractors"`
 		}
 		if err := decodeWebFuzzerArguments(arguments, &args); err != nil {
 			return nil, err
@@ -204,6 +217,13 @@ func handleUpdateWebFuzzerTab(s *MCPServer) server.ToolHandlerFunc {
 			}
 
 			params := ensureWebFuzzerPageParams(root)
+			if _, exists := arguments["extractors"]; exists {
+				rules, err := parseWebFuzzerExtractors(args.Extractors)
+				if err != nil {
+					return err
+				}
+				params["extractors"] = rules
+			}
 			if _, exists := arguments["request"]; exists {
 				if args.Request == "" {
 					return utils.Error("request must not be empty")

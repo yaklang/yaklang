@@ -79,7 +79,8 @@ func (state *webFuzzerState) sequenceTabSummary(groupID, tabID string) map[strin
 		return map[string]any{"unresolvedTab": true}
 	}
 	item := map[string]any{"tabName": tab.Item.Verbose}
-	tab.addConfigSummary(item)
+	tab.addRuleCounts(item)
+	tab.addConfigFlags(item)
 	return item
 }
 

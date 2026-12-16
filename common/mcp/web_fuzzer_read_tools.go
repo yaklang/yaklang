@@ -3,6 +3,8 @@ package mcp
 import "github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
 
 const (
+	webFuzzerRuleSummary = "Tab ruleCounts lists the number of saved params, extractors and matchers. " +
+		"Missing counts mean unknown. A nonzero count does not confirm variable extraction."
 	webFuzzerReadResult = " Returns JSON in content[0].text with source='live-cache' and invalidItems diagnostics; nodes " +
 		"have kind='tab' or 'group' and stable IDs."
 	webFuzzerColorOverviewDescription = " colorOverview covers ALL current groups, even on a filtered page: groupColorPalette, " +
@@ -38,8 +40,8 @@ func getWebFuzzerWorkspaceOptions() []mcp.ToolOption {
 		mcp.WithDescription(
 			"Read the workspace tree as nodes: root tabs and group summaries, with nested tabs arrays at " +
 				"depth=2. Node kinds are explicit; requests are omitted. More than 1000 total nodes is an " +
-				"error, not a truncated tree; use paginated lists instead." +
-				webFuzzerColorOverviewDescription + webFuzzerReadContext,
+				"error, not a truncated tree; use paginated lists instead. " +
+				webFuzzerRuleSummary + webFuzzerColorOverviewDescription + webFuzzerReadContext,
 		),
 		mcp.WithNumber("depth",
 			mcp.Description(
@@ -56,7 +58,7 @@ func listWebFuzzerTabsOptions() []mcp.ToolOption {
 			"List tabs in display order. Returns items, total and nextCursor when more items remain; an " +
 				"unmatched filter returns an empty items array. Follow nextCursor until absent to retrieve all " +
 				"matching tabs. Requests are omitted unless includeRequest=true. This is a metadata query, not " +
-				"an execution-history query." + webFuzzerReadContext,
+				"an execution-history query. " + webFuzzerRuleSummary + webFuzzerReadContext,
 		),
 		webFuzzerListParams,
 		mcp.WithStringArray("tabIds",
@@ -89,11 +91,13 @@ func getWebFuzzerTabOptions() []mcp.ToolOption {
 		mcp.WithDescription(
 			"Read one tab and common settings without sending a request. Returns node with tabId, " +
 				"name, parent groupId ('0' for root), sort, requestLine and isHttps, plus settings when " +
-				"includeRequest=true. When available, ruleCounts, proxyCount and hasHotPatchCode summarize " +
-				"the saved configuration even with includeRequest=false. Variable definitions, extractors and matchers are omitted even if " +
-				"configured. A missing ID or a group ID is an error." + webFuzzerReadContext,
+				"includeRequest=true. includeExtractors=true returns the saved extractor definitions independently of includeRequest. " +
+				"Extractor definitions are omitted by default. Variable definitions and matchers are omitted even if " +
+				"configured. A missing ID or a group ID is an error. " + webFuzzerRuleSummary +
+				" proxyCount and hasHotPatchCode are also available with includeRequest=false." + webFuzzerReadContext,
 		),
 		webFuzzerRequiredTabID(),
+		mcp.WithBool("includeExtractors", mcp.Default(false), mcp.Description("Return node.extractors in the saved Yakit format, including expressions. [] means no saved rules. Absent means tab configuration is missing. Reading rules does not execute them.")),
 		mcp.WithBool("includeRequest",
 			mcp.Description(
 				"True (default) includes the request, proxy URLs, concurrent, delay bounds, hotPatchCode and actualAddr. "+

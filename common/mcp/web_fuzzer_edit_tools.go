@@ -2,12 +2,15 @@ package mcp
 
 import "github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
 
+const webFuzzerRuleEditNote = "Tab creation and updates accept extractors. Omitted rules are preserved, and [] clears them. " +
+	"Variable definitions (params) and matchers are preserved and cannot be edited with these tools."
+
 func createWebFuzzerTabsOptions() []mcp.ToolOption {
 	return []mcp.ToolOption{
 		mcp.WithDescription(
 			"Create one or more new tabs in display order. Returns tabIds and, when appending, groupId and " +
 				"groupName. Omit targetGroupId for root tabs. A supplied group must exist. New groups are " +
-				"created with create_web_fuzzer_group.",
+				"created with create_web_fuzzer_group. " + webFuzzerRuleEditNote,
 		),
 		mcp.WithStructArray("tabs",
 			[]mcp.PropertyOption{mcp.Required(), webFuzzerNonEmptyArray, mcp.Description(
@@ -28,7 +31,7 @@ func createWebFuzzerGroupOptions() []mcp.ToolOption {
 		mcp.WithDescription(
 			"Create one top-level group and return groupId, groupName and tabIds. Supply either tabIds for " +
 				"existing tabs or initialTabs for new ones. Moving the last tab out of a group removes that " +
-				"group.",
+				"group. " + webFuzzerRuleEditNote,
 		),
 		webFuzzerGroupName(mcp.Required()),
 		mcp.WithString("groupId",
@@ -60,11 +63,12 @@ func createWebFuzzerGroupOptions() []mcp.ToolOption {
 
 func updateWebFuzzerTabOptions() []mcp.ToolOption {
 	return []mcp.ToolOption{
+		webFuzzerExtractorsOption(),
 		mcp.WithDescription(
 			"Partially update an existing tab without executing it. Omitted fields are preserved; send " +
 				"only fields you intend to change. Do not use this tool to create a missing tab. Use " +
 				"move_web_fuzzer_tabs for membership changes, and set_web_fuzzer_group_tabs to reorder a " +
-				"group's members.",
+				"group's members. " + webFuzzerRuleEditNote,
 		),
 		webFuzzerRequiredTabID(),
 		webFuzzerTabName(),
