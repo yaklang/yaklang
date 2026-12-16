@@ -57,11 +57,11 @@ func webFuzzerTools(mode ServerMode) ToolSetOption {
 			register(name, description, withWebFuzzerWrite(mode, handler), true, options...)
 		}
 		readContext := " Reads the current saved workspace and returns workspaceRevision. Closed configurations and execution history are excluded." + webFuzzerReadResult
-		add("get_web_fuzzer_tab", "Read one tab and its execution settings without sending a request. Returns node with tabId, name, parent groupId ('0' for root), sort, requestLine and isHttps, plus settings when includeRequest=true. A missing ID or a group ID is an error."+readContext, handleReadWebFuzzerWorkspace("get_web_fuzzer_tab"),
+		add("get_web_fuzzer_tab", "Read one tab and its execution settings without sending a request. Returns node with tabId, name, parent groupId ('0' for root), sort, requestLine and isHttps, plus settings when includeRequest=true. A missing ID or a group ID is an error."+readContext, handleReadWebFuzzerWorkspace(getWebFuzzerTab),
 			mcp.WithString("tabId", mcp.Description(webFuzzerTabID), mcp.Required()), mcp.WithBool("includeRequest", mcp.Description("True (default) includes the complete request and saved execution settings; false returns a compact summary. proxy is returned as an array of URLs."), mcp.Default(true)))
-		add("get_web_fuzzer_group", "Read one group's metadata. Returns node with groupId, name, color, expand, sort and tabCount; it does not inline members. Use list_web_fuzzer_tabs with scope=group to page through all members. A missing ID or a tab ID is an error."+readContext, handleReadWebFuzzerWorkspace("get_web_fuzzer_group"),
+		add("get_web_fuzzer_group", "Read one group's metadata. Returns node with groupId, name, color, expand, sort and tabCount; it does not inline members. Use list_web_fuzzer_tabs with scope=group to page through all members. A missing ID or a tab ID is an error."+readContext, handleReadWebFuzzerWorkspace(getWebFuzzerGroup),
 			mcp.WithString("groupId", mcp.Description(webFuzzerGroupID), mcp.Required()))
-		for _, name := range []string{"list_web_fuzzer_tabs", "list_web_fuzzer_groups"} {
+		for name, query := range map[string]webFuzzerWorkspaceQuery{webFuzzerTabListName: listWebFuzzerTabs, webFuzzerGroupListName: listWebFuzzerGroups} {
 			options := []mcp.ToolOption{
 				mcp.WithString("nameContains", mcp.Description("Optional case-insensitive substring match on display names; combined with ID and scope filters using AND")),
 				mcp.WithNumber("limit", mcp.Description("Maximum items in this page, 1-500; defaults to 100. total is the full filtered count, not this page size."), mcp.Default(100), mcp.Min(1), mcp.Max(500)),
@@ -78,9 +78,9 @@ func webFuzzerTools(mode ServerMode) ToolSetOption {
 			} else {
 				options = append(options, mcp.WithStringArray("groupIds", mcp.Description("Optional group ID filter, combined with nameContains using AND; omit or pass [] for no ID filter. Unknown IDs produce no matching items.")))
 			}
-			add(name, description+readContext, handleReadWebFuzzerWorkspace(name), options...)
+			add(name, description+readContext, handleReadWebFuzzerWorkspace(query), options...)
 		}
-		add("get_web_fuzzer_workspace", "Read the workspace tree as nodes: root tabs and group summaries, with nested tabs arrays at depth=2. Node kinds are explicit; requests are omitted. More than 1000 total nodes is an error, not a truncated tree; use paginated lists instead."+webFuzzerColorOverviewDescription+readContext, handleReadWebFuzzerWorkspace("get_web_fuzzer_workspace"),
+		add("get_web_fuzzer_workspace", "Read the workspace tree as nodes: root tabs and group summaries, with nested tabs arrays at depth=2. Node kinds are explicit; requests are omitted. More than 1000 total nodes is an error, not a truncated tree; use paginated lists instead."+webFuzzerColorOverviewDescription+readContext, handleReadWebFuzzerWorkspace(getWebFuzzerWorkspace),
 			mcp.WithNumber("depth", mcp.Description("1: root tabs and group summaries only; 2 (default): also include each group's tabs. No deeper nesting is supported."), mcp.Default(2), mcp.Min(1), mcp.Max(2)))
 
 		mutate("create_web_fuzzer_tabs", "Create one or more new tabs in display order. Returns tabIds and, when appending, groupId and groupName. Omit targetGroupId for root tabs. A supplied group must exist. New groups are created with create_web_fuzzer_group.", handleCreateWebFuzzerTabs,
