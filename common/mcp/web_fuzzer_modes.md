@@ -53,6 +53,19 @@
 
 是否把正文交给模型由客户端决定。`tools/list` 保留各工具的用途、模式限制、参数说明和 JSON 示例。当前服务没有声明 [MCP Skills 扩展](https://skills.extensions.modelcontextprotocol.io/specification/beta/skills)。
 
+### 给调用方的序列指引
+
+| 用户意图 | 调用方应如何判断 |
+| --- | --- |
+| “解释一下这组序列” | 以 `groupId` 读取保存的步骤。按 `steps` 顺序展示步骤名，用 `tabsById[tabId].tabName` 区分步骤名与标签名。标明草稿和无法解析的引用。 |
+| “同一个标签用了两次，只改第二步的名字” | 用第二次出现的 `stepId` 调用 `rename_web_fuzzer_sequence_step`。标签及其他引用的名称保持不变。 |
+| “只给我看看这一步” | Interactive 下用 `focus_web_fuzzer_sequence` 定位，以 `uiSync=synced` 为准。Headless 下只能描述已保存的步骤。 |
+| “这次每步都完成了吗” | 逐步解释 `status` 和 `reason`。即使 `ok=true` 也可能有步骤被跳过。执行完成不能证明业务条件成立。 |
+
+序列列表和详情默认每页 50 项。将返回的 `nextOffset` 作为下次的 `offset`，直到响应里没有该字段。翻页间 `workspaceRevision` 变化时，从第一页重新读取。`stepCount` 包含草稿，`draftCount` 是整组的草稿数。完整替换只保留提交的步骤，单页数据可能遗漏其他步骤。每行都需要绑定标签，仍要保留未绑定草稿时不能用完整替换。
+
+`tabsById` 只包含当前页引用的标签，每个标签只列一次。草稿没有对应标签。无法从当前组解析的引用标记为 `unresolvedTab=true`。可选的 `ruleCounts` 只统计已保存的参数、提取器和匹配器数量，空白参数行不计。缺少统计表示未知。统计不含规则定义、变量值或匹配结果。继承开关只描述步骤设置。
+
 ## 修改工作区（15 个）
 
 这些工具只修改项目数据，不执行请求。Interactive 与共享编辑器的 Headless 都先锁定编辑并回写待保存内容，后端校验版本并提交，编辑器重新读取快照后解锁。独立 Headless 直接保存，返回 `uiSync=not_attached`。
@@ -77,7 +90,7 @@
 
 `openFlag` 只控制是否请求焦点。Interactive 仅两个创建工具默认请求焦点，其他支持该参数的工具默认保留选择。Headless 始终不请求焦点。若当前选中项已被移除，前端会选择仍然存在的页面。
 
-分组成员顺序与序列步骤顺序独立。每个步骤有自己的 `stepId`。未绑定的草稿有 `draft=true` 且 `tabId` 为空，可用 `set_web_fuzzer_sequence` 保留其 ID 并绑定同组标签。界面自动显示的占位行不落库。
+分组成员顺序与序列步骤顺序独立。每个步骤有自己的 `stepId`。未绑定的草稿有 `draft=true` 且 `tabId` 为空，可用 `set_web_fuzzer_sequence` 保留其 ID 并绑定同组标签。新建的已绑定步骤默认开启两个继承开关，MCP 新建的草稿默认关闭。沿用已有 `stepId` 时，省略开关会保留已保存的值。界面自动显示的占位行不落库。
 
 ## 执行、定位与任务历史（5 个）
 

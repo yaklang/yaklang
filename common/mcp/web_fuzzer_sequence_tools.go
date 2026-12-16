@@ -11,7 +11,7 @@ func webFuzzerSequencePage(tool *mcp.Tool) {
 
 func webFuzzerRequiredStepID() mcp.ToolOption {
 	return mcp.WithString("stepId",
-		mcp.Description("Exact stepId from get_web_fuzzer_sequence. Each occurrence has its own ID."), mcp.Required())
+		mcp.Description("Exact stepId of the saved occurrence in this group. A tabId, name or row number cannot identify it."), mcp.Required())
 }
 
 func webFuzzerStepLabel() mcp.ToolOption {
@@ -48,8 +48,8 @@ func getWebFuzzerSequenceOptions() []mcp.ToolOption {
 func createWebFuzzerSequenceDraftOptions() []mcp.ToolOption {
 	return []mcp.ToolOption{
 		mcp.WithDescription(
-			"Create the first named, unbound draft in an existing group. Rejects an existing Sequence. " +
-				"Returns groupId, stepId and stepCount.",
+			"Save a named placeholder only when the group has no saved steps. This creates a draft with no " +
+				"tab and both inheritance flags off. Existing steps cause rejection. Returns groupId, stepId and stepCount.",
 		),
 		webFuzzerRequiredGroupID(),
 		webFuzzerStepLabel(),
@@ -59,7 +59,8 @@ func createWebFuzzerSequenceDraftOptions() []mcp.ToolOption {
 func addWebFuzzerSequenceDraftStepOptions() []mcp.ToolOption {
 	return []mcp.ToolOption{
 		mcp.WithDescription(
-			"Append a named, unbound row to a saved Sequence. Returns groupId, stepId and stepCount.",
+			"Append a named placeholder when at least one step is already saved. The draft has no tab and " +
+				"both inheritance flags off. Returns groupId, stepId and stepCount.",
 		),
 		webFuzzerRequiredGroupID(),
 		webFuzzerStepLabel(),
@@ -69,8 +70,8 @@ func addWebFuzzerSequenceDraftStepOptions() []mcp.ToolOption {
 func moveWebFuzzerSequenceDraftStepOptions() []mcp.ToolOption {
 	return []mcp.ToolOption{
 		mcp.WithDescription(
-			"Move one unbound draft within the group. Bound steps keep their relative order. Returns " +
-				"groupId, stepId and stepCount.",
+			"Move one draft=true step within the group. A bound stepId is rejected. Bound steps keep their " +
+				"relative order. Returns groupId, stepId and stepCount.",
 		),
 		webFuzzerRequiredGroupID(),
 		webFuzzerRequiredStepID(),
@@ -84,8 +85,9 @@ func moveWebFuzzerSequenceDraftStepOptions() []mcp.ToolOption {
 func removeWebFuzzerSequenceStepOptions() []mcp.ToolOption {
 	return []mcp.ToolOption{
 		mcp.WithDescription(
-			"Remove one occurrence by stepId. Removing the last step clears the Sequence. Tabs, group and " +
-				"history remain. Returns groupId, stepId and stepCount.",
+			"Remove only the selected draft or bound step by stepId. Other occurrences of the same tab " +
+				"remain. Removing the last step clears the Sequence. Tabs, group and history remain. " +
+				"Returns groupId, stepId and stepCount.",
 		),
 		webFuzzerRequiredGroupID(),
 		webFuzzerRequiredStepID(),
@@ -96,8 +98,8 @@ func removeWebFuzzerSequenceStepOptions() []mcp.ToolOption {
 func renameWebFuzzerSequenceStepOptions() []mcp.ToolOption {
 	return []mcp.ToolOption{
 		mcp.WithDescription(
-			"Rename one saved step. Its tab, order and settings stay unchanged. Returns groupId, stepId " +
-				"and stepCount.",
+			"Change only the display name of one draft or bound step. The tab name, other occurrences, " +
+				"order and settings stay unchanged. Returns groupId, stepId and stepCount.",
 		),
 		webFuzzerRequiredGroupID(),
 		webFuzzerRequiredStepID(),
@@ -108,7 +110,7 @@ func renameWebFuzzerSequenceStepOptions() []mcp.ToolOption {
 func clearWebFuzzerSequenceOptions() []mcp.ToolOption {
 	return []mcp.ToolOption{
 		mcp.WithDescription(
-			"Remove all saved Sequence steps from one group. This discards step labels and settings. The " +
+			"Remove all saved steps and drafts in one group. This discards step labels and settings. The " +
 				"group, tabs and history remain. Returns groupId.",
 		),
 		webFuzzerRequiredGroupID(),
@@ -120,16 +122,20 @@ func clearWebFuzzerSequenceOptions() []mcp.ToolOption {
 func setWebFuzzerSequenceOptions() []mcp.ToolOption {
 	return []mcp.ToolOption{
 		mcp.WithDescription(
-			"Create or replace the complete ordered Sequence in an existing group. Repeated tab IDs are " +
-				"allowed. Copy an existing stepId to retain its identity and settings, or omit it to create a " +
-				"new occurrence. Omitted old steps are removed. Tabs must belong to the group. Returns groupId " +
-				"and stepCount. Read get_web_fuzzer_sequence after saving to obtain generated IDs.",
+			"Create or replace the entire Sequence. Omitted steps and drafts are deleted. Never submit a " +
+				"partial page as the full order. Review every page at one workspaceRevision before replacing. " +
+				"Every row requires a tabId in this group. This operation cannot preserve unbound drafts. " +
+				"Keep each retained stepId exactly once to preserve its label and flags. Tab order is unchanged. " +
+				"Returns groupId and stepCount. Read back the saved steps for generated IDs.",
 		),
 		webFuzzerRequiredGroupID(),
 		mcp.WithStructArray("steps",
-			[]mcp.PropertyOption{mcp.Description("Nonempty ordered list of step occurrences."), mcp.Required(), webFuzzerNonEmptyArray},
+			[]mcp.PropertyOption{
+				mcp.Description("Complete nonempty order. A tabId may repeat. Keep read-only tabsById outside the edit."),
+				mcp.Required(), webFuzzerNonEmptyArray,
+			},
 			mcp.WithString("stepId",
-				mcp.Description("Optional existing stepId from this group's saved Sequence.")),
+				mcp.Description("Keep an existing stepId from this group, including when binding a draft. Omit only for a new occurrence.")),
 			webFuzzerRequiredTabID(),
 			mcp.WithString("name",
 				mcp.Description(
@@ -138,10 +144,12 @@ func setWebFuzzerSequenceOptions() []mcp.ToolOption {
 				),
 				mcp.MaxLength(20)),
 			mcp.WithBool("inheritCookies",
-				mcp.Description("Inherit the previous response's cookies. Defaults to true for new steps.")),
+				mcp.Description("Inherit cookies from the previous step. Omission keeps the saved flag, including false on a draft. "+
+					"New steps default to true.")),
 			mcp.WithBool("inheritVariables",
 				mcp.Description(
-					"Inherit variables extracted by the previous step. Defaults to true for new steps.",
+					"Inherit variables from the previous step. Does not define variables or extractors. "+
+						"Omission keeps the saved flag. New steps default to true.",
 				))),
 	}
 }
@@ -149,10 +157,10 @@ func setWebFuzzerSequenceOptions() []mcp.ToolOption {
 func focusWebFuzzerSequenceOptions() []mcp.ToolOption {
 	return []mcp.ToolOption{
 		mcp.WithDescription(
-			"Show a saved Sequence and select one step in Yakit. Returns groupId, stepId, " +
-				"workspaceRevision and uiSync after the editor confirms selection. No HTTP request is sent.",
+			"Show a saved step in Yakit for user review. Only uiSync=synced confirms selection. Returns " +
+				"groupId, stepId, workspaceRevision and uiSync. No steps are edited and no HTTP request is sent.",
 		),
 		webFuzzerRequiredGroupID(),
-		mcp.WithString("stepId", mcp.Description("Saved step to select. Omit for the first step.")),
+		mcp.WithString("stepId", mcp.Description("Saved occurrence to select by stepId. Omit for the first step.")),
 	}
 }

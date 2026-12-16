@@ -11,12 +11,14 @@ type webFuzzerToolExample struct {
 // Tests validate them against the wire schema and replay non-executing examples.
 var webFuzzerToolExamples = map[string][]webFuzzerToolExample{
 	"execute_web_fuzzer_sequence": {{"Execute the saved ordered steps", `{"groupId":"login-group","timeoutSeconds":60}`}},
-	"set_web_fuzzer_sequence":     {{"Replace the sequence with two occurrences of a tab", `{"groupId":"login-group","steps":[{"tabId":"tab-login","name":"First"},{"tabId":"tab-login","name":"Again","inheritCookies":true}]}`}},
+	"set_web_fuzzer_sequence": {
+		{"Keep both step IDs when binding the only draft in a two-step group", `{"groupId":"login-group","steps":[{"stepId":"step-1","tabId":"tab-login"},{"stepId":"draft-2","tabId":"tab-profile"}]}`},
+	},
 	"http_fuzzer": {
 		{"Send directly without creating a UI tab", `{"request":"GET /status HTTP/1.1\r\nHost: example.test\r\n\r\n","isHttps":false,"fuzzTagMode":"close","concurrent":1}`},
 	},
 	"get_web_fuzzer_tab": {
-		{"Read the full request and settings", `{"tabId":"tab-login","includeRequest":true}`},
+		{"Read the request and common settings", `{"tabId":"tab-login","includeRequest":true}`},
 	},
 	"get_web_fuzzer_group": {
 		{"Read group metadata and count", `{"groupId":"login-group"}`},
@@ -38,7 +40,8 @@ var webFuzzerToolExamples = map[string][]webFuzzerToolExample{
 		{"List saved Sequences", `{"limit":20}`},
 	},
 	"get_web_fuzzer_sequence": {
-		{"Read step labels", `{"groupId":"login-group"}`},
+		{"Inspect step labels and tab references", `{"groupId":"login-group"}`},
+		{"Continue only if the previous page returned nextOffset=50", `{"groupId":"login-group","offset":50,"limit":50}`},
 	},
 	"rename_web_fuzzer_sequence_step": {
 		{"Rename a saved step", `{"groupId":"login-group","stepId":"step-1","name":"Review"}`},

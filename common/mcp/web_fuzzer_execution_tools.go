@@ -38,10 +38,11 @@ func executeWebFuzzerSequenceOptions() []mcp.ToolOption {
 			"Runs saved steps in order with their cookie and variable inheritance settings. Unbound drafts " +
 				"or invalid tab references reject the call before sending. Returns executionId, " +
 				"workspaceRevision, counts, up to 10 response summaries and steps with stepId, tabId, taskIds, " +
-				"status and reason. Check status even with empty taskIds. completed means the step finished. " +
-				"skipped means no upstream output (operation=completed_with_skips). failed or not_executed " +
-				"makes ok=false. Missing results alone produce operation=incomplete. Sent requests may already " +
-				"have taken effect.",
+				"status and reason. One step can have zero or multiple taskIds. Check status by stepId, even " +
+				"when ok=true. completed confirms completion only. skipped means no upstream output " +
+				"(operation=completed_with_skips). failed or not_executed makes ok=false. Missing results " +
+				"alone produce operation=incomplete. Never infer a matcher hit from completion or retry " +
+				"automatically after a timeout. Sent requests may already have taken effect.",
 		),
 		webFuzzerRequiredGroupID(),
 		mcp.WithNumber("timeoutSeconds",
@@ -58,8 +59,9 @@ func queryWebFuzzerExecutionResultOptions() []mcp.ToolOption {
 			"Read persisted response metadata for a completed task without rerunning requests. Returns " +
 				"JSON in content[0].text with taskId, ok, reason, " +
 				"totalResponses/successResponses/failedResponses, returnedResponses and responses (responseId, " +
-				"ok, statusCode, durationMs, url, storedBytes). This is a limited prefix of responses, not a " +
-				"paginated full-body API. A missing task ID is an error.",
+				"ok, statusCode, durationMs, url, storedBytes). Only the first responses are summarized. " +
+				"Bodies, extracted values and matcher results are omitted. One taskId covers only that task. " +
+				"A missing task ID is an error.",
 		),
 		mcp.WithNumber("taskId",
 			mcp.Description("Positive numeric ID of a completed task in this project."), mcp.Required(), mcp.Min(1)),

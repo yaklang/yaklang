@@ -127,6 +127,7 @@ func checkWebFuzzerWireMode(t *testing.T, mode ServerMode) {
 			require.NotEmpty(t, examples)
 			require.Contains(t, guide, tool.Name)
 			checkWebFuzzerModeContract(t, mode, tool.Name, tool.Description, tool.InputSchema)
+			checkWebFuzzerSequenceGuide(t, tool.Name, tool.Description)
 			checkWebFuzzerParameterDocs(t, tool.Name, tool.InputSchema)
 			require.True(t, strings.HasPrefix(tool.Description, map[ServerMode]string{ModeInteractive: "Interactive mode.", ModeHeadless: "Headless mode."}[mode]))
 			properties := tool.InputSchema["properties"].(map[string]any)
@@ -208,6 +209,30 @@ func readWebFuzzerGuideOnWire(t *testing.T, endpoint string) string {
 	require.Equal(t, guide.MIMEType, doc.MIMEType)
 	require.True(t, strings.HasPrefix(doc.Text, "# Web Fuzzer"))
 	return doc.Text
+}
+
+// Some clients send only tools/list to the model. Keep the main distinctions
+// in each relevant description even when the resource is never read.
+func checkWebFuzzerSequenceGuide(t *testing.T, name, description string) {
+	t.Helper()
+	var terms []string
+	switch name {
+	case "list_web_fuzzer_sequences":
+		terms = []string{"draftCount", "nextOffset", "stepCount"}
+	case "get_web_fuzzer_sequence":
+		terms = []string{"nextOffset", "draftCount", "unresolvedTab", "ruleCounts", "tabsById", "tabName", "stepId"}
+	case "set_web_fuzzer_sequence":
+		terms = []string{"entire Sequence", "deleted", "partial page", "unbound drafts", "stepId"}
+	case "get_web_fuzzer_tab":
+		terms = []string{"extractors and matchers are omitted"}
+	case "execute_web_fuzzer_sequence":
+		terms = []string{"stepId", "multiple taskIds", "even when ok=true", "matcher hit"}
+	case "query_web_fuzzer_execution_result":
+		terms = []string{"extracted values and matcher results are omitted"}
+	}
+	for _, term := range terms {
+		require.Contains(t, description, term)
+	}
 }
 
 // Keep the expected public contract independent of the registration helpers.
@@ -440,6 +465,15 @@ func TestWebFuzzerDocumentationExamplesRun(t *testing.T) {
 					require.Contains(t, result, "total")
 				} else if name == "get_web_fuzzer_workspace" {
 					require.NotEmpty(t, result["nodes"])
+				} else if name == "set_web_fuzzer_sequence" {
+					saved := invokeWebFuzzerTool(t, ctx, srv, "get_web_fuzzer_sequence", map[string]any{"groupId": "login-group"})
+					require.Equal(t, result["workspaceRevision"], saved["workspaceRevision"])
+					require.EqualValues(t, 0, saved["draftCount"])
+					steps := saved["steps"].([]any)
+					require.Len(t, steps, 2)
+					for i, id := range []string{"step-1", "draft-2"} {
+						require.Equal(t, id, steps[i].(map[string]any)["stepId"])
+					}
 				}
 			})
 		}
