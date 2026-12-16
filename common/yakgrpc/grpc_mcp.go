@@ -38,15 +38,12 @@ func (s *Server) StartMcpServer(req *ypb.StartMcpServerRequest, stream ypb.Yak_S
 		explicitToolSets = true
 		log.Infof("StartMcpServer: explicit tool sets: %v", req.GetTool())
 	}
-	mode := mcp.ServerMode(req.GetMode())
-	if mode == "" {
-		// Older clients did not declare their UI capabilities.
-		mode = mcp.ModeHeadless
-		if yakit.WebFuzzerEditorConnected() {
-			mode = mcp.ModeInteractive
-		}
+	// Yakit can start MCP before the editor subscribes to workspace events.
+	// The gRPC entry point stays interactive across startup and reconnects.
+	baseOptions := []mcp.McpServerOption{
+		mcp.WithMode(mcp.ModeInteractive),
+		mcp.WithDatabaseProvider(s.GetProfileDatabase, s.GetProjectDatabase),
 	}
-	baseOptions := []mcp.McpServerOption{mcp.WithMode(mode), mcp.WithDatabaseProvider(s.GetProfileDatabase, s.GetProjectDatabase)}
 	if s.browserBridge != nil {
 		browserTools, err := s.buildBrowserAgentTools()
 		if err != nil {
@@ -55,10 +52,8 @@ func (s *Server) StartMcpServer(req *ypb.StartMcpServerRequest, stream ypb.Yak_S
 			baseOptions = append(baseOptions, mcp.WithAIToolSet("browser_extension", browserTools...))
 		}
 	}
-	if mode == mcp.ModeInteractive {
-		release := yakit.RequireWebFuzzerEditor()
-		defer release()
-	}
+	release := yakit.RequireWebFuzzerEditor()
+	defer release()
 	return s.launchMcpServer(stream.Context(), req, stream.Send, explicitToolSets, baseOptions...)
 }
 

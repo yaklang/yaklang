@@ -16039,10 +16039,8 @@ type StartMcpServerRequest struct {
 	EnableAIToolFramework bool `protobuf:"varint,10,opt,name=EnableAIToolFramework,proto3" json:"EnableAIToolFramework,omitempty"`
 	// bridge external MCP servers already enabled in AI Agent
 	EnableBridgeExternalMCP bool `protobuf:"varint,11,opt,name=EnableBridgeExternalMCP,proto3" json:"EnableBridgeExternalMCP,omitempty"`
-	// MCP UI contract: "interactive" or "headless". Omission preserves legacy auto-detection.
-	Mode          string `protobuf:"bytes,12,opt,name=Mode,proto3" json:"Mode,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *StartMcpServerRequest) Reset() {
@@ -16150,13 +16148,6 @@ func (x *StartMcpServerRequest) GetEnableBridgeExternalMCP() bool {
 		return x.EnableBridgeExternalMCP
 	}
 	return false
-}
-
-func (x *StartMcpServerRequest) GetMode() string {
-	if x != nil {
-		return x.Mode
-	}
-	return ""
 }
 
 type StartMcpServerResponse struct {
@@ -85565,7 +85556,7 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\x1eCountAIMemoryEntityTagsRequest\x12\x1c\n" +
 	"\tSessionID\x18\x01 \x01(\tR\tSessionID\"N\n" +
 	"\x1fCountAIMemoryEntityTagsResponse\x12+\n" +
-	"\tTagsCount\x18\x01 \x03(\v2\r.ypb.TagsCodeR\tTagsCount\"\x9f\x03\n" +
+	"\tTagsCount\x18\x01 \x03(\v2\r.ypb.TagsCodeR\tTagsCount\"\x8b\x03\n" +
 	"\x15StartMcpServerRequest\x12\x12\n" +
 	"\x04Host\x18\x01 \x01(\tR\x04Host\x12\x12\n" +
 	"\x04Port\x18\x02 \x01(\x05R\x04Port\x12\x12\n" +
@@ -85578,8 +85569,7 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\x0fEnableYakAITool\x18\t \x01(\bR\x0fEnableYakAITool\x124\n" +
 	"\x15EnableAIToolFramework\x18\n" +
 	" \x01(\bR\x15EnableAIToolFramework\x128\n" +
-	"\x17EnableBridgeExternalMCP\x18\v \x01(\bR\x17EnableBridgeExternalMCP\x12\x12\n" +
-	"\x04Mode\x18\f \x01(\tR\x04Mode\"\x96\x01\n" +
+	"\x17EnableBridgeExternalMCP\x18\v \x01(\bR\x17EnableBridgeExternalMCP\"\x96\x01\n" +
 	"\x16StartMcpServerResponse\x12\x16\n" +
 	"\x06Status\x18\x01 \x01(\tR\x06Status\x12\x18\n" +
 	"\aMessage\x18\x02 \x01(\tR\aMessage\x12\x1c\n" +
