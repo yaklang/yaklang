@@ -19,12 +19,17 @@ func webFuzzerStepLabel() mcp.ToolOption {
 		mcp.Description("Single-line display name, 1 to 20 UTF-16 code units."), mcp.MaxLength(20), mcp.Required())
 }
 
+const webFuzzerSequenceStructure = "structureStatus covers the entire group. empty means no saved steps, " +
+	"draft means unbound placeholders, invalid means missing or duplicate IDs (invalidStepIdCount) or " +
+	"unresolved references (unresolvedTabCount), and bound means every step references a group tab. " +
+	"Invalid references or IDs take priority over drafts. This checks structure only."
+
 func listWebFuzzerSequencesOptions() []mcp.ToolOption {
 	return []mcp.ToolOption{
 		mcp.WithDescription(
 			"Find groups with saved Sequences, including drafts. Empty groups and automatic editor placeholders " +
 				"are excluded. Each item has groupId, groupName, stepCount and draftCount. Returns total, " +
-				"workspaceRevision and nextOffset when more groups remain.",
+				"workspaceRevision and nextOffset when more groups remain. " + webFuzzerSequenceStructure,
 		),
 		webFuzzerSequencePage,
 	}
@@ -38,7 +43,8 @@ func getWebFuzzerSequenceOptions() []mcp.ToolOption {
 				"Each stepId has its own name and saved inheritCookies/inheritVariables. Repeated tabIds share " +
 				"one tab. draft=true has an empty tabId. Look up each tabId in this page's tabsById for its current " +
 				"tabName or unresolvedTab=true if missing from the group. Optional ruleCounts summarizes saved params, " +
-				"extractors and matchers. Missing counts are unknown. Counts cannot establish values or matches.",
+				"extractors and matchers. proxyCount and hasHotPatchCode summarize other saved settings. " +
+				"Missing counts are unknown. Counts cannot establish values or matches. " + webFuzzerSequenceStructure,
 		),
 		webFuzzerSequencePage,
 		webFuzzerRequiredGroupID(),

@@ -87,7 +87,7 @@ func checkWebFuzzerWireMode(t *testing.T, mode ServerMode) {
 	require.Contains(t, guide, "stepId")
 	for _, term := range []string{
 		"Web Fuzzer Sequence", "independent of tab order", "same tabId", "tab owns",
-		"nextAfterResponseId", "afterResponseId",
+		"structureStatus", "nextAfterResponseId", "afterResponseId",
 		"nextOffset", "Omitted steps are deleted", "completed_with_skips", "separate evidence",
 	} {
 		require.Contains(t, guide, term)
@@ -219,9 +219,9 @@ func checkWebFuzzerSequenceGuide(t *testing.T, name, description string) {
 	var terms []string
 	switch name {
 	case "list_web_fuzzer_sequences":
-		terms = []string{"draftCount", "nextOffset", "stepCount"}
+		terms = []string{"structureStatus", "draftCount", "nextOffset", "stepCount"}
 	case "get_web_fuzzer_sequence":
-		terms = []string{"nextOffset", "draftCount", "unresolvedTab", "ruleCounts", "tabsById", "tabName", "stepId"}
+		terms = []string{"structureStatus", "unresolvedTabCount", "invalidStepIdCount", "nextOffset", "draftCount", "unresolvedTab", "ruleCounts", "tabsById", "tabName", "stepId"}
 	case "set_web_fuzzer_sequence":
 		terms = []string{"entire Sequence", "deleted", "partial page", "unbound drafts", "stepId"}
 	case "get_web_fuzzer_tab":

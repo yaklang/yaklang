@@ -64,7 +64,29 @@ func getWebFuzzerTab(state *webFuzzerState, args webFuzzerReadArgs) (map[string]
 		return nil, err
 	}
 	includeRequest := boolArgumentDefault(args.IncludeRequest, true)
-	return map[string]any{"node": state.recordSummary(tab, includeRequest)}, nil
+	node := state.recordSummary(tab, includeRequest)
+	tab.addConfigSummary(node)
+	return map[string]any{"node": node}, nil
+}
+
+// Share the same metadata across the tab and Sequence views. Omit counts for a
+// missing configuration so clients can distinguish unknown from zero.
+func (tab *webFuzzerStoredItem) addConfigSummary(node map[string]any) {
+	config := tab.Item.PageParams
+	if config == nil {
+		return
+	}
+	params := 0
+	for _, p := range config.Params {
+		if p.Key != "" || p.Value != "" {
+			params++ // Ignore the empty row added by the editor.
+		}
+	}
+	node["ruleCounts"] = map[string]int{
+		"params": params, "extractors": len(config.Extractors), "matchers": len(config.Matchers),
+	}
+	node["hasHotPatchCode"] = config.HotPatchCode != ""
+	node["proxyCount"] = len(config.Proxy)
 }
 
 func getWebFuzzerGroup(state *webFuzzerState, args webFuzzerReadArgs) (map[string]any, error) {
