@@ -154,7 +154,7 @@ func (cfg *MCPServerConfig) ApplyConfig(s *MCPServer) {
 			delete(tools, toolName) // This name now belongs to a script.
 		}
 	}
-	s.server.SetInstructions(cfg.toolSetInstructions(tools))
+	cfg.registerToolSetGuides(s, tools)
 }
 
 type McpServerOption func(*MCPServerConfig) error

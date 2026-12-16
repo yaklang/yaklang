@@ -36,6 +36,23 @@
 | `list_web_fuzzer_sequences` | 列出有已保存步骤的分组，包含每组的步骤总数和草稿数 | 相同 |
 | `get_web_fuzzer_sequence` | 按保存顺序分页返回步骤、继承设置和当前页引用的标签摘要 | 相同 |
 
+### 客户端如何读取工具集指南
+
+当前服务使用带 `initialize` 握手的 MCP 协议。`initialize.instructions` 只提示文档的发现和读取方式。支持 [MCP Resources](https://modelcontextprotocol.io/specification/2025-11-25/server/resources) 的客户端可以通过 `resources/list` 发现指南，按需调用 `resources/read` 获取 Markdown 正文。
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "resources/read",
+  "params": {"uri": "yaklang://docs/toolsets/web_fuzzer.md"}
+}
+```
+
+正文位于 `result.contents[0].text`。CLI 和 gRPC 启动的服务均按当前模式和实际启用的工具生成指南，无需另开资源集。禁用或被同名工具覆盖的项不会出现在指南里。没有任何原工具可用时，指南不会注册，直接访问该 URI 也会失败。
+
+是否把正文交给模型由客户端决定。`tools/list` 保留各工具的用途、模式限制、参数说明和 JSON 示例。当前服务没有声明 [MCP Skills 扩展](https://skills.extensions.modelcontextprotocol.io/specification/beta/skills)。
+
 ## 修改工作区（15 个）
 
 这些工具只修改项目数据，不执行请求。Interactive 与共享编辑器的 Headless 都先锁定编辑并回写待保存内容，后端校验版本并提交，编辑器重新读取快照后解锁。独立 Headless 直接保存，返回 `uiSync=not_attached`。
@@ -108,7 +125,7 @@ MCP 会在 gRPC 请求中启用 `ReportStepStatus`。引擎等待所有分支结
 
 ## 实现和验证
 
-- [工具清单与模式绑定](web_fuzzer_tools.go)、[工具描述与焦点参数](web_fuzzer_mode.go)、[初始化说明](web_fuzzer_instructions.go)
+- [工具清单与模式绑定](web_fuzzer_tools.go)、[工具描述与焦点参数](web_fuzzer_mode.go)、[工具集指南注册](server_config_resource.go)、[Web Fuzzer 指南正文](web_fuzzer_instructions.go)
 - [通用参数](web_fuzzer_tool_options.go)、[工作区查询](web_fuzzer_read_tools.go)、[工作区编辑](web_fuzzer_edit_tools.go)、[序列](web_fuzzer_sequence_tools.go)、[执行与历史](web_fuzzer_execution_tools.go)
 - [工作区状态](web_fuzzer_state.go)、[存储](web_fuzzer_storage.go)、[写入与同步](web_fuzzer_handoff.go)、[序列模型](web_fuzzer_sequence_model.go)
 - [执行入口](web_fuzzer_execution.go)、[引擎执行](web_fuzzer_engine.go)、[结果汇总与任务查询](web_fuzzer_result.go)

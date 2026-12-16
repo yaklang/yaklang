@@ -29,7 +29,7 @@ func webFuzzerWriteContract(mode ServerMode) string {
 		"If persisted=true, uiSync=timeout or failed does not undo the commit."
 }
 
-// Clients that skip initialize.instructions still need the mode contract in tools/list.
+// Clients without resource support still need the mode contract in tools/list.
 func (spec webFuzzerToolSpec) description(mode ServerMode, description string, includeRevision bool) string {
 	prefix := ""
 	switch mode {
