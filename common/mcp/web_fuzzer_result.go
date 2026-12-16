@@ -62,6 +62,11 @@ func (report *webFuzzerRunResult) record(response *ypb.FuzzerResponse, step *web
 }
 
 func (report *webFuzzerRunResult) finish(run context.Context, executionErr error) (*mcp.CallToolResult, error) {
+	// A cancelled stream may close with a clean EOF, including after an
+	// error response. Do not report completion when the caller has cancelled.
+	if executionErr == nil {
+		executionErr = run.Err()
+	}
 	plan := report.plan
 	result := map[string]any{
 		"operation":         "completed",
