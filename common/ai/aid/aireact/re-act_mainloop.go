@@ -649,7 +649,7 @@ func (r *ReAct) ensureWorkDirectory(userInput string) {
 	yakit.UpdateAIAgentRuntimeWorkDir(cfg.GetDB(), cfg.GetRuntimeId(), dirPath, folderName)
 
 	// if we got a session title from LiteForge, persist title only when not initialized.
-	if !yakit.IsUnsetAISessionTitle(sessionTitle) && r.config.PersistentSessionId != "" && cfg.GetDB() != nil {
+	if sessionTitle != "" && r.config.PersistentSessionId != "" && cfg.GetDB() != nil {
 		updated, err := yakit.InitAISessionTitleIfNeeded(cfg.GetDB(), r.config.PersistentSessionId, sessionTitle)
 		if err != nil {
 			log.Warnf("init ai session title failed: %v", err)
@@ -662,7 +662,7 @@ func (r *ReAct) ensureWorkDirectory(userInput string) {
 				r.Emitter.EmitSessionTitle(sessionTitle)
 			}
 		}
-	} else if !yakit.IsUnsetAISessionTitle(sessionTitle) {
+	} else if sessionTitle != "" {
 		cfg.SetConfig("session_title", sessionTitle)
 		cfg.SetSessionTitle(sessionTitle)
 		cfg.SetConfig(sessionTitleGeneratedKey, true)
@@ -701,7 +701,7 @@ func (r *ReAct) ensureFallbackSessionTitle(userInput string, emit bool) string {
 		// Keep the first user input (or already-initialized title) intact.
 		if meta, err := yakit.GetAISessionMetaBySessionID(cfg.GetDB(), r.config.PersistentSessionId); err == nil && meta != nil {
 			existing := strings.TrimSpace(meta.Title)
-			if !yakit.IsUnsetAISessionTitle(existing) {
+			if existing != "" {
 				if cfg.GetConfigString("session_title", "") == "" {
 					cfg.SetConfig("session_title", existing)
 					r.config.SetSessionTitle(existing)
@@ -712,7 +712,7 @@ func (r *ReAct) ensureFallbackSessionTitle(userInput string, emit bool) string {
 		return ""
 	}
 
-	if existing := strings.TrimSpace(cfg.GetConfigString("session_title", "")); !yakit.IsUnsetAISessionTitle(existing) {
+	if existing := strings.TrimSpace(cfg.GetConfigString("session_title", "")); existing != "" {
 		return existing
 	}
 	cfg.SetConfig("session_title", fallbackTitle)
@@ -792,7 +792,7 @@ func (r *ReAct) ensureSessionTitle(userInput string) {
 			},
 			func(action *aicommon.Action) {
 				sessionTitle := strings.TrimSpace(action.GetString("session_title"))
-				if yakit.IsUnsetAISessionTitle(sessionTitle) {
+				if sessionTitle == "" {
 					return
 				}
 

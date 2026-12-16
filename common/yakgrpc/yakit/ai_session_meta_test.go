@@ -621,23 +621,6 @@ func TestInitAISessionFallbackTitleLifecycle(t *testing.T) {
 	got, err = GetAISessionMetaBySessionID(db, sessionID)
 	require.NoError(t, err)
 	require.Equal(t, "SQL 注入漏洞排查", got.Title)
-
-	// 5. Legacy rows that still store "<未命名>" (title_initialized=false) also upgrade cleanly.
-	const legacySessionID = "sess-legacy-placeholder"
-	require.NoError(t, db.Create(&schema.AISession{
-		SessionID:         legacySessionID,
-		Title:             legacyPlaceholderAISessionTitle,
-		TitleInitialized:  false,
-		RelatedRuntimeIDS: emptyRelatedRuntimeIDsJSON,
-	}).Error)
-	legacyTitle, updated, err := InitAISessionFallbackTitleIfNeeded(db, legacySessionID, "兼容历史未命名会话")
-	require.NoError(t, err)
-	require.True(t, updated)
-	require.Equal(t, "兼容历史未命名会话", legacyTitle)
-	legacyGot, err := GetAISessionMetaBySessionID(db, legacySessionID)
-	require.NoError(t, err)
-	require.Equal(t, "兼容历史未命名会话", legacyGot.Title)
-	require.False(t, legacyGot.TitleInitialized)
 }
 
 func TestRegisterAIAgentSessionLeavesTitleUninitialized(t *testing.T) {

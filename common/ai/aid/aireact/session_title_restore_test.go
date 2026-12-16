@@ -30,17 +30,15 @@ func TestRestoreInitializedSessionTitleIgnoresPlaceholder(t *testing.T) {
 	)
 	react := &ReAct{config: cfg, Emitter: cfg.Emitter}
 
-	for _, rawTitle := range []string{"", "<未命名>"} {
-		restored := react.restoreInitializedSessionTitle(&schema.AISession{
-			Title:            rawTitle,
-			TitleInitialized: false,
-		})
+	restored := react.restoreInitializedSessionTitle(&schema.AISession{
+		Title:            "",
+		TitleInitialized: false,
+	})
 
-		require.False(t, restored)
-		require.Empty(t, cfg.GetConfigString("session_title", ""))
-		require.False(t, cfg.GetConfigBool(sessionTitleGeneratedKey))
-		require.Empty(t, emittedTitles)
-	}
+	require.False(t, restored)
+	require.Empty(t, cfg.GetConfigString("session_title", ""))
+	require.False(t, cfg.GetConfigBool(sessionTitleGeneratedKey))
+	require.Empty(t, emittedTitles)
 }
 
 func TestRestoreInitializedSessionTitlePublishesDurableTitle(t *testing.T) {

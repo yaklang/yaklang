@@ -509,32 +509,26 @@ func NewReAct(opts ...aicommon.ConfigOption) (*ReAct, error) {
 
 // restoreInitializedSessionTitle restores a persisted session title into the
 // runtime config.
-//   - Durable titles (TitleInitialized=true) mark sessionTitleGeneratedKey so
-//     AI title summarization will not overwrite them.
+//   - Empty titles are ignored.
 //   - Provisional fallback titles (TitleInitialized=false, non-empty) are
 //     restored into runtime config without marking sessionTitleGeneratedKey, so
 //     later AI summarization (e.g. after switching to multi-model mode) can still
 //     replace them.
-//   - Empty titles (and legacy "<未命名>" rows with TitleInitialized=false) are
-//     ignored completely.
+//   - Durable titles (TitleInitialized=true) mark sessionTitleGeneratedKey and
+//     emit the title so AI summarization will not overwrite them.
 func (r *ReAct) restoreInitializedSessionTitle(meta *schema.AISession) bool {
 	if r == nil || r.config == nil || meta == nil {
 		return false
 	}
 	title := strings.TrimSpace(meta.Title)
-	if !meta.TitleInitialized {
-		if yakit.IsUnsetAISessionTitle(title) {
-			return false
-		}
-		r.config.SetConfig("session_title", title)
-		r.config.SetSessionTitle(title)
-		return false
-	}
 	if title == "" {
 		return false
 	}
 	r.config.SetConfig("session_title", title)
 	r.config.SetSessionTitle(title)
+	if !meta.TitleInitialized {
+		return false
+	}
 	r.config.SetConfig(sessionTitleGeneratedKey, true)
 	if r.Emitter != nil {
 		r.Emitter.EmitSessionTitle(title)

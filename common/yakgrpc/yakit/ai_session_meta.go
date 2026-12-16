@@ -17,23 +17,15 @@ import (
 )
 
 const aiSessionMetaMigrationKey = "yakit.ai_session_meta.migrated.v1"
-const legacyPlaceholderAISessionTitle = "<未命名>"
 const fallbackAISessionTitleMaxRunes = 50
 const emptyRelatedRuntimeIDsJSON = "[]"
-
-// IsUnsetAISessionTitle reports whether title is empty or holds the legacy
-// "<未命名>" placeholder from older database rows.
-func IsUnsetAISessionTitle(title string) bool {
-	trimmed := strings.TrimSpace(title)
-	return trimmed == "" || trimmed == legacyPlaceholderAISessionTitle
-}
 
 // FormatFallbackAISessionTitle normalizes and truncates raw user input into a
 // concise display title suitable as a provisional fallback when AI title
 // summarization is disabled, skipped, or fails.
 func FormatFallbackAISessionTitle(userInput string) string {
 	normalized := normalizeTitle(userInput)
-	if IsUnsetAISessionTitle(normalized) {
+	if normalized == "" {
 		return ""
 	}
 	return truncateTitle(normalized, fallbackAISessionTitleMaxRunes)
@@ -780,7 +772,7 @@ func IsAISessionTitleInitialized(db *gorm.DB, sessionID string) (bool, error) {
 
 // InitAISessionFallbackTitleIfNeeded writes a provisional title derived from
 // the first user input only when the session has not yet been initialized and
-// still has no title (empty, or legacy "<未命名>" from older rows).
+// still has an empty title.
 //
 // It intentionally keeps title_initialized=false so that:
 //   - subsequent turns do not overwrite the first user input fallback, and
@@ -801,8 +793,8 @@ func InitAISessionFallbackTitleIfNeeded(db *gorm.DB, sessionID, userInput string
 
 	result := db.Model(&schema.AISession{}).
 		Where(
-			"session_id = ? AND (title_initialized = ? OR title_initialized IS NULL) AND (title = '' OR title IS NULL OR title = ?)",
-			sessionID, false, legacyPlaceholderAISessionTitle,
+			"session_id = ? AND (title_initialized = ? OR title_initialized IS NULL) AND (title = '' OR title IS NULL)",
+			sessionID, false,
 		).
 		Updates(map[string]any{
 			"title":             title,
