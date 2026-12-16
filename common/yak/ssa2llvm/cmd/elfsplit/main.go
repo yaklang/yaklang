@@ -1409,6 +1409,11 @@ func buildModulePackageMap(modules []string) map[string][]string {
 			"github.com/yaklang/yaklang/common/yak/antlr4yak",
 			"github.com/yaklang/yaklang/common/yak/antlr4go",
 			"github.com/yaklang/yaklang/common/yak/antlr4c",
+			// Shared ANTLR prediction/error helpers called from parser init()
+			// (adaptive_predict.go) in the ssafront parsers above. Without an
+			// explicit entry here, it falls back to the "ai" group via
+			// common/yak and fails the ssafront -> ai init-leak check.
+			"github.com/yaklang/yaklang/common/yak/antlr4util",
 			"github.com/yaklang/yaklang/common/yak/go2ssa",
 			"github.com/yaklang/yaklang/common/yak/c2ssa",
 			"github.com/yaklang/yaklang/common/yak/yak2ssa",

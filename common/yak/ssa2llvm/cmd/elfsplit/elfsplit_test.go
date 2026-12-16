@@ -317,3 +317,43 @@ func TestJavaJiveGroupedInSharedNet(t *testing.T) {
 		t.Errorf("matchModule(javajive/serialization) without sharednet = %q, want %q", got, "shared")
 	}
 }
+
+func TestAntlr4UtilGroupedInSSAFront(t *testing.T) {
+	// Parser init() in ssafront languages calls antlr4util.BindPredictionDecisions.
+	// Keeping antlr4util in ssafront prevents it from falling back to "ai" via
+	// common/yak and breaking the staticanalyze tier init-leak check, while ai's
+	// own callers (e.g. csharp/parser) still keep ssafront transitively via ssa.
+	m := buildModulePackageMap([]string{"ai", "ssa", "ssafront", "shared", "sharednet"})
+	callee := "github.com/yaklang/yaklang/common/yak/antlr4util.bindPredictionDecisions"
+	if got := matchModule(classifyPackage(callee), m); got != "ssafront" {
+		t.Fatalf("matchModule(%q) = %q, want %q", callee, got, "ssafront")
+	}
+
+	callers := []string{
+		"github.com/yaklang/yaklang/common/yak/antlr4c/parser.init.0",
+		"github.com/yaklang/yaklang/common/yak/antlr4go/parser.init.0",
+		"github.com/yaklang/yaklang/common/yak/antlr4yak/parser.init.0",
+		"github.com/yaklang/yaklang/common/yak/java/parser.init.0",
+		"github.com/yaklang/yaklang/common/yak/php/parser.init.0",
+		"github.com/yaklang/yaklang/common/yak/python/parser.init.0",
+		"github.com/yaklang/yaklang/common/yak/csharp/parser.init.0",
+	}
+	placements := make([]codePlacement, 0, len(callers)+1)
+	placements = append(placements, codePlacement{
+		name:   callee,
+		module: matchModule(classifyPackage(callee), m),
+	})
+	for _, caller := range callers {
+		placements = append(placements, codePlacement{
+			name:   caller,
+			module: matchModule(classifyPackage(caller), m),
+		})
+	}
+	g := newCallGraph(len(placements))
+	for i := 1; i < len(placements); i++ {
+		g.addReference(placements, i, 0)
+	}
+	if leaks := g.initLeaks(placements); len(leaks) != 0 {
+		t.Fatalf("unexpected init leaks for antlr4util callers: %v", formatInitLeaks(leaks))
+	}
+}
