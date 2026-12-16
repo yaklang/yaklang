@@ -109,7 +109,7 @@ MCP 会在 gRPC 请求中启用 `ReportStepStatus`。引擎等待所有分支结
 ## 实现和验证
 
 - [模式说明与焦点参数](web_fuzzer_mode.go)、[工具注册](web_fuzzer_tools.go)
-- [工作区写入和同步](web_fuzzer_handoff.go)、[引擎执行](web_fuzzer_engine.go)、[Yakit 标签执行和任务查询](web_fuzzer_tab.go)
+- [工作区写入和同步](web_fuzzer_handoff.go)、[引擎执行](web_fuzzer_engine.go)、[Yakit 标签执行](web_fuzzer_execution.go)、[任务查询](web_fuzzer_result.go)
 - [gRPC 启动](../yakgrpc/grpc_mcp.go)、[CLI 启动](command.go)
 - [MCP 协议测试](web_fuzzer_tool_documentation_test.go)、[工作区交接测试](web_fuzzer_handoff_test.go)、[CLI 测试](command_stdio_integration_test.go)
 - [序列状态测试](web_fuzzer_sequence_result_test.go)、[切换项目测试](web_fuzzer_project_test.go)
