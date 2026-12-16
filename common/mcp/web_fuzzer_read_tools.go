@@ -92,11 +92,13 @@ func getWebFuzzerTabOptions() []mcp.ToolOption {
 			"Read one tab and common settings without sending a request. Returns node with tabId, " +
 				"name, parent groupId ('0' for root), sort, requestLine and isHttps, plus settings when " +
 				"includeRequest=true. includeExtractors=true returns the saved extractor definitions independently of includeRequest. " +
-				"Extractor definitions are omitted by default. Variable definitions and matchers are omitted even if " +
-				"configured. A missing ID or a group ID is an error. " + webFuzzerRuleSummary +
+				"Use includeParams/includeMatchers/includeSettings for variable definitions, matcher groups and saved advanced settings. Definitions are omitted by default. A missing ID or a group ID is an error. " + webFuzzerRuleSummary +
 				" proxyCount and hasHotPatchCode are also available with includeRequest=false." + webFuzzerReadContext,
 		),
 		webFuzzerRequiredTabID(),
+		mcp.WithBool("includeParams", mcp.Default(false), mcp.Description("Return node.params variable definitions, including values and types. [] means none; omitted if tab configuration is missing.")),
+		mcp.WithBool("includeMatchers", mcp.Default(false), mcp.Description("Return node.matchers in the Yakit group/condition format. [] means none; omitted if tab configuration is missing.")),
+		mcp.WithBool("includeSettings", mcp.Default(false), mcp.Description("Return node.settings with saved advanced overrides, using the write schema. Missing fields use editor/engine/profile defaults; reading does not execute code.")),
 		mcp.WithBool("includeExtractors", mcp.Default(false), mcp.Description("Return node.extractors in the saved Yakit format, including expressions. [] means no saved rules. Absent means tab configuration is missing. Reading rules does not execute them.")),
 		mcp.WithBool("includeRequest",
 			mcp.Description(

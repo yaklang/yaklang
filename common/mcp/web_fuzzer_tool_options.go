@@ -66,6 +66,7 @@ func webFuzzerTabName() mcp.ToolOption {
 func webFuzzerNewTabOptions() []mcp.ToolOption {
 	return []mcp.ToolOption{
 		webFuzzerExtractorsOption(),
+		webFuzzerParamsOption(), webFuzzerMatchersOption(), webFuzzerSettingsOption(),
 		mcp.WithString("request",
 			mcp.Description(
 				"Complete non-empty HTTP request, including request line, Host header and CRLF header/body "+
@@ -105,7 +106,7 @@ func webFuzzerNewTabOptions() []mcp.ToolOption {
 		mcp.WithString("hotPatchCode",
 			mcp.Description(
 				"Optional Yak source code stored with this tab, not a file path; applied by Yakit when the tab "+
-					"executes",
+					"executes. Set settings.disableHotPatch=false to enable it",
 			)),
 		mcp.WithString("actualAddr",
 			mcp.Description(

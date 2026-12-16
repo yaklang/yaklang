@@ -19,6 +19,9 @@ type webFuzzerReadArgs struct {
 	GroupID           string
 	IncludeRequest    *bool
 	IncludeExtractors bool
+	IncludeParams     bool
+	IncludeMatchers   bool
+	IncludeSettings   bool
 
 	Scope        string
 	TabIDs       []string
@@ -74,6 +77,32 @@ func getWebFuzzerTab(state *webFuzzerState, args webFuzzerReadArgs) (map[string]
 		}
 		node["extractors"] = rules
 	}
+	if tab.Item.PageParams != nil {
+		if args.IncludeParams {
+			items := make([]yakit.WebFuzzerParamItem, 0)
+			for _, p := range tab.Item.PageParams.Params {
+				if p.Key != "" || p.Value != "" {
+					items = append(items, p)
+				}
+			}
+			node["params"] = items
+		}
+		if args.IncludeMatchers {
+			items := tab.Item.PageParams.Matchers
+			if items == nil {
+				items = []json.RawMessage{}
+			}
+			node["matchers"] = items
+		}
+		if args.IncludeSettings {
+			settings, err := savedWebFuzzerSettings(tab.Config.Config)
+			if err != nil {
+				return nil, err
+			}
+			node["settings"] = settings
+		}
+	}
+
 	return map[string]any{"node": node}, nil
 }
 
