@@ -25,15 +25,6 @@ type MCPToolSetCatalogEntry struct {
 
 const webFuzzerToolSetName = "web_fuzzer"
 
-// Older CLI and Yakit profiles used the standalone tool name for the entire
-// set. Resolve that spelling only for set selectors, never for tool calls.
-func canonicalToolSetName(name string) string {
-	if name == "http_fuzzer" {
-		return webFuzzerToolSetName
-	}
-	return name
-}
-
 // mcpToolSetCatalog is the authoritative inventory and default-startup classification.
 // Order mirrors legacy registration order in MCPCommandUsage.
 var mcpToolSetCatalog = []MCPToolSetCatalogEntry{
@@ -87,7 +78,6 @@ func MCPToolSetCatalog() []MCPToolSetCatalogEntry {
 
 // MCPToolSetTierOf returns the catalog tier for a tool set, or false if unknown.
 func MCPToolSetTierOf(name string) (MCPToolSetTier, bool) {
-	name = canonicalToolSetName(name)
 	for _, entry := range mcpToolSetCatalog {
 		if entry.Name == name {
 			return entry.Tier, true
@@ -149,7 +139,7 @@ var DefaultMCPResourceSets = []string{
 
 // ToolNamesInSet returns sorted tool names registered under a tool set.
 func ToolNamesInSet(setName string) []string {
-	set, ok := globalToolSets[canonicalToolSetName(setName)]
+	set, ok := globalToolSets[setName]
 	if !ok {
 		return nil
 	}

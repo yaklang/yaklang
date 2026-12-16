@@ -58,43 +58,47 @@ func TestDefaultMCPToolCount_IsReasonable(t *testing.T) {
 	// The original budget of 55 included 9 HTTP Fuzzer tools. The workspace
 	// now includes Sequence metadata tools. Keep the budget for unrelated sets unchanged.
 	const otherToolsBudget = 55 - 9
-	webFuzzerTools := ToolNamesInSet("web_fuzzer")
-	require.Len(t, webFuzzerTools, 20)
+	webFuzzerTools := ToolNamesInSet(webFuzzerToolSetName)
+	require.Len(t, webFuzzerTools, len(webFuzzerCatalog))
 	require.LessOrEqual(t, count-len(webFuzzerTools), otherToolsBudget)
 }
 
 func TestWebFuzzerToolSetSelectors(t *testing.T) {
-	const current, legacy = "web_fuzzer", "http_fuzzer"
-	require.Contains(t, DefaultMCPToolSets, current)
-	require.NotContains(t, AllMCPToolSetNames(), legacy)
-	require.True(t, IsDefaultMCPToolSet(legacy))
-	names := ToolNamesInSet(current)
-	require.Equal(t, names, ToolNamesInSet(legacy))
-	require.Contains(t, names, "http_fuzzer")
-	require.NotContains(t, names, "web_fuzzer")
+	const setName, toolName = "web_fuzzer", "http_fuzzer"
+	require.Contains(t, DefaultMCPToolSets, setName)
+	require.NotContains(t, AllMCPToolSetNames(), toolName)
+	_, ok := MCPToolSetTierOf(toolName)
+	require.False(t, ok)
+	require.Nil(t, ToolNamesInSet(toolName))
+	for _, option := range []McpServerOption{WithEnableToolSet(toolName), WithDisableToolSet(toolName)} {
+		_, err := NewMCPServer(option)
+		require.ErrorContains(t, err, "undefined tool set: http_fuzzer")
+	}
+
+	names := ToolNamesInSet(setName)
+	require.Contains(t, names, toolName)
+	require.NotContains(t, names, setName)
+	srv, err := NewMCPServer(WithEnableToolSet(setName))
+	require.NoError(t, err)
+	enabled := listToolNamesFromMCPServer(t, srv)
+	require.Len(t, enabled, len(names))
 	for _, name := range names {
 		owner, ok := BuiltinToolSetOf(name)
 		require.True(t, ok)
-		require.Equal(t, current, owner)
+		require.Equal(t, setName, owner)
+		require.Contains(t, enabled, name)
 	}
-	for _, selector := range []string{current, legacy} {
-		srv, err := NewMCPServer(WithEnableToolSet(selector))
-		require.NoError(t, err)
-		enabled := listToolNamesFromMCPServer(t, srv)
-		require.Len(t, enabled, len(names))
-		for _, name := range names {
-			require.Contains(t, enabled, name)
-		}
-		srv, err = NewMCPServer(WithEnableDefaultToolSets(), WithDisableToolSet(selector))
-		require.NoError(t, err)
-		filtered := listToolNamesFromMCPServer(t, srv)
-		for _, name := range names {
-			require.NotContains(t, filtered, name)
-		}
-	}
-	srv, err := NewMCPServer(WithEnableTool("http_fuzzer"))
+
+	srv, err = NewMCPServer(WithEnableDefaultToolSets(), WithDisableToolSet(setName))
 	require.NoError(t, err)
-	require.Equal(t, map[string]struct{}{"http_fuzzer": {}}, listToolNamesFromMCPServer(t, srv))
+	filtered := listToolNamesFromMCPServer(t, srv)
+	for _, name := range names {
+		require.NotContains(t, filtered, name)
+	}
+
+	srv, err = NewMCPServer(WithEnableTool(toolName))
+	require.NoError(t, err)
+	require.Equal(t, map[string]struct{}{toolName: {}}, listToolNamesFromMCPServer(t, srv))
 }
 
 func TestBuiltinToolSetOf_DefaultTier(t *testing.T) {
