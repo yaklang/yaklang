@@ -170,7 +170,68 @@ func TestQueryWebFuzzerExecutionResultReturnsResponseMetadataWithoutBody(t *test
 	metadata := responses[0].(map[string]any)
 	require.EqualValues(t, 201, metadata["statusCode"])
 	require.EqualValues(t, 42, metadata["durationMs"])
+	require.Equal(t, true, metadata["ok"])
+	require.EqualValues(t, len(response.Content), metadata["storedBytes"])
+	require.NotContains(t, result, "nextAfterResponseId")
 	require.NotContains(t, metadata, "body")
+}
+
+func TestWebFuzzerHistoryPages(t *testing.T) {
+	srv, ctx := newWebFuzzerToolTestServer(t)
+	db := srv.getProjectDatabase()
+	// The saved count can differ from the number of rows available to a reader.
+	task := &schema.WebFuzzerTask{
+		Ok: true, HTTPFlowTotal: 7, HTTPFlowSuccessCount: 6, HTTPFlowFailedCount: 1,
+		RawFuzzTaskRequest: "private task settings",
+	}
+	require.NoError(t, db.Create(task).Error)
+	t.Cleanup(func() { _ = db.Delete(task).Error })
+	summary, err := yakit.GetWebFuzzerTaskSummary(db, int(task.ID))
+	require.NoError(t, err)
+	require.Empty(t, summary.RawFuzzTaskRequest)
+	other := &schema.WebFuzzerTask{Ok: true, HTTPFlowTotal: 1}
+	require.NoError(t, db.Create(other).Error)
+	t.Cleanup(func() { _ = db.Delete(other).Error })
+	add := func(taskID uint) uint {
+		t.Helper()
+		row := &schema.WebFuzzerResponse{
+			WebFuzzerTaskId: int(taskID), Content: "测试内容", Request: "private", Payload: "private",
+			StatusCode: 200, OK: true,
+		}
+		require.NoError(t, db.Create(row).Error)
+		t.Cleanup(func() { _ = db.Delete(row).Error })
+		return row.ID
+	}
+	first := add(task.ID)
+	add(other.ID) // A gap in response IDs must not change the page boundary.
+	middle, last := add(task.ID), add(task.ID)
+	const name = "query_web_fuzzer_execution_result"
+	page := func(after uint) map[string]any {
+		t.Helper()
+		return invokeWebFuzzerTool(t, ctx, srv, name, map[string]any{"taskId": task.ID, "limit": 2, "afterResponseId": after})
+	}
+	a := page(0)
+	require.EqualValues(t, 7, a["totalResponses"])
+	require.EqualValues(t, 6, a["successResponses"])
+	require.EqualValues(t, 1, a["failedResponses"])
+	require.EqualValues(t, 2, a["returnedResponses"])
+	require.EqualValues(t, first, a["responses"].([]any)[0].(map[string]any)["responseId"])
+	require.EqualValues(t, middle, a["nextAfterResponseId"])
+	b := page(middle)
+	require.EqualValues(t, 1, b["returnedResponses"])
+	require.NotContains(t, b, "nextAfterResponseId")
+	row := b["responses"].([]any)[0].(map[string]any)
+	require.EqualValues(t, last, row["responseId"])
+	require.EqualValues(t, len("测试内容"), row["storedBytes"])
+	for _, key := range []string{"request", "content", "payload", "body"} {
+		require.NotContains(t, row, key)
+	}
+	require.Equal(t, []any{}, page(last)["responses"])
+	for _, args := range []map[string]any{{"limit": 0}, {"limit": 101}, {"afterResponseId": -1}} {
+		args["taskId"] = task.ID
+		_, err := InvokeBuiltinTool(ctx, srv, name, args)
+		require.Error(t, err)
+	}
 }
 
 func TestWebFuzzerGroupToolSchemaEncouragesConciseColoredGroups(t *testing.T) {
