@@ -30,14 +30,17 @@ func TestWebFuzzerSequenceMetadata(t *testing.T) {
 	const rename = "rename_web_fuzzer_sequence_step"
 	const clear = "clear_web_fuzzer_sequence"
 	require.Empty(t, read(list, nil)["items"])
-	require.Equal(t, []any{}, read(get, group)["steps"])
+	empty := read(get, group)
+	require.Equal(t, []any{}, empty["steps"])
+	require.Equal(t, "empty", empty["structureStatus"])
 	rev, err := yakit.SaveWebFuzzerSequence(ctx, db, nil, draft, 0)
 	require.NoError(t, err)
 	before := snapshot()
 	page := read(list, map[string]any{"offset": 1, "limit": 1})
 	require.EqualValues(t, 2, page["total"])
 	require.Equal(t, rev, page["workspaceRevision"])
-	require.Equal(t, []any{map[string]any{"groupId": "h-group", "groupName": "Other", "stepCount": float64(1), "draftCount": float64(0)}}, page["items"])
+	require.Equal(t, []any{map[string]any{"groupId": "h-group", "groupName": "Other", "stepCount": float64(1), "draftCount": float64(0),
+		"structureStatus": "bound", "invalidStepIdCount": float64(0), "unresolvedTabCount": float64(0)}}, page["items"])
 	require.NotContains(t, page, "nextOffset")
 	details := read(get, map[string]any{"groupId": "g-group", "offset": 1, "limit": 1})
 	require.EqualValues(t, 2, details["stepCount"])
@@ -87,7 +90,8 @@ func TestWebFuzzerSequenceReviewPages(t *testing.T) {
 	require.NoError(t, yakit.SaveWebFuzzerLiveCache(db, `[
 		{"id":"g-group","groupId":"0","verbose":"Review"},
 		{"id":"a","groupId":"g-group","verbose":"Current","pageParams":{
-			"request":"private-request","params":[{"Key":"","Value":""},{"Key":"private-key","Value":"private-value"}],
+			"request":"GET / HTTP/1.1\r\n\r\nprivate-request","params":[{"Key":"","Value":""},{"Key":"private-key","Value":"private-value"}],
+			"proxy":["private-proxy"],"hotPatchCode":"private-code",
 			"extractors":[{"Name":"private-rule"}],"matchers":[{},{}]}},
 		{"id":"h-group","groupId":"0"},
 		{"id":"b","groupId":"h-group","verbose":"Other tab"}
@@ -112,6 +116,9 @@ func TestWebFuzzerSequenceReviewPages(t *testing.T) {
 	first := get(0)
 	require.Equal(t, rev, first["workspaceRevision"])
 	require.EqualValues(t, 4, first["stepCount"])
+	require.Equal(t, "invalid", first["structureStatus"], "cross-group reference on the second page")
+	require.EqualValues(t, 1, first["unresolvedTabCount"])
+	require.Equal(t, first["structureStatus"], list["items"].([]any)[0].(map[string]any)["structureStatus"])
 	require.EqualValues(t, 1, first["draftCount"], "count drafts on later pages too")
 	require.EqualValues(t, 2, first["nextOffset"])
 	steps := first["steps"].([]any)
@@ -127,8 +134,17 @@ func TestWebFuzzerSequenceReviewPages(t *testing.T) {
 	require.Len(t, tabs, 1)
 	tab := tabs["a"].(map[string]any)
 	require.Equal(t, "Current", tab["tabName"])
+	single := invokeWebFuzzerTool(t, ctx, srv, "get_web_fuzzer_tab", map[string]any{"tabId": "a", "includeRequest": false})["node"].(map[string]any)
+	require.Equal(t, tab["ruleCounts"], single["ruleCounts"])
+	require.NotContains(t, single, "request")
+	for _, summary := range []map[string]any{tab, single} {
+		require.EqualValues(t, 1, summary["proxyCount"])
+		require.Equal(t, true, summary["hasHotPatchCode"])
+		require.NotContains(t, summary, "hotPatchCode")
+		require.NotContains(t, summary, "proxy")
+	}
 	require.Equal(t, map[string]any{"params": float64(1), "extractors": float64(1), "matchers": float64(2)}, tab["ruleCounts"])
-	encoded, err := json.Marshal(first)
+	encoded, err := json.Marshal([]any{first, single})
 	require.NoError(t, err)
 	require.NotContains(t, string(encoded), "private-")
 	last := get(2)
@@ -139,6 +155,19 @@ func TestWebFuzzerSequenceReviewPages(t *testing.T) {
 		map[string]any{"stepId": "four", "name": "Moved", "tabId": "b"},
 	}, last["steps"])
 	require.Equal(t, map[string]any{"b": map[string]any{"unresolvedTab": true}}, last["tabsById"])
+}
+
+func TestWebFuzzerSequenceStructureInvalidIDs(t *testing.T) {
+	rows, err := savedSequences(`[{"groupId":"g","cacheData":[
+		{"id":"x","pageId":"","draft":true},{"id":"x","pageId":"","draft":true},
+		{"id":"","pageId":"","draft":true},{"id":"y","pageId":"","draft":true}
+	]}]`)
+	require.NoError(t, err)
+	summary := (&webFuzzerState{}).sequenceSummary(rows[0], "Review")
+	require.Equal(t, "invalid", summary["structureStatus"])
+	require.Equal(t, 3, summary["invalidStepIdCount"])
+	require.Equal(t, 4, summary["draftCount"])
+	require.Equal(t, 0, summary["unresolvedTabCount"])
 }
 
 func TestWebFuzzerSequenceAmbiguousIDs(t *testing.T) {

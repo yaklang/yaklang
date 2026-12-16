@@ -29,40 +29,57 @@ func (page sequencePage) bounds(total int) (int, int, error) {
 	return start, min(start+limit, total), nil
 }
 
-// Counts describe the whole saved sequence, including drafts outside this page.
-func (seq savedSequence) summary(groupName string) map[string]any {
-	drafts := 0
+// Inspect all saved rows, even when a page hides a draft or a broken reference.
+// "bound" says nothing about the validity of a request or previous results.
+func (state *webFuzzerState) sequenceSummary(seq savedSequence, groupName string) map[string]any {
+	drafts, unresolved, invalidIDs := 0, 0, 0
+	seen := make(map[string]int, len(seq.steps))
 	for _, step := range seq.steps {
+		seen[sequenceString(step, "id")]++
 		if isSequenceDraft(step) {
 			drafts++
+		} else if state.sequenceTab(seq.groupID, sequenceString(step, "pageId")) == nil {
+			unresolved++
 		}
+	}
+	for id, occurrences := range seen {
+		if strings.TrimSpace(id) == "" || occurrences > 1 {
+			invalidIDs += occurrences
+		}
+	}
+	status := "bound"
+	switch {
+	case len(seq.steps) == 0:
+		status = "empty"
+	case unresolved > 0 || invalidIDs > 0:
+		status = "invalid"
+	case drafts > 0:
+		status = "draft"
 	}
 	return map[string]any{
 		"groupId": seq.groupID, "groupName": groupName,
-		"stepCount": len(seq.steps), "draftCount": drafts,
+		"stepCount": len(seq.steps), "draftCount": drafts, "structureStatus": status,
+		"unresolvedTabCount": unresolved, "invalidStepIdCount": invalidIDs,
 	}
+}
+
+func (state *webFuzzerState) sequenceTab(groupID, tabID string) *webFuzzerStoredItem {
+	tab := state.ByID[tabID]
+	if tab == nil || tab.ParseErr != nil || tab.IsGroup || tab.Item.GroupID != groupID {
+		return nil
+	}
+	return tab
 }
 
 // Resolve the tab against the same snapshot as the step. The editor's cached
 // pageName can be stale. Never expose request contents or rule values here.
 func (state *webFuzzerState) sequenceTabSummary(groupID, tabID string) map[string]any {
-	tab, err := state.requireTab(tabID)
-	if err != nil || tab.Item.GroupID != groupID {
+	tab := state.sequenceTab(groupID, tabID)
+	if tab == nil {
 		return map[string]any{"unresolvedTab": true}
 	}
 	item := map[string]any{"tabName": tab.Item.Verbose}
-	if config := tab.Item.PageParams; config != nil {
-		params := 0
-		for _, p := range config.Params {
-			// Ignore the empty row added by the editor.
-			if p.Key != "" || p.Value != "" {
-				params++
-			}
-		}
-		item["ruleCounts"] = map[string]int{
-			"params": params, "extractors": len(config.Extractors), "matchers": len(config.Matchers),
-		}
-	}
+	tab.addConfigSummary(item)
 	return item
 }
 
@@ -137,7 +154,7 @@ func handleReadWebFuzzerSequences(single bool) ToolHandlerWrapperFunc {
 					if err != nil || len(seq.steps) == 0 {
 						continue
 					}
-					items = append(items, seq.summary(group.Item.Verbose))
+					items = append(items, state.sequenceSummary(seq, group.Item.Verbose))
 				}
 				start, end, err := page.bounds(len(items))
 				if err != nil {
@@ -160,7 +177,7 @@ func handleReadWebFuzzerSequences(single bool) ToolHandlerWrapperFunc {
 					break
 				}
 			}
-			for key, value := range seq.summary(group.Item.Verbose) {
+			for key, value := range state.sequenceSummary(seq, group.Item.Verbose) {
 				result[key] = value
 			}
 			if err := state.describeSequencePage(seq, page, result); err != nil {

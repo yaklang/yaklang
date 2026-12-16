@@ -89,7 +89,8 @@ func getWebFuzzerTabOptions() []mcp.ToolOption {
 		mcp.WithDescription(
 			"Read one tab and common settings without sending a request. Returns node with tabId, " +
 				"name, parent groupId ('0' for root), sort, requestLine and isHttps, plus settings when " +
-				"includeRequest=true. Variable definitions, extractors and matchers are omitted even if " +
+				"includeRequest=true. When available, ruleCounts, proxyCount and hasHotPatchCode summarize " +
+				"the saved configuration even with includeRequest=false. Variable definitions, extractors and matchers are omitted even if " +
 				"configured. A missing ID or a group ID is an error." + webFuzzerReadContext,
 		),
 		webFuzzerRequiredTabID(),
