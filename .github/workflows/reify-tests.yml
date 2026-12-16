@@ -88,7 +88,10 @@ jobs:
       - name: Run the reify suite
         # scripts/ssa-test.sh with arguments forwards to go test and sets an
         # isolated YAKIT_HOME, which is the repository's test entry point.
-        run: ./scripts/ssa-test.sh -count=1 -timeout 20m ./common/yak/reify/...
+        # Also run common/yak/ssaapi/test/memory/lowir, the sole package outside
+        # common/yak/reify that imports reify, so reify-only PRs can safely skip
+        # Essential Tests without losing downstream coverage.
+        run: ./scripts/ssa-test.sh -count=1 -timeout 20m ./common/yak/reify/... ./common/yak/ssaapi/test/memory/lowir
 
       - name: Verify assembler-backed regression tests did not skip
         run: |

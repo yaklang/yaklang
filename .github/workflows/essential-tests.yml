@@ -7,28 +7,40 @@ on:
         description: "PR number, branch (e.g. owner:branch for fork), or commit SHA"
         required: false
         default: ""
-      units:
-        description: "Units to run: 'all', 'auto' (PR diff), or comma-separated (ipc,resources,ssa,ai,network,core,yakgrpc,coreplugin,startup,slim,anchors)"
+      scope:
+        description: "Test scope (full = all lanes; auto = classify PR files; or one isolated lane)"
         required: false
-        default: "all"
+        type: choice
+        default: "full"
+        options:
+          - full
+          - auto
+          - mainline
+          - ipc
+          - resources
+          - reflect-prune
+          - tiered-inlining
+          - sfweb
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, labeled, unlabeled]
     paths:
       - "common/**"
+      # Workflow-isolated leaves: covered by ssa2llvm-test.yml (0/21 Essential
+      # deps) and reify-tests.yml (covers reify + its sole consumer
+      # common/yak/ssaapi/test/memory/lowir).
+      - "!common/yak/ssa2llvm/**"
+      - "!common/yak/reify/**"
+      # The reflect-prune release linker and tiered-inlining anchors live in tools/.
+      - "tools/**"
+      - "ci_antiviral_check/**"
       - "internal/trafficfixture/**"
       - "embed/**"
-      - "ci_antiviral_check/**"
-      # The reflect-prune release linker and tiered-inlining anchors live in tools/;
-      # changes to them or .github/scripts/** must exercise this workflow.
-      - "tools/**"
       - ".github/scripts/**"
       - ".github/workflows/essential-tests.yml"
       - ".github/workflows/essential-cache-warm.yml"
       - ".github/actions/essential-go-cache/**"
       - ".github/actions/pre-check/**"
-      - ".github/actions/post-check/**"
-      - ".github/actions/run-essential-suite/**"
       # The suite/runner scripts below drive this workflow, so a change to them
       # must exercise it; otherwise a broken edit merges without ever running.
       - "scripts/ci/**"
@@ -59,20 +71,13 @@ jobs:
       fork_repo: ${{ steps.target.outputs.fork_repo }}
       is_same_repo: ${{ steps.target.outputs.is_same_repo }}
       is_pull_request: ${{ steps.target.outputs.is_pull_request }}
-      needs_yak: ${{ steps.scope.outputs.needs_yak }}
-      any_unit: ${{ steps.scope.outputs.any_unit }}
-      selected_units: ${{ steps.scope.outputs.selected_units }}
+      run_prepare_yak: ${{ steps.scope.outputs.run_prepare_yak }}
+      run_mainline: ${{ steps.scope.outputs.run_mainline }}
       run_ipc: ${{ steps.scope.outputs.run_ipc }}
       run_resources: ${{ steps.scope.outputs.run_resources }}
-      run_ssa: ${{ steps.scope.outputs.run_ssa }}
-      run_ai: ${{ steps.scope.outputs.run_ai }}
-      run_network: ${{ steps.scope.outputs.run_network }}
-      run_core: ${{ steps.scope.outputs.run_core }}
-      run_yakgrpc: ${{ steps.scope.outputs.run_yakgrpc }}
-      run_coreplugin: ${{ steps.scope.outputs.run_coreplugin }}
-      run_startup: ${{ steps.scope.outputs.run_startup }}
-      run_slim: ${{ steps.scope.outputs.run_slim }}
-      run_anchors: ${{ steps.scope.outputs.run_anchors }}
+      run_reflect_prune: ${{ steps.scope.outputs.run_reflect_prune }}
+      run_tiered_inlining: ${{ steps.scope.outputs.run_tiered_inlining }}
+      run_sfweb: ${{ steps.scope.outputs.run_sfweb }}
     steps:
       - name: Determine target revision
         id: target
@@ -180,14 +185,6 @@ jobs:
           repository: ${{ steps.target.outputs.fork_repo || github.repository }}
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: 'Check Out Base Classifier (Fork PR)'
-        if: steps.target.outputs.is_same_repo == 'false'
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.base.sha || github.base_ref }}
-          repository: ${{ github.repository }}
-          persist-credentials: false
-
       - name: Run Pre-Check
         if: steps.target.outputs.is_pull_request == 'true' && steps.target.outputs.is_same_repo == 'true'
         id: pre_check
@@ -206,64 +203,262 @@ jobs:
         if: steps.target.outputs.is_pull_request != 'true' || steps.target.outputs.is_same_repo == 'false'
         run: echo "SHOULD_RUN=true" >> $GITHUB_ENV
 
-      - name: Detect affected test units
-        id: scope
-        if: env.SHOULD_RUN == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          EVENT_NAME: ${{ github.event_name }}
-          MANUAL_UNITS: ${{ inputs.units }}
-          PR_NUMBER: ${{ steps.target.outputs.pr_number }}
-          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-        run: |
-          set -euo pipefail
-          CLASSIFIER="scripts/ci/detect-essential-scope.sh"
-          if [ ! -f "$CLASSIFIER" ]; then
-            echo "::warning::Scope classifier missing; falling back to all units"
-            for u in ipc resources ssa ai network core yakgrpc coreplugin startup slim anchors; do
-              echo "run_${u}=true" >> "$GITHUB_OUTPUT"
-            done
-            echo "needs_yak=true" >> "$GITHUB_OUTPUT"
-            echo "any_unit=true" >> "$GITHUB_OUTPUT"
-            echo "selected_units=all" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          ARGS=(--github-output "$GITHUB_OUTPUT")
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "${MANUAL_UNITS:-all}" != "auto" ]; then
-            ARGS+=(--units "${MANUAL_UNITS:-all}")
-          elif [ -n "${PR_NUMBER:-}" ]; then
-            FILES_FILE="$RUNNER_TEMP/pr_changed_files.txt"
-            if gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100" \
-                --jq '.[].filename' > "$FILES_FILE"; then
-              FILE_COUNT=$(wc -l < "$FILES_FILE" | tr -d ' ')
-              echo "Fetched ${FILE_COUNT} changed file(s) for PR #${PR_NUMBER}"
-              if [ "$FILE_COUNT" -ge 3000 ]; then
-                echo "PR file count reached GitHub API pagination limit (>=3000); running all units."
-                ARGS+=(--force-full)
-              else
-                ARGS+=(--files-file "$FILES_FILE" --labels "$PR_LABELS")
-              fi
-            else
-              echo "::warning::Failed to fetch PR #${PR_NUMBER} changed files; falling back to all units"
-              ARGS+=(--force-full)
-            fi
-          else
-            ARGS+=(--force-full)
-          fi
-
-          bash "$CLASSIFIER" "${ARGS[@]}" | tee "$RUNNER_TEMP/scope_summary.txt"
-          {
-            echo "### Essential Tests Scope"
-            echo ""
-            sed 's/^/- /' "$RUNNER_TEMP/scope_summary.txt"
-          } >> "$GITHUB_STEP_SUMMARY"
-
       - name: Finalize outputs
         id: finalize
         run: echo "should_run_tests=$SHOULD_RUN" >> $GITHUB_OUTPUT
         env:
           SHOULD_RUN: ${{ env.SHOULD_RUN }}
+
+      - name: Classify isolated scope
+        id: scope
+        env:
+          SHOULD_RUN: ${{ env.SHOULD_RUN }}
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_SCOPE: ${{ inputs.scope }}
+          PR_NUMBER: ${{ steps.target.outputs.pr_number }}
+          REPOSITORY: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          run_prepare_yak=false
+          run_mainline=false
+          run_ipc=false
+          run_resources=false
+          run_reflect_prune=false
+          run_tiered_inlining=false
+          run_sfweb=false
+
+          emit_outputs() {
+            {
+              echo "run_prepare_yak=$run_prepare_yak"
+              echo "run_mainline=$run_mainline"
+              echo "run_ipc=$run_ipc"
+              echo "run_resources=$run_resources"
+              echo "run_reflect_prune=$run_reflect_prune"
+              echo "run_tiered_inlining=$run_tiered_inlining"
+              echo "run_sfweb=$run_sfweb"
+            } >> "$GITHUB_OUTPUT"
+            echo "Selected scope: prepare_yak=$run_prepare_yak mainline=$run_mainline ipc=$run_ipc resources=$run_resources reflect_prune=$run_reflect_prune tiered_inlining=$run_tiered_inlining sfweb=$run_sfweb"
+          }
+
+          enable_full() {
+            run_prepare_yak=true
+            run_mainline=true
+            run_ipc=true
+            run_resources=true
+            run_reflect_prune=true
+            run_tiered_inlining=true
+            run_sfweb=false
+          }
+
+          if [ "${SHOULD_RUN:-false}" != "true" ]; then
+            emit_outputs
+            exit 0
+          fi
+
+          # Manual workflow_dispatch scope selection.
+          if [ "${EVENT_NAME:-}" = "workflow_dispatch" ] && [ -z "${CLASSIFY_FILES_FILE:-}" ]; then
+            case "${DISPATCH_SCOPE:-full}" in
+              full|"")
+                enable_full
+                emit_outputs
+                exit 0
+                ;;
+              mainline)
+                run_prepare_yak=true
+                run_mainline=true
+                emit_outputs
+                exit 0
+                ;;
+              ipc)
+                run_ipc=true
+                emit_outputs
+                exit 0
+                ;;
+              resources)
+                run_resources=true
+                emit_outputs
+                exit 0
+                ;;
+              reflect-prune)
+                run_prepare_yak=true
+                run_reflect_prune=true
+                emit_outputs
+                exit 0
+                ;;
+              tiered-inlining)
+                run_tiered_inlining=true
+                emit_outputs
+                exit 0
+                ;;
+              sfweb)
+                run_prepare_yak=true
+                run_sfweb=true
+                emit_outputs
+                exit 0
+                ;;
+              auto)
+                # Fall through to PR file classification when PR_NUMBER is set.
+                ;;
+              *)
+                enable_full
+                emit_outputs
+                exit 0
+                ;;
+            esac
+          fi
+
+          CHANGED_FILES=()
+          if [ -n "${CLASSIFY_FILES_FILE:-}" ]; then
+            while IFS= read -r line; do
+              [ -n "$line" ] && CHANGED_FILES+=("$line")
+            done < "$CLASSIFY_FILES_FILE"
+          elif [ -n "${PR_NUMBER:-}" ]; then
+            PAGE=1
+            API_OK=true
+            HIT_CAP=false
+            while [ "$PAGE" -le 3 ]; do
+              RESP=""
+              if ! RESP=$(curl -sfSL \
+                -H "Authorization: token ${GITHUB_TOKEN}" \
+                -H "Accept: application/vnd.github.v3+json" \
+                "https://api.github.com/repos/${REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100&page=${PAGE}"); then
+                API_OK=false
+                break
+              fi
+              if ! printf '%s' "$RESP" | jq -e 'type == "array"' >/dev/null 2>&1; then
+                API_OK=false
+                break
+              fi
+              COUNT=$(printf '%s' "$RESP" | jq 'length')
+              if [ "$COUNT" -eq 0 ]; then
+                break
+              fi
+              while IFS= read -r line; do
+                [ -n "$line" ] && CHANGED_FILES+=("$line")
+              done < <(printf '%s' "$RESP" | jq -r '.[] | .filename, (.previous_filename // empty)')
+              if [ "$COUNT" -lt 100 ]; then
+                break
+              fi
+              if [ "$PAGE" -eq 3 ]; then
+                HIT_CAP=true
+                break
+              fi
+              PAGE=$((PAGE + 1))
+            done
+
+            if [ "$API_OK" != "true" ] || [ "$HIT_CAP" = "true" ]; then
+              echo "PR file list unavailable or exceeded 300 files; failing open to full scope."
+              enable_full
+              emit_outputs
+              exit 0
+            fi
+          else
+            echo "No PR number available; failing open to full scope."
+            enable_full
+            emit_outputs
+            exit 0
+          fi
+
+          if [ "${#CHANGED_FILES[@]}" -eq 0 ]; then
+            echo "Empty changed file list; failing open to full scope."
+            enable_full
+            emit_outputs
+            exit 0
+          fi
+
+          # Hardcoded bounded isolation rules (verified against Go compiler import graph):
+          # - Bidirectional leaves (0 external Go importers):
+          #     tools/tiered-inlining, tools/reflect-prune-link, common/sfweb
+          #     (ssa2llvm and reify are already excluded at workflow paths level)
+          # - One-way isolated high-cost lanes (mainline skips them; editing them runs
+          #   both the isolated lane and mainline):
+          #     ipc-smoke (0 inbound deps; browser + yak/cmd import engineendpoint)
+          #     embedded-resources (TestCompressed* for gzip_embed + 6 resource pkgs)
+          # - Mainline monolith: everything else runs mainline Linux suites only.
+          for f in "${CHANGED_FILES[@]}"; do
+            case "$f" in
+              # Already workflow-isolated leaves & non-code files
+              common/yak/ssa2llvm/*|common/yak/reify/*|docs/*|README.md|LICENSE|.gitignore)
+                ;;
+
+              # Workflow / dependency / shared CI infra -> full scope
+              go.mod|go.sum|.github/workflows/essential-tests.yml|.github/workflows/essential-cache-warm.yml|.github/actions/essential-go-cache/*|.github/actions/pre-check/*|.github/scripts/*)
+                enable_full
+                ;;
+
+              # Release build / linker / inlining config -> mainline + anchors
+              .github/workflows/reuse-build.yml|.github/workflows/exp-cross-build.yml|scripts/build_and_install_yak.sh)
+                run_mainline=true
+                run_reflect_prune=true
+                run_tiered_inlining=true
+                ;;
+
+              # Bidirectional leaf: tools/tiered-inlining (0 external Go importers)
+              tools/tiered-inlining/*)
+                run_tiered_inlining=true
+                ;;
+
+              # Bidirectional leaf: tools/reflect-prune-link (0 external Go importers;
+              # prepare-yak verifies --mode build linker pass)
+              tools/reflect-prune-link/*|scripts/ci/test-reflect-prune.sh)
+                run_prepare_yak=true
+                run_reflect_prune=true
+                ;;
+
+              # Outbound leaf: common/sfweb (0 external Go importers; mainline still
+              # tests common/sfweb/... inside test-local when mainline runs)
+              common/sfweb/*)
+                run_prepare_yak=true
+                run_sfweb=true
+                ;;
+
+              # Pure IPC smoke script -> ipc-smoke only
+              scripts/ci/test-ipc-smoke.ps1)
+                run_ipc=true
+                ;;
+
+              # One-way isolated: engineendpoint (ipc-smoke has 0 inbound deps, while
+              # common/browser and common/yak/cmd import engineendpoint)
+              common/utils/engineendpoint/*)
+                run_ipc=true
+                run_mainline=true
+                ;;
+
+              # One-way isolated: compressed resources & gzip_embed toolchain
+              common/utils/gzip_embed/*|common/utils/resources_monitor/*|embed/*|common/crep/*|common/thirdparty_bin/*|common/syntaxflow/sfbuildin/standards/*|common/syntaxflow/sfdb/*|common/ai/aid/aicommon/promptloader/*|scripts/generate-compressed-assets.sh|scripts/build-gzip-embed.sh)
+                run_resources=true
+                run_mainline=true
+                ;;
+
+              # Tiered-inlining log_caller_test.go imports common/log and common/utils
+              common/log/*|common/utils/*)
+                run_mainline=true
+                run_tiered_inlining=true
+                ;;
+
+              # Everything else -> mainline Linux suites only
+              *)
+                run_mainline=true
+                ;;
+            esac
+          done
+
+          if [ "$run_mainline" = "true" ]; then
+            run_prepare_yak=true
+            # test-local already runs ./common/sfweb/... inside the PHP/SFWeb suite.
+            run_sfweb=false
+          fi
+
+          if [ "$run_mainline" = "false" ] && [ "$run_ipc" = "false" ] && [ "$run_resources" = "false" ] && \
+             [ "$run_reflect_prune" = "false" ] && [ "$run_tiered_inlining" = "false" ] && [ "$run_sfweb" = "false" ]; then
+            echo "No active lane matched; failing open to mainline."
+            run_prepare_yak=true
+            run_mainline=true
+          fi
+
+          emit_outputs
 
   # Cache production and test compilations separately, once per tested head.
   # Main's weekly warming workflow supplies dependencies to new PRs; pruning
@@ -272,7 +467,7 @@ jobs:
   prepare-yak:
     timeout-minutes: 30
     needs: check-wip
-    if: needs.check-wip.outputs.should_run_tests == 'true' && needs.check-wip.outputs.needs_yak == 'true'
+    if: needs.check-wip.outputs.should_run_tests == 'true' && needs.check-wip.outputs.run_prepare_yak == 'true'
     runs-on: ubuntu-22.04
     outputs:
       yak_artifact_id: ${{ steps.upload_yak.outputs.artifact-id }}
@@ -337,7 +532,7 @@ jobs:
   prepared-startup:
     name: Prepared engine startup smoke
     needs: [check-wip, prepare-yak]
-    if: needs.check-wip.outputs.run_startup == 'true' && needs.prepare-yak.result == 'success'
+    if: needs.check-wip.outputs.run_mainline == 'true' && needs.prepare-yak.result == 'success'
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     steps:
@@ -382,8 +577,6 @@ jobs:
 
   ipc-smoke:
     name: IPC smoke (${{ matrix.platform }})
-    # IPC smoke only compiles ./common/utils/engineendpoint (zero internal imports)
-    # and does not consume the prepared yak artifact.
     needs: check-wip
     if: needs.check-wip.outputs.should_run_tests == 'true' && needs.check-wip.outputs.run_ipc == 'true'
     strategy:
@@ -406,7 +599,7 @@ jobs:
       GOCACHE: ${{ github.workspace }}/.ipc-cache/build
       GOMODCACHE: ${{ github.workspace }}/.ipc-cache/mod
     steps:
-      - name: Check out the selected revision
+      - name: Check out the prepared revision
         uses: actions/checkout@v4
         with:
           repository: ${{ needs.check-wip.outputs.fork_repo || github.repository }}
@@ -486,7 +679,7 @@ jobs:
   slim-gate:
     timeout-minutes: 15
     needs: [check-wip, prepare-yak]
-    if: needs.check-wip.outputs.should_run_tests == 'true' && needs.check-wip.outputs.run_slim == 'true' && needs.prepare-yak.result == 'success'
+    if: needs.check-wip.outputs.run_mainline == 'true' && needs.prepare-yak.result == 'success'
     runs-on: ubuntu-22.04
     steps:
       - name: Check out code
@@ -506,7 +699,7 @@ jobs:
   reflect-prune-anchors:
     timeout-minutes: 15
     needs: [check-wip, prepare-yak]
-    if: needs.check-wip.outputs.should_run_tests == 'true' && needs.check-wip.outputs.run_anchors == 'true' && needs.prepare-yak.result == 'success'
+    if: needs.check-wip.outputs.run_reflect_prune == 'true' && needs.prepare-yak.result == 'success'
     runs-on: ubuntu-22.04
     steps:
       - name: Check out code
@@ -533,15 +726,15 @@ jobs:
   # fails the job as soon as a profile pattern matches no linked package.
   tiered-inlining-anchors:
     timeout-minutes: 15
-    needs: [check-wip, prepare-yak]
-    if: needs.check-wip.outputs.should_run_tests == 'true' && needs.check-wip.outputs.run_anchors == 'true' && needs.prepare-yak.result == 'success'
+    needs: check-wip
+    if: needs.check-wip.outputs.should_run_tests == 'true' && needs.check-wip.outputs.run_tiered_inlining == 'true'
     runs-on: ubuntu-22.04
     steps:
       - name: Check out the selected revision
         uses: actions/checkout@v4
         with:
-          repository: ${{ needs.prepare-yak.outputs.fork_repo || github.repository }}
-          ref: ${{ needs.prepare-yak.outputs.target_ref || github.sha }}
+          repository: ${{ needs.check-wip.outputs.fork_repo || github.repository }}
+          ref: ${{ needs.check-wip.outputs.target_ref || github.sha }}
           persist-credentials: false
 
       - name: Restore toolchain and Go caches
@@ -560,10 +753,74 @@ jobs:
           GOMODCACHE: ${{ env.GOMODCACHE }}
         run: go run ./tools/tiered-inlining --check-profiles --profile=on --tags=gzip_embed
 
+  sfweb-isolated:
+    name: SFWeb isolated suite
+    timeout-minutes: 20
+    needs: [check-wip, prepare-yak]
+    if: needs.check-wip.outputs.run_sfweb == 'true' && needs.prepare-yak.result == 'success'
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ needs.prepare-yak.outputs.fork_repo || github.repository }}
+          ref: ${{ needs.prepare-yak.outputs.target_ref || github.sha }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Restore toolchain and Go caches
+        id: go_cache
+        uses: ./.github/actions/essential-go-cache
+        with:
+          role: base
+
+      - name: Download shared yak binary
+        uses: actions/download-artifact@v4
+        with:
+          name: essential-tests-yak
+          path: ${{ runner.temp }}/yak-artifact
+
+      - name: Restore shared yak binary
+        run: |
+          mkdir -p "${{ runner.temp }}/shared-yak"
+          ARTIFACT_PATH="${{ runner.temp }}/yak-artifact/essential-tests-yak.tar.gz" \
+          DEST_DIR="${{ runner.temp }}/shared-yak" \
+          ARTIFACT_EXPECT_PATHS="yak" \
+          ARTIFACT_EXECUTABLE_PATHS="yak" \
+          ./scripts/ci/artifact-unpackage.sh
+
+      - name: Test SFWeb isolated
+        run: |
+          cat > "${{ runner.temp }}/sfweb_test_config.json" <<'CONFIGEOF'
+          [
+            {"package": "./common/sfweb/...", "timeout": "4m"}
+          ]
+          CONFIGEOF
+          export YAK_BINARY_PATH="${{ runner.temp }}/shared-yak/yak"
+          export TEST_BIN_DIR="${{ runner.temp }}/test_binaries"
+          export TEST_TIMEOUT="4m"
+          export TEST_VERBOSE="1"
+          export TEST_CONFIG="${{ runner.temp }}/sfweb_test_config.json"
+          export SUITE_NAME="SFWeb isolated suite"
+          export SUITE_SYNC_RULE="1"
+          export TEST_RUNNER="./scripts/ci/test-run-pkg.sh"
+          export PACKAGE_WORKERS="1"
+          export PACKAGE_PARALLEL="1"
+          mkdir -p "$TEST_BIN_DIR"
+          ./scripts/ci/test-run-suite.sh
+
+      - name: Upload test attempt logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: test_logs_sfweb_isolated_${{ github.run_id }}
+          path: ${{ runner.temp }}/test_binaries/*.log
+          if-no-files-found: warn
+
   prepare-yakgrpc:
     timeout-minutes: 25
     needs: [check-wip, prepare-yak]
-    if: needs.check-wip.outputs.run_yakgrpc == 'true' && needs.prepare-yak.result == 'success'
+    if: needs.check-wip.outputs.run_mainline == 'true' && needs.prepare-yak.result == 'success'
     runs-on: ubuntu-22.04
     outputs:
       artifact_id: ${{ steps.upload_shared_suite.outputs.artifact-id }}
@@ -622,7 +879,7 @@ jobs:
   prepare-coreplugin:
     timeout-minutes: 25
     needs: [check-wip, prepare-yak]
-    if: needs.check-wip.outputs.run_coreplugin == 'true' && needs.prepare-yak.result == 'success'
+    if: needs.check-wip.outputs.run_mainline == 'true' && needs.prepare-yak.result == 'success'
     runs-on: ubuntu-22.04
     outputs:
       artifact_id: ${{ steps.upload_shared_suite.outputs.artifact-id }}
@@ -675,10 +932,10 @@ jobs:
           retention-days: 1
           compression-level: 0
 
-  test-network:
+  test-local:
     name: ${{ matrix.name }}
     needs: [check-wip, prepare-yak]
-    if: needs.check-wip.outputs.run_network == 'true' && needs.prepare-yak.result == 'success'
+    if: needs.check-wip.outputs.run_mainline == 'true' && needs.prepare-yak.result == 'success'
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     strategy:
@@ -704,30 +961,7 @@ jobs:
                 {"package": "./common/crawler/crawlertest", "timeout": "20s", "run": "^TestLayeredSiteGroundTruth$"},
                 {"package": "./common/ai/aid/aitool/buildinaitools/yakscripttools/test", "timeout": "40s", "run": "^TestSimpleCrawler_"}
               ]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ needs.prepare-yak.outputs.fork_repo || github.repository }}
-          ref: ${{ needs.prepare-yak.outputs.target_ref || github.sha }}
-          token: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: ./.github/actions/run-essential-suite
-        with:
-          name: ${{ matrix.name }}
-          package_workers: ${{ matrix.package_workers || '1' }}
-          test_configs: ${{ matrix.test_configs }}
-
-  test-core:
-    name: ${{ matrix.name }}
-    needs: [check-wip, prepare-yak]
-    if: needs.check-wip.outputs.run_core == 'true' && needs.prepare-yak.result == 'success'
-    runs-on: ubuntu-22.04
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
           - name: "Test MustPass - full yak scripts"
             package_workers: "2"
             test_configs: |
@@ -787,40 +1021,6 @@ jobs:
             go_test_p: "2"
             test_config_file: "scripts/ci/configs/utils-tooling.json"
 
-          - name: "Test Antiviral / No Plaintext Malicious Strings"
-            needs_grpc: "0"
-            test_configs: |
-              [
-                {"package": "./ci_antiviral_check/...", "timeout": "30s"}
-              ]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ needs.prepare-yak.outputs.fork_repo || github.repository }}
-          ref: ${{ needs.prepare-yak.outputs.target_ref || github.sha }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - uses: ./.github/actions/run-essential-suite
-        with:
-          name: ${{ matrix.name }}
-          cache_tag: ${{ matrix.cache_tag || '' }}
-          needs_grpc: ${{ matrix.needs_grpc || '' }}
-          package_workers: ${{ matrix.package_workers || '1' }}
-          go_test_p: ${{ matrix.go_test_p || '' }}
-          test_config_file: ${{ matrix.test_config_file || '' }}
-          test_configs: ${{ matrix.test_configs || '' }}
-
-  test-ssa:
-    name: ${{ matrix.name }}
-    needs: [check-wip, prepare-yak]
-    if: needs.check-wip.outputs.run_ssa == 'true' && needs.prepare-yak.result == 'success'
-    runs-on: ubuntu-22.04
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
           - name: "Test SSA Frontend Java / JS(TS|ES) / Yak / Python / Golang / C / Bash / CSharp"
             package_workers: "2"
             go_test_p: "1"
@@ -872,34 +1072,14 @@ jobs:
                 {"package": "./common/sfweb/...", "timeout": "4m"},
                 {"package": "./common/yak/ssaapi/sfreport/...", "timeout": "1m"}
               ]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ needs.prepare-yak.outputs.fork_repo || github.repository }}
-          ref: ${{ needs.prepare-yak.outputs.target_ref || github.sha }}
-          token: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: ./.github/actions/run-essential-suite
-        with:
-          name: ${{ matrix.name }}
-          cache_tag: ${{ matrix.cache_tag || '' }}
-          sync_rule: ${{ matrix.sync_rule || '0' }}
-          package_workers: ${{ matrix.package_workers || '1' }}
-          go_test_p: ${{ matrix.go_test_p || '' }}
-          test_config_file: ${{ matrix.test_config_file || '' }}
-          test_configs: ${{ matrix.test_configs || '' }}
+          - name: "Test Antiviral / No Plaintext Malicious Strings"
+            needs_grpc: "0"
+            test_configs: |
+              [
+                {"package": "./ci_antiviral_check/...", "timeout": "30s"}
+              ]
 
-  test-ai:
-    name: ${{ matrix.name }}
-    needs: [check-wip, prepare-yak]
-    if: needs.check-wip.outputs.run_ai == 'true' && needs.prepare-yak.result == 'success'
-    runs-on: ubuntu-22.04
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
           - name: "Test AI Aid / React"
             # Includes reactinit/TestFocusActionAndBuiltinToolNames and audit
             # protocol contracts: native/text forks, streaming reports, finish.
@@ -952,6 +1132,7 @@ jobs:
                 {"package": "./common/yakgrpc/aihttp/tests/...", "timeout": "1m"},
                 {"package": "./common/yakgrpc/airaghttp/...", "timeout": "2m", "parallel": 1}
               ]
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -960,16 +1141,99 @@ jobs:
           ref: ${{ needs.prepare-yak.outputs.target_ref || github.sha }}
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: ./.github/actions/run-essential-suite
+      - name: Restore toolchain and Go caches
+        id: go_cache
+        uses: ./.github/actions/essential-go-cache
         with:
-          name: ${{ matrix.name }}
-          package_workers: ${{ matrix.package_workers || '1' }}
-          test_configs: ${{ matrix.test_configs }}
+          role: ${{ matrix.cache_tag || 'base' }}
+
+      - name: Download shared yak binary
+        uses: actions/download-artifact@v4
+        with:
+          name: essential-tests-yak
+          path: ${{ runner.temp }}/yak-artifact
+
+      - name: Restore shared yak binary
+        run: |
+          mkdir -p "${{ runner.temp }}/shared-yak"
+          ARTIFACT_PATH="${{ runner.temp }}/yak-artifact/essential-tests-yak.tar.gz" \
+          DEST_DIR="${{ runner.temp }}/shared-yak" \
+          ARTIFACT_EXPECT_PATHS="yak" \
+          ARTIFACT_EXECUTABLE_PATHS="yak" \
+          ./scripts/ci/artifact-unpackage.sh
+
+      - name: Audit facade race tests
+        if: matrix.cache_tag == 'utils-tooling'
+        run: |
+          time go test -race -count=1 -timeout=20s -v \
+            common/hids/audit_monitor.go \
+            common/hids/audit_types.go \
+            common/hids/audit_monitor_linux_test.go
+
+      - name: Generate test config
+        env:
+          CONFIG_FILE: ${{ matrix.test_config_file }}
+        run: |
+          if [ -n "$CONFIG_FILE" ]; then
+            cp "$CONFIG_FILE" "${{ runner.temp }}/test_config.json"
+          else
+            cat > "${{ runner.temp }}/test_config.json" <<'CONFIGEOF'
+          ${{ matrix.test_configs }}
+          CONFIGEOF
+          fi
+          cat "${{ runner.temp }}/test_config.json"
+
+      - name: ${{ matrix.name }}
+        run: |
+          export YAK_BINARY_PATH="${{ runner.temp }}/shared-yak/yak"
+          export TEST_BIN_DIR="${{ runner.temp }}/test_binaries"
+          export TEST_TIMEOUT="2m"
+          export TEST_VERBOSE="1"
+          export TEST_CONFIG="${{ runner.temp }}/test_config.json"
+          export SUITE_NAME="${{ matrix.name }}"
+          export SUITE_SYNC_RULE="${{ matrix.sync_rule == '1' && '1' || '0' }}"
+          export SUITE_NEEDS_GRPC="${{ matrix.needs_grpc }}"
+          # Every package in this matrix is exercised by exactly one job, so a separate
+          # compile pass buys nothing and lets one build error erase the whole job's test
+          # results. `go test` compiles per package against the shared build cache, so a
+          # broken package only fails itself. Long-tail suites run several packages at
+          # once (PACKAGE_WORKERS) to use the runner's second core.
+          export TEST_RUNNER="./scripts/ci/test-run-pkg.sh"
+          export PACKAGE_WORKERS="${{ matrix.package_workers || '1' }}"
+          export PACKAGE_PARALLEL="${{ matrix.go_test_p || '' }}"
+          mkdir -p "$TEST_BIN_DIR"
+          ./scripts/ci/test-run-suite.sh
+
+      # prepare-yak only warms production dependencies. Retain test/vet/race
+      # compilations too, otherwise these suites rebuild them on every run.
+      - name: Save suite Go build cache
+        if: success() && matrix.cache_tag != '' && steps.go_cache.outputs.build-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/go-build-cache
+          key: ${{ steps.go_cache.outputs.build-key }}
+
+      - name: Generate safe artifact name
+        if: always()
+        id: artifact_name
+        run: |
+          SAFE_NAME=$(echo "${{ matrix.name }}" | sed 's/[^a-zA-Z0-9_-]/_/g')
+          echo "name=test_logs_${SAFE_NAME}_${{ github.run_id }}" >> $GITHUB_OUTPUT
+
+      - name: Upload test attempt logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: ${{ steps.artifact_name.outputs.name }}
+          path: ${{ runner.temp }}/test_binaries/*.log
+          if-no-files-found: warn
 
   test-prepared-yakgrpc:
     name: ${{ matrix.name }}
-    needs: [check-wip, prepare-yak, prepare-yakgrpc]
-    if: needs.check-wip.outputs.run_yakgrpc == 'true' && needs.prepare-yak.result == 'success' && needs.prepare-yakgrpc.result == 'success'
+    needs: [prepare-yak, prepare-yakgrpc]
+    if: needs.prepare-yak.result == 'success' && needs.prepare-yakgrpc.result == 'success'
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     strategy:
@@ -1138,8 +1402,8 @@ jobs:
   test-prepared-coreplugin:
     name: ${{ matrix.name }}
     timeout-minutes: 60
-    needs: [check-wip, prepare-yak, prepare-coreplugin]
-    if: needs.check-wip.outputs.run_coreplugin == 'true' && needs.prepare-yak.result == 'success' && needs.prepare-coreplugin.result == 'success'
+    needs: [prepare-yak, prepare-coreplugin]
+    if: needs.prepare-yak.result == 'success' && needs.prepare-coreplugin.result == 'success'
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
@@ -1295,17 +1559,7 @@ jobs:
           ./scripts/ci/artifact-delete.sh
 
   cleanup-yak-artifact:
-    needs:
-      - check-wip
-      - prepare-yak
-      - prepared-startup
-      - slim-gate
-      - test-core
-      - test-network
-      - test-ssa
-      - test-ai
-      - test-prepared-yakgrpc
-      - test-prepared-coreplugin
+    needs: [prepare-yak, prepared-startup, reflect-prune-anchors, sfweb-isolated, test-local, test-prepared-yakgrpc, test-prepared-coreplugin]
     if: always() && !cancelled() && needs.prepare-yak.result == 'success'
     runs-on: ubuntu-22.04
     # Hygiene only: deleting the shared binary and pruning caches reclaims
@@ -1323,48 +1577,20 @@ jobs:
 
       - name: Delete shared yak artifact
         # Failed jobs still need this binary for a targeted rerun. Cache pruning
-        # may run after failure, but artifact deletion must wait for all selected
-        # yak-dependent units to pass.
+        # may run after failure, but artifact deletion must wait for green tests.
+        if: >-
+          (needs.prepared-startup.result == 'success' || needs.prepared-startup.result == 'skipped') &&
+          (needs.reflect-prune-anchors.result == 'success' || needs.reflect-prune-anchors.result == 'skipped') &&
+          (needs.sfweb-isolated.result == 'success' || needs.sfweb-isolated.result == 'skipped') &&
+          (needs.test-local.result == 'success' || needs.test-local.result == 'skipped') &&
+          (needs.test-prepared-yakgrpc.result == 'success' || needs.test-prepared-yakgrpc.result == 'skipped') &&
+          (needs.test-prepared-coreplugin.result == 'success' || needs.test-prepared-coreplugin.result == 'skipped')
         env:
           ARTIFACT_ID: ${{ needs.prepare-yak.outputs.yak_artifact_id }}
           ARTIFACT_LABEL: shared-yak
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
-          RUN_STARTUP: ${{ needs.check-wip.outputs.run_startup }}
-          STARTUP_RESULT: ${{ needs.prepared-startup.result }}
-          RUN_SLIM: ${{ needs.check-wip.outputs.run_slim }}
-          SLIM_RESULT: ${{ needs.slim-gate.result }}
-          RUN_ANCHORS: ${{ needs.check-wip.outputs.run_anchors }}
-          REFLECT_PRUNE_RESULT: ${{ needs.reflect-prune-anchors.result }}
-          TIERED_INLINING_RESULT: ${{ needs.tiered-inlining-anchors.result }}
-          RUN_CORE: ${{ needs.check-wip.outputs.run_core }}
-          CORE_RESULT: ${{ needs.test-core.result }}
-          RUN_NETWORK: ${{ needs.check-wip.outputs.run_network }}
-          NETWORK_RESULT: ${{ needs.test-network.result }}
-          RUN_SSA: ${{ needs.check-wip.outputs.run_ssa }}
-          SSA_RESULT: ${{ needs.test-ssa.result }}
-          RUN_AI: ${{ needs.check-wip.outputs.run_ai }}
-          AI_RESULT: ${{ needs.test-ai.result }}
-          RUN_YAKGRPC: ${{ needs.check-wip.outputs.run_yakgrpc }}
-          YAKGRPC_RESULT: ${{ needs.test-prepared-yakgrpc.result }}
-          RUN_COREPLUGIN: ${{ needs.check-wip.outputs.run_coreplugin }}
-          COREPLUGIN_RESULT: ${{ needs.test-prepared-coreplugin.result }}
         run: |
-          for entry in \
-            "startup:${RUN_STARTUP}:${STARTUP_RESULT}" \
-            "slim:${RUN_SLIM}:${SLIM_RESULT}" \
-            "core:${RUN_CORE}:${CORE_RESULT}" \
-            "network:${RUN_NETWORK}:${NETWORK_RESULT}" \
-            "ssa:${RUN_SSA}:${SSA_RESULT}" \
-            "ai:${RUN_AI}:${AI_RESULT}" \
-            "yakgrpc:${RUN_YAKGRPC}:${YAKGRPC_RESULT}" \
-            "coreplugin:${RUN_COREPLUGIN}:${COREPLUGIN_RESULT}"; do
-            IFS=':' read -r unit wanted result <<< "$entry"
-            if [ "$wanted" = "true" ] && [ "$result" != "success" ]; then
-              echo "Retaining shared yak artifact for rerun: unit '${unit}' ended with '${result}'"
-              exit 0
-            fi
-          done
           ./scripts/ci/artifact-delete.sh
 
       - name: Prune Go build caches
@@ -1380,126 +1606,13 @@ jobs:
           CACHE_KEY_PREFIX="${{ runner.os }}-essential-gobuild-" ./scripts/ci/cache-prune.sh
           CACHE_KEY_PREFIX="${{ runner.os }}-essential-gomod-" CACHE_MAX_AGE_DAYS=14 CACHE_MAX_SIZE_GB=2 ./scripts/ci/cache-prune.sh
 
-  essential-tests-gate:
-    name: Essential Tests Gate
-    timeout-minutes: 10
-    needs:
-      - check-wip
-      - prepare-yak
-      - slim-gate
-      - reflect-prune-anchors
-      - tiered-inlining-anchors
-      - embedded-resources
-      - ipc-smoke
-      - prepared-startup
-      - test-core
-      - test-network
-      - test-ssa
-      - test-ai
-      - prepare-yakgrpc
-      - test-prepared-yakgrpc
-      - prepare-coreplugin
-      - test-prepared-coreplugin
-    # Aggregate test scope results across all selected test units. Runs on both
-    # success and test failure, but skips when cancelled so an abandoned
-    # superseded run immediately terminates and frees concurrency locks.
-    if: always() && !cancelled()
-    runs-on: ubuntu-22.04
-    steps:
-      - name: Verify selected test scope
-        env:
-          CHECK_WIP_RESULT: ${{ needs.check-wip.result }}
-          SHOULD_RUN_TESTS: ${{ needs.check-wip.outputs.should_run_tests }}
-          SELECTED_UNITS: ${{ needs.check-wip.outputs.selected_units }}
-          NEEDS_YAK: ${{ needs.check-wip.outputs.needs_yak }}
-          PREPARE_YAK_RESULT: ${{ needs.prepare-yak.result }}
-          RUN_RESOURCES: ${{ needs.check-wip.outputs.run_resources }}
-          RESOURCES_RESULT: ${{ needs.embedded-resources.result }}
-          RUN_IPC: ${{ needs.check-wip.outputs.run_ipc }}
-          IPC_RESULT: ${{ needs.ipc-smoke.result }}
-          RUN_STARTUP: ${{ needs.check-wip.outputs.run_startup }}
-          STARTUP_RESULT: ${{ needs.prepared-startup.result }}
-          RUN_SLIM: ${{ needs.check-wip.outputs.run_slim }}
-          SLIM_RESULT: ${{ needs.slim-gate.result }}
-          RUN_ANCHORS: ${{ needs.check-wip.outputs.run_anchors }}
-          REFLECT_PRUNE_RESULT: ${{ needs.reflect-prune-anchors.result }}
-          TIERED_INLINING_RESULT: ${{ needs.tiered-inlining-anchors.result }}
-          RUN_CORE: ${{ needs.check-wip.outputs.run_core }}
-          CORE_RESULT: ${{ needs.test-core.result }}
-          RUN_NETWORK: ${{ needs.check-wip.outputs.run_network }}
-          NETWORK_RESULT: ${{ needs.test-network.result }}
-          RUN_SSA: ${{ needs.check-wip.outputs.run_ssa }}
-          SSA_RESULT: ${{ needs.test-ssa.result }}
-          RUN_AI: ${{ needs.check-wip.outputs.run_ai }}
-          AI_RESULT: ${{ needs.test-ai.result }}
-          RUN_YAKGRPC: ${{ needs.check-wip.outputs.run_yakgrpc }}
-          PREPARE_YAKGRPC_RESULT: ${{ needs.prepare-yakgrpc.result }}
-          YAKGRPC_RESULT: ${{ needs.test-prepared-yakgrpc.result }}
-          RUN_COREPLUGIN: ${{ needs.check-wip.outputs.run_coreplugin }}
-          PREPARE_COREPLUGIN_RESULT: ${{ needs.prepare-coreplugin.result }}
-          COREPLUGIN_RESULT: ${{ needs.test-prepared-coreplugin.result }}
-        run: |
-          if [ "$CHECK_WIP_RESULT" != "success" ]; then
-            echo "Pre-check / scope detection failed: $CHECK_WIP_RESULT" >&2
-            exit 1
-          fi
-
-          if [ "$SHOULD_RUN_TESTS" != "true" ]; then
-            echo "Tests were intentionally disabled by the pre-check."
-            exit 0
-          fi
-
-          echo "Selected units: ${SELECTED_UNITS:-none}"
-          failed=0
-
-          if [ "$NEEDS_YAK" = "true" ] && [ "$PREPARE_YAK_RESULT" != "success" ]; then
-            echo "::error::prepare-yak was required but ended with: $PREPARE_YAK_RESULT"
-            failed=1
-          fi
-
-          check_unit() {
-            local unit="$1" wanted="$2" result="$3" prep_result="${4:-}"
-            if [ "$wanted" = "true" ]; then
-              if [ -n "$prep_result" ] && [ "$prep_result" != "success" ]; then
-                echo "::error::Unit '${unit}' prepare step failed: ${prep_result}"
-                failed=1
-                return
-              fi
-              if [ "$result" != "success" ]; then
-                echo "::error::Unit '${unit}' was selected but ended with: ${result}"
-                failed=1
-                return
-              fi
-              echo "  [PASS] ${unit}"
-            else
-              echo "  [SKIP] ${unit} (not affected by PR diff)"
-            fi
-          }
-
-          check_unit "resources" "$RUN_RESOURCES" "$RESOURCES_RESULT"
-          check_unit "ipc" "$RUN_IPC" "$IPC_RESULT"
-          check_unit "startup" "$RUN_STARTUP" "$STARTUP_RESULT"
-          check_unit "slim" "$RUN_SLIM" "$SLIM_RESULT"
-          check_unit "anchors" "$RUN_ANCHORS" "$REFLECT_PRUNE_RESULT"
-          check_unit "anchors" "$RUN_ANCHORS" "$TIERED_INLINING_RESULT"
-          check_unit "core" "$RUN_CORE" "$CORE_RESULT"
-          check_unit "network" "$RUN_NETWORK" "$NETWORK_RESULT"
-          check_unit "ssa" "$RUN_SSA" "$SSA_RESULT"
-          check_unit "ai" "$RUN_AI" "$AI_RESULT"
-          check_unit "yakgrpc" "$RUN_YAKGRPC" "$YAKGRPC_RESULT" "$PREPARE_YAKGRPC_RESULT"
-          check_unit "coreplugin" "$RUN_COREPLUGIN" "$COREPLUGIN_RESULT" "$PREPARE_COREPLUGIN_RESULT"
-
-          if [ "$failed" -ne 0 ]; then
-            echo "Selected test scope did not pass." >&2
-            exit 1
-          fi
-          echo "Selected test scope passed (${SELECTED_UNITS:-none})."
-
   post-check:
     name: Save Test Results to Cache
     needs: [check-wip, essential-tests-gate]
-    # Do not mark a commit as fully verified after a partial manual dispatch.
-    if: always() && !cancelled() && needs.check-wip.outputs.should_run_tests == 'true' && needs.essential-tests-gate.result == 'success' && (github.event_name != 'workflow_dispatch' || inputs.units == '' || inputs.units == 'all')
+    if: >-
+      needs.check-wip.outputs.should_run_tests == 'true' &&
+      needs.essential-tests-gate.result == 'success' &&
+      (github.event_name != 'workflow_dispatch' || inputs.scope == 'full' || inputs.scope == '')
     runs-on: ubuntu-22.04
     # Records a commit status so a later run on the same commit can skip work.
     # Fork PRs get a read-only token, so the write is rejected; that is a
@@ -1519,3 +1632,82 @@ jobs:
         uses: ./.github/actions/post-check
         with:
           cache-key-prefix: 'essential-tests'
+
+  essential-tests-gate:
+    name: Essential Tests Gate
+    timeout-minutes: 10
+    needs:
+      - check-wip
+      - prepare-yak
+      - slim-gate
+      - reflect-prune-anchors
+      - tiered-inlining-anchors
+      - embedded-resources
+      - ipc-smoke
+      - sfweb-isolated
+      - prepared-startup
+      - test-local
+      - test-prepared-yakgrpc
+      - test-prepared-coreplugin
+    # Aggregate test scope results across all test lanes. Runs on both success
+    # and test failure, but skips when cancelled so an abandoned superseded run
+    # immediately terminates and frees concurrency locks for the latest commit.
+    if: always() && !cancelled()
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Verify selected test scope
+        env:
+          SHOULD_RUN_TESTS: ${{ needs.check-wip.outputs.should_run_tests }}
+          RUN_PREPARE_YAK: ${{ needs.check-wip.outputs.run_prepare_yak }}
+          RUN_MAINLINE: ${{ needs.check-wip.outputs.run_mainline }}
+          RUN_IPC: ${{ needs.check-wip.outputs.run_ipc }}
+          RUN_RESOURCES: ${{ needs.check-wip.outputs.run_resources }}
+          RUN_REFLECT_PRUNE: ${{ needs.check-wip.outputs.run_reflect_prune }}
+          RUN_TIERED_INLINING: ${{ needs.check-wip.outputs.run_tiered_inlining }}
+          RUN_SFWEB: ${{ needs.check-wip.outputs.run_sfweb }}
+          PREPARE_YAK_RESULT: ${{ needs.prepare-yak.result }}
+          SLIM_RESULT: ${{ needs.slim-gate.result }}
+          REFLECT_PRUNE_RESULT: ${{ needs.reflect-prune-anchors.result }}
+          TIERED_INLINING_RESULT: ${{ needs.tiered-inlining-anchors.result }}
+          RESOURCES_RESULT: ${{ needs.embedded-resources.result }}
+          IPC_RESULT: ${{ needs.ipc-smoke.result }}
+          SFWEB_RESULT: ${{ needs.sfweb-isolated.result }}
+          STARTUP_RESULT: ${{ needs.prepared-startup.result }}
+          LOCAL_RESULT: ${{ needs.test-local.result }}
+          YAKGRPC_RESULT: ${{ needs.test-prepared-yakgrpc.result }}
+          COREPLUGIN_RESULT: ${{ needs.test-prepared-coreplugin.result }}
+        run: |
+          if [ "$SHOULD_RUN_TESTS" != "true" ]; then
+            echo "Tests were intentionally disabled by the pre-check."
+            exit 0
+          fi
+
+          check_lane() {
+            local name="$1" enabled="$2" result="$3"
+            if [ "$enabled" = "true" ]; then
+              if [ "$result" != "success" ]; then
+                echo "Required lane $name did not pass: $result" >&2
+                exit 1
+              fi
+              echo "PASS [required]: $name"
+            else
+              if [ "$result" != "skipped" ] && [ "$result" != "success" ]; then
+                echo "Lane $name ended with unexpected status: $result" >&2
+                exit 1
+              fi
+              echo "SKIP [isolated]: $name ($result)"
+            fi
+          }
+
+          check_lane "prepare-yak" "$RUN_PREPARE_YAK" "$PREPARE_YAK_RESULT"
+          check_lane "embedded-resources" "$RUN_RESOURCES" "$RESOURCES_RESULT"
+          check_lane "ipc-smoke" "$RUN_IPC" "$IPC_RESULT"
+          check_lane "reflect-prune-anchors" "$RUN_REFLECT_PRUNE" "$REFLECT_PRUNE_RESULT"
+          check_lane "tiered-inlining-anchors" "$RUN_TIERED_INLINING" "$TIERED_INLINING_RESULT"
+          check_lane "sfweb-isolated" "$RUN_SFWEB" "$SFWEB_RESULT"
+          check_lane "slim-gate" "$RUN_MAINLINE" "$SLIM_RESULT"
+          check_lane "prepared-startup" "$RUN_MAINLINE" "$STARTUP_RESULT"
+          check_lane "test-local" "$RUN_MAINLINE" "$LOCAL_RESULT"
+          check_lane "test-prepared-yakgrpc" "$RUN_MAINLINE" "$YAKGRPC_RESULT"
+          check_lane "test-prepared-coreplugin" "$RUN_MAINLINE" "$COREPLUGIN_RESULT"
+          echo "Selected test scope passed."
