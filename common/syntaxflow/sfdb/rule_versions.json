@@ -902,8 +902,8 @@
   {
     "rule_id": "7b798768-13e1-4dcd-8ab5-99a6f9635605",
     "rule_name": "数据流：检测Java路径穿越漏洞",
-    "hash": "3855d1c31d741446d05c039d78c1576828094b76b92fe29bd35179a1a0bc9863",
-    "version": "20261207.0001"
+    "hash": "d53687841f11088fa0eee024ffffb7f9dcba7a3eb700975dc0a7ff1c1870a85f",
+    "version": "20261216.0001"
   },
   {
     "rule_id": "7501f545-a313-4bb7-b6bb-48aab80cb284",
@@ -3054,12 +3054,6 @@
     "version": "20261109.0001"
   },
   {
-    "rule_id": "source-config-hooks-relative-script-path",
-    "rule_name": "Hook 使用相对脚本路径",
-    "hash": "cd9331996ef3f55b0e24bd94f33c46fb2458f588820eda0ff4a811f7a01f7de5",
-    "version": "20261127.0001"
-  },
-  {
     "rule_id": "source-config-visualforce-page-api-version",
     "rule_name": "检测到 Visualforce API 版本低于 55",
     "hash": "002ca0774366739b4f25bd739fd0e4ba3faf0e49244179ded942991de0f493b9",
@@ -4184,8 +4178,8 @@
   {
     "rule_id": "source-python-jinja2-from-string",
     "rule_name": "源码匹配：检测 Python jinja2 字符串模板",
-    "hash": "e265a9adfd5bf86c71efab12182a0b5995319486da231b69324277c0b58dbd22",
-    "version": "20261207.0001"
+    "hash": "10b854347ee1a921060a67446b45ea87ba68544185663649981931f310886dda",
+    "version": "20261216.0001"
   },
   {
     "rule_id": "source-python-pycrypto-des",
@@ -4196,8 +4190,8 @@
   {
     "rule_id": "source-python-random-random",
     "rule_name": "Python 使用非密码学随机数生成器",
-    "hash": "eaf6124cb82ae532f59d755adc6fafa2dbc5cf3b23e67415f80c5e8a8a682ef3",
-    "version": "20261207.0001"
+    "hash": "ff071a8be19dff401ae3098b47175b646fe96f1924ae165accd474dd3996bbe5",
+    "version": "20261216.0001"
   },
   {
     "rule_id": "source-python-requests-verify-false",
@@ -4436,8 +4430,8 @@
   {
     "rule_id": "struct-java-digestutils-md5",
     "rule_name": "结构匹配：Java DigestUtils MD5",
-    "hash": "f420e153c692bdfe74e1929e55279e41ef5cad97fccd1371a3ad06e57f6c0d34",
-    "version": "20261109.0001"
+    "hash": "72c722c149caabe358871aef662f1b3666e6536b2982e415fd87ce01d5db5725",
+    "version": "20261216.0001"
   },
   {
     "rule_id": "struct-java-el-create-value-expression",
@@ -5942,8 +5936,8 @@
   {
     "rule_id": "source-config-hooks-relative-script-path-regexp",
     "rule_name": "检测到 Hook 使用相对脚本路径",
-    "hash": "0ce992346deccdaec481724baa1877eec52e565310b389b7ff4e16b0b4d8e3a9",
-    "version": "20261201.0001"
+    "hash": "2d618593b21bd50b3c0206b73ef34ae35313c7676f449d83b3b27d12440b54a2",
+    "version": "20261216.0001"
   },
   {
     "rule_id": "source-config-hooks-sensitive-file-access-bash-regexp",

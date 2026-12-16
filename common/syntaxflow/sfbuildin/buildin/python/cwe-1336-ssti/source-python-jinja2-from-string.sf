@@ -9,7 +9,8 @@ desc(
 	risk: "ssti"
 	desc: <<<DESC
 ### 规则说明
-检测到 jinja2.Template，或在导入 Jinja2 的代码中调用 from_string。
+检测到 `jinja2.Template(...)`，或 `jinja2.Environment(...).from_string(...)` 使用非字面量模板。
+模板参数为字符串字面量时不告警；普通对象上的 `from_string` 方法不是 Jinja2 模板编译。
 
 ### 风险类型
 ssti
@@ -56,11 +57,23 @@ NEG
 def render(engine, text):
     return engine.from_string(text)
 NEG
+	"safefile://tpl-const.py": <<<NEG
+import jinja2
+def render():
+    return jinja2.Template("<p>static</p>").render()
+NEG
+	"file://tpl-env.py": <<<POS
+from jinja2 import Environment
+def render(user):
+    return Environment().from_string(user).render()
+POS
 )
 
-${*.py}.pattern_regex(/(?<!\w)jinja2\.Template\s*\(/) as $hit
+${*.py}.pattern_regex(/(?<!\w)(?:jinja2\.)?Template\s*\(\s*(?!["'])/) as $tpl
+// 只匹配 jinja2.Environment(...).from_string(...)，且模板参数不是字符串字面量。
+${*.py}.pattern_regex(/(?<!\w)(?:jinja2\.)?Environment\s*\([^)]*\)\s*\.\s*from_string\s*\(\s*(?!["'])/) as $env
 ${*.py}.pattern_regex(/(?m)^[ \t]*(?:import[ \t]+jinja2\b|from[ \t]+jinja2(?:\.\w+)*[ \t]+import\b)[\s\S]*/) as $jinja
-${*.py}.pattern_regex_not(/(?<!\w)from_string\s*\(/, /\bdef\s+from_string\s*\(/) as $calls
+$tpl + $env as $calls
 $calls inside $jinja as $hit
 alert $hit for {
 	level: "middle",

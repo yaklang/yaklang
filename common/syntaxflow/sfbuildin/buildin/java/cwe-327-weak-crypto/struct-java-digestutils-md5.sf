@@ -19,6 +19,7 @@ weak-hash
 
 ### 检测方式
 结构扫描在编译单元内匹配真实调用，而不是注释或字符串字面量。
+缓存键、ETag、内容指纹等非安全用途不告警；函数名带 password/hmac/signature 等安全语义时保留。
 DESC
 	solution: <<<SOLUTION
 ### 修复建议
@@ -32,14 +33,22 @@ class H { String bad(byte[] d) { return DigestUtils.md5Hex(d); } }
 POS
 	"safefile://S.java": <<<NEG
 class S { void ok() { System.out.println("sha256"); } }
-
+class Checksum {
+    String etag(byte[] data) { return DigestUtils.md5Hex(data); }
+    String cacheKey(byte[] data) { return DigestUtils.md5Hex(data); }
+}
 NEG
 )
 
 DigestUtils.md5Hex as $call
 DigestUtils.md5 as $call
 DigestUtils.md5Hex(* as $d) as $call
-alert $call for {
+// 与 Go 弱哈希规则保持一致：缓存键、ETag、对象指纹等非安全用途不告警；
+// 函数名带安全语义（password/hmac/signature/...）时即使包含 hash/digest 也保留。
+$call?{<getFunc><name>?{!have: /(?i)(cache|checksum|fingerprint|etag|sprite|digest|hash|md5|remote|blob|upload|deploy|asset|lookup)/}} as $benignFree
+$call?{<getFunc><name>?{have: /(?i)(password|passwd|pwd|credential|secret|token|hmac|signature|csrf|session|authenticat|authoriz|salt|verif)/}} as $security
+$benignFree + $security as $hit
+alert $hit for {
 	level: "middle",
 	title: "Struct scan: Java DigestUtils MD5",
 	title_zh: "结构扫描：Java DigestUtils MD5",

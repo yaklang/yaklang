@@ -105,8 +105,11 @@ check $dynamicPath;
 <include('java-servlet-param')> as $source;
 check $source;
 ./^(getCanonicalFile|getCanonicalPath|toRealPath)$/() as $canonical;
+// checkSafeFilePath/validatePath 这类校验函数的参数视为已校验，不再向上追溯到请求源。
+./^(checkSafeFilePath|checkFilePath|assertSafePath|validatePath|validateFilePath|ensureSafePath|ensurePathInsideRoot|isSafePath|isValidPath)$/(* as $sanitizedArg,) as $sanitizedArg;
+$source - $sanitizedArg as $sourceSafe;
 $source + $canonical as $boundary;
-$dynamicPath?{<self> #{until: `* & $boundary`}-> & $source} as $tainted;
+$dynamicPath?{<self> #{until: `* & $boundary`}-> & $sourceSafe} as $tainted;
 check $tainted;
 $streamCtor?{<getActualParams><slice(index=1)> & $tainted} as $streamHit;
 $fileCtor?{<getActualParams><slice(start=1)> & $tainted}?{!(<getUsers> & $streamHit)} as $fileHit;
@@ -361,6 +364,22 @@ class FixedFilenames {
             stream.write(request.getParameter("text").getBytes());
         }
         new FileOutputStream("receipt.txt", request.getParameter("append") != null);
+    }
+}
+NEG
+	"safefile://CheckedPath.java": <<<NEG
+import java.io.File;
+import javax.servlet.http.HttpServletRequest;
+
+class CommonsUtils {
+    static void checkSafeFilePath(String path) {}
+}
+
+class CheckedPath {
+    void open(HttpServletRequest request) throws Exception {
+        String name = request.getParameter("name");
+        CommonsUtils.checkSafeFilePath(name);
+        new File("/var/data", name).exists();
     }
 }
 NEG

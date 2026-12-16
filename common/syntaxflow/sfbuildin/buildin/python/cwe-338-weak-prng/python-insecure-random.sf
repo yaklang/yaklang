@@ -11,6 +11,9 @@ desc(
 	desc: <<<DESC
 ### Risk
 Python's module-level random functions and random.Random use a predictable PRNG.
+Only values that feed security material (password/token/secret/key/salt/session/
+csrf/nonce/auth/signature) are reported. Mock data, temporary names and test
+fixtures are not security findings.
 DESC
 	solution: <<<SOLUTION
 ### Remediation
@@ -18,7 +21,11 @@ Use secrets or random.SystemRandom for tokens, keys, and other security-sensitiv
 SOLUTION
 )
 
-${*.py}.pattern_regex(/\brandom\s*\.\s*(?:Random|random|randint|randrange|choice|choices|sample|shuffle|uniform|triangular|getrandbits|randbytes|gauss|normalvariate|lognormvariate|expovariate|vonmisesvariate|gammavariate|betavariate|paretovariate|weibullvariate)\s*\(/) as $hit;
+// 只有流入安全材料（口令、令牌、密钥、会话、CSRF、nonce 等）的随机数才报告。
+// 一条是“安全命名的变量 = random.xxx(...)”；另一条是安全命名的函数内部使用 random。
+${*.py}.pattern_regex(/(?im)^[ \t]*(?:[A-Za-z_]\w*\.)*\w*(?:password|passwd|pwd|token|secret|key|salt|session|csrf|nonce|otp|verif|auth|credential|reset|challenge|signature)\w*\s*=[^\n;]*?\K\brandom\s*\.\s*(?:Random|random|randint|randrange|choice|choices|sample|shuffle|uniform|triangular|getrandbits|randbytes|gauss|normalvariate|lognormvariate|expovariate|vonmisesvariate|gammavariate|betavariate|paretovariate|weibullvariate)\s*\(/) as $assignHit;
+${*.py}.pattern_regex(/(?ism)^[ \t]*(?:async[ \t]+)?def[ \t]+\w*(?:password|passwd|pwd|token|secret|key|salt|session|csrf|nonce|otp|verif|auth|credential|reset|challenge|signature)\w*[ \t]*\([^)]*\)[^:\n]*:[\s\S]{0,800}?\K\brandom\s*\.\s*(?:Random|random|randint|randrange|choice|choices|sample|shuffle|uniform|triangular|getrandbits|randbytes|gauss|normalvariate|lognormvariate|expovariate|vonmisesvariate|gammavariate|betavariate|paretovariate|weibullvariate)\s*\(/) as $funcHit;
+$assignHit + $funcHit as $hit;
 
 alert $hit for {
 	level: "middle",
@@ -32,13 +39,18 @@ desc(
 	alert_min: 2
 	"file://Positive.py": <<<POS
 import random
-value = random.getrandbits(64)
-other = random.Random().randint(1, 10)
+token = random.getrandbits(64)
+def generate_session_id():
+    return random.randint(1, 10**18)
 POS
 	"safefile://Negative.py": <<<NEG
 import random
 import secrets
-value = random.SystemRandom().getrandbits(64)
-other = secrets.randbits(64)
+value = random.getrandbits(64)
+def mock_dns_octet():
+    return random.randrange(0, 256)
+temp_dir = "".join(random.choices("abcdef", k=8))
+value2 = random.SystemRandom().getrandbits(64)
+token = secrets.token_hex(16)
 NEG
 )
