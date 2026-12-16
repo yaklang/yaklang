@@ -13,6 +13,7 @@ import (
 	"github.com/yaklang/yaklang/common/cybertunnel/tpb"
 	"github.com/yaklang/yaklang/common/netx"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/utils/orderedmap"
 	"github.com/yaklang/yaklang/common/yak"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
@@ -151,6 +152,18 @@ func (s *Server) QueryDNSLogByToken(ctx context.Context, req *ypb.QueryDNSLogByT
 	return rsp, nil
 }
 
+// Goby 的 create_at 是北京时间。仅在插件把它当成 UTC 时修正，避免重复转换。
+func fixGobyEventTime(script string, event map[string]any) {
+	raw, _ := event["Raw"].(*orderedmap.OrderedMap)
+	if script != "Goby DnsLog" || raw == nil {
+		return
+	}
+	ts := utils.MapGetInt64(event, "Timestamp")
+	if ts > 0 && raw.GetExact("create_at") == time.Unix(ts, 0).UTC().Format(time.DateTime) {
+		event["Timestamp"] = ts - 8*60*60
+	}
+}
+
 func (s *Server) QueryDNSLogTokenByScript(ctx context.Context, req *ypb.RequireDNSLogDomainByScriptRequest) (*ypb.QueryDNSLogByTokenResponse, error) {
 	var events []*tpb.DNSLogEvent
 	if req.GetScriptName() != "" {
@@ -171,6 +184,7 @@ func (s *Server) QueryDNSLogTokenByScript(ctx context.Context, req *ypb.RequireD
 		}
 		for _, v := range utils.InterfaceToSliceInterface(result) {
 			event := utils.InterfaceToMapInterface(v)
+			fixGobyEventTime(req.GetScriptName(), event)
 			var raw = []byte(spew.Sdump(event))
 
 			e := &tpb.DNSLogEvent{
