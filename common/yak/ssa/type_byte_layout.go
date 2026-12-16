@@ -113,6 +113,15 @@ func ComputeTypeByteLayout(typ Type) *TypeByteLayout {
 	return layout
 }
 
+func blueprintMemberByteWidth(member Value, depth int) int64 {
+	if member != nil {
+		if width := computeTypeByteWidthDepth(member.GetType(), depth+1); width > 0 {
+			return width
+		}
+	}
+	return 8
+}
+
 // A nested field contributes its width only. Rebuilding the names and
 // offsets of every descendant for each enclosing type allocates entire
 // intermediate layouts that the caller immediately discards.
@@ -121,30 +130,28 @@ func computeTypeByteLayoutDepth(typ Type, depth int, fields bool) (int64, *TypeB
 		return 0, nil
 	}
 	if blueprint, ok := ToBluePrintType(typ); ok && blueprint != nil {
-		var members []FieldByteLayout
 		var offset int64
+		if !fields {
+			blueprint.NormalMember.forEachLatestNamed(func(member Value) {
+				offset += blueprintMemberByteWidth(member, depth)
+			})
+			return offset, nil
+		}
+		var members []FieldByteLayout
 		blueprint.NormalMember.ForEach(func(name string, values []Value) bool {
 			if name == "" || len(values) == 0 {
 				return true
 			}
-			member := values[len(values)-1]
-			size := int64(8)
-			if member != nil && member.GetType() != nil {
-				if w := computeTypeByteWidthDepth(member.GetType(), depth+1); w > 0 {
-					size = w
-				}
-			}
-			if fields {
-				members = append(members, FieldByteLayout{
-					Name:   name,
-					Offset: offset,
-					Size:   size,
-				})
-			}
+			size := blueprintMemberByteWidth(values[len(values)-1], depth)
+			members = append(members, FieldByteLayout{
+				Name:   name,
+				Offset: offset,
+				Size:   size,
+			})
 			offset += size
 			return true
 		})
-		if offset == 0 || !fields {
+		if offset == 0 {
 			return offset, nil
 		}
 		return offset, &TypeByteLayout{ByteSize: offset, Fields: members}

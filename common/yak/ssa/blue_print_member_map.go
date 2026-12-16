@@ -78,6 +78,29 @@ func (m *blueprintMemberMap) ForEach(fn func(string, []Value) bool) {
 	}
 }
 
+// forEachLatestNamed snapshots only the current values needed for byte widths.
+// Type resolution can re-enter the map, so keep callbacks outside the lock.
+func (m *blueprintMemberMap) forEachLatestNamed(fn func(Value)) {
+	if m == nil {
+		return
+	}
+	var local [32]Value
+	values := local[:0]
+	m.mu.RLock()
+	if n := len(m.fields); n > cap(values) {
+		values = make([]Value, 0, n)
+	}
+	for name, history := range m.fields {
+		if name != "" && len(history) != 0 {
+			values = append(values, history[len(history)-1])
+		}
+	}
+	m.mu.RUnlock()
+	for _, v := range values {
+		fn(v)
+	}
+}
+
 func (m *blueprintMemberMap) addReference(name string, id int64) {
 	if id <= 0 {
 		m.idBits.Store(^uint64(0))
