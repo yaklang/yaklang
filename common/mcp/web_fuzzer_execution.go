@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -12,6 +13,42 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 )
+
+func handleEngineWebFuzzerExecution(mode ServerMode, sequence bool) ToolHandlerWrapperFunc {
+	return func(s *MCPServer) server.ToolHandlerFunc {
+		return func(ctx context.Context, call mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			plan := &webFuzzerEnginePlan{ExecutionID: uuid.NewString()}
+			// Hold the writer only while flushing and capturing one immutable snapshot.
+			// Network execution must not hold the editor's UI lock or the 20s handoff deadline.
+			prepare := withWebFuzzerWrite(mode, func(s *MCPServer) server.ToolHandlerFunc {
+				return func(ctx context.Context, call mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+					if err := plan.prepare(ctx, s, call, sequence); err != nil {
+						return nil, err
+					}
+					op := ctx.Value(workspaceWriteKey{}).(*workspaceWrite)
+					if op.handoff != nil {
+						sync := op.handoff.Finish(plan.Revision, "")
+						if sync != "synced" {
+							return webFuzzerRejection(map[string]any{"code": "WORKSPACE_SYNC_FAILED", "uiSync": sync, "executed": false})
+						}
+					}
+					return NewCommonCallToolResult(map[string]any{"workspaceRevision": plan.Revision})
+				}
+			})
+			result, err := prepare(s)(ctx, call)
+			if err != nil || result.IsError {
+				return result, err
+			}
+			if err := s.ensureLocalClient(); err != nil {
+				return nil, err
+			}
+			if db := s.getProjectDatabase(); db == nil || yakit.WebFuzzerProjectID(db) != plan.ProjectID {
+				return nil, fmt.Errorf("project changed before execution")
+			}
+			return plan.execute(ctx, s.grpcClient, sequence)
+		}
+	}
+}
 
 func handleWebFuzzerEditorRequired(_ *MCPServer) server.ToolHandlerFunc {
 	return func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
