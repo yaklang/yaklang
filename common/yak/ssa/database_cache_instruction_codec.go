@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/memedit"
@@ -68,7 +69,17 @@ func Instruction2IrCode(inst Instruction, ir *ssadb.IrCode) error {
 
 	function2IrCode(inst, ir)
 	basicBlock2IrCode(inst, ir)
-	extra := marshalExtraInformation(inst)
+	storeInstructionExtra(inst, ir, bindings, keepNames)
+	return nil
+}
+
+// Only the top-level field map is scratch space. Field names are fixed by
+// the instruction schema. Nested values and snapshots belong to the caller.
+var instructionExtraPool = sync.Pool{New: func() any { return make(map[string]any) }}
+
+func storeInstructionExtra(inst Instruction, ir *ssadb.IrCode, bindings []int64, keepNames bool) {
+	extra := instructionExtraPool.Get().(map[string]any)
+	fillExtraInformation(inst, extra)
 	if len(bindings) > 0 {
 		extra["member_bindings"] = bindings
 	}
@@ -78,7 +89,10 @@ func Instruction2IrCode(inst Instruction, ir *ssadb.IrCode) error {
 		extra["variable_names"] = []string(ir.Variable)
 	}
 	ir.SetExtraInfo(extra)
-	return nil
+	// SetExtraInfo stores the JSON string synchronously. Release all
+	// references to the instruction before the next writer can reuse it.
+	clear(extra)
+	instructionExtraPool.Put(extra)
 }
 
 // IrCodeToInstruction : unmarshal ir code to instruction, used in LazyInstruction

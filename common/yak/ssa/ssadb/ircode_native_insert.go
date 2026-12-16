@@ -91,7 +91,10 @@ func writeNativeIrCodes(db *gorm.DB, items []*IrCode, batchSize int, sqlite, ups
 		}
 		suffix = " ON CONFLICT(program_name,code_id) DO UPDATE SET " + strings.Join(updates, ",")
 	}
-	query := func(rows int, common uint64) string {
+	query := func(rows int, common uint64, sparse string) string {
+		if sparse != "" {
+			return sparse
+		}
 		q := irCodeInsertQuery(prefix, width, rows, common)
 		if upsert && common != 0 {
 			// Disambiguate SQLite's SELECT ... ON (join) from ON CONFLICT.
@@ -102,16 +105,15 @@ func writeNativeIrCodes(db *gorm.DB, items []*IrCode, batchSize int, sqlite, ups
 	tx, inTransaction := db.CommonDB().(*sql.Tx)
 	var prepared *sql.Stmt
 	var preparedMask uint64
+	var preparedSparse string
 	defer func() {
 		if prepared != nil {
 			prepared.Close()
 		}
 	}()
 	args := make([]any, 0, min(batchSize, len(items))*width)
-	now := time.Now()
-	if sqlite {
-		now = now.Truncate(time.Second)
-	}
+	now, timestamp := insertTimestamp(sqlite)
+	bind := irCodeBindings{sqlite: sqlite}
 	for start := 0; start < len(items); start += batchSize {
 		chunk := items[start:min(start+batchSize, len(items))]
 		args = args[:0]
@@ -121,33 +123,35 @@ func writeNativeIrCodes(db *gorm.DB, items []*IrCode, batchSize int, sqlite, ups
 			}
 			// Match the GORM BeforeSave sanitization on all dialects.
 			sanitizeStructStringsForPG(item)
-			args = appendModelTimes(args, &item.Model, now, sqlite, upsert)
-			args = appendIrCodeInsertArgs(args, item, sqlite)
+			args = appendModelTimes(args, &item.Model, now, timestamp, upsert)
+			args = bind.appendRow(args, item)
 		}
 		rowCount := len(args) / width
 		if rowCount == 0 {
 			continue
 		}
 		var common uint64
+		var sparse string
 		if sqlite && rowCount > 1 {
 			args, common = compactSQLiteIrCodeBindings(args, width)
+			sparse, args = sparseSQLiteIrCodeQuery(prefix, suffix, width, common, args)
 		}
 		ctx, cancel := nativeQueryContext(context.Background())
 		started := time.Now()
 		var err error
 		if sqlite && inTransaction && rowCount == batchSize && len(items) > batchSize {
-			if prepared == nil || preparedMask != common {
+			if prepared == nil || preparedMask != common || preparedSparse != sparse {
 				if prepared != nil {
 					prepared.Close()
 				}
-				prepared, err = tx.PrepareContext(ctx, query(rowCount, common))
-				preparedMask = common
+				prepared, err = tx.PrepareContext(ctx, query(rowCount, common, sparse))
+				preparedMask, preparedSparse = common, sparse
 			}
 			if err == nil {
 				_, err = prepared.ExecContext(ctx, args...)
 			}
 		} else {
-			_, err = nativeExecContextDB(db, ctx, query(rowCount, common), args...)
+			_, err = nativeExecContextDB(db, ctx, query(rowCount, common, sparse), args...)
 		}
 		cancel()
 		clear(args)
@@ -162,16 +166,9 @@ func writeNativeIrCodes(db *gorm.DB, items []*IrCode, batchSize int, sqlite, ups
 // Factor constant columns out of VALUES. For a wide IR row this lets SQLite
 // parse and execute just the varying expressions for each row in the chunk.
 // The SELECT consumes the common bindings first, followed by the VALUES rows.
-func irCodeInsertQuery(prefix string, width, count int, common uint64) string {
-	row := func(n int) string {
-		if n == 0 {
-			return "(1)"
-		}
-		return "(" + strings.Repeat("?,", n-1) + "?)"
-	}
+func irCodeInsertPrefix(prefix string, width int, common uint64) (string, int) {
 	if common == 0 {
-		tuple := row(width)
-		return prefix + " VALUES " + tuple + strings.Repeat(","+tuple, count-1)
+		return prefix + " VALUES ", width
 	}
 	cols := make([]string, width)
 	varying := 0
@@ -183,8 +180,94 @@ func irCodeInsertQuery(prefix string, width, count int, common uint64) string {
 			cols[col] = "column" + strconv.Itoa(varying)
 		}
 	}
-	tuple := row(varying)
-	return prefix + " SELECT " + strings.Join(cols, ",") + " FROM (VALUES " + tuple + strings.Repeat(","+tuple, count-1) + ")"
+	return prefix + " SELECT " + strings.Join(cols, ",") + " FROM (VALUES ", varying
+}
+
+func irCodeInsertQuery(prefix string, width, count int, common uint64) string {
+	start, varying := irCodeInsertPrefix(prefix, width, common)
+	tuple := "(1)"
+	if varying > 0 {
+		tuple = "(" + strings.Repeat("?,", varying-1) + "?)"
+	}
+	end := ""
+	if common != 0 {
+		end = ")"
+	}
+	return start + tuple + strings.Repeat(","+tuple, count-1) + end
+}
+
+// Only fixed SQL tokens can be substituted. Empty relation lists serialize
+// to empty TEXT. SQL NULL, blobs, timestamps and arbitrary text stay bound.
+func sqliteIrCodeLiteral(arg any) string {
+	switch v := scalarSQLiteIrCodeArg(arg).(type) {
+	case int64:
+		if v == 0 {
+			return "0"
+		}
+	case bool:
+		if v {
+			return "1"
+		}
+		return "0"
+	case string:
+		if v == "" {
+			return "''"
+		}
+	}
+	return ""
+}
+
+// A few functions or blocks in a batch make entire columns vary even when
+// most instructions have no such relations. Avoid allocating a NamedValue
+// and crossing cgo for every empty cell. Keep the common SELECT bindings
+// first, and preserve row order and all column values, including on upsert.
+func sparseSQLiteIrCodeQuery(prefix, suffix string, width int, common uint64, args []any) (string, []any) {
+	start := bits.OnesCount64(common)
+	stride := width - start
+	// Dense chunks are better served by the reusable VALUES template.
+	// Sample one row before building a row-specific statement.
+	empty := 0
+	for _, v := range args[start:width] {
+		if sqliteIrCodeLiteral(v) != "" {
+			empty++
+		}
+	}
+	if empty < 4 || empty*4 < stride {
+		return "", args
+	}
+	head, _ := irCodeInsertPrefix(prefix, width, common)
+	var q strings.Builder
+	q.Grow(len(head) + len(suffix) + 3*len(args))
+	q.WriteString(head)
+	write := start
+	for pos := start; pos < len(args); pos += stride {
+		if pos > start {
+			q.WriteByte(',')
+		}
+		q.WriteByte('(')
+		for i, v := range args[pos : pos+stride] {
+			if i != 0 {
+				q.WriteByte(',')
+			}
+			if literal := sqliteIrCodeLiteral(v); literal != "" {
+				q.WriteString(literal)
+			} else {
+				q.WriteByte('?')
+				args[write] = v
+				write++
+			}
+		}
+		q.WriteByte(')')
+	}
+	if common != 0 {
+		q.WriteByte(')')
+		if suffix != "" {
+			q.WriteString(" WHERE true")
+		}
+	}
+	q.WriteString(suffix)
+	clear(args[write:])
+	return q.String(), args[:write]
 }
 
 // SQLite binds each argument through database/sql and cgo. Reuse a single
@@ -260,19 +343,40 @@ func scalarSQLiteIrCodeArg(value any) any {
 	return value
 }
 
-func appendIrCodeInsertArgs(args []interface{}, item *IrCode, sqlite bool) []interface{} {
+// Keep only the previous program and source. Adjacent instructions often
+// share both. Reuse the boxed values before packing the common columns,
+// without retaining a table of every file in the program.
+type irCodeBindings struct {
+	sqlite      bool
+	program     any
+	hash        string
+	source      any
+	sourceFlags int64
+}
+
+func (b *irCodeBindings) appendRow(args []any, item *IrCode) []any {
 	opName, short, extra, flags := item.OpcodeName, item.ShortVerboseName, item.ExtraInformation, int64(0)
-	var sourceHash any = item.SourceCodeHash
-	if sqlite {
+	if b.sqlite {
 		opName, short, extra, flags = item.storedFields()
-		if binaryHash, ok := encodeSourceHash(item.SourceCodeHash); ok {
-			sourceHash = binaryHash
-			flags |= binarySourceHash
+	}
+	if b.program != item.ProgramName {
+		b.program = item.ProgramName
+	}
+	if b.source == nil || b.hash != item.SourceCodeHash {
+		b.hash, b.sourceFlags = item.SourceCodeHash, 0
+		if b.sqlite {
+			if packed, ok := encodeSourceHash(b.hash); ok {
+				b.source, b.sourceFlags = packed, binarySourceHash
+			}
+		}
+		if b.sourceFlags == 0 {
+			b.source = b.hash
 		}
 	}
+	flags |= b.sourceFlags
 	args = append(args,
-		item.CodeID, item.ProgramName, item.Version,
-		item.SourceCodeStartOffset, item.SourceCodeEndOffset, sourceHash,
+		item.CodeID, b.program, item.Version,
+		item.SourceCodeStartOffset, item.SourceCodeEndOffset, b.source,
 		item.Opcode, opName, item.OpcodeOperator,
 		item.Name, item.VerboseName, short, item.String, item.ReadableName,
 		item.ReadableNameShort, item.CurrentBlock, item.CurrentFunction,
@@ -294,16 +398,22 @@ func appendIrCodeInsertArgs(args []interface{}, item *IrCode, sqlite bool) []int
 // go-sqlite3 decodes integer seconds in a DATETIME column as time.Time.
 // Compact only generated timestamps. An explicit timestamp keeps its
 // fractional seconds and its UTC offset, including whole-second timestamps.
-func appendModelTimes(args []any, model *Model, now time.Time, sqlite, update bool) []any {
+func insertTimestamp(sqlite bool) (time.Time, any) {
+	now := time.Now()
+	if sqlite {
+		now = now.Truncate(time.Second)
+		return now, now.Unix()
+	}
+	return now, now
+}
+
+func appendModelTimes(args []any, model *Model, now time.Time, timestamp any, update bool) []any {
 	stamp := func(t *time.Time, replace bool) any {
 		if !replace && !t.IsZero() {
 			return *t
 		}
 		*t = now
-		if sqlite {
-			return now.Unix()
-		}
-		return now
+		return timestamp
 	}
 	return append(args, stamp(&model.CreatedAt, false), stamp(&model.UpdatedAt, update), model.DeletedAt)
 }
@@ -343,7 +453,7 @@ func insertSQLiteAuxRows[T any](db *gorm.DB, items []*T, chunkSize int, prefix s
 			return err
 		}
 		defer restore()
-		now := time.Now().Truncate(time.Second)
+		now, timestamp := insertTimestamp(true)
 		args := make([]any, 0, min(len(items), chunkSize)*width)
 		for start := 0; start < len(items); start += chunkSize {
 			chunk := items[start:min(start+chunkSize, len(items))]
@@ -352,7 +462,7 @@ func insertSQLiteAuxRows[T any](db *gorm.DB, items []*T, chunkSize int, prefix s
 				if item == nil {
 					continue
 				}
-				args = appendModelTimes(args, model(item), now, true, false)
+				args = appendModelTimes(args, model(item), now, timestamp, false)
 				args = appendFields(args, item)
 			}
 			count := len(args) / width

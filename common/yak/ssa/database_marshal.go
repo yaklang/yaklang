@@ -79,8 +79,12 @@ func fetchIds(origin any) any {
 }
 
 func marshalExtraInformation(raw Instruction) map[string]any {
-
 	params := make(map[string]any)
+	fillExtraInformation(raw, params)
+	return params
+}
+
+func fillExtraInformation(raw Instruction, params map[string]any) {
 	switch ret := raw.(type) {
 	case *Function:
 		params["params"] = fetchIds(ret.Params)
@@ -412,7 +416,6 @@ func marshalExtraInformation(raw Instruction) map[string]any {
 	default:
 		log.Warnf("marshalExtraInformation: unknown type: %v", reflect.TypeOf(raw).String())
 	}
-	return params
 }
 
 // parseSwitchLabelsFromExtra unmarshals switch_label from DB/JSON where the slice
