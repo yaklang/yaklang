@@ -17,16 +17,15 @@ import (
 )
 
 const aiSessionMetaMigrationKey = "yakit.ai_session_meta.migrated.v1"
-const DefaultAISessionTitle = "<未命名>"
-const defaultAISessionTitle = DefaultAISessionTitle
+const legacyPlaceholderAISessionTitle = "<未命名>"
 const fallbackAISessionTitleMaxRunes = 50
 const emptyRelatedRuntimeIDsJSON = "[]"
 
-// IsDefaultAISessionTitle reports whether title is empty or the uninitialized
-// "<未命名>" placeholder.
-func IsDefaultAISessionTitle(title string) bool {
+// IsUnsetAISessionTitle reports whether title is empty or holds the legacy
+// "<未命名>" placeholder from older database rows.
+func IsUnsetAISessionTitle(title string) bool {
 	trimmed := strings.TrimSpace(title)
-	return trimmed == "" || trimmed == defaultAISessionTitle
+	return trimmed == "" || trimmed == legacyPlaceholderAISessionTitle
 }
 
 // FormatFallbackAISessionTitle normalizes and truncates raw user input into a
@@ -34,7 +33,7 @@ func IsDefaultAISessionTitle(title string) bool {
 // summarization is disabled, skipped, or fails.
 func FormatFallbackAISessionTitle(userInput string) string {
 	normalized := normalizeTitle(userInput)
-	if normalized == "" || normalized == defaultAISessionTitle {
+	if IsUnsetAISessionTitle(normalized) {
 		return ""
 	}
 	return truncateTitle(normalized, fallbackAISessionTitleMaxRunes)
@@ -745,7 +744,7 @@ func EnsureAISessionMeta(db *gorm.DB, sessionID string, sourceOpt ...string) (*s
 
 	record := &schema.AISession{SessionID: sessionID}
 	attrs := map[string]any{
-		"title":               defaultAISessionTitle,
+		"title":               "",
 		"title_initialized":   false,
 		"related_runtime_ids": emptyRelatedRuntimeIDsJSON,
 	}
@@ -781,7 +780,7 @@ func IsAISessionTitleInitialized(db *gorm.DB, sessionID string) (bool, error) {
 
 // InitAISessionFallbackTitleIfNeeded writes a provisional title derived from
 // the first user input only when the session has not yet been initialized and
-// still holds an empty or "<未命名>" placeholder title.
+// still has no title (empty, or legacy "<未命名>" from older rows).
 //
 // It intentionally keeps title_initialized=false so that:
 //   - subsequent turns do not overwrite the first user input fallback, and
@@ -803,7 +802,7 @@ func InitAISessionFallbackTitleIfNeeded(db *gorm.DB, sessionID, userInput string
 	result := db.Model(&schema.AISession{}).
 		Where(
 			"session_id = ? AND (title_initialized = ? OR title_initialized IS NULL) AND (title = '' OR title IS NULL OR title = ?)",
-			sessionID, false, defaultAISessionTitle,
+			sessionID, false, legacyPlaceholderAISessionTitle,
 		).
 		Updates(map[string]any{
 			"title":             title,

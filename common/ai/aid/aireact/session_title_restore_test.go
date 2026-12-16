@@ -30,15 +30,17 @@ func TestRestoreInitializedSessionTitleIgnoresPlaceholder(t *testing.T) {
 	)
 	react := &ReAct{config: cfg, Emitter: cfg.Emitter}
 
-	restored := react.restoreInitializedSessionTitle(&schema.AISession{
-		Title:            "<未命名>",
-		TitleInitialized: false,
-	})
+	for _, rawTitle := range []string{"", "<未命名>"} {
+		restored := react.restoreInitializedSessionTitle(&schema.AISession{
+			Title:            rawTitle,
+			TitleInitialized: false,
+		})
 
-	require.False(t, restored)
-	require.Empty(t, cfg.GetConfigString("session_title", ""))
-	require.False(t, cfg.GetConfigBool(sessionTitleGeneratedKey))
-	require.Empty(t, emittedTitles)
+		require.False(t, restored)
+		require.Empty(t, cfg.GetConfigString("session_title", ""))
+		require.False(t, cfg.GetConfigBool(sessionTitleGeneratedKey))
+		require.Empty(t, emittedTitles)
+	}
 }
 
 func TestRestoreInitializedSessionTitlePublishesDurableTitle(t *testing.T) {
@@ -67,9 +69,8 @@ func TestRestoreInitializedSessionTitlePublishesDurableTitle(t *testing.T) {
 	require.Len(t, emittedTitles, 1)
 }
 
-// This is the production combination that regressed when work-directory
-// naming became opt-in: persistent sessions already have an uninitialized
-// "<未命名>" row, while display-title naming runs asynchronously.
+// Persistent sessions start with an empty, uninitialized title row while
+// display-title naming runs asynchronously.
 func TestPersistentSessionPlaceholderDoesNotBlockAsyncTitleGeneration(t *testing.T) {
 	db, err := utils.CreateTempTestDatabaseInMemory()
 	require.NoError(t, err)
@@ -78,7 +79,7 @@ func TestPersistentSessionPlaceholderDoesNotBlockAsyncTitleGeneration(t *testing
 	const sessionID = "persistent-placeholder-title"
 	meta, err := yakit.EnsureAISessionMeta(db, sessionID)
 	require.NoError(t, err)
-	require.Equal(t, "<未命名>", meta.Title)
+	require.Empty(t, meta.Title)
 	require.False(t, meta.TitleInitialized)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -145,7 +146,7 @@ func TestSingleModelModeUsesFirstUserInputAndUpgradesWhenMultiModelEnabled(t *te
 	const sessionID = "single-model-then-multi-model-title"
 	meta, err := yakit.EnsureAISessionMeta(db, sessionID)
 	require.NoError(t, err)
-	require.Equal(t, "<未命名>", meta.Title)
+	require.Empty(t, meta.Title)
 	require.False(t, meta.TitleInitialized)
 
 	// Phase 1: Single-model mode. AI title generation must not be called;

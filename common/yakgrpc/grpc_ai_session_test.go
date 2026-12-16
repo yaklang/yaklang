@@ -591,7 +591,7 @@ func TestServer_UpdateAISessionIMMeta_DoesNotInitializePrivateTitle(t *testing.T
 
 	got := qResp.GetData()[0]
 	require.Equal(t, "im", got.GetSource())
-	require.Equal(t, "<未命名>", got.GetTitle())
+	require.Empty(t, got.GetTitle())
 	require.False(t, got.GetTitleInitialized())
 	require.Equal(t, "feishu", got.GetIMSourceMeta().GetPlatform())
 }

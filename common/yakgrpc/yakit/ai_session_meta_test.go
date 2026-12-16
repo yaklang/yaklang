@@ -60,7 +60,7 @@ func TestEnsureAISessionMetaDefaultTitle(t *testing.T) {
 
 	got, err := GetAISessionMetaBySessionID(db, "sess-default-title")
 	require.NoError(t, err)
-	require.Equal(t, defaultAISessionTitle, got.Title)
+	require.Empty(t, got.Title)
 	require.False(t, got.TitleInitialized)
 	require.Equal(t, emptyRelatedRuntimeIDsJSON, got.RelatedRuntimeIDS)
 }
@@ -576,7 +576,7 @@ func TestInitAISessionFallbackTitleLifecycle(t *testing.T) {
 	const sessionID = "sess-fallback-lifecycle"
 	meta, err := EnsureAISessionMeta(db, sessionID)
 	require.NoError(t, err)
-	require.Equal(t, DefaultAISessionTitle, meta.Title)
+	require.Empty(t, meta.Title)
 	require.False(t, meta.TitleInitialized)
 
 	// 1. First user input sets provisional fallback title while keeping title_initialized=false.
@@ -621,6 +621,23 @@ func TestInitAISessionFallbackTitleLifecycle(t *testing.T) {
 	got, err = GetAISessionMetaBySessionID(db, sessionID)
 	require.NoError(t, err)
 	require.Equal(t, "SQL 注入漏洞排查", got.Title)
+
+	// 5. Legacy rows that still store "<未命名>" (title_initialized=false) also upgrade cleanly.
+	const legacySessionID = "sess-legacy-placeholder"
+	require.NoError(t, db.Create(&schema.AISession{
+		SessionID:         legacySessionID,
+		Title:             legacyPlaceholderAISessionTitle,
+		TitleInitialized:  false,
+		RelatedRuntimeIDS: emptyRelatedRuntimeIDsJSON,
+	}).Error)
+	legacyTitle, updated, err := InitAISessionFallbackTitleIfNeeded(db, legacySessionID, "兼容历史未命名会话")
+	require.NoError(t, err)
+	require.True(t, updated)
+	require.Equal(t, "兼容历史未命名会话", legacyTitle)
+	legacyGot, err := GetAISessionMetaBySessionID(db, legacySessionID)
+	require.NoError(t, err)
+	require.Equal(t, "兼容历史未命名会话", legacyGot.Title)
+	require.False(t, legacyGot.TitleInitialized)
 }
 
 func TestRegisterAIAgentSessionLeavesTitleUninitialized(t *testing.T) {
@@ -634,7 +651,7 @@ func TestRegisterAIAgentSessionLeavesTitleUninitialized(t *testing.T) {
 
 	got, err := GetAISessionMetaBySessionID(db, sessionID)
 	require.NoError(t, err)
-	require.Equal(t, DefaultAISessionTitle, got.Title)
+	require.Empty(t, got.Title)
 	require.False(t, got.TitleInitialized)
 	require.Equal(t, "yak", got.Source)
 
@@ -642,7 +659,7 @@ func TestRegisterAIAgentSessionLeavesTitleUninitialized(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, updated)
 
-	// Re-registering must not overwrite an existing title back to "<未命名>".
+	// Re-registering must not overwrite an existing title.
 	require.NoError(t, RegisterAIAgentSession(db, sessionID, "yak"))
 	got, err = GetAISessionMetaBySessionID(db, sessionID)
 	require.NoError(t, err)
