@@ -165,25 +165,7 @@ func workspaceContent(raw string) ([]map[string]any, error) {
 		for _, key := range []string{"requestHeadersHidden", "responseHeadersHidden", "previewRequestHeadersHidden", "previewResponseHeadersHidden", "lastSelectedHistory", "groupId"} {
 			delete(params, key)
 		}
-		// Match defaultAdvancedConfigValue and getFuzzerProcessedCacheData in Yakit.
-		for _, key := range []string{"proxy", "matchers", "extractors"} {
-			if items, ok := params[key].([]any); ok && len(items) == 0 {
-				delete(params, key)
-			}
-		}
-		for _, key := range []string{"repeatTimes", "minDelaySeconds", "maxDelaySeconds"} {
-			if params[key] == float64(0) {
-				delete(params, key)
-			}
-		}
-		for _, key := range []string{"actualHost", "hotPatchCode"} {
-			if params[key] == "" {
-				delete(params, key)
-			}
-		}
-		if params["concurrent"] == float64(20) {
-			delete(params, "concurrent")
-		}
+		normalizeWorkspaceEditorDefaults(params)
 	}
 	// Preserve relative order for ties. A real drag changes groupId or sortFieId.
 	sort.SliceStable(nodes, func(i, j int) bool {

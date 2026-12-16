@@ -2,6 +2,7 @@ package yakit
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -9,6 +10,41 @@ import (
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
+
+func TestWebFuzzerAdvancedDefaultsKeepRevision(t *testing.T) {
+	params := map[string]any{"request": "draft"}
+	encode := func() string {
+		t.Helper()
+		data, err := json.Marshal([]any{map[string]any{"id": "tab", "groupId": "0", "pageParams": params}})
+		require.NoError(t, err)
+		return string(data)
+	}
+	original := encode()
+	for key, value := range workspaceEditorDefaults {
+		params[key] = value
+	}
+	params["params"] = []any{map[string]any{"Key": "", "Value": "", "Type": "raw"}}
+	params["headers"] = []any{map[string]any{"Key": "", "Value": ""}}
+	rendered := encode()
+	require.True(t, sameWorkspaceContent(original, rendered))
+	db := fuzzerCacheTestDB(t)
+	require.NoError(t, SaveWebFuzzerLiveCache(db, original))
+	before, err := ReadWebFuzzerSnapshot(db, false)
+	require.NoError(t, err)
+	require.NoError(t, SaveWebFuzzerLiveCache(db, rendered))
+	after, err := ReadWebFuzzerSnapshot(db, false)
+	require.NoError(t, err)
+	require.Equal(t, before.Revision, after.Revision)
+	// A real settings edit, and an explicit reset, must both advance the revision.
+	for key, value := range map[string]any{"disableHotPatch": false, "timeout": 5, "headers": []any{map[string]any{"Key": "X-Test", "Value": ""}}} {
+		old := params[key]
+		params[key] = value
+		changed := encode()
+		require.False(t, sameWorkspaceContent(rendered, changed), key)
+		require.False(t, sameWorkspaceContent(changed, rendered), key)
+		params[key] = old
+	}
+}
 
 func TestWebFuzzerRevisionIgnoresViewState(t *testing.T) {
 	db := fuzzerCacheTestDB(t)
