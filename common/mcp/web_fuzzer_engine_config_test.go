@@ -17,7 +17,10 @@ func TestWebFuzzerEngineRestoresEditorSettings(t *testing.T) {
  "proxy":["http://127.0.0.1:18889"],"params":[{"Key":"","Value":""},{"Key":"v","Value":"hello","Type":"raw"}],
  "matchers":[{"filterMode":"drop","HitColor":"red"}],
  "extractors":[{"Name":"token","Type":"json","Scope":"body","Groups":[".token"]}],
- "hotPatchCode":"// saved",
+ "hotPatchCode":"// saved","disableHotPatch":false,
+ "methodGet":[{"Key":"","Value":""},{"Key":"q","Value":"query"}],
+ "methodPost":[{"Key":"form","Value":"post"}],
+ "headers":[{"Key":"X-Test","Value":"header"}],"cookie":[{"Key":"session","Value":"cookie"}],
  "browserTransformSelection":{"deviceId":"device","profileId":"profile"},
  "dnsServers":["127.0.0.1"],"etcHosts":[{"Key":"example.test","Value":"127.0.0.1"}]
  }}`}}
@@ -39,6 +42,14 @@ func TestWebFuzzerEngineRestoresEditorSettings(t *testing.T) {
 	require.Empty(t, request.Matchers[0].HitColor)
 	require.Equal(t, "token", request.Extractors[0].Name)
 	require.Equal(t, "// saved", request.HotPatchCode)
+	require.False(t, request.DisableHotPatch)
+	require.Len(t, request.MutateMethods, 4)
+	for i, kind := range []string{"Get", "Post", "Headers", "Cookie"} {
+		require.Equal(t, kind, request.MutateMethods[i].Type)
+		require.Len(t, request.MutateMethods[i].Value, 1)
+	}
+	require.Equal(t, "q", request.MutateMethods[0].Value[0].Key)
+	require.Equal(t, "cookie", request.MutateMethods[3].Value[0].Value)
 	require.Equal(t, "device", request.BrowserExtensionDeviceId)
 	require.Equal(t, "profile", request.BrowserTransformProfileId)
 	require.Equal(t, []string{"127.0.0.1"}, request.DNSServers)

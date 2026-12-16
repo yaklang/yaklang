@@ -27,6 +27,7 @@ func savedWebFuzzerRequest(s *MCPServer, item *webFuzzerStoredItem) (*ypb.Fuzzer
 		PerRequestTimeoutSeconds: 30, DialTimeoutSeconds: 10,
 		MaxBodySize: 5 * 1024 * 1024, NoFollowRedirect: true, RedirectTimes: 3,
 		DisableHotPatch: true, EngineDropPacket: true,
+		RandomChunkedMinLength: 10, RandomChunkedMaxLength: 25, RandomChunkedMinDelay: 50, RandomChunkedMaxDelay: 100,
 	}
 	// These editor fields differ from the protobuf names or units.
 	mapped := make(map[string]json.RawMessage, len(fields))
@@ -57,15 +58,16 @@ func savedWebFuzzerRequest(s *MCPServer, item *webFuzzerStoredItem) (*ypb.Fuzzer
 		return nil, fmt.Errorf("tab %q has an empty request", item.Config.PageId)
 	}
 	var editor struct {
-		MaxBodySize               *float64
-		OverwriteSNI              *string
-		Proxy                     []string
-		Matchers                  []struct{ FilterMode string }
-		Retry                     *bool
-		NoRetry                   bool
-		RetryConfiguration        struct{ StatusCode string }
-		NoRetryConfiguration      struct{ StatusCode string }
-		BrowserTransformSelection struct {
+		MaxBodySize                            *float64
+		OverwriteSNI                           *string
+		Proxy                                  []string
+		MethodGet, MethodPost, Headers, Cookie []*ypb.KVPair
+		Matchers                               []struct{ FilterMode string }
+		Retry                                  *bool
+		NoRetry                                bool
+		RetryConfiguration                     struct{ StatusCode string }
+		NoRetryConfiguration                   struct{ StatusCode string }
+		BrowserTransformSelection              struct {
 			DeviceID  string
 			ProfileID string
 		}
@@ -95,6 +97,24 @@ func savedWebFuzzerRequest(s *MCPServer, item *webFuzzerStoredItem) (*ypb.Fuzzer
 			request.Matchers[index].HitColor = ""
 		}
 	}
+	request.MutateMethods = nil
+	for _, entry := range []struct {
+		kind   string
+		values []*ypb.KVPair
+	}{
+		{"Get", editor.MethodGet}, {"Post", editor.MethodPost}, {"Headers", editor.Headers}, {"Cookie", editor.Cookie},
+	} {
+		values := make([]*ypb.KVPair, 0, len(entry.values))
+		for _, v := range entry.values {
+			if v != nil && (v.Key != "" || v.Value != "") {
+				values = append(values, v)
+			}
+		}
+		if len(values) > 0 {
+			request.MutateMethods = append(request.MutateMethods, &ypb.MutateMethod{Type: entry.kind, Value: values})
+		}
+	}
+
 	params := request.Params[:0]
 	for _, param := range request.Params {
 		if param != nil && (param.Key != "" || param.Value != "") {
