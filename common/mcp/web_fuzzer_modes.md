@@ -33,8 +33,8 @@
 | `get_web_fuzzer_tab` | 按 ID 读取单个标签，默认含请求正文和已保存的常用配置 | 相同 |
 | `list_web_fuzzer_groups` | 分页读取分组和颜色概览 | 相同 |
 | `get_web_fuzzer_group` | 读取单个分组和成员数，成员列表由标签查询返回 | 相同 |
-| `list_web_fuzzer_sequences` | 列出保存了非空序列的分组 | 相同 |
-| `get_web_fuzzer_sequence` | 按保存顺序分页返回步骤、草稿状态和继承设置，同一标签可对应多个步骤 | 相同 |
+| `list_web_fuzzer_sequences` | 列出有已保存步骤的分组，包含每组的步骤总数和草稿数 | 相同 |
+| `get_web_fuzzer_sequence` | 按保存顺序分页返回步骤、继承设置和当前页引用的标签摘要 | 相同 |
 
 ## 修改工作区（15 个）
 

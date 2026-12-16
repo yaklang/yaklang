@@ -3,8 +3,10 @@ package mcp
 import "github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
 
 func webFuzzerSequencePage(tool *mcp.Tool) {
-	mcp.WithNumber("offset", mcp.Description("Number of saved items to skip. Defaults to zero."), mcp.Min(0))(tool)
-	mcp.WithNumber("limit", mcp.Description("Page size from 1 to 500. Defaults to 50."), mcp.Min(1), mcp.Max(500))(tool)
+	mcp.WithNumber("offset", mcp.Description("Start at 0. Copy nextOffset until absent. Restart at 0 if workspaceRevision changes."),
+		mcp.Default(0), mcp.Min(0))(tool)
+	mcp.WithNumber("limit", mcp.Description("Maximum items on this page, 1 to 500. Defaults to 50."),
+		mcp.Default(50), mcp.Min(1), mcp.Max(500))(tool)
 }
 
 func webFuzzerRequiredStepID() mcp.ToolOption {
@@ -20,8 +22,9 @@ func webFuzzerStepLabel() mcp.ToolOption {
 func listWebFuzzerSequencesOptions() []mcp.ToolOption {
 	return []mcp.ToolOption{
 		mcp.WithDescription(
-			"List saved, nonempty Sequences in open groups. Returns items with groupId, groupName and " +
-				"stepCount, total and workspaceRevision. An empty view is not a saved Sequence.",
+			"Find groups with saved Sequences, including drafts. Empty groups and automatic editor placeholders " +
+				"are excluded. Each item has groupId, groupName, stepCount and draftCount. Returns total, " +
+				"workspaceRevision and nextOffset when more groups remain.",
 		),
 		webFuzzerSequencePage,
 	}
@@ -30,10 +33,12 @@ func listWebFuzzerSequencesOptions() []mcp.ToolOption {
 func getWebFuzzerSequenceOptions() []mcp.ToolOption {
 	return []mcp.ToolOption{
 		mcp.WithDescription(
-			"Read one group's saved Sequence in display order. Returns stepCount, steps (stepId, name, " +
-				"tabId, saved inheritCookies/inheritVariables) and workspaceRevision. Unbound drafts have " +
-				"draft=true and an empty tabId. A tab can appear more than once. An existing group with no " +
-				"saved steps returns an empty list.",
+			"Inspect one group's saved step order. stepCount and draftCount cover all pages. Follow nextOffset " +
+				"at one workspaceRevision before reporting the full order. An existing group can have zero steps. " +
+				"Each stepId has its own name and saved inheritCookies/inheritVariables. Repeated tabIds share " +
+				"one tab. draft=true has an empty tabId. Look up each tabId in this page's tabsById for its current " +
+				"tabName or unresolvedTab=true if missing from the group. Optional ruleCounts summarizes saved params, " +
+				"extractors and matchers. Missing counts are unknown. Counts cannot establish values or matches.",
 		),
 		webFuzzerSequencePage,
 		webFuzzerRequiredGroupID(),

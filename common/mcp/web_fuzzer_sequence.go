@@ -29,6 +29,78 @@ func (page sequencePage) bounds(total int) (int, int, error) {
 	return start, min(start+limit, total), nil
 }
 
+// Counts describe the whole saved sequence, including drafts outside this page.
+func (seq savedSequence) summary(groupName string) map[string]any {
+	drafts := 0
+	for _, step := range seq.steps {
+		if isSequenceDraft(step) {
+			drafts++
+		}
+	}
+	return map[string]any{
+		"groupId": seq.groupID, "groupName": groupName,
+		"stepCount": len(seq.steps), "draftCount": drafts,
+	}
+}
+
+// Resolve the tab against the same snapshot as the step. The editor's cached
+// pageName can be stale. Never expose request contents or rule values here.
+func (state *webFuzzerState) sequenceTabSummary(groupID, tabID string) map[string]any {
+	tab, err := state.requireTab(tabID)
+	if err != nil || tab.Item.GroupID != groupID {
+		return map[string]any{"unresolvedTab": true}
+	}
+	item := map[string]any{"tabName": tab.Item.Verbose}
+	if config := tab.Item.PageParams; config != nil {
+		params := 0
+		for _, p := range config.Params {
+			// Ignore the empty row added by the editor.
+			if p.Key != "" || p.Value != "" {
+				params++
+			}
+		}
+		item["ruleCounts"] = map[string]int{
+			"params": params, "extractors": len(config.Extractors), "matchers": len(config.Matchers),
+		}
+	}
+	return item
+}
+
+// Keep read-only tab metadata outside steps. Repeated occurrences share one
+// summary, and bound step objects retain the existing edit schema.
+func (state *webFuzzerState) describeSequencePage(seq savedSequence, page sequencePage, result map[string]any) error {
+	start, end, err := page.bounds(len(seq.steps))
+	if err != nil {
+		return err
+	}
+	items := make([]map[string]any, 0, end-start)
+	tabs := make(map[string]map[string]any)
+	for _, step := range seq.steps[start:end] {
+		id, tabID := sequenceString(step, "id"), sequenceString(step, "pageId")
+		item := map[string]any{"stepId": id, "name": sequenceString(step, "name"), "tabId": tabID}
+		for _, key := range []string{"inheritCookies", "inheritVariables"} {
+			if raw, exists := step[key]; exists {
+				var enabled bool
+				if err := json.Unmarshal(raw, &enabled); err != nil {
+					return fmt.Errorf("invalid %s for step %q", key, id)
+				}
+				item[key] = enabled
+			}
+		}
+		if isSequenceDraft(step) {
+			item["draft"] = true
+		} else if tabs[tabID] == nil {
+			tabs[tabID] = state.sequenceTabSummary(seq.groupID, tabID)
+		}
+		items = append(items, item)
+	}
+	result["steps"], result["tabsById"] = items, tabs
+	if end < len(seq.steps) {
+		result["nextOffset"] = end
+	}
+	return nil
+}
+
 func handleReadWebFuzzerSequences(single bool) ToolHandlerWrapperFunc {
 	return func(s *MCPServer) server.ToolHandlerFunc {
 		return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -65,49 +137,35 @@ func handleReadWebFuzzerSequences(single bool) ToolHandlerWrapperFunc {
 					if err != nil || len(seq.steps) == 0 {
 						continue
 					}
-					items = append(items, map[string]any{"groupId": seq.groupID, "groupName": group.Item.Verbose, "stepCount": len(seq.steps)})
+					items = append(items, seq.summary(group.Item.Verbose))
 				}
 				start, end, err := page.bounds(len(items))
 				if err != nil {
 					return nil, err
 				}
 				result["items"], result["total"] = items[start:end], len(items)
+				if end < len(items) {
+					result["nextOffset"] = end
+				}
 				return NewCommonCallToolResult(result)
 			}
 			group, err := state.requireGroup(groupID)
 			if err != nil {
 				return nil, err
 			}
-			var steps []sequenceFields
-			for _, seq := range sequences {
-				if seq.groupID == groupID {
-					steps = seq.steps
+			seq := savedSequence{groupID: groupID}
+			for _, saved := range sequences {
+				if saved.groupID == groupID {
+					seq = saved
 					break
 				}
 			}
-			start, end, err := page.bounds(len(steps))
-			if err != nil {
+			for key, value := range seq.summary(group.Item.Verbose) {
+				result[key] = value
+			}
+			if err := state.describeSequencePage(seq, page, result); err != nil {
 				return nil, err
 			}
-			items := make([]map[string]any, 0, end-start)
-			for _, step := range steps[start:end] {
-				item := map[string]any{"stepId": sequenceString(step, "id"), "name": sequenceString(step, "name"), "tabId": sequenceString(step, "pageId")}
-				for _, key := range []string{"inheritCookies", "inheritVariables"} {
-					if raw, exists := step[key]; exists {
-						var enabled bool
-						if err := json.Unmarshal(raw, &enabled); err != nil {
-							return nil, fmt.Errorf("invalid %s for step %q", key, sequenceString(step, "id"))
-						}
-						item[key] = enabled
-					}
-				}
-				if isSequenceDraft(step) {
-					item["draft"] = true
-				}
-				items = append(items, item)
-			}
-			result["groupId"], result["groupName"] = groupID, group.Item.Verbose
-			result["steps"], result["stepCount"] = items, len(steps)
 			return NewCommonCallToolResult(result)
 		}
 	}
