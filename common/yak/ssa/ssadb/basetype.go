@@ -55,11 +55,19 @@ func (m *Int64Map) Scan(value any) error {
 }
 
 func (m Int64Map) Value() (driver.Value, error) {
-	var parts []string
-	m.ForEach(func(key, value int64) {
-		parts = append(parts, strconv.FormatInt(key, 10)+":"+strconv.FormatInt(value, 10))
-	})
-	return strings.Join(parts, ","), nil
+	// Build the existing key:value list without allocating one temporary
+	// string per ID. The slice order and duplicate keys are significant.
+	var local [64]byte
+	buf := local[:0]
+	for i, pair := range m {
+		if i != 0 {
+			buf = append(buf, ',')
+		}
+		buf = strconv.AppendInt(buf, pair.key, 10)
+		buf = append(buf, ':')
+		buf = strconv.AppendInt(buf, pair.value, 10)
+	}
+	return string(buf), nil
 }
 
 // Int64Slice 是一个自定义类型，用于处理 []int64 的序列化和反序列化
@@ -102,11 +110,18 @@ func (us *Int64Slice) Scan(value interface{}) error {
 
 // Value 实现了 driver.Valuer 接口，允许将 Int64Slice 转换为一个适合存储在数据库中的形式
 func (us Int64Slice) Value() (driver.Value, error) {
-	var parts []string
-	for _, num := range us {
-		parts = append(parts, strconv.FormatInt(num, 10))
+	if len(us) == 1 {
+		return strconv.FormatInt(us[0], 10), nil
 	}
-	return strings.Join(parts, ","), nil
+	var local [64]byte
+	buf := local[:0]
+	for i, num := range us {
+		if i != 0 {
+			buf = append(buf, ',')
+		}
+		buf = strconv.AppendInt(buf, num, 10)
+	}
+	return string(buf), nil
 }
 
 type StringSlice []string
