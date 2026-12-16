@@ -18,7 +18,9 @@ Claude Code 或 Cursor 的 Hook 配置使用了相对脚本路径。工作目录
 安全相关配置缺失或过于宽松，可能暴露敏感功能或降低整体防护能力。
 
 ### 检测方式
-源码模式正则匹配，检测代码或配置中符合该风险模式的位置。
+源码模式正则匹配，只扫描 Claude Code / Cursor 的 hooks 目录（`.claude/hooks/`、`.cursor/hooks/`）
+以及常见的 `hooks/` 目录下的脚本，检测其中以 `./` 开头的相对脚本加载。
+普通测试/构建 shell 由 CWE-426 类规则覆盖，不在本规则范围内。
 
 ### 参考
 - CWE-426
@@ -28,17 +30,16 @@ DESC
 为 Hook 脚本使用绝对路径，并确认脚本内容与来源可信。
 SOLUTION
 	alert_min: 1
-	"file://pos.sh": <<<POS
+	"file://.claude/hooks/pos.sh": <<<POS
 source ./scripts/check.sh
 POS
-	"safefile://neg.sh": <<<NEG
+	"safefile://.claude/hooks/neg.sh": <<<NEG
 source /opt/project/scripts/check.sh
 NEG
 )
 
-${*.sh}.pattern_regex(/(?:source|bash|sh|\.)\s+\.\/\S+/) as $p0
-${*.bash}.pattern_regex(/(?:source|bash|sh|\.)\s+\.\/\S+/) as $p1
-$p0 + $p1 as $hit
+${/(?:^|\/)hooks\/[^\/]+\.(?:sh|bash)$/}.pattern_regex(/(?:source|bash|sh|\.)\s+\.\/\S+/) as $p0
+$p0 as $hit
 alert $hit for {
 	level: "middle",
 	title: "检测到 Hook 使用相对脚本路径",
