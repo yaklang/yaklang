@@ -9,17 +9,19 @@ import (
 // restoration; this must not count as a manual change. Only comparison uses
 // this normalization: persisted explicit defaults must remain available to reset
 // a previous non-default value in the editor.
+// Fields inherited from the profile (proxy, DNS, hosts and connection options)
+// are intentionally absent. Explicit false/empty values disable inheritance.
 var workspaceEditorDefaults = func() map[string]any {
 	var defaults map[string]any
 	if err := json.Unmarshal([]byte(`{
 		"fuzzTagMode":"standard","fuzzTagSyncIndex":false,"isHttps":false,
 		"isGmTLS":false,"randomJA3":false,"noFixContentLength":false,
-		"noSystemProxy":false,"disableUseConnPool":false,"disableHotPatch":true,
+		"disableHotPatch":true,
 		"maxBodySize":5,"sNI":"","overwriteSNI":"auto","resNumlimit":2000,
 		"actualHost":"","dialTimeoutSeconds":10,"timeout":30,
 		"enableRandomChunked":false,"randomChunkedMinLength":10,"randomChunkedMaxLength":25,
 		"randomChunkedMinDelay":50,"randomChunkedMaxDelay":100,
-		"concurrent":20,"proxy":[],"proxyRuleId":"","minDelaySeconds":0,
+		"concurrent":20,"proxyRuleId":"","minDelaySeconds":0,
 		"maxDelaySeconds":0,"repeatTimes":0,"maxRetryTimes":0,"retry":true,"noRetry":false,
 		"retryConfiguration":{"statusCode":"","keyWord":""},
 		"noRetryConfiguration":{"statusCode":"","keyWord":""},
@@ -27,7 +29,7 @@ var workspaceEditorDefaults = func() map[string]any {
 		"noFollowRedirect":true,"followJSRedirect":false,
 		"redirectConfiguration":{"statusCode":"","keyWord":""},
 		"noRedirectConfiguration":{"statusCode":"","keyWord":""},
-		"dnsServers":[],"etcHosts":[],"params":[],"methodGet":[],"methodPost":[],
+		"params":[],"methodGet":[],"methodPost":[],
 		"headers":[],"cookie":[],"matchers":[],"extractors":[],"hotPatchCode":""
 	}`), &defaults); err != nil {
 		panic(err)
