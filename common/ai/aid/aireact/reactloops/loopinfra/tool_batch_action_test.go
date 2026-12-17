@@ -764,6 +764,9 @@ func TestToolBatchActionHandler_ZeroInvokeDoesNotVerifyOrMarkExecution(t *testin
 		require.Contains(t, feedback, "execution_failed=1")
 		require.Contains(t, feedback, "protocol-completed; execution-failed")
 		require.Contains(t, feedback, "exit_code=7")
+		require.Contains(t, feedback, "已完成调用并执行，但目标操作未成功（execution_status=failed）")
+		require.Contains(t, feedback, "工具 \"grep\" 调用失败")
+		require.NotContains(t, feedback, "工具 \"bash\" 调用失败")
 		require.NotContains(t, feedback, "bash: done")
 	})
 }
