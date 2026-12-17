@@ -484,6 +484,7 @@ func (p *Proxy) makeStreamResponseCallback(
 		// Build the trigger callback: write header, flush, then start a
 		// goroutine that drains the pipe and forwards body chunks to the
 		// downstream client (and recorder).
+		var forwarding sync.WaitGroup
 		triggerHandler := func(buffer io.ReadCloser, triggerEvent string) {
 			httpctx.SetContextValueInfoFromRequest(req, triggerEvent, true)
 			httpctx.SetMITMSkipFrontendFeedback(req, true)
@@ -494,7 +495,9 @@ func (p *Proxy) makeStreamResponseCallback(
 				return
 			}
 			utils.FlushWriter(bwr)
+			forwarding.Add(1)
 			go func() {
+				defer forwarding.Done()
 				writers := []io.Writer{utils.WriterAutoFlush(bwr)}
 				if recorder != nil {
 					// bestEffortStreamRecorder swallows recorder errors, so a
@@ -526,9 +529,11 @@ func (p *Proxy) makeStreamResponseCallback(
 
 		httpctx.SetResponseFinishedCallback(req, func() {
 			httpctx.SetResponseTooLargeSize(req, writerCloser.GetCount())
-			utils.FlushWriter(bwr)
-			closeRecorder()
+			// Signal EOF, then let the forwarder drain the last bytes and flush
+			// before the recorder closes or the request loop reuses bwr.
 			writerCloser.Close()
+			forwarding.Wait()
+			closeRecorder()
 		})
 		return io.TeeReader(bodyReader, writerCloser), nil
 	}
