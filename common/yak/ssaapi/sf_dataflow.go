@@ -677,6 +677,11 @@ func dataFlowFilter(
 	if pathCheck.ExcludePrunable() {
 		prune = pathCheck.CheckExcludeNode
 	}
+	// Fast `* & $symbol` includes need at least one matching node on the path.
+	// If none of those targets is even reachable through the DependOn/EffectOn
+	// graph, the exact simple-path walk below is guaranteed to reject; skip it.
+	// This only removes provably impossible walks and never truncates matches.
+	includeReach := newDataflowIncludeReachability(pathCheck)
 
 	// walkPaths streams paths and reports false as soon as the current source is
 	// accepted, so the old eager effect×depend product is never materialized. A
@@ -735,6 +740,9 @@ func dataFlowFilter(
 		// The center value is part of every enumerated path. If it alone
 		// matches the monotone exclude, skip the walk entirely.
 		if prune != nil && prune(v) {
+			continue
+		}
+		if !includeReach.mayMatch(v) {
 			continue
 		}
 		flag := false
