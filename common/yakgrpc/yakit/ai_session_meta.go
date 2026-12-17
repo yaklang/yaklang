@@ -284,6 +284,10 @@ func MergeCachedAISessionStartParams(cached, request *ypb.AIStartParams) *ypb.AI
 		value := request.GetDisableBuiltinSyntaxFlowRules()
 		merged.DisableBuiltinSyntaxFlowRules = &value
 	}
+	if request.EnableFunctionCallMode != nil {
+		value := request.GetEnableFunctionCallMode()
+		merged.EnableFunctionCallMode = &value
+	}
 	merged.CoordinatorId = request.GetCoordinatorId()
 	merged.Sequence = request.GetSequence()
 	merged.UserQuery = request.GetUserQuery()
@@ -323,6 +327,10 @@ func OverlayAISessionStartParams(base, patch *ypb.AIStartParams) *ypb.AIStartPar
 	if patch.DisableBuiltinSyntaxFlowRules != nil {
 		value := patch.GetDisableBuiltinSyntaxFlowRules()
 		next.DisableBuiltinSyntaxFlowRules = &value
+	}
+	if patch.EnableFunctionCallMode != nil {
+		value := patch.GetEnableFunctionCallMode()
+		next.EnableFunctionCallMode = &value
 	}
 	if patch.GetSingleModelMode() {
 		next.SingleModelMode = true
