@@ -10,6 +10,7 @@ import (
 	"github.com/yaklang/yaklang/common/netx"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/lowhttp"
+	"strings"
 	"time"
 )
 
@@ -117,15 +118,34 @@ User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (
 			Mode:       d.Name(),
 		}
 
-		var ts int64
-		t, _ := time.Parse(time.DateTime, timeStr)
-		if !t.IsZero() {
-			ts = t.Unix()
-			event.Timestamp = ts
+		if t, err := time.ParseInLocation(time.DateTime, timeStr, dnslogCNLocation); err == nil {
+			event.Timestamp = t.Unix()
 		}
 		events = append(events, event)
 	})
 	return events, nil
+}
+
+const dnslogCNOffset = 8 * 60 * 60
+
+var dnslogCNLocation = time.FixedZone("UTC+8", dnslogCNOffset)
+
+// FixLegacyDNSLogCNTime corrects only remote records whose third field was parsed as UTC.
+func FixLegacyDNSLogCNTime(e *tpb.DNSLogEvent) {
+	if e.GetType() != "A" || (e.Mode != "" && e.Mode != defaultDNSLogCN.Name()) {
+		return
+	}
+	if e.Mode == "" && !strings.HasSuffix(strings.TrimSuffix(e.Domain, "."), ".dnslog.cn") {
+		return
+	}
+	lines := strings.SplitN(string(e.Raw), "\n", 5)
+	if len(lines) < 4 || !strings.HasPrefix(lines[0], "([]interface {})") {
+		return
+	}
+	s := time.Unix(e.Timestamp, 0).UTC().Format(time.DateTime)
+	if strings.Contains(lines[3], `"`+s+`"`) {
+		e.Timestamp -= dnslogCNOffset
+	}
 }
 
 func (d *dnslogCNBroker) Name() string {

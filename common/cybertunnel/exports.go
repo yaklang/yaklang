@@ -446,6 +446,9 @@ func QueryExistedDNSLogEventsEx(addr, token, mode string, timeout ...float64) ([
 	count := 0
 	for {
 		rsp, err := client.QueryExistedDNSLog(ctx, &tpb.QueryExistedDNSLogParams{Token: token, Mode: mode})
+		for _, event := range rsp.GetEvents() {
+			dnslogbrokers.FixLegacyDNSLogCNTime(event)
+		}
 		select {
 		case <-ctx.Done():
 			if rsp != nil {
