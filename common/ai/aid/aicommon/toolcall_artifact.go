@@ -715,6 +715,10 @@ func (b *toolCallArtifactBundle) finalize(
 		}
 	}
 
+	// Preserve structured execution status before canonicalization replaces
+	// toolResult.Data with a bounded textual preview string.
+	toolResult.FreezeExecutionStatus()
+
 	hint := toolArtifactHint(b, persistErr)
 	normalizeToolResultData(toolResult, combined, resultText, hint)
 	if persistErr != nil && tokenCountSumExceeds(ToolResultTokenLimit, combined, resultText) {
@@ -941,6 +945,10 @@ func migrateLegacyTimelineToolResult(workdir string, toolResult *aitool.ToolResu
 			persistErr = err
 		}
 	}
+
+	// Preserve structured execution status before canonicalization replaces
+	// toolResult.Data with a bounded textual preview string.
+	toolResult.FreezeExecutionStatus()
 
 	hint := toolArtifactHint(b, persistErr)
 	normalizeToolResultData(toolResult, combined, resultText, hint)

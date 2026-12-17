@@ -95,6 +95,17 @@ func TestToolResultGetExecutionStatusUsesOnlyExplicitSignals(t *testing.T) {
 			result:     map[string]any{"matches": 3},
 			wantStatus: ToolExecutionStatusUnknown,
 		},
+		{
+			name:       "non-empty top-level error string reports failed",
+			result:     map[string]any{"matches": []any{}, "total_matches": 0, "error": "invalid regexp"},
+			wantStatus: ToolExecutionStatusFailed,
+			wantDetail: "error=invalid regexp",
+		},
+		{
+			name:       "empty top-level error string stays unknown",
+			result:     map[string]any{"matches": []any{}, "total_matches": 0, "error": ""},
+			wantStatus: ToolExecutionStatusUnknown,
+		},
 	}
 
 	for _, test := range tests {
@@ -237,4 +248,33 @@ func TestBrowserOperationStatusSurvivesProtocolCompletion(t *testing.T) {
 		require.Equal(t, want, got)
 		require.Contains(t, detail, "operation_status="+status)
 	}
+}
+
+func TestToolResult_ExecutionStatusSurvivesCanonicalStringPackaging(t *testing.T) {
+	// 1. FreezeExecutionStatus preserves structured verdict even when Data is later replaced with bounded text.
+	res := &ToolResult{
+		Name:    "write_file",
+		Success: true,
+		Data: &ToolExecutionResult{Result: map[string]any{
+			"operation_status": "error",
+			"error":            "file already exists and force=false",
+		}},
+	}
+	res.FreezeExecutionStatus()
+	res.Data = "RESULT:\n(truncated preview)\n\nOBSERVATIONS:\n[error] file already exists\n\nARTIFACT:\n- combined: /tmp/c.txt"
+	got, detail := res.GetExecutionStatus()
+	require.Equal(t, ToolExecutionStatusFailed, got)
+	require.Contains(t, detail, "operation_status=error")
+	require.Contains(t, res.String(), "execution_status: failed")
+
+	// 2. Fallback parses canonical "RESULT:\n{...}\n\nOBSERVATIONS:\n..." strings for legacy replayed checkpoints.
+	legacy := &ToolResult{
+		Name:    "modify_file",
+		Success: true,
+		Data: "RESULT:\n{\n  \"error\": \"File /tmp/missing.md does not exist\",\n  \"operation_status\": \"error\"\n}\n\nOBSERVATIONS:\n[error] File /tmp/missing.md does not exist\n\nARTIFACT:\n- combined: /tmp/c.txt\n- result: /tmp/r.json",
+	}
+	gotLegacy, detailLegacy := legacy.GetExecutionStatus()
+	require.Equal(t, ToolExecutionStatusFailed, gotLegacy)
+	require.Contains(t, detailLegacy, "operation_status=error")
+	require.Contains(t, legacy.String(), "execution_status: failed")
 }
