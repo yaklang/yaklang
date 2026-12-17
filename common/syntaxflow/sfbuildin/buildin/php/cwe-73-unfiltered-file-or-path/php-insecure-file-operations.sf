@@ -76,7 +76,7 @@ SOLUTION
 [PHP manual for file system functions](https://www.php.net/manual/en/book.filesystem.php)
 REFERENCE
 )
-/copy|(sym)?link|rename|fopen|fread|file_get_contents/ as $function
+/^(copy|link|symlink|rename|fopen|fread|file_get_contents)$/ as $function
 
 <include('php-param')> as $params;
 <include('php-tp-all-extern-variable-param-source')> as $params

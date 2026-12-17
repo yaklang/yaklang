@@ -13,25 +13,33 @@ REFERENCE
 	cwe: "cwe-338"
 	'file://unsafe.php': <<<POS
 <?php
-setcookie("sid", $_GET["sid"]);
+setcookie("sid", md5(mt_rand()));
+setcookie("token", uniqid());
 POS
 	'safefile://safe.php': <<<NEG
 <?php
 $sid = random_bytes(16);
 setcookie("sid", $sid);
 setcookie("token", bin2hex(random_bytes(16)));
+setcookie("checksum", hash("sha256", $_GET["sid"] . $salt));
 NEG
 )
 
-setcookie(, * as $cookieValue, ) 
+setcookie(, * as $cookieValue, );
 
+// 只把弱随机源或可预测时间源进入 Cookie 值的情况视为可预测 Cookie。
+// 完整性摘要（hash/HMAC）、请求原值和常量不在此规则范围内。
+rand() as $weakSource;
+mt_rand() as $weakSource;
+uniqid() as $weakSource;
+time() as $weakSource;
+microtime() as $weakSource;
+lcg_value() as $weakSource;
+str_shuffle() as $weakSource;
+array_rand() as $weakSource;
 
-random_bytes() as $CSPRNG 
-openssl_random_pseudo_bytes() as $CSPRNG
-$cookieValue?{!(<self> #{until: `* & $CSPRNG`}->)} as $predictable;
-$predictable #-> as $cookieValueTop;
-$cookieValueTop<dataflow(include:"*?{opcode:const,binop}")> as $high 
-alert $high for {
+$cookieValue?{<self> #{until: `* & $weakSource`}-> & $weakSource} as $hit;
+alert $hit for {
 	title: "Predictable Cookie Value (Pseudo-Random)",
 	title_zh: "可预测的Cookie值（伪随机）",
 	level: "middle",
@@ -62,33 +70,4 @@ $value = bin2hex($bytes);
  
 总是将敏感Cookie设置为 'HttpOnly' 和 'Secure' 标志，并考虑 'SameSite' 标志以增强防护。
 SOLUTION
-}
-$cookieValueTop-$high as $mid 
-
-alert $mid for {
-	title: "Predictable Cookie Value (Pseudo-Random)",
-	title_zh: "可预测的Cookie值（伪随机）",
-	level: "middle",
-	risk: "cookie-security",
-	solution: <<<SOLUTION
-确保用于会话管理或其他敏感目的的Cookie值是不可预测且高熵的。
-强烈建议使用加密安全的伪随机数生成器（CSPRNG）来生成Cookie值。
- 
-PHP 7+ 推荐使用 `random_bytes()` 函数：
-bin2hex(random_bytes(16)) // 生成16字节的随机数据，并以十六进制表示
- 
-对于旧版PHP，可以使用 `openssl_random_pseudo_bytes()`：
-$bytes = openssl_random_pseudo_bytes(16, $cstrong);
-if (!$cstrong) {
-    error_log("Failed to generate cryptographically strong random bytes.");
-}
-$value = bin2hex($bytes);
- 
-总是将敏感Cookie设置为 'HttpOnly' 和 'Secure' 标志，并考虑 'SameSite' 标志以增强防护。
-SOLUTION
-	desc: <<<DESC
-应用程序生成的Cookie值依赖于非加密安全的伪随机数生成器（PRNG），如 `mt_rand()` 或 `rand()`，或 `uniqid()` 函数。尽管这些函数会生成看起来是随机的值，但它们的设计目标不是为了提供加密级别的随机性。在已知生成器的算法和/或种子的情况下，攻击者理论上可以通过分析足够多的输出或暴力破解来预测其未来的输出序列。
- 
-即使对这些伪随即使对这些伪随机数进行了哈希处理（如MD5、SHA1），也无法有效提高其固有的随机性。这种方法提供的安全性高于简单的递增值或时间戳，但在面对持续且有针对性的攻击时，仍然存在被预测和滥用的风险，特别是在高价值或大规模应用中。
-DESC
 }

@@ -105,7 +105,7 @@ REFERENCE
 $mid<getCallee><getObject> #-> as $server_obj;
 $server_obj<getMemberByKey(key="Handler")> #-> as $handler;
 $handler?{have: /(?i)redirect/} as $redirect_handler;
-$mid?{!(<self><getCallee><getObject> #-><getMemberByKey(key="Handler")> #-> & $redirect_handler)} as $plain;
+$mid?{!(<self><getCallee><getObject> #-><getMemberByKey(key="Handler")> #-> & $redirect_handler)}?{!<getFunc><name>?{have: /(?i)(health|ready|live|probe|metrics|debug|diagnostic)/}} as $plain;
 
 alert $plain for {
 	type: "vuln",
@@ -491,6 +491,24 @@ func localhostOnlyServer() {
 
 func main() {
 	localhostOnlyServer()
+}
+SAFE
+	'safefile://safe_health_server.go': <<<SAFE
+package main
+
+import (
+	"net/http"
+)
+
+func healthCheckHandler(w http.ResponseWriter, r *http.Request) {
+	w.Write([]byte("ok"))
+}
+
+// 仅用于健康检查/探针监听的服务器不属于业务明文传输风险。
+func startHealthCheck() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", healthCheckHandler)
+	http.ListenAndServe(":8081", mux)
 }
 SAFE
 )

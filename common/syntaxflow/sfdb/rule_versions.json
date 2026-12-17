@@ -326,8 +326,8 @@
   {
     "rule_id": "bfb17df9-f448-49b8-9201-fe85843a86d8",
     "rule_name": "数据流：检测Golang HTTP服务器使用明文通信",
-    "hash": "856d388bec986196dc79994ef066cc422cb270e0ed6ff41e7e73c61a19cc5d48",
-    "version": "20261203.0001"
+    "hash": "b35d33d3eb2361c4fd655f374b0f1f92cbb32923db4ec6245b2adb8a420af1e4",
+    "version": "20261217.0001"
   },
   {
     "rule_id": "c0a39d53-a8ab-4c1f-be60-ab20e0f19f34",
@@ -338,8 +338,8 @@
   {
     "rule_id": "68f97b0f-4da0-4133-bd95-5a7c05dd0cbc",
     "rule_name": "结构匹配：检测Golang使用弱哈希算法（MD5/SHA1）",
-    "hash": "11ce1c4fcfd728e72c20457ef89508e889fd8e1494ea51f4f77064780b5c4929",
-    "version": "20261109.0001"
+    "hash": "56263502d59ba767d77596ea5af15928438c2f2c34d020729b1db7905102db8e",
+    "version": "20261217.0001"
   },
   {
     "rule_id": "8bf92ed2-6abf-4f45-b3b2-14f06a88eb36",
@@ -374,8 +374,8 @@
   {
     "rule_id": "f34ff7d8-9bbd-4b35-8de2-4178289ce41f",
     "rule_name": "数据流：检测Golang暴露pprof调试端点",
-    "hash": "3ca6753bc8eb827ed07a95861f13c68d3cc16ac7c71e4c790ab6fdfa2d34e615",
-    "version": "20261109.0003"
+    "hash": "58c00a903c8986fe49d65e9bb833aa76c445f8c37ec77f93b0e5083a305edc28",
+    "version": "20261217.0001"
   },
   {
     "rule_id": "938d8c18-e87e-4ff2-85a4-5e2370a88feb",
@@ -776,8 +776,8 @@
   {
     "rule_id": "8e009f30-c716-4c22-b4c4-9d394e88c824",
     "rule_name": "结构匹配：审计Java J2EE 标准使用线程规则",
-    "hash": "e0581938a6363360b0152719c913deb58910500e0d4763255b5bd94b0c70edbb",
-    "version": "20261203.0001"
+    "hash": "9e60f51b65e194e31397a9d7f30849dbd8b2b9c05b05f83c7f1b6207c8db079b",
+    "version": "20261217.0001"
   },
   {
     "rule_id": "e1315696-3f1e-404c-9906-06c1db41a6b0",
@@ -1076,8 +1076,8 @@
   {
     "rule_id": "ed4ad93d-071c-467f-b688-259938c261d9",
     "rule_name": "数据流：审计Java中Class.forName的不安全反射调用",
-    "hash": "257b24d8dc574993ac71c696d8684def8d1ead79ddc22fda4f3ce3d726059efd",
-    "version": "20261210.0001"
+    "hash": "1385e40c9b185be9d59a98f75eeea39fb120f87f28fc6f1bcd4156ea2ba3f029",
+    "version": "20261217.0001"
   },
   {
     "rule_id": "faa71bd7-8156-4997-b0c3-aa53f6b71d5a",
@@ -1335,12 +1335,6 @@
     "rule_id": "44a473d8-3763-44c3-9819-17100cf17ad6",
     "rule_name": "数据流：检测Java Spring Boot Groovy Shell代码注入漏洞",
     "hash": "bbde8c90bf382ab56b2c4cabcbe03352a01f08de7bbc28b5953c23535824fb4c",
-    "version": "20261203.0001"
-  },
-  {
-    "rule_id": "74115441-8b30-4f9c-98d5-491b13b80713",
-    "rule_name": "审计Java Spring EL使用",
-    "hash": "966706adcadd18ce9bbaaa293bc6bfd82dba5e16188bf783eb702b4b2079c575",
     "version": "20261203.0001"
   },
   {
@@ -1724,8 +1718,8 @@
   {
     "rule_id": "7e2c4412-9a6f-4095-a84f-beb680e56fbf",
     "rule_name": "数据流：检测PHP不安全的文件操作",
-    "hash": "56b19a3cf63f8174b40f882c9af4831630ec6464b8d2ab4a6926795cc6deea2d",
-    "version": "20261207.0001"
+    "hash": "bc5a85208bfbad44db9abcde0b168175bcee5134e4dc13f5b4567124459856d7",
+    "version": "20261217.0001"
   },
   {
     "rule_id": "7962164f-28ca-4570-9660-07a2a274a0c7",
@@ -1844,8 +1838,8 @@
   {
     "rule_id": "b072f796-18df-495b-b705-68be589a0e2c",
     "rule_name": "可预测的Cookie值（伪随机）",
-    "hash": "02d817078c1af3cd9212ab26a3cf37d39d81795059a1158e6a903d96b8b3ed86",
-    "version": "20261207.0001"
+    "hash": "a334cafd394f7f21e52fe9d3781dd1caa7c097485a5442704be986303611936b",
+    "version": "20261217.0001"
   },
   {
     "rule_id": "e8bd0b9e-97e6-4179-9e38-03b80026a0db",
@@ -2192,8 +2186,8 @@
   {
     "rule_id": "source-insecure-api-template-unescaped-with-safe",
     "rule_name": "检测到模板使用 safe 未转义",
-    "hash": "413f526877b94545e3af3cf1ad88e831c3c9b074065e03f954d794fed5a25323",
-    "version": "20261112.0001"
+    "hash": "ae1a919130ff86a355969cffe9bf04bec3f5bd5f4eceaf53804ca3d77096f218",
+    "version": "20261217.0001"
   },
   {
     "rule_id": "source-insecure-api-template-var-unescaped-with-safeseq",
@@ -3620,14 +3614,14 @@
   {
     "rule_id": "89ad5372-f73b-47a7-81fe-0fd80a57532a",
     "rule_name": "数据流：检测Goldmark属性或标题渲染中的XSS风险",
-    "hash": "6d91912a34fa079b21e37c7908a456b7a6dfac1e7391c824617bcec9d57d5989",
-    "version": "20261112.0001"
+    "hash": "daff04f3ca8d2a46a233097fed2898eca1b00469542b201ab7281a7bc4874f8e",
+    "version": "20261217.0001"
   },
   {
     "rule_id": "db4c6369-d6df-4f14-946f-6275f7c53f5f",
     "rule_name": "数据流：检测Golang外部参数参与的文件路径拼接",
-    "hash": "1a347f4a9dd365bb4e10036004f05663525d4d132485dee3999adb79e1def6af",
-    "version": "20261112.0001"
+    "hash": "ee71dc79912e0574b031ae1da96c482026c1d2638a2cd6826b8a269385410bc8",
+    "version": "20261217.0002"
   },
   {
     "rule_id": "29b47af1-bf11-4069-b8de-70364bc24ad4",
@@ -4370,8 +4364,8 @@
   {
     "rule_id": "struct-go-sha1",
     "rule_name": "结构匹配：Go crypto/sha1",
-    "hash": "a21e7614129a66c60571a64d8b0e3c2f466287be0ed746a73e42b865afc27f3c",
-    "version": "20261109.0001"
+    "hash": "8981aa6ed0d2901df464e58b2f3ca7f41b092e7d43858e075d969e997b9075f7",
+    "version": "20261217.0001"
   },
   {
     "rule_id": "struct-go-ssh-insecure-ignore",
@@ -4519,9 +4513,9 @@
   },
   {
     "rule_id": "struct-java-script-engine-eval",
-    "rule_name": "结构匹配：Java ScriptEngine.eval 调用",
-    "hash": "309cf180a714ab324025409ef55bb16430d47d26b85d3df6b574735f23742fb7",
-    "version": "20261109.0001"
+    "rule_name": "数据流：Java ScriptEngine.eval 调用",
+    "hash": "d2b0519104db5cb02e82c6652c39e51f18ebe5150a9189846155e54231005fe7",
+    "version": "20261217.0001"
   },
   {
     "rule_id": "struct-java-secretkeyspec",
@@ -4872,12 +4866,6 @@
     "version": "20261109.0001"
   },
   {
-    "rule_id": "source-java-pattern-from-request",
-    "rule_name": "源码匹配：Java 用请求编译正则",
-    "hash": "dd650436bb3eba5ecb38f58759fd911fa984ec6c2e9871c42e23574e034ab6ed",
-    "version": "20261109.0001"
-  },
-  {
     "rule_id": "source-js-console-log-req",
     "rule_name": "源码匹配：JavaScript 日志写入请求数据",
     "hash": "cda85e7fb320a6386a40c370aa61c5a2e12bc3317cf2f71ed777fc5ce1b0a25a",
@@ -5072,8 +5060,8 @@
   {
     "rule_id": "ssa-go-reflect-method-by-name",
     "rule_name": "结构匹配：Go MethodByName 使用外部名字",
-    "hash": "ae30c175602982950b63b9ddb9f904bce322efb7a3b338f34aac3170ddd9b6be",
-    "version": "20261109.0001"
+    "hash": "b7d88aabe77e43d44e3267f2a72100c44b64dd7e85b6cf1f0fbcfc931f946fb9",
+    "version": "20261217.0001"
   },
   {
     "rule_id": "ssa-java-cell-formula",
@@ -5096,8 +5084,8 @@
   {
     "rule_id": "ssa-java-session-set-request",
     "rule_name": "数据流：Java 会话写入请求参数",
-    "hash": "f10668b7ec981ba358072a73ae33d74b88b1632d611d581bd89116822b78c0b6",
-    "version": "20261207.0001"
+    "hash": "404826c376d163da6d0683afba9b0e62983e1f083626a2878775d35b444d12fa",
+    "version": "20261217.0001"
   },
   {
     "rule_id": "ssa-java-socket-host",
@@ -5450,8 +5438,8 @@
   {
     "rule_id": "2e647662-b6b3-4b00-92af-722e7fa73f12",
     "rule_name": "源码匹配：Java 敏感值写入日志",
-    "hash": "26359d87792ada2cec83ad96ef4597ee6a3f7befd8cbbcb7cc56d639339e4fee",
-    "version": "20261109.0001"
+    "hash": "3078143e2e0f578a97a3cc3b6d1548d859b8843702bfe114be19f996a938661a",
+    "version": "20261217.0001"
   },
   {
     "rule_id": "370d0b28-b8dd-4967-af99-4abe18df6346",

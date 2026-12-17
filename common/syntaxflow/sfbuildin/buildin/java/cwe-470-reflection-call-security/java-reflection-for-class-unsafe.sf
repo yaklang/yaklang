@@ -74,11 +74,11 @@ REFERENCE
 
 Class.forName(*?{<name>?{!have: Class}} as $resource);
 check $resource;
-// 只把“能回溯到函数形参”的类名视为待审计输入。由常量或字段 toString/append
-// 拼出来的类名（枚举查表、固定包名前缀等）不告警。
-$resource #{
-    hook: `*?{opcode: param} as $calc`
-}->
+// 只把来自 HTTP 请求参数的类名视为待审计输入。来自堆栈文本、配置绑定、
+// 本地工具或仅函数形参的类名不告警，避免框架与诊断代码产生噪声。
+<include('java-spring-mvc-param')> as $source;
+<include('java-servlet-param')> as $source;
+$resource?{!opcode: const}?{<self> #{until: `* & $source`}-> & $source} as $calc;
 check $calc;
 alert $calc for {
 	level: "low",
@@ -159,8 +159,9 @@ desc(
 package org.learn;
 import java.util.ArrayList;
 public class DemoForClassName {
-    private static void demoCreateThread(String userInput) throws ClassNotFoundException,
+    private static void demoCreateThread(javax.servlet.http.HttpServletRequest req) throws ClassNotFoundException,
             IllegalAccessException, InstantiationException, InterruptedException {
+        String userInput = req.getParameter("className");
         Class<?> loadClass = Class.forName(userInput + "MyThread");
 
         Thread thread = (Thread) loadClass.newInstance();
@@ -192,6 +193,14 @@ public class DemoForClassName {
         Thread thread = (Thread) loadClass.newInstance();
         thread.start();
         thread.join();
+    }
+    private static void demoFromStack() throws Exception {
+        try {
+            throw new IllegalStateException("failed");
+        } catch (Exception e) {
+            String className = e.getStackTrace()[0].getClassName();
+            Class.forName(className);
+        }
     }
 }
 SAFE

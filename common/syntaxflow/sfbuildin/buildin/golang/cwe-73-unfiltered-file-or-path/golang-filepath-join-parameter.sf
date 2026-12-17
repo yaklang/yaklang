@@ -32,7 +32,9 @@ $sink?{<getCall> #{ include: `* & $check` }->} as $safe;
 // parameter also matches method calls on a config object, such as
 // filepath.Join(local, codeSource.GetCodeSourcePath()).
 $path.Join(*?{opcode: param}) as $join;
-$sink?{<getCall> #{ include: `* & $join` }->} as $all;
+<include('golang-user-input')> as $input;
+$join?{<self> #{until: `* & $input`}-> & $input} as $joinFromRequest;
+$sink?{<getCall> #{ include: `* & $joinFromRequest` }->} as $all;
 $all - $safe as $low;
 
 alert $low for {
@@ -44,7 +46,7 @@ alert $low for {
 	message: "函数参数参与 `filepath.Join` 后直接进入文件访问或删除操作，且未看到充分的边界校验。",
 	risk: "path-traversal",
 	desc: <<<DESC
-该规则用于识别 service/DAO/工具层中不经过 HTTP 入口也会出现的通用路径穿越模式：函数参数先参与 `filepath.Join`，随后被用于 `os.Stat`、`os.Remove`、`os.Open` 等文件操作，但中间没有看到可靠的目录边界校验。
+该规则用于识别 HTTP 请求数据经函数调用后，以函数参数形式参与 `filepath.Join`，随后被用于 `os.Stat`、`os.Remove`、`os.Open` 等文件操作，但中间没有看到可靠的目录边界校验。内部配置路径处理不告警。
 DESC
 	solution: <<<SOLUTION
 对拼接后的最终路径做 `filepath.Clean` 并验证其仍位于安全基目录内；若只需要文件名，应先使用 `filepath.Base` 或等价约束。
@@ -58,6 +60,7 @@ desc(
 package demo
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 )
@@ -69,6 +72,12 @@ func DeleteFile(path string, filename string) error {
 	}
 	return os.Remove(backupFilePath)
 }
+
+func deleteHandler(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Query().Get("path")
+	filename := r.URL.Query().Get("file")
+	DeleteFile(path, filename)
+}
 PARAM
 )
 
@@ -76,6 +85,16 @@ desc(
 	lang: golang
 	'safefile://path_join_negative.go': <<<PARAM
 package main
+
+import (
+	"os"
+	"path/filepath"
+)
+
+func internalCleanup(basePath, name string) error {
+	target := filepath.Join(basePath, name)
+	return os.Remove(target)
+}
 
 func main() {
 }
