@@ -166,7 +166,11 @@ func jitterSeconds(base, maxJitter int) int {
 // emit429Notify 统一发出 429 通知事件并记录日志。
 func (c *Config) emit429Notify(notifyType, msg string, waitDuration time.Duration, source, kind string) {
 	c.EmitNotify(notifyType, msg, waitDuration)
-	log.Infof("%s 429 [kind=%s] %s | waiting %s", source, kind, strings.ReplaceAll(msg, "\n", " "), waitDuration)
+	if waitDuration > 0 {
+		log.Infof("%s 429 [kind=%s] %s | waiting %s", source, kind, strings.ReplaceAll(msg, "\n", " "), waitDuration)
+		return
+	}
+	log.Infof("%s 429 [kind=%s] %s | not retryable, skip wait", source, kind, strings.ReplaceAll(msg, "\n", " "))
 }
 
 // handle429RateLimit checks the AI response for a 429 status code, emits the
@@ -187,10 +191,11 @@ func (c *Config) handle429RateLimit(rsp *AIResponse) (is429 bool, shouldRetry bo
 // 处理流程（提供商无关，由响应信号驱动）：
 //  1. 等待响应头就绪，校验状态码为 429。
 //  2. 解析响应体 JSON，提取 error.message 和 AIBalance limit_kind（用于日志）。
-//  3. 按 Retry-After 响应头有无分流：
-//     - 有合理 Retry-After（< 3600）：限流/过载类，可重试，按 Retry-After 退避。
-//     - 无 Retry-After：额度耗尽类，不可重试，等待短时间后由上层处理。
-//     - 大额 Retry-After（>= 3600）：额度到次日才恢复（如 daily_token），不可重试。
+//   3. 按 Retry-After 响应头有无分流：
+//      - 有合理 Retry-After（< 3600）：限流/过载类，可重试，按 Retry-After 退避等待。
+//      - 无 Retry-After：额度耗尽类，不可重试，发通知后不等待，立即交由上层处理。
+//      - 大额 Retry-After（>= 3600）：额度到次日才恢复（如 daily_token），不可重试，
+//        发通知后不等待，立即交由上层处理。
 //  4. 兼容旧版 X-AIBalance-Info 队列头：无 limit_kind 但存在队列头时，
 //     按队列长度估算等待时间（可重试）。
 //  5. 用户文案统一从响应体 error.message 提取，提取失败时回退到默认文案。
@@ -241,9 +246,8 @@ func (c *Config) handle429RateLimitContext(ctx context.Context, rsp *AIResponse)
 	switch {
 	case retryAfter >= 3600:
 		// 大额 Retry-After（如 AIBalance daily_token/free_ip 的 3600）：
-		// 额度到次日才恢复，不可重试。限制到 [5,30]s 避免长时间阻塞，
-		// 由上层立即暴露错误。
-		waitSec = capRetryAfterSeconds(jitterSeconds(retryAfter, 0), 5, 30)
+		// 额度到次日才恢复，不可重试，无需等待，立即返回给上层处理。
+		waitSec = 0
 		notifyType = notify429TypeQuotaExceeded
 		shouldRetry = false
 	case retryAfter > 0:
@@ -252,9 +256,9 @@ func (c *Config) handle429RateLimitContext(ctx context.Context, rsp *AIResponse)
 		notifyType = notify429TypeRateLimited
 		shouldRetry = true
 	default:
-		// 无 Retry-After：额度耗尽类（如 token/api_user_token），不可重试。
-		// 等待短时间后由上层处理（消耗重试次数或暴露错误）。
-		waitSec = 5 + rand.Intn(11)
+		// 无 Retry-After：额度耗尽类（如 token/api_user_token），不可重试，
+		// 无需等待，立即返回给上层处理。
+		waitSec = 0
 		notifyType = notify429TypeQuotaExceeded
 		shouldRetry = false
 	}
@@ -269,6 +273,9 @@ func (c *Config) handle429RateLimitContext(ctx context.Context, rsp *AIResponse)
 	}
 
 	c.emit429Notify(notifyType, msg, waitDuration, source, kindLabel)
+	if !shouldRetry {
+		return true, false, ctx.Err() != nil
+	}
 	done := c.wait429(ctx, waitDuration)
 	return true, shouldRetry, done
 }

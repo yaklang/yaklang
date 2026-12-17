@@ -202,15 +202,14 @@ func TestHandle429_Generic429_EmitsNotifyEvent(t *testing.T) {
 	assert.True(t, ctxDone)
 
 	payload := requireNotifyPayload(t, snapshot())
-	// No Retry-After → quota-exceeded type
+	// No Retry-After → quota-exceeded type, no wait
 	require.Equal(t, "quota_exceeded", payload["type"])
 	require.Equal(t, "quota_exceeded", payload["warning_type"])
 	require.Contains(t, payload["content"], "HTTP 429")
-	require.GreaterOrEqual(t, payload["duration"].(float64), float64(5))
-	require.LessOrEqual(t, payload["duration"].(float64), float64(15))
+	require.Equal(t, float64(0), payload["duration"])
 }
 
-func TestHandle429_Generic429_WaitsWhenContextAlive(t *testing.T) {
+func TestHandle429_Generic429_DoesNotWaitWhenNotRetryable(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 
@@ -227,9 +226,7 @@ func TestHandle429_Generic429_WaitsWhenContextAlive(t *testing.T) {
 	assert.True(t, is429)
 	assert.False(t, shouldRetry, "a generic 429 without Retry-After must not auto-retry")
 	assert.False(t, ctxDone)
-	require.Len(t, waits, 1)
-	require.GreaterOrEqual(t, waits[0], 5*time.Second)
-	require.LessOrEqual(t, waits[0], 15*time.Second, "generic cooldown must include bounded jitter")
+	require.Empty(t, waits, "non-retryable 429 must not sleep/wait")
 }
 
 func TestHandle429_AIBalance_ParseableQueue_WaitDuration(t *testing.T) {

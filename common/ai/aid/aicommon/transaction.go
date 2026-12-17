@@ -207,8 +207,9 @@ func callAITransaction(
 					}
 					continue
 				}
-				// 额度耗尽类 429：不可重试，消耗重试次数让上层暴露错误。
+				// 额度耗尽类 429：不可重试，立即结束事务让上层暴露错误。
 				rspEmitter.EmitWarning("429 quota exceeded in transaction layer (seq=%d), not retryable", getSeq())
+				nonRetryableHTTPFailure = true
 			}
 
 			i++
@@ -222,7 +223,7 @@ func callAITransaction(
 				unrecoverableInputFailure = true
 				break
 			}
-			if isNonRetryableAIHTTPResponse(rsp) {
+			if nonRetryableHTTPFailure || isNonRetryableAIHTTPResponse(rsp) {
 				nonRetryableHTTPFailure = true
 				break
 			}

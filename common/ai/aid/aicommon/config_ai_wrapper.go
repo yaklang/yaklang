@@ -170,13 +170,20 @@ func (c *Config) wrapper(i AICallbackType, tier consts.ModelTier) AICallbackType
 			for _idx := 0; _idx < maxAttempts; {
 				rsp, err = i(wrapCallerWithTierConsumption(outConfig, tier), request)
 				if is429, shouldRetry, done := c.handle429RateLimitContext(requestCtx, rsp); is429 {
-					err = ensure429CallbackError(rsp, err)
 					if done {
 						return nil, requestCtx.Err()
 					}
 					if !shouldRetry {
-						_idx++
+						if !waitOrigAIResponseCallbackContext(requestCtx, rsp) {
+							return nil, requestCtx.Err()
+						}
+						err = ensure429CallbackError(rsp, err)
+						if rsp != nil {
+							rsp.SetTaskIndex(request.GetTaskIndex())
+						}
+						return rsp, err
 					}
+					err = ensure429CallbackError(rsp, err)
 					continue
 				}
 				if ctxErr := requestCtx.Err(); ctxErr != nil {
@@ -259,13 +266,20 @@ func (c *Config) wrapper(i AICallbackType, tier consts.ModelTier) AICallbackType
 		for _idx := 0; _idx < maxAttempts; {
 			rsp, err = i(wrapCallerWithTierConsumption(outConfig, tier), request)
 			if is429, shouldRetry, done := c.handle429RateLimitContext(requestCtx, rsp); is429 {
-				err = ensure429CallbackError(rsp, err)
 				if done {
 					return nil, requestCtx.Err()
 				}
 				if !shouldRetry {
-					_idx++
+					if !waitOrigAIResponseCallbackContext(requestCtx, rsp) {
+						return nil, requestCtx.Err()
+					}
+					err = ensure429CallbackError(rsp, err)
+					if rsp != nil {
+						rsp.SetTaskIndex(request.GetTaskIndex())
+					}
+					return rsp, err
 				}
+				err = ensure429CallbackError(rsp, err)
 				continue
 			}
 			if ctxErr := requestCtx.Err(); ctxErr != nil {

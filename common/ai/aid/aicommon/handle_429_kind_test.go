@@ -57,9 +57,14 @@ func TestHandle429_WithRetryAfter_RateLimitNotify(t *testing.T) {
 
 func TestHandle429_NoRetryAfter_QuotaExceededNotify(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	defer cancel()
 	cfg, snapshot := newTestConfigForHandle429WithEvents(ctx)
-	// 无 Retry-After → quota-exceeded 通知，不可重试
+	var waits []time.Duration
+	require.NoError(t, WithAIRetryWaitFunc(func(_ context.Context, delay time.Duration) error {
+		waits = append(waits, delay)
+		return nil
+	})(cfg))
+	// 无 Retry-After → quota-exceeded 通知，不可重试且不等待
 	rsp := make429KindResponse("token", nil, `{"error":{"message":"token exhausted","type":"token_limit_exceeded","limit_kind":"token"}}`)
 
 	is429, shouldRetry, ctxDone := cfg.handle429RateLimit(rsp)
@@ -67,20 +72,24 @@ func TestHandle429_NoRetryAfter_QuotaExceededNotify(t *testing.T) {
 
 	assert.True(t, is429)
 	assert.False(t, shouldRetry, "quota-exceeded 429 should not be retryable")
-	assert.True(t, ctxDone)
+	assert.False(t, ctxDone)
+	require.Empty(t, waits, "non-retryable 429 must not wait")
 	payload := requireNotifyPayload(t, snapshot())
 	require.Equal(t, "quota_exceeded", payload["type"])
-	dur := payload["duration"].(float64)
-	require.GreaterOrEqual(t, dur, float64(5))
-	require.LessOrEqual(t, dur, float64(15))
+	require.Equal(t, float64(0), payload["duration"])
 }
 
-func TestHandle429_LargeRetryAfter_3600_CappedTo30s(t *testing.T) {
+func TestHandle429_LargeRetryAfter_3600_NoWait(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	defer cancel()
 	cfg, snapshot := newTestConfigForHandle429WithEvents(ctx)
+	var waits []time.Duration
+	require.NoError(t, WithAIRetryWaitFunc(func(_ context.Context, delay time.Duration) error {
+		waits = append(waits, delay)
+		return nil
+	})(cfg))
 	// AIBalance daily_token/free_ip 发送 Retry-After:3600（额度到次日才恢复），
-	// 不可重试，等待限制到 [5,30]s
+	// 不可重试且不等待
 	rsp := make429KindResponse("daily_token",
 		[]string{"Retry-After: 3600"},
 		`{"error":{"message":"daily token exceeded","limit_kind":"daily_token_quota","tokens_used":100000000,"tokens_limit":100000000}}`,
@@ -91,13 +100,12 @@ func TestHandle429_LargeRetryAfter_3600_CappedTo30s(t *testing.T) {
 
 	assert.True(t, is429)
 	assert.False(t, shouldRetry, "large Retry-After (>=3600) means quota exhaustion, not retryable")
-	assert.True(t, ctxDone)
+	assert.False(t, ctxDone)
+	require.Empty(t, waits, "non-retryable 429 must not wait")
 	payload := requireNotifyPayload(t, snapshot())
-	// 大额 Retry-After → quota-exceeded 通知
+	// 大额 Retry-After → quota-exceeded 通知，不等待
 	require.Equal(t, "quota_exceeded", payload["type"])
-	dur := payload["duration"].(float64)
-	require.GreaterOrEqual(t, dur, float64(5))
-	require.LessOrEqual(t, dur, float64(30))
+	require.Equal(t, float64(0), payload["duration"])
 }
 
 func TestHandle429_RetryAfterCappedAt120(t *testing.T) {
@@ -106,18 +114,20 @@ func TestHandle429_RetryAfterCappedAt120(t *testing.T) {
 	cfg, snapshot := newTestConfigForHandle429WithEvents(ctx)
 	// 异常大的 Retry-After（但 <3600）应被限制到 120s
 	rsp := make429ResponseWithBody(
-		[]string{"Retry-After: 9999"},
+		[]string{"Retry-After: 1800"},
 		`{"error":{"message":"x"}}`,
 	)
 
-	is429, _, ctxDone := cfg.handle429RateLimit(rsp)
+	is429, shouldRetry, ctxDone := cfg.handle429RateLimit(rsp)
 	cfg.Emitter.WaitForStream()
 
 	assert.True(t, is429)
+	assert.True(t, shouldRetry)
 	assert.True(t, ctxDone)
 	payload := requireNotifyPayload(t, snapshot())
+	require.Equal(t, "rate_limited", payload["type"])
 	dur := payload["duration"].(float64)
-	require.LessOrEqual(t, dur, float64(123)) // 120 + max 3 jitter
+	require.Equal(t, float64(120), dur)
 }
 
 // --- message 提取 ---
