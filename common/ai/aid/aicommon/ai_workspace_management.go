@@ -103,7 +103,20 @@ func (c *Config) ApplyAIWorkSpaceRequest(request AIWorkSpaceRequest) (*AIWorkSpa
 		return nil, err
 	}
 	workspaceID := c.GetAIWorkSpaceID()
-	var workspace *schema.AIWorkSpace
+	var result *AIWorkSpaceResult
+	// Publish while the binding is still protected from workspace deletion.
+	publish := func(workspace *schema.AIWorkSpace) {
+		snapshot := aiWorkSpaceSnapshot(workspace)
+		// A no-op move can still need a fresh snapshot after another client moved the session.
+		cleared := snapshot.ID != workspaceID && c.setAIWorkSpaceBinding(snapshot.ID)
+		if c.Timeline.ApplyAIWorkSpaceSnapshot(c.AcquireId(), snapshot) || cleared {
+			c.saveAIWorkSpaceTimeline()
+		}
+		result = &AIWorkSpaceResult{AIWorkSpaceSnapshot: snapshot}
+		if request.Operation == "move" && snapshot.ID == workspaceID {
+			result.Message = "当前会话已在该工作区，无需移动，归属未变。"
+		}
+	}
 	switch request.Operation {
 	case "get", "update":
 		if request.Operation == "get" && workspaceID <= 0 {
@@ -116,14 +129,14 @@ func (c *Config) ApplyAIWorkSpaceRequest(request AIWorkSpaceRequest) (*AIWorkSpa
 		if request.Operation == "get" {
 			return &AIWorkSpaceResult{AIWorkSpaceSnapshot: aiWorkSpaceSnapshot(current)}, nil
 		}
-		workspace = current
 		if name := strings.TrimSpace(request.Name); name != "" {
-			workspace.Name = name
+			current.Name = name
 		}
-		workspace.SetDirectories(request.Directories)
-		if err := yakit.UpdateAIWorkSpace(db, workspace); err != nil {
+		current.SetDirectories(request.Directories)
+		if err := yakit.UpdateAIWorkSpace(db, current); err != nil {
 			return nil, err
 		}
+		publish(current)
 	case "join", "move":
 		if request.Directories != nil {
 			return nil, utils.Error("join/move do not accept directories")
@@ -131,29 +144,18 @@ func (c *Config) ApplyAIWorkSpaceRequest(request AIWorkSpaceRequest) (*AIWorkSpa
 		if request.Operation == "join" && workspaceID > 0 {
 			return nil, utils.Error("session already has a workspace; use move to switch workspaces")
 		}
-		target, err := yakit.MoveAISessionWorkSpace(c.aiWorkSpaceBindingDatabase(), db, c.PersistentSessionId, workspaceID, request.WorkspaceID, request.Name)
+		_, err := yakit.MoveAISessionWorkSpace(c.aiWorkSpaceBindingDatabase(), db, c.PersistentSessionId, workspaceID, request.WorkspaceID, request.Name, publish)
 		if err != nil {
 			return nil, err
 		}
-		workspace = target
 	case "create":
-		workspace = &schema.AIWorkSpace{Name: strings.TrimSpace(request.Name)}
+		workspace := &schema.AIWorkSpace{Name: strings.TrimSpace(request.Name)}
 		workspace.SetDirectories(request.Directories)
-		if err := yakit.CreateAISessionWorkSpace(c.aiWorkSpaceBindingDatabase(), db, c.PersistentSessionId, workspaceID, workspace); err != nil {
+		if err := yakit.CreateAISessionWorkSpace(c.aiWorkSpaceBindingDatabase(), db, c.PersistentSessionId, workspaceID, workspace, publish); err != nil {
 			return nil, err
 		}
 	default:
 		return nil, utils.Error("workspace operation must be get, create, update, join or move")
-	}
-	snapshot := aiWorkSpaceSnapshot(workspace)
-	// A no-op move can still need a fresh snapshot after another client moved the session.
-	cleared := snapshot.ID != workspaceID && c.setAIWorkSpaceBinding(snapshot.ID)
-	if c.Timeline.ApplyAIWorkSpaceSnapshot(c.AcquireId(), snapshot) || cleared {
-		c.saveAIWorkSpaceTimeline()
-	}
-	result := &AIWorkSpaceResult{AIWorkSpaceSnapshot: snapshot}
-	if request.Operation == "move" && snapshot.ID == workspaceID {
-		result.Message = "当前会话已在该工作区，无需移动，归属未变。"
 	}
 	return result, nil
 }
