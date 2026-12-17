@@ -375,10 +375,12 @@ github.com/yaklang/javajive v1.4.0 h1:y8jrwR/8jGrTz6+klEMPAa7ZT5g/FGnxFEV13Hpm7b
 github.com/yaklang/javajive v1.4.0/go.mod h1:W/Hnl/lXixDDqfGJQkXcb9FIYTMWP0SKtKvhQMrBPCU=
 github.com/yaklang/minirehs v0.2.3 h1:vYmzEpnlOfh/1/2xn+uIS9lN9Coyeh/PuoCV6JzxyQo=
 github.com/yaklang/minirehs v0.2.3/go.mod h1:jz4hGjI5TkSCc0dCyw9XhTwdtd8tPVjJKUMLSkhzu6E=
+github.com/yaklang/minirehs v0.2.4 h1:etvcgzECMj9L6fmkPaH0Jx3nR1eeSJKcXubgvRQTsOw=
+github.com/yaklang/minirehs v0.2.4/go.mod h1:FbxTeA/sTqEbHpoAR7MaSwf+DirZQH1c9glvMZdzli8=
 github.com/yaklang/pcap v1.0.7-0.20261013042911-fa4332334a4a h1:slrwu0qOSR7hAbGpt0MDurG/ZkEPxT36MrUbiU8dEVI=
 github.com/yaklang/pcap v1.0.7-0.20261013042911-fa4332334a4a/go.mod h1:JDglFyNaXnntS5KmdIVlhnZBAYFc0oEGPrmJlOI3MDg=
-github.com/yaklang/secvec v0.2.7 h1:0u/QbE4rgMHBuI6YtCLWvHdEqw77WFXrsHiODpMaNJM=
-github.com/yaklang/secvec v0.2.7/go.mod h1:WVD2Xnc2tVryfFDzXvqPQkFP42jAE6tWPR0u/WKSKmI=
+github.com/yaklang/secvec v0.3.0 h1:4m7EIphqZljGDvgT+o7AUhZLsL8fXJS4RbR45HUYoHE=
+github.com/yaklang/secvec v0.3.0/go.mod h1:6ZljLI3O/JnFI1UZWqonU82Y1c8TcNxuDjC6zRq/Yg4=
 github.com/yaklang/shark v0.1.1 h1:qsHykWUXavCLARlkzTGBfnFepVHMfCaHVJtEC/zsWrc=
 github.com/yaklang/shark v0.1.1/go.mod h1:7Gq2PLGguy+tG4zhExlqqv9ZPg+QmR8QpvRcSJM30aQ=
 github.com/yaklang/urfavecli v0.1.0 h1:67/7BSYwnjwNpebkkoGLX6elqxjY9d24kMiKCTiSoHw=

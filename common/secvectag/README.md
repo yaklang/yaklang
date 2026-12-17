@@ -1,6 +1,6 @@
 # `common/secvectag` — yaklang 内部流量 `secvec` 快速打标
 
-`common/secvectag` 在 [`github.com/yaklang/secvec`](https://github.com/yaklang/secvec)（`v0.2.7`）之上提供了面向
+`common/secvectag` 在 [`github.com/yaklang/secvec`](https://github.com/yaklang/secvec)（`v0.3.0`）之上提供了面向
 `yaklang` 内部 HTTP 流量（`schema.HTTPFlow`、MITM mirror、流量录制、历史流量分析）的**非阻断、并发安全、低误报**自动打标层。
 
 > 定位：**风险评分 / 告警分诊 / 特征归因**，为流量写入结构化安全标签 + 风险水位（`T0_Benign` ~ `T4_Critical`）
