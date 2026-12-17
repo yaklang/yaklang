@@ -1,5 +1,6 @@
 desc(
 	mode: "struct"
+	type: "audit"
 	title_zh: "结构匹配：审计Java J2EE 标准使用线程规则"
 	title: "结构匹配：Audit Java J2EE Usage of Threads"
 	risk:"code-style"

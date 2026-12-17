@@ -39,6 +39,7 @@ class Bad { void s(javax.servlet.http.HttpSession session, javax.servlet.http.Ht
 POS
 	"safefile://ok.java": <<<NEG
 class Ok { void s(javax.servlet.http.HttpSession session) { session.setAttribute("role", "user"); } }
+class Profile { void s(javax.servlet.http.HttpSession session, javax.servlet.http.HttpServletRequest req) { session.setAttribute("skin", req.getParameter("skin")); session.setAttribute("avatar", req.getParameter("avatar")); } }
 
 NEG
 )
@@ -57,7 +58,9 @@ check $value;
 $servlet - $requestSessions as $requestInput;
 $spring + $requestInput as $source;
 $value?{<self> #{until: `* & $source`}-> & $source} as $tainted;
-$call?{<getActualParams><slice(index=2)> & $tainted} as $hit;
+// 只关注影响鉴权/会话判定的安全属性，排除昵称、皮肤、头像等个人资料字段。
+$call?{<getActualParams><slice(index=1)>?{opcode: const && have: /(?i)^['"]?(?:role|roles|authorit\w*|admin\w*|perm\w*|priv\w*|access\w*|price|amount|balance|credit|owner\w*|account\w*|user\w*|isadmin|issuper\w*|authenticated|login\w*|identity|principal|scope|grant\w*|tenant\w*)['"]?$/}} as $securityCall;
+$securityCall?{<getActualParams><slice(index=2)> & $tainted} as $hit;
 
 alert $hit for {
 	level: "middle",
@@ -72,8 +75,8 @@ desc(
 	"file://SessionChain.java": <<<CASE
 class SessionChain {
     void save(jakarta.servlet.http.HttpServletRequest request) {
-        request.getSession().setAttribute("name", request.getParameter("name"));
-        request.getSession().putValue("name", request.getParameter("name"));
+        request.getSession().setAttribute("role", request.getParameter("role"));
+        request.getSession().putValue("role", request.getParameter("role"));
     }
 }
 CASE
