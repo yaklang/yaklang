@@ -127,7 +127,6 @@ var elfsplitModuleGroupDeps = map[string][]string{
 	"redis":       {"ssafront"},
 	"regen":       {"ssafront"},
 	"risk":        {"ssafront"},
-	"secvec":      {"ssafront"},
 	"smb":         {"ssafront"},
 	"spacengine":  {"ssafront"},
 	"ssh":         {"ssafront"},
