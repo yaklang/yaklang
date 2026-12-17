@@ -31,7 +31,6 @@ type MCPServer struct {
 	sseMu sync.Mutex
 
 	mitmMu       sync.Mutex
-	mitmControl  chan struct{}
 	mitmSessions map[*mitmV2Session]struct{}
 	mitmClosed   bool
 

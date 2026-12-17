@@ -8,8 +8,8 @@ import (
 	"github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
 	"github.com/yaklang/yaklang/common/mcp/mcp-go/server"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/yakgrpc/mitmv2"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
-	"google.golang.org/protobuf/proto"
 )
 
 var mitmFilterDataItemToolOptions = []mcp.ToolOption{
@@ -61,25 +61,62 @@ var mitmContentReplacerToolOptions = []mcp.ToolOption{
 	mcp.WithBool("drop", mcp.Description("Drop matched packets")),
 }
 
+var mitmSessionOption = mcp.WithString("sessionId", mcp.Description("Active MITMV2 session from list_mitm_sessions. Required when multiple proxies run in the current project. Omit with no proxy to use saved defaults."))
+
+// Keep tool targeting separate from the existing protobuf payload. Only the
+// no-session case may use the unary persistence APIs.
+func mitmSessionTool[T any](call func(context.Context, *MCPServer, *mitmv2.Session, *T) (any, error), errMsg string) ToolHandlerWrapperFunc {
+	type args struct {
+		SessionID string
+		Request   T `mapstructure:",squash"`
+	}
+	return unaryToolHandler(func(ctx context.Context, s *MCPServer, req *args) (any, error) {
+		ctx, cancel := context.WithTimeout(ctx, mitmControlTimeout)
+		defer cancel()
+		if err := s.checkMITMOpen(ctx); err != nil {
+			return nil, err
+		}
+		return mitmv2.Sessions.WithTarget(s.mitmProject(), req.SessionID, func(session *mitmv2.Session) (any, error) {
+			return call(ctx, s, session, &req.Request)
+		})
+	}, errMsg)
+}
+
 func init() {
 	AddGlobalToolSet("mitm",
-		WithTool(mcp.NewTool("get_mitm_filter",
-			mcp.WithDescription("Read MITM capture filter (include/exclude hostnames, URI, methods, MIME); controls which traffic is shown/processed"),
+		WithTool(mcp.NewTool("list_mitm_sessions",
+			mcp.WithDescription("List active MITMV2 sessions in the current project, including Yakit and MCP proxies"),
 		), unaryEmptyToolHandler(func(ctx context.Context, s *MCPServer) (any, error) {
-			return s.grpcClient.GetMITMFilter(ctx, &ypb.Empty{})
+			if err := s.checkMITMOpen(ctx); err != nil {
+				return nil, err
+			}
+			return mitmv2.Sessions.List(s.mitmProject()), nil
+		}, "failed to list MITMV2 sessions")),
+
+		WithTool(mcp.NewTool("get_mitm_filter",
+			mcp.WithDescription("Read the active MITMV2 capture filter or saved defaults when no proxy is running"),
+			mitmSessionOption,
+		), mitmSessionTool(func(ctx context.Context, s *MCPServer, session *mitmv2.Session, req *ypb.Empty) (any, error) {
+			if session == nil {
+				return s.grpcClient.GetMITMFilter(ctx, req)
+			}
+			rsp, err := session.Execute(ctx, &ypb.MITMV2Request{RecoverContext: true})
+			return &ypb.SetMITMFilterRequest{FilterData: rsp.GetFilterData()}, err
 		}, "failed to get mitm filter")),
 
 		WithTool(mcp.NewTool("set_mitm_filter",
 			append([]mcp.ToolOption{
-				mcp.WithDescription("Update MITM capture filter; prefer filterData struct, legacy flat *Hostname/*Suffix fields still supported"),
+				mcp.WithDescription("Update the capture filter of a Yakit or MCP MITMV2 proxy, or save defaults if none is running"),
+				mitmSessionOption,
 			}, mitmSetFilterToolOptions...)...,
-		), unaryToolHandler(func(ctx context.Context, s *MCPServer, req *ypb.SetMITMFilterRequest) (any, error) {
-			err := s.updateMITMV2(ctx, &ypb.MITMV2Request{UpdateFilter: true, FilterData: req.GetFilterData()}, func(rsp *ypb.MITMV2Response) bool {
-				return rsp.GetJustFilter() && proto.Equal(req.GetFilterData(), rsp.GetFilterData())
-			}, func(ctx context.Context) error {
-				_, err := s.grpcClient.SetMITMFilter(ctx, req)
-				return err
-			})
+		), mitmSessionTool(func(ctx context.Context, s *MCPServer, session *mitmv2.Session, req *ypb.SetMITMFilterRequest) (any, error) {
+			if req.GetFilterData() == nil {
+				return nil, fmt.Errorf("filterData is required")
+			}
+			if session == nil {
+				return s.grpcClient.SetMITMFilter(ctx, req)
+			}
+			_, err := session.Execute(ctx, &ypb.MITMV2Request{UpdateFilter: true, FilterData: req.GetFilterData()})
 			return &ypb.SetMITMFilterResponse{}, err
 		}, "failed to set mitm filter")),
 
@@ -91,27 +128,30 @@ func init() {
 		}, "failed to query mitm replacer rules")),
 
 		WithTool(mcp.NewTool("get_current_rules",
-			mcp.WithDescription("Get MITM replacer rules currently applied to live interception"),
-		), unaryEmptyToolHandler(func(ctx context.Context, s *MCPServer) (any, error) {
-			return s.grpcClient.GetCurrentRules(ctx, &ypb.Empty{})
+			mcp.WithDescription("Read the active MITMV2 replacers or saved defaults when no proxy is running"),
+			mitmSessionOption,
+		), mitmSessionTool(func(ctx context.Context, s *MCPServer, session *mitmv2.Session, req *ypb.Empty) (any, error) {
+			if session == nil {
+				return s.grpcClient.GetCurrentRules(ctx, req)
+			}
+			rsp, err := session.Execute(ctx, &ypb.MITMV2Request{RecoverContext: true})
+			return &ypb.MITMContentReplacers{Rules: rsp.GetReplacers()}, err
 		}, "failed to get current mitm rules")),
 
 		WithTool(mcp.NewTool("set_current_rules",
-			mcp.WithDescription("Replace active MITM replacers immediately on running proxy; use get_current_rules first to preserve existing"),
+			mcp.WithDescription("Replace active MITMV2 replacers or save defaults if no proxy is running. Use get_current_rules first to preserve existing rules"),
+			mitmSessionOption,
 			mcp.WithStructArray("rules", []mcp.PropertyOption{
 				mcp.Description("MITM content replacers"),
 			}, mitmContentReplacerToolOptions...),
-		), unaryToolHandler(func(ctx context.Context, s *MCPServer, req *ypb.MITMContentReplacers) (any, error) {
-			err := s.updateMITMV2(ctx, &ypb.MITMV2Request{SetContentReplacers: true, Replacers: req.GetRules()}, func(rsp *ypb.MITMV2Response) bool {
-				return rsp.GetJustContentReplacer()
-			}, func(ctx context.Context) error {
-				_, err := s.grpcClient.SetCurrentRules(ctx, req)
-				return err
-			})
-			if err != nil {
-				return nil, err
+		), mitmSessionTool(func(ctx context.Context, s *MCPServer, session *mitmv2.Session, req *ypb.MITMContentReplacers) (any, error) {
+			var err error
+			if session == nil {
+				_, err = s.grpcClient.SetCurrentRules(ctx, req)
+			} else {
+				_, err = session.Execute(ctx, &ypb.MITMV2Request{SetContentReplacers: true, Replacers: req.GetRules()})
 			}
-			return "set current mitm rules success", nil
+			return "set current mitm rules success", err
 		}, "failed to set current mitm rules")),
 
 		WithTool(mcp.NewTool("download_mitm_cert",
@@ -141,14 +181,7 @@ func handleStartMITMV2(s *MCPServer) server.ToolHandlerFunc {
 		}
 		ctx, timeoutCancel := context.WithTimeout(ctx, 30*time.Second)
 		defer timeoutCancel()
-		// Starting and updating share ordering, so a new session cannot miss
-		// an update between loading saved configuration and joining the owner.
-		release, err := s.acquireMITMControl(ctx)
-		if err != nil {
-			return nil, err
-		}
-		defer release()
-		if err := ctx.Err(); err != nil {
+		if err := s.checkMITMOpen(ctx); err != nil {
 			return nil, err
 		}
 		summary := map[string]any{
@@ -178,8 +211,10 @@ func handleStartMITMV2(s *MCPServer) server.ToolHandlerFunc {
 		}
 		s.mitmSessions[session] = struct{}{}
 		s.mitmMu.Unlock()
-		storeBackgroundStreamStatus("start_mitm_v2", summary)
-		go session.receive()
+		// Each receiver owns its log slice even when another proxy starts.
+		status := &backgroundStreamStatus{Name: "start_mitm_v2", StartedAt: time.Now(), Summary: summary}
+		backgroundStreams.Store(status.Name, status)
+		go session.receive(status)
 		if err := session.send(ctx, &req); err != nil {
 			return nil, utils.Wrap(err, "failed to send mitm v2 request")
 		}
@@ -188,9 +223,10 @@ func handleStartMITMV2(s *MCPServer) server.ToolHandlerFunc {
 			return nil, utils.Wrap(err, "failed to start mitm v2")
 		}
 		return NewCommonCallToolResult(map[string]any{
-			"status":  "started",
-			"name":    "start_mitm_v2",
-			"summary": summary,
+			"sessionId": session.id,
+			"status":    "started",
+			"name":      "start_mitm_v2",
+			"summary":   summary,
 		})
 	}
 }

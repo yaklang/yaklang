@@ -1632,6 +1632,16 @@ func legacyYSOToolCases() map[string][]legacyToolCase {
 
 func legacyMITMToolCases() map[string][]legacyToolCase {
 	return map[string][]legacyToolCase{
+		"list_mitm_sessions": {{
+			name:    "list_sessions",
+			args:    map[string]any{},
+			timeout: 3 * time.Second,
+			validate: func(t *testing.T, text string, _ *rawmcp.CallToolResult) {
+				var sessions []map[string]any
+				decodeToolResultJSON(t, text, &sessions)
+				require.NotNil(t, sessions)
+			},
+		}},
 		"get_mitm_filter": {
 			{
 				name:    "empty_args_should_not_panic",
@@ -1646,20 +1656,12 @@ func legacyMITMToolCases() map[string][]legacyToolCase {
 				},
 			},
 		},
-		"set_mitm_filter": {
-			{
-				name:    "empty_args_should_not_panic",
-				args:    map[string]any{},
-				timeout: 3 * time.Second,
-				skipIfErrContains: []string{
-					"failed", "invalid", "connect", "bridge", "timeout", "context deadline",
-					"dnslog", "reverse", "panic",
-				},
-				validate: func(t *testing.T, _ string, result *rawmcp.CallToolResult) {
-					require.NotNil(t, result)
-				},
-			},
-		},
+		"set_mitm_filter": {{
+			name:        "missing_filter_must_not_clear_rules",
+			args:        map[string]any{},
+			wantErr:     true,
+			errContains: []string{"filterData is required"},
+		}},
 		"query_mitm_replacer_rules": {
 			{
 				name:    "empty_args_should_not_panic",
