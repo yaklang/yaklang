@@ -447,7 +447,7 @@ func (r *ReActLoop) execOneCall(
 			emitLoopActionEvent(eventSink, call, "failed", opErr.Error())
 			return result
 		}
-		if reason := r.admitSubAgentExit(op); reason != "" {
+		if reason := r.admitLoopExit(op); reason != "" {
 			op.Feedback(reason)
 			op.Continue()
 			emitLoopActionEvent(eventSink, call, "rejected", reason)

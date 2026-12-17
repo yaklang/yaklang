@@ -399,6 +399,10 @@ func (r *ReActLoop) ExecuteWithExistedTask(task aicommon.AIStatefulTask) (finalE
 	}
 
 	r.SetCurrentTask(task)
+	cfg, _ := r.config.(*aicommon.Config)
+	if cfg != nil {
+		defer cfg.CloseAsyncClarifications(task.GetId(), true)
+	}
 	r.promptMode = aicommon.LoopPromptModeNormal
 	r.resetIntentMemory()
 	r.ensureLoopDirectory(task)
@@ -703,6 +707,10 @@ LOOP:
 		// when the current iteration is below GoalMinIterations, causing finish to
 		// be removed from the schema. Idempotent via DisallowNextLoopExit's Once.
 		r.ApplyGoalModeGate(operator, iterationCount)
+		if cfg != nil && cfg.BeginClarificationPrompt(task.GetId(), r.effectiveIterationCount+1 >= maxIterations) {
+			// A previous directly_answer addressed the input before this reply.
+			r.Delete(loopVarDirectlyAnswerDeliveredWithoutTodoDelta)
+		}
 		buildInput := r.captureLoopPromptBuildInput(
 			nonce,
 			taskInput,
@@ -914,7 +922,7 @@ LOOP:
 		}
 		postOp := r.doneCurrentIteration(iterationCount, task)
 		if postOp.ShouldEndIteration() {
-			if reason := r.tryFinishSubAgents(); reason != "" {
+			if reason := r.admitLoopExit(operator); reason != "" {
 				operator = newLoopActionHandlerOperator(task)
 				operator.Feedback(reason)
 				operator.Continue()
@@ -927,6 +935,20 @@ LOOP:
 		continue LOOP
 	}
 	return nil
+}
+
+// The last model decision can race an async reply. Check child work before
+// detaching questions and keep child admission open if the model must run again.
+func (r *ReActLoop) admitLoopExit(op *LoopActionHandlerOperator) string {
+	if !op.userRequestedExit {
+		if reason := r.SubAgentFinishBlockReason(); reason != "" {
+			return reason
+		}
+		if cfg, ok := r.config.(*aicommon.Config); ok && !cfg.CloseAsyncClarifications(op.GetTask().GetId(), false) {
+			return "用户刚刚回答了追问，请先结合最新回答继续处理，再判断是否结束任务。"
+		}
+	}
+	return r.admitSubAgentExit(op)
 }
 
 // applyActionExecutionRecord copies the handler's objective execution fact into

@@ -438,6 +438,7 @@ type Config struct {
 	clarificationCounts                map[clarificationBudget]int64
 	clarificationMu                    sync.Mutex
 	disableBlockingClarification       bool
+	asyncClarifications                map[string]*asyncClarificationState // guarded by UISession.mu
 
 	/*
 		Meta Info

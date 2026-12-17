@@ -33,6 +33,15 @@ type uiQuestion struct {
 	answer     string
 	receipt    *questionReceipt
 	submission *interaction.Submission
+
+	async *asyncClarificationState
+}
+
+// All async questions from one task share its decision boundary. A question
+// keeps the closed state even when the task ID is reused by a later loop.
+type asyncClarificationState struct {
+	needsPrompt bool
+	closed      bool
 }
 
 type clarificationResult struct {
@@ -316,6 +325,9 @@ func (c *Config) requestClarification(ctx context.Context, taskID string, reques
 		s.mu.Unlock()
 		return clarificationResult{}, err
 	}
+	if !blocking {
+		q.async = c.asyncClarificationLocked(taskID)
+	}
 	if request.Deadline > 0 {
 		q.timer = time.AfterFunc(time.Until(time.UnixMilli(request.Deadline)), func() {
 			if c.GetContext().Err() == nil {
@@ -437,6 +449,52 @@ func (c *Config) HandleUIControl(event *ypb.AIInputEvent) error {
 	return err
 }
 
+func (c *Config) asyncClarificationLocked(taskID string) *asyncClarificationState {
+	if c.asyncClarifications == nil {
+		c.asyncClarifications = make(map[string]*asyncClarificationState)
+	}
+	if c.asyncClarifications[taskID] == nil {
+		c.asyncClarifications[taskID] = &asyncClarificationState{}
+	}
+	return c.asyncClarifications[taskID]
+}
+
+// BeginClarificationPrompt acknowledges only replies already journaled before
+// the loop starts building its next request. A reply racing with assembly must
+// still be allowed to prevent an exit based on stale input. On the last allowed
+// iteration, route new replies to the queue instead of exceeding the budget.
+func (c *Config) BeginClarificationPrompt(taskID string, lastIteration bool) bool {
+	s := c.UISession()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !lastIteration && c.asyncClarifications[taskID] == nil {
+		return false
+	}
+	state := c.asyncClarificationLocked(taskID)
+	received := state.needsPrompt
+	state.needsPrompt, state.closed = false, lastIteration
+	return received
+}
+
+// CloseAsyncClarifications serializes the last opportunity to steer this task
+// with AcceptQuestionAnswer. Detach unanswered questions before finalizers run:
+// the task context can stay live long after the last model decision.
+func (c *Config) CloseAsyncClarifications(taskID string, force bool) bool {
+	s := c.UISession()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state := c.asyncClarifications[taskID]
+	if state == nil {
+		return true
+	}
+	if state.needsPrompt && !force {
+		return false
+	}
+	state.closed = true
+	delete(c.asyncClarifications, taskID)
+	return true
+}
+
 // AcceptQuestionAnswer owns deduplication, validation, journaling and wakeup.
 // deliver chooses current-task steering or new-task admission at the server.
 func (c *Config) AcceptQuestionAnswer(event *ypb.AIInputEvent, deliver func(string, string, *Config) (string, error)) error {
@@ -519,12 +577,15 @@ func (c *Config) AcceptQuestionAnswer(event *ypb.AIInputEvent, deliver func(stri
 		*q = next
 	} else if text != "" {
 		origin := q.origin
-		if q.ctx == nil || q.ctx.Err() != nil {
+		if q.ctx == nil || q.ctx.Err() != nil || (q.async != nil && q.async.closed) {
 			origin = nil
 		}
 		taskID, err := deliver(text, q.Request.TaskID, origin)
 		if err != nil {
 			return err
+		}
+		if q.async != nil && origin != nil && taskID == "" {
+			q.async.needsPrompt = true
 		}
 		message := UIUserMessage{ID: receipt.ID, TaskID: taskID, Text: text, Metadata: receipt}
 		// Admission succeeded: retries in this runtime must never deliver twice,

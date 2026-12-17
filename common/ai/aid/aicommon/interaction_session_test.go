@@ -3,6 +3,7 @@ package aicommon
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -95,4 +96,38 @@ func TestUIExpiredQuestionCanBeAnswered(t *testing.T) {
 	raw, _ := json.Marshal(interaction.Submission{ID: "late", Source: "questionnaire", RequestID: id,
 		Answers: []interaction.Answer{{QuestionID: "scope", Selected: []string{"a"}}}})
 	require.NoError(t, c.AcceptQuestionAnswer(&ypb.AIInputEvent{UserInteraction: string(raw)}, func(string, string, *Config) (string, error) { return "", nil }))
+}
+
+func TestAsyncClarificationConcurrentClose(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cfg := NewTestConfig(ctx, WithClientUI(`{"protocol":"memfit.ui/1","questions":true}`))
+	for i := 0; i < 32; i++ {
+		taskID := strconv.Itoa(i)
+		result, err := cfg.RequestQuestions(ctx, taskID, uiQuestions(), false, 0)
+		require.NoError(t, err)
+		raw, err := json.Marshal(interaction.Submission{ID: taskID, Source: "questionnaire",
+			RequestID: result.(map[string]any)["requestId"].(string),
+			Answers:   []interaction.Answer{{QuestionID: "scope", Selected: []string{"a"}}}})
+		require.NoError(t, err)
+		start := make(chan struct{})
+		closed := make(chan bool, 1)
+		go func() {
+			<-start
+			closed <- cfg.CloseAsyncClarifications(taskID, false)
+		}()
+		close(start)
+		var queued bool
+		err = cfg.AcceptQuestionAnswer(&ypb.AIInputEvent{UserInteraction: string(raw)}, func(_ string, _ string, origin *Config) (string, error) {
+			queued = origin == nil
+			if queued {
+				return "follow-up", nil
+			}
+			return "", nil
+		})
+		require.NoError(t, err)
+		require.Equal(t, queued, <-closed, "exit and steering must never both win")
+		require.Equal(t, !queued, cfg.BeginClarificationPrompt(taskID, false))
+		require.True(t, cfg.CloseAsyncClarifications(taskID, false))
+	}
 }
