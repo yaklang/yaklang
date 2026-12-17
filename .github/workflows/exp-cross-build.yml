@@ -39,9 +39,8 @@ on:
           - "on"
           - "off"
         default: "on"
-  push:
-    tags:
-      - "v*"
+  # v* Tag 正式引擎发版已迁移至自建 GitLab (https://gitlab.yaklang.com/yaklang/yaklang，由 yaklang/release-pipelines 编排)，
+  # 已移除 push tag 触发器，仅保留 workflow_dispatch（紧急备用手动兜底）和 pull_request（构建脚本改动检查）。
   pull_request:
     paths:
       - '.github/workflows/exp-cross-build.yml'
@@ -53,7 +52,7 @@ on:
       - 'tools/tiered-inlining/**'
 
 # Superseded PR revisions should not keep building and uploading every platform.
-# Tag releases and manually dispatched builds retain independent runs.
+# Manually dispatched builds retain independent runs.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -945,7 +944,7 @@ jobs:
 
       - name: Publish Release
         uses: softprops/action-gh-release@v2
-        if: ${{ ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')) && !contains(env.YAK_TAG, 'alpha') }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && !contains(env.YAK_TAG, 'alpha') }}
         env:
           GITHUB_TOKEN: ${{ secrets.GH_TOKEN }}
         with:

@@ -1,3 +1,4 @@
+# 常规发版切流已迁移至自建 GitLab (https://gitlab.yaklang.com/yaklang/yaklang) publish_production，此处仅作紧急备用。
 name: Publish-Production-Version
 
 on:
