@@ -613,7 +613,7 @@ func (r *ReAct) ensureWorkDirectory(userInput string) {
 	}
 
 	// load existing title for restored session so UI gets it even when generation is skipped.
-	if cfg.GetConfigString("session_title", "") == "" && r.config.PersistentSessionId != "" && cfg.GetDB() != nil {
+	if !cfg.GetConfigBool(sessionTitleGeneratedKey) && r.config.PersistentSessionId != "" && cfg.GetDB() != nil {
 		if meta, err := yakit.GetAISessionMetaBySessionID(cfg.GetDB(), r.config.PersistentSessionId); err == nil {
 			r.restoreInitializedSessionTitle(meta)
 		}
@@ -658,25 +658,74 @@ func (r *ReAct) ensureWorkDirectory(userInput string) {
 			cfg.SetConfig("session_title", sessionTitle)
 			cfg.SetSessionTitle(sessionTitle)
 			cfg.SetConfig(sessionTitleGeneratedKey, true)
-			r.Emitter.EmitSessionTitle(sessionTitle)
+			if r.Emitter != nil {
+				r.Emitter.EmitSessionTitle(sessionTitle)
+			}
 		}
 	} else if sessionTitle != "" {
 		cfg.SetConfig("session_title", sessionTitle)
 		cfg.SetSessionTitle(sessionTitle)
 		cfg.SetConfig(sessionTitleGeneratedKey, true)
-		r.Emitter.EmitSessionTitle(sessionTitle)
+		if r.Emitter != nil {
+			r.Emitter.EmitSessionTitle(sessionTitle)
+		}
 	}
 
 	log.Infof("work directory created: %s (semantic: %s)", dirPath, folderName)
 }
 
+func (r *ReAct) ensureFallbackSessionTitle(userInput string, emit bool) string {
+	cfg := r.GetConfig()
+	if cfg == nil {
+		return ""
+	}
+	fallbackTitle := yakit.FormatFallbackAISessionTitle(userInput)
+	if fallbackTitle == "" {
+		return ""
+	}
+
+	if r.config.PersistentSessionId != "" && cfg.GetDB() != nil {
+		title, updated, err := yakit.InitAISessionFallbackTitleIfNeeded(cfg.GetDB(), r.config.PersistentSessionId, fallbackTitle)
+		if err != nil {
+			log.Warnf("init ai session fallback title failed: %v", err)
+			return ""
+		}
+		if updated {
+			cfg.SetConfig("session_title", title)
+			r.config.SetSessionTitle(title)
+			if emit && r.Emitter != nil && r.sessionTitleFallbackEmitted.CompareAndSwap(false, true) {
+				r.Emitter.EmitSessionTitle(title)
+			}
+			return title
+		}
+		// Keep the first user input (or already-initialized title) intact.
+		if meta, err := yakit.GetAISessionMetaBySessionID(cfg.GetDB(), r.config.PersistentSessionId); err == nil && meta != nil {
+			existing := strings.TrimSpace(meta.Title)
+			if existing != "" {
+				if cfg.GetConfigString("session_title", "") == "" {
+					cfg.SetConfig("session_title", existing)
+					r.config.SetSessionTitle(existing)
+				}
+				return existing
+			}
+		}
+		return ""
+	}
+
+	if existing := strings.TrimSpace(cfg.GetConfigString("session_title", "")); existing != "" {
+		return existing
+	}
+	cfg.SetConfig("session_title", fallbackTitle)
+	r.config.SetSessionTitle(fallbackTitle)
+	if emit && r.Emitter != nil && r.sessionTitleFallbackEmitted.CompareAndSwap(false, true) {
+		r.Emitter.EmitSessionTitle(fallbackTitle)
+	}
+	return fallbackTitle
+}
+
 func (r *ReAct) ensureSessionTitle(userInput string) {
 	cfg := r.GetConfig()
 	if cfg == nil {
-		return
-	}
-
-	if cfg.GetConfigBool(sessionTitleDisableKey) {
 		return
 	}
 
@@ -687,21 +736,47 @@ func (r *ReAct) ensureSessionTitle(userInput string) {
 		}
 	}
 
-	if cfg.GetConfigString("session_title", "") != "" || cfg.GetConfigBool(sessionTitleGeneratedKey) {
+	if cfg.GetConfigBool(sessionTitleGeneratedKey) {
 		return
 	}
-
-	cfg.SetConfig(sessionTitleGeneratedKey, true)
 
 	trimmedInput := strings.TrimSpace(userInput)
 	if trimmedInput == "" {
 		return
 	}
 
+	canGenerateByAI := !cfg.GetConfigBool(sessionTitleDisableKey) &&
+		cfg.ResolveAuxiliaryTask(aicommon.CallerLabelSessionTitleGenerator).ShouldRun()
+	if !canGenerateByAI {
+		r.ensureFallbackSessionTitle(trimmedInput, true)
+		return
+	}
+
+	// Persist a provisional title from the first user input immediately (with
+	// title_initialized=false) so sessions do not stay empty while async AI
+	// summarization is in flight or if it fails.
+	fallbackTitle := r.ensureFallbackSessionTitle(trimmedInput, false)
+
+	if !r.sessionTitleGenerating.CompareAndSwap(false, true) {
+		return
+	}
+
 	go func() {
+		aiSucceeded := false
 		defer func() {
 			if err := recover(); err != nil {
 				log.Warnf("generate session title panic: %v", err)
+			}
+			r.sessionTitleGenerating.Store(false)
+			if !aiSucceeded && fallbackTitle != "" {
+				if r.config.PersistentSessionId != "" && cfg.GetDB() != nil {
+					if initialized, err := yakit.IsAISessionTitleInitialized(cfg.GetDB(), r.config.PersistentSessionId); err == nil && initialized {
+						return
+					}
+				}
+				if r.sessionTitleFallbackEmitted.CompareAndSwap(false, true) && r.Emitter != nil {
+					r.Emitter.EmitSessionTitle(fallbackTitle)
+				}
 			}
 		}()
 
@@ -728,12 +803,17 @@ func (r *ReAct) ensureSessionTitle(userInput string) {
 						return
 					}
 					if !updated {
+						cfg.SetConfig(sessionTitleGeneratedKey, true)
 						return
 					}
 				}
+				aiSucceeded = true
 				cfg.SetConfig("session_title", sessionTitle)
 				r.config.SetSessionTitle(sessionTitle)
-				r.Emitter.EmitSessionTitle(sessionTitle)
+				cfg.SetConfig(sessionTitleGeneratedKey, true)
+				if r.Emitter != nil {
+					r.Emitter.EmitSessionTitle(sessionTitle)
+				}
 			},
 			aicommon.WithAuxiliaryOnError(func(err error) { log.Warnf("generate session title failed: %v", err) }),
 			aicommon.WithAuxiliaryOutputs(

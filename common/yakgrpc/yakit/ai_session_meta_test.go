@@ -60,7 +60,7 @@ func TestEnsureAISessionMetaDefaultTitle(t *testing.T) {
 
 	got, err := GetAISessionMetaBySessionID(db, "sess-default-title")
 	require.NoError(t, err)
-	require.Equal(t, defaultAISessionTitle, got.Title)
+	require.Empty(t, got.Title)
 	require.False(t, got.TitleInitialized)
 	require.Equal(t, emptyRelatedRuntimeIDsJSON, got.RelatedRuntimeIDS)
 }
@@ -565,4 +565,87 @@ func TestAISessionStartParamsDoNotOwnWorkSpaceBinding(t *testing.T) {
 	stored, err = CreateOrUpdateAISessionMetaOnStart(db, sessionID, &ypb.AIStartParams{WorkSpaceId: 22}, time.Now())
 	require.NoError(t, err)
 	require.EqualValues(t, 11, stored.WorkSpaceID, "attach/start persistence must preserve the existing binding")
+}
+
+func TestInitAISessionFallbackTitleLifecycle(t *testing.T) {
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	defer db.Close()
+	require.NoError(t, db.AutoMigrate(&schema.AISession{}).Error)
+
+	const sessionID = "sess-fallback-lifecycle"
+	meta, err := EnsureAISessionMeta(db, sessionID)
+	require.NoError(t, err)
+	require.Empty(t, meta.Title)
+	require.False(t, meta.TitleInitialized)
+
+	// 1. First user input sets provisional fallback title while keeping title_initialized=false.
+	title, updated, err := InitAISessionFallbackTitleIfNeeded(db, sessionID, "  帮我检查一下\n  SQL 注入漏洞  ")
+	require.NoError(t, err)
+	require.True(t, updated)
+	require.Equal(t, "帮我检查一下 SQL 注入漏洞", title)
+
+	got, err := GetAISessionMetaBySessionID(db, sessionID)
+	require.NoError(t, err)
+	require.Equal(t, "帮我检查一下 SQL 注入漏洞", got.Title)
+	require.False(t, got.TitleInitialized)
+
+	// 2. Second user input must NOT overwrite the first user input fallback.
+	_, updated, err = InitAISessionFallbackTitleIfNeeded(db, sessionID, "再顺便看看 XSS 漏洞")
+	require.NoError(t, err)
+	require.False(t, updated)
+
+	got, err = GetAISessionMetaBySessionID(db, sessionID)
+	require.NoError(t, err)
+	require.Equal(t, "帮我检查一下 SQL 注入漏洞", got.Title)
+	require.False(t, got.TitleInitialized)
+
+	// 3. Later AI title summarization upgrades the provisional fallback and marks initialized=true.
+	aiUpdated, err := InitAISessionTitleIfNeeded(db, sessionID, "SQL 注入漏洞排查")
+	require.NoError(t, err)
+	require.True(t, aiUpdated)
+
+	got, err = GetAISessionMetaBySessionID(db, sessionID)
+	require.NoError(t, err)
+	require.Equal(t, "SQL 注入漏洞排查", got.Title)
+	require.True(t, got.TitleInitialized)
+
+	// 4. Once initialized, neither fallback nor another AI init can overwrite it.
+	_, updated, err = InitAISessionFallbackTitleIfNeeded(db, sessionID, "新的输入")
+	require.NoError(t, err)
+	require.False(t, updated)
+	aiUpdated, err = InitAISessionTitleIfNeeded(db, sessionID, "另一个标题")
+	require.NoError(t, err)
+	require.False(t, aiUpdated)
+
+	got, err = GetAISessionMetaBySessionID(db, sessionID)
+	require.NoError(t, err)
+	require.Equal(t, "SQL 注入漏洞排查", got.Title)
+}
+
+func TestRegisterAIAgentSessionLeavesTitleUninitialized(t *testing.T) {
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	defer db.Close()
+	require.NoError(t, db.AutoMigrate(&schema.AISession{}).Error)
+
+	const sessionID = "sess-register-uninit"
+	require.NoError(t, RegisterAIAgentSession(db, sessionID, "yak"))
+
+	got, err := GetAISessionMetaBySessionID(db, sessionID)
+	require.NoError(t, err)
+	require.Empty(t, got.Title)
+	require.False(t, got.TitleInitialized)
+	require.Equal(t, "yak", got.Source)
+
+	_, updated, err := InitAISessionFallbackTitleIfNeeded(db, sessionID, "第一个用户输入")
+	require.NoError(t, err)
+	require.True(t, updated)
+
+	// Re-registering must not overwrite an existing title.
+	require.NoError(t, RegisterAIAgentSession(db, sessionID, "yak"))
+	got, err = GetAISessionMetaBySessionID(db, sessionID)
+	require.NoError(t, err)
+	require.Equal(t, "第一个用户输入", got.Title)
+	require.False(t, got.TitleInitialized)
 }
