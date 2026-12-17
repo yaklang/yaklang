@@ -467,6 +467,33 @@ func TestIs429Retryable_NoRetryAfter(t *testing.T) {
 	assert.False(t, is429Retryable(context.Background(), rsp))
 }
 
+func TestIs429Retryable_NoRetryAfter_AmbiguousRateLimit(t *testing.T) {
+	rsp := make429ResponseWithBody(nil, `{"error":{"message":"Too many requests, please retry later"}}`)
+	assert.True(t, is429Retryable(context.Background(), rsp))
+}
+
+func TestIs429Retryable_ShortRetryAfter_ExplicitQuotaOverrides(t *testing.T) {
+	rsp := make429KindResponse("daily_token",
+		[]string{"Retry-After: 1800"},
+		`{"error":{"message":"今日额度已用光","limit_kind":"daily_token_quota","quota_state":"daily_quota_exhausted","type":"daily_token_limit_exceeded"}}`,
+	)
+	assert.False(t, is429Retryable(context.Background(), rsp))
+}
+
+func TestIs429Retryable_GeminiRPMQuotaMessageRemainsRetryable(t *testing.T) {
+	withHeader := make429ResponseWithBody(
+		[]string{"Retry-After: 5"},
+		`{"error":{"message":"Quota exceeded for quota metric 'Generate Content API requests per minute'"}}`,
+	)
+	assert.True(t, is429Retryable(context.Background(), withHeader))
+
+	withoutHeader := make429ResponseWithBody(
+		nil,
+		`{"error":{"message":"Quota exceeded for quota metric 'Generate Content API requests per minute'"}}`,
+	)
+	assert.True(t, is429Retryable(context.Background(), withoutHeader))
+}
+
 func TestIs429Retryable_LargeRetryAfter(t *testing.T) {
 	rsp := make429KindResponse("daily_token",
 		[]string{"Retry-After: 3600"},

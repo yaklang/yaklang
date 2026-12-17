@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/gorm"
@@ -120,10 +121,27 @@ func TestReplaceBuiltinFreeUserKeyEmitsEvent(t *testing.T) {
 
 	// 非 429 不触发；同一轮 pin 的 free-user 再遇到 429 也不会重复发事件
 	// （数据库里已经没有 free-user 可替换了）。
-	loop.replaceBuiltinFreeUserKey(context.Canceled, input)
-	loop.replaceBuiltinFreeUserKey(&aicommon.AIHTTPStatusError{StatusCode: http.StatusInternalServerError}, input)
-	loop.replaceBuiltinFreeUserKey(&aicommon.AIHTTPStatusError{StatusCode: http.StatusTooManyRequests}, input)
+	require.False(t, loop.replaceBuiltinFreeUserKey(context.Canceled, input))
+	require.False(t, loop.replaceBuiltinFreeUserKey(&aicommon.AIHTTPStatusError{StatusCode: http.StatusInternalServerError}, input))
+	require.False(t, loop.replaceBuiltinFreeUserKey(&aicommon.AIHTTPStatusError{StatusCode: http.StatusTooManyRequests}, input))
 	emitter.WaitForStream()
 	count, _ = countConfigEvents()
 	require.Equal(t, 1, count, "only a real configuration change emits the event")
+}
+
+func TestLoopTransactionFailureCooldown(t *testing.T) {
+	for _, status := range []int{
+		http.StatusTooManyRequests,
+		http.StatusPaymentRequired,
+		http.StatusUnauthorized,
+		http.StatusForbidden,
+	} {
+		err := &aicommon.AIHTTPStatusError{StatusCode: status}
+		require.Equal(t, 15*time.Second, loopTransactionFailureCooldown(err, 1), "status %d attempt 1", status)
+		require.Equal(t, 30*time.Second, loopTransactionFailureCooldown(err, 2), "status %d attempt 2", status)
+		require.Equal(t, 60*time.Second, loopTransactionFailureCooldown(err, 3), "status %d attempt 3", status)
+		require.Equal(t, 60*time.Second, loopTransactionFailureCooldown(err, 5), "status %d attempt 5 capped", status)
+	}
+	require.Equal(t, 5*time.Second, loopTransactionFailureCooldown(&aicommon.AIHTTPStatusError{StatusCode: http.StatusInternalServerError}, 1))
+	require.Equal(t, time.Duration(0), loopTransactionFailureCooldown(nil, 1))
 }

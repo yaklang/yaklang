@@ -112,6 +112,8 @@ func callAITransaction(
 	var nonRetryableHTTPFailure bool
 	var promptOverflowFailure bool
 	var unrecoverableInputFailure bool
+	rateLimit429Retries := 0
+	var rateLimit429Waited time.Duration
 
 	// attemptHistory records every attempt (including 429 rate-limit retries) so
 	// that the final failure message can expose the full retry history to the
@@ -196,20 +198,36 @@ func callAITransaction(
 			rspEmitter := bindEmitter(rsp)
 
 			if waitForHeadersAndCheck429(transactionCtx, rsp) {
-				if is429Retryable(transactionCtx, rsp) {
-					// 频率限流/过载类：可重试，不消耗重试次数。
-					rspEmitter.EmitWarning("429 rate limit detected in transaction layer (seq=%d), will retry without counting attempt", getSeq())
-					attemptHistory = append(attemptHistory, recordAttempt(i+1, err, rsp))
-					retryAfter := parseRetryAfterSeconds(rsp, 5)
-					waitSec := capRetryAfterSeconds(jitterSeconds(retryAfter, 3), 1, 120)
-					if waitErr := waitBeforeAIRetry(transactionCtx, c, time.Duration(waitSec)*time.Second); waitErr != nil {
-						return waitErr
+				if is429RetryBudgetExhausted(err) {
+					// wrapper 层已经耗尽 429 重试预算，事务层不再二次放大重试。
+					rspEmitter.EmitWarning("429 rate limit retry budget exhausted in wrapper layer (seq=%d), stopping transaction retries", getSeq())
+					nonRetryableHTTPFailure = true
+				} else if is429Retryable(transactionCtx, rsp) {
+					// 频率限流/过载类或无 Retry-After 的普通 429：走有总次数和总时长上限的退避重试。
+					waitDuration, maxRetries, maxTotalWait := resolve429RetryPlan(rsp)
+					if rateLimit429Retries < maxRetries && rateLimit429Waited < maxTotalWait {
+						remaining := maxTotalWait - rateLimit429Waited
+						if remaining >= time.Second {
+							if waitDuration > remaining {
+								waitDuration = remaining
+							}
+							rspEmitter.EmitWarning("429 rate limit detected in transaction layer (seq=%d), will retry without counting attempt (retry %d/%d, wait %s)", getSeq(), rateLimit429Retries+1, maxRetries, waitDuration)
+							attemptHistory = append(attemptHistory, recordAttempt(i+1, err, rsp))
+							if waitErr := waitBeforeAIRetry(transactionCtx, c, waitDuration); waitErr != nil {
+								return waitErr
+							}
+							rateLimit429Retries++
+							rateLimit429Waited += waitDuration
+							continue
+						}
 					}
-					continue
+					rspEmitter.EmitWarning("429 rate limit retry budget exhausted in transaction layer (seq=%d), stopping transaction retries", getSeq())
+					nonRetryableHTTPFailure = true
+				} else {
+					// 额度耗尽类 429：不可重试，立即结束事务让上层暴露错误。
+					rspEmitter.EmitWarning("429 quota exceeded in transaction layer (seq=%d), not retryable", getSeq())
+					nonRetryableHTTPFailure = true
 				}
-				// 额度耗尽类 429：不可重试，立即结束事务让上层暴露错误。
-				rspEmitter.EmitWarning("429 quota exceeded in transaction layer (seq=%d), not retryable", getSeq())
-				nonRetryableHTTPFailure = true
 			}
 
 			i++

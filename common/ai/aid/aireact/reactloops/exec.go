@@ -637,6 +637,7 @@ func (r *ReActLoop) ExecuteWithExistedTask(task aicommon.AIStatefulTask) (finalE
 
 	needSummary := utils.NewBool(false)
 	lastCompressionTokens := 0
+	consecutiveRequestFailures := 0
 LOOP:
 	for {
 		if r.handleAsyncDirectAnswerSignal() {
@@ -771,6 +772,7 @@ LOOP:
 			}
 			streamWg.Wait()
 			if transactionErr == nil {
+				consecutiveRequestFailures = 0
 				if task.GetContext().Err() == nil {
 					r.confirmModelContextSuccess(resultDescriptor, int64(tokens))
 				}
@@ -849,15 +851,29 @@ LOOP:
 				return turnErr
 			}
 			phase, action := "execute_ai_output", "<model-response>"
+			replacedKey := false
 			if transactionErr != nil {
 				phase, action = "request_ai", "<ai-request>"
 				// 内置免费额度用尽（429）且本轮路由仍是 aibalance free-user 时，
 				// 换成前端登录后写入 KV 的线上 Key。替换只改数据库/运行时配置，
 				// 这里不重试：下一次 LOOP 会重新解析模型快照并发起完整重试。
 				// 关键词: free-user 替换, 429 恢复, 循环级触发
-				r.replaceBuiltinFreeUserKey(transactionErr, buildInput)
+				replacedKey = r.replaceBuiltinFreeUserKey(transactionErr, buildInput)
 			}
 			r.recordRecoverableTurnError(iterationCount, phase, action, turnErr)
+			if transactionErr != nil {
+				if replacedKey {
+					consecutiveRequestFailures = 0
+				} else {
+					consecutiveRequestFailures++
+					if cooldown := loopTransactionFailureCooldown(transactionErr, consecutiveRequestFailures); cooldown > 0 {
+						if waitErr := aicommon.WaitBeforeAIRetry(task.GetContext(), r.config, cooldown); waitErr != nil {
+							r.finishIterationLoopWithError(iterationCount, task, waitErr)
+							return waitErr
+						}
+					}
+				}
+			}
 			continue LOOP
 		}
 
