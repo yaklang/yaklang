@@ -2,7 +2,6 @@ package secvectag
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/yaklang/secvec"
 )
@@ -84,12 +83,21 @@ type Config struct {
 	// the whole-flow ResponseModel already flags stack traces / secret leaks /
 	// command echo. Turn it on for offline audits where recall beats throughput.
 	EnableRespLongDocScan bool
-	// IncludeRoleTags additionally emits non-attack request role tags such as
-	// secvec:req:login / admin / upload / export / rpc.
+	// IncludeRoleTags additionally emits non-attack high-value request surface
+	// tags such as secvec:req:login / admin / upload / export / rpc.
 	IncludeRoleTags bool
 	// IncludeColorTags appends the Yakit colour tag for T4_Critical hits. It is
 	// off by default so automatic tagging never fights user colour choices.
 	IncludeColorTags bool
+	// SkipFlowClassModels disables whole-flow Request / Response / Traffic
+	// classifiers (secvec:resp:*, secvec:tfc:*, secvec:req:*) so that only
+	// payload-level attack detection runs.
+	SkipFlowClassModels bool
+	// SkipExplain skips white-box Predict2x explanations, MITRE ATT&CK
+	// attribution and SQ8Vec quantization even in ModeBalanced / ModeFull.
+	// Callers that only persist TagResult.Tags (such as HTTPFlow auto-tagging)
+	// set this to avoid paying for discarded explanation work.
+	SkipExplain bool
 	// MinAttackTier is the lowest triage tier that is allowed to produce an
 	// attack tag. Defaults to secvec.TierReview ("T2_Review").
 	MinAttackTier string
@@ -167,26 +175,6 @@ var tierSeverity = map[string]uint8{
 	secvec.TierReview:   2,
 	secvec.TierHigh:     3,
 	secvec.TierCritical: 4,
-}
-
-// tierShortTag renders the tier tag suffix, e.g. "T4_Critical" -> "T4".
-func tierShortTag(tier string) string {
-	switch tier {
-	case secvec.TierCritical:
-		return "T4"
-	case secvec.TierHigh:
-		return "T3"
-	case secvec.TierReview:
-		return "T2"
-	case secvec.TierLowNoise:
-		return "T1"
-	case secvec.TierBenign:
-		return "T0"
-	}
-	if strings.HasPrefix(tier, "T") && len(tier) > 1 {
-		return tier[:2]
-	}
-	return ""
 }
 
 // flowClassMinTier is the minimum tier required for whole-flow (Request /

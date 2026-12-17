@@ -299,36 +299,38 @@ func (t *Tagger) TagRawHTTP(rawReq, rawResp []byte, clientIP string, latencyMs f
 	}
 
 	// ---- Whole-flow Request / Response / Traffic verdicts -----------------
-	if len(rawReq) > 0 && snap.request != nil {
-		v := snap.request.PredictFast2x(fd.Vec2x)
-		res.RequestClass = v.Label
-		if tag, ok := flowTag(v.Label, requestClassTag); ok {
-			hits = appendHit(hits, v, fd.Vec2x, snap.request, tag, "", "", false, cfg, flowClassMinTier(cfg))
-		}
-	}
-	if len(rawResp) > 0 && snap.response != nil {
-		v := snap.response.PredictFast2x(fd.Vec2x)
-		res.ResponseClass = v.Label
-		if tag, ok := flowTag(v.Label, responseClassTag); ok {
-			hits = appendHit(hits, v, fd.Vec2x, snap.response, tag, "", "", false, cfg, flowClassMinTier(cfg))
-		}
-	}
-	if snap.traffic != nil && (len(rawReq) > 0 || len(rawResp) > 0) {
-		v := snap.traffic.PredictFast2x(fd.Vec2x)
-		res.TrafficClass = v.Label
-		if tag, ok := flowTag(v.Label, trafficClassTag); ok {
-			hits = appendHit(hits, v, fd.Vec2x, snap.traffic, tag, "", "", false, cfg, flowClassMinTier(cfg))
-		}
-	}
-
 	var extraTags []string
-	if cfg.IncludeRoleTags && res.RequestClass != "" {
-		if tag, ok := flowTag(res.RequestClass, requestClassTag); ok {
-			extraTags = append(extraTags, tag)
+	if !cfg.SkipFlowClassModels {
+		if len(rawReq) > 0 && snap.request != nil {
+			v := snap.request.PredictFast2x(fd.Vec2x)
+			res.RequestClass = v.Label
+			if tag, ok := flowTag(v.Label, requestClassTag); ok {
+				hits = appendHit(hits, v, fd.Vec2x, snap.request, tag, "", "", false, cfg, flowClassMinTier(cfg))
+			}
+		}
+		if len(rawResp) > 0 && snap.response != nil {
+			v := snap.response.PredictFast2x(fd.Vec2x)
+			res.ResponseClass = v.Label
+			if tag, ok := flowTag(v.Label, responseClassTag); ok {
+				hits = appendHit(hits, v, fd.Vec2x, snap.response, tag, "", "", false, cfg, flowClassMinTier(cfg))
+			}
+		}
+		if snap.traffic != nil && (len(rawReq) > 0 || len(rawResp) > 0) {
+			v := snap.traffic.PredictFast2x(fd.Vec2x)
+			res.TrafficClass = v.Label
+			if tag, ok := flowTag(v.Label, trafficClassTag); ok {
+				hits = appendHit(hits, v, fd.Vec2x, snap.traffic, tag, "", "", false, cfg, flowClassMinTier(cfg))
+			}
+		}
+
+		if cfg.IncludeRoleTags && res.RequestClass != "" {
+			if tag, ok := flowTag(res.RequestClass, requestClassTag); ok {
+				extraTags = append(extraTags, tag)
+			}
 		}
 	}
 
-	if cfg.Mode == ModeFull {
+	if cfg.Mode == ModeFull && !cfg.SkipExplain {
 		q := [128]int8(fd.Vec2x.QuantizeSQ8())
 		res.SQ8Vec = &q
 	}
@@ -401,7 +403,7 @@ func appendHit(hits []tagHit, pred secvec.Prediction, vec secvec.PVec2x, model *
 
 // enrich fills the white-box explanation for a hit (Balanced / Full modes only).
 func (h *tagHit) enrich(cfg Config) {
-	if h.enriched || h.synthetic || h.model == nil || cfg.Mode == ModeFast {
+	if h.enriched || h.synthetic || h.model == nil || cfg.Mode == ModeFast || cfg.SkipExplain {
 		return
 	}
 	h.enriched = true
@@ -453,10 +455,10 @@ func (t *Tagger) finish(res *TagResult, hits []tagHit, extraTags []string, cfg C
 		res.Confidence = best.pred.Confidence
 		if best.pred.ExplanationCN != "" {
 			res.ExplainCN = best.pred.ExplanationCN
-		} else if cfg.Mode != ModeFast {
+		} else if cfg.Mode != ModeFast && !cfg.SkipExplain {
 			res.ExplainCN = best.pred.BriefCN()
 		}
-		if cfg.Mode == ModeFull {
+		if cfg.Mode == ModeFull && !cfg.SkipExplain {
 			// Full mode pays for the MITRE ATT&CK attribution of the primary hit
 			// and folds it into the human-readable explanation.
 			attackPred := best.pred
@@ -485,9 +487,6 @@ func (t *Tagger) finish(res *TagResult, hits []tagHit, extraTags []string, cfg C
 			if h.tag != "" {
 				tagSet[h.tag] = struct{}{}
 			}
-			if cwe := cweTag(h.pred.CWE); cwe != "" {
-				tagSet[cwe] = struct{}{}
-			}
 			if h.inParams {
 				res.ParamHits = append(res.ParamHits, ParamHitSummary{
 					Location:   h.location,
@@ -499,9 +498,6 @@ func (t *Tagger) finish(res *TagResult, hits []tagHit, extraTags []string, cfg C
 					Confidence: h.pred.Confidence,
 				})
 			}
-		}
-		if short := tierShortTag(res.MaxTier); short != "" {
-			tagSet[TagPrefix+short] = struct{}{}
 		}
 		if cfg.IncludeColorTags && res.MaxTier == secvec.TierCritical {
 			tagSet[schema.FLOW_COLOR_RED] = struct{}{}

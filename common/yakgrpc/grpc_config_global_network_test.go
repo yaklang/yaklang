@@ -1033,7 +1033,8 @@ func TestSecvecAutoTagGlobalNetworkConfig(t *testing.T) {
 	require.NoError(t, yakit.InsertHTTPFlow(db, flow))
 	require.NotZero(t, flow.ID)
 	require.Contains(t, flow.Tags, "secvec:sqli")
-	require.Contains(t, flow.Tags, "secvec:T4")
+	require.NotContains(t, flow.Tags, "secvec:CWE-89")
+	require.NotContains(t, flow.Tags, "secvec:T4")
 	require.Contains(t, flow.Tags, "YAKIT_COLOR_RED")
 
 	// 3) Invalid mode / tier must be rejected without changing runtime or persistence.

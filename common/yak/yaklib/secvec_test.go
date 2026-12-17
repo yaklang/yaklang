@@ -178,7 +178,9 @@ func TestSecvecTagHTTP(t *testing.T) {
 	require.NotNil(t, res)
 	require.True(t, res.IsAttack)
 	require.Contains(t, res.Tags, "secvec:sqli")
-	require.Contains(t, res.Tags, "secvec:CWE-89")
+	require.Equal(t, "CWE-89", res.PrimaryCWE)
+	require.NotContains(t, res.Tags, "secvec:CWE-89")
+	require.NotContains(t, res.Tags, "secvec:T4")
 
 	// []byte inputs.
 	res, err = TagHTTP([]byte(req), []byte(resp), secvecOptWithMode("fast"))

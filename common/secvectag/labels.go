@@ -45,18 +45,19 @@ var trafficClassTag = map[string]string{
 	"TfcAIAgentProbe":     "tfc:ai-probe",
 }
 
-// requestClassTag maps secvec RequestClass names to tags. Only emitted when
-// IncludeRoleTags is enabled, except for the attack classes (ReqDebugMetadata)
-// which are always reported because they carry a CWE.
+// requestClassTag maps high-value attack-surface secvec RequestClass names to
+// tags. Only emitted when IncludeRoleTags is enabled, except for the attack
+// class (ReqDebugMetadata) which is also reported as a flow-level hit.
+// Noisy classes (ReqDataQuery, ReqStaticAsset) are intentionally excluded so
+// enabling role tags highlights security-relevant surfaces without flooding
+// history tables.
 var requestClassTag = map[string]string{
 	"ReqAuthLogin":     "req:login",
 	"ReqAdminControl":  "req:admin",
-	"ReqDataQuery":     "req:query",
 	"ReqBulkExport":    "req:export",
 	"ReqFileUpload":    "req:upload",
 	"ReqDebugMetadata": "req:debug-probe",
 	"ReqWebhookRPC":    "req:rpc",
-	"ReqStaticAsset":   "req:static",
 }
 
 // slugFromClass derives a kebab-case slug from a secvec class name so that new
@@ -106,13 +107,4 @@ func flowTag(class string, table map[string]string) (string, bool) {
 		return TagPrefix + slug, true
 	}
 	return "", false
-}
-
-// cweTag renders "CWE-89" into "secvec:CWE-89".
-func cweTag(cwe string) string {
-	cwe = strings.TrimSpace(cwe)
-	if cwe == "" {
-		return ""
-	}
-	return TagPrefix + strings.ToUpper(cwe)
 }

@@ -173,7 +173,7 @@ func TestTagger_AttackDetection(t *testing.T) {
 		req         []byte
 		resp        []byte
 		wantTags    []string
-		wantCWETag  string
+		wantCWE     string
 		wantPrimary string
 	}{
 		{
@@ -182,7 +182,7 @@ func TestTagger_AttackDetection(t *testing.T) {
 			resp: rawResponse(200, "application/json",
 				`[]`),
 			wantTags:    []string{"secvec:sqli"},
-			wantCWETag:  "secvec:CWE-89",
+			wantCWE:     "CWE-89",
 			wantPrimary: "AtkSQLi",
 		},
 		{
@@ -190,7 +190,7 @@ func TestTagger_AttackDetection(t *testing.T) {
 			req:         rawRequest("GET", "/search?q=%3Cscript%3Ealert(document.cookie)%3C/script%3E", "a.com", nil, ""),
 			resp:        rawResponse(200, "text/html", "<html><body>results</body></html>"),
 			wantTags:    []string{"secvec:xss"},
-			wantCWETag:  "secvec:CWE-79",
+			wantCWE:     "CWE-79",
 			wantPrimary: "AtkXSS",
 		},
 		{
@@ -198,16 +198,16 @@ func TestTagger_AttackDetection(t *testing.T) {
 			req: rawRequest("POST", "/ping", "a.com",
 				map[string]string{"Content-Type": "application/x-www-form-urlencoded"},
 				"host=127.0.0.1;cat+/etc/passwd"),
-			resp:       rawResponse(200, "text/plain", "root:x:0:0:root:/root:/bin/bash\nuid=0(root) gid=0(root)"),
-			wantTags:   []string{"secvec:cmdi"},
-			wantCWETag: "secvec:CWE-78",
+			resp:     rawResponse(200, "text/plain", "root:x:0:0:root:/root:/bin/bash\nuid=0(root) gid=0(root)"),
+			wantTags: []string{"secvec:cmdi"},
+			wantCWE:  "CWE-78",
 		},
 		{
 			name:        "ssrf_metadata",
 			req:         rawRequest("GET", "/fetch?url=http://169.254.169.254/latest/meta-data/iam/security-credentials/", "a.com", nil, ""),
 			resp:        rawResponse(200, "application/json", `{}`),
 			wantTags:    []string{"secvec:ssrf"},
-			wantCWETag:  "secvec:CWE-918",
+			wantCWE:     "CWE-918",
 			wantPrimary: "AtkSSRF",
 		},
 		{
@@ -217,7 +217,7 @@ func TestTagger_AttackDetection(t *testing.T) {
 			}, ""),
 			resp:        rawResponse(200, "text/plain", "ok"),
 			wantTags:    []string{"secvec:jndi"},
-			wantCWETag:  "secvec:CWE-917",
+			wantCWE:     "CWE-917",
 			wantPrimary: "AtkJNDI",
 		},
 		{
@@ -225,7 +225,7 @@ func TestTagger_AttackDetection(t *testing.T) {
 			req:         rawRequest("GET", "/download?file=../../../../etc/passwd", "a.com", nil, ""),
 			resp:        rawResponse(200, "text/plain", "root:x:0:0:root:/root:/bin/bash"),
 			wantTags:    []string{"secvec:path-traversal"},
-			wantCWETag:  "secvec:CWE-22",
+			wantCWE:     "CWE-22",
 			wantPrimary: "AtkPathTraversal",
 		},
 	}
@@ -240,10 +240,12 @@ func TestTagger_AttackDetection(t *testing.T) {
 			for _, tag := range tc.wantTags {
 				assertTag(t, res, tag)
 			}
-			if tc.wantCWETag != "" {
-				assertTag(t, res, tc.wantCWETag)
+			if tc.wantCWE != "" {
 				if res.PrimaryCWE == "" {
 					t.Fatalf("expected primary CWE, got empty (primary=%s)", res.PrimaryLabel)
+				}
+				if hasTag(res, "secvec:"+tc.wantCWE) {
+					t.Fatalf("CWE tag must not be emitted into Tags: %v", res.Tags)
 				}
 			}
 			if tc.wantPrimary != "" && res.PrimaryLabel != tc.wantPrimary {
@@ -258,8 +260,10 @@ func TestTagger_AttackDetection(t *testing.T) {
 			if !strings.HasPrefix(res.MaxTier, "T") {
 				t.Fatalf("unexpected tier format %q", res.MaxTier)
 			}
-			// Tier short tag must be present, e.g. secvec:T4
-			assertTag(t, res, "secvec:"+strings.SplitN(res.MaxTier, "_", 2)[0])
+			// Risk tier short tags (secvec:T2..T4) must not be emitted into Tags.
+			if tierTag := "secvec:" + strings.SplitN(res.MaxTier, "_", 2)[0]; hasTag(res, tierTag) {
+				t.Fatalf("tier tag %q must not be emitted into Tags: %v", tierTag, res.Tags)
+			}
 			if len(res.ParamHits) == 0 {
 				t.Fatalf("expected param hits for %s, tags=%v", tc.name, res.Tags)
 			}
@@ -297,7 +301,12 @@ func TestTagger_SecretLeakResponse(t *testing.T) {
 	if res.ResponseClass != "RespSecretConfigLeak" {
 		t.Fatalf("expected RespSecretConfigLeak, got %s", res.ResponseClass)
 	}
-	assertTag(t, res, "secvec:CWE-200")
+	if res.PrimaryCWE != "CWE-200" {
+		t.Fatalf("expected primary CWE CWE-200, got %s", res.PrimaryCWE)
+	}
+	if hasTag(res, "secvec:CWE-200") {
+		t.Fatalf("CWE tag must not be emitted into Tags: %v", res.Tags)
+	}
 }
 
 func TestTagger_StackTraceLeakResponse(t *testing.T) {
@@ -727,6 +736,42 @@ func TestTagger_IncludeRoleTags(t *testing.T) {
 	}
 	if withRoles.IsAttack {
 		t.Fatal("role tags must not turn benign traffic into an attack")
+	}
+
+	// Noisy non-surface classes (ReqDataQuery) must not emit role tags.
+	queryReq := rawRequest("GET", "/api/v1/products?page=2&size=20", "shop.example.com",
+		map[string]string{"Accept": "application/json"}, "")
+	queryResp := rawResponse(200, "application/json", `{"items":[],"total":0}`)
+	queryRes := mustTagger(t, cfg).TagRawHTTP(queryReq, queryResp, "", 2)
+	if hasTag(queryRes, "secvec:req:query") || hasTag(queryRes, "secvec:req:static") {
+		t.Fatalf("noisy query/static role tags must not be emitted, got %v (class=%s)", queryRes.Tags, queryRes.RequestClass)
+	}
+}
+
+func TestTagger_SkipFlowClassModelsAndSkipExplain(t *testing.T) {
+	req := rawRequest("POST", "/ping", "a.com",
+		map[string]string{"Content-Type": "application/x-www-form-urlencoded"},
+		"host=127.0.0.1;cat+/etc/passwd")
+	resp := rawResponse(200, "text/plain", "root:x:0:0:root:/root:/bin/bash\nuid=0(root) gid=0(root) groups=0(root)")
+
+	cfg := secvectag.DefaultConfig()
+	cfg.Mode = secvectag.ModeFull
+	cfg.SkipFlowClassModels = true
+	cfg.SkipExplain = true
+	res := mustTagger(t, cfg).TagRawHTTP(req, resp, "", 4)
+	if !res.IsAttack {
+		t.Fatal("SkipFlowClassModels must still detect payload attacks")
+	}
+	assertTag(t, res, "secvec:cmdi")
+	if hasTag(res, "secvec:resp:cmd-echo") || hasTag(res, "secvec:tfc:exploit-succeeded") {
+		t.Fatalf("SkipFlowClassModels must suppress whole-flow response/traffic tags, got %v", res.Tags)
+	}
+	if res.RequestClass != "" || res.ResponseClass != "" || res.TrafficClass != "" {
+		t.Fatalf("SkipFlowClassModels must skip whole-flow classifiers, got req=%q resp=%q tfc=%q",
+			res.RequestClass, res.ResponseClass, res.TrafficClass)
+	}
+	if res.ExplainCN != "" || res.SQ8Vec != nil {
+		t.Fatalf("SkipExplain must omit ExplainCN and SQ8Vec, got explain=%q sq8=%v", res.ExplainCN, res.SQ8Vec != nil)
 	}
 }
 

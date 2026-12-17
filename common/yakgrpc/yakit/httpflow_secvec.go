@@ -116,6 +116,43 @@ func NormalizeSecvecAutoTagProtoConfig(cfg *ypb.SecvecAutoTagConfig) (*ypb.Secve
 	}, nil
 }
 
+// secvecAutoTagConfigForProfile maps the user-facing GlobalNetworkConfig
+// auto-tag profile (fast / balanced / full) to concrete secvectag matching
+// scopes and emitted tag sets:
+//
+//   - fast:     payload attacks only (no long-doc scans, no whole-flow models, no role tags)
+//   - balanced: payload attacks + long request body scan + response leak & traffic posture tags
+//   - full:     balanced + long response body scan + high-value attack-surface role tags
+//
+// All three profiles set SkipExplain=true because HTTPFlow persistence only
+// writes flow.Tags and never stores ExplainCN or SQ8Vec.
+func secvecAutoTagConfigForProfile(mode secvectag.TagMode, minTier string, includeColor bool) secvectag.Config {
+	cfg := secvectag.DefaultConfig()
+	cfg.Mode = mode
+	cfg.MinAttackTier = minTier
+	cfg.IncludeColorTags = includeColor
+	cfg.SkipExplain = true
+
+	switch mode {
+	case secvectag.ModeFast:
+		cfg.EnableLongDocScan = false
+		cfg.EnableRespLongDocScan = false
+		cfg.SkipFlowClassModels = true
+		cfg.IncludeRoleTags = false
+	case secvectag.ModeFull:
+		cfg.EnableLongDocScan = true
+		cfg.EnableRespLongDocScan = true
+		cfg.SkipFlowClassModels = false
+		cfg.IncludeRoleTags = true
+	default: // ModeBalanced
+		cfg.EnableLongDocScan = true
+		cfg.EnableRespLongDocScan = false
+		cfg.SkipFlowClassModels = false
+		cfg.IncludeRoleTags = false
+	}
+	return cfg
+}
+
 // ApplySecvecAutoTagProtoConfig validates cfg and applies it to the process-wide
 // auto-tag runtime. Invalid input leaves the current runtime untouched.
 func ApplySecvecAutoTagProtoConfig(cfg *ypb.SecvecAutoTagConfig) error {
@@ -128,10 +165,11 @@ func ApplySecvecAutoTagProtoConfig(cfg *ypb.SecvecAutoTagConfig) error {
 		return nil
 	}
 
-	targetCfg := secvectag.DefaultConfig()
-	targetCfg.Mode = secvecTagModeFromString(norm.GetMode())
-	targetCfg.MinAttackTier = norm.GetMinAttackTier()
-	targetCfg.IncludeColorTags = norm.GetIncludeColorTags()
+	targetCfg := secvecAutoTagConfigForProfile(
+		secvecTagModeFromString(norm.GetMode()),
+		norm.GetMinAttackTier(),
+		norm.GetIncludeColorTags(),
+	)
 
 	if HTTPFlowSecvecAutoTagEnabled() {
 		if tagger, ok := CurrentSecvecTagger(); ok && tagger != nil && tagger.Config() == targetCfg {
@@ -155,11 +193,13 @@ func secvecTagModeFromString(mode string) secvectag.TagMode {
 }
 
 // EnableHTTPFlowSecvecAutoTag turns on automatic secvec tagging of every
-// HTTPFlow persisted through this package using secvectag.DefaultConfig()
-// (balanced mode: zero-alloc fast path for clean traffic, localized long-body
-// scan, no role/colour tags).
+// HTTPFlow persisted through this package using the default balanced auto-tag
+// profile (payload attacks + long request body scan + response leak & traffic
+// posture tags, without wasted ExplainCN/SQ8Vec computation).
 func EnableHTTPFlowSecvecAutoTag() error {
-	return EnableHTTPFlowSecvecAutoTagWithConfig(secvectag.DefaultConfig())
+	return EnableHTTPFlowSecvecAutoTagWithConfig(
+		secvecAutoTagConfigForProfile(secvectag.ModeBalanced, secvec.TierReview, false),
+	)
 }
 
 // EnableHTTPFlowSecvecAutoTagWithConfig turns automatic tagging on with an
@@ -175,8 +215,9 @@ func EnableHTTPFlowSecvecAutoTagWithConfig(cfg secvectag.Config) error {
 	secvecTagger = tagger
 	secvecTaggerMu.Unlock()
 	secvecAutoTagEnabled.Store(true)
-	log.Infof("secvec auto tag: enabled (mode=%s min_tier=%s max_req=%d max_resp=%d)",
-		tagger.Config().Mode, tagger.Config().MinAttackTier, tagger.Config().MaxReqBytes, tagger.Config().MaxRespBytes)
+	c := tagger.Config()
+	log.Infof("secvec auto tag: enabled (mode=%s min_tier=%s long_req=%v long_resp=%v flow_models=%v roles=%v skip_explain=%v max_req=%d max_resp=%d)",
+		c.Mode, c.MinAttackTier, c.EnableLongDocScan, c.EnableRespLongDocScan, !c.SkipFlowClassModels, c.IncludeRoleTags, c.SkipExplain, c.MaxReqBytes, c.MaxRespBytes)
 	return nil
 }
 

@@ -92,12 +92,12 @@ tagger, err := secvectag.NewTagger(cfg)
 | 类别 | 标签 |
 | --- | --- |
 | 漏洞家族 | `secvec:sqli` `secvec:xss` `secvec:cmdi` `secvec:path-traversal` `secvec:ssti` `secvec:ssrf` `secvec:deser` `secvec:jndi` `secvec:xxe` `secvec:webshell` `secvec:nosql-ldap` `secvec:crlf` `secvec:open-redirect` `secvec:auth-tamper` `secvec:prompt-inj` `secvec:obfusc` `secvec:recon-probe` |
-| CWE | `secvec:CWE-89` `secvec:CWE-79` `secvec:CWE-78` `secvec:CWE-918` … |
-| 风险水位 | `secvec:T2` `secvec:T3` `secvec:T4` |
 | 响应失陷 | `secvec:resp:stack-trace` `secvec:resp:secret-leak` `secvec:resp:dir-listing` `secvec:resp:cmd-echo` `secvec:resp:abnormal-dump` |
 | 双向态势 | `secvec:tfc:exploit-succeeded` `secvec:tfc:exploit-blocked` `secvec:tfc:recon-scan` `secvec:tfc:brute` `secvec:tfc:sensitive-leak` `secvec:tfc:ai-probe` |
-| 业务角色（`IncludeRoleTags`） | `secvec:req:login` `secvec:req:admin` `secvec:req:query` `secvec:req:export` `secvec:req:upload` `secvec:req:debug-probe` `secvec:req:rpc` `secvec:req:static` |
+| 业务角色（`IncludeRoleTags`） | `secvec:req:login` `secvec:req:admin` `secvec:req:export` `secvec:req:upload` `secvec:req:debug-probe` `secvec:req:rpc`（刻意排除高噪的 `query` / `static`） |
 | 颜色（`IncludeColorTags`） | `YAKIT_COLOR_RED`（仅 T4） |
+
+> 注：CWE 编号与风险水位（`T0_Benign`..`T4_Critical`）保留在结构化字段 `TagResult.PrimaryCWE` / `MaxTier` / `Severity` 中，不再作为冗余标签写入 `flow.Tags`。
 
 ---
 

@@ -125,11 +125,15 @@ func TestHTTPFlowSecvecAutoTag_EnabledEndToEnd(t *testing.T) {
 	require.NoError(t, InsertHTTPFlow(db, flow))
 	require.NotZero(t, flow.ID)
 
-	assertFlowTagsContain(t, flow, "secvec:sqli", "secvec:CWE-89", "secvec:T4")
+	assertFlowTagsContain(t, flow, "secvec:sqli")
+	require.NotContains(t, flow.Tags, "secvec:CWE-89")
+	require.NotContains(t, flow.Tags, "secvec:T4")
 
 	stored, err := GetHTTPFlow(db, int64(flow.ID))
 	require.NoError(t, err)
-	assertFlowTagsContain(t, stored, "secvec:sqli", "secvec:CWE-89", "secvec:T4")
+	assertFlowTagsContain(t, stored, "secvec:sqli")
+	require.NotContains(t, stored.Tags, "secvec:CWE-89")
+	require.NotContains(t, stored.Tags, "secvec:T4")
 	// Hash is recomputed by BeforeSave, so the persisted hash must include tags.
 	require.Equal(t, stored.CalcHash(), stored.Hash)
 	require.Equal(t, flow.Hash, stored.Hash)
@@ -176,7 +180,8 @@ func TestHTTPFlowSecvecAutoTag_AsyncExPathTagsBeforeDispatch(t *testing.T) {
 	require.NoError(t, InsertHTTPFlowEx(flow, false, func() { close(finished) }))
 
 	// Tags are already applied synchronously, before the async writer runs.
-	assertFlowTagsContain(t, flow, "secvec:sqli", "secvec:CWE-89")
+	assertFlowTagsContain(t, flow, "secvec:sqli")
+	require.NotContains(t, flow.Tags, "secvec:CWE-89")
 
 	select {
 	case <-finished:
@@ -271,7 +276,8 @@ func TestApplySecvecTagsToHTTPFlow(t *testing.T) {
 	res, err := ApplySecvecTagsToHTTPFlow(flow)
 	require.NoError(t, err)
 	require.True(t, res.IsAttack)
-	assertFlowTagsContain(t, flow, "secvec:sqli", "secvec:CWE-89")
+	assertFlowTagsContain(t, flow, "secvec:sqli")
+	require.NotContains(t, flow.Tags, "secvec:CWE-89")
 
 	res, err = ApplySecvecTagsToHTTPFlow(nil)
 	require.NoError(t, err)
@@ -367,11 +373,13 @@ func TestApplySecvecAutoTagProtoConfig(t *testing.T) {
 	require.Equal(t, secvectag.ModeFast, tagger.Config().Mode)
 	require.Equal(t, secvec.TierHigh, tagger.Config().MinAttackTier)
 	require.True(t, tagger.Config().IncludeColorTags)
-	// Non-exposed knobs keep secvectag.DefaultConfig() defaults.
-	require.True(t, tagger.Config().EnableLongDocScan)
+	// Fast profile: payload attacks only (no long-doc scan, no whole-flow models, no role tags).
+	require.False(t, tagger.Config().EnableLongDocScan)
 	require.False(t, tagger.Config().EnableRespLongDocScan)
-	require.False(t, tagger.Config().EnableEdgeGuard)
+	require.True(t, tagger.Config().SkipFlowClassModels)
 	require.False(t, tagger.Config().IncludeRoleTags)
+	require.True(t, tagger.Config().SkipExplain)
+	require.False(t, tagger.Config().EnableEdgeGuard)
 	require.Equal(t, secvectag.DefaultConfig().MaxReqBytes, tagger.Config().MaxReqBytes)
 	require.Equal(t, secvectag.DefaultConfig().MaxRespBytes, tagger.Config().MaxRespBytes)
 	require.True(t, tagger.Config().SkipStaticAssets)
@@ -387,7 +395,7 @@ func TestApplySecvecAutoTagProtoConfig(t *testing.T) {
 	require.True(t, ok)
 	require.Same(t, tagger, sameTagger)
 
-	// A real config change must rebuild the tagger.
+	// Balanced profile: payload attacks + long request body + response/traffic models, no role tags.
 	require.NoError(t, ApplySecvecAutoTagProtoConfig(&ypb.SecvecAutoTagConfig{
 		Enabled:       true,
 		Mode:          "balanced",
@@ -399,6 +407,27 @@ func TestApplySecvecAutoTagProtoConfig(t *testing.T) {
 	require.Equal(t, secvectag.ModeBalanced, changedTagger.Config().Mode)
 	require.Equal(t, secvec.TierCritical, changedTagger.Config().MinAttackTier)
 	require.False(t, changedTagger.Config().IncludeColorTags)
+	require.True(t, changedTagger.Config().EnableLongDocScan)
+	require.False(t, changedTagger.Config().EnableRespLongDocScan)
+	require.False(t, changedTagger.Config().SkipFlowClassModels)
+	require.False(t, changedTagger.Config().IncludeRoleTags)
+	require.True(t, changedTagger.Config().SkipExplain)
+
+	// Full profile: balanced + long response body + high-value surface role tags.
+	require.NoError(t, ApplySecvecAutoTagProtoConfig(&ypb.SecvecAutoTagConfig{
+		Enabled:       true,
+		Mode:          "full",
+		MinAttackTier: secvec.TierReview,
+	}))
+	fullTagger, ok := CurrentSecvecTagger()
+	require.True(t, ok)
+	require.NotSame(t, changedTagger, fullTagger)
+	require.Equal(t, secvectag.ModeFull, fullTagger.Config().Mode)
+	require.True(t, fullTagger.Config().EnableLongDocScan)
+	require.True(t, fullTagger.Config().EnableRespLongDocScan)
+	require.False(t, fullTagger.Config().SkipFlowClassModels)
+	require.True(t, fullTagger.Config().IncludeRoleTags)
+	require.True(t, fullTagger.Config().SkipExplain)
 
 	// Invalid input must fail without touching the current runtime.
 	require.ErrorContains(t, ApplySecvecAutoTagProtoConfig(&ypb.SecvecAutoTagConfig{
@@ -407,7 +436,7 @@ func TestApplySecvecAutoTagProtoConfig(t *testing.T) {
 	}), "invalid mode")
 	afterInvalidMode, ok := CurrentSecvecTagger()
 	require.True(t, ok)
-	require.Same(t, changedTagger, afterInvalidMode)
+	require.Same(t, fullTagger, afterInvalidMode)
 	require.True(t, HTTPFlowSecvecAutoTagEnabled())
 
 	require.ErrorContains(t, ApplySecvecAutoTagProtoConfig(&ypb.SecvecAutoTagConfig{
@@ -416,7 +445,7 @@ func TestApplySecvecAutoTagProtoConfig(t *testing.T) {
 	}), "invalid min attack tier")
 	afterInvalidTier, ok := CurrentSecvecTagger()
 	require.True(t, ok)
-	require.Same(t, changedTagger, afterInvalidTier)
+	require.Same(t, fullTagger, afterInvalidTier)
 
 	// Disabling stops the persistence hook.
 	require.NoError(t, ApplySecvecAutoTagProtoConfig(&ypb.SecvecAutoTagConfig{Enabled: false}))
@@ -426,4 +455,76 @@ func TestApplySecvecAutoTagProtoConfig(t *testing.T) {
 	flow := secvecSQLiFlow()
 	require.NoError(t, InsertHTTPFlow(db, flow))
 	assertNoSecvecTags(t, flow)
+}
+
+// TestHTTPFlowSecvecAutoTag_ModeScopeDifferences verifies that the three
+// user-facing profiles (fast / balanced / full) produce distinct tag sets
+// corresponding to their matching scopes.
+func TestHTTPFlowSecvecAutoTag_ModeScopeDifferences(t *testing.T) {
+	DisableHTTPFlowSecvecAutoTag()
+	t.Cleanup(DisableHTTPFlowSecvecAutoTag)
+	db := newSecvecTestDB(t)
+
+	newLoginFlow := func(idx string) *schema.HTTPFlow {
+		f := &schema.HTTPFlow{
+			Url:         "http://secvec.test/login",
+			Path:        "/login",
+			Method:      "POST",
+			SourceType:  schema.HTTPFlow_SourceType_MITM,
+			HiddenIndex: idx,
+			RemoteAddr:  "10.0.0.10:50000",
+		}
+		f.SetRequest("POST /login HTTP/1.1\r\nHost: secvec.test\r\nContent-Type: application/json\r\n\r\n{\"username\":\"alice\",\"password\":\"P@ssw0rd!\"}")
+		f.SetResponse("HTTP/1.1 302 Found\r\nContent-Type: text/html\r\n\r\n")
+		return f
+	}
+
+	// 1) fast: payload attacks only (no response/traffic posture tags, no role tags).
+	require.NoError(t, ApplySecvecAutoTagProtoConfig(&ypb.SecvecAutoTagConfig{
+		Enabled:       true,
+		Mode:          "fast",
+		MinAttackTier: secvec.TierReview,
+	}))
+	fastCmd := secvecCmdEchoFlow()
+	fastCmd.HiddenIndex = "secvec-mode-fast-cmd"
+	require.NoError(t, InsertHTTPFlow(db, fastCmd))
+	assertFlowTagsContain(t, fastCmd, "secvec:cmdi")
+	require.NotContains(t, fastCmd.Tags, "secvec:resp:cmd-echo")
+	require.NotContains(t, fastCmd.Tags, "secvec:tfc:exploit-succeeded")
+
+	fastLogin := newLoginFlow("secvec-mode-fast-login")
+	require.NoError(t, InsertHTTPFlow(db, fastLogin))
+	assertNoSecvecTags(t, fastLogin)
+
+	// 2) balanced: payload attacks + response/traffic posture tags, still no role tags.
+	require.NoError(t, ApplySecvecAutoTagProtoConfig(&ypb.SecvecAutoTagConfig{
+		Enabled:       true,
+		Mode:          "balanced",
+		MinAttackTier: secvec.TierReview,
+	}))
+	balCmd := secvecCmdEchoFlow()
+	balCmd.HiddenIndex = "secvec-mode-balanced-cmd"
+	require.NoError(t, InsertHTTPFlow(db, balCmd))
+	assertFlowTagsContain(t, balCmd, "secvec:cmdi", "secvec:resp:cmd-echo", "secvec:tfc:exploit-succeeded")
+
+	balLogin := newLoginFlow("secvec-mode-balanced-login")
+	require.NoError(t, InsertHTTPFlow(db, balLogin))
+	assertNoSecvecTags(t, balLogin)
+
+	// 3) full: balanced + high-value attack-surface role tags (e.g. req:login),
+	// while still keeping benign query traffic free of noisy req:query tags.
+	require.NoError(t, ApplySecvecAutoTagProtoConfig(&ypb.SecvecAutoTagConfig{
+		Enabled:       true,
+		Mode:          "full",
+		MinAttackTier: secvec.TierReview,
+	}))
+	fullLogin := newLoginFlow("secvec-mode-full-login")
+	require.NoError(t, InsertHTTPFlow(db, fullLogin))
+	assertFlowTagsContain(t, fullLogin, "secvec:req:login")
+
+	fullQuery := secvecBenignFlow()
+	fullQuery.HiddenIndex = "secvec-mode-full-query"
+	require.NoError(t, InsertHTTPFlow(db, fullQuery))
+	require.NotContains(t, fullQuery.Tags, "secvec:req:query")
+	require.NotContains(t, fullQuery.Tags, "secvec:req:static")
 }
