@@ -231,17 +231,39 @@ func closeGormDB(db *gorm.DB) error {
 	return db.Close()
 }
 
-func removeFileWithRetry(target string) error {
-	delays := []time.Duration{
-		20 * time.Millisecond,
-		40 * time.Millisecond,
-		80 * time.Millisecond,
-		160 * time.Millisecond,
-		320 * time.Millisecond,
+// DatabaseDeleteStage describes how far local SQLite file cleanup progressed.
+type DatabaseDeleteStage int
+
+const (
+	// DatabaseDeleteStageNone indicates the main database file still exists on
+	// disk; sidecar recovery files (-wal/-shm/-journal) were left untouched so
+	// committed data in WAL/journal remains intact and the database can reopen.
+	DatabaseDeleteStageNone DatabaseDeleteStage = iota
+	// DatabaseDeleteStageMainDeletedSidecarPending indicates the main database
+	// file has been removed (so the database is no longer reopenable), while one
+	// or more sidecar files (-wal/-shm/-journal) could not be removed yet and
+	// remain pending cleanup.
+	DatabaseDeleteStageMainDeletedSidecarPending
+	// DatabaseDeleteStageComplete indicates the main database file and all
+	// sidecar files are absent from disk.
+	DatabaseDeleteStageComplete
+)
+
+var defaultRemoveRetryDelays = []time.Duration{
+	20 * time.Millisecond,
+	40 * time.Millisecond,
+	80 * time.Millisecond,
+	160 * time.Millisecond,
+	320 * time.Millisecond,
+}
+
+func removeFileWithRetryUsing(target string, removeFn func(string) error, delays []time.Duration) error {
+	if removeFn == nil {
+		removeFn = os.RemoveAll
 	}
 	var lastErr error
 	for attempt := 0; attempt <= len(delays); attempt++ {
-		err := os.RemoveAll(target)
+		err := removeFn(target)
 		if err == nil {
 			return nil
 		}
@@ -257,24 +279,53 @@ func removeFileWithRetry(target string) error {
 	return lastErr
 }
 
-func DeleteDatabaseFile(path string) error {
+// DeleteDatabaseFileStagedWithRemover deletes a local SQLite database in two
+// strict phases:
+//  1. Remove the main database file first. If it cannot be removed and still
+//     exists on disk, stop immediately without touching -wal/-shm/-journal so
+//     uncheckpointed WAL commits or hot rollback journals are preserved.
+//  2. Only after the main database file is absent, remove -wal, -shm, and
+//     -journal sidecars, reporting DatabaseDeleteStageMainDeletedSidecarPending
+//     if any sidecar remains.
+func DeleteDatabaseFileStagedWithRemover(
+	path string,
+	removeFn func(string) error,
+	retryDelays []time.Duration,
+) (DatabaseDeleteStage, error) {
 	path = ResolveLocalSQLiteDatabasePath(path)
 	if path == "" {
-		return nil
+		return DatabaseDeleteStageComplete, nil
 	}
-	targets := []string{
-		path,
+	if err := removeFileWithRetryUsing(path, removeFn, retryDelays); err != nil {
+		if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+			return DatabaseDeleteStageNone, err
+		}
+	}
+
+	sidecars := []string{
 		path + "-wal",
 		path + "-shm",
 		path + "-journal",
 	}
-	var errs []error
-	for _, target := range targets {
-		if err := removeFileWithRetry(target); err != nil {
-			errs = append(errs, err)
+	var sidecarErrs []error
+	for _, sidecar := range sidecars {
+		if err := removeFileWithRetryUsing(sidecar, removeFn, retryDelays); err != nil {
+			sidecarErrs = append(sidecarErrs, err)
 		}
 	}
-	return utils.JoinErrors(errs...)
+	if len(sidecarErrs) > 0 {
+		return DatabaseDeleteStageMainDeletedSidecarPending, utils.JoinErrors(sidecarErrs...)
+	}
+	return DatabaseDeleteStageComplete, nil
+}
+
+func DeleteDatabaseFileStaged(path string) (DatabaseDeleteStage, error) {
+	return DeleteDatabaseFileStagedWithRemover(path, os.RemoveAll, defaultRemoveRetryDelays)
+}
+
+func DeleteDatabaseFile(path string) error {
+	_, err := DeleteDatabaseFileStaged(path)
+	return err
 }
 
 func registerDriver() {

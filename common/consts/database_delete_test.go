@@ -1,9 +1,9 @@
 package consts
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -109,25 +109,65 @@ func TestCloseSSAProjectDatabaseByPathReleasesPreviousGeneration(t *testing.T) {
 	require.True(t, os.IsNotExist(err))
 }
 
-func TestDeleteDatabaseFileIgnoresNonLocalAndReportsFailure(t *testing.T) {
+func TestDeleteDatabaseFileStaged_MainFailurePreservesSidecars(t *testing.T) {
 	require.NoError(t, DeleteDatabaseFile(""))
 	require.NoError(t, DeleteDatabaseFile(":memory:"))
 	require.NoError(t, DeleteDatabaseFile("mysql://user:pass@tcp(127.0.0.1:3306)/db"))
 
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("read-only directory unlink check requires non-root unix")
+	dbPath := filepath.Join(t.TempDir(), "main-locked.sqlite3.db")
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+		require.NoError(t, os.WriteFile(dbPath+suffix, []byte("payload"+suffix), 0o600))
 	}
-	lockedDir := filepath.Join(t.TempDir(), "locked")
-	require.NoError(t, os.MkdirAll(lockedDir, 0o700))
-	dbPath := filepath.Join(lockedDir, "stuck.sqlite3.db")
-	require.NoError(t, os.WriteFile(dbPath, []byte("db"), 0o600))
-	require.NoError(t, os.Chmod(lockedDir, 0o500))
-	t.Cleanup(func() {
-		_ = os.Chmod(lockedDir, 0o700)
-	})
 
-	err := DeleteDatabaseFile(dbPath)
+	var touchedTargets []string
+	stage, err := DeleteDatabaseFileStagedWithRemover(dbPath, func(target string) error {
+		touchedTargets = append(touchedTargets, target)
+		if SameLocalSQLiteDatabasePath(target, dbPath) {
+			return errors.New("main db file is locked")
+		}
+		return os.RemoveAll(target)
+	}, nil)
+
 	require.Error(t, err)
-	_, statErr := os.Stat(dbPath)
-	require.NoError(t, statErr)
+	require.Equal(t, DatabaseDeleteStageNone, stage)
+	require.Equal(t, []string{dbPath}, touchedTargets, "must stop immediately when main DB deletion fails")
+
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+		_, statErr := os.Stat(dbPath + suffix)
+		require.NoError(t, statErr, "expected %s to remain untouched", dbPath+suffix)
+	}
+}
+
+func TestDeleteDatabaseFileStaged_SidecarFailureReportsPendingCleanup(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "sidecar-locked.sqlite3.db")
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+		require.NoError(t, os.WriteFile(dbPath+suffix, []byte("payload"+suffix), 0o600))
+	}
+
+	walPath := dbPath + "-wal"
+	stage, err := DeleteDatabaseFileStagedWithRemover(dbPath, func(target string) error {
+		if SameLocalSQLiteDatabasePath(target, walPath) {
+			return errors.New("wal file is locked")
+		}
+		return os.RemoveAll(target)
+	}, nil)
+
+	require.Error(t, err)
+	require.Equal(t, DatabaseDeleteStageMainDeletedSidecarPending, stage)
+
+	_, mainStatErr := os.Stat(dbPath)
+	require.True(t, os.IsNotExist(mainStatErr), "main DB file should already be removed")
+	_, shmStatErr := os.Stat(dbPath + "-shm")
+	require.True(t, os.IsNotExist(shmStatErr), "unlocked -shm sidecar should be removed")
+	_, journalStatErr := os.Stat(dbPath + "-journal")
+	require.True(t, os.IsNotExist(journalStatErr), "unlocked -journal sidecar should be removed")
+	_, walStatErr := os.Stat(walPath)
+	require.NoError(t, walStatErr, "locked -wal sidecar still exists")
+
+	// Retry once sidecar lock clears: cleanup finishes completely.
+	stage, err = DeleteDatabaseFileStagedWithRemover(dbPath, os.RemoveAll, nil)
+	require.NoError(t, err)
+	require.Equal(t, DatabaseDeleteStageComplete, stage)
+	_, walStatErr = os.Stat(walPath)
+	require.True(t, os.IsNotExist(walStatErr))
 }

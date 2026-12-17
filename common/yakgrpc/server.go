@@ -54,6 +54,11 @@ type Server struct {
 
 	pcapManagerMu sync.Mutex
 	pcapManager   *pcapdb.InstanceManager // Owned when the server has an explicit profile.
+
+	// removeDatabasePath overrides the per-file removal syscall used by
+	// DeleteProject so unit tests can deterministically inject partial failures
+	// (main .db vs sidecars) across all platforms without global state.
+	removeDatabasePath func(string) error
 }
 
 type ServerOpts func(config *ServerConfig)

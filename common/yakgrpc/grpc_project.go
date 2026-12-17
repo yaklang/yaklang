@@ -62,6 +62,9 @@ func (s *Server) SetCurrentProject(ctx context.Context, req *ypb.SetCurrentProje
 	}
 
 	db := s.GetProfileDatabase()
+	if unscopedProj, unscopedErr := yakit.GetProjectByIDUnscoped(db, req.GetId()); unscopedErr == nil && yakit.IsProjectPendingCleanup(unscopedProj) {
+		return nil, utils.Errorf("project[%d] main database has been deleted (pending sidecar cleanup) and cannot be reopened", req.GetId())
+	}
 	var proj *schema.Project
 	err := utils.AttemptWithDelay(5, 100*time.Millisecond, func() error {
 		got, getErr := model.GetProjectById(db, req.GetId())
@@ -78,8 +81,19 @@ func (s *Server) SetCurrentProject(ctx context.Context, req *ypb.SetCurrentProje
 		}
 		return nil, utils.Errorf("cannot fetch project: %s", err)
 	}
-	if proj.Type != req.GetType() {
+	if normalizeProjectType(proj.Type) != req.GetType() {
 		return nil, utils.Errorf("type not match %s vs want[%s]", proj.Type, req.GetType())
+	}
+
+	path := proj.DatabasePath
+	// 懒修复：如果数据库文件不存在，尝试按文件名在预期目录中查找（先校验文件可用再更新 is_current_project）
+	isRemoteDSN := req.GetType() == yakit.TypeSSAProject && path != "" && consts.ResolveLocalSQLiteDatabasePath(path) == ""
+	if !isRemoteDSN && !utils.FileExists(path) {
+		if repaired, ok := yakit.RepairProjectDatabasePath(db, proj); ok {
+			path = repaired
+		} else {
+			return nil, utils.Errorf("project database file not found: %s", path)
+		}
 	}
 
 	err = yakit.SetCurrentProjectById(db, req.GetId())
@@ -89,16 +103,6 @@ func (s *Server) SetCurrentProject(ctx context.Context, req *ypb.SetCurrentProje
 			log.Errorf("init db failed: %s", err)
 		}
 		return &ypb.Empty{}, err
-	}
-
-	path := proj.DatabasePath
-	// 懒修复：如果数据库文件不存在，尝试按文件名在预期目录中查找
-	if !utils.FileExists(path) {
-		if repaired, ok := yakit.RepairProjectDatabasePath(db, proj); ok {
-			path = repaired
-		} else {
-			return nil, utils.Errorf("project database file not found: %s", path)
-		}
 	}
 	log.Infof("Set project db by grpc: %s", path)
 	switch req.GetType() {
@@ -333,6 +337,10 @@ func (s *Server) ExportProject(req *ypb.ExportProjectRequest, stream ypb.Yak_Exp
 		feedProgress("导出失败-"+"数据库不存在："+path, 0.9)
 		return utils.Errorf("cannot found database file in: %s", path)
 	}*/
+	if unscopedProj, unscopedErr := yakit.GetProjectByIDUnscoped(s.GetProfileDatabase(), req.GetId()); unscopedErr == nil && yakit.IsProjectPendingCleanup(unscopedProj) {
+		feedProgress("导出失败-主数据库已删除（附件待清理）", 0.9)
+		return utils.Errorf("project[%d] main database has been deleted (pending sidecar cleanup) and cannot be exported", req.GetId())
+	}
 	proj, err := model.GetProjectById(s.GetProfileDatabase(), req.GetId())
 	if err != nil {
 		feedProgress("导出失败-"+"数据库不存在：", 0.9)
@@ -666,9 +674,9 @@ func (s *Server) DeleteProject(ctx context.Context, req *ypb.DeleteProjectReques
 		return &ypb.Empty{}, utils.Error("invalid id")
 	}
 
-	//  get delete target programs
+	//  get delete target programs (include pending-cleanup soft-deleted records so retries finish sidecar removal)
 	profileDB := s.GetProfileDatabase()
-	db := profileDB.Where(" id = ? or folder_id = ? or child_folder_id = ? ", req.GetId(), req.GetId(), req.GetId())
+	db := profileDB.Unscoped().Where(" id = ? or folder_id = ? or child_folder_id = ? ", req.GetId(), req.GetId(), req.GetId())
 	projectCh := yakit.YieldProject(db, ctx)
 	if projectCh == nil {
 		return nil, utils.Error("project is not exist")
@@ -684,6 +692,7 @@ func (s *Server) DeleteProject(ctx context.Context, req *ypb.DeleteProjectReques
 	}
 
 	var deletable []*schema.Project
+	deletableIDs := make(map[uint]bool)
 	presentTypes := make(map[string]bool)
 	for _, proj := range projects {
 		if CheckDefault(proj.ProjectName, proj.Type, proj.FolderID, proj.ChildFolderID) {
@@ -691,6 +700,7 @@ func (s *Server) DeleteProject(ctx context.Context, req *ypb.DeleteProjectReques
 			continue
 		}
 		deletable = append(deletable, proj)
+		deletableIDs[proj.ID] = true
 		typ := normalizeProjectType(proj.Type)
 		if typ == yakit.TypeProject || typ == yakit.TypeSSAProject {
 			presentTypes[typ] = true
@@ -796,6 +806,9 @@ func (s *Server) DeleteProject(ctx context.Context, req *ypb.DeleteProjectReques
 			if defPath := defaultDBPathByType[typ]; defPath != "" && consts.SameLocalSQLiteDatabasePath(localPath, defPath) {
 				log.Warnf("skip closing/deleting local database for project[%d:%s]: path matches default project (%s)", k.ID, k.ProjectName, localPath)
 				localPath = ""
+			} else if yakit.HasActiveProjectUsingDatabasePath(profileDB, localPath, deletableIDs) {
+				log.Warnf("skip closing/deleting local database for project[%d:%s]: path is owned by another active project (%s)", k.ID, k.ProjectName, localPath)
+				localPath = ""
 			}
 		}
 
@@ -814,11 +827,35 @@ func (s *Server) DeleteProject(ctx context.Context, req *ypb.DeleteProjectReques
 			}
 		}
 
-		shouldDeleteLocal := req.GetIsDeleteLocal() || CheckTemporary(k.ProjectName, typ, k.FolderID, k.ChildFolderID)
+		isPendingCleanup := yakit.IsProjectPendingCleanup(k)
+		shouldDeleteLocal := req.GetIsDeleteLocal() || isPendingCleanup || CheckTemporary(k.ProjectName, typ, k.FolderID, k.ChildFolderID)
 		if shouldDeleteLocal && localPath != "" {
-			if err := consts.DeleteDatabaseFile(localPath); err != nil {
-				log.Errorf("delete local database error: %v", err)
-				deleteErrs = append(deleteErrs, utils.Errorf("delete local database[%s] failed: %v", localPath, err))
+			stage, err := s.deleteProjectDatabaseFiles(localPath)
+			if err != nil {
+				switch stage {
+				case consts.DatabaseDeleteStageMainDeletedSidecarPending:
+					log.Errorf("delete local database sidecar pending cleanup[%s]: %v", localPath, err)
+					if markErr := yakit.MarkProjectPendingCleanup(profileDB, int64(k.ID)); markErr != nil {
+						log.Errorf("mark project[%d] pending cleanup error: %v", k.ID, markErr)
+					}
+					deleteErrs = append(deleteErrs, utils.Errorf(
+						"project[%d] main database removed (not reopenable), sidecar files pending cleanup[%s]: %v",
+						k.ID, localPath, err,
+					))
+				default:
+					log.Errorf("delete local database error: %v", err)
+					if isPendingCleanup {
+						deleteErrs = append(deleteErrs, utils.Errorf(
+							"project[%d] pending cleanup failed to remove[%s]: %v",
+							k.ID, localPath, err,
+						))
+					} else {
+						deleteErrs = append(deleteErrs, utils.Errorf(
+							"delete local main database[%s] failed (project kept intact and reopenable): %v",
+							localPath, err,
+						))
+					}
+				}
 				markFailedFolders(k)
 				continue
 			}
@@ -837,6 +874,13 @@ func (s *Server) DeleteProject(ctx context.Context, req *ypb.DeleteProjectReques
 	return &ypb.Empty{}, nil
 }
 
+func (s *Server) deleteProjectDatabaseFiles(localPath string) (consts.DatabaseDeleteStage, error) {
+	if s != nil && s.removeDatabasePath != nil {
+		return consts.DeleteDatabaseFileStagedWithRemover(localPath, s.removeDatabasePath, nil)
+	}
+	return consts.DeleteDatabaseFileStaged(localPath)
+}
+
 func (s *Server) GetDefaultProjectEx(ctx context.Context, req *ypb.GetDefaultProjectExRequest) (*ypb.ProjectDescription, error) {
 	proj, err := yakit.GetDefaultProject(s.GetProfileDatabase(), req.GetType())
 	if err != nil {
@@ -851,6 +895,9 @@ func (s *Server) GetDefaultProject(ctx context.Context, req *ypb.Empty) (*ypb.Pr
 func (s *Server) QueryProjectDetail(ctx context.Context, req *ypb.QueryProjectDetailRequest) (*ypb.ProjectDescription, error) {
 	var proj *ypb.ProjectDescription
 	if req.GetId() > 0 {
+		if unscopedProj, unscopedErr := yakit.GetProjectByIDUnscoped(s.GetProfileDatabase(), req.GetId()); unscopedErr == nil && yakit.IsProjectPendingCleanup(unscopedProj) {
+			return nil, utils.Errorf("project[%d] main database has been deleted (pending sidecar cleanup) and cannot be reopened", req.GetId())
+		}
 		proj, err := yakit.GetProjectDetail(s.GetProfileDatabase(), req.GetId())
 		if err != nil {
 			return nil, utils.Errorf("cannot fetch project")
