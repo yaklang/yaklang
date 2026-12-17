@@ -1,6 +1,7 @@
 package yakit
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -69,6 +70,15 @@ func aiWorkSpaceNameExists(db *gorm.DB, name string, excludeID uint) (bool, erro
 }
 
 func CreateAIWorkSpace(db *gorm.DB, workspace *schema.AIWorkSpace) error {
+	if err := createAIWorkSpace(db, workspace); err != nil {
+		return err
+	}
+	schema.NotifyAIWorkSpaceChanged()
+	return nil
+}
+
+// The caller notifies observers after committing the profile transaction.
+func createAIWorkSpace(db *gorm.DB, workspace *schema.AIWorkSpace) error {
 	if err := normalizeAIWorkSpaceInput(workspace); err != nil {
 		return err
 	}
@@ -86,7 +96,6 @@ func CreateAIWorkSpace(db *gorm.DB, workspace *schema.AIWorkSpace) error {
 	if err := db.Create(workspace).Error; err != nil {
 		return utils.Errorf("create AI workspace failed: %s", err)
 	}
-	schema.NotifyAIWorkSpaceChanged()
 	return nil
 }
 
@@ -158,11 +167,30 @@ func QueryAIWorkSpaceIDsForDelete(db *gorm.DB, filter *ypb.AIWorkSpaceFilter) ([
 
 // DeleteAIWorkSpaceByIDs hard-deletes the given workspace rows, never disk files.
 func DeleteAIWorkSpaceByIDs(db *gorm.DB, ids []int64) (int64, error) {
+	return DeleteAIWorkSpacesWithCleanup(context.Background(), db, ids, nil)
+}
+
+// DeleteAIWorkSpacesWithCleanup excludes new bindings from before session
+// cleanup until after the profile rows have been deleted.
+func DeleteAIWorkSpacesWithCleanup(ctx context.Context, db *gorm.DB, ids []int64, cleanup func() error) (int64, error) {
 	if db == nil {
 		return 0, utils.Error("database is nil")
 	}
 	if len(ids) == 0 {
 		return 0, nil
+	}
+	release, err := beginAIWorkSpaceDeletion(ctx, db, ids)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if cleanup != nil {
+		if err := cleanup(); err != nil {
+			return 0, err
+		}
 	}
 
 	result := db.Unscoped().Where("id IN (?)", ids).Delete(&schema.AIWorkSpace{})
@@ -259,9 +287,19 @@ func changeAISessionWorkSpace(db *gorm.DB, sessionID string, expectedID, targetI
 
 var ErrAIWorkSpaceTargetNotFound = errors.New("specify an existing workspace by exact name or ID")
 
+func bindAndPublishAIWorkSpace(projectDB *gorm.DB, sessionID string, expectedID int64, target *schema.AIWorkSpace, onBound []func(*schema.AIWorkSpace)) error {
+	if err := changeAISessionWorkSpace(projectDB, sessionID, expectedID, int64(target.ID)); err != nil {
+		return err
+	}
+	for _, publish := range onBound {
+		publish(target)
+	}
+	return nil
+}
+
 // MoveAISessionWorkSpace resolves an existing target by exact name or ID.
-// When both are supplied they must still identify the same workspace.
-func MoveAISessionWorkSpace(projectDB, profileDB *gorm.DB, sessionID string, expectedID, targetID int64, name string) (*schema.AIWorkSpace, error) {
+// onBound runs synchronously after the CAS, before a waiting delete proceeds.
+func MoveAISessionWorkSpace(projectDB, profileDB *gorm.DB, sessionID string, expectedID, targetID int64, name string, onBound ...func(*schema.AIWorkSpace)) (*schema.AIWorkSpace, error) {
 	if projectDB == nil || profileDB == nil {
 		return nil, utils.Error("session and workspace databases are required")
 	}
@@ -273,21 +311,40 @@ func MoveAISessionWorkSpace(projectDB, profileDB *gorm.DB, sessionID string, exp
 		return nil, ErrAIWorkSpaceTargetNotFound
 	}
 	query := profileDB.Model(&schema.AIWorkSpace{})
-	if targetID > 0 {
-		query = query.Where("id = ?", targetID)
-	}
 	if name != "" {
 		query = query.Where("name = ?", name)
 	}
+	// Name-only requests must pin the original ID. A delete and re-create
+	// under the same name must not silently redirect a pending move.
+	if targetID == 0 {
+		target, err := findAIWorkSpaceTarget(query.Select("id"))
+		if err != nil {
+			return nil, err
+		}
+		targetID = int64(target.ID)
+	}
+	release, err := beginAIWorkSpaceBinding(profileDB, targetID, false)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	target, err := findAIWorkSpaceTarget(query.Where("id = ?", targetID))
+	if err != nil {
+		return nil, err
+	}
+	if err := bindAndPublishAIWorkSpace(projectDB, sessionID, expectedID, target, onBound); err != nil {
+		return nil, err
+	}
+	return target, nil
+}
+
+func findAIWorkSpaceTarget(query *gorm.DB) (*schema.AIWorkSpace, error) {
 	var target schema.AIWorkSpace
 	if err := query.First(&target).Error; err != nil {
 		if gorm.IsRecordNotFoundError(err) {
 			return nil, ErrAIWorkSpaceTargetNotFound
 		}
 		return nil, utils.Errorf("find target workspace: %w", err)
-	}
-	if err := changeAISessionWorkSpace(projectDB, sessionID, expectedID, int64(target.ID)); err != nil {
-		return nil, err
 	}
 	return &target, nil
 }
@@ -302,17 +359,17 @@ func UnbindAISessionWorkSpace(db *gorm.DB, sessionID string, expectedID int64) e
 }
 
 // CreateAISessionWorkSpace only permits the AI create action on unbound sessions.
-func CreateAISessionWorkSpace(projectDB, profileDB *gorm.DB, sessionID string, expectedID int64, workspace *schema.AIWorkSpace) error {
+func CreateAISessionWorkSpace(projectDB, profileDB *gorm.DB, sessionID string, expectedID int64, workspace *schema.AIWorkSpace, onBound ...func(*schema.AIWorkSpace)) error {
 	if expectedID > 0 {
 		return utils.Error("session already has a workspace; use move to switch or update to edit it")
 	}
-	return MoveAISessionToNewWorkSpace(projectDB, profileDB, sessionID, expectedID, workspace)
+	return MoveAISessionToNewWorkSpace(projectDB, profileDB, sessionID, expectedID, workspace, onBound...)
 }
 
 // MoveAISessionToNewWorkSpace also supports explicit moves from a bound
 // session. Profile and project data live in separate databases, so a failed
 // bind compensates by deleting only the newly created workspace row.
-func MoveAISessionToNewWorkSpace(projectDB, profileDB *gorm.DB, sessionID string, expectedID int64, workspace *schema.AIWorkSpace) error {
+func MoveAISessionToNewWorkSpace(projectDB, profileDB *gorm.DB, sessionID string, expectedID int64, workspace *schema.AIWorkSpace, onBound ...func(*schema.AIWorkSpace)) error {
 	if projectDB == nil || profileDB == nil {
 		return utils.Error("session and workspace databases are required")
 	}
@@ -323,13 +380,28 @@ func MoveAISessionToNewWorkSpace(projectDB, profileDB *gorm.DB, sessionID string
 	if meta.WorkSpaceID != expectedID {
 		return utils.Error("session workspace binding changed; reload before creating a workspace")
 	}
-	if err := CreateAIWorkSpace(profileDB, workspace); err != nil {
+	// Reserve the generated ID before the row becomes visible. No other
+	// session may join a workspace that a failed bind could still roll back.
+	var release func()
+	err = profileDB.Transaction(func(tx *gorm.DB) error {
+		if err := createAIWorkSpace(tx, workspace); err != nil {
+			return err
+		}
+		var err error
+		release, err = beginAIWorkSpaceBinding(profileDB, int64(workspace.ID), true)
+		return err
+	})
+	if release != nil {
+		defer release()
+	}
+	if err != nil {
 		return err
 	}
-	bindErr := changeAISessionWorkSpace(projectDB, sessionID, expectedID, int64(workspace.ID))
+	bindErr := bindAndPublishAIWorkSpace(projectDB, sessionID, expectedID, workspace, onBound)
 	if bindErr == nil {
 		return nil
 	}
+	defer schema.NotifyAIWorkSpaceChanged()
 	if err := profileDB.Unscoped().Delete(workspace).Error; err != nil {
 		return utils.Errorf("bind workspace failed: %v; cleanup workspace %d failed: %v", bindErr, workspace.ID, err)
 	}

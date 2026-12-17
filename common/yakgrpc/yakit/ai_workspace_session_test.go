@@ -1,8 +1,10 @@
 package yakit
 
 import (
+	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/gorm"
@@ -15,10 +17,16 @@ func TestCreateAISessionWorkSpaceFailedBindCleansUp(t *testing.T) {
 	require.NoError(t, project.AutoMigrate(&schema.AISession{}).Error)
 	session := &schema.AISession{SessionID: "failed-bind"}
 	require.NoError(t, project.Create(session).Error)
+	workspace := newAIWorkSpace("failed", t.TempDir())
+	checked := false
 	project.Callback().Update().Before("gorm:update").Register("test:fail_workspace_bind", func(scope *gorm.Scope) {
+		if !checked {
+			checked = true
+			_, err := MoveAISessionWorkSpace(project, profile, "other", 0, int64(workspace.ID), "")
+			require.ErrorContains(t, err, "creation is still in progress")
+		}
 		scope.Err(fmt.Errorf("binding unavailable"))
 	})
-	workspace := newAIWorkSpace("failed", t.TempDir())
 	require.ErrorContains(t, CreateAISessionWorkSpace(project, profile, session.SessionID, 0, workspace), "binding unavailable")
 	var count int64
 	require.NoError(t, profile.Model(&schema.AIWorkSpace{}).Unscoped().Count(&count).Error)
@@ -26,6 +34,79 @@ func TestCreateAISessionWorkSpaceFailedBindCleansUp(t *testing.T) {
 	stored, err := GetAISessionMetaBySessionID(project, session.SessionID)
 	require.NoError(t, err)
 	require.Zero(t, stored.WorkSpaceID)
+}
+
+func TestAIWorkSpaceDeletionWaitsForPublication(t *testing.T) {
+	profile, project := newAIWorkSpaceTestDB(t), newAIWorkSpaceTestDB(t)
+	require.NoError(t, project.AutoMigrate(&schema.AISession{}).Error)
+	require.NoError(t, project.Create(&schema.AISession{SessionID: "moving"}).Error)
+	ws := newAIWorkSpace("B")
+	require.NoError(t, CreateAIWorkSpace(profile, ws))
+	id := int64(ws.ID)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cleanup := make(chan struct{})
+	done := make(chan error, 1)
+	_, err := MoveAISessionWorkSpace(project, profile, "moving", 0, id, "", func(target *schema.AIWorkSpace) {
+		go func() {
+			_, err := DeleteAIWorkSpacesWithCleanup(ctx, profile.New(), []int64{id}, func() error {
+				close(cleanup)
+				return UnbindAISessionWorkSpace(project, "moving", id)
+			})
+			done <- err
+		}()
+		// Wait until deletion has claimed the ID, without relying on goroutine timing.
+		require.Eventually(t, func() bool {
+			release, err := beginAIWorkSpaceBinding(profile, id, false)
+			if err == nil {
+				release()
+			}
+			return err == ErrAIWorkSpaceDeleting
+		}, time.Second, time.Millisecond)
+		select {
+		case <-cleanup:
+			t.Fatal("session cleanup started before publication finished")
+		default:
+		}
+		require.Equal(t, ws.ID, target.ID)
+	})
+	require.NoError(t, err)
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	stored, err := GetAISessionMetaBySessionID(project, "moving")
+	require.NoError(t, err)
+	require.Zero(t, stored.WorkSpaceID)
+	_, err = GetAIWorkSpaceByID(profile, id)
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+}
+
+func TestAIWorkSpaceDeletionReleasesBatchOnError(t *testing.T) {
+	profile := newAIWorkSpaceTestDB(t)
+	ids := []int64{1, 2}
+	finish, err := beginAIWorkSpaceBinding(profile, 2, false)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = DeleteAIWorkSpacesWithCleanup(ctx, profile, ids, nil)
+	require.ErrorIs(t, err, context.Canceled)
+	finish()
+
+	failure := fmt.Errorf("cleanup failed")
+	_, err = DeleteAIWorkSpacesWithCleanup(context.Background(), profile, ids, func() error {
+		_, err := DeleteAIWorkSpaceByIDs(profile, []int64{3, 2})
+		require.ErrorIs(t, err, ErrAIWorkSpaceDeleting)
+		return failure
+	})
+	require.ErrorIs(t, err, failure)
+	for _, id := range []int64{1, 2, 3} {
+		release, err := beginAIWorkSpaceBinding(profile, id, false)
+		require.NoError(t, err)
+		release()
+	}
 }
 
 func TestCreateAISessionWorkSpaceRejectsConcurrentBindingChange(t *testing.T) {

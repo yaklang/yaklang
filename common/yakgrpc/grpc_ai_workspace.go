@@ -79,32 +79,14 @@ func (s *Server) UpdateAIWorkSpace(ctx context.Context, req *ypb.AIWorkSpace) (*
 }
 
 func (s *Server) DeleteAIWorkSpace(ctx context.Context, req *ypb.DeleteAIWorkSpaceRequest) (*ypb.DbOperateMessage, error) {
-	workspaceIDs, err := yakit.QueryAIWorkSpaceIDsForDelete(s.GetProfileDatabase(), req.GetFilter())
+	profile := s.GetProfileDatabase()
+	workspaceIDs, err := yakit.QueryAIWorkSpaceIDsForDelete(profile, req.GetFilter())
 	if err != nil {
 		return nil, err
 	}
-
-	// Deleting a workspace cascades to its sessions by default. Reuse the
-	// DeleteAISession flow so quiesce, schedule cancellation, workdir/memory
-	// cleanup and runtime/event removal stay in one place.
-	if len(workspaceIDs) > 0 && !req.GetKeepAISessions() {
-		if _, err := s.DeleteAISession(ctx, &ypb.DeleteAISessionRequest{
-			Filter: &ypb.DeleteAISessionFilter{WorkSpaceId: workspaceIDs},
-		}); err != nil {
-			return nil, utils.Errorf("delete AI sessions bound to the AI workspaces failed: %s", err)
-		}
-	}
-
-	// Detach first: if the project write fails, keep the workspace so the
-	// original delete filter can be retried without leaving dangling bindings.
-	if req.GetKeepAISessions() && len(workspaceIDs) > 0 {
-		if err := s.GetProjectDatabase().Model(&schema.AISession{}).
-			Where("work_space_id IN (?)", workspaceIDs).UpdateColumn("work_space_id", 0).Error; err != nil {
-			return nil, err
-		}
-		schema.NotifyAIWorkSpaceChanged()
-	}
-	count, err := yakit.DeleteAIWorkSpaceByIDs(s.GetProfileDatabase(), workspaceIDs)
+	count, err := yakit.DeleteAIWorkSpacesWithCleanup(ctx, profile, workspaceIDs, func() error {
+		return s.cleanupAIWorkSpaceSessions(ctx, workspaceIDs, req.GetKeepAISessions())
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -113,6 +95,29 @@ func (s *Server) DeleteAIWorkSpace(ctx context.Context, req *ypb.DeleteAIWorkSpa
 		Operation:  DbOperationDelete,
 		EffectRows: count,
 	}, nil
+}
+
+func (s *Server) cleanupAIWorkSpaceSessions(ctx context.Context, workspaceIDs []int64, keep bool) error {
+	// Deleting a workspace cascades to its sessions by default. Reuse the
+	// DeleteAISession flow so quiesce, schedule cancellation, workdir/memory
+	// cleanup and runtime/event removal stay in one place.
+	if !keep {
+		if _, err := s.DeleteAISession(ctx, &ypb.DeleteAISessionRequest{
+			Filter: &ypb.DeleteAISessionFilter{WorkSpaceId: workspaceIDs},
+		}); err != nil {
+			return utils.Errorf("delete AI sessions bound to the AI workspaces failed: %s", err)
+		}
+		return nil
+	}
+
+	// Detach first: if the project write fails, keep the workspace so the
+	// original delete filter can be retried without leaving dangling bindings.
+	if err := s.GetProjectDatabase().Model(&schema.AISession{}).
+		Where("work_space_id IN (?)", workspaceIDs).UpdateColumn("work_space_id", 0).Error; err != nil {
+		return err
+	}
+	schema.NotifyAIWorkSpaceChanged()
+	return nil
 }
 
 func (s *Server) QueryAIWorkSpace(ctx context.Context, req *ypb.QueryAIWorkSpaceRequest) (*ypb.QueryAIWorkSpaceResponse, error) {
