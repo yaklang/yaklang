@@ -11169,8 +11169,13 @@ type AIStartParams struct {
 	// 为 true 时禁用全部命令执行安全规则（内置规则与自定义规则都不生效）。
 	// 未设置时继承 AIGlobalConfig.DisableCommandSecurityRules。
 	DisableCommandSecurityRules *bool `protobuf:"varint,59,opt,name=DisableCommandSecurityRules,proto3,oneof" json:"DisableCommandSecurityRules,omitempty"`
-	unknownFields               protoimpl.UnknownFields
-	sizeCache                   protoimpl.SizeCache
+	// Agent tool-calling protocol for this session.
+	// true: function call (provider native tool_calls);
+	// false: native @action text protocol;
+	// unset: follow provider default (function call for standard providers, native @action for yak-script unless EnableNativeToolCalling is true).
+	EnableFunctionCallMode *bool `protobuf:"varint,60,opt,name=EnableFunctionCallMode,proto3,oneof" json:"EnableFunctionCallMode,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *AIStartParams) Reset() {
@@ -11591,6 +11596,13 @@ func (x *AIStartParams) GetDisableBuiltinSyntaxFlowRules() bool {
 func (x *AIStartParams) GetDisableCommandSecurityRules() bool {
 	if x != nil && x.DisableCommandSecurityRules != nil {
 		return *x.DisableCommandSecurityRules
+	}
+	return false
+}
+
+func (x *AIStartParams) GetEnableFunctionCallMode() bool {
+	if x != nil && x.EnableFunctionCallMode != nil {
+		return *x.EnableFunctionCallMode
 	}
 	return false
 }
@@ -85056,7 +85068,7 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\x03Url\x18\x03 \x01(\tR\x03Url\"=\n" +
 	"\x13AIEnabledCapability\x12\x12\n" +
 	"\x04Name\x18\x01 \x01(\tR\x04Name\x12\x12\n" +
-	"\x04Type\x18\x02 \x01(\tR\x04Type\"\xae\x16\n" +
+	"\x04Type\x18\x02 \x01(\tR\x04Type\"\x86\x17\n" +
 	"\rAIStartParams\x12$\n" +
 	"\rCoordinatorId\x18\x11 \x01(\tR\rCoordinatorId\x12\x1a\n" +
 	"\bSequence\x18\x12 \x01(\x03R\bSequence\x12.\n" +
@@ -85120,11 +85132,13 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"ImageInput\x12 \n" +
 	"\vWorkSpaceId\x189 \x01(\x03R\vWorkSpaceId\x12I\n" +
 	"\x1dDisableBuiltinSyntaxFlowRules\x18: \x01(\bH\x02R\x1dDisableBuiltinSyntaxFlowRules\x88\x01\x01\x12E\n" +
-	"\x1bDisableCommandSecurityRules\x18; \x01(\bH\x03R\x1bDisableCommandSecurityRules\x88\x01\x01B\x1b\n" +
+	"\x1bDisableCommandSecurityRules\x18; \x01(\bH\x03R\x1bDisableCommandSecurityRules\x88\x01\x01\x12;\n" +
+	"\x16EnableFunctionCallMode\x18< \x01(\bH\x04R\x16EnableFunctionCallMode\x88\x01\x01B\x1b\n" +
 	"\x19_DisableContextAutoAdjustB\x0f\n" +
 	"\r_NetworkDebugB \n" +
 	"\x1e_DisableBuiltinSyntaxFlowRulesB\x1e\n" +
-	"\x1c_DisableCommandSecurityRules\"\xa5\x02\n" +
+	"\x1c_DisableCommandSecurityRulesB\x19\n" +
+	"\x17_EnableFunctionCallMode\"\xa5\x02\n" +
 	"\x13AIExecutionStrategy\x12*\n" +
 	"\x10EnableMultiAgent\x18\x01 \x01(\bR\x10EnableMultiAgent\x12&\n" +
 	"\x0eEnableGoalMode\x18\x02 \x01(\bR\x0eEnableGoalMode\x12,\n" +

@@ -45,6 +45,9 @@ func ConvertStartParamsToReActConfig(i *ypb.AIStartParams) []aicommon.ConfigOpti
 		aicommon.WithDisableCommandSecurityRules(masterDisabled),
 		aicommon.WithDisableBuiltinSyntaxFlowRules(builtinDisabled),
 	)
+	if i.EnableFunctionCallMode != nil {
+		opts = append(opts, aicommon.WithEnableFunctionCallMode(i.GetEnableFunctionCallMode()))
+	}
 	enableMultiAgent, goalModeEnabled, goalMinIterations, maxSubAgents := resolveAIExecutionStrategy(i)
 	if i.DisallowRequireForUserPrompt {
 		opts = append(opts, aicommon.WithAllowRequireForUserInteract(false))
