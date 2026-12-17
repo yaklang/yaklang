@@ -225,7 +225,9 @@ func EnableHTTPFlowSecvecAutoTagWithConfig(cfg secvectag.Config) error {
 // that were already written to the database.
 func DisableHTTPFlowSecvecAutoTag() {
 	secvecAutoTagExplicit.Store(true)
-	secvecAutoTagEnabled.Store(false)
+	if secvecAutoTagEnabled.Swap(false) {
+		log.Infof("secvec auto tag: disabled")
+	}
 }
 
 // HTTPFlowSecvecAutoTagEnabled reports whether automatic tagging is active.
