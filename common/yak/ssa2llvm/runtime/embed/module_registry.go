@@ -162,12 +162,6 @@ var moduleRegistry = map[string]ModuleImportSpec{
 		ImportAlias:  "yaklib",
 		ExportExpr:   "yaklib.CSRFExports",
 	},
-	"secvec": {
-		ModuleName:   "secvec",
-		GoImportPath: "github.com/yaklang/yaklang/common/yak/yaklib",
-		ImportAlias:  "yaklib",
-		ExportExpr:   "yaklib.SecvecExports",
-	},
 	"report": {
 		ModuleName:   "report",
 		GoImportPath: "github.com/yaklang/yaklang/common/yakgrpc/yakit",
