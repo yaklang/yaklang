@@ -184,6 +184,7 @@ minSize = cli.Int("min-size", cli.setHelp("minimum file size in bytes"))
 maxSize = cli.Int("max-size", cli.setHelp("maximum file size in bytes"))
 cli.check()
 
+RESULT = nil
 paginated = offset >= 0
 if offset < -1 || (paginated && limit <= 0) {
     die("find_file pagination requires a non-negative offset and a positive max")
@@ -192,6 +193,7 @@ if !file.IsExisted(dirname) {
     errMsg = sprintf("Directory does not exist: %v", dirname)
     yakit.Error(errMsg)
     println(errMsg)
+    RESULT = {"operation_status": "error", "error": errMsg}
     return
 }
 if paginated {
@@ -201,6 +203,7 @@ if !file.IsDir(dirname) {
     errMsg = sprintf("Path is not a directory: %v", dirname)
     yakit.Error(errMsg)
     println(errMsg)
+    RESULT = {"operation_status": "error", "error": errMsg}
     return
 }
 
@@ -209,6 +212,18 @@ yakit.Info("Find files in: %v, pattern: %v, pattern-type: %v", dirname, pattern,
 normalizedPatternMode = str.TrimSpace(str.ToLower(patternMode))
 if normalizedPatternMode == "" {
     normalizedPatternMode = "glob"
+}
+var compiledPatternRe
+switch normalizedPatternMode {
+case "re", "regex", "regexp":
+    compiled, err = re.Compile(pattern)
+    if err != nil {
+        die(sprintf("invalid regexp pattern %q: %v. Note: find_file uses Go RE2 syntax (no lookahead/lookbehind like (?= / (?! / (?<= / (?<! and no backreferences like \\1). Rewrite as valid RE2 regexp, or use pattern-type=\"glob\" / \"substr\".", pattern, err))
+    }
+    compiledPatternRe = compiled
+case "g", "glob", "global", "substr", "substring":
+default:
+    die(sprintf("invalid pattern-type %q: must be one of [glob, substr, regexp]", patternMode))
 }
 
 // Parse exclude name list
@@ -329,7 +344,7 @@ walkErr = filesys.Recursive(dirname, filesys.onStatEx((isDir, name, info, stop) 
     matched = false
     switch normalizedPatternMode {
     case "re", "regex", "regexp":
-        matched = str.MatchAllOfRegexp(name, pattern)
+        matched = compiledPatternRe.MatchString(name)
     case "g", "glob", "global":
         basename = str.ReplaceAll(name, "\\", "/")
         slashIdx = str.LastIndex(basename, "/")
