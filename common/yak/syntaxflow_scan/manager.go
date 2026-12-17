@@ -61,6 +61,10 @@ type scanManager struct {
 
 	// 扫描耗时（在 StartQuerySF 结束时记录，在 Stop 之后输出）
 	scanDuration time.Duration
+
+	// memoryGuard samples Go managed memory during an analyze scan and cancels
+	// the oldest active rule when the process approaches the cgroup/host limit.
+	memoryGuard *scanMemoryGuard
 }
 
 // var syntaxFlowScanManagerMap = omap.NewEmptyOrderedMap[string, *scanManager]()

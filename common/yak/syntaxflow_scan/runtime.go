@@ -18,6 +18,7 @@ import (
 	"github.com/yaklang/yaklang/common/schema"
 	sfvm "github.com/yaklang/yaklang/common/syntaxflow/sfvm"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/utils/memorybudget"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
@@ -51,6 +52,15 @@ func (m *scanManager) StartQuerySF(startIndex ...int64) (retErr error) {
 	m.Config.rulePreparationState()
 	sourceRuntimes, closeSourceRuntimes := m.prepareSourceRuntimes()
 	defer closeSourceRuntimes()
+
+	// Runtime memory feedback: sample managed memory while rules run, reclaim
+	// recomputable caches at the warning mark, and interrupt the oldest active
+	// rule at the critical mark instead of letting the cgroup OOM-kill the scan.
+	m.memoryGuard = newScanMemoryGuard()
+	if m.memoryGuard != nil {
+		m.memoryGuard.Start()
+		defer m.memoryGuard.Stop()
+	}
 
 	var errs error
 	var taskIndex atomic.Int64
@@ -265,6 +275,10 @@ func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 	ruleCtx, cancelWork := context.WithCancelCause(ruleCtx)
 	defer cancelWork(nil)
 	workBudget := sfvm.NewScanWorkBudget(workLimit, m.Config.GetScanIncludeWorkLimit(), func() { cancelWork(sfvm.ErrRuleWorkLimitExceeded) })
+	if m.memoryGuard != nil {
+		untrackRule := m.memoryGuard.Track(cancelWork, targetName, rule.RuleName)
+		defer untrackRule()
+	}
 
 	// 将查询逻辑包装到函数中
 	ruleStartedAt := time.Now()
@@ -310,12 +324,15 @@ func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 		// Detect a per-rule budget bail. A parent scan cancellation is not a
 		// rule-timeout event, so check the cancellation cause instead of treating
 		// every non-nil ruleCtx.Err() as a timeout.
+		bailedByMemory := errors.Is(context.Cause(ruleCtx), errScanMemoryPressure)
 		bailedByWork := workBudget.Exceeded() || errors.Is(context.Cause(ruleCtx), sfvm.ErrRuleWorkLimitExceeded) ||
 			(errors.Is(err, sfvm.ErrRuleWorkLimitExceeded) && !workBudget.IncludeTruncated())
 		bailedByTimeout := ruleTimeout > 0 && errors.Is(context.Cause(ruleCtx), context.DeadlineExceeded)
-		bailedByBudget := bailedByWork || bailedByTimeout
+		bailedByBudget := bailedByWork || bailedByTimeout || bailedByMemory
 		bailReason := ""
 		switch {
+		case bailedByMemory:
+			bailReason = "memory-pressure"
 		case bailedByWork:
 			bailReason = fmt.Sprintf("work-limit=%d visited=%d", workLimit, workBudget.Visited())
 		case bailedByTimeout:
@@ -533,6 +550,9 @@ func adaptiveScanConcurrency() int {
 		cores = 1
 	}
 	budget := scanMemoryBudgetDefault
+	if usable := memorybudget.Usable(); usable > 0 {
+		budget = usable
+	}
 	if raw := strings.TrimSpace(os.Getenv("YAK_SCAN_MEMORY_BUDGET")); raw != "" {
 		if parsed, err := utils.ToBytes(raw); err == nil && parsed > 0 {
 			budget = int64(parsed)

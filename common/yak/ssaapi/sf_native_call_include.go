@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +19,7 @@ import (
 	"github.com/yaklang/yaklang/common/syntaxflow/sfdb"
 	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/utils/memorybudget"
 )
 
 func init() {
@@ -48,31 +51,68 @@ func ValidSyntaxFlowRule(s *schema.SyntaxFlowRule) error {
 	return nil
 }
 
-func GetSFIncludeCache() *utils.CacheExWithKey[string, Values] {
+func GetSFIncludeCache() *utils.WeightedCache[string, Values] {
 	return includeCache
 }
 
+// PurgeSFIncludeCache drops all retained include results. The include results
+// are pure recomputable caches, so callers may purge them under memory pressure.
+func PurgeSFIncludeCache() {
+	if includeCache != nil {
+		includeCache.Purge()
+	}
+}
+
 const (
-	// includeCacheTTL is how long a completed include stays reusable. Includes
-	// run inside a scan rule, so the useful lifetime is a few rules, not hours.
+	// includeCacheTTL bounds how long a completed include stays reusable.
 	includeCacheTTL = 10 * time.Minute
-	// includeCacheCapacity bounds retained include results. The cache used to be
-	// TTL-only, so every distinct (program, rule, input) pair kept its result for
-	// ten minutes. A guarded-value library is included once per call site with
-	// that call's actual parameters as input, so on a large project the entry
-	// count grows with the number of call sites, and each entry retains its whole
-	// sub-result graph. That was one of the dominant retained allocators when a
-	// scan ran near its memory limit; evicting the oldest entry only costs a
-	// recompute.
-	includeCacheCapacity = 128
-	// includeCacheValueLimit skips caching a single oversized result. A result
-	// this large is both expensive to retain and unlikely to be requested again
-	// with the exact same input hash; recomputing it is the cheaper trade.
-	includeCacheValueLimit = 4096
+	// includeCacheMaxEntries stays as a secondary bound in addition to bytes.
+	includeCacheMaxEntries = 512
+	// includeCacheValuesElementBytes is a conservative estimate for one *Value
+	// and its slice slot retained by an include result. The retained graph can
+	// share *Value pointers, so this intentionally bounds the entry count and
+	// the result slice without paying for deep pointer-graph traversal.
+	includeCacheValuesElementBytes = 1024
 )
 
+// includeCacheBudgetBytes derives the include cache budget from the machine's
+// cgroup/host memory instead of a fixed constant. Include results are
+// recomputable, so capping them costs a recompute under pressure rather than a
+// wrong result or an OOM kill.
+func includeCacheBudgetBytes() int64 {
+	if raw := strings.TrimSpace(os.Getenv("YAK_SSA_INCLUDE_CACHE_MB")); raw != "" {
+		if mb, err := strconv.ParseInt(raw, 10, 64); err == nil && mb > 0 {
+			return mb << 20
+		}
+	}
+	const (
+		floor   = int64(32) << 20
+		ceiling = int64(512) << 20
+	)
+	if usable := memorybudget.Usable(); usable > 0 {
+		budget := usable / 16
+		if budget < floor {
+			budget = floor
+		}
+		if budget > ceiling {
+			budget = ceiling
+		}
+		return budget
+	}
+	return 256 << 20
+}
+
+func includeValuesCacheWeight(values Values) int64 {
+	return 256 + int64(len(values))*includeCacheValuesElementBytes
+}
+
 // Limit retention of completed includes, which can retain the owning program.
-var includeCache = utils.NewCacheExWithTTLAndCapacity[string, Values](includeCacheTTL, includeCacheCapacity)
+// Unlike the old TTL-only cache, this is bounded by both entry count and an
+// approximate byte budget and uses a scan-resistant segmented LRU so a
+// one-pass rule cannot flush repeatedly used library results.
+var includeCache = utils.NewWeightedCache[string, Values](
+	includeCacheTTL, includeCacheBudgetBytes(), includeCacheMaxEntries, includeValuesCacheWeight,
+)
 var includeProgramGenerations = utils.NewCacheExWithKey[*Program, string](
 	utils.WithCacheCapacity(256), utils.WithCacheTTL(10*time.Minute),
 )
