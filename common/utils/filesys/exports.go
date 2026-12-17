@@ -13,5 +13,9 @@ var Exports = map[string]any{
 	"onFileStat":   withYaklangFileStat,
 	"onFileStatEx": withYaklangFileStatEx,
 	"onDirStat":    withYaklangDirStat,
+	"onDirStatEx":  withYaklangDirStatEx,
+	"onError":      withYaklangOnError,
 	"dir":          WithDir,
+	"SkipDir":      SkipDir,
+	"SkipAll":      SkipAll,
 }

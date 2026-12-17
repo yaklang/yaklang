@@ -166,6 +166,27 @@ func Glance(localfile any) string {
 var SkipDir = errors.New("skip dir")
 var SkipAll = errors.New("skip all")
 
+type reportedWalkError struct {
+	err error
+}
+
+func (e *reportedWalkError) Error() string { return e.err.Error() }
+func (e *reportedWalkError) Unwrap() error { return e.err }
+
+func reportWalkError(c *Config, path string, err error) error {
+	if err == nil || errors.Is(err, SkipDir) || errors.Is(err, SkipAll) || errors.Is(err, context.Canceled) {
+		return err
+	}
+	var rep *reportedWalkError
+	if errors.As(err, &rep) {
+		return err
+	}
+	if c != nil && c.onError != nil {
+		c.onError(path, err)
+	}
+	return &reportedWalkError{err: err}
+}
+
 func recursive(raw string, c Config, opts ...Option) (retErr error) {
 	if c.isStop() {
 		return nil
@@ -194,7 +215,7 @@ func recursive(raw string, c Config, opts ...Option) (retErr error) {
 		}
 		info, err := c.fileSystem.Stat(path)
 		if err != nil {
-			return utils.Errorf("stat %s failed: %v", path, err)
+			return reportWalkError(&c, path, utils.Errorf("stat %s failed: %v", path, err))
 		}
 
 		// count
@@ -207,8 +228,19 @@ func recursive(raw string, c Config, opts ...Option) (retErr error) {
 
 		if c.onStat != nil {
 			if err := c.onStat(info.IsDir(), path, info); err != nil {
-				if err == SkipDir || err == SkipAll {
+				if errors.Is(err, SkipDir) {
 					return nil
+				}
+				if errors.Is(err, SkipAll) {
+					// Backward compatibility: GetCurrentFileTree returns bare
+					// SkipAll from onStat for files to mean "ignore this
+					// entry" while still traversing the whole tree. Keep that
+					// legacy contract for callers that also use onDirWalkEnd.
+					if err == SkipAll && c.onDirWalkEnd != nil {
+						return nil
+					}
+					c.Stop()
+					return SkipAll
 				}
 				return err
 			}
@@ -227,6 +259,9 @@ func recursive(raw string, c Config, opts ...Option) (retErr error) {
 			// file stat
 			if c.onDirStat != nil {
 				if err := c.onDirStat(path, info); err != nil {
+					if errors.Is(err, SkipDir) {
+						return nil
+					}
 					if errors.Is(err, SkipAll) {
 						c.Stop()
 						return SkipAll
@@ -313,7 +348,7 @@ func recursive(raw string, c Config, opts ...Option) (retErr error) {
 
 		dirs, err := c.fileSystem.ReadDir(path)
 		if err != nil {
-			return err
+			return reportWalkError(&c, path, err)
 		}
 		for _, d := range dirs {
 			if c.isStop() {
@@ -330,6 +365,7 @@ func recursive(raw string, c Config, opts ...Option) (retErr error) {
 
 			targetFile := c.fileSystem.Join(path, d.Name())
 			if err := walkSingleFile(targetFile); err != nil {
+				err = reportWalkError(&c, targetFile, err)
 				lastErr = err
 				if !errors.Is(err, SkipDir) && !errors.Is(err, SkipAll) {
 					log.Warnf("walk file %s failed: %v", targetFile, err)
@@ -351,15 +387,15 @@ func recursive(raw string, c Config, opts ...Option) (retErr error) {
 	base := raw
 	info, err := c.fileSystem.Stat(raw)
 	if err != nil {
-		return utils.Errorf("stat %s failed: %v", raw, err)
+		return reportWalkError(&c, raw, utils.Errorf("stat %s failed: %v", raw, err))
 	}
 	if !info.IsDir() {
-		return utils.Errorf("root path is not a directory: %s", raw)
+		return reportWalkError(&c, raw, utils.Errorf("root path is not a directory: %s", raw))
 	}
 
 	if c.onStart != nil {
 		if err := c.onStart(base, info.IsDir()); err != nil {
-			return err
+			return reportWalkError(&c, base, err)
 		}
 	}
 
