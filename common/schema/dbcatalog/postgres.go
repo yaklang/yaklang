@@ -1,4 +1,4 @@
-package irschema
+package dbcatalog
 
 import (
 	"database/sql"
