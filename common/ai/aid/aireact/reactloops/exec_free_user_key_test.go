@@ -130,18 +130,21 @@ func TestReplaceBuiltinFreeUserKeyEmitsEvent(t *testing.T) {
 }
 
 func TestLoopTransactionFailureCooldown(t *testing.T) {
-	for _, status := range []int{
-		http.StatusTooManyRequests,
-		http.StatusPaymentRequired,
-		http.StatusUnauthorized,
-		http.StatusForbidden,
-	} {
-		err := &aicommon.AIHTTPStatusError{StatusCode: status}
-		require.Equal(t, 15*time.Second, loopTransactionFailureCooldown(err, 1), "status %d attempt 1", status)
-		require.Equal(t, 30*time.Second, loopTransactionFailureCooldown(err, 2), "status %d attempt 2", status)
-		require.Equal(t, 60*time.Second, loopTransactionFailureCooldown(err, 3), "status %d attempt 3", status)
-		require.Equal(t, 60*time.Second, loopTransactionFailureCooldown(err, 5), "status %d attempt 5 capped", status)
-	}
-	require.Equal(t, 5*time.Second, loopTransactionFailureCooldown(&aicommon.AIHTTPStatusError{StatusCode: http.StatusInternalServerError}, 1))
-	require.Equal(t, time.Duration(0), loopTransactionFailureCooldown(nil, 1))
+	// L1/L2 秒返（elapsed=0）时按 15s -> 30s -> 60s 阶梯冷却，与状态码无关。
+	require.Equal(t, 15*time.Second, loopTransactionFailureCooldown(1, 0))
+	require.Equal(t, 30*time.Second, loopTransactionFailureCooldown(2, 0))
+	require.Equal(t, 60*time.Second, loopTransactionFailureCooldown(3, 0))
+	require.Equal(t, 60*time.Second, loopTransactionFailureCooldown(5, 0))
+
+	// 本轮事务已耗时部分扣除：只补齐剩余冷却时长。
+	require.Equal(t, 10*time.Second, loopTransactionFailureCooldown(1, 5*time.Second))
+	require.Equal(t, 12*time.Second, loopTransactionFailureCooldown(2, 18*time.Second))
+
+	// 本轮事务已在 L1/L2 退避耗时 >= 目标间隔（如 5xx / 限流重试）：不额外等待。
+	require.Equal(t, time.Duration(0), loopTransactionFailureCooldown(1, 15*time.Second))
+	require.Equal(t, time.Duration(0), loopTransactionFailureCooldown(2, 45*time.Second))
+	require.Equal(t, time.Duration(0), loopTransactionFailureCooldown(3, 90*time.Second))
+
+	// 非法/非正次数不等待。
+	require.Equal(t, time.Duration(0), loopTransactionFailureCooldown(0, 0))
 }

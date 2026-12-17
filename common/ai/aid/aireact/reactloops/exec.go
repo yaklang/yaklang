@@ -713,12 +713,13 @@ LOOP:
 			operator,
 		)
 		var (
-			assembled        *LoopPromptAssemblyResult
-			loopCalls        []LoopCall
-			stopReason       LoopStopReason
-			resultDescriptor *LoopResultDescriptor
-			transactionErr   error
-			lastPromptTokens int
+			assembled          *LoopPromptAssemblyResult
+			loopCalls          []LoopCall
+			stopReason         LoopStopReason
+			resultDescriptor   *LoopResultDescriptor
+			transactionErr     error
+			transactionElapsed time.Duration
+			lastPromptTokens   int
 		)
 		retryMax := r.promptOverflowRetryMax()
 		for attempt := 0; ; attempt++ {
@@ -764,6 +765,7 @@ LOOP:
 				r.publishPromptObservation(nonce, assembled, tokens)
 			}
 			streamWg := new(sync.WaitGroup)
+			transactionStart := time.Now()
 			loopCalls, stopReason, resultDescriptor, transactionErr = r.callAILoopTransaction(
 				streamWg, prompt, nonce, operator, r.emitLoopGeneralOutput, r.emitLoopFunctionCallOutput,
 			)
@@ -771,6 +773,7 @@ LOOP:
 				log.Debugf("AI loop transaction stop=%s provider_finish=%q", stopReason, resultDescriptor.Snapshot().ProviderFinishReason)
 			}
 			streamWg.Wait()
+			transactionElapsed = time.Since(transactionStart)
 			if transactionErr == nil {
 				consecutiveRequestFailures = 0
 				if task.GetContext().Err() == nil {
@@ -866,7 +869,7 @@ LOOP:
 					consecutiveRequestFailures = 0
 				} else {
 					consecutiveRequestFailures++
-					if cooldown := loopTransactionFailureCooldown(transactionErr, consecutiveRequestFailures); cooldown > 0 {
+					if cooldown := loopTransactionFailureCooldown(consecutiveRequestFailures, transactionElapsed); cooldown > 0 {
 						if waitErr := aicommon.WaitBeforeAIRetry(task.GetContext(), r.config, cooldown); waitErr != nil {
 							r.finishIterationLoopWithError(iterationCount, task, waitErr)
 							return waitErr
