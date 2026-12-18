@@ -104,13 +104,37 @@ func TestRetiredHTTPToolsNotEmbedded(t *testing.T) {
 	for _, tool := range tools {
 		loaded[tool.Name] = true
 	}
-	for _, name := range []string{"http_response_diff", "url_content_summary", "send_http_request_by_url", "send_http_request_packet"} {
+	for _, name := range []string{"url_content_summary", "send_http_request_by_url", "send_http_request_packet"} {
 		if loaded[name] {
 			t.Fatalf("retired tool %q is still embedded", name)
 		}
 		if _, err := testYakScriptFS.ReadFile("yakscriptforai/http/" + name + ".yak"); err == nil {
 			t.Fatalf("retired tool file %q is still embedded", name)
 		}
+	}
+	// http_response_diff was restored for the deep-penetration forge: URL/packet
+	// two-request diff with an optional third request for three-way comparisons.
+	assert.Assert(t, loaded["http_response_diff"], "http_response_diff must be embedded again")
+	assert.Assert(t, loaded["batch_do_http_request"], "batch_do_http_request must be embedded")
+}
+
+// 内置工具必须能通过同步流程写进 ai_yak_tools，否则 forge 解析工具清单时会在
+// 运行时只打印 warning 并丢弃该工具。
+func TestSyncRegistersForgeDiffHTTPTools(t *testing.T) {
+	scripts := map[string]string{}
+	for _, name := range []string{"batch_do_http_request", "http_response_diff"} {
+		content, err := testYakScriptFS.ReadFile("yakscriptforai/http/" + name + ".yak")
+		assert.NilError(t, err)
+		scripts[name] = string(content)
+	}
+	db := newIncrementalAIToolDB(t, scripts)
+	assert.NilError(t, syncBuiltinAITools(db, "forge-diff-tools:1"))
+	for name := range scripts {
+		tool, err := yakit.GetAIYakTool(db, name)
+		assert.NilError(t, err, "tool %q must be registered in ai_yak_tools", name)
+		assert.Equal(t, tool.IsBuiltin, true)
+		assert.Equal(t, tool.Author, schema.AIResourceAuthorBuiltin)
+		assert.Assert(t, strings.Contains(tool.Params, `"properties"`), "tool %q must expose an input schema", name)
 	}
 }
 
@@ -206,7 +230,7 @@ func TestOverrideYakScriptAiToolsRollsBackAndRetries(t *testing.T) {
 	assert.NilError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	assert.NilError(t, db.AutoMigrate(&schema.AIYakTool{}).Error)
-	retired := &schema.AIYakTool{Name: "http_response_diff", IsBuiltin: true, Content: "original"}
+	retired := &schema.AIYakTool{Name: "url_content_summary", IsBuiltin: true, Content: "original"}
 	assert.NilError(t, db.Create(retired).Error)
 	assert.NilError(t, db.Exec(`CREATE TRIGGER reject_ai_tool_insert BEFORE INSERT ON ai_yak_tools WHEN NEW.name = 'do_http_request' BEGIN SELECT RAISE(FAIL, 'injected tool write failure'); END`).Error)
 	err = overrideYakScriptAiTools(db)
