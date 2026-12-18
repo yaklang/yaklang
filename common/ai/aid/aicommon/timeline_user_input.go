@@ -156,6 +156,29 @@ func (m *Timeline) pushUserInputRecord(record schema.AIAgentUserInputRecord, id 
 	var notifications []func()
 	defer m.unlockAndNotifyTimeline(&notifications)
 	m.pushUserInputRecordLocked(record, id, &notifications)
+	m.userInputRevision++
+	m.userInputItemID = id
+}
+
+// UserInputRevision identifies the latest live user message. History import,
+// review records and tool output do not advance it. The item ID ties a
+// revision to the exact Timeline snapshot used for a model request.
+func (m *Timeline) UserInputRevision() (revision uint64, itemID int64) {
+	if m == nil {
+		return 0, 0
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.userInputRevision, m.userInputItemID
+}
+
+// CheckUserInputRevision is the shared completion rule for PLAN and ReAct.
+// Callers serialize this check with closing their own input route.
+func CheckUserInputRevision(current, observed uint64) error {
+	if current != observed {
+		return fmt.Errorf("new user input arrived; inspect Timeline before finishing")
+	}
+	return nil
 }
 
 func (m *Timeline) pushUserInputRecordLocked(record schema.AIAgentUserInputRecord, id int64, notifications *[]func()) {

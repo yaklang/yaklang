@@ -3,6 +3,7 @@ package aireact
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -189,9 +190,9 @@ func TestClarificationDisabledRemovesDefaultInstructionsAndStaleHandlers(t *test
 }
 
 func TestAsyncClarificationAtLoopExit(t *testing.T) {
-	for _, timing := range []string{"finish", "directly_answer", "finalizing", "last-iteration"} {
+	for _, timing := range []string{"finish", "native-finish", "directly_answer", "finalizing", "last-iteration"} {
 		t.Run(timing, func(t *testing.T) {
-			native := timing == "directly_answer"
+			native := timing == "native-finish" || timing == "directly_answer"
 			maxIterations := 4
 			if timing == "last-iteration" {
 				maxIterations = 2
@@ -262,7 +263,7 @@ func TestAsyncClarificationAtLoopExit(t *testing.T) {
 				loop.Set("intent_hint", "simple_query")
 			}
 			require.NoError(t, loop.ExecuteWithExistedTask(task))
-			if timing == "finish" || timing == "directly_answer" {
+			if timing == "finish" || native {
 				require.Len(t, r.config.GetUserInputHistory(), 1)
 				require.True(t, r.taskQueue.IsEmpty())
 				require.Equal(t, 3, len(prompts), "a stale finish must not swallow the reply")
@@ -279,4 +280,39 @@ func TestAsyncClarificationAtLoopExit(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A transport retry still carries the original prompt. Even if it returns a
+// valid finish it cannot acknowledge a second intervention that arrived later.
+func TestUserInputRevisionAcrossRetry(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	var prompts []string
+	var r *ReAct
+	var err error
+	r, err = NewTestReAct(aicommon.WithContext(ctx), aicommon.WithWorkdir(t.TempDir()),
+		aicommon.WithDisableCreateDBRuntime(true), aicommon.WithEnableFunctionCallMode(false),
+		aicommon.WithAIAutoRetry(2),
+		aicommon.WithAICallback(func(c aicommon.AICallerConfigIf, req *aicommon.AIRequest) (*aicommon.AIResponse, error) {
+			prompts = append(prompts, req.GetPrompt())
+			switch len(prompts) {
+			case 1:
+				require.NoError(t, r.config.HandleSyncUserIntervention(&ypb.AIInputEvent{SyncJsonInput: `{"content":"revision-alpha"}`}))
+			case 2:
+				require.NoError(t, r.config.HandleSyncUserIntervention(&ypb.AIInputEvent{SyncJsonInput: `{"content":"revision-beta"}`}))
+				return nil, errors.New("temporary failure")
+			}
+			return compressionActionResponse(t, c, req, "finish", map[string]any{}), nil
+		}))
+	require.NoError(t, err)
+	task := aicommon.NewStatefulTaskBase("intervention", "update workspace", ctx, r.Emitter)
+	loop, err := reactloops.NewReActLoop("input-revision", r, reactloops.WithFunctionCallMode(false),
+		reactloops.WithMaxIterations(5), reactloops.WithDisablePeriodicVerification(true), reactloops.WithDisableLoopPerception(true))
+	require.NoError(t, err)
+	require.NoError(t, loop.ExecuteWithExistedTask(task))
+	require.Len(t, prompts, 4)
+	require.NotContains(t, prompts[0], "revision-alpha")
+	require.Contains(t, prompts[1], "revision-alpha")
+	require.NotContains(t, prompts[2], "revision-beta")
+	require.Contains(t, prompts[3], "revision-beta")
 }

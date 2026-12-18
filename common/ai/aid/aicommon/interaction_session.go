@@ -40,8 +40,7 @@ type uiQuestion struct {
 // All async questions from one task share its decision boundary. A question
 // keeps the closed state even when the task ID is reused by a later loop.
 type asyncClarificationState struct {
-	needsPrompt bool
-	closed      bool
+	closed bool
 }
 
 type clarificationResult struct {
@@ -459,40 +458,44 @@ func (c *Config) asyncClarificationLocked(taskID string) *asyncClarificationStat
 	return c.asyncClarifications[taskID]
 }
 
-// BeginClarificationPrompt acknowledges only replies already journaled before
-// the loop starts building its next request. A reply racing with assembly must
-// still be allowed to prevent an exit based on stale input. On the last allowed
-// iteration, route new replies to the queue instead of exceeding the budget.
-func (c *Config) BeginClarificationPrompt(taskID string, lastIteration bool) bool {
+// RouteLateClarifications sends replies to the queue when the loop has no
+// further decision available. An iteration extension can reopen the route.
+func (c *Config) RouteLateClarifications(taskID string, queue bool) {
 	s := c.UISession()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !lastIteration && c.asyncClarifications[taskID] == nil {
-		return false
+	if queue || c.asyncClarifications[taskID] != nil {
+		c.asyncClarificationLocked(taskID).closed = queue
 	}
-	state := c.asyncClarificationLocked(taskID)
-	received := state.needsPrompt
-	state.needsPrompt, state.closed = false, lastIteration
-	return received
 }
 
-// CloseAsyncClarifications serializes the last opportunity to steer this task
-// with AcceptQuestionAnswer. Detach unanswered questions before finalizers run:
-// the task context can stay live long after the last model decision.
-func (c *Config) CloseAsyncClarifications(taskID string, force bool) bool {
+// TryFinishUserInput checks the last successful decision and detaches pending
+// questions in the same critical section as AcceptQuestionAnswer. A task
+// context can remain live throughout finalization.
+func (c *Config) TryFinishUserInput(taskID string, observed uint64) error {
 	s := c.UISession()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	state := c.asyncClarifications[taskID]
-	if state == nil {
-		return true
+	current, _ := c.GetTimeline().UserInputRevision()
+	if err := CheckUserInputRevision(current, observed); err != nil {
+		return err
 	}
-	if state.needsPrompt && !force {
-		return false
+	c.closeAsyncClarificationsLocked(taskID)
+	return nil
+}
+
+func (c *Config) CloseAsyncClarifications(taskID string) {
+	s := c.UISession()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c.closeAsyncClarificationsLocked(taskID)
+}
+
+func (c *Config) closeAsyncClarificationsLocked(taskID string) {
+	if state := c.asyncClarifications[taskID]; state != nil {
+		state.closed = true
+		delete(c.asyncClarifications, taskID)
 	}
-	state.closed = true
-	delete(c.asyncClarifications, taskID)
-	return true
 }
 
 // AcceptQuestionAnswer owns deduplication, validation, journaling and wakeup.
@@ -583,9 +586,6 @@ func (c *Config) AcceptQuestionAnswer(event *ypb.AIInputEvent, deliver func(stri
 		taskID, err := deliver(text, q.Request.TaskID, origin)
 		if err != nil {
 			return err
-		}
-		if q.async != nil && origin != nil && taskID == "" {
-			q.async.needsPrompt = true
 		}
 		message := UIUserMessage{ID: receipt.ID, TaskID: taskID, Text: text, Metadata: receipt}
 		// Admission succeeded: retries in this runtime must never deliver twice,

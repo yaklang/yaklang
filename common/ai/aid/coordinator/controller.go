@@ -813,9 +813,9 @@ func (c *Controller) Finalize(observedUserRevision uint64) error {
 		c.mu.Unlock()
 		return err
 	}
-	if c.state.UserRevision != observedUserRevision {
+	if err := aicommon.CheckUserInputRevision(c.state.UserRevision, observedUserRevision); err != nil {
 		c.mu.Unlock()
-		return fmt.Errorf("new user input arrived; inspect Timeline before finishing")
+		return err
 	}
 	c.state.Finished = true
 	c.notifyLocked()
@@ -852,10 +852,7 @@ func (c *Controller) FinalizePlanning(observedUserRevision uint64) error {
 	if err := c.canFinishPlanningLocked(); err != nil {
 		return err
 	}
-	if c.state.UserRevision != observedUserRevision {
-		return fmt.Errorf("new user input arrived; inspect Timeline before finishing")
-	}
-	return nil
+	return aicommon.CheckUserInputRevision(c.state.UserRevision, observedUserRevision)
 }
 
 func (c *Controller) canFinishLocked() error {

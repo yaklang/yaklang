@@ -102,7 +102,11 @@ func TestAsyncClarificationConcurrentClose(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	cfg := NewTestConfig(ctx, WithClientUI(`{"protocol":"memfit.ui/1","questions":true}`))
+	if cfg.GetTimeline() == nil {
+		require.NoError(t, cfg.SetTimeline(NewTimeline(cfg, nil)))
+	}
 	for i := 0; i < 32; i++ {
+		observed, _ := cfg.GetTimeline().UserInputRevision()
 		taskID := strconv.Itoa(i)
 		result, err := cfg.RequestQuestions(ctx, taskID, uiQuestions(), false, 0)
 		require.NoError(t, err)
@@ -114,20 +118,22 @@ func TestAsyncClarificationConcurrentClose(t *testing.T) {
 		closed := make(chan bool, 1)
 		go func() {
 			<-start
-			closed <- cfg.CloseAsyncClarifications(taskID, false)
+			closed <- (cfg.TryFinishUserInput(taskID, observed) == nil)
 		}()
 		close(start)
 		var queued bool
-		err = cfg.AcceptQuestionAnswer(&ypb.AIInputEvent{UserInteraction: string(raw)}, func(_ string, _ string, origin *Config) (string, error) {
+		err = cfg.AcceptQuestionAnswer(&ypb.AIInputEvent{UserInteraction: string(raw)}, func(text string, _ string, origin *Config) (string, error) {
 			queued = origin == nil
 			if queued {
 				return "follow-up", nil
 			}
-			return "", nil
+			_, err := origin.AppendUserInputHistory(text, time.Now())
+			return "", err
 		})
 		require.NoError(t, err)
 		require.Equal(t, queued, <-closed, "exit and steering must never both win")
-		require.Equal(t, !queued, cfg.BeginClarificationPrompt(taskID, false))
-		require.True(t, cfg.CloseAsyncClarifications(taskID, false))
+		current, _ := cfg.GetTimeline().UserInputRevision()
+		require.Equal(t, !queued, current > observed)
+		require.NoError(t, cfg.TryFinishUserInput(taskID, current))
 	}
 }

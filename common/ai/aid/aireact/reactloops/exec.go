@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -401,7 +402,10 @@ func (r *ReActLoop) ExecuteWithExistedTask(task aicommon.AIStatefulTask) (finalE
 	r.SetCurrentTask(task)
 	cfg, _ := r.config.(*aicommon.Config)
 	if cfg != nil {
-		defer cfg.CloseAsyncClarifications(task.GetId(), true)
+		defer cfg.CloseAsyncClarifications(task.GetId())
+		// Only new input during this execution can invalidate its decisions.
+		r.modelSeenUserRevision, _ = cfg.GetTimeline().UserInputRevision()
+		r.requestUserRevision = r.modelSeenUserRevision
 	}
 	r.promptMode = aicommon.LoopPromptModeNormal
 	r.resetIntentMemory()
@@ -707,9 +711,8 @@ LOOP:
 		// when the current iteration is below GoalMinIterations, causing finish to
 		// be removed from the schema. Idempotent via DisallowNextLoopExit's Once.
 		r.ApplyGoalModeGate(operator, iterationCount)
-		if cfg != nil && cfg.BeginClarificationPrompt(task.GetId(), r.effectiveIterationCount+1 >= maxIterations) {
-			// A previous directly_answer addressed the input before this reply.
-			r.Delete(loopVarDirectlyAnswerDeliveredWithoutTodoDelta)
+		if cfg != nil {
+			cfg.RouteLateClarifications(task.GetId(), r.useSpeedPriorityAI || r.effectiveIterationCount+1 >= maxIterations)
 		}
 		buildInput := r.captureLoopPromptBuildInput(
 			nonce,
@@ -744,6 +747,7 @@ LOOP:
 			}
 			r.requestTimelineThroughID = assembled.TimelineThroughID
 			r.requestTimelineItemIDs = assembled.TimelineItemIDs
+			r.captureUserInputRevision(assembled)
 			tokens := r.completeInputTokens(prompt)
 			if provider, model, key := r.primaryModelContext(); key != "" {
 				r.config.(*aicommon.Config).EmitModelContextFor(provider, model, int64(tokens), key)
@@ -869,6 +873,10 @@ LOOP:
 			continue LOOP
 		}
 
+		if !compressionOnly && task.GetContext().Err() == nil {
+			r.confirmUserInputRevision()
+		}
+
 		// 文本协议校验通过后，再记录本轮 reasoning 和 decision。
 		// 无效输出不能被记录成已经接受的工作。
 		if r.promptMode != aicommon.LoopPromptModeCompressContext && !compressionOnly && stopReason != LoopStopToolCalls {
@@ -937,6 +945,28 @@ LOOP:
 	return nil
 }
 
+// Capture the actual prompt snapshot, including a rebuild after overflow.
+// An input appended after assembly cannot be acknowledged by this request.
+func (r *ReActLoop) captureUserInputRevision(assembled *LoopPromptAssemblyResult) {
+	r.requestUserRevision = r.modelSeenUserRevision
+	if r.useSpeedPriorityAI || assembled.Mode == aicommon.LoopPromptModeCompressContext {
+		return
+	}
+	revision, id := timelineFromConfig(r.config).UserInputRevision()
+	if revision > r.modelSeenUserRevision && slices.Contains(assembled.TimelineItemIDs, id) {
+		r.requestUserRevision = revision
+	}
+}
+
+// A retry can use an older prompt. A successful decision acknowledges only
+// the input in that request, never the current revision at response time.
+func (r *ReActLoop) confirmUserInputRevision() {
+	if r.requestUserRevision > r.modelSeenUserRevision {
+		r.modelSeenUserRevision = r.requestUserRevision
+		r.Delete(loopVarDirectlyAnswerDeliveredWithoutTodoDelta)
+	}
+}
+
 // The last model decision can race an async reply. Check child work before
 // detaching questions and keep child admission open if the model must run again.
 func (r *ReActLoop) admitLoopExit(op *LoopActionHandlerOperator) string {
@@ -944,8 +974,10 @@ func (r *ReActLoop) admitLoopExit(op *LoopActionHandlerOperator) string {
 		if reason := r.SubAgentFinishBlockReason(); reason != "" {
 			return reason
 		}
-		if cfg, ok := r.config.(*aicommon.Config); ok && !cfg.CloseAsyncClarifications(op.GetTask().GetId(), false) {
-			return "用户刚刚回答了追问，请先结合最新回答继续处理，再判断是否结束任务。"
+		if cfg, ok := r.config.(*aicommon.Config); ok && !r.useSpeedPriorityAI {
+			if err := cfg.TryFinishUserInput(op.GetTask().GetId(), r.modelSeenUserRevision); err != nil {
+				return err.Error()
+			}
 		}
 	}
 	return r.admitSubAgentExit(op)
