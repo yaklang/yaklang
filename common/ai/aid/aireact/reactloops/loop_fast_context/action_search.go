@@ -48,6 +48,14 @@ func makeIndexSearchAction(
 					op.Continue()
 					return
 				}
+				if result != nil {
+					if status, detail := result.GetExecutionStatus(); status == aitool.ToolExecutionStatusFailed {
+						log.Warnf("[FastContext] %s execution failed: %s", targetToolName, detail)
+						op.Feedback(fmt.Sprintf("%s failed: %s", targetToolName, detail))
+						op.Continue()
+						return
+					}
+				}
 
 				content := ""
 				if result != nil {

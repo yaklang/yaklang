@@ -5,4 +5,4 @@ package consts
 // ExistedBuildInAIToolEmbedFSHash contains the SHA256 hash of the embedded AI tool filesystem.
 // This hash is used to verify the integrity of AI-related tools and configurations embedded in the binary.
 // These tools include AI-powered analysis engines and machine learning models for security testing.
-const ExistedBuildInAIToolEmbedFSHash string = "870c1d9c2e2b970ba3c4cab36124670c80abff502dd64e02c2856dbd2be28808"
+const ExistedBuildInAIToolEmbedFSHash string = "04f3dd37dbb607b9385e07356454741b607146abce290d1062aa958abaa6f25a"

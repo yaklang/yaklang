@@ -33,6 +33,7 @@ type (
 		onDirStat    DirStat
 		onFileStat   FileStat
 		onDirWalkEnd func(string) error
+		onError      func(pathname string, err error)
 
 		noStopWhenErr bool
 
@@ -104,6 +105,12 @@ func WithFileStat(f FileStat) Option {
 func WithOnStart(f func(basename string, isDir bool) error) Option {
 	return func(c *Config) {
 		c.onStart = f
+	}
+}
+
+func WithOnError(f func(pathname string, err error)) Option {
+	return func(c *Config) {
+		c.onError = f
 	}
 }
 
@@ -230,6 +237,21 @@ func withYaklangOnStart(h func(name string, isDir bool)) Option {
 		}()
 		h(basename, isDir)
 		return nil
+	})
+}
+
+// onError 设置遍历过程中遇到无法访问的目录或文件时的错误回调（如权限拒绝、坏符号链接、ReadDir/Stat 失败）
+func withYaklangOnError(h func(pathname string, err error)) Option {
+	return WithOnError(func(pathname string, walkErr error) {
+		if h == nil || walkErr == nil {
+			return
+		}
+		defer func() {
+			if e := recover(); e != nil {
+				log.Warnf("onError callback panic for %s: %v", pathname, e)
+			}
+		}()
+		h(pathname, walkErr)
 	})
 }
 
@@ -370,6 +392,34 @@ func withYaklangDirStat(h func(pathname string, info os.FileInfo)) Option {
 		h(pathname, info)
 		return nil
 	})
+}
+
+// onDirStatEx 设置遍历到每个子目录时调用的回调，提供 skipDir（跳过进入该子目录）与 stop（终止整个遍历）控制函数
+func withYaklangDirStatEx(h func(pathname string, info os.FileInfo, skipDir func(), stop func())) Option {
+	return func(c *Config) {
+		c.onDirStat = func(pathname string, info fs.FileInfo) (err error) {
+			defer func() {
+				if e := recover(); e != nil {
+					err = utils.Errorf("onDirStat failed: %v", e)
+				}
+			}()
+			skip := new(int64)
+			stop := new(int64)
+			h(pathname, info, func() {
+				atomic.AddInt64(skip, 1)
+			}, func() {
+				atomic.AddInt64(stop, 1)
+			})
+			if atomic.LoadInt64(stop) > 0 {
+				c.Stop()
+				return SkipDir
+			}
+			if atomic.LoadInt64(skip) > 0 {
+				return SkipDir
+			}
+			return nil
+		}
+	}
 }
 
 func (c *Config) isStop() bool {

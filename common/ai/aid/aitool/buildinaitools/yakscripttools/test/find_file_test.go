@@ -292,3 +292,30 @@ func TestFindFile_MinSizeShouldNotFilterDirectories(t *testing.T) {
 	assert.Assert(t, strings.Contains(stdout, "dir:"),
 		"directories should not be filtered out by min-size; expected 'dir:' entries but got: %s", stdout)
 }
+
+func TestFindFile_InvalidRegexpFailsExplicitly(t *testing.T) {
+	tool := getFindFileTool(t)
+	root := buildFindTestDir(t)
+
+	for _, tc := range []struct {
+		name        string
+		pattern     string
+		patternType string
+	}{
+		{name: "lookahead", pattern: `main(?!_test)\.go`, patternType: "regexp"},
+		{name: "unclosed_bracket", pattern: `[unclosed`, patternType: "re"},
+		{name: "unknown_mode", pattern: `main`, patternType: "pcre"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w1, w2 := bytes.NewBuffer(nil), bytes.NewBuffer(nil)
+			_, err := tool.Callback(context.Background(), aitool.InvokeParams{
+				"dir":          root,
+				"pattern":      tc.pattern,
+				"pattern-type": tc.patternType,
+				"max":          10,
+			}, nil, w1, w2)
+			require.Error(t, err, "expected explicit error for %s, stdout=%s", tc.name, w1.String())
+			require.NotContains(t, w1.String(), "matched: 0")
+		})
+	}
+}

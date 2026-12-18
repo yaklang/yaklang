@@ -40,7 +40,7 @@ cli.check()
 count := 0
 hash = git.HeadHash(repos)
 if hash == "" {
-    yakit.Warn("fetch head hash failed, use `git-glance` tool for checking basic info")
+    yakit.Error("fetch head hash failed for repos %v", repos)
     return
 }
 yakit.Info("HEAD: %v", hash)

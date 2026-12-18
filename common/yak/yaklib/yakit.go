@@ -574,6 +574,9 @@ func ConvertExecResultIntoAIToolCallStdoutLog(i *ypb.ExecResult, onlyAIOutputOpt
 		if err != nil {
 			return ""
 		}
+		if logInfo.Level == "error" {
+			return fmt.Sprintf("[%s] %s", logInfo.Level, logInfo.Data)
+		}
 		if logInfo.Level != "ai-output" {
 			return ""
 		}

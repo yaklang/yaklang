@@ -92,29 +92,38 @@ mode := cli.String("mode", cli.setDefault("replace"), cli.setHelp("modify mode: 
 
 cli.check()
 
+RESULT = nil
 yakit.Info("Modifying file: %v at line %v, mode: %v", filename, lineNumber, mode)
 
 // 检查文件是否存在
 if !file.IsExisted(filename) {
-    yakit.Error("File %v does not exist", filename)
+    errMsg = sprintf("File %v does not exist", filename)
+    yakit.Error("%s", errMsg)
+    RESULT = {"operation_status": "error", "error": errMsg}
     return
 }
 
 // 验证参数
 if lineNumber < 1 {
-    yakit.Error("line-number must be >= 1, got %v", lineNumber)
+    errMsg = sprintf("line-number must be >= 1, got %v", lineNumber)
+    yakit.Error("%s", errMsg)
+    RESULT = {"operation_status": "error", "error": errMsg}
     return
 }
 
 if mode != "insert" && mode != "replace" {
-    yakit.Error("mode must be 'insert' or 'replace', got %v", mode)
+    errMsg = sprintf("mode must be 'insert' or 'replace', got %v", mode)
+    yakit.Error("%s", errMsg)
+    RESULT = {"operation_status": "error", "error": errMsg}
     return
 }
 
 // 读取文件内容
 fileContent, err := file.ReadFile(filename)
 if err != nil {
-    yakit.Error("Failed to read file %v: %v", filename, err)
+    errMsg = sprintf("Failed to read file %v: %v", filename, err)
+    yakit.Error("%s", errMsg)
+    RESULT = {"operation_status": "error", "error": errMsg}
     return
 }
 
@@ -221,7 +230,9 @@ modifiedContent := editor.GetSourceCode()
 // 保存修改后的文件
 err = file.Save(filename, modifiedContent)
 if err != nil {
-    yakit.Error("Failed to save modified file %v: %v", filename, err)
+    errMsg = sprintf("Failed to save modified file %v: %v", filename, err)
+    yakit.Error("%s", errMsg)
+    RESULT = {"operation_status": "error", "error": errMsg}
     return
 }
 

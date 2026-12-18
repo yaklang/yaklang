@@ -160,3 +160,49 @@ func TestResolveToolCallReason(t *testing.T) {
 	// nil action is safe
 	assert.Empty(t, resolveToolCallReason(nil, "tool_call_reason"))
 }
+
+func TestHandleToolCallResult_DistinguishesInvocationFailureFromExecutionFailure(t *testing.T) {
+	t.Run("invocation_protocol_failure_requests_schema_retry", func(t *testing.T) {
+		ctx := context.Background()
+		invoker := newTestInvoker(ctx)
+		task := newTestTask(ctx)
+		loop := reactloops.NewMinimalReActLoop(invoker.GetConfig(), invoker)
+		op := reactloops.NewActionHandlerOperator(task)
+
+		result := &aitool.ToolResult{
+			Name:    "grep",
+			Success: false,
+			Error:   "invalid regexp pattern: unsupported Perl syntax",
+		}
+		handleToolCallResult(loop, ctx, invoker, "grep", result, false, nil, op)
+
+		feedback := op.GetFeedback().String()
+		require.Contains(t, feedback, "调用失败")
+		require.Contains(t, feedback, "invalid regexp pattern")
+		require.NotContains(t, feedback, "execution_status=failed")
+	})
+
+	t.Run("execution_failure_does_not_claim_invocation_or_schema_failure", func(t *testing.T) {
+		ctx := context.Background()
+		invoker := newTestInvoker(ctx)
+		task := newTestTask(ctx)
+		loop := reactloops.NewMinimalReActLoop(invoker.GetConfig(), invoker)
+		op := reactloops.NewActionHandlerOperator(task)
+
+		result := &aitool.ToolResult{
+			Name:    "modify_file",
+			Success: true,
+			Data: &aitool.ToolExecutionResult{Result: map[string]any{
+				"operation_status": "error",
+				"error":            "File /tmp/missing.txt does not exist",
+			}},
+		}
+		handleToolCallResult(loop, ctx, invoker, "modify_file", result, false, nil, op)
+
+		feedback := op.GetFeedback().String()
+		require.Contains(t, feedback, "execution_status=failed")
+		require.Contains(t, feedback, "不是调用协议或 Schema 错误")
+		require.NotContains(t, feedback, "调用失败")
+		require.NotContains(t, feedback, "按定义修正完整参数")
+	})
+}

@@ -588,12 +588,16 @@ func handleToolBatchActionResult(
 		var reconsider *aicommon.ToolReviewReconsiderError
 		if errors.As(outcome.Err, &reconsider) {
 			lines = append(lines, reconsider.Feedback)
-		} else if (outcome.Stage == aicommon.ToolCallStageInvokeFailed || outcome.Stage == aicommon.ToolCallStagePrepareFailed || outcome.Stage == aicommon.ToolCallStageValidationFailed || outcome.ExecutionStatus == aitool.ToolExecutionStatusFailed) && !errors.Is(outcome.Err, context.Canceled) && !errors.Is(outcome.Err, context.DeadlineExceeded) {
+		} else if (outcome.Stage == aicommon.ToolCallStageInvokeFailed || outcome.Stage == aicommon.ToolCallStagePrepareFailed || outcome.Stage == aicommon.ToolCallStageValidationFailed) && !errors.Is(outcome.Err, context.Canceled) && !errors.Is(outcome.Err, context.DeadlineExceeded) {
 			lines = append(lines, directToolRetryFeedback(loop, toolName, status, outcome.Result != nil))
+		} else if outcome.ExecutionStatus == aitool.ToolExecutionStatusFailed && !errors.Is(outcome.Err, context.Canceled) && !errors.Is(outcome.Err, context.DeadlineExceeded) {
+			lines = append(lines, directToolExecutionFailedFeedback(loop, toolName, status))
 		}
 
 		if outcome.Result != nil && outcome.Result.Success {
-			reactloops.MarkEditBeforeExecutionCompleted(loop, toolName)
+			if outcome.ExecutionStatus != aitool.ToolExecutionStatusFailed {
+				reactloops.MarkEditBeforeExecutionCompleted(loop, toolName)
+			}
 			if cachedTool, lookupErr := loop.GetConfig().GetAiToolManager().GetToolByName(toolName); lookupErr == nil {
 				loop.RecordRecentlyUsedTool(cachedTool)
 			}

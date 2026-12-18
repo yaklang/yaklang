@@ -38,6 +38,20 @@ func directToolRetryFeedback(loop *reactloops.ReActLoop, name, reason string, ma
 	return hint
 }
 
+// directToolExecutionFailedFeedback reports a domain/runtime execution failure
+// for a syntactically valid tool invocation (protocol_completed=true,
+// execution_status=failed). Unlike directToolRetryFeedback, it does not frame
+// the failure as an invocation/schema error or push blind same-param retries.
+func directToolExecutionFailedFeedback(loop *reactloops.ReActLoop, name, detail string) string {
+	hint := fmt.Sprintf(
+		"工具 %q 已完成调用并执行，但目标操作未成功（execution_status=failed）。\nreason: %s\nnext: 这不是调用协议或 Schema 错误；请结合观测结果调整策略、处理前置条件（如路径/权限/覆盖选项/弹窗/网络）或改用其他工具，避免使用相同参数盲目重试。",
+		name,
+		detail,
+	)
+	loop.GetInvoker().AddToTimeline("direct_tool_execution_failed", hint)
+	return hint
+}
+
 type directToolValidationError struct {
 	error
 	feedback string
@@ -183,7 +197,8 @@ func handleToolCallResult(
 		return
 	}
 
-	if result.Success {
+	execStatus, execDetail := result.GetExecutionStatus()
+	if result.Success && result.Error == "" && execStatus != aitool.ToolExecutionStatusFailed {
 		reactloops.MarkEditBeforeExecutionCompleted(loop, toolPayload)
 		emitToolResultStatus(loop, toolPayload, true)
 	}
@@ -201,8 +216,9 @@ func handleToolCallResult(
 		}
 	}
 
-	if status, detail := result.GetExecutionStatus(); result.Error == "" && status == aitool.ToolExecutionStatusFailed {
-		operator.Feedback(directToolRetryFeedback(loop, toolPayload, detail, true))
+	if result.Error == "" && execStatus == aitool.ToolExecutionStatusFailed {
+		emitToolResultStatus(loop, toolPayload, false)
+		operator.Feedback(directToolExecutionFailedFeedback(loop, toolPayload, execDetail))
 	}
 
 	task := loop.GetCurrentTask()
