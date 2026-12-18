@@ -73,6 +73,66 @@ func staticSnapshot(snapshot []byte) func() []byte {
 	}
 }
 
+// A blocking question suspends only its own tool's reviews. Cancel the
+// current timer or review without cancelling the tool or its question.
+type toolReviewWait struct {
+	mu      sync.Mutex
+	waiters int
+	resume  chan struct{}
+	cancel  context.CancelFunc
+}
+
+func (w *toolReviewWait) pause() func() {
+	w.mu.Lock()
+	if w.waiters == 0 {
+		w.resume = make(chan struct{})
+		if w.cancel != nil {
+			w.cancel()
+		}
+	}
+	w.waiters++
+	w.mu.Unlock()
+	return func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.waiters--
+		if w.waiters == 0 {
+			close(w.resume)
+			w.resume = nil
+		}
+	}
+}
+
+// Start a fresh interval after the last answer, even if the original
+// deadline passed while the user was deciding.
+func (w *toolReviewWait) next(ctx context.Context, interval time.Duration) (context.Context, context.CancelFunc) {
+	for ctx.Err() == nil {
+		w.mu.Lock()
+		if resume := w.resume; resume != nil {
+			w.mu.Unlock()
+			select {
+			case <-ctx.Done():
+			case <-resume:
+			}
+			continue
+		}
+		active, cancel := context.WithCancel(ctx)
+		w.cancel = cancel
+		w.mu.Unlock()
+		timer := time.NewTimer(interval)
+		select {
+		case <-active.Done():
+			timer.Stop()
+		case <-timer.C:
+			if active.Err() == nil {
+				return active, cancel
+			}
+		}
+		cancel()
+	}
+	return nil, nil
+}
+
 func (a *ToolCaller) intervalReviewContext(
 	ctx context.Context, reviewCancel func(),
 	tool *aitool.Tool,
@@ -121,81 +181,83 @@ func (a *ToolCaller) intervalReviewContext(
 		NextReviewAtMS: startedAt.Add(reviewDuration).UnixMilli(),
 	})
 
-	timer := time.NewTimer(reviewDuration)
-	defer timer.Stop()
 	for {
-		select {
-		case <-ctx.Done():
+		active, finish := a.intervalReviewWait.next(ctx, reviewDuration)
+		if active == nil {
 			return
-		case <-timer.C:
-			reviewCount++
-			stdout := stdoutSnapshot()
-			stderr := stderrSnapshot()
-			reviewStartedAt := time.Now()
-			emitProgressReview(ToolCallProgressReviewPayload{
-				Phase:              schema.TOOL_CALL_PROGRESS_REVIEW_PHASE_STARTED,
-				ReviewCount:        reviewCount,
-				StdoutSnapshotSize: len(stdout),
-				StderrSnapshotSize: len(stderr),
-			})
+		}
+		stdout := stdoutSnapshot()
+		stderr := stderrSnapshot()
+		if active.Err() != nil {
+			finish()
+			continue
+		}
+		reviewCount++
+		reviewStartedAt := time.Now()
+		emitProgressReview(ToolCallProgressReviewPayload{
+			Phase:              schema.TOOL_CALL_PROGRESS_REVIEW_PHASE_STARTED,
+			ReviewCount:        reviewCount,
+			StdoutSnapshotSize: len(stdout),
+			StderrSnapshotSize: len(stderr),
+		})
 
-			reviewCtx := withToolCallIntervalReviewMetadata(ctx, ToolCallIntervalReviewMetadata{
-				ToolExecutionStartedAt: startedAt,
-				ReviewCount:            reviewCount,
-			})
-			if a.detachHandler != nil && !a.detached.Load() {
-				reviewCtx = withToolDetachContext(reviewCtx, a.Detach)
-			}
-			shouldContinue, err := a.intervalReviewHandler(reviewCtx, tool, params, stdout, stderr, a.callExpectations)
-			reviewDurationMS := time.Since(reviewStartedAt).Milliseconds()
-			// A completed/stopped tool cancels its pending review normally.
-			// Do not turn that teardown into a failed progress card.
-			if ctx.Err() != nil {
-				return
-			}
-			if err != nil {
-				log.Errorf("interval review handler failed: %v", err)
-				emitProgressReview(ToolCallProgressReviewPayload{
-					Phase:            schema.TOOL_CALL_PROGRESS_REVIEW_PHASE_FAILED,
-					ReviewCount:      reviewCount,
-					ReviewDurationMS: reviewDurationMS,
-					Decision:         "continue",
-					Error:            utils.ShrinkString(err.Error(), 480),
-					NextReviewAtMS:   time.Now().Add(reviewDuration).UnixMilli(),
-				})
-				if ctx.Err() != nil {
-					return
+		reviewCtx := withToolCallIntervalReviewMetadata(active, ToolCallIntervalReviewMetadata{
+			ToolExecutionStartedAt: startedAt,
+			ReviewCount:            reviewCount,
+		})
+		if a.detachHandler != nil && !a.detached.Load() {
+			reviewCtx = withToolDetachContext(reviewCtx, func() (string, error) {
+				if err := active.Err(); err != nil {
+					return "", err
 				}
-				timer.Reset(reviewDuration)
-				continue
-			}
-
-			decision := "continue"
-			if toolDetachedDuringReview(reviewCtx) {
-				decision = "detach"
-			}
-			if !shouldContinue {
-				decision = "cancel"
-			}
-			nextReviewAtMS := int64(0)
-			if shouldContinue {
-				nextReviewAtMS = time.Now().Add(reviewDuration).UnixMilli()
-			}
+				return a.Detach()
+			})
+		}
+		shouldContinue, err := a.intervalReviewHandler(reviewCtx, tool, params, stdout, stderr, a.callExpectations)
+		reviewDurationMS := time.Since(reviewStartedAt).Milliseconds()
+		// Discard the decision if the tool stopped or asked for input mid-review.
+		interrupted := active.Err() != nil
+		finish()
+		if interrupted {
+			continue
+		}
+		if err != nil {
+			log.Errorf("interval review handler failed: %v", err)
 			emitProgressReview(ToolCallProgressReviewPayload{
-				Phase:            schema.TOOL_CALL_PROGRESS_REVIEW_PHASE_COMPLETED,
+				Phase:            schema.TOOL_CALL_PROGRESS_REVIEW_PHASE_FAILED,
 				ReviewCount:      reviewCount,
 				ReviewDurationMS: reviewDurationMS,
-				Decision:         decision,
-				NextReviewAtMS:   nextReviewAtMS,
+				Decision:         "continue",
+				Error:            utils.ShrinkString(err.Error(), 480),
+				NextReviewAtMS:   time.Now().Add(reviewDuration).UnixMilli(),
 			})
-			if !shouldContinue {
-				reviewCancel()
-				if !utils.IsNil(onAICanceled) {
-					onAICanceled("tool execution cancelled by interval progress review")
-				}
-				return
+			continue
+		}
+
+		decision := "continue"
+		if toolDetachedDuringReview(reviewCtx) {
+			decision = "detach"
+		}
+		if !shouldContinue {
+			decision = "cancel"
+		}
+		nextReviewAtMS := int64(0)
+		if shouldContinue {
+			nextReviewAtMS = time.Now().Add(reviewDuration).UnixMilli()
+		}
+		emitProgressReview(ToolCallProgressReviewPayload{
+			Phase:            schema.TOOL_CALL_PROGRESS_REVIEW_PHASE_COMPLETED,
+			ReviewCount:      reviewCount,
+			ReviewDurationMS: reviewDurationMS,
+			Decision:         decision,
+			NextReviewAtMS:   nextReviewAtMS,
+		})
+		if !shouldContinue {
+			reviewCancel()
+			if !utils.IsNil(onAICanceled) {
+				onAICanceled("tool execution cancelled by interval progress review")
 			}
-			timer.Reset(reviewDuration)
+			return
 		}
 	}
 }
@@ -553,6 +615,8 @@ func (a *ToolCaller) invoke(
 		if config, ok := c.(*Config); ok && config.UIQuestionsEnabled() {
 			runtimeCfg.RequestQuestion = func(ctx context.Context, request interaction.QuestionRequest) (*interaction.Submission, error) {
 				request.ReplyTo.ToolCallID = a.callToolId
+				resume := a.intervalReviewWait.pause()
+				defer resume()
 				return config.requestToolQuestion(ctx, statefulTask.GetId(), request)
 			}
 		}

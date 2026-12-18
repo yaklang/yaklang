@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool"
+	"github.com/yaklang/yaklang/common/ai/aid/interaction"
 	"github.com/yaklang/yaklang/common/schema"
 )
 
@@ -673,4 +674,107 @@ func TestToolCallerOptionsChaining(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, handlerCalled)
 	})
+}
+
+func TestToolQuestionPausesIntervalReview(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	events := make(chan *schema.AiOutputEvent, 8)
+	cfg := NewTestConfig(ctx, WithAgreeYOLO(), WithWorkdir(t.TempDir()),
+		WithClientUI(`{"protocol":"memfit.ui/1","questions":true}`),
+		WithEventHandler(func(event *schema.AiOutputEvent) {
+			if event.Type == "ui_question" {
+				events <- event
+			}
+		}))
+	reviewed := make(chan struct{}, 1)
+	tool, err := aitool.New("blocking_question_tool", aitool.WithDangerousNoNeedUserReview(true),
+		aitool.WithCallback(func(ctx context.Context, _ aitool.InvokeParams, runtime *aitool.ToolRuntimeConfig, _, _ io.Writer) (any, error) {
+			_, err := runtime.RequestQuestion(ctx, interaction.QuestionRequest{Questions: uiQuestions()})
+			if err != nil {
+				return nil, err
+			}
+			select {
+			case <-reviewed:
+				return "resumed", nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}))
+	require.NoError(t, err)
+	caller, err := NewToolCaller(ctx, WithToolCaller_AICallerConfig(cfg),
+		WithToolCaller_Task(cfg.DefaultTask), WithToolCaller_Emitter(cfg.Emitter),
+		WithToolCaller_IntervalReviewDuration(testShortInterval),
+		WithToolCaller_IntervalReviewHandler(func(context.Context, *aitool.Tool, aitool.InvokeParams, []byte, []byte, string) (bool, error) {
+			select {
+			case reviewed <- struct{}{}:
+			default:
+			}
+			return true, nil
+		}))
+	require.NoError(t, err)
+	done := make(chan *aitool.ToolResult, 1)
+	go func() {
+		result, _, _ := caller.CallToolWithExistedParams(tool, aitool.InvokeParams{})
+		done <- result
+	}()
+	event := waitForOutputEvent(t, events, func(e *schema.AiOutputEvent) bool { return e.Type == "ui_question" })
+	var question interaction.QuestionRequest
+	require.NoError(t, json.Unmarshal(event.Content, &question))
+	require.Equal(t, "blocking", question.Mode)
+	select {
+	case <-reviewed:
+		t.Fatal("review ran while the tool was waiting for a blocking answer")
+	case <-time.After(3 * testShortInterval):
+	}
+	require.NoError(t, cfg.UpdateQuestion(question.ID, "cancel"))
+	select {
+	case result := <-done:
+		require.NotNil(t, result)
+		require.True(t, result.Success, result.Error)
+	case <-ctx.Done():
+		t.Fatal("review did not resume after the question closed")
+	}
+}
+
+func TestToolQuestionInterruptsActiveReview(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	started, interrupted, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	caller := &ToolCaller{
+		intervalReviewDuration: testShortInterval,
+		intervalReviewHandler: func(reviewCtx context.Context, _ *aitool.Tool, _ aitool.InvokeParams, _, _ []byte, _ string) (bool, error) {
+			close(started)
+			<-reviewCtx.Done()
+			close(interrupted)
+			return false, nil // This stale decision must not cancel the tool.
+		},
+	}
+	go func() {
+		defer close(done)
+		caller.intervalReviewContext(ctx, cancel, nil, nil, nil, nil, nil)
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("review never started")
+	}
+	resume := caller.intervalReviewWait.pause()
+	defer resume()
+	select {
+	case <-interrupted:
+	case <-ctx.Done():
+		t.Fatal("blocking question did not interrupt the review")
+	}
+	select {
+	case <-done:
+		t.Fatal("stale decision stopped the waiting tool")
+	case <-time.After(2 * testShortInterval):
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(testWaitTimeout):
+		t.Fatal("cancelling a tool must also stop a paused review loop")
+	}
 }

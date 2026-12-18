@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -93,4 +94,36 @@ func TestRegisteredMCPToolCanAskAQuestion(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, asked)
 	require.Contains(t, fmt.Sprint(result), "accept")
+}
+
+func TestMCPFileQuestionKeepsWholeBatch(t *testing.T) {
+	details := "https://example.test\n" + strings.Repeat("C:\\Work\\测试目录里很长的文件名.png\n", 11) + "C:\\Work\\最后一张图片.png"
+	require.Greater(t, len([]rune(details)), 256)
+	req := mcp.FormElicitationRequest{Message: "允许共享这些文件吗？", RequestedSchema: map[string]any{
+		"type": "object", "required": []string{"file_access"}, "description": details,
+		"properties": map[string]any{"file_access": map[string]any{"type": "string", "enum": []string{"拒绝", "允许本次共享"}}},
+	}}
+	config := &ToolRuntimeConfig{RequestQuestion: func(ctx context.Context, q interaction.QuestionRequest) (*interaction.Submission, error) {
+		require.Equal(t, details, q.Form.Schema["description"])
+		_, err := q.Form.AnswerText(map[string]any{})
+		require.Error(t, err)
+		return nil, nil
+	}}
+	response, err := config.requestMCPForm(context.Background(), req, interaction.QuestionRecipient{Kind: interaction.ReplyToTool})
+	require.NoError(t, err)
+	require.Equal(t, "cancel", response.Action)
+	require.Empty(t, response.Content)
+}
+
+func TestMCPFormSkipDeclinesWithoutValues(t *testing.T) {
+	config := &ToolRuntimeConfig{RequestQuestion: func(context.Context, interaction.QuestionRequest) (*interaction.Submission, error) {
+		return nil, ErrFormSkipped
+	}}
+	req := mcp.FormElicitationRequest{Message: "Continue?", RequestedSchema: map[string]any{
+		"type": "object", "properties": map[string]any{"confirm": map[string]any{"type": "boolean"}},
+	}}
+	reply, err := config.requestMCPForm(context.Background(), req, interaction.QuestionRecipient{Kind: interaction.ReplyToTool})
+	require.NoError(t, err)
+	require.Equal(t, "decline", reply.Action)
+	require.Empty(t, reply.Content)
 }
