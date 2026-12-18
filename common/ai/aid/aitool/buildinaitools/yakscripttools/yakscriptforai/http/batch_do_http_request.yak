@@ -1,0 +1,491 @@
+__DESC__ = "在一个 base URL 下并发批量请求多条路径（或完整 URL），一次调用完成路径枚举、未授权/IDOR 批量验证、竞态与限购验证；统一携带 query/form/headers 与会话 Cookie，输出每条的路径、状态码、响应长度、耗时、关键词命中、响应预览与失败原因。"
+__VERBOSE_NAME__ = "Batch HTTP Request"
+__VERBOSE_NAME_ZH__ = "批量HTTP请求"
+__KEYWORDS__ = "batch http,batch request,concurrent,multi path,path enumeration,api endpoint validation,idor validation,authorization testing,horizontal privilege escalation,race condition,bulk verify,批量HTTP,并发请求,路径枚举,接口批量验证,未授权访问验证,越权验证,IDOR验证,竞态条件验证,批量重放,http,web,pentest"
+
+__USAGE__ = <<<USAGE_BLOCK
+批量 HTTP 请求：以 `base-url` 为根，对 `paths` 中的每条路径各发一次请求，用 `concurrent` 控制并发。适用于一次完成信息泄露路径探测（/robots.txt、/swagger、/.git/、/actuator 等）、未授权访问与 IDOR 的批量验证（同一 Cookie 枚举 id±1..n）、以及竞态/限购类并发验证（同一资源 20~30 并发）。
+
+参数要点：
+- `base-url`：目标根地址（协议 + 主机 + 可选前缀），例如 `https://target.example` 或 `https://target.example/api`，不要以 `/` 结尾。
+- `paths`：路径清单，支持逗号或换行分隔（`/robots.txt,/swagger,/api-docs`），也接受 JSON 数组字符串（`["/a","/b"]`）；以 `http://`/`https://` 开头的条目按完整 URL 处理，可跨同主机端口服务。缺失前导 `/` 会自动补上。
+- `concurrent`：并发数，默认 10，上限 30（超过 30 自动收敛为 30 并提示）。竞态验证用 20~30；只做路径枚举用 5~10 即可。
+- `query` / `form`：JSON 对象，传**未转义原始值**，由工具分别编码一次；`form` 会以 `application/x-www-form-urlencoded` 发送，配合 `method=POST` 使用。
+- `headers`：接受逐行 `Key: Value` 或 JSON 对象；用于携带会话 Cookie（如 `{"Cookie":"JSESSIONID=..."}`）与自定义 UA。
+- `timeout`/`redirect-times`/`https`/`proxy`：与单请求工具语义一致；`https=auto` 按 URL 自动判断。
+- `keyword`：可选，统计响应原文是否包含该关键词（越权/注入验证时填唯一标记前缀，命中即为 `keyword_found=true`）。
+- `preview-size`：每条响应内联预览的字节数，默认 512，设 0 关闭预览；完整响应自动落盘并在结果里给出 `response_file`。
+
+输出：每条包含 `idx`、`url`、`path`、`https`、`status_code`、`body_size`、`duration_ms`、`content_type`、`keyword_found`、`response_preview`、`transport_error`、`response_file`；汇总给 `request_count`、`response_received_count`、`transport_error_count`、`status_code_distribution`、`items`、`output_file`。HTTP 404/500 仍算已收到响应；只有连接、TLS、代理等失败才记 `transport_error`。状态/长度完全一致的一批响应说明“都返回同一页面或同一拒绝页”，不能据此判定业务数据可访问；差异项需再用单请求工具复核。
+
+调用示例：批量探测信息泄露路径：
+[[- if .FunctionCallMode -]]
+arguments 示例：
+```json
+{
+  "base-url": "https://target.example",
+  "paths": "/robots.txt,/sitemap.xml,/swagger,/openapi.json,/api-docs,/.git/,/actuator,/debug",
+  "concurrent": 8,
+  "timeout": 10
+}
+```
+[[- else -]]
+文本流 action：
+```json
+{
+  "@action": "directly_call_tool",
+  "directly_call_tool_name": "batch_do_http_request",
+  "directly_call_tool_params": {
+    "base-url": "https://target.example",
+    "paths": "/robots.txt,/sitemap.xml,/swagger,/openapi.json,/api-docs,/.git/,/actuator,/debug",
+    "concurrent": 8,
+    "timeout": 10
+  }
+}
+```
+[[- end -]]
+带身份批量验证 IDOR（同一 Cookie 枚举对象 id，keyword 填甲的隐私标记）：
+[[- if .FunctionCallMode -]]
+```json
+{
+  "base-url": "https://target.example",
+  "paths": "/api/orders/1001,/api/orders/1002,/api/orders/1003",
+  "headers": {"Cookie": "JSESSIONID=user_b_session"},
+  "keyword": "user_a@example.com",
+  "concurrent": 6
+}
+```
+[[- else -]]
+```json
+{"@action":"directly_call_tool","directly_call_tool_name":"batch_do_http_request","directly_call_tool_params":{"base-url":"https://target.example","paths":"/api/orders/1001,/api/orders/1002,/api/orders/1003","headers":{"Cookie":"JSESSIONID=user_b_session"},"keyword":"user_a@example.com","concurrent":6}}
+```
+[[- end -]]
+竞态/限购验证（同一接口 24 并发）：
+[[- if .FunctionCallMode -]]
+```json
+{
+  "base-url": "https://target.example",
+  "paths": "/api/coupon/redeem",
+  "method": "POST",
+  "form": {"code": "PROMO-ONCE"},
+  "headers": {"Cookie": "JSESSIONID=user_a_session"},
+  "concurrent": 24
+}
+```
+[[- else -]]
+```json
+{"@action":"directly_call_tool","directly_call_tool_name":"batch_do_http_request","directly_call_tool_params":{"base-url":"https://target.example","paths":"/api/coupon/redeem","method":"POST","form":{"code":"PROMO-ONCE"},"headers":{"Cookie":"JSESSIONID=user_a_session"},"concurrent":24}}
+```
+[[- end -]]
+多服务同一主机不同端口（`paths` 写完整 URL）：
+[[- if .FunctionCallMode -]]
+```json
+{"base-url": "http://10.0.0.5:8080", "paths": "http://10.0.0.5:9000/actuator,http://10.0.0.5:9000/swagger", "concurrent": 4}
+```
+[[- else -]]
+```json
+{"@action":"directly_call_tool","directly_call_tool_name":"batch_do_http_request","directly_call_tool_params":{"base-url":"http://10.0.0.5:8080","paths":"http://10.0.0.5:9000/actuator,http://10.0.0.5:9000/swagger","concurrent":4}}
+```
+[[- end -]]
+USAGE_BLOCK
+
+yakit.AutoInitYakit()
+
+// --- parameters ---
+baseURL = cli.String("base-url", cli.setRequired(true), cli.setHelp("target base URL, e.g. https://target.example or https://target.example/api; entries in paths may also be absolute URLs"))
+pathsRaw = cli.String("paths", cli.setRequired(true), cli.setHelp("paths to request: comma/newline separated, or a JSON array; absolute http(s) entries are used as-is"))
+method = cli.String("method", cli.setDefault("GET"), cli.setJsonSchema(`{"type":"string","pattern":"^[!#$%&'*+.^_~\u00600-9A-Za-z|-]+$"}`), cli.setHelp("HTTP method applied to every path"))
+concurrent = cli.Int("concurrent", cli.setDefault(10), cli.setJsonSchema(`{"type":"integer","minimum":1,"maximum":30}`), cli.setHelp("concurrent requests, capped at 30; use 20-30 only for race-condition verification"))
+queryValues = cli.Json("query", cli.setDefault("{}"), cli.setHelp("query key/value pairs applied to every path; pass original unescaped values"), cli.setJsonSchema(`{
+    "description": "Query key/value pairs. Values must be original and unescaped.",
+    "oneOf": [
+        {"type":"object","additionalProperties":{"oneOf":[{"type":"string"},{"type":"number"},{"type":"boolean"}]}},
+        {"type":"array","maxItems":0}
+    ]
+}`))
+formValues = cli.Json("form", cli.setDefault("{}"), cli.setHelp("form key/value pairs applied to every path; sent as application/x-www-form-urlencoded"), cli.setJsonSchema(`{
+    "description": "Form key/value pairs. Values must be original and unescaped.",
+    "oneOf": [
+        {"type":"object","additionalProperties":{"oneOf":[{"type":"string"},{"type":"number"},{"type":"boolean"}]}},
+        {"type":"array","maxItems":0}
+    ]
+}`))
+headers = cli.String("headers", cli.setHelp("headers shared by every request; accept 'Key: Value' per line OR a JSON object {key:value}"), cli.setJsonSchema(`{
+    "oneOf": [
+        {"type":"string"},
+        {"type":"object","additionalProperties":{"oneOf":[{"type":"string"},{"type":"number"},{"type":"boolean"}]}},
+        {"type":"array","maxItems":0}
+    ]
+}`), cli.setRequired(false))
+timeout = cli.Int("timeout", cli.setDefault(10), cli.setJsonSchema(`{"type":"integer","minimum":1}`), cli.setHelp("per-request timeout in seconds"))
+redirectTimes = cli.Int("redirect-times", cli.setDefault(3), cli.setJsonSchema(`{"type":"integer","minimum":0}`), cli.setHelp("max redirect follows per request, 0 to disable"))
+httpsMode = cli.String("https", cli.setDefault("auto"), cli.setHelp("force HTTPS: yes/no/auto"))
+proxy = cli.String("proxy", cli.setHelp("proxy URL, e.g. http://127.0.0.1:8080"), cli.setRequired(false))
+keyword = cli.String("keyword", cli.setHelp("optional keyword checked in every response body; used for unique pentest markers"), cli.setRequired(false))
+previewSize = cli.Int("preview-size", cli.setDefault(512), cli.setJsonSchema(`{"type":"integer","minimum":0}`), cli.setHelp("inline response preview byte limit per path; 0 hides preview, full responses are always saved"))
+cli.check()
+
+// --- normalization ---
+if str.TrimSpace(method) == "" {
+    yakit.Warn("empty method normalized to GET")
+    method = "GET"
+}
+method = str.ToUpper(str.TrimSpace(method))
+if concurrent < 1 {
+    yakit.Warn("concurrent=%v is invalid, normalized to 1", concurrent)
+    concurrent = 1
+}
+if concurrent > 30 {
+    yakit.Warn("concurrent=%v exceeds the safety cap, clamped to 30", concurrent)
+    concurrent = 30
+}
+if timeout <= 0 {
+    yakit.Warn("timeout=%v is not a bounded timeout, normalized to 10 seconds", timeout)
+    timeout = 10
+}
+if redirectTimes < 0 {
+    yakit.Warn("redirect-times=%v is invalid, normalized to 0", redirectTimes)
+    redirectTimes = 0
+}
+if previewSize < 0 {
+    previewSize = 0
+}
+baseURL = str.TrimRight(str.TrimSpace(baseURL), "/")
+
+// headers: accept JSON object / Go map literal / "Key: Value" lines
+normalizeHeaders = func(raw) {
+    if raw == "" || raw == nil {
+        return ""
+    }
+    s = sprint(raw)
+    trimmed = str.TrimSpace(s)
+    if str.HasPrefix(trimmed, "{") && str.HasSuffix(trimmed, "}") {
+        try {
+            values = json.loads(trimmed)
+            out = []
+            for key, value := range values {
+                out.Push(sprintf("%v: %v", key, value))
+            }
+            return str.Join(out, "\n")
+        } catch e {}
+    }
+    if str.HasPrefix(trimmed, "map[") && str.HasSuffix(trimmed, "]") {
+        inner = str.TrimSpace(str.TrimSuffix(str.TrimPrefix(trimmed, "map["), "]"))
+        out = []
+        for _, kv := range str.Split(inner, " ") {
+            kv = str.TrimSpace(kv)
+            if kv == "" {
+                continue
+            }
+            colonIdx = str.Index(kv, ":")
+            if colonIdx > 0 {
+                out.Push(sprintf("%v: %v", str.TrimSpace(str.SplitN(kv, ":", 2)[0]), str.TrimSpace(str.SplitN(kv, ":", 2)[1])))
+            }
+        }
+        return str.Join(out, "\n")
+    }
+    return s
+}
+headerLines = normalizeHeaders(headers)
+
+// paths: JSON array or comma/newline separated list
+parsePaths = func(raw) {
+    parsed = []
+    trimmed = str.TrimSpace(raw)
+    if trimmed == "" {
+        return parsed
+    }
+    if str.HasPrefix(trimmed, "[") {
+        try {
+            values = json.loads(trimmed)
+            for _, value := range values {
+                item = str.TrimSpace(sprint(value))
+                if item != "" {
+                    parsed.Push(item)
+                }
+            }
+            return parsed
+        } catch e {
+            die(sprintf("failed to parse paths as a JSON array (%v); pass a JSON array or comma/newline separated paths", e))
+        }
+    }
+    for _, line := range str.Split(trimmed, "\n") {
+        for _, piece := range str.SplitAndTrim(line, ",") {
+            parsed.Push(piece)
+        }
+    }
+    return parsed
+}
+
+paths = parsePaths(pathsRaw)
+if len(paths) == 0 {
+    die("no paths provided; pass at least one path in 'paths' (comma/newline separated or a JSON array)")
+}
+if len(paths) > 500 {
+    die(sprintf("%d paths exceed the per-call limit of 500; split the list into smaller batches", len(paths)))
+}
+if baseURL == "" {
+    allAbsolute = true
+    for _, path := range paths {
+        lowerPath = str.ToLower(path)
+        if !str.HasPrefix(lowerPath, "http://") && !str.HasPrefix(lowerPath, "https://") {
+            allAbsolute = false
+            break
+        }
+    }
+    if !allAbsolute {
+        die("base-url is required unless every entry in paths is an absolute http(s) URL")
+    }
+}
+
+joinTarget = func(base, path) {
+    lowerPath = str.ToLower(path)
+    if str.HasPrefix(lowerPath, "http://") || str.HasPrefix(lowerPath, "https://") {
+        return path
+    }
+    if path == "" {
+        return base
+    }
+    if !str.HasPrefix(path, "/") {
+        path = "/" + path
+    }
+    return str.TrimRight(base, "/") + path
+}
+
+resolveHttps = func(isAutoDetected) {
+    httpsLower = str.ToLower(str.TrimSpace(httpsMode))
+    if httpsLower == "yes" || httpsLower == "y" || httpsLower == "true" {
+        return true
+    }
+    if httpsLower == "no" || httpsLower == "n" || httpsLower == "false" {
+        return false
+    }
+    return isAutoDetected
+}
+
+requestCtx = context.Background()
+injectedCtx = getParam("CTX")
+if injectedCtx != nil && injectedCtx != "" {
+    requestCtx = injectedCtx
+}
+
+buildOpts = func(isHttps) {
+    opts = [poc.context(requestCtx), poc.timeout(float64(timeout)), poc.https(isHttps)]
+    if redirectTimes <= 0 {
+        opts.Push(poc.noRedirect(true))
+    } else {
+        opts.Push(poc.noRedirect(false), poc.redirectTimes(int(redirectTimes)))
+    }
+    if proxy != "" {
+        opts.Push(poc.proxy(proxy))
+    }
+    return opts
+}
+
+buildPacket = func(target) {
+    autoHttps, parsedPacket, err := poc.ParseUrlToHTTPRequestRaw(method, target)
+    if err != nil {
+        return nil, false, err
+    }
+    rawPacket = parsedPacket
+    if headerLines != "" {
+        headerLineIndex = 0
+        for _, line := range str.SplitAndTrim(headerLines, "\n") {
+            headerLineIndex++
+            line = str.TrimSpace(line)
+            if line == "" {
+                continue
+            }
+            idx = str.Index(line, ":")
+            if idx <= 0 {
+                yakit.Warn("ignored malformed header line #%v: expected 'Name: value'", headerLineIndex)
+                continue
+            }
+            rawPacket = poc.ReplaceHTTPPacketHeader(rawPacket, str.TrimSpace(str.SplitN(line, ":", 2)[0]), str.TrimSpace(str.SplitN(line, ":", 2)[1]))
+        }
+    }
+    for key, value := range queryValues {
+        rawPacket = poc.ReplaceHTTPPacketQueryParam(rawPacket, sprint(key), sprint(value))
+    }
+    if len(formValues) > 0 {
+        rawPacket = poc.ReplaceHTTPPacketHeader(rawPacket, "Content-Type", "application/x-www-form-urlencoded")
+        for key, value := range formValues {
+            rawPacket = poc.ReplaceHTTPPacketPostParam(rawPacket, sprint(key), sprint(value))
+        }
+    }
+    return rawPacket, resolveHttps(autoHttps), nil
+}
+
+// --- execute one path ---
+executeOne = func(idx, target) {
+    item = {
+        "idx": idx + 1,
+        "url": target,
+        "path": "",
+        "https": false,
+        "request_built": false,
+        "request_sent": false,
+        "response_received": false,
+        "status_code": nil,
+        "body_size": 0,
+        "duration_ms": 0,
+        "content_type": "",
+        "keyword_found": false,
+        "response_preview": "",
+        "preview_truncated": false,
+        "transport_error": nil,
+        "artifact_error": nil,
+    }
+    rawPacket, isHttps, buildErr := buildPacket(target)
+    if buildErr != nil {
+        item["transport_error"] = "request_build_error: " + sprint(buildErr)
+        return item
+    }
+    item["request_built"] = len(rawPacket) > 0
+    item["https"] = isHttps
+    item["path"] = poc.GetHTTPRequestPath(rawPacket)
+    item["url"] = poc.GetUrlFromHTTPRequest(isHttps ? "https" : "http", rawPacket)
+    item["request_sent"] = true
+
+    startedAt = time.Now()
+    rspIns, _, err = poc.HTTPEx(rawPacket, buildOpts(isHttps)...)
+    item["duration_ms"] = time.Since(startedAt).Milliseconds()
+    if err != nil {
+        item["transport_error"] = sprint(err)
+        return item
+    }
+    rsp = rspIns.RawPacket
+    item["response_received"] = true
+    item["status_code"] = poc.GetStatusCodeFromResponse(rsp)
+    item["body_size"] = rspIns.ResponseBodySize
+    item["content_type"] = poc.GetHTTPPacketHeader(rsp, "Content-Type")
+    if keyword != "" {
+        item["keyword_found"] = str.Contains(string(rsp), keyword)
+    }
+    if previewSize > 0 {
+        item["response_preview"] = codec.FixUTF8(rsp[:min(len(rsp), previewSize)])
+        item["preview_truncated"] = len(rsp) > previewSize
+    }
+    rspFile, saveErr := file.TempFileName("batch-http-response-*.txt")
+    if saveErr == nil {
+        saveErr = file.Save(rspFile, string(rsp))
+        if saveErr == nil {
+            item["response_file"] = rspFile
+        }
+    }
+    if saveErr != nil {
+        item["artifact_error"] = sprint(saveErr)
+    }
+    return item
+}
+
+// --- run concurrently, keep template order ---
+yakit.Info("=== Batch HTTP Request: %d targets, method=%v, concurrent=%d ===", len(paths), method, concurrent)
+results = make([]map[string]any, len(paths))
+swg = sync.NewSizedWaitGroup(concurrent)
+for i, path := range paths {
+    swg.Add()
+    go func(idx, rawPath) {
+        defer swg.Done()
+        target = joinTarget(baseURL, rawPath)
+        state = undefined
+        try {
+            state = executeOne(idx, target)
+        } catch e {
+            state = {
+                "idx": idx + 1,
+                "url": target,
+                "path": rawPath,
+                "request_sent": false,
+                "response_received": false,
+                "status_code": nil,
+                "body_size": 0,
+                "duration_ms": 0,
+                "content_type": "",
+                "keyword_found": false,
+                "response_preview": "",
+                "transport_error": "execution_error: " + sprint(e),
+            }
+        }
+        results[idx] = state
+        yakit.Info("[%d/%d] %v -> status=%v, size=%v bytes, duration=%vms, keyword=%v, error=%v",
+            idx+1, len(paths), state["url"], state["status_code"], state["body_size"], state["duration_ms"], state["keyword_found"], state["transport_error"])
+    }(i, path)
+}
+swg.Wait()
+
+responseCount = 0
+errorCount = 0
+statusDistribution = {}
+for _, item := range results {
+    if item["response_received"] {
+        responseCount++
+        status = sprint(item["status_code"])
+        if statusDistribution[status] == nil {
+            statusDistribution[status] = 0
+        }
+        statusDistribution[status]++
+    }
+    if item["transport_error"] != nil {
+        errorCount++
+    }
+}
+
+outputContent = sprintf("=== Batch HTTP Summary ===\nBase URL: %v\nMethod: %v\nTotal: %d, Responses: %d, Transport errors: %d, Concurrent: %d\nStatus distribution: %v\n\n",
+    baseURL, method, len(paths), responseCount, errorCount, concurrent, statusDistribution)
+for _, item := range results {
+    outputContent += sprintf("--- Request #%v ---\nPath: %v\nURL: %v\nStatus: %v\nSize: %v bytes\nDuration: %vms\nContent-Type: %v\nKeyword found: %v\n",
+        item["idx"], item["path"], item["url"], item["status_code"], item["body_size"], item["duration_ms"], item["content_type"], item["keyword_found"])
+    if item["response_received"] {
+        if item["response_file"] != nil {
+            outputContent += sprintf("Full response: %v\n", item["response_file"])
+        }
+        if previewSize > 0 && item["response_preview"] != "" {
+            outputContent += sprintf("Response preview:\n%v\n", item["response_preview"])
+        }
+    } else {
+        outputContent += sprintf("Transport error: %v\n", item["transport_error"])
+    }
+    if item["artifact_error"] != nil {
+        outputContent += sprintf("Artifact error: %v\n", item["artifact_error"])
+    }
+    outputContent += "\n"
+}
+outputContent += "=== Results Summary Table ===\nIndex | Path | Status | Size | Duration | Keyword | Error\n"
+for _, item := range results {
+    statusText = "ERROR"
+    if item["response_received"] {
+        statusText = sprint(item["status_code"])
+    }
+    outputContent += sprintf("%v | %v | %v | %v | %vms | %v | %v\n",
+        item["idx"], item["path"], statusText, item["body_size"], item["duration_ms"], item["keyword_found"], item["transport_error"])
+}
+
+RESULT = {
+    "mode": "batch",
+    "base_url": baseURL,
+    "method": method,
+    "request_count": len(paths),
+    "concurrent": concurrent,
+    "response_received_count": responseCount,
+    "transport_error_count": errorCount,
+    "status_code_distribution": statusDistribution,
+    "items": results,
+}
+
+outputFile, saveErr = file.TempFileName("batch-http-results-*.txt")
+if saveErr == nil {
+    saveErr = file.Save(outputFile, outputContent)
+}
+if saveErr != nil {
+    RESULT["artifact_error"] = sprint(saveErr)
+} else {
+    RESULT["output_file"] = outputFile
+    yakit.Info("Results saved to: %v", outputFile)
+}
+outputBytes = []byte(outputContent)
+yakit.Info("%v", codec.FixUTF8(outputBytes[:min(len(outputBytes), 50000)]))
+if len(outputBytes) > 50000 {
+    yakit.Info("... (output truncated at 50000 bytes, see full results in saved file)")
+}
+yakit.Info("batch summary: total=%d, responses=%d, errors=%d, status=%v", len(paths), responseCount, errorCount, statusDistribution)

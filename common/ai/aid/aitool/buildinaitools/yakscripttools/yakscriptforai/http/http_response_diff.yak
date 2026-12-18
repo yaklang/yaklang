@@ -1,0 +1,471 @@
+__DESC__ = "发送 2~3 个 HTTP 请求并做响应差分：可对比两/三个 URL，或用两份/三份原始报文精确控制 Cookie、Header 与方法。输出每个请求的状态码、长度、耗时，以及成对的状态/响应头/正文一致性与 unified diff，用于越权（甲/乙/匿名三方对照）、盲注布尔差分、鉴权与过滤器差异判定。"
+__VERBOSE_NAME__ = "HTTP Response Diff"
+__VERBOSE_NAME_ZH__ = "HTTP响应对比"
+__KEYWORDS__ = "http,response,diff,compare,difference,authorization,idor,privilege,bypass,boolean blind injection,status code,body,headers,content-length,响应对比,响应差分,越权对比,越权验证,IDOR,盲注判定,鉴权差异,三方对照"
+
+__USAGE__ = <<<USAGE_BLOCK
+响应差分工具：比较 2~3 个响应的状态码、响应头与正文，用于越权/IDOR 的身份对照、盲注布尔差分、鉴权与过滤器影响判定。
+
+输入模式（二选一，不要混用）：
+- URL 模式：`url1` + `url2`（必填），`url3` 可选；每个请求可用 `headers1`/`headers2`/`headers3` 单独携带 Cookie 或 UA。想用同一地址做身份对照时，把 `url1`/`url2`/`url3` 都写成同一个 URL，只在 headers 上区别（匿名对照就是不带认证头的那一个）。
+- Packet 模式：`packet1` + `packet2`（必填），`packet3` 可选；每个报文独立控制方法、路径、Cookie 与编码，`https` 按 Host 端口自动判断或用参数强制。
+
+参数要点：
+- `headers1/2/3`：接受逐行 `Key: Value` 或 JSON 对象；URL 模式生效，Packet 模式请直接写在报文里。
+- `method`：URL 模式统一使用的方法，默认 GET；需要不同方法时用 Packet 模式。
+- `diff-headers`/`diff-body`：默认 yes；关闭后仍会输出状态码/长度与一致性结论。
+- `max-diff-bytes`：单个 diff 段落的最大字节数，默认 8000，避免大页面把上下文撑爆。
+- `labels`：可选，逗号分隔的请求标签（如 `甲,乙,匿名`），用于在输出中区分身份。
+- `timeout`/`redirect-times`/`proxy`：请求控制参数。
+
+判读规则：先确认每个请求都收到响应（连接失败、TLS、代理错误会单独标注）；再看状态码、长度、正文是否一致。三方对照的典型结论是「乙/匿名 与甲 的响应一致（越权读取成功）」或「匿名 401/403 而乙 200（垂直/水平越权）」。仅有差异不等于漏洞：一次只改变一个条件（Cookie、参数或请求体），差异必须能稳定复现，并记录状态码与响应关键片段作为证据。
+
+输出：`RESULT.requests` 给出每个请求的 label/url/status_code/body_size/duration_ms/content_type/transport_error/response_file；`RESULT.pairs` 给出成对的 `status_same`、`size_same`、`headers_identical`、`body_identical`，并汇总 `identical_body_pairs` 与 `differing_body_pairs`。
+
+调用示例：甲/乙/匿名 三方对照（同一地址，不同 Cookie）：
+[[- if .FunctionCallMode -]]
+arguments 示例：
+```json
+{
+  "url1": "https://target.example/api/orders/1001",
+  "url2": "https://target.example/api/orders/1001",
+  "url3": "https://target.example/api/orders/1001",
+  "headers1": {"Cookie": "JSESSIONID=user_a_session"},
+  "headers2": {"Cookie": "JSESSIONID=user_b_session"},
+  "labels": "甲,乙,匿名",
+  "timeout": 10
+}
+```
+[[- else -]]
+文本流 action：
+```json
+{
+  "@action": "directly_call_tool",
+  "directly_call_tool_name": "http_response_diff",
+  "directly_call_tool_params": {
+    "url1": "https://target.example/api/orders/1001",
+    "url2": "https://target.example/api/orders/1001",
+    "url3": "https://target.example/api/orders/1001",
+    "headers1": {"Cookie": "JSESSIONID=user_a_session"},
+    "headers2": {"Cookie": "JSESSIONID=user_b_session"},
+    "labels": "甲,乙,匿名",
+    "timeout": 10
+  }
+}
+```
+[[- end -]]
+盲注布尔差分（同一接口，恒真 vs 恒假）：
+[[- if .FunctionCallMode -]]
+```json
+{"url1": "https://target.example/search?q=abc%27%20OR%201%3D1--", "url2": "https://target.example/search?q=abc%27%20OR%201%3D2--", "labels": "true,false"}
+```
+[[- else -]]
+```json
+{"@action":"directly_call_tool","directly_call_tool_name":"http_response_diff","directly_call_tool_params":{"url1":"https://target.example/search?q=abc%27%20OR%201%3D1--","url2":"https://target.example/search?q=abc%27%20OR%201%3D2--","labels":"true,false"}}
+```
+[[- end -]]
+精确报文对比（有无会话 Cookie）：
+[[- if .FunctionCallMode -]]
+```json
+{"packet1": "GET /admin HTTP/1.1\r\nHost: target.example\r\nCookie: session=valid\r\n\r\n", "packet2": "GET /admin HTTP/1.1\r\nHost: target.example\r\n\r\n", "https": "yes"}
+```
+[[- else -]]
+```json
+{"@action":"directly_call_tool","directly_call_tool_name":"http_response_diff","directly_call_tool_params":{"packet1":"GET /admin HTTP/1.1\r\nHost: target.example\r\nCookie: session=valid\r\n\r\n","packet2":"GET /admin HTTP/1.1\r\nHost: target.example\r\n\r\n","https":"yes"}}
+```
+[[- end -]]
+USAGE_BLOCK
+
+yakit.AutoInitYakit()
+
+// --- parameters ---
+url1 = cli.String("url1", cli.setHelp("first URL (URL mode)"))
+url2 = cli.String("url2", cli.setHelp("second URL (URL mode)"))
+url3 = cli.String("url3", cli.setHelp("optional third URL for three-way comparison (URL mode)"))
+packet1 = cli.String("packet1", cli.setHelp("first raw HTTP packet (Packet mode)"))
+packet2 = cli.String("packet2", cli.setHelp("second raw HTTP packet (Packet mode)"))
+packet3 = cli.String("packet3", cli.setHelp("optional third raw HTTP packet (Packet mode)"))
+headers1 = cli.String("headers1", cli.setHelp("headers for request 1 in URL mode; 'Key: Value' lines or a JSON object"), cli.setJsonSchema(`{"oneOf": [{"type":"string"}, {"type":"object","additionalProperties":{"oneOf":[{"type":"string"},{"type":"number"},{"type":"boolean"}]}}, {"type":"array","maxItems":0}]}`))
+headers2 = cli.String("headers2", cli.setHelp("headers for request 2 in URL mode; 'Key: Value' lines or a JSON object"), cli.setJsonSchema(`{"oneOf": [{"type":"string"}, {"type":"object","additionalProperties":{"oneOf":[{"type":"string"},{"type":"number"},{"type":"boolean"}]}}, {"type":"array","maxItems":0}]}`))
+headers3 = cli.String("headers3", cli.setHelp("headers for request 3 in URL mode; 'Key: Value' lines or a JSON object"), cli.setJsonSchema(`{"oneOf": [{"type":"string"}, {"type":"object","additionalProperties":{"oneOf":[{"type":"string"},{"type":"number"},{"type":"boolean"}]}}, {"type":"array","maxItems":0}]}`))
+labels = cli.String("labels", cli.setHelp("optional comma-separated labels for the compared requests, e.g. 甲,乙,匿名"), cli.setRequired(false))
+method = cli.String("method", cli.setDefault("GET"), cli.setJsonSchema(`{"type":"string","pattern":"^[!#$%&'*+.^_~\u00600-9A-Za-z|-]+$"}`), cli.setHelp("HTTP method used for all URL-mode requests"))
+timeout = cli.Int("timeout", cli.setDefault(10), cli.setJsonSchema(`{"type":"integer","minimum":1}`), cli.setHelp("request timeout in seconds"))
+httpsMode = cli.String("https", cli.setDefault("auto"), cli.setHelp("force HTTPS: yes/no/auto"))
+proxy = cli.String("proxy", cli.setHelp("HTTP proxy URL"), cli.setRequired(false))
+redirectTimes = cli.Int("redirect-times", cli.setDefault(3), cli.setJsonSchema(`{"type":"integer","minimum":0}`), cli.setHelp("max redirect follows per request, 0 to disable"))
+diffHeaders = cli.String("diff-headers", cli.setDefault("yes"), cli.setHelp("diff headers: yes/no"))
+diffBody = cli.String("diff-body", cli.setDefault("yes"), cli.setHelp("diff body: yes/no"))
+maxDiffBytes = cli.Int("max-diff-bytes", cli.setDefault(8000), cli.setJsonSchema(`{"type":"integer","minimum":512}`), cli.setHelp("byte limit for each diff section"))
+cli.check()
+
+packetMode = packet1 != "" || packet2 != ""
+urlMode = url1 != ""
+if packetMode && urlMode {
+    die("provide either (url1 + url2) for URL mode or (packet1 + packet2) for Packet mode, not both")
+}
+if !packetMode && !urlMode {
+    die("provide either (url1 + url2) for URL mode or (packet1 + packet2) for Packet mode")
+}
+
+if method == "" {
+    method = "GET"
+}
+method = str.ToUpper(str.TrimSpace(method))
+if timeout <= 0 {
+    timeout = 10
+}
+if redirectTimes < 0 {
+    redirectTimes = 0
+}
+if maxDiffBytes < 512 {
+    maxDiffBytes = 512
+}
+
+showHeaders = str.ToLower(str.TrimSpace(diffHeaders)) == "yes"
+showBody = str.ToLower(str.TrimSpace(diffBody)) == "yes"
+
+resolveHttps = func(isAutoDetected) {
+    httpsLower = str.ToLower(str.TrimSpace(httpsMode))
+    if httpsLower == "yes" || httpsLower == "y" || httpsLower == "true" {
+        return true
+    }
+    if httpsLower == "no" || httpsLower == "n" || httpsLower == "false" {
+        return false
+    }
+    return isAutoDetected
+}
+
+normalizeHeaders = func(raw) {
+    if raw == "" || raw == nil {
+        return ""
+    }
+    s = sprint(raw)
+    trimmed = str.TrimSpace(s)
+    if str.HasPrefix(trimmed, "{") && str.HasSuffix(trimmed, "}") {
+        try {
+            values = json.loads(trimmed)
+            out = []
+            for key, value := range values {
+                out.Push(sprintf("%v: %v", key, value))
+            }
+            return str.Join(out, "\n")
+        } catch e {}
+    }
+    if str.HasPrefix(trimmed, "map[") && str.HasSuffix(trimmed, "]") {
+        inner = str.TrimSpace(str.TrimSuffix(str.TrimPrefix(trimmed, "map["), "]"))
+        out = []
+        for _, kv := range str.Split(inner, " ") {
+            kv = str.TrimSpace(kv)
+            if kv == "" {
+                continue
+            }
+            colonIdx = str.Index(kv, ":")
+            if colonIdx > 0 {
+                out.Push(sprintf("%v: %v", str.TrimSpace(str.SplitN(kv, ":", 2)[0]), str.TrimSpace(str.SplitN(kv, ":", 2)[1])))
+            }
+        }
+        return str.Join(out, "\n")
+    }
+    return s
+}
+
+applyHeaders = func(rawPacket, rawHeaders) {
+    headerLines = normalizeHeaders(rawHeaders)
+    if headerLines == "" {
+        return rawPacket
+    }
+    for _, line := range str.SplitAndTrim(headerLines, "\n") {
+        line = str.TrimSpace(line)
+        if line == "" {
+            continue
+        }
+        idx = str.Index(line, ":")
+        if idx <= 0 {
+            continue
+        }
+        rawPacket = poc.ReplaceHTTPPacketHeader(rawPacket, str.TrimSpace(str.SplitN(line, ":", 2)[0]), str.TrimSpace(str.SplitN(line, ":", 2)[1]))
+    }
+    return rawPacket
+}
+
+buildOpts = func(isHttps) {
+    opts = [poc.timeout(float64(timeout)), poc.https(isHttps)]
+    if redirectTimes <= 0 {
+        opts.Push(poc.noRedirect(true))
+    } else {
+        opts.Push(poc.noRedirect(false), poc.redirectTimes(int(redirectTimes)))
+    }
+    if proxy != "" {
+        opts.Push(poc.proxy(proxy))
+    }
+    return opts
+}
+
+// --- build request list ---
+labelList = str.SplitAndTrim(labels, ",")
+labelOf = func(idx, fallback) {
+    if idx < len(labelList) && str.TrimSpace(labelList[idx]) != "" {
+        return str.TrimSpace(labelList[idx])
+    }
+    return fallback
+}
+
+reqSpecs = []
+if packetMode {
+    if packet1 == "" || packet2 == "" {
+        die("Packet mode requires both packet1 and packet2")
+    }
+    reqSpecs.Push({"label": labelOf(0, "Request 1"), "packet": packet1, "headers": "", "url": ""})
+    reqSpecs.Push({"label": labelOf(1, "Request 2"), "packet": packet2, "headers": "", "url": ""})
+    if packet3 != "" {
+        reqSpecs.Push({"label": labelOf(2, "Request 3"), "packet": packet3, "headers": "", "url": ""})
+    }
+} else {
+    if url1 == "" || url2 == "" {
+        die("URL mode requires both url1 and url2")
+    }
+    reqSpecs.Push({"label": labelOf(0, "Request 1"), "packet": "", "headers": headers1, "url": url1})
+    reqSpecs.Push({"label": labelOf(1, "Request 2"), "packet": "", "headers": headers2, "url": url2})
+    if url3 != "" {
+        reqSpecs.Push({"label": labelOf(2, "Request 3"), "packet": "", "headers": headers3, "url": url3})
+    }
+}
+
+extractStatusCode = func(rspBytes) {
+    rspStr = string(rspBytes)
+    firstLine = str.SplitN(rspStr, "\n", 2)[0]
+    parts = str.SplitN(str.TrimSpace(firstLine), " ", 3)
+    if len(parts) >= 2 {
+        return parts[1]
+    }
+    return "?"
+}
+
+extractHeaders = func(rspBytes) {
+    rspStr = string(rspBytes)
+    idx = str.Index(rspStr, "\r\n\r\n")
+    if idx < 0 {
+        idx = str.Index(rspStr, "\n\n")
+        if idx < 0 {
+            return rspStr
+        }
+        return rspStr[:idx]
+    }
+    return rspStr[:idx]
+}
+
+extractBody = func(rspBytes) {
+    rspStr = string(rspBytes)
+    idx = str.Index(rspStr, "\r\n\r\n")
+    if idx >= 0 {
+        return rspStr[idx+4:]
+    }
+    idx = str.Index(rspStr, "\n\n")
+    if idx >= 0 {
+        return rspStr[idx+2:]
+    }
+    return ""
+}
+
+runOne = func(spec) {
+    entryMode = "url"
+    if spec["packet"] != "" {
+        entryMode = "packet"
+    }
+    entry = {
+        "label": spec["label"],
+        "mode": entryMode,
+        "url": spec["url"],
+        "request_sent": false,
+        "response_received": false,
+        "status_code": nil,
+        "body_size": 0,
+        "duration_ms": 0,
+        "content_type": "",
+        "headers": "",
+        "body": "",
+        "transport_error": nil,
+        "artifact_error": nil,
+    }
+    rawPacket = undefined
+    isHttps = false
+    if spec["packet"] != "" {
+        rawPacket = []byte(spec["packet"])
+        host = poc.GetHTTPPacketHeader(rawPacket, "Host")
+        isHttps = resolveHttps(str.Contains(host, ":443") || str.HasPrefix(str.TrimSpace(host), "443"))
+        entry["url"] = poc.GetUrlFromHTTPRequest(isHttps ? "https" : "http", rawPacket)
+    } else {
+        autoHttps, parsedPacket, err = poc.ParseUrlToHTTPRequestRaw(method, spec["url"])
+        if err != nil {
+            entry["transport_error"] = "request_build_error: " + sprint(err)
+            return entry
+        }
+        rawPacket = applyHeaders(parsedPacket, spec["headers"])
+        isHttps = resolveHttps(autoHttps)
+    }
+    entry["request_sent"] = true
+    startedAt = time.Now()
+    rspIns, _, err = poc.HTTPEx(rawPacket, buildOpts(isHttps)...)
+    entry["duration_ms"] = time.Since(startedAt).Milliseconds()
+    if err != nil {
+        entry["transport_error"] = sprint(err)
+        return entry
+    }
+    rsp = rspIns.RawPacket
+    entry["response_received"] = true
+    entry["status_code"] = extractStatusCode(rsp)
+    entry["body_size"] = rspIns.ResponseBodySize
+    entry["content_type"] = poc.GetHTTPPacketHeader(rsp, "Content-Type")
+    entry["headers"] = extractHeaders(rsp)
+    entry["body"] = extractBody(rsp)
+    rspFile, saveErr := file.TempFileName("http-diff-response-*.txt")
+    if saveErr == nil {
+        saveErr = file.Save(rspFile, string(rsp))
+        if saveErr == nil {
+            entry["response_file"] = rspFile
+        }
+    }
+    if saveErr != nil {
+        entry["artifact_error"] = sprint(saveErr)
+    }
+    return entry
+}
+
+requests = []
+for _, spec := range reqSpecs {
+    entry = runOne(spec)
+    requests.Push(entry)
+    if entry["transport_error"] != nil {
+        yakit.Error("%v request failed: %v", entry["label"], entry["transport_error"])
+    } else {
+        yakit.Info("%v: %v -> status=%v, size=%v bytes, duration=%vms", entry["label"], entry["url"], entry["status_code"], entry["body_size"], entry["duration_ms"])
+    }
+}
+
+// --- compare every pair ---
+output = []
+output.Push("=== HTTP Response Diff ===")
+output.Push(sprintf("Requests: %d (mode=%v)", len(requests), requests[0]["mode"] == "packet" ? "packet" : "url"))
+for i = 0; i < len(requests); i++ {
+    entry = requests[i]
+    line = sprintf("[%d] %v | url=%v | status=%v | size=%v bytes | duration=%vms | content-type=%v",
+        i+1, entry["label"], entry["url"], entry["status_code"], entry["body_size"], entry["duration_ms"], entry["content_type"])
+    if entry["transport_error"] != nil {
+        line += sprintf(" | transport_error=%v", entry["transport_error"])
+    }
+    if entry["response_file"] != nil {
+        line += sprintf(" | response_file=%v", entry["response_file"])
+    }
+    output.Push(line)
+}
+output.Push("")
+
+pairs = []
+identicalBodyPairs = []
+differingBodyPairs = []
+for i = 0; i < len(requests); i++ {
+    for j = i + 1; j < len(requests); j++ {
+        left = requests[i]
+        right = requests[j]
+        pairLabel = sprintf("%v vs %v", left["label"], right["label"])
+        if left["response_received"] != true || right["response_received"] != true {
+            output.Push(sprintf("--- Pair %v: SKIPPED (missing response on at least one side) ---", pairLabel))
+            output.Push("")
+            continue
+        }
+        statusSame = sprint(left["status_code"]) == sprint(right["status_code"])
+        sizeSame = left["body_size"] == right["body_size"]
+        headersIdentical = string(left["headers"]) == string(right["headers"])
+        bodyIdentical = string(left["body"]) == string(right["body"])
+        pair = {
+            "left": i + 1,
+            "right": j + 1,
+            "left_label": left["label"],
+            "right_label": right["label"],
+            "status_same": statusSame,
+            "left_status": left["status_code"],
+            "right_status": right["status_code"],
+            "size_same": sizeSame,
+            "left_size": left["body_size"],
+            "right_size": right["body_size"],
+            "headers_identical": headersIdentical,
+            "body_identical": bodyIdentical,
+        }
+        pairs.Push(pair)
+        if bodyIdentical {
+            identicalBodyPairs.Push([i+1, j+1])
+        } else {
+            differingBodyPairs.Push([i+1, j+1])
+        }
+
+        output.Push(sprintf("--- Pair %v ---", pairLabel))
+        output.Push(sprintf("Status: [%v] %v vs [%v] %v => %v", left["label"], left["status_code"], right["label"], right["status_code"], statusSame ? "SAME" : "STATUS CODES DIFFER"))
+        output.Push(sprintf("Body size: %v vs %v bytes => %v", left["body_size"], right["body_size"], sizeSame ? "SAME" : "DIFFERENT"))
+        output.Push(sprintf("Body: %v", bodyIdentical ? "IDENTICAL" : "DIFFERENT"))
+        output.Push(sprintf("Headers: %v", headersIdentical ? "IDENTICAL" : "DIFFERENT"))
+
+        if showHeaders && !headersIdentical {
+            output.Push("--- Headers Diff ---")
+            headerDiff, headerErr = diff.Diff(string(left["headers"]), string(right["headers"]))
+            if headerErr != nil {
+                output.Push(sprintf("(diff error: %v)", headerErr))
+            } else {
+                if len(headerDiff) > maxDiffBytes {
+                    headerDiff = headerDiff[:maxDiffBytes] + "\n... (truncated)"
+                }
+                output.Push(headerDiff)
+            }
+        }
+
+        if showBody && !bodyIdentical {
+            output.Push("--- Body Diff ---")
+            bodyDiff, bodyErr = diff.Diff(string(left["body"]), string(right["body"]))
+            if bodyErr != nil {
+                output.Push(sprintf("(diff error: %v)", bodyErr))
+            } else {
+                if len(bodyDiff) > maxDiffBytes {
+                    bodyDiff = bodyDiff[:maxDiffBytes] + "\n... (truncated)"
+                }
+                output.Push(bodyDiff)
+            }
+        }
+        output.Push("")
+    }
+}
+
+if len(pairs) == 0 {
+    output.Push("No complete pair was compared: at least two requests must both receive a response.")
+}
+output.Push("=== Diff Complete ===")
+outputContent = str.Join(output, "\n")
+outputBytes = []byte(outputContent)
+yakit.Info("%v", codec.FixUTF8(outputBytes[:min(len(outputBytes), 50000)]))
+if len(outputBytes) > 50000 {
+    yakit.Info("... (output truncated at 50000 bytes)")
+}
+
+// Full bodies stay in the response files; the semantic result only keeps a
+// bounded preview so a large page does not flood the caller's context.
+publicRequests = []
+for _, entry := range requests {
+    publicEntry = {}
+    for key, value := range entry {
+        if key != "headers" && key != "body" {
+            publicEntry[key] = value
+        }
+    }
+    bodyBytes = []byte(string(entry["body"]))
+    publicEntry["body_preview"] = codec.FixUTF8(bodyBytes[:min(len(bodyBytes), 2048)])
+    publicEntry["body_preview_truncated"] = len(bodyBytes) > 2048
+    publicRequests.Push(publicEntry)
+}
+
+RESULT = {
+    "mode": requests[0]["mode"] == "packet" ? "packet" : "url",
+    "request_count": len(requests),
+    "requests": publicRequests,
+    "pairs": pairs,
+    "identical_body_pairs": identicalBodyPairs,
+    "differing_body_pairs": differingBodyPairs,
+}
