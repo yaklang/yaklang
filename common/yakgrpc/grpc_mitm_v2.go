@@ -40,9 +40,11 @@ import (
 	"github.com/yaklang/yaklang/common/utils/omap"
 	"github.com/yaklang/yaklang/common/yak"
 	"github.com/yaklang/yaklang/common/yak/yaklib/codec"
+	"github.com/yaklang/yaklang/common/yakgrpc/mitmv2"
 	"github.com/yaklang/yaklang/common/yakgrpc/model"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
+	"google.golang.org/protobuf/proto"
 )
 
 var (
@@ -462,51 +464,27 @@ func (s *Server) MITMV2(stream ypb.Yak_MITMV2Server) error {
 
 	log.Infof("start to create mitm server instance for %v", addr)
 
-	/*
-		设置过滤器
-	*/
-	var (
-		filterManager       = GetMITMFilterManager(s.GetProjectDatabase(), s.GetProfileDatabase())
-		hijackFilterManager = GetMITMHijackFilterManager(s.GetProjectDatabase())
-	)
-	// 是否过滤打包/构建产物的静态 JS（默认 true：过滤）。
-	// 以持久化的过滤器为单一状态源，避免 GUI 和运行时行为不一致。
-	filterBundledStaticJS := utils.NewBool(filterManager.Data.GetFilterBundledStaticJS())
-
-	/*
-		设置内容替换模块，通过正则驱动
-	*/
-	replacer := yakit.NewMITMReplacer(func() []*ypb.MITMContentReplacer {
-		result := yakit.GetKey(s.GetProfileDatabase(), yakit.MITMReplacerKeyRecords)
-		if result != "" {
-			var rules []*ypb.MITMContentReplacer
-			_ = json.Unmarshal([]byte(result), &rules)
-			if len(rules) > 0 {
-				return rules
-			}
-		}
-		return nil
+	projectDB, profileDB := s.GetProjectDatabase(), s.GetProfileDatabase()
+	session, unregister := mitmv2.Sessions.Begin(streamCtx, projectDB.DB(), mitmv2.Info{
+		ID: pipelineTracker.sessionID, Host: host, Port: port, ExtraPorts: firstReq.GetExtraPorts(),
 	})
+	defer unregister()
 
-	replacer.AutoSaveCallback(func(items ...*yakit.MITMReplaceRule) {
-		if len(items) <= 0 {
-			yakit.SetKey(s.GetProfileDatabase(), yakit.MITMReplacerKeyRecords, "[]")
-			return
-		}
-		raw, err := json.Marshal(items)
-		if err != nil {
-			return
-		}
-		yakit.SetKey(s.GetProfileDatabase(), yakit.MITMReplacerKeyRecords, string(raw))
-	})
+	// Only the command loop writes these pointers. In-flight traffic keeps
+	// its previous compiled matchers while a new snapshot is being built.
+	var filterManager, hijackFilterManager atomic.Pointer[MITMFilter]
+	filterManager.Store(GetMITMFilterManager(projectDB, profileDB))
+	hijackFilterManager.Store(GetMITMHijackFilterManager(projectDB))
+	var replacer atomic.Pointer[yakit.MitmReplacer]
+	replacer.Store(yakit.NewMITMReplacerFromDB(profileDB))
 
-	recoverFilterAndReplacerSend := func() {
-		sendLogged(&ypb.MITMV2Response{
+	snapshot := func() *ypb.MITMV2Response {
+		return &ypb.MITMV2Response{
 			JustFilter:          true,
-			FilterData:          filterManager.Data,
+			FilterData:          filterManager.Load().Data,
 			JustContentReplacer: true,
-			Replacers:           replacer.GetRules(),
-		})
+			Replacers:           replacer.Load().GetRules(),
+		}
 	}
 
 	feedbackToUser("初始化过滤器... / initializing filters")
@@ -571,7 +549,7 @@ func (s *Server) MITMV2(stream ypb.Yak_MITMV2Server) error {
 	}
 
 	hijackManger := newManualHijackManager()
-	hijackManger.setHijackToManual(hijackFilterManager.Data.GetHijackToManual())
+	hijackManger.setHijackToManual(hijackFilterManager.Load().Data.GetHijackToManual())
 	hijackListReload := func() {
 		sendLogged(&ypb.MITMV2Response{
 			ManualHijackListAction: Hijack_List_Reload,
@@ -606,244 +584,224 @@ func (s *Server) MITMV2(stream ypb.Yak_MITMV2Server) error {
 		})
 	}
 
-	// 手动劫持：是否启用自动解压/自动压缩（需要热加载）
-	go func() {
-		for {
-			reqInstance, err := stream.Recv()
-			if err != nil {
-				log.Errorf("stream recv error: %v", err)
-				return
-			}
-
-			if reqInstance.GetRecoverContext() {
-				log.Infof("retry recover mitm session")
-				sendLogged(&ypb.MITMV2Response{
-					JustFilter:          true,
-					FilterData:          filterManager.Data,
-					JustContentReplacer: true,
-					Replacers:           replacer.GetRules(),
-				})
-				continue
-			}
-
-			if reqInstance.GetResetFilter() {
-				filterManager.Recover()
-				filterBundledStaticJS.SetTo(filterManager.Data.GetFilterBundledStaticJS())
-				sendLogged(&ypb.MITMV2Response{
-					JustFilter: true,
-					FilterData: filterManager.Data,
-				})
-				clearPluginHTTPFlowCache()
-				continue
-			}
-
-			if reqInstance.GetSetContentReplacers() {
-				log.Infof("recv mitm content-replacers[%v]", len(reqInstance.Replacers))
-				if len(reqInstance.Replacers) > 0 {
-					replacer.SetRules(reqInstance.Replacers...)
-				} else {
-					log.Infof("remove all content-replacer")
-					replacer.SetRules()
-				}
-				recoverFilterAndReplacerSend()
-				clearPluginHTTPFlowCache()
-				continue
-			}
-
-			// 自动加载所有 MITM 插件（基础插件）
-			if reqInstance.GetSetPluginMode() {
-				clearPluginHTTPFlowCache()
-				if len(reqInstance.GetInitPluginNames()) > 0 {
-					plugins := reqInstance.GetInitPluginNames()
-
-					sendLogged(&ypb.MITMV2Response{HaveLoadingSetter: true, LoadingFlag: true})
-					swg := utils.NewSizedWaitGroup(50)
-					var failedCount, successCount atomic.Int64
-					startTime := time.Now()
-					for _, script := range yakit.QueryYakScriptByNames(s.GetProfileDatabase(), plugins...) {
-						swg.Add()
-						script := script
-						go func() {
-							defer swg.Done()
-							err := mitmPluginCaller.LoadPluginEx(
-								streamCtx,
-								script, reqInstance.GetYakScriptParams()...,
-							)
-							if err != nil {
-								failedCount.Add(1)
-								log.Errorf("load %v failed: %s", script.ScriptName, err)
-							} else {
-								successCount.Add(1)
-							}
-						}()
-					}
-					swg.Wait()
-					duration := time.Now().Sub(startTime).Seconds()
-					sendLogged(&ypb.MITMV2Response{HaveLoadingSetter: true, LoadingFlag: false})
-					sendLogged(&ypb.MITMV2Response{HaveNotification: true, NotificationContent: []byte(fmt.Sprintf(
-						"初始化加载插件完成，加载成功【%v】个，失败【%v】个, 共耗时 %f 秒。", successCount.Load(), failedCount.Load(), duration,
-					))})
-				}
-				clearPluginHTTPFlowCache()
-				continue
-			}
-
-			// 设置中间人插件
-			if reqInstance.GetSetYakScript() {
-				clearPluginHTTPFlowCache()
-				script, _ := yakit.GetYakScript(s.GetProfileDatabase(), reqInstance.GetYakScriptID())
-				if script != nil {
-					if script.Type == "mitm" || script.Type == "port-scan" {
-						log.Infof("start to load yakScript[%v]: %v 's capabilities", script.ID, script.ScriptName)
-						loadErr := mitmPluginCaller.LoadPluginEx(streamCtx, script, reqInstance.GetYakScriptParams()...)
-						if loadErr != nil {
-							if len(script.GetParams()) > 0 {
-								sendLogged(&ypb.MITMV2Response{HaveNotification: true, NotificationContent: []byte(fmt.Sprintf(
-									"加载插件【%s】，参数【%v】失败", script.ScriptName, reqInstance.GetYakScriptParams(),
-								))})
-							}
-							log.Error(loadErr)
-						}
-					}
-				} else if reqInstance.GetYakScriptContent() != "" {
-					hotPatchScript := reqInstance.GetYakScriptContent()
-					log.Info("start to load yakScriptContent content")
-					err := mitmPluginCaller.LoadHotPatch(streamCtx, reqInstance.GetYakScriptParams(), hotPatchScript)
-					if err != nil {
-						if strings.Contains(err.Error(), "YakVM Panic:") {
-							splitErr := strings.SplitN(err.Error(), "YakVM Panic:", 2)
-							err = utils.Error(splitErr[1])
-						}
-						sendLogged(&ypb.MITMV2Response{HaveNotification: true, NotificationContent: []byte(fmt.Sprintf("mitm load hotpatch script error:%v", err))})
-					}
-				}
-
-				sendLogged(&ypb.MITMV2Response{
-					GetCurrentHook: true,
-					Hooks:          mitmPluginCaller.GetNativeCaller().GetCurrentHooksGRPCModel(),
-				})
-				continue
-			}
-
-			if reqInstance.GetSetClearMITMPluginContext() {
-				clearPluginHTTPFlowCache()
-				continue
-			}
-
-			if reqInstance.GetRemoveHook() {
-				clearPluginHTTPFlowCache()
-				mitmPluginCaller.GetNativeCaller().Remove(reqInstance.GetRemoveHookParams())
-				sendLogged(&ypb.MITMV2Response{
-					GetCurrentHook: true,
-					Hooks:          mitmPluginCaller.GetNativeCaller().GetCurrentHooksGRPCModel(),
-				})
-				continue
-			}
-
-			if reqInstance.GetGetCurrentHook() {
-				sendLogged(&ypb.MITMV2Response{
-					GetCurrentHook: true,
-					Hooks:          mitmPluginCaller.GetNativeCaller().GetCurrentHooksGRPCModel(),
-				})
-				continue
-			}
-
-			// 统一走 FilterData.FilterBundledStaticJS。
-			if filterData := reqInstance.GetFilterData(); filterData != nil {
-				filterBundledStaticJS.SetTo(filterData.GetFilterBundledStaticJS())
-			}
-
-			if reqInstance.GetUpdateFilter() {
-				clearPluginHTTPFlowCache()
-				filterManager.Update(reqInstance.FilterData)
-				filterManager.Save()
-				recoverFilterAndReplacerSend()
-				continue
-			}
-
-			if reqInstance.GetUpdateHijackFilter() {
-				hijackManger.setHijackToManual(reqInstance.GetHijackFilterData().GetHijackToManual())
-				if hijackFilterManager == nil {
-					hijackFilterManager = NewMITMFilter(reqInstance.HijackFilterData)
-				} else {
-					hijackFilterManager.Update(reqInstance.HijackFilterData)
-				}
-				continue
-			}
-
-			// 是否过滤ws
-			if reqInstance.GetUpdateFilterWebsocket() {
-				filterWebSocket.SetTo(reqInstance.GetFilterWebsocket())
-				continue
-			}
-
-			// 运行时更新代理
-			if reqInstance.GetSetDownstreamProxy() {
-				downstreamProxy, downstreamProxyRoutes, err := getDownstreamProxy(reqInstance)
-				if err == nil && mServer != nil {
-					err = mServer.Configure(
-						crep.MITM_SetDownstreamProxy(downstreamProxy...),
-						crep.MITM_SetDownstreamProxyRoutes(downstreamProxyRoutes),
-					)
-					if err != nil {
-						feedbackToUser(fmt.Sprintf("设置下游代理失败 / set downstream proxy failed: %v", err))
-						log.Errorf("set downstream proxy failed: %s", err)
-					}
-					allProxies = append([]string{}, downstreamProxy...)
-					for _, proxies := range downstreamProxyRoutes {
-						allProxies = append(allProxies, proxies...)
-					}
-					allProxies = lo.Uniq(allProxies)
-					if len(allProxies) > 0 {
-						mitmPluginCaller.SetProxy(allProxies...)
-						if global := hotPatchPipeline.getGlobalCaller(); global != nil {
-							global.SetProxy(allProxies...)
-						}
-					}
-					if len(downstreamProxyRoutes) > 0 {
-						feedbackToUser(fmt.Sprintf("设置代理规则成功 / set downstream proxy routes successful: %v", reqInstance.GetDownstreamProxyRuleId()))
-					} else {
-						feedbackToUser(fmt.Sprintf("设置下游代理成功 / set downstream proxy successful: %v", downstreamProxy))
-					}
-				}
-				continue
-			}
-
-			// 运行时更新系统代理开关
-			if reqInstance.GetSetDisableSystemProxy() {
-				if mServer != nil {
-					err := mServer.Configure(crep.MITM_SetDisableSystemProxy(reqInstance.GetDisableSystemProxy()))
-					if err != nil {
-						feedbackToUser(fmt.Sprintf("设置系统代理开关失败 / set disable system proxy failed: %v", err))
-						log.Errorf("set disable system proxy failed: %s", err)
-					} else {
-						if reqInstance.GetDisableSystemProxy() {
-							feedbackToUser("已禁用系统代理 / system proxy disabled")
-						} else {
-							feedbackToUser("已启用系统代理 / system proxy enabled")
-						}
-					}
-				}
-				continue
-			}
-
-			if reqInstance.GetSetAutoForward() {
-				autoForwardValue := reqInstance.GetAutoForwardValue()
-				hijackManger.setCanRegister(!autoForwardValue)
-				continue
-			}
-
-			if reqInstance.GetRecoverManualHijack() {
-				hijackListReload()
-				continue
-			}
-
-			if reqInstance.GetManualHijackControl() {
-				hijackManger.unicast(reqInstance.GetManualHijackMessage())
-				continue
-			}
+	// Both stream messages and in-process commands run on this session's
+	// single consumer. A reply goes to the caller, events to the owner.
+	handleCommand := func(reqInstance *ypb.MITMV2Request) (*ypb.MITMV2Response, error) {
+		if reqInstance.GetRecoverContext() {
+			return snapshot(), nil
 		}
-	}()
+		if reqInstance.GetResetFilter() || reqInstance.GetUpdateFilter() {
+			data := reqInstance.GetFilterData()
+			if reqInstance.GetResetFilter() {
+				data = defaultMITMFilterData
+			}
+			next := NewMITMFilter(data)
+			next.db = projectDB
+			if err := next.SaveToDb(); err != nil {
+				return nil, err
+			}
+			filterManager.Store(next)
+			clearPluginHTTPFlowCache()
+			if reqInstance.GetResetFilter() {
+				return &ypb.MITMV2Response{JustFilter: true, FilterData: data}, nil
+			}
+			return snapshot(), nil
+		}
+		if reqInstance.GetSetContentReplacers() {
+			next := yakit.NewMITMReplacer(func() []*ypb.MITMContentReplacer { return reqInstance.GetReplacers() })
+			rules := next.GetRules()
+			if rules == nil {
+				rules = []*ypb.MITMContentReplacer{}
+			}
+			raw, err := json.Marshal(rules)
+			if err != nil {
+				return nil, err
+			}
+			if err := yakit.SetKey(profileDB, yakit.MITMReplacerKeyRecords, string(raw)); err != nil {
+				return nil, err
+			}
+			replacer.Store(next)
+			clearPluginHTTPFlowCache()
+			return snapshot(), nil
+		}
+
+		// 自动加载所有 MITM 插件（基础插件）
+		if reqInstance.GetSetPluginMode() {
+			clearPluginHTTPFlowCache()
+			if len(reqInstance.GetInitPluginNames()) > 0 {
+				plugins := reqInstance.GetInitPluginNames()
+
+				sendLogged(&ypb.MITMV2Response{HaveLoadingSetter: true, LoadingFlag: true})
+				swg := utils.NewSizedWaitGroup(50)
+				var failedCount, successCount atomic.Int64
+				startTime := time.Now()
+				for _, script := range yakit.QueryYakScriptByNames(profileDB, plugins...) {
+					swg.Add()
+					script := script
+					go func() {
+						defer swg.Done()
+						err := mitmPluginCaller.LoadPluginEx(
+							streamCtx,
+							script, reqInstance.GetYakScriptParams()...,
+						)
+						if err != nil {
+							failedCount.Add(1)
+							log.Errorf("load %v failed: %s", script.ScriptName, err)
+						} else {
+							successCount.Add(1)
+						}
+					}()
+				}
+				swg.Wait()
+				duration := time.Now().Sub(startTime).Seconds()
+				sendLogged(&ypb.MITMV2Response{HaveLoadingSetter: true, LoadingFlag: false})
+				sendLogged(&ypb.MITMV2Response{HaveNotification: true, NotificationContent: []byte(fmt.Sprintf(
+					"初始化加载插件完成，加载成功【%v】个，失败【%v】个, 共耗时 %f 秒。", successCount.Load(), failedCount.Load(), duration,
+				))})
+			}
+			clearPluginHTTPFlowCache()
+			return nil, nil
+		}
+
+		// 设置中间人插件
+		if reqInstance.GetSetYakScript() {
+			clearPluginHTTPFlowCache()
+			var loadErr error
+			script, _ := yakit.GetYakScript(profileDB, reqInstance.GetYakScriptID())
+			if script != nil {
+				if script.Type == "mitm" || script.Type == "port-scan" {
+					log.Infof("start to load yakScript[%v]: %v 's capabilities", script.ID, script.ScriptName)
+					loadErr = mitmPluginCaller.LoadPluginEx(streamCtx, script, reqInstance.GetYakScriptParams()...)
+					if loadErr != nil {
+						if len(script.GetParams()) > 0 {
+							sendLogged(&ypb.MITMV2Response{HaveNotification: true, NotificationContent: []byte(fmt.Sprintf(
+								"加载插件【%s】，参数【%v】失败", script.ScriptName, reqInstance.GetYakScriptParams(),
+							))})
+						}
+						log.Error(loadErr)
+					}
+				}
+			} else if reqInstance.GetYakScriptContent() != "" {
+				hotPatchScript := reqInstance.GetYakScriptContent()
+				log.Info("start to load yakScriptContent content")
+				err := mitmPluginCaller.LoadHotPatch(streamCtx, reqInstance.GetYakScriptParams(), hotPatchScript)
+				if err != nil {
+					if strings.Contains(err.Error(), "YakVM Panic:") {
+						splitErr := strings.SplitN(err.Error(), "YakVM Panic:", 2)
+						err = utils.Error(splitErr[1])
+					}
+					loadErr = err
+					sendLogged(&ypb.MITMV2Response{HaveNotification: true, NotificationContent: []byte(fmt.Sprintf("mitm load hotpatch script error:%v", err))})
+				}
+			}
+
+			return &ypb.MITMV2Response{
+				GetCurrentHook: true,
+				Hooks:          mitmPluginCaller.GetNativeCaller().GetCurrentHooksGRPCModel(),
+			}, loadErr
+		}
+
+		if reqInstance.GetSetClearMITMPluginContext() {
+			clearPluginHTTPFlowCache()
+			return nil, nil
+		}
+
+		if reqInstance.GetRemoveHook() {
+			clearPluginHTTPFlowCache()
+			mitmPluginCaller.GetNativeCaller().Remove(reqInstance.GetRemoveHookParams())
+			return &ypb.MITMV2Response{
+				GetCurrentHook: true,
+				Hooks:          mitmPluginCaller.GetNativeCaller().GetCurrentHooksGRPCModel(),
+			}, nil
+		}
+
+		if reqInstance.GetGetCurrentHook() {
+			return &ypb.MITMV2Response{
+				GetCurrentHook: true,
+				Hooks:          mitmPluginCaller.GetNativeCaller().GetCurrentHooksGRPCModel(),
+			}, nil
+		}
+		if reqInstance.GetUpdateHijackFilter() {
+			hijackManger.setHijackToManual(reqInstance.GetHijackFilterData().GetHijackToManual())
+			hijackFilterManager.Store(NewMITMFilter(reqInstance.HijackFilterData))
+			return nil, nil
+		}
+
+		// 是否过滤ws
+		if reqInstance.GetUpdateFilterWebsocket() {
+			filterWebSocket.SetTo(reqInstance.GetFilterWebsocket())
+			return nil, nil
+		}
+
+		// 运行时更新代理
+		if reqInstance.GetSetDownstreamProxy() {
+			downstreamProxy, downstreamProxyRoutes, err := getDownstreamProxy(reqInstance)
+			if err == nil && mServer != nil {
+				err = mServer.Configure(
+					crep.MITM_SetDownstreamProxy(downstreamProxy...),
+					crep.MITM_SetDownstreamProxyRoutes(downstreamProxyRoutes),
+				)
+				if err != nil {
+					feedbackToUser(fmt.Sprintf("设置下游代理失败 / set downstream proxy failed: %v", err))
+					log.Errorf("set downstream proxy failed: %s", err)
+					return nil, err
+				}
+				allProxies = append([]string{}, downstreamProxy...)
+				for _, proxies := range downstreamProxyRoutes {
+					allProxies = append(allProxies, proxies...)
+				}
+				allProxies = lo.Uniq(allProxies)
+				if len(allProxies) > 0 {
+					mitmPluginCaller.SetProxy(allProxies...)
+					if global := hotPatchPipeline.getGlobalCaller(); global != nil {
+						global.SetProxy(allProxies...)
+					}
+				}
+				if len(downstreamProxyRoutes) > 0 {
+					feedbackToUser(fmt.Sprintf("设置代理规则成功 / set downstream proxy routes successful: %v", reqInstance.GetDownstreamProxyRuleId()))
+				} else {
+					feedbackToUser(fmt.Sprintf("设置下游代理成功 / set downstream proxy successful: %v", downstreamProxy))
+				}
+			}
+			return nil, err
+		}
+
+		// 运行时更新系统代理开关
+		if reqInstance.GetSetDisableSystemProxy() {
+			if mServer != nil {
+				err := mServer.Configure(crep.MITM_SetDisableSystemProxy(reqInstance.GetDisableSystemProxy()))
+				if err != nil {
+					feedbackToUser(fmt.Sprintf("设置系统代理开关失败 / set disable system proxy failed: %v", err))
+					log.Errorf("set disable system proxy failed: %s", err)
+					return nil, err
+				} else {
+					if reqInstance.GetDisableSystemProxy() {
+						feedbackToUser("已禁用系统代理 / system proxy disabled")
+					} else {
+						feedbackToUser("已启用系统代理 / system proxy enabled")
+					}
+				}
+			}
+			return nil, nil
+		}
+
+		if reqInstance.GetSetAutoForward() {
+			autoForwardValue := reqInstance.GetAutoForwardValue()
+			hijackManger.setCanRegister(!autoForwardValue)
+			return nil, nil
+		}
+
+		if reqInstance.GetRecoverManualHijack() {
+			hijackListReload()
+			return nil, nil
+		}
+
+		if reqInstance.GetManualHijackControl() {
+			hijackManger.unicast(reqInstance.GetManualHijackMessage())
+			return nil, nil
+		}
+		return nil, nil
+	}
 
 	feedbackToUser("创建 MITM 服务器 / creating mitm server")
 
@@ -903,7 +861,7 @@ func (s *Server) MITMV2(stream ypb.Yak_MITMV2Server) error {
 
 		defer func() {
 			wsFlow := yakit.BuildWebsocketFlow(true, wshash, requireWsFrameIndexByWSHash(wshash), finalResult[:])
-			replacer.HookColorWs(finalResult, wsFlow)
+			replacer.Load().HookColorWs(finalResult, wsFlow)
 			yakit.SaveWebsocketFlowEx(s.GetProjectDatabase(), wsFlow, func(err error) {
 				if err != nil {
 					log.Warnf("save websocket flow(from server) failed: %s", err)
@@ -1086,7 +1044,7 @@ func (s *Server) MITMV2(stream ypb.Yak_MITMV2Server) error {
 		*/
 
 		// 处理响应规则
-		if replacer.HaveHijackingRules() {
+		if replacer := replacer.Load(); replacer.HaveHijackingRules() {
 			hookStart := time.Now()
 			ruleCount := len(replacer.GetHijackingRules())
 			urlStr := httpctx.GetRequestURL(req)
@@ -1269,7 +1227,7 @@ func (s *Server) MITMV2(stream ypb.Yak_MITMV2Server) error {
 		u, _ := url.Parse(urlStr)
 		extName = lowhttp.GetPathSuffix(u.EscapedPath())
 
-		if !filterManager.IsPassed(req.Method, req.Host, urlStr, extName) {
+		if !filterManager.Load().IsPassed(req.Method, req.Host, urlStr, extName) {
 			httpctx.SetContextValueInfoFromRequest(req, httpctx.REQUEST_CONTEXT_KEY_RequestIsFiltered, true)
 			return raw
 		}
@@ -1283,7 +1241,7 @@ func (s *Server) MITMV2(stream ypb.Yak_MITMV2Server) error {
 
 		defer func() {
 			wsFlow := yakit.BuildWebsocketFlow(false, wshash, requireWsFrameIndexByWSHash(wshash), finalResult[:])
-			replacer.HookColorWs(finalResult, wsFlow)
+			replacer.Load().HookColorWs(finalResult, wsFlow)
 			yakit.SaveWebsocketFlowEx(s.GetProjectDatabase(), wsFlow, func(err error) {
 				if err != nil {
 					log.Warnf("save websocket flow(from server) failed: %s", err)
@@ -1291,7 +1249,8 @@ func (s *Server) MITMV2(stream ypb.Yak_MITMV2Server) error {
 			})
 		}()
 		// 根据条件劫持设置，注册当前任务或切换会话至手动劫持。
-		conditionalHijack := hijackFilterManager != nil && !hijackFilterManager.IsEmpty() && hijackFilterManager.IsPassed(req.Method, req.Host, urlStr, extName)
+		hijackFilter := hijackFilterManager.Load()
+		conditionalHijack := !hijackFilter.IsEmpty() && hijackFilter.IsPassed(req.Method, req.Host, urlStr, extName)
 		if conditionalHijack {
 			log.Infof("[mitm] hijack ws request by hijack filter")
 			httpctx.SetContextValueInfoFromRequest(req, mitmConditionalHijackContextKey, true)
@@ -1370,10 +1329,11 @@ func (s *Server) MITMV2(stream ypb.Yak_MITMV2Server) error {
 
 		var urlPath string
 		httpctx.SetResponseContentTypeFiltered(originReqIns, func(t string) bool {
-			ret := !filterManager.IsMIMEPassed(t)
+			filter := filterManager.Load()
+			ret := !filter.IsMIMEPassed(t)
 			decision := mitmFilterResponseExcluded
 			// 这里仅做“强路径”的提前过滤：避免影响普通 JS（弱路径由后续镜像阶段结合更多信号判定）。
-			if filterBundledStaticJS.IsSet() && isJavaScriptMIME(t) && isBundledJavaScriptStrongPath(strings.ToLower(urlPath)) {
+			if filter.Data.GetFilterBundledStaticJS() && isJavaScriptMIME(t) && isBundledJavaScriptStrongPath(strings.ToLower(urlPath)) {
 				ret = true
 				decision = mitmFilterStaticJSExcluded
 			}
@@ -1420,7 +1380,7 @@ func (s *Server) MITMV2(stream ypb.Yak_MITMV2Server) error {
 		}
 
 		// 过滤
-		if !filterManager.IsPassed(method, hostname, urlStr, extName) {
+		if !filterManager.Load().IsPassed(method, hostname, urlStr, extName) {
 			httpctx.SetContextValueInfoFromRequest(originReqIns, httpctx.REQUEST_CONTEXT_KEY_RequestIsFiltered, true)
 			pipelineTracker.observeFilterExclusion(originReqIns, mitmFilterRequestExcluded)
 			return req
@@ -1458,6 +1418,7 @@ func (s *Server) MITMV2(stream ypb.Yak_MITMV2Server) error {
 			}
 		}()
 
+		replacer := replacer.Load()
 		hookStart := time.Now()
 		ruleCount := len(replacer.GetHijackingRules())
 		urlStr = httpctx.GetRequestURL(originReqIns)
@@ -1545,7 +1506,8 @@ func (s *Server) MITMV2(stream ypb.Yak_MITMV2Server) error {
 		}
 
 		// 根据条件劫持设置，注册当前任务或切换会话至手动劫持。
-		conditionalHijack := hijackFilterManager != nil && !hijackFilterManager.IsEmpty() && hijackFilterManager.IsPassed(method, hostname, urlStr, extName)
+		hijackFilter := hijackFilterManager.Load()
+		conditionalHijack := !hijackFilter.IsEmpty() && hijackFilter.IsPassed(method, hostname, urlStr, extName)
 		if conditionalHijack {
 			log.Infof("[mitm] hijack request by hijack filter")
 		}
@@ -1586,7 +1548,8 @@ func (s *Server) MITMV2(stream ypb.Yak_MITMV2Server) error {
 		}
 
 		httpctx.SetResponseContentTypeFiltered(originReqIns, func(t string) bool { // update callback set resp filter feedback
-			ret := !filterManager.IsMIMEPassed(t)
+			filter := filterManager.Load()
+			ret := !filter.IsMIMEPassed(t)
 			httpctx.SetContextValueInfoFromRequest(originReqIns, httpctx.RESPONSE_CONTEXT_KEY_ResponseIsFiltered, ret)
 			if ret {
 				pipelineTracker.observeFilterExclusion(originReqIns, mitmFilterResponseExcluded)
@@ -1861,7 +1824,7 @@ func (s *Server) MITMV2(stream ypb.Yak_MITMV2Server) error {
 
 		// 默认过滤 chunk/static JS（避免误伤：综合 path/mime/缓存头/少量 body 特征判定）
 		isFilteredByStaticJS := false
-		if filterBundledStaticJS.IsSet() && rsp != nil {
+		if filterManager.Load().Data.GetFilterBundledStaticJS() && rsp != nil {
 			urlPath := ""
 			if req != nil && req.URL != nil {
 				urlPath = req.URL.EscapedPath()
@@ -2102,7 +2065,7 @@ func (s *Server) MITMV2(stream ypb.Yak_MITMV2Server) error {
 		var extracted []*schema.ExtractedData
 
 		// replacer hook color
-		if replacer != nil && replacer.HaveRules() {
+		if replacer := replacer.Load(); replacer.HaveRules() {
 			go func() {
 				hookStart := time.Now()
 				ruleCount := len(replacer.GetMirrorRules())
@@ -2315,10 +2278,32 @@ func (s *Server) MITMV2(stream ypb.Yak_MITMV2Server) error {
 		return err
 	}
 
-	// 发送第一个设置状态
-	recoverFilterAndReplacerSend()
-	// 发送第二个来设置 replacer
-	recoverFilterAndReplacerSend()
+	// safeUTF8MITMV2Resp mutates the message, never send live rule objects.
+	sendLogged(proto.Clone(snapshot()).(*ypb.MITMV2Response))
+	sendLogged(proto.Clone(snapshot()).(*ypb.MITMV2Response))
+
+	go session.Run(handleCommand, func(rsp *ypb.MITMV2Response, err error) {
+		if err != nil {
+			log.Errorf("MITMV2 command failed: %v", err)
+			if rsp == nil {
+				sendLogged(&ypb.MITMV2Response{HaveNotification: true, NotificationContent: []byte(err.Error())})
+			}
+		}
+		if rsp != nil {
+			sendLogged(rsp)
+		}
+	})
+	go func() {
+		for {
+			req, err := stream.Recv()
+			if err != nil {
+				return
+			}
+			if session.Submit(req) != nil {
+				return
+			}
+		}
+	}()
 
 	sendPipelineStats := func() {
 		stats := pipelineTracker.snapshot(len(yakit.DBSaveAsyncChannel), cap(yakit.DBSaveAsyncChannel), yakit.DBSaveTakenUnfinished())
@@ -2345,6 +2330,7 @@ func (s *Server) MITMV2(stream ypb.Yak_MITMV2Server) error {
 		// Single-port path: unchanged behaviour.
 		log.Infof("start serve mitm server for %s", addr)
 		err = mServer.ServeWithListenedCallback(streamCtx, addr, func() {
+			session.Ready()
 			browserIngressReady()
 			feedbackToUser("MITM 服务器已启动 / starting mitm server")
 		})
@@ -2366,6 +2352,7 @@ func (s *Server) MITMV2(stream ypb.Yak_MITMV2Server) error {
 	// ServeWithMultipleAddresses deduplicates, binds all listeners, then
 	// routes every accepted connection into the single underlying proxy loop.
 	err = mServer.ServeWithMultipleAddresses(streamCtx, allAddrs, func() {
+		session.Ready()
 		browserIngressReady()
 		feedbackToUser("MITM 服务器已启动 / starting mitm server")
 	})

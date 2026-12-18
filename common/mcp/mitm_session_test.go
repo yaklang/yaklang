@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/gorm"
+	"github.com/yaklang/yaklang/common/yakgrpc/mitmv2"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
@@ -64,8 +65,10 @@ type controlledMITMClient struct {
 	mu         sync.Mutex
 	persistErr error
 	saved      int
+	project    *gorm.DB
 }
 
+func (c *controlledMITMClient) GetProjectDatabase() *gorm.DB { return c.project }
 func (c *controlledMITMClient) GetProfileDatabase() *gorm.DB { return nil }
 func (c *controlledMITMClient) MITMV2(ctx context.Context, _ ...grpc.CallOption) (ypb.Yak_MITMV2Client, error) {
 	s := &controlledMITMStream{ctx: ctx, sent: make(chan *ypb.MITMV2Request, 8), responses: make(chan mitmTestResponse, 8)}
@@ -84,6 +87,12 @@ func (c *controlledMITMClient) SetCurrentRules(context.Context, *ypb.MITMContent
 
 func newMITMOwnerForTest(t *testing.T, client *controlledMITMClient) *MCPServer {
 	t.Helper()
+	if client.project == nil {
+		db, err := gorm.Open("sqlite3", ":memory:")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = db.Close() })
+		client.project = db
+	}
 	owner, err := NewMCPServer(WithEnableMITMToolSet(), WithGRPCClient(client))
 	require.NoError(t, err)
 	t.Cleanup(func() { owner.Close() })
@@ -134,56 +143,49 @@ func TestMITMSessionControlAcknowledgement(t *testing.T) {
 	client := &controlledMITMClient{opened: make(chan *controlledMITMStream, 4)}
 	owner := newMITMOwnerForTest(t, client)
 	stream := startOwnedMITMForTest(t, owner, client)
-	require.NoError(t, stream.ctx.Err(), "the startup tool context must not own the proxy lifetime")
-	updated := callMITMToolAsync(owner, context.Background(), "set_mitm_filter", mitmFilterTestArgs("/blocked"))
-	request := receiveMITMTestValue(t, stream.sent)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	session, release := mitmv2.Sessions.Begin(stream.ctx, client.project.DB(), mitmv2.Info{ID: "proxy"})
+	defer release()
+	session.Ready()
+	incoming := make(chan *ypb.MITMV2Request, 1)
+	complete := make(chan error, 1)
+	go session.Run(func(req *ypb.MITMV2Request) (*ypb.MITMV2Response, error) {
+		incoming <- req
+		select {
+		case err := <-complete:
+			return nil, err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}, func(*ypb.MITMV2Response, error) {})
+
+	updated := callMITMToolAsync(owner, ctx, "set_mitm_filter", mitmFilterTestArgs("/blocked"))
+	request := receiveMITMTestValue(t, incoming)
 	require.True(t, request.GetUpdateFilter())
 	require.Equal(t, "/blocked", request.GetFilterData().ExcludeUri[0].Group[0])
-	stream.responses <- mitmTestResponse{response: &ypb.MITMV2Response{JustFilter: true, FilterData: &ypb.MITMFilterData{}}}
+	// A matching stream event is not an acknowledgement of a local command.
+	stream.responses <- mitmTestResponse{response: &ypb.MITMV2Response{JustFilter: true, FilterData: request.FilterData}}
 	select {
 	case err := <-updated:
-		t.Fatalf("tool returned before its matching acknowledgement: %v", err)
+		t.Fatalf("returned before execution: %v", err)
 	case <-time.After(30 * time.Millisecond):
 	}
-	stream.responses <- mitmTestResponse{response: &ypb.MITMV2Response{JustFilter: true, FilterData: request.FilterData}}
-	require.NoError(t, receiveMITMTestValue(t, updated))
+	complete <- errors.New("database write failed")
+	require.ErrorContains(t, receiveMITMTestValue(t, updated), "database write failed")
+	require.NoError(t, stream.ctx.Err())
 
-	updated = callMITMToolAsync(owner, context.Background(), "set_current_rules", map[string]any{"rules": []any{}})
-	request = receiveMITMTestValue(t, stream.sent)
-	require.True(t, request.GetSetContentReplacers())
-	stream.responses <- mitmTestResponse{response: &ypb.MITMV2Response{JustContentReplacer: true}}
+	updated = callMITMToolAsync(owner, ctx, "set_current_rules", map[string]any{"rules": []any{}})
+	require.True(t, receiveMITMTestValue(t, incoming).GetSetContentReplacers())
+	complete <- nil
 	require.NoError(t, receiveMITMTestValue(t, updated))
-	require.Empty(t, client.opened, "updates must reuse the existing stream")
+	require.Empty(t, stream.sent)
+	require.Empty(t, client.opened)
+	require.Zero(t, client.saved, "live commands own persistence")
 	owner.Close()
 	require.ErrorIs(t, stream.ctx.Err(), context.Canceled)
-
-	_, err := CallBuiltinTool(owner, context.Background(), "set_mitm_filter", mitmFilterTestArgs("/closed"))
+	_, err := CallBuiltinTool(owner, ctx, "set_mitm_filter", mitmFilterTestArgs("/closed"))
 	require.ErrorContains(t, err, "MCP server is closed")
-}
-
-func TestMITMSessionConcurrentControls(t *testing.T) {
-	client := &controlledMITMClient{opened: make(chan *controlledMITMStream, 4)}
-	owner := newMITMOwnerForTest(t, client)
-	stream := startOwnedMITMForTest(t, owner, client)
-	first := callMITMToolAsync(owner, context.Background(), "set_mitm_filter", mitmFilterTestArgs("/first"))
-	request := receiveMITMTestValue(t, stream.sent)
-	queuedCtx, cancel := context.WithCancel(context.Background())
-	queued := callMITMToolAsync(owner, queuedCtx, "set_mitm_filter", mitmFilterTestArgs("/cancelled"))
-	cancel()
-	require.ErrorIs(t, receiveMITMTestValue(t, queued), context.Canceled)
-	require.NoError(t, stream.ctx.Err(), "cancelling an unsent command must leave the proxy running")
-	second := callMITMToolAsync(owner, context.Background(), "set_mitm_filter", mitmFilterTestArgs("/second"))
-	select {
-	case <-stream.sent:
-		t.Fatal("a second control was sent before the first was acknowledged")
-	case <-time.After(30 * time.Millisecond):
-	}
-	stream.responses <- mitmTestResponse{response: &ypb.MITMV2Response{JustFilter: true, FilterData: request.FilterData}}
-	require.NoError(t, receiveMITMTestValue(t, first))
-	request = receiveMITMTestValue(t, stream.sent)
-	require.Equal(t, "/second", request.FilterData.ExcludeUri[0].Group[0])
-	stream.responses <- mitmTestResponse{response: &ypb.MITMV2Response{JustFilter: true, FilterData: request.FilterData}}
-	require.NoError(t, receiveMITMTestValue(t, second))
 }
 
 func TestMITMSessionOwnership(t *testing.T) {
@@ -191,48 +193,40 @@ func TestMITMSessionOwnership(t *testing.T) {
 	first, second := newMITMOwnerForTest(t, client), newMITMOwnerForTest(t, client)
 	firstStream := startOwnedMITMForTest(t, first, client)
 	secondStream := startOwnedMITMForTest(t, second, client)
-	updated := callMITMToolAsync(first, context.Background(), "set_mitm_filter", mitmFilterTestArgs("/first-owner"))
-	request := receiveMITMTestValue(t, firstStream.sent)
-	firstStream.responses <- mitmTestResponse{response: &ypb.MITMV2Response{JustFilter: true, FilterData: request.FilterData}}
-	require.NoError(t, receiveMITMTestValue(t, updated))
-	require.Empty(t, secondStream.sent, "another MCP server's stream must not receive this command")
+	session, release := mitmv2.Sessions.Begin(secondStream.ctx, client.project.DB(), mitmv2.Info{ID: "second"})
+	defer release()
+	session.Ready()
+	go session.Run(func(req *ypb.MITMV2Request) (*ypb.MITMV2Response, error) {
+		return &ypb.MITMV2Response{JustFilter: true, FilterData: req.FilterData}, nil
+	}, func(*ypb.MITMV2Response, error) {})
+	args := mitmFilterTestArgs("/other")
+	args["sessionId"] = "second"
+	_, err := CallBuiltinTool(first, context.Background(), "set_mitm_filter", args)
+	require.NoError(t, err)
+	require.Empty(t, firstStream.sent)
+	require.Empty(t, secondStream.sent)
 	first.Close()
 	require.ErrorIs(t, firstStream.ctx.Err(), context.Canceled)
 	require.NoError(t, secondStream.ctx.Err())
+	_, err = CallBuiltinTool(second, context.Background(), "set_mitm_filter", args)
+	require.NoError(t, err)
+	secondStream.responses <- mitmTestResponse{err: io.EOF}
+	require.Eventually(t, func() bool { return secondStream.ctx.Err() != nil }, time.Second, time.Millisecond)
+	_, err = CallBuiltinTool(second, context.Background(), "set_mitm_filter", args)
+	require.ErrorContains(t, err, "not found")
+	require.Zero(t, client.saved)
 }
 
-func TestMITMSessionFailures(t *testing.T) {
-	for _, failure := range []string{"send", "receive", "ack timeout", "blocked send"} {
-		t.Run(failure, func(t *testing.T) {
-			client := &controlledMITMClient{opened: make(chan *controlledMITMStream, 4)}
-			owner := newMITMOwnerForTest(t, client)
-			stream := startOwnedMITMForTest(t, owner, client)
-			if failure == "send" || failure == "blocked send" {
-				stream.mu.Lock()
-				stream.blockSend = failure == "blocked send"
-				if failure == "send" {
-					stream.sendErr = io.ErrClosedPipe
-				}
-				stream.mu.Unlock()
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-			defer cancel()
-			updated := callMITMToolAsync(owner, ctx, "set_mitm_filter", mitmFilterTestArgs("/blocked"))
-			if failure == "receive" || failure == "ack timeout" {
-				receiveMITMTestValue(t, stream.sent)
-				if failure == "receive" {
-					stream.responses <- mitmTestResponse{err: io.EOF}
-				}
-			}
-			require.Error(t, receiveMITMTestValue(t, updated))
-			require.ErrorIs(t, stream.ctx.Err(), context.Canceled)
-			owner.mitmMu.Lock()
-			remaining := len(owner.mitmSessions)
-			owner.mitmMu.Unlock()
-			require.Zero(t, remaining, "failed streams must be removed")
-			// A failed session must not poison a fresh start.
-			require.NoError(t, startOwnedMITMForTest(t, owner, client).ctx.Err())
-		})
+func TestMITMSessionStartupSendFailures(t *testing.T) {
+	for _, blocked := range []bool{false, true} {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		streamCtx, stop := context.WithCancel(context.Background())
+		stream := &controlledMITMStream{ctx: streamCtx, sendErr: io.ErrClosedPipe, blockSend: blocked}
+		session := &mitmV2Session{stream: stream, cancel: stop, done: make(chan struct{})}
+		err := session.send(ctx, &ypb.MITMV2Request{})
+		cancel()
+		require.Error(t, err)
+		require.ErrorIs(t, streamCtx.Err(), context.Canceled)
 	}
 }
 
@@ -242,14 +236,12 @@ func TestMITMSessionPersistenceAndStartupFailure(t *testing.T) {
 	_, err := CallBuiltinTool(owner, context.Background(), "set_mitm_filter", mitmFilterTestArgs("/before-start"))
 	require.NoError(t, err)
 	require.Empty(t, client.opened, "saving configuration must not start a proxy")
-	stream := startOwnedMITMForTest(t, owner, client)
 	client.mu.Lock()
 	client.persistErr = errors.New("database write failed")
 	client.mu.Unlock()
 	_, err = CallBuiltinTool(owner, context.Background(), "set_mitm_filter", mitmFilterTestArgs("/not-saved"))
 	require.ErrorContains(t, err, "database write failed")
-	require.Empty(t, stream.sent)
-	require.NoError(t, stream.ctx.Err())
+	require.Empty(t, client.opened)
 
 	started := callMITMToolAsync(owner, context.Background(), "start_mitm_v2", map[string]any{"port": 18081})
 	failed := receiveMITMTestValue(t, client.opened)
@@ -257,4 +249,42 @@ func TestMITMSessionPersistenceAndStartupFailure(t *testing.T) {
 	failed.responses <- mitmTestResponse{err: errors.New("address already in use")}
 	require.ErrorContains(t, receiveMITMTestValue(t, started), "address already in use")
 	require.ErrorIs(t, failed.ctx.Err(), context.Canceled)
+}
+
+func TestMITMSessionProjectBindingAndTimeout(t *testing.T) {
+	client := &controlledMITMClient{opened: make(chan *controlledMITMStream, 1)}
+	owner := newMITMOwnerForTest(t, client)
+	other, err := gorm.Open("sqlite3", ":memory:")
+	require.NoError(t, err)
+	defer other.Close()
+	active := client.project
+	owner.projectDBProvider = func() *gorm.DB { return active.New() }
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	session, unregister := mitmv2.Sessions.Begin(ctx, client.project.DB(), mitmv2.Info{ID: "gui"})
+	defer unregister()
+	session.Ready()
+	args := mitmFilterTestArgs("/example")
+	args["sessionId"] = "gui"
+
+	// Simulate an occupied command loop. A timeout must not close or persist
+	// anything on the external session.
+	wait, stop := context.WithTimeout(ctx, 30*time.Millisecond)
+	defer stop()
+	_, err = CallBuiltinTool(owner, wait, "set_mitm_filter", args)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	active = other
+	_, err = CallBuiltinTool(owner, ctx, "set_mitm_filter", args)
+	require.ErrorContains(t, err, "not found")
+	require.Zero(t, client.saved)
+	active = client.project
+	go session.Run(func(req *ypb.MITMV2Request) (*ypb.MITMV2Response, error) {
+		return &ypb.MITMV2Response{JustFilter: true, FilterData: req.FilterData}, nil
+	}, func(*ypb.MITMV2Response, error) {})
+	_, err = CallBuiltinTool(owner, ctx, "set_mitm_filter", args)
+	require.NoError(t, err)
+	owner.Close()
+	_, err = session.Execute(ctx, &ypb.MITMV2Request{RecoverContext: true})
+	require.NoError(t, err, "MCP shutdown must leave the external session running")
 }

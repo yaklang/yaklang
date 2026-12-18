@@ -74,6 +74,81 @@ func (r *testStreamRecorder) Close() error {
 	return nil
 }
 
+type blockedStreamWriter struct {
+	bytes.Buffer
+	writing chan struct{}
+	release chan struct{}
+}
+
+func (w *blockedStreamWriter) Write(p []byte) (int, error) {
+	if w.Len() != 0 { // Hold the first body write after the synchronous header.
+		close(w.writing)
+		<-w.release
+	}
+	return w.Buffer.Write(p)
+}
+
+func TestStreamResponseFinishWaitsForDownstream(t *testing.T) {
+	for _, contentType := range []string{"application/octet-stream", "text/event-stream", "text/plain"} {
+		t.Run(contentType, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodGet, "http://localhost/", nil)
+			require.NoError(t, err)
+			httpctx.SetResponseContentTypeFiltered(req, func(ct string) bool { return ct == "application/octet-stream" })
+			const body = "last chunk"
+			header := fmt.Sprintf("HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n", contentType, len(body))
+			rsp := &http.Response{Header: http.Header{"Content-Type": {contentType}}, ContentLength: int64(len(body))}
+			frontend := &blockedStreamWriter{writing: make(chan struct{}), release: make(chan struct{})}
+			release := sync.OnceFunc(func() { close(frontend.release) })
+			defer release()
+
+			proxy := NewProxy()
+			proxy.SetMaxContentLength(4) // trigger buffered forwarding for text/plain
+			recorder := &testStreamRecorder{closed: make(chan struct{})}
+			proxy.SetHTTPStreamRecorderFactory(func(bool, *http.Request, *http.Response, []byte, int64) (io.WriteCloser, error) {
+				return recorder, nil
+			})
+			callback := proxy.makeStreamResponseCallback(false, req, frontend, nil)
+			reader, err := callback(rsp, []byte(header), strings.NewReader(body))
+			require.NoError(t, err)
+			_, err = io.Copy(io.Discard, reader)
+			require.NoError(t, err)
+			select {
+			case <-frontend.writing:
+			case <-time.After(time.Second):
+				t.Fatal("body forwarding did not start")
+			}
+
+			finished := make(chan struct{})
+			go func() {
+				httpctx.GetResponseFinishedCallback(req)()
+				close(finished)
+			}()
+			select {
+			case <-finished:
+				t.Fatal("response finished while the downstream writer was still in use")
+			case <-recorder.closed:
+				t.Fatal("recorder closed before the final write")
+			case <-time.After(50 * time.Millisecond):
+			}
+			release()
+			select {
+			case <-finished:
+			case <-time.After(time.Second):
+				t.Fatal("response did not finish after the downstream write")
+			}
+			require.Equal(t, header+body, frontend.String())
+			if contentType == "text/event-stream" {
+				require.Equal(t, body, recorder.String())
+				select {
+				case <-recorder.closed:
+				default:
+					t.Fatal("recorder was still open after response completion")
+				}
+			}
+		})
+	}
+}
+
 // TestExecLowHTTPStreamsAndRecordsSSEBeforeEOF verifies that the SSE
 // ResponseHeaderCallback path forwards body chunks to the downstream client
 // and to the best-effort recorder in real time, before the upstream sends

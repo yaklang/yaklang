@@ -83,6 +83,7 @@ var builtinToolDescriptionI18n = map[string]*schema.I18n{
 	"delete_fingerprint": schema.NewI18n("按过滤条件删除指纹规则", "Delete fingerprint rules by filter"),
 
 	// mitm
+	"list_mitm_sessions":        schema.NewI18n("列出当前项目运行中的 MITMV2 会话", "List active MITMV2 sessions in the current project"),
 	"get_mitm_filter":           schema.NewI18n("读取 MITM 抓包过滤（主机、URI、方法、MIME 等）", "Read MITM capture filter"),
 	"set_mitm_filter":           schema.NewI18n("更新 MITM 抓包过滤规则", "Update MITM capture filter"),
 	"query_mitm_replacer_rules": schema.NewI18n("搜索已保存的 MITM 替换规则库（不一定当前生效）", "Search saved MITM replacer rules"),
