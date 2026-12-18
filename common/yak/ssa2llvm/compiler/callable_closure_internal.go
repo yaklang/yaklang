@@ -199,6 +199,7 @@ func (c *Compiler) materializeCallableClosure(contextInst ssa.Instruction, ssaFn
 				valueID = resolvedIDs[index]
 			}
 			value := llvm.ConstInt(i64, 0, false)
+			mode := c.freeValueCaptureMode(ssaFn, binding)
 			if valueID > 0 {
 				if ptr := c.captureSlotPointer(valueID); !ptr.IsNil() {
 					// This function already captured the variable by reference.
@@ -211,7 +212,14 @@ func (c *Compiler) materializeCallableClosure(contextInst ssa.Instruction, ssaFn
 					continue
 				}
 			}
-			if valueID > 0 {
+			// A duplicate free-value binding for the same variable (the read
+			// and write parameters of a mutated loop capture) must reuse the
+			// cell allocated by the first binding. Resolving its own default
+			// eagerly would materialize the loop latch value (e.g. `i + 1`) in
+			// the entry block before the loop runs; the latch slot then stays
+			// at its initial word forever and the loop never advances.
+			reuseCapture := valueID > 0 && c.callableCaptureReusesSlot(callerFn, binding, valueID, mode, freshSlots)
+			if valueID > 0 && !reuseCapture {
 				if capturedFn, ok := c.functionValueForArg(callerFn, valueID); ok && c.isMaterializingCallable(capturedFn) {
 					capturedLLVMFn, _ := c.getOrDeclareLLVMFunction(capturedFn)
 					if !capturedLLVMFn.IsNil() {
@@ -240,7 +248,6 @@ func (c *Compiler) materializeCallableClosure(contextInst ssa.Instruction, ssaFn
 					value = c.coerceToInt64(closure)
 				}
 			}
-			mode := c.freeValueCaptureMode(ssaFn, binding)
 			isSelf := bindingNamesSelf(ssaFn, binding)
 			var selfCell llvm.Value
 			switch mode {
@@ -257,13 +264,12 @@ func (c *Compiler) materializeCallableClosure(contextInst ssa.Instruction, ssaFn
 					}
 				}
 			case freeValueCaptureByRefFresh:
-				// Give the closure its own heap slot initialized with the
-				// current value; mutable captures persist per closure. Reuse
-				// the slot for read/write free values of the same variable,
-				// and reuse this function's cell so a later assignment and a
-				// callback invoked indirectly both see the same memory.
-				// A per-iteration loop phi does not join that cell: the next
-				// iteration's closure must keep its own value.
+				// A duplicate free-value binding for the same variable (read and
+				// write parameters of a mutated loop capture) must reuse the
+				// cell allocated by the first binding. Resolving its own default
+				// eagerly would materialize the loop latch value (e.g. `i + 1`)
+				// in the entry block before the loop runs; the latch slot then
+				// stays at its initial word forever and the loop never advances.
 				name := ""
 				if binding.Variable != nil {
 					name = binding.Variable.GetName()
@@ -554,6 +560,28 @@ func (c *Compiler) resolveCallableFreeValueIDCandidate(callerFn *ssa.Function, c
 	return 0
 }
 
+// callableCaptureReusesSlot reports whether materializeCallableClosure can
+// skip resolving this free value's initial word because its cell is already
+// provided by an earlier binding or by the caller's captured cell.
+func (c *Compiler) callableCaptureReusesSlot(callerFn *ssa.Function, binding callframe.FreeValueBinding, valueID int64, mode freeValueCaptureMode, freshSlots map[string]llvm.Value) bool {
+	if c == nil || binding.Variable == nil || valueID <= 0 || mode != freeValueCaptureByRefFresh {
+		return false
+	}
+	name := binding.Variable.GetName()
+	if name == "" {
+		return false
+	}
+	if existing, ok := freshSlots[name]; ok && !existing.IsNil() {
+		return true
+	}
+	if !c.captureValueIsLocalPhi(callerFn, valueID) {
+		if existing := c.capturedCell(name); !existing.IsNil() {
+			return true
+		}
+	}
+	return false
+}
+
 // extraCapture is a free value of a nested function that this closure must
 // carry even though its own body never names the variable.
 type extraCapture struct {
@@ -768,6 +796,14 @@ func (c *Compiler) rememberCapturedCell(name string, ptr llvm.Value) {
 // bindings that belong to other values.
 func (c *Compiler) capturedCellForPhi(phi *ssa.Phi) llvm.Value {
 	if c == nil || phi == nil {
+		return llvm.Value{}
+	}
+	// A member phi reads a field from its container, not the scalar variable
+	// cell. #5720 leaves member phis named after the field (e.g.
+	// `#1094.file_count`), which can collide with the captured-cell binding for
+	// the same variable name. Loading that cell returns the stale pre-call word
+	// instead of the field a closure updated through the shared map.
+	if phi.IsMember() && c.memberPhiReadsContainer(phi) {
 		return llvm.Value{}
 	}
 	if last := phi.GetLastVariable(); last != nil && last.GetName() != "" {

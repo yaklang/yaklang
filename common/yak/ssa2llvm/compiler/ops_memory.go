@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -572,8 +573,9 @@ func (c *Compiler) compileMemberCall(contextInst ssa.Instruction, val ssa.Value,
 		loadCtx = contextInst
 	}
 	emitMemberRead := func() error {
-		if !c.isSSAValueStored(obj.GetId()) && !c.hasValueSlot(obj.GetId()) {
-			if _, err := c.getValue(loadCtx, obj.GetId()); err != nil {
+		readObj := c.memberObjectForContext(loadCtx, obj)
+		if !c.isSSAValueStored(readObj.GetId()) && !c.hasValueSlot(readObj.GetId()) {
+			if _, err := c.getValue(loadCtx, readObj.GetId()); err != nil {
 				return fmt.Errorf("compileMemberCall: failed to get object value: %w", err)
 			}
 		}
@@ -581,7 +583,7 @@ func (c *Compiler) compileMemberCall(contextInst ssa.Instruction, val ssa.Value,
 		if slot.IsNil() {
 			return fmt.Errorf("compileMemberCall: slot for value %d unavailable", memberID)
 		}
-		parentVal := c.loadSSAValue(obj.GetId())
+		parentVal := c.loadSSAValue(readObj.GetId())
 		valResult := c.emitRuntimeGetFieldByKey(parentVal, key, loadCtx, memberID)
 		c.Builder.CreateStore(c.coerceToInt64(valResult), slot)
 		c.markSSAValueStored(memberID)
@@ -641,6 +643,7 @@ func (c *Compiler) dynamicMemberReadValue(contextInst ssa.Instruction, val ssa.V
 	if nameObj := c.memberObjectFromValueName(val); nameObj != nil && (obj == nil || nameObj.GetId() != obj.GetId()) {
 		obj = nameObj
 	}
+	obj = c.memberObjectForContext(contextInst, obj)
 	keyStr := c.resolveRuntimeMemberKeyString(key)
 	if obj == nil || keyStr == "" {
 		return llvm.ConstInt(c.LLVMCtx.Int64Type(), 0, false), nil
@@ -672,15 +675,94 @@ func valueIsMemberRead(val ssa.Value) bool {
 	return true
 }
 
+// nextProjectionOwner recovers the original Next projection of a loop
+// variable placeholder that #5720 folded into a member write placeholder.
+// The write relationship (`m[k] = x` attaching x as m's member) overwrites
+// the value's owner pair with the assignment target, while the variable
+// metadata still carries the loop binding `#<next>.field|key|ok`.
+func (c *Compiler) nextProjectionOwner(val ssa.Value) (ssa.Value, ssa.Value, bool) {
+	u, ok := val.(*ssa.Undefined)
+	if !ok || u == nil || u.GetFunc() == nil {
+		return nil, nil, false
+	}
+	fn := u.GetFunc()
+	names := make([]string, 0, len(u.GetAllVariables()))
+	for name := range u.GetAllVariables() {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if len(name) < 4 || name[0] != '#' {
+			continue
+		}
+		dot := strings.IndexByte(name, '.')
+		if dot <= 1 {
+			continue
+		}
+		suffix := name[dot+1:]
+		switch suffix {
+		case "key", "field", "ok":
+		default:
+			continue
+		}
+		nextID, err := strconv.ParseInt(name[1:dot], 10, 64)
+		if err != nil || nextID <= 0 {
+			continue
+		}
+		nextVal, ok := fn.GetValueById(nextID)
+		if !ok || nextVal == nil {
+			continue
+		}
+		if inst, ok := nextVal.(ssa.Instruction); ok && inst.IsLazy() {
+			if self := inst.Self(); self != nil {
+				if materialized, ok := self.(ssa.Value); ok && materialized != nil {
+					nextVal = materialized
+				}
+			}
+		}
+		if _, ok := nextVal.(*ssa.Next); !ok {
+			continue
+		}
+		return nextVal, ssa.NewConst(suffix), true
+	}
+	return nil, nil, false
+}
+
 func (c *Compiler) firstOwnerObjectKey(val ssa.Value) (ssa.Value, ssa.Value) {
 	if val == nil {
 		return nil, nil
+	}
+	if obj, key, ok := c.nextProjectionOwner(val); ok {
+		return obj, key
 	}
 	pairs := val.GetObjectKeyPairs()
 	if len(pairs) == 0 {
 		return nil, nil
 	}
 	return pairs[0].Object, pairs[0].Key
+}
+
+// memberObjectForContext resolves a foreign object reference (for example a
+// callee Phi folded onto the caller's global map value) to this frame's
+// parameter/free-value binding carrying the same object.
+func (c *Compiler) memberObjectForContext(contextInst ssa.Instruction, obj ssa.Value) ssa.Value {
+	if obj == nil {
+		return nil
+	}
+	var fn *ssa.Function
+	if contextInst != nil {
+		fn = contextInst.GetFunc()
+	}
+	if fn == nil {
+		fn = c.currentFunction()
+	}
+	if fn == nil {
+		return obj
+	}
+	if alias := c.resolveForeignAliasInFunction(fn, obj); alias != nil {
+		return alias
+	}
+	return obj
 }
 
 func (c *Compiler) valueForMemberObject(contextInst ssa.Instruction, obj ssa.Value) (llvm.Value, error) {
@@ -1255,11 +1337,32 @@ func (c *Compiler) shouldSkipOutdatedMemberSet(val ssa.Value, keyStr string) boo
 
 func (c *Compiler) memberValueOverridesInSameBlock(current, candidate ssa.Value) bool {
 	currentInst, ok := current.(ssa.Instruction)
+	if ok && currentInst != nil && currentInst.IsLazy() {
+		currentInst = currentInst.Self()
+	}
 	if !ok || currentInst == nil || currentInst.GetBlock() == nil {
 		return false
 	}
 	candidateInst, ok := candidate.(ssa.Instruction)
-	if !ok || candidateInst == nil || candidateInst.GetBlock() == nil {
+	if !ok || candidateInst == nil {
+		return false
+	}
+	if candidateInst.IsLazy() {
+		candidateInst = candidateInst.Self()
+	}
+	if candidateInst == nil {
+		return false
+	}
+	// A side-effect or merged Phi is the front end's deferred update of a
+	// captured/mutated field, not a later literal initializer in the same
+	// expression. Treating it as an override drops the initial field write
+	// (e.g. `params = {"trace": []}` followed by a call whose exit side effect
+	// owns `params.trace`), leaving the runtime field unset.
+	switch candidateInst.(type) {
+	case *ssa.SideEffect, *ssa.Phi:
+		return false
+	}
+	if candidateInst.GetBlock() == nil {
 		return false
 	}
 	currentBlock := currentInst.GetBlock()
@@ -1267,7 +1370,7 @@ func (c *Compiler) memberValueOverridesInSameBlock(current, candidate ssa.Value)
 	if currentBlock.GetId() != candidateBlock.GetId() {
 		return false
 	}
-	return instructionIndex(candidateBlock, candidate.GetId()) > instructionIndex(currentBlock, current.GetId())
+	return instructionIndex(candidateBlock, candidateInst.GetId()) > instructionIndex(currentBlock, currentInst.GetId())
 }
 
 func (c *Compiler) shouldReadMemberValueDynamically(val ssa.Value, id int64) bool {
@@ -1302,13 +1405,17 @@ func (c *Compiler) shouldReadMemberValueDynamically(val ssa.Value, id int64) boo
 	// for self-referential factories).
 	if current := c.currentFunction(); current != nil {
 		if obj := val.GetObject(); obj != nil && obj.GetFunc() != nil && obj.GetFunc() != current {
-			return false
+			if c.resolveForeignAliasInFunction(current, obj) == nil {
+				return false
+			}
 		}
 	}
 
 	if current := c.currentFunction(); current != nil {
 		if obj, _ := c.firstOwnerObjectKey(val); obj != nil && obj.GetFunc() != nil && obj.GetFunc() != current {
-			return false
+			if c.resolveForeignAliasInFunction(current, obj) == nil {
+				return false
+			}
 		}
 	}
 	switch val.(type) {
@@ -1363,68 +1470,181 @@ func (c *Compiler) emitAssignedMemberVariableSets(contextInst ssa.Instruction, v
 	if len(vars) == 0 {
 		return nil
 	}
+	names := make([]string, 0, len(vars))
+	for name := range vars {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if err := c.emitAssignedMemberVariableSet(contextInst, val, resultID, vars[name]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
-	for _, variable := range vars {
-		if variable == nil || !variable.IsMemberCall() {
-			continue
+func (c *Compiler) emitAssignedMemberVariableSet(contextInst ssa.Instruction, val ssa.Value, resultID int64, variable *ssa.Variable) error {
+	if variable == nil || !variable.IsMemberCall() {
+		return nil
+	}
+	// Loop-carried phis are member *reads* merged from side effects; their
+	// member-call variables must not be re-written at every merge point.
+	if _, isPhi := val.(*ssa.Phi); isPhi {
+		return nil
+	}
+	if _, isUndef := val.(*ssa.Undefined); isUndef && contextInst != nil && contextInst.GetBlock() != nil {
+		if scopeBlock := ssa.GetBlockByScope(variable.GetScope()); scopeBlock != nil && scopeBlock.GetId() != contextInst.GetBlock().GetId() {
+			// The folded write belongs to the block that owns the assignment's
+			// scope; emit it there (see emitFoldedMemberWritesForBlock), not at
+			// an unrelated use site that happens to resolve the placeholder.
+			return nil
 		}
-		// Loop-carried phis are member *reads* merged from side effects; their
-		// member-call variables must not be re-written at every merge point.
-		if _, isPhi := val.(*ssa.Phi); isPhi {
-			continue
+	}
+	obj, key := variable.GetMemberCall()
+	if obj == nil || key == nil {
+		return nil
+	}
+	if !c.memberAssignmentValueExists(contextInst, obj) {
+		return nil
+	}
+	keyStr := c.resolveMemberKeyString(key)
+	if keyStr == "" {
+		return nil
+	}
+	// An Undefined value with member-call variables is a write placeholder
+	// (e.g. a computed value assigned to captured members): its variables
+	// are the writes, and the direct maybeEmitMemberSet path skips Undefined,
+	// so sameMemberTarget must not suppress them.
+	if _, isUndef := val.(*ssa.Undefined); !isUndef && c.sameMemberTarget(val, obj, keyStr) {
+		return nil
+	}
+	if !c.memberAssignmentObjectAvailable(contextInst, obj) {
+		c.queuePendingMemberSet(val, resultID, obj, key, false)
+		return nil
+	}
+	if c.memberVariableSetEmitted(resultID, obj, keyStr) {
+		return nil
+	}
+	objectWasStored := c.isSSAValueStored(obj.GetId())
+	objVal, err := c.getValue(contextInst, obj.GetId())
+	if err != nil {
+		return err
+	}
+	emitSet := func() error {
+		currentObjVal := objVal
+		if c.isSSAValueStored(obj.GetId()) {
+			currentObjVal = c.loadSSAValue(obj.GetId())
 		}
-		obj, key := variable.GetMemberCall()
-		if obj == nil || key == nil {
-			continue
-		}
-		if !c.memberAssignmentValueExists(contextInst, obj) {
-			continue
-		}
-		keyStr := c.resolveMemberKeyString(key)
-		if keyStr == "" {
-			continue
-		}
-		// An Undefined value with member-call variables is a write placeholder
-		// (e.g. a computed value assigned to captured members): its variables
-		// are the writes, and the direct maybeEmitMemberSet path skips Undefined,
-		// so sameMemberTarget must not suppress them.
-		if _, isUndef := val.(*ssa.Undefined); !isUndef && c.sameMemberTarget(val, obj, keyStr) {
-			continue
-		}
-		if !c.memberAssignmentObjectAvailable(contextInst, obj) {
-			c.queuePendingMemberSet(val, resultID, obj, key, false)
-			continue
-		}
-		if c.memberVariableSetEmitted(resultID, obj, keyStr) {
-			continue
-		}
-		objectWasStored := c.isSSAValueStored(obj.GetId())
-		objVal, err := c.getValue(contextInst, obj.GetId())
+		llvmVal, err := c.valueForMemberSet(contextInst, val, resultID, true)
 		if err != nil {
 			return err
 		}
-		emitSet := func() error {
-			currentObjVal := objVal
-			if c.isSSAValueStored(obj.GetId()) {
-				currentObjVal = c.loadSSAValue(obj.GetId())
-			}
-			llvmVal, err := c.valueForMemberSet(contextInst, val, resultID, true)
-			if err != nil {
-				return err
-			}
-			c.emitRuntimeSetFieldByKey(contextInst, currentObjVal, key, keyStr, llvmVal, c.assignedSSAValue(contextInst, resultID), resultID)
-			c.markMemberVariableSetEmitted(resultID, obj, keyStr)
-			return nil
+		// Mark before emitting: resolving a self-referential key (m[x]=x after
+		// the value folded into the member placeholder) re-enters member-set
+		// emission through maybeEmitMemberSet.
+		c.markMemberVariableSetEmitted(resultID, obj, keyStr)
+		c.emitRuntimeSetFieldByKey(contextInst, currentObjVal, key, keyStr, llvmVal, c.assignedSSAValue(contextInst, resultID), resultID)
+		return nil
+	}
+	if !objectWasStored && c.isSSAValueStored(obj.GetId()) {
+		if objInst, ok := obj.(ssa.Instruction); ok && objInst != nil {
+			return c.withInstructionInsertPoint(objInst, emitSet)
 		}
-		if !objectWasStored && c.isSSAValueStored(obj.GetId()) {
-			if objInst, ok := obj.(ssa.Instruction); ok && objInst != nil {
-				if err := c.withInstructionInsertPoint(objInst, emitSet); err != nil {
-					return err
-				}
+	}
+	return emitSet()
+}
+
+// buildFoldedMemberWrites indexes #5720 folded placeholder writes by the
+// SSA block that owns the assignment's member-call variable scope.
+func (c *Compiler) buildFoldedMemberWrites(fn *ssa.Function) {
+	if c == nil || c.function == nil || fn == nil {
+		return
+	}
+	c.function.foldedMemberWrites = make(map[int64][]foldedMemberWrite)
+	c.function.foldedMemberWritesDone = true
+	for _, blockID := range collectFunctionBlockIDs(fn) {
+		val, ok := fn.GetValueById(blockID)
+		if !ok {
+			continue
+		}
+		block, ok := ssa.ToBasicBlock(val)
+		if !ok || block == nil {
+			continue
+		}
+		ids := append([]int64(nil), block.Insts...)
+		ids = append(ids, block.Phis...)
+		seen := make(map[string]struct{})
+		for _, instID := range ids {
+			instVal, ok := fn.GetValueById(instID)
+			if !ok || instVal == nil {
 				continue
 			}
+			inst := instVal
+			if instr, ok := inst.(ssa.Instruction); ok && instr.IsLazy() {
+				if self := instr.Self(); self != nil {
+					if materialized, ok := self.(ssa.Value); ok && materialized != nil {
+						inst = materialized
+					}
+				}
+			}
+			valObj, ok := inst.(ssa.Value)
+			if !ok {
+				continue
+			}
+			u, ok := valObj.(*ssa.Undefined)
+			if !ok || u == nil {
+				continue
+			}
+			for _, variable := range u.GetAllVariables() {
+				if variable == nil || !variable.IsMemberCall() {
+					continue
+				}
+				scopeBlock := ssa.GetBlockByScope(variable.GetScope())
+				if scopeBlock == nil || scopeBlock.GetId() <= 0 {
+					continue
+				}
+				if scopeBlock.GetFunc() != nil && fn.GetId() != 0 && scopeBlock.GetFunc().GetId() != fn.GetId() {
+					continue
+				}
+				key := fmt.Sprintf("%d:%d:%s", u.GetId(), scopeBlock.GetId(), variable.GetName())
+				if _, ok := seen[key]; ok {
+					continue
+				}
+				seen[key] = struct{}{}
+				targetID := scopeBlock.GetId()
+				c.function.foldedMemberWrites[targetID] = append(c.function.foldedMemberWrites[targetID], foldedMemberWrite{
+					value:    u,
+					resultID: u.GetId(),
+					variable: variable,
+				})
+			}
 		}
-		if err := emitSet(); err != nil {
+	}
+	for _, writes := range c.function.foldedMemberWrites {
+		sort.SliceStable(writes, func(i, j int) bool {
+			if writes[i].resultID != writes[j].resultID {
+				return writes[i].resultID < writes[j].resultID
+			}
+			return writes[i].variable.GetName() < writes[j].variable.GetName()
+		})
+	}
+}
+
+// emitFoldedMemberWritesForBlock flushes folded loop-variable member writes
+// in the block that actually executes the assignment.
+func (c *Compiler) emitFoldedMemberWritesForBlock(fn *ssa.Function, blockID int64, contextInst ssa.Instruction) error {
+	if c == nil || c.function == nil || fn == nil || blockID <= 0 {
+		return nil
+	}
+	if !c.function.foldedMemberWritesDone {
+		c.buildFoldedMemberWrites(fn)
+	}
+	writes := c.function.foldedMemberWrites[blockID]
+	if len(writes) == 0 {
+		return nil
+	}
+	for _, write := range writes {
+		if err := c.emitAssignedMemberVariableSet(contextInst, write.value, write.resultID, write.variable); err != nil {
 			return err
 		}
 	}
@@ -1805,6 +2025,7 @@ func (c *Compiler) memberDynamicReadReady(contextInst ssa.Instruction, member ss
 	if nameObj := c.memberObjectFromValueName(member); nameObj != nil && (obj == nil || nameObj.GetId() != obj.GetId()) {
 		obj = nameObj
 	}
+	obj = c.memberObjectForContext(contextInst, obj)
 	if c.memberValueAvailableAt(fn, contextInst, obj) && c.memberValueAvailableAt(fn, contextInst, key) {
 		return true
 	}

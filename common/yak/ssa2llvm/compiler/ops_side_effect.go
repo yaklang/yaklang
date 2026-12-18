@@ -275,36 +275,60 @@ func (c *Compiler) memberCellFromSideEffectName(inst *ssa.SideEffect) (ssa.Value
 	if fn == nil {
 		return nil, "", false
 	}
-	name := inst.GetName()
-	if len(name) < 4 || name[0] != '#' {
-		return nil, "", false
+	// #5720 records the callee-side free-value prefix in GetName()
+	// (e.g. `#1664.project_name`) and later remaps the verbose name to the
+	// caller's object id (`#1094.project_name`). Prefer the verbose/assigned
+	// name so a member side effect owned by this frame reads the mutated
+	// runtime field instead of falling through to closure-scalar lowering.
+	candidates := make([]string, 0, 4)
+	seen := make(map[string]struct{}, 4)
+	appendName := func(name string) {
+		if name == "" {
+			return
+		}
+		if _, ok := seen[name]; ok {
+			return
+		}
+		seen[name] = struct{}{}
+		candidates = append(candidates, name)
 	}
-	dot := strings.LastIndex(name, ".")
-	if dot <= 1 || dot+1 >= len(name) {
-		return nil, "", false
+	appendName(inst.GetVerboseName())
+	appendName(inst.GetName())
+	for name := range inst.GetAllVariables() {
+		appendName(name)
 	}
-	field := name[dot+1:]
-	objID, err := strconv.ParseInt(name[1:dot], 10, 64)
-	if err != nil || objID <= 0 || objID == inst.GetId() {
-		return nil, "", false
+	for _, name := range candidates {
+		if len(name) < 4 || name[0] != '#' {
+			continue
+		}
+		dot := strings.LastIndex(name, ".")
+		if dot <= 1 || dot+1 >= len(name) {
+			continue
+		}
+		field := name[dot+1:]
+		objID, err := strconv.ParseInt(name[1:dot], 10, 64)
+		if err != nil || objID <= 0 || objID == inst.GetId() {
+			continue
+		}
+		obj, ok := fn.GetValueById(objID)
+		if !ok || obj == nil {
+			continue
+		}
+		// Only a field of an object this function owns can be materialized here.
+		// A foreign object sends getValue through the cross-function side-effect
+		// lookup and back into this function.
+		if objFn := obj.GetFunc(); objFn == nil || objFn.GetId() != fn.GetId() {
+			continue
+		}
+		if !c.valueHasLocalDependency(fn, obj) {
+			continue
+		}
+		if _, isEffect := obj.(*ssa.SideEffect); isEffect {
+			continue
+		}
+		return obj, field, true
 	}
-	obj, ok := fn.GetValueById(objID)
-	if !ok || obj == nil {
-		return nil, "", false
-	}
-	// Only a field of an object this function owns can be materialized here.
-	// A foreign object sends getValue through the cross-function side-effect
-	// lookup and back into this function.
-	if objFn := obj.GetFunc(); objFn == nil || objFn.GetId() != fn.GetId() {
-		return nil, "", false
-	}
-	if !c.valueHasLocalDependency(fn, obj) {
-		return nil, "", false
-	}
-	if _, isEffect := obj.(*ssa.SideEffect); isEffect {
-		return nil, "", false
-	}
-	return obj, field, true
+	return nil, "", false
 }
 
 func (c *Compiler) compileSideEffectInstruction(inst *ssa.SideEffect) error {

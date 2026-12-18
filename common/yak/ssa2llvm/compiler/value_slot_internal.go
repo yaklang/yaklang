@@ -145,6 +145,15 @@ func (c *Compiler) hasValueSlot(id int64) bool {
 }
 
 func (c *Compiler) loadSSAValue(id int64) llvm.Value {
+	if c != nil && c.function != nil && len(c.function.weakPhiAliases) > 0 {
+		for depth := 0; depth < 16; depth++ {
+			alias, ok := c.function.weakPhiAliases[id]
+			if !ok || alias <= 0 || alias == id {
+				break
+			}
+			id = alias
+		}
+	}
 	if c != nil && c.function != nil && c.function.redirectedSlots != nil {
 		if src, ok := c.function.redirectedSlots[id]; ok {
 			if ptr, ok := c.redirectedSlotPtr(id, src); ok && !ptr.IsNil() {

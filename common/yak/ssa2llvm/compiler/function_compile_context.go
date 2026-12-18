@@ -51,6 +51,11 @@ type functionCompileContext struct {
 	compiledBlocks map[int64]struct{}
 	valueSlots     map[int64]llvm.Value
 	storedValues   map[int64]struct{}
+	// weakPhiAliases maps a sequential weak-update Phi (prior value plus a
+	// side effect in the same block) to the edge that carries the value after
+	// the call. Such a Phi is not a CFG merge and has no predecessor edges to
+	// store, so reads resolve the aliased side effect at the use site.
+	weakPhiAliases map[int64]int64
 	// freeValuePointers maps a closure free-value parameter id to the slot
 	// pointer captured at closure creation. Reads/writes of by-reference free
 	// values go through this pointer so mutable captures persist across calls
@@ -105,6 +110,12 @@ type functionCompileContext struct {
 	switchHandlers       map[int64]*switchHandlerInfo
 	pendingMemberSets    map[string]pendingMemberSet
 	pendingMemberSetKeys []string
+	// foldedMemberWrites maps an SSA block id to member writes whose value
+	// was folded into a placeholder parked in another block by #5720. The
+	// member-call variable's scope identifies the block where the assignment
+	// actually executes (loop body, if branch, ...).
+	foldedMemberWrites     map[int64][]foldedMemberWrite
+	foldedMemberWritesDone bool
 
 	// deferGuardSlots maps a deferred instruction id to an entry-block slot.
 	// The slot is 0 until the block that contained the defer statement stores 1.
@@ -130,6 +141,12 @@ type pendingMemberSet struct {
 	obj      ssa.Value
 	key      ssa.Value
 	direct   bool
+}
+
+type foldedMemberWrite struct {
+	value    ssa.Value
+	resultID int64
+	variable *ssa.Variable
 }
 
 func newFunctionCompileContext(fn *ssa.Function) *functionCompileContext {
