@@ -42,8 +42,56 @@ on:
         default: ''
 
 jobs:
+  build:
+    name: Build CLI and runtime assets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    steps:
+    - name: Check out code
+      uses: actions/checkout@v3
+      with:
+        # A manual dispatch has no pull request head. checkout_ref lets the same
+        # job run a base ref (main) with the same runner and archive build.
+        ref: ${{ inputs.checkout_ref || github.event.pull_request.head.sha }}
+
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: '1.26.5'
+        cache: false
+      id: go
+
+    - name: Install build dependencies
+      run: |
+        sudo bash common/yak/ssa2llvm/scripts/install_deps_ubuntu.sh
+
+    - name: Patch Go runtime text section lookup
+      run: bash common/yak/ssa2llvm/scripts/patch_go_runtime.sh
+
+    - name: Init Module
+      run: go mod tidy
+
+    - name: Build CLI and embedded runtime assets
+      # The embedded libyak.a/crt/libc assets are gitignored (generated), and
+      # the CLI embeds them, so build the whole self-contained CLI up front.
+      run: |
+        mkdir -p build/tools
+        bash common/yak/ssa2llvm/scripts/build_cli.sh -o build/tools/ssa2llvm
+
+    - name: Upload CLI and generated runtime artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: ssa2llvm-toolchain
+        retention-days: 1
+        if-no-files-found: error
+        path: |
+          build/tools/ssa2llvm
+          common/yak/ssa2llvm/runtime/embed/assets
+
   test:
     name: Test
+    needs: build
     # The embedded LLVM 18.1.3 archives reference glibc 2.38+ symbols
     # (__isoc23_*, arc4random). Noble ships glibc 2.39; jammy's 2.35 cannot link
     # them, and falling back to the distro LLVM would reintroduce the system
@@ -85,13 +133,21 @@ jobs:
     - name: Init Module
       run: go mod tidy
 
-    - name: Build CLI and embedded runtime assets
-      # The embedded libyak.a/crt/libc assets are gitignored (generated), and
-      # the CLI embeds them, so build the whole self-contained CLI up front:
-      # later test builds reuse the Go build cache and EnsureRuntimeArchive
-      # sees a fresh runtime/libyak.a.
+    - name: Download prebuilt CLI and runtime artifacts
+      uses: actions/download-artifact@v4
+      with:
+        name: ssa2llvm-toolchain
+        path: .
+
+    - name: Prepare prebuilt test toolchain
+      # The artifact download does not preserve executable bits. The runtime
+      # archive restored after checkout is refreshed from the embedded assets
+      # so EnsureRuntimeArchive treats it as newer than the runtime sources.
       run: |
-        bash common/yak/ssa2llvm/scripts/build_cli.sh -o build/tools/ssa2llvm
+        chmod +x build/tools/ssa2llvm
+        cp common/yak/ssa2llvm/runtime/embed/assets/libyak.a \
+           common/yak/ssa2llvm/runtime/libyak.a
+        echo "SSA2LLVM_CLI_PATH=$GITHUB_WORKSPACE/build/tools/ssa2llvm" >> "$GITHUB_ENV"
 
     - name: Test
       # -x is intentionally NOT passed: it prints every external command and is
