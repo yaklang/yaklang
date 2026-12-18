@@ -1167,7 +1167,7 @@ case "setfiles":
     if err != nil {
         return
     }
-    err = page.Upload(target, value)
+    err = page.SetFiles(target, value)
     if err != nil {
         operationError("set %v upload file %v failed: %v", target, value, err)
         return

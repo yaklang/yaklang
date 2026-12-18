@@ -65,6 +65,13 @@ type feedbackFixturePage struct {
 	snapshots  int
 	waits      int
 	waitBudget []float64
+	fileTarget string
+	files      []string
+}
+
+func (p *feedbackFixturePage) SetFiles(target string, files ...string) error {
+	p.fileTarget, p.files = target, files
+	return nil
 }
 
 func (p *feedbackFixturePage) GetPendingDialog() (*browser.JavaScriptDialog, bool) {
@@ -180,4 +187,22 @@ func TestBrowserOpenPlainTextDoesNotWaitForInteractiveElements(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBrowserSetFilesUsesPageAPI(t *testing.T) {
+	page := &feedbackFixturePage{}
+	exports := make(map[string]any)
+	for name, value := range browser.Exports {
+		exports[name] = value
+	}
+	exports["Get"] = func(...browser.BrowserOption) (*feedbackFixtureBrowser, error) {
+		return &feedbackFixtureBrowser{page: page}, nil
+	}
+	path := "/tmp/文章配图 01.png"
+	result, _ := executeFixtureScript(t, "yakscriptforai/browser/use_browser.yak", aitool.InvokeParams{
+		"op": "setfiles", "target": "#cover", "value": path, "session": "draft",
+	}, map[string]any{"browser": exports})
+	require.Equal(t, "completed", utils.InterfaceToGeneralMap(result)["operation_status"])
+	require.Equal(t, "#cover", page.fileTarget)
+	require.Equal(t, []string{path}, page.files)
 }
