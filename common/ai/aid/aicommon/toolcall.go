@@ -150,6 +150,7 @@ type ToolCaller struct {
 
 	intervalReviewHandler  func(ctx context.Context, tool *aitool.Tool, params aitool.InvokeParams, stdoutSnapshot, stderrSnapshot []byte, callExpectations string) (bool, error)
 	intervalReviewDuration time.Duration // interval duration for review, default is DefaultToolCallIntervalReviewDuration
+	intervalReviewWait     toolReviewWait
 
 	reviewReconsiderHandler func(context.Context, *aitool.Tool, aitool.InvokeParams, aitool.InvokeParams) string
 

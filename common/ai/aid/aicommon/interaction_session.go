@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/yaklang/yaklang/common/ai/aid/aitool"
 	"github.com/yaklang/yaklang/common/ai/aid/interaction"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
@@ -240,10 +241,13 @@ func (c *Config) RequestClarification(ctx context.Context, taskID string, questi
 }
 
 // requestToolQuestion returns the validated submission to the invoking tool.
-// A dismissed question has no submission.
+// A dismissed question has no submission. An explicit form skip maps to an MCP decline.
 func (c *Config) requestToolQuestion(ctx context.Context, taskID string, request interaction.QuestionRequest) (*interaction.Submission, error) {
 	request.ReplyTo.Kind = interaction.ReplyToTool
 	result, err := c.requestClarification(ctx, taskID, request, true, 0)
+	if request.Form != nil && result.state == "skipped" {
+		return nil, aitool.ErrFormSkipped
+	}
 	return result.submission, err
 }
 
@@ -329,7 +333,11 @@ func (c *Config) requestClarification(ctx context.Context, taskID string, reques
 	}
 	select {
 	case <-ctx.Done():
-		_ = c.UpdateQuestion(request.ID, "cancel")
+		operation := "cancel"
+		if ctx.Err() == context.DeadlineExceeded {
+			operation = "expire"
+		}
+		_ = c.UpdateQuestion(request.ID, operation)
 		return clarificationResult{}, ctx.Err()
 	case <-done:
 		s.mu.Lock()
@@ -375,7 +383,8 @@ func (c *Config) UpdateQuestion(id, operation string) error {
 	if q == nil {
 		return fmt.Errorf("question request does not belong to this session")
 	}
-	if q.Request.State == "submitted" || q.Request.State == "skipped" || q.Request.State == "cancelled" {
+	if q.Request.State == "submitted" || q.Request.State == "skipped" || q.Request.State == "cancelled" ||
+		(q.Request.Mode == "blocking" && q.Request.State == "expired") {
 		return nil
 	}
 	next := *q
@@ -387,7 +396,10 @@ func (c *Config) UpdateQuestion(id, operation string) error {
 			next.Request.State = "pending"
 		}
 	case "expire":
-		if q.Request.State != "pending" || q.Request.Touched || q.Request.Deadline == 0 || time.Now().UnixMilli() < q.Request.Deadline {
+		// A tool's own deadline ends its waiter even after an option was touched.
+		// A client cannot end a blocking wait by submitting an early expiry.
+		timedOut := q.Request.Mode == "blocking" && q.ctx != nil && q.ctx.Err() == context.DeadlineExceeded
+		if !timedOut && (q.Request.State != "pending" || q.Request.Touched || q.Request.Deadline == 0 || time.Now().UnixMilli() < q.Request.Deadline) {
 			return nil
 		}
 		next.Request.State = "expired"
@@ -477,7 +489,8 @@ func (c *Config) AcceptQuestionAnswer(event *ypb.AIInputEvent, deliver func(stri
 	if q.Request.State == "submitted" {
 		return fmt.Errorf("question already answered")
 	}
-	if q.Request.State == "skipped" || q.Request.State == "cancelled" {
+	if q.Request.State == "skipped" || q.Request.State == "cancelled" ||
+		(q.Request.Mode == "blocking" && q.Request.State == "expired") {
 		return fmt.Errorf("question is already closed")
 	}
 	if q.Request.ReplyTo.Kind != interaction.ReplyToConversation && q.Request.ReplyTo.Kind != interaction.ReplyToTool {
