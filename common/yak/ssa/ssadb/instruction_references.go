@@ -6,6 +6,7 @@ import (
 	"sort"
 
 	"github.com/yaklang/gorm"
+	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
 )
 
@@ -20,7 +21,7 @@ func RemapProgramInstructionRows(db *gorm.DB, program string, targets map[int64]
 		return utils.Error("missing program database for instruction deletion")
 	}
 	err := utils.GormTransaction(db, func(tx *gorm.DB) error {
-		if isSQLiteDB(tx) {
+		if schema.IsSQLite(tx) {
 			restore, err := limitSQLiteWriteCache(tx.CommonDB())
 			if err != nil {
 				return err
@@ -149,7 +150,7 @@ func (c instructionReference) remap(tx *gorm.DB, program string, targets map[int
 	}
 	// Staged SQLite builds suspend non-unique indexes until publication.
 	// Restore the lookup index here, before probing the replacement rows.
-	if isSQLiteDB(tx) && c.table == TableIrIndices && c.field == "value_id" {
+	if schema.IsSQLite(tx) && c.table == TableIrIndices && c.field == "value_id" {
 		if err := nativeExec(tx, "CREATE INDEX IF NOT EXISTS idx_ir_indices_program_value ON "+TableIrIndices+" (program_name, value_id)"); err != nil {
 			return err
 		}

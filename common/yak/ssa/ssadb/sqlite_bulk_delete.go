@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/yaklang/gorm"
+	"github.com/yaklang/yaklang/common/schema"
 )
 
 // Deprecated: use WithSQLiteBulkDelete to configure the connection running the delete.
@@ -19,7 +20,7 @@ func BeginSQLiteSingleConn(db *gorm.DB) func() { return func() {} }
 // WithSQLiteBulkDelete runs cleanup in one transaction on a private connection.
 // Restoration uses a fresh context even when the compile was cancelled.
 func WithSQLiteBulkDelete(ctx context.Context, db *gorm.DB, run func(*gorm.DB) error) (err error) {
-	if !isSQLiteDB(db) {
+	if !schema.IsSQLite(db) {
 		return run(db)
 	}
 	pool, ok := db.CommonDB().(*sql.DB)

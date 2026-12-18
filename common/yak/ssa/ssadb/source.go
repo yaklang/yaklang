@@ -303,6 +303,6 @@ func (irSource *IrSource) BeforeSave(tx *gorm.DB) error {
 		irSource.FolderPath = "/"
 	}
 	// Strip NUL bytes from string fields (PostgreSQL rejects them at protocol level)
-	sanitizeStructStringsForPG(irSource)
+	sanitizePersistedStrings(irSource)
 	return nil
 }

@@ -16,7 +16,7 @@ func setupUpsertDB(t *testing.T) *gorm.DB {
 	t.Cleanup(func() { _ = db.Close() })
 	EnsureDBOpCallbacks(db)
 	require.NoError(t, db.AutoMigrate(&IrCode{}).Error)
-	patchIrCodeIndex(db)
+	ensureIRIndexesForTest(t, db)
 	return db
 }
 

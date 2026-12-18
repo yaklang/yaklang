@@ -2,190 +2,189 @@ package ssadb
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/yaklang/gorm"
+	"github.com/yaklang/yaklang/common/schema"
 )
 
-// IndexSpec describes one index in dialect-neutral terms. Callers describe
-// intent (columns, optional expression, uniqueness, predicate) and EnsureIndex
-// renders the SQL the active database accepts.
+// Index names. The table version is part of every unique-key name because
+// SQLite index names are unique for the whole database, not per table: a
+// database upgraded from the pre-v2 schema may still own a legacy index name.
+const (
+	irCodesUniqueIndex         = "ux_ir_codes_program_code"
+	irCodesProgramOpcodeIndex  = "idx_ir_codes_program_opcode"
+	irCodesOpcodeCoveringIndex = "idx_ir_codes_program_opcode_code"
+	irIndicesProgramValueIndex = "idx_ir_indices_program_value"
+	irNamePoolProgramNameIndex = "idx_ir_name_pool_program_name_name"
+	// irTypeUniqueIndex is the conflict target every type write upserts on.
+	irTypeUniqueIndex = "ux_ir_types_v2_program_type"
+	// irOffsetsUniqueIndex treats a NULL variable name as the empty string, so
+	// a repeated offset INSERT collides instead of duplicating the row.
+	irOffsetsUniqueIndex = "ux_ir_offsets_v2_program_value_file_range"
+)
+
+// IndexSpec describes one index in dialect-neutral terms.
 type IndexSpec struct {
-	Name        string
-	Table       string
-	Columns     []string
+	Name    string
+	Table   string
+	Columns []string
+	// Expressions are bare key expressions such as COALESCE(variable_name, '').
 	Expressions []string
 	Unique      bool
-	Where       string
-	// Prefixes bounds a column's key length on MySQL. GORM maps an untagged
-	// string to VARCHAR(255) on MySQL, and three of them plus the COALESCE
-	// expression in the offsets index exceed the 3072-byte InnoDB key limit.
+	// Where makes the index partial on the dialects that support it.
+	Where string
+	// Prefixes bounds a key part on MySQL (InnoDB caps a key at 3072 bytes).
 	Prefixes map[string]int
+	// Required marks the key a write path upserts on. Without it the store
+	// cannot serve writes, so a failure is reported instead of logged.
+	Required bool
 }
 
-// BuildIndexDDL renders the CREATE INDEX statement for db.
-func (s IndexSpec) BuildIndexDDL(db *gorm.DB) (string, error) {
-	if s.Name == "" {
-		return "", fmt.Errorf("index name is required")
-	}
-	if s.Table == "" {
-		return "", fmt.Errorf("index table is required")
-	}
-
-	kind := dialectOf(db)
-	var parts []string
-	for _, column := range s.Columns {
-		if column == "" {
-			return "", fmt.Errorf("index %s has an empty column", s.Name)
-		}
-		part := QuoteIdent(db, column)
-		if kind == sqlDialectMySQL {
-			if prefix := s.Prefixes[column]; prefix > 0 {
-				part += fmt.Sprintf("(%d)", prefix)
-			}
-		}
-		parts = append(parts, part)
-	}
-	for _, expression := range s.Expressions {
-		if expression == "" {
-			return "", fmt.Errorf("index %s has an empty expression", s.Name)
-		}
-		if !supportsExpressionIndex(kind) {
-			return "", fmt.Errorf("dialect %s does not support expression index %s", kind, s.Name)
-		}
-		if kind == sqlDialectMySQL {
-			// MySQL functional key parts need one pair of parentheses around
-			// the expression; BuildIndexDDL's outer pair is the key list.
-			// The rendered form is: (column, (COALESCE(column, ''))).
-			parts = append(parts, "("+expression+")")
-			continue
-		}
-		parts = append(parts, expression)
-	}
-	if len(parts) == 0 {
-		return "", fmt.Errorf("index %s has no columns", s.Name)
-	}
-
-	var b strings.Builder
-	b.WriteString("CREATE ")
-	if s.Unique {
-		b.WriteString("UNIQUE ")
-	}
-	b.WriteString("INDEX ")
-	if supportsIfNotExists(kind) {
-		b.WriteString("IF NOT EXISTS ")
-	}
-	b.WriteString(QuoteIdent(db, s.Name))
-	b.WriteString(" ON ")
-	b.WriteString(QuoteIdent(db, s.Table))
-	b.WriteString(" (")
-	b.WriteString(strings.Join(parts, ", "))
-	b.WriteString(")")
-
-	if s.Where != "" && supportsPartialIndex(kind) {
-		b.WriteString(" WHERE ")
-		b.WriteString(s.Where)
-	}
-	return b.String(), nil
+// keyList renders the key parts without quoting, for the DM catalog comparison
+// and its CREATE INDEX, which both use bare identifiers.
+func (s IndexSpec) keyList() string {
+	return strings.Join(append(append([]string{}, s.Columns...), s.Expressions...), ",")
 }
 
-// EnsureIndex creates spec when an index of that name does not exist. It
-// intentionally leaves duplicate-key failures to the caller: SSA index
-// maintenance logs the failure instead of deleting rows.
-func EnsureIndex(db *gorm.DB, spec IndexSpec) error {
-	if db == nil {
-		return fmt.Errorf("nil database")
+// irIndexSpecs is the only index list for the IR tables. The regular install
+// path and the DM installer both consume it, so the two cannot drift.
+func irIndexSpecs() []IndexSpec {
+	return []IndexSpec{
+		{Name: irCodesUniqueIndex, Table: TableIrCodes, Columns: []string{"program_name", "code_id"}, Unique: true, Required: true},
+		{Name: irTypeUniqueIndex, Table: TableIrTypes, Columns: []string{"program_name", "type_id"}, Unique: true, Required: true},
+		{
+			// A NULL and an empty variable name are the same offset, so the key
+			// coalesces them. ir_offsets_v2 is a new table: the key is built on
+			// an empty table and never has to be upgraded in place.
+			Name:        irOffsetsUniqueIndex,
+			Table:       TableIrOffsets,
+			Columns:     []string{"program_name", "value_id", "file_hash", "start_offset", "end_offset"},
+			Expressions: []string{"COALESCE(variable_name, '')"},
+			Unique:      true,
+			Required:    true,
+			// MySQL counts program_name and file_hash as VARCHAR(255); with the
+			// expression the full key would exceed the 3072-byte InnoDB limit.
+			Prefixes: map[string]int{"program_name": 191, "file_hash": 64},
+		},
+		{Name: irCodesProgramOpcodeIndex, Table: TableIrCodes, Columns: []string{"program_name", "opcode"}},
+		{
+			// Covering index for "SELECT code_id WHERE program_name=? AND opcode
+			// IN (...)": without code_id in the key every match needs a heap
+			// fetch. Measured on a 509k-instruction program, 188k rows cost
+			// 24,606 buffer reads and 65ms locally, 25,823 reads and 2.1s on the
+			// production store; the index-only scan reads 930 buffers (25.5ms).
+			// Partial on the predicate every read carries; backends without
+			// partial indexes create the same key in full.
+			Name:    irCodesOpcodeCoveringIndex,
+			Table:   TableIrCodes,
+			Columns: []string{"program_name", "opcode", "code_id"},
+			Where:   "deleted_at IS NULL",
+		},
+		{Name: irIndicesProgramValueIndex, Table: TableIrIndices, Columns: []string{"program_name", "value_id"}},
+		{Name: irNamePoolProgramNameIndex, Table: TableIrNamePool, Columns: []string{"program_name", "name"}},
+
+		// Relational memory analysis facts: the unique keys are upsert targets,
+		// the rest back the per-program scans.
+		{Name: uxIrMemObjectsProgObj, Table: TableIrMemObjects, Columns: []string{"program_name", "object_id"}, Unique: true, Required: true},
+		{Name: idxIrMemObjectsKind, Table: TableIrMemObjects, Columns: []string{"program_name", "kind"}},
+		{Name: idxIrMemObjectsFunc, Table: TableIrMemObjects, Columns: []string{"program_name", "func_id"}},
+		{Name: uxIrMemOpsProgSiteOrd, Table: TableIrMemOps, Columns: []string{"program_name", "site_id", "op_kind", "arg_ordinal"}, Unique: true, Required: true},
+		{Name: idxIrMemOpsKind, Table: TableIrMemOps, Columns: []string{"program_name", "op_kind"}},
+		{Name: idxIrMemOpsTarget, Table: TableIrMemOps, Columns: []string{"program_name", "target_id"}},
+		{Name: idxIrMemOpsFunc, Table: TableIrMemOps, Columns: []string{"program_name", "func_id"}},
+		{Name: uxIrAliasEdgesProgEdge, Table: TableIrAliasEdges, Columns: []string{"program_name", "dst_id", "src_id", "edge_kind", "const_offset"}, Unique: true, Required: true},
+		{Name: idxIrAliasEdgesDst, Table: TableIrAliasEdges, Columns: []string{"program_name", "dst_id"}},
+		{Name: idxIrAliasEdgesSrc, Table: TableIrAliasEdges, Columns: []string{"program_name", "src_id"}},
+		{Name: idxIrAliasEdgesFunc, Table: TableIrAliasEdges, Columns: []string{"program_name", "func_id"}},
 	}
-	if !db.HasTable(spec.Table) {
-		// A partially migrated or legacy database may not carry every IR
-		// table. There is nothing to index yet, and HasIndex would log a
-		// missing-table error for a condition the caller already tolerates.
+}
+
+// EnsureIrTypeIndexesForTest installs the type conflict target on a bare test
+// database that migrated IrType directly. The ssa package's persistence tests
+// build that minimal schema instead of opening a full store, so the helper has
+// to stay exported; it installs only the key those writes upsert on.
+func EnsureIrTypeIndexesForTest(db *gorm.DB) error {
+	return EnsureIndex(db, IndexSpec{
+		Name:     irTypeUniqueIndex,
+		Table:    TableIrTypes,
+		Columns:  []string{"program_name", "type_id"},
+		Unique:   true,
+		Required: true,
+	})
+}
+
+// ensureIRIndexes installs every IR index. A missing required key is reported
+// through ErrRequiredSchemaPatch: the store cannot serve writes without it, so
+// the open fails instead of breaking late inside a compile. Duplicate rows that
+// block a key are never deleted here; the operator resolves them.
+func ensureIRIndexes(db *gorm.DB) error {
+	if db == nil || db.Dialect() == nil {
+		return fmt.Errorf("ensure IR indexes: no database")
+	}
+	// A backend with its own installer owns every index decision; the template
+	// below never asks which backend it is running on.
+	if installer, ok := indexDialectFor(db).(indexSetInstaller); ok {
+		if err := installer.InstallIndexSet(db); err != nil {
+			return fmt.Errorf("%w: install DM IR indexes: %v", schema.ErrRequiredSchemaPatch, err)
+		}
 		return nil
 	}
-	if hasNamedIndex(db, spec.Table, spec.Name) {
-		return nil
+	var required []error
+	for _, spec := range append(irIndexSpecs(), irSearchIndexes()...) {
+		err := EnsureIndex(db, spec)
+		switch {
+		case err == nil:
+		case spec.Required:
+			required = append(required, fmt.Errorf("%w: %w", schema.ErrRequiredSchemaPatch, err))
+		default:
+			log.Warnf("failed to add index %s: %v", spec.Name, err)
+		}
 	}
-	ddl, err := spec.BuildIndexDDL(db)
-	if err != nil {
-		return err
+	if db.HasTable(TableIrConstPool) {
+		ensureIrConstIndexes(db)
 	}
-	if err := nativeExec(db, ddl); err != nil {
-		return fmt.Errorf("create index %s on %s: %w", spec.Name, spec.Table, err)
-	}
-	return nil
+	pruneRedundantIRIndexes(db)
+	return errors.Join(required...)
 }
 
-// installDMIRIndexes installs the IR index set on DM. DM rejects a second index
-// on the same ordered columns, so equivalent indexes are reused, and an
-// equivalent non-unique index is replaced only when installing the IR
-// uniqueness invariant. Existing duplicate data fails before index removal.
+// installDMIRIndexes installs the same irIndexSpecs list on DM. DM rejects a
+// second index on the same ordered columns, so an equivalent index is reused,
+// and duplicate rows fail the install before any index is dropped.
 func installDMIRIndexes(db *gorm.DB) error {
-	type dmIndex struct {
-		name, table, columns string
-		unique               bool
-	}
-	specs := []dmIndex{
-		{"ux_ir_codes_program_code", TableIrCodes, "program_name,code_id", true},
-		{"ux_ir_offsets_program_value_file_range", TableIrOffsets, "program_name,value_id,file_hash,start_offset,end_offset,COALESCE(variable_name,'')", true},
-		{"idx_ir_codes_program_opcode", TableIrCodes, "program_name,opcode", false},
-		{irTypeUniqueIndex, TableIrTypes, "program_name,type_id", true},
-		{"idx_ir_indices_program_value", TableIrIndices, "program_name,value_id", false},
-		{"idx_ir_name_pool_program_name_name", TableIrNamePool, "program_name,name", false},
-		{uxIrMemObjectsProgObj, TableIrMemObjects, "program_name,object_id", true},
-		{idxIrMemObjectsKind, TableIrMemObjects, "program_name,kind", false},
-		{idxIrMemObjectsFunc, TableIrMemObjects, "program_name,func_id", false},
-		{uxIrMemOpsProgSiteOrd, TableIrMemOps, "program_name,site_id,op_kind,arg_ordinal", true},
-		{idxIrMemOpsKind, TableIrMemOps, "program_name,op_kind", false},
-		{idxIrMemOpsTarget, TableIrMemOps, "program_name,target_id", false},
-		{idxIrMemOpsFunc, TableIrMemOps, "program_name,func_id", false},
-		{uxIrAliasEdgesProgEdge, TableIrAliasEdges, "program_name,dst_id,src_id,edge_kind,const_offset", true},
-		{idxIrAliasEdgesDst, TableIrAliasEdges, "program_name,dst_id", false},
-		{idxIrAliasEdgesSrc, TableIrAliasEdges, "program_name,src_id", false},
-		{idxIrAliasEdgesFunc, TableIrAliasEdges, "program_name,func_id", false},
-	}
-	for _, spec := range irSearchIndexes() {
-		specs = append(specs, dmIndex{spec.Name, spec.Table, strings.Join(spec.Columns, ","), false})
-	}
-	for _, spec := range specs {
-		if db.Dialect().HasIndex(spec.table, spec.name) {
+	for _, spec := range append(irIndexSpecs(), irSearchIndexes()...) {
+		if hasNamedIndex(db, spec.Table, spec.Name) {
 			continue
 		}
-		rows, err := nativeQueryContextDB(db, nil, `SELECT I.INDEX_NAME,I.UNIQUENESS,C.COLUMN_NAME FROM ALL_INDEXES I JOIN ALL_IND_COLUMNS C ON C.INDEX_OWNER=I.OWNER AND C.INDEX_NAME=I.INDEX_NAME WHERE I.OWNER=SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AND I.TABLE_NAME=? ORDER BY I.INDEX_NAME,C.COLUMN_POSITION`, strings.ToUpper(spec.table))
+		rows, err := nativeQueryContextDB(db, nil, `SELECT I.INDEX_NAME,I.UNIQUENESS,C.COLUMN_NAME FROM ALL_INDEXES I JOIN ALL_IND_COLUMNS C ON C.INDEX_OWNER=I.OWNER AND C.INDEX_NAME=I.INDEX_NAME WHERE I.OWNER=SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AND I.TABLE_NAME=? ORDER BY I.INDEX_NAME,C.COLUMN_POSITION`, strings.ToUpper(spec.Table))
 		if err != nil {
 			return err
 		}
-		type definition struct {
-			unique  bool
-			columns []string
-		}
-		indexes := map[string]*definition{}
+		unique, columns := map[string]bool{}, map[string][]string{}
 		for rows.Next() {
-			var name, unique string
+			var name, kind string
 			var column sql.NullString
-			if err = rows.Scan(&name, &unique, &column); err != nil {
+			if err = rows.Scan(&name, &kind, &column); err != nil {
 				rows.Close()
 				return err
 			}
-			idx := indexes[name]
-			if idx == nil {
-				idx = &definition{unique: unique == "UNIQUE"}
-				indexes[name] = idx
-			}
-			idx.columns = append(idx.columns, strings.ToLower(column.String))
+			unique[name] = kind == "UNIQUE"
+			columns[name] = append(columns[name], strings.ToLower(column.String))
 		}
 		err = rows.Err()
 		rows.Close()
 		if err != nil {
 			return err
 		}
-		matched := []string{}
-		reused := false
-		for name, index := range indexes {
-			if strings.Join(index.columns, ",") != spec.columns {
+		key := spec.keyList()
+		matched, reused := []string{}, false
+		for name, parts := range columns {
+			if strings.Join(parts, ",") != key {
 				continue
 			}
-			if !spec.unique || index.unique {
+			if !spec.Unique || unique[name] {
 				reused = true
 				break
 			}
@@ -194,17 +193,17 @@ func installDMIRIndexes(db *gorm.DB) error {
 		if reused {
 			continue
 		}
-		if spec.unique {
-			var duplicates int64
-			row := nativeQueryRowContext(db, nil, "SELECT COUNT(*) FROM (SELECT "+spec.columns+" FROM "+QuoteIdent(db, spec.table)+" GROUP BY "+spec.columns+" HAVING COUNT(*)>1)")
+		if spec.Unique {
+			row := nativeQueryRowContext(db, nil, "SELECT COUNT(*) FROM (SELECT "+key+" FROM "+QuoteIdent(db, spec.Table)+" GROUP BY "+key+" HAVING COUNT(*)>1)")
 			if row == nil {
 				return sql.ErrConnDone
 			}
+			var duplicates int64
 			if err = row.Scan(&duplicates); err != nil {
 				return err
 			}
 			if duplicates > 0 {
-				return fmt.Errorf("DM IR index %s requires explicit duplicate repair", spec.name)
+				return fmt.Errorf("DM IR index %s requires explicit duplicate repair", spec.Name)
 			}
 		}
 		for _, name := range matched {
@@ -212,15 +211,15 @@ func installDMIRIndexes(db *gorm.DB) error {
 				return err
 			}
 		}
-		indexName := spec.name
+		indexName := spec.Name
 		if len(matched) > 0 {
 			indexName = matched[0]
 		}
 		kind := ""
-		if spec.unique {
+		if spec.Unique {
 			kind = "UNIQUE "
 		}
-		if err = nativeExec(db, "CREATE "+kind+"INDEX "+QuoteIdent(db, indexName)+" ON "+QuoteIdent(db, spec.table)+" ("+spec.columns+")"); err != nil {
+		if err = nativeExec(db, "CREATE "+kind+"INDEX "+QuoteIdent(db, indexName)+" ON "+QuoteIdent(db, spec.Table)+" ("+key+")"); err != nil {
 			return err
 		}
 	}

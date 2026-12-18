@@ -63,7 +63,7 @@ jobs:
       - name: Run the SSA dialect conformance test on SQLite, PostgreSQL and MySQL
         run: |
           go test -mod=readonly ./common/yak/ssa/ssadb \
-            -run '^TestSSADialectConformance$' \
+            -run '^(TestSSADialectConformance|TestIrTypeUniqueKeyMigrationAcrossDialects)$' \
             -count=1 -v -timeout=20m
         # DM is env-gated (YAK_SSA_CONFORMANCE_DM_DSN) and additionally needs
         # -tags dameng plus an isolated DM fixture; keep it out of this job.

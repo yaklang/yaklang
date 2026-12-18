@@ -58,7 +58,7 @@ func SaveIrTypeBatch(db *gorm.DB, items []*IrType) error {
 		return nil
 	}
 	if err := db.New().SaveInBatches(items, irTypeBatchChunk, "program_name", "type_id").Error; err != nil {
-		return fmt.Errorf("upsert IR type: %w", err)
+		return fmt.Errorf("upsert IR type into %s on unique key (program_name, type_id): %w", TableIrTypes, err)
 	}
 	// keep the in-process type cache warm
 	for _, it := range items {

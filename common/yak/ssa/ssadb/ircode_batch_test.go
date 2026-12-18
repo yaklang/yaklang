@@ -245,8 +245,7 @@ func TestRemovedInstructionRowsAreScopedAndAtomic(t *testing.T) {
 func TestFoldedInstructionAuxiliaryReferences(t *testing.T) {
 	db := setupIrCodeTestDB(t)
 	require.NoError(t, db.AutoMigrate(&IrIndex{}, &IrOffset{}, &IrMemObject{}, &IrMemOp{}, &IrAliasEdge{}).Error)
-	ensureIrMemIndexes(db)
-	ensureUniqueIrOffsetsIndex(db)
+	ensureIRIndexesForTest(t, db)
 	const program = "folded"
 	// ID 1 was published, but ID 2 exists only in the auxiliary writers.
 	for _, id := range []int64{1, 3, 4, 5, 6} {
@@ -287,8 +286,8 @@ func TestFoldedInstructionAuxiliaryReferences(t *testing.T) {
 	require.EqualValues(t, 15, moved[0].StartOffset)
 	require.EqualValues(t, 19, moved[0].EndOffset)
 	for _, q := range []string{
-		"SELECT 1 FROM ir_offsets WHERE program_name='other' AND value_id=2",
-		"SELECT 1 FROM ir_offsets WHERE program_name='folded' AND value_id=3 AND start_offset=8",
+		"SELECT 1 FROM " + TableIrOffsets + " WHERE program_name='other' AND value_id=2",
+		"SELECT 1 FROM " + TableIrOffsets + " WHERE program_name='folded' AND value_id=3 AND start_offset=8",
 		"SELECT 1 FROM ir_indices_v1 WHERE value_id=3 AND owner_value_id=4 AND variable_id=7",
 		"SELECT 1 FROM ir_indices_v1 WHERE value_id=4 AND scope_name='distinct'",
 		"SELECT 1 FROM ir_alias_edges_v1 WHERE src_id=3 AND dst_id=5",
