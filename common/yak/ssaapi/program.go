@@ -19,8 +19,10 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/utils/memorybudget"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssabudget"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
@@ -90,11 +92,14 @@ func resetInterRuleStateCacheThresholdForMemory() int64 {
 			return n
 		}
 	}
-	// Use installed memory, not MemAvailable: the threshold decides when the
-	// analysis drops cached Values, so deriving it from a value that moves with
-	// whatever else the machine runs makes two scans of the same project reset at
-	// different points and disagree by one structural finding.
-	avail := totalMemoryBytes()
+	// Use cgroup-constrained installed memory, not MemAvailable: the threshold
+	// decides when the analysis drops cached Values, so deriving it from a value
+	// that moves with whatever else the machine runs makes two scans of the same
+	// project reset at different points and disagree by one structural finding.
+	avail := memorybudget.Total()
+	if avail <= 0 {
+		avail = int64(totalMemoryBytes())
+	}
 	switch {
 	case avail <= 0 || avail >= 24<<30:
 		return resetInterRuleStateCacheThreshold
@@ -198,6 +203,46 @@ func (p *Program) TotalLines() int {
 		return p.irProgram.LineCount
 	}
 	return 0
+}
+
+// IRCount returns the number of IR instructions retained for this program,
+// resident plus persisted. It is the project-size input to the scan concurrency
+// budget. A program loaded from the database without a cache returns zero and
+// the caller falls back to lines×density.
+func (p *Program) IRCount() int {
+	if p == nil || p.Program == nil || p.Program.Cache == nil {
+		return 0
+	}
+	resident := p.Program.Cache.CountInstruction()
+	// Persisted instructions are normally a subset of the resident count. Only
+	// after CleanBaseline is the resident store nil and the persisted count the
+	// sole survivor, so take the larger value instead of summing (which would
+	// double-count a live cache).
+	if persisted := p.Program.Cache.InstructionPersistedCount(); persisted > resident {
+		return persisted
+	}
+	return resident
+}
+
+// EstimatedIRCount returns the measured IR when available, otherwise
+// lines×density for this program's language. Database-loaded programs have no
+// resident cache but do have LineCount, so callers must not let them contribute
+// zero to a multi-target scan budget.
+func (p *Program) EstimatedIRCount() int {
+	if ir := p.IRCount(); ir > 0 {
+		return ir
+	}
+	lines := p.TotalLines()
+	if lines <= 0 {
+		return 0
+	}
+	language := ""
+	if p.Program != nil && p.Program.Language != "" {
+		language = string(p.Program.Language)
+	} else if p.irProgram != nil {
+		language = string(p.irProgram.Language)
+	}
+	return int(float64(lines) * ssabudget.Density(language))
 }
 
 func (p *Program) GetProgramKind() ssadb.ProgramKind {

@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/yaklang/yaklang/common/utils/memorybudget"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssabudget"
 )
 
 // One concurrent compile worker is budgeted this much RAM when deriving the
@@ -38,22 +39,14 @@ func defaultCompileConcurrency() int {
 // cpuCount is GOMAXPROCS (or an explicit test value). memoryBytes 0 skips
 // the memory cap so CPU-only tests stay stable.
 func CompileConcurrencyFor(cpuCount int, memoryBytes int64) int {
-	cpu := cpuCount - 1
-	if cpu < 1 {
-		cpu = 1
+	machine := ssabudget.Machine{CPUCount: cpuCount}
+	if memoryBytes > 0 {
+		machine.MemoryBytes = memorybudget.UsableFrom(memoryBytes)
 	}
-	if memoryBytes <= 0 {
-		return cpu
-	}
-	usable := memorybudget.UsableFrom(memoryBytes)
-	memWorkers := int(usable / compileWorkerMemoryBytes)
-	if memWorkers < 1 {
-		memWorkers = 1
-	}
-	if cpu > memWorkers {
-		return memWorkers
-	}
-	return cpu
+	return ssabudget.Resolve(machine, ssabudget.Workload{
+		Stage:         ssabudget.StageCompile,
+		SlotCostBytes: compileWorkerMemoryBytes,
+	}).Concurrency
 }
 
 // DefaultCompileMemoryLimit is 80% of cgroup/host RAM, the same budget

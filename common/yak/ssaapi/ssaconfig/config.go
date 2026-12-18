@@ -163,9 +163,9 @@ func defaultSyntaxFlowScanConfig() *SyntaxFlowScanConfig {
 	return &SyntaxFlowScanConfig{
 		IgnoreLanguage: false,
 		// Leave concurrency at 0 so "unset" stays distinguishable from an
-		// explicit value. GetScanConcurrency still falls back to
-		// DefaultCPUConcurrency, but the scan may size its pool from memory
-		// when the caller never chose a worker count.
+		// explicit value. The scan budget resolver then derives the worker
+		// count; GetScanConcurrency still falls back to
+		// DefaultCPUConcurrency for callers that need a concrete value.
 		Concurrency:   0,
 		RuleWorkLimit: DefaultScanRuleWorkLimit,
 	}

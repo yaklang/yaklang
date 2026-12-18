@@ -17,6 +17,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/utils/memorybudget"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssabudget"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssareducer"
 )
@@ -254,7 +255,11 @@ func (c *Config) resolveASTBuildWindow(concurrency int) astBuildWindowDecision {
 	}
 
 	decision.slotCostBytes = astSlotCostBytes(c.GetLanguage())
-	decision.window = clampASTBuildWindow(int(decision.budgetBytes/decision.slotCostBytes), concurrency)
+	decision.window = ssabudget.Resolve(
+		ssabudget.Machine{MemoryBytes: decision.budgetBytes, CPUCount: concurrency + 1},
+		ssabudget.Workload{Stage: ssabudget.StageCompile, SlotCostBytes: decision.slotCostBytes},
+	).Concurrency
+	decision.window = clampASTBuildWindow(decision.window, concurrency)
 	return decision
 }
 
