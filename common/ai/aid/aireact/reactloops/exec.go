@@ -857,10 +857,10 @@ LOOP:
 			replacedKey := false
 			if transactionErr != nil {
 				phase, action = "request_ai", "<ai-request>"
-				// 内置免费额度用尽（429）且本轮路由仍是 aibalance free-user 时，
-				// 换成前端登录后写入 KV 的线上 Key。替换只改数据库/运行时配置，
-				// 这里不重试：下一次 LOOP 会重新解析模型快照并发起完整重试。
-				// 关键词: free-user 替换, 429 恢复, 循环级触发
+				// aibalance 模型遇到 429/401/402/403 时，尝试用前端登录后写入 KV 的 token
+				// 查取线上 Key；若查到新的 API Key，则替换全部 aibalance 类型配置。
+				// 替换只改数据库/运行时配置，这里不重试：下一次 LOOP 会重新解析模型快照并发起完整重试。
+				// 关键词: aibalance 替换, free-user 替换, 429 恢复, 循环级触发
 				replacedKey = r.replaceBuiltinFreeUserKey(transactionErr, buildInput)
 			}
 			r.recordRecoverableTurnError(iterationCount, phase, action, turnErr)

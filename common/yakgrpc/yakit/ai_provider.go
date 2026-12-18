@@ -416,6 +416,14 @@ func providerIDFromHash(hash string) int64 {
 	return int64(h.Sum64() & math.MaxInt64)
 }
 
+// IsAIBalanceModel 判断该模型配置是否为 aibalance 类型。
+func IsAIBalanceModel(model *ypb.AIModelConfig) bool {
+	if model == nil || model.Provider == nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(model.Provider.Type), aiProviderTypeAIBalance)
+}
+
 // IsBuiltinFreeUserModel 判断该模型是否仍使用内置 aibalance 的 free-user key。
 func IsBuiltinFreeUserModel(model *ypb.AIModelConfig) bool {
 	return IsBuiltinAIProvider(model) && strings.TrimSpace(model.GetProvider().GetAPIKey()) == aiProviderDefaultAPIKey
@@ -476,4 +484,47 @@ func ReplaceBuiltinFreeUserAPIKey(db *gorm.DB, apiKey string) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// ReplaceAIBalanceAPIKey 将全局配置里所有 aibalance 类型且当前 Key 与 apiKey
+// 不同的模型替换为新的 apiKey，并同步刷新运行时 tier 配置。
+// 返回实际被替换的模型列表；若无变化（无 aibalance 配置或所有 aibalance 模型
+// 已使用该 apiKey），返回空切片且不写入数据库。
+func ReplaceAIBalanceAPIKey(db *gorm.DB, apiKey string) ([]*ypb.AIModelConfig, error) {
+	apiKey = strings.TrimSpace(apiKey)
+	if apiKey == "" || apiKey == aiProviderDefaultAPIKey {
+		return nil, nil
+	}
+	cfg, err := GetAIGlobalConfig(db)
+	if err != nil || cfg == nil {
+		return nil, err
+	}
+	var replaced []*ypb.AIModelConfig
+	for _, models := range [][]*ypb.AIModelConfig{
+		cfg.GetIntelligentModels(),
+		cfg.GetLightweightModels(),
+		cfg.GetVisionModels(),
+	} {
+		for _, model := range models {
+			if !IsAIBalanceModel(model) {
+				continue
+			}
+			if strings.TrimSpace(model.GetProvider().GetAPIKey()) == apiKey {
+				continue
+			}
+			model.Provider.APIKey = apiKey
+			replaced = append(replaced, model)
+		}
+	}
+	if len(replaced) == 0 {
+		return nil, nil
+	}
+	normalized, err := SetAIGlobalConfig(db, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := ApplyAIGlobalConfig(db, normalized); err != nil {
+		return nil, err
+	}
+	return replaced, nil
 }

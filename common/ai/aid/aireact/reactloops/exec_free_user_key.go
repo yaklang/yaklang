@@ -8,8 +8,9 @@ import (
 	"github.com/yaklang/yaklang/common/log"
 )
 
-// replaceBuiltinFreeUserKey 在 provider 返回 429 且本轮 pin 住的模型仍是
-// 内置 aibalance free-user 时，把配置换成前端登录后写入 KV 的线上 Key。
+// replaceBuiltinFreeUserKey 在 provider 返回 429/401/402/403 且本轮 pin 住的模型
+// 为 aibalance 类型时，尝试用前端登录后写入 KV 的 token 查取线上 Key；若查到与
+// 当前配置不同的新 API Key，则替换全部 aibalance 类型配置。
 //
 // 这里刻意不做重试：替换只改数据库与运行时 tier 配置，exec 主循环本来就会
 // 把这一轮记为 recoverable error 并 continue LOOP，下一轮重新
@@ -17,7 +18,7 @@ import (
 //
 // 替换成功后发出 EVENT_TYPE_AI_API_KEY_REPLACED，让用户明确知道
 // 系统改动了 AI 配置，而不是静默换 Key。
-// 关键词: free-user 替换, 429 恢复, 循环级触发, 配置变更事件
+// 关键词: aibalance 替换, free-user 替换, 429 恢复, 循环级触发, 配置变更事件
 func (r *ReActLoop) replaceBuiltinFreeUserKey(err error, input *loopPromptBuildInput) bool {
 	if r == nil || err == nil || input == nil || input.aiBinding == nil {
 		return false
@@ -25,7 +26,7 @@ func (r *ReActLoop) replaceBuiltinFreeUserKey(err error, input *loopPromptBuildI
 	pinned := input.aiBinding.ModelConfig
 	replaced, replaceErr := aicommon.ReplaceBuiltinFreeUserAPIKeyForPinnedModel(r.recoveryContext(), err, pinned)
 	if replaceErr != nil {
-		log.Warnf("replace builtin free-user api key failed: %v", replaceErr)
+		log.Warnf("replace aibalance api key failed: %v", replaceErr)
 		return false
 	}
 	if len(replaced) == 0 {

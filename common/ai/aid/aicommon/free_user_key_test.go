@@ -29,6 +29,7 @@ type freeUserKeyTestEnv struct {
 	mu        sync.Mutex
 	authSeen  []string
 	tokens    []string
+	fetchKey  string
 	fetchErr  error
 	fetchedAt []time.Time
 }
@@ -41,7 +42,7 @@ func newFreeUserKeyTestEnv(t *testing.T) *freeUserKeyTestEnv {
 	configtest.RequirePristine(t, db, nil)
 	require.NoError(t, db.AutoMigrate(&schema.GeneralStorage{}).Error)
 
-	env := &freeUserKeyTestEnv{db: db}
+	env := &freeUserKeyTestEnv{db: db, fetchKey: "user-paid-key"}
 	t.Cleanup(env.restoreSeams(t))
 
 	previousCached := yakit.GetCachedAIGlobalConfig()
@@ -61,16 +62,23 @@ func (e *freeUserKeyTestEnv) restoreSeams(t *testing.T) func() {
 		e.tokens = append(e.tokens, token)
 		e.fetchedAt = append(e.fetchedAt, time.Now())
 		fetchErr := e.fetchErr
+		fetchKey := e.fetchKey
 		e.mu.Unlock()
 		if fetchErr != nil {
 			return "", fetchErr
 		}
-		return "user-paid-key", nil
+		return fetchKey, nil
 	})
 	return func() {
 		restoreFetch()
 		restoreDatabase()
 	}
+}
+
+func (e *freeUserKeyTestEnv) setFetchKey(key string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.fetchKey = key
 }
 
 func (e *freeUserKeyTestEnv) setFetchError(err error) {
@@ -153,10 +161,6 @@ func TestFreeUserAPIKeyReplacementRegression(t *testing.T) {
 			Provider:  &ypb.ThirdPartyApplicationConfig{Type: "openai", APIKey: "own-key"},
 			ModelName: "gpt-x",
 		}
-		ownAIBalanceModel := &ypb.AIModelConfig{
-			Provider:  &ypb.ThirdPartyApplicationConfig{Type: "aibalance", APIKey: "own-aibalance-key"},
-			ModelName: "own-light",
-		}
 		for _, tc := range []struct {
 			name  string
 			err   error
@@ -164,8 +168,7 @@ func TestFreeUserAPIKeyReplacementRegression(t *testing.T) {
 		}{
 			{"网络错误", utils.Error("dial tcp: i/o timeout"), freeModel},
 			{"500", &AIHTTPStatusError{StatusCode: http.StatusInternalServerError}, freeModel},
-			{"pin 的是自家 Key", status429, openAIModel},
-			{"pin 的是自有 aibalance Key", status429, ownAIBalanceModel},
+			{"pin 的是非 aibalance provider", status429, openAIModel},
 			{"pin 为空", status429, nil},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -180,7 +183,7 @@ func TestFreeUserAPIKeyReplacementRegression(t *testing.T) {
 		require.True(t, needs, "条件不满足时不能修改任何配置")
 	})
 
-	t.Run("只替换内置 free-user", func(t *testing.T) {
+	t.Run("替换所有 aibalance 配置并在查到新 Key 时再次触发", func(t *testing.T) {
 		openAI := &ypb.AIModelConfig{
 			Provider:  &ypb.ThirdPartyApplicationConfig{Type: "openai", APIKey: "own-key"},
 			ModelName: "gpt-x",
@@ -199,10 +202,16 @@ func TestFreeUserAPIKeyReplacementRegression(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, yakit.ApplyAIGlobalConfig(env.db, normalized))
 
-		replaced, err := ReplaceBuiltinFreeUserAPIKeyForPinnedModel(context.Background(), status429, normalized.GetIntelligentModels()[0])
+		// 即使本轮 pin 住的是非 free-user 的 aibalance 模型，遇到 401/429 等错误也能触发替换全部 aibalance 配置。
+		status401 := &AIHTTPStatusError{StatusCode: http.StatusUnauthorized, Message: "invalid api key"}
+		replaced, err := ReplaceBuiltinFreeUserAPIKeyForPinnedModel(context.Background(), status401, normalized.GetLightweightModels()[0])
 		require.NoError(t, err)
-		require.Len(t, replaced, 2, "只有 intelligent/vision 两层的内置 free-user 需要替换")
-		require.ElementsMatch(t, []string{"free-smart", "free-vision"}, []string{replaced[0].Model, replaced[1].Model})
+		require.Len(t, replaced, 3, "所有 aibalance 类型的模型都应替换")
+		require.ElementsMatch(t, []string{"free-smart", "own-light", "free-vision"}, []string{
+			replaced[0].Model,
+			replaced[1].Model,
+			replaced[2].Model,
+		})
 		for _, model := range replaced {
 			require.Equal(t, "aibalance", model.Provider)
 		}
@@ -211,23 +220,47 @@ func TestFreeUserAPIKeyReplacementRegression(t *testing.T) {
 		updated, err := yakit.GetAIGlobalConfig(env.db)
 		require.NoError(t, err)
 		require.Equal(t, "user-paid-key", updated.GetIntelligentModels()[0].GetProvider().GetAPIKey())
+		require.Equal(t, "user-paid-key", updated.GetLightweightModels()[0].GetProvider().GetAPIKey())
 		require.Equal(t, "user-paid-key", updated.GetVisionModels()[0].GetProvider().GetAPIKey())
 		require.Equal(t, "own-key", updated.GetIntelligentModels()[1].GetProvider().GetAPIKey())
-		require.Equal(t, "own-aibalance-key", updated.GetLightweightModels()[0].GetProvider().GetAPIKey())
 
 		// 运行时 tier 配置必须同步更新，否则下一轮 snapshot 还是旧 Key。
 		require.Equal(t, "user-paid-key", consts.GetIntelligentAIConfigs()[0].GetProvider().GetAPIKey())
+		require.Equal(t, "user-paid-key", consts.GetLightweightAIConfigs()[0].GetProvider().GetAPIKey())
 		require.Equal(t, "user-paid-key", consts.GetVisionAIConfigs()[0].GetProvider().GetAPIKey())
 
 		needs, err := yakit.HasBuiltinFreeUserAPIKey(env.db)
 		require.NoError(t, err)
 		require.False(t, needs)
 
-		// 再触发：已无 free-user，必须是 no-op（不会重复换 Key 或改写配置）。
-		replacedAgain, err := ReplaceBuiltinFreeUserAPIKeyForPinnedModel(context.Background(), status429, normalized.GetIntelligentModels()[0])
+		// 同一 token 冷却期内再触发：no-op（不会重复请求在线服务）。
+		replacedAgain, err := ReplaceBuiltinFreeUserAPIKeyForPinnedModel(context.Background(), status429, updated.GetIntelligentModels()[0])
 		require.NoError(t, err)
 		require.Empty(t, replacedAgain)
 		require.Equal(t, []string{"login-token"}, env.fetchedTokens())
+
+		// 即使换了新 token 绕过冷却，若线上查到的仍是同一个 Key，也是 no-op。
+		require.NoError(t, yakit.SetKey(env.db, consts.OnlineLoginTokenKey, "login-token-same-key"))
+		replacedSame, err := ReplaceBuiltinFreeUserAPIKeyForPinnedModel(context.Background(), status429, updated.GetIntelligentModels()[0])
+		require.NoError(t, err)
+		require.Empty(t, replacedSame)
+		require.Equal(t, []string{"login-token", "login-token-same-key"}, env.fetchedTokens())
+
+		// 当能查到新的 API Key 时，触发替换并更新全部 aibalance 配置。
+		env.setFetchKey("user-newer-key")
+		require.NoError(t, yakit.SetKey(env.db, consts.OnlineLoginTokenKey, "login-token-new"))
+		replacedNew, err := ReplaceBuiltinFreeUserAPIKeyForPinnedModel(context.Background(), status429, updated.GetIntelligentModels()[0])
+		require.NoError(t, err)
+		require.Len(t, replacedNew, 3)
+		require.Equal(t, []string{"login-token", "login-token-same-key", "login-token-new"}, env.fetchedTokens())
+
+		updatedAgain, err := yakit.GetAIGlobalConfig(env.db)
+		require.NoError(t, err)
+		require.Equal(t, "user-newer-key", updatedAgain.GetIntelligentModels()[0].GetProvider().GetAPIKey())
+		require.Equal(t, "user-newer-key", updatedAgain.GetLightweightModels()[0].GetProvider().GetAPIKey())
+		require.Equal(t, "user-newer-key", updatedAgain.GetVisionModels()[0].GetProvider().GetAPIKey())
+		require.Equal(t, "own-key", updatedAgain.GetIntelligentModels()[1].GetProvider().GetAPIKey())
+		require.Equal(t, "user-newer-key", consts.GetIntelligentAIConfigs()[0].GetProvider().GetAPIKey())
 	})
 }
 
