@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 
 	"github.com/google/uuid"
@@ -67,10 +66,7 @@ var (
 	SSA_PROJECT_DB_RAW     = "default-yakssa.db"
 	SSA_PROJECT_DB_DIALECT = SQLiteExtend
 	ssaDatabase            atomic.Pointer[gorm.DB]
-
-	ssaDBHandlesMu     sync.Mutex
-	ssaDBCurrentPath   string
-	ssaDBHandlesByPath = make(map[string]map[*gorm.DB]struct{})
+	ssaDBHandles           sqliteHandleRegistry
 )
 
 const (
@@ -145,7 +141,7 @@ func SetGormSSAProjectDatabaseByInfo(raw string) error {
 	if strings.EqualFold(filepath.Base(raw), "ssadb.db") {
 		db = db.Set("ssa:standalone-debug", true)
 	}
-	setGormSSAProjectDatabaseWithPath(db, SSA_PROJECT_DB_DIALECT, SSA_PROJECT_DB_RAW)
+	SetGormSSAProjectDatabase(db)
 	return nil
 }
 
@@ -209,48 +205,24 @@ func GetTempSSADataBase() (*gorm.DB, error) {
 }
 
 func SetGormSSAProjectDatabase(db *gorm.DB) {
-	setGormSSAProjectDatabaseWithPath(db, SSA_PROJECT_DB_DIALECT, SSA_PROJECT_DB_RAW)
-}
-
-func setGormSSAProjectDatabaseWithPath(db *gorm.DB, dialect, rawPath string) {
 	// schema 里的句柄只是这里的镜像，一起赋值。
 	schema.SetDefaultSSADatabase(db)
 	ssaDatabase.Store(db)
-
-	if dialect != SQLiteExtend && dialect != SQLite {
-		ssaDBHandlesMu.Lock()
-		ssaDBCurrentPath = ""
-		ssaDBHandlesMu.Unlock()
-		return
+	if SSA_PROJECT_DB_DIALECT == SQLiteExtend || SSA_PROJECT_DB_DIALECT == SQLite {
+		ssaDBHandles.track(SSA_PROJECT_DB_RAW, db, nil)
+	} else {
+		ssaDBHandles.clearCurrent()
 	}
-
-	key := normalizeSQLitePathKey(rawPath)
-	ssaDBHandlesMu.Lock()
-	ssaDBCurrentPath = key
-	if key != "" && db != nil {
-		if ssaDBHandlesByPath[key] == nil {
-			ssaDBHandlesByPath[key] = make(map[*gorm.DB]struct{})
-		}
-		ssaDBHandlesByPath[key][db] = struct{}{}
-	}
-	ssaDBHandlesMu.Unlock()
 }
 
 // IsCurrentSSAProjectDatabasePath reports whether raw matches the currently
 // bound SSA SQLite database path without triggering lazy initialization.
 func IsCurrentSSAProjectDatabasePath(raw string) bool {
-	key := normalizeSQLitePathKey(raw)
-	if key == "" {
-		return false
-	}
-	ssaDBHandlesMu.Lock()
-	currentKey := ssaDBCurrentPath
-	ssaDBHandlesMu.Unlock()
-	if currentKey != "" {
-		return currentKey == key
+	if currentKey := ssaDBHandles.currentKey(); currentKey != "" {
+		return currentKey == LocalSQLitePathKey(raw)
 	}
 	if ssaDatabase.Load() != nil && (SSA_PROJECT_DB_DIALECT == SQLiteExtend || SSA_PROJECT_DB_DIALECT == SQLite) {
-		return normalizeSQLitePathKey(SSA_PROJECT_DB_RAW) == key
+		return SameLocalSQLiteDatabasePath(SSA_PROJECT_DB_RAW, raw)
 	}
 	return false
 }
@@ -261,37 +233,17 @@ func CloseCurrentSSAProjectDatabase() error {
 	if db == nil {
 		return nil
 	}
-	ssaDBHandlesMu.Lock()
-	if ssaDBCurrentPath != "" {
-		delete(ssaDBHandlesByPath[ssaDBCurrentPath], db)
-		if len(ssaDBHandlesByPath[ssaDBCurrentPath]) == 0 {
-			delete(ssaDBHandlesByPath, ssaDBCurrentPath)
-		}
+	var trackErr error
+	if cur := ssaDBHandles.currentKey(); cur != "" {
+		trackErr = ssaDBHandles.closeByPath(cur)
 	}
-	ssaDBHandlesMu.Unlock()
-	return closeGormDB(db)
+	return utils.JoinErrors(trackErr, db.Close())
 }
 
 // CloseSSAProjectDatabaseByPath closes all tracked SSA SQLite handles (current
 // and previous generations) referencing the given path.
 func CloseSSAProjectDatabaseByPath(raw string) error {
-	key := normalizeSQLitePathKey(raw)
-	if key == "" {
-		return nil
-	}
-	var handles []*gorm.DB
-	ssaDBHandlesMu.Lock()
-	for h := range ssaDBHandlesByPath[key] {
-		handles = append(handles, h)
-	}
-	delete(ssaDBHandlesByPath, key)
-	if ssaDBCurrentPath == key {
-		if current := ssaDatabase.Load(); current != nil {
-			handles = append(handles, current)
-		}
-	}
-	ssaDBHandlesMu.Unlock()
-	return closeTrackedGormHandles(nil, handles)
+	return ssaDBHandles.closeByPath(raw)
 }
 
 func GetGormSSAProjectDataBase() *gorm.DB {

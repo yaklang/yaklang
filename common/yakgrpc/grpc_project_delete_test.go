@@ -284,10 +284,10 @@ func TestServer_DeleteProject_MainFileFailurePreservesWALAndReopensSentinel(t *t
 	// Fail ONLY the main .db removal; sidecars (-wal/-shm/-journal) would succeed
 	// if DeleteProject mistakenly attempted to remove them after main .db failed.
 	server.removeDatabasePath = func(target string) error {
-		if consts.SameLocalSQLiteDatabasePath(target, dbPath) {
+		if target == dbPath {
 			return errors.New("simulated sharing violation on main db")
 		}
-		return os.RemoveAll(target)
+		return os.Remove(target)
 	}
 	t.Cleanup(func() {
 		server.removeDatabasePath = nil
@@ -363,16 +363,16 @@ func TestServer_DeleteProject_SidecarFailureMarksPendingCleanupNotReopenable(t *
 	detail, err := client.QueryProjectDetail(ctx, &ypb.QueryProjectDetailRequest{Id: projResp.GetId()})
 	require.NoError(t, err)
 	dbPath := detail.GetDatabasePath()
-	prepareUncheckpointedWALSentinel(t, dbPath, "sidecar-pending-row")
+	walPath := dbPath + "-wal"
+	require.NoError(t, os.WriteFile(walPath, []byte("wal"), 0o600))
 	require.NoError(t, os.WriteFile(dbPath+"-shm", []byte("shm"), 0o600))
 
-	walPath := dbPath + "-wal"
 	// Main .db and -shm succeed; ONLY -wal fails.
 	server.removeDatabasePath = func(target string) error {
-		if consts.SameLocalSQLiteDatabasePath(target, walPath) {
+		if target == walPath {
 			return errors.New("simulated sharing violation on wal sidecar")
 		}
-		return os.RemoveAll(target)
+		return os.Remove(target)
 	}
 	t.Cleanup(func() {
 		server.removeDatabasePath = nil

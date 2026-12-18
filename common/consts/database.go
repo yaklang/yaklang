@@ -25,6 +25,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/damenggorm"
 	"github.com/yaklang/yaklang/common/utils/permutil"
+	"github.com/yaklang/yaklang/common/utils/yakitenv"
 	"github.com/yaklang/yaklang/common/yak/yaklib/codec"
 )
 
@@ -152,51 +153,60 @@ func ResolveLocalSQLiteDatabasePath(raw string) string {
 	if raw == "" {
 		return ""
 	}
-	lower := strings.ToLower(raw)
-	if strings.HasPrefix(lower, "file:") {
-		if u, err := url.Parse(raw); err == nil {
-			if strings.EqualFold(u.Query().Get("mode"), "memory") {
-				return ""
-			}
-			p := u.Opaque
-			if p == "" {
-				p = u.Path
-			}
-			if p == "" || strings.EqualFold(p, ":memory:") {
-				return ""
-			}
-			if runtime.GOOS == "windows" && len(p) >= 3 && p[0] == '/' && p[2] == ':' {
-				p = p[1:]
-			}
-			return filepath.Clean(filepath.FromSlash(p))
-		}
-		trimmed := raw[len("file:"):]
-		if idx := strings.IndexByte(trimmed, '?'); idx >= 0 {
-			trimmed = trimmed[:idx]
-		}
-		if trimmed == "" || strings.EqualFold(trimmed, ":memory:") {
+	if strings.HasPrefix(strings.ToLower(raw), "file:") {
+		pathPart, query, _ := strings.Cut(raw[len("file:"):], "?")
+		if q, err := url.ParseQuery(query); err == nil && strings.EqualFold(q.Get("mode"), "memory") {
 			return ""
 		}
-		return filepath.Clean(filepath.FromSlash(trimmed))
-	}
-	if idx := strings.Index(raw, "://"); idx >= 0 {
-		scheme := strings.ToLower(raw[:idx])
-		if scheme != "sqlite" && scheme != "sqlite3" {
+		if strings.HasPrefix(pathPart, "//") {
+			rest := pathPart[2:]
+			slash := strings.IndexByte(rest, '/')
+			if slash < 0 {
+				return ""
+			}
+			if host := rest[:slash]; host != "" && !strings.EqualFold(host, "localhost") {
+				return ""
+			}
+			pathPart = rest[slash:]
+		}
+		if unescaped, err := url.PathUnescape(pathPart); err == nil {
+			pathPart = unescaped
+		}
+		if runtime.GOOS == "windows" && len(pathPart) >= 3 && pathPart[0] == '/' && pathPart[2] == ':' {
+			pathPart = pathPart[1:]
+		}
+		if pathPart == "" || strings.EqualFold(pathPart, ":memory:") {
 			return ""
 		}
-		raw = raw[idx+3:]
+		return filepath.Clean(filepath.FromSlash(pathPart))
 	}
-	if idx := strings.IndexByte(raw, '?'); idx >= 0 {
-		raw = raw[:idx]
+	if scheme, rest, hasScheme := strings.Cut(raw, "://"); hasScheme {
+		if !strings.EqualFold(scheme, "sqlite") && !strings.EqualFold(scheme, "sqlite3") {
+			return ""
+		}
+		raw = rest
 	}
+	raw, _, _ = strings.Cut(raw, "?")
 	raw = strings.TrimSpace(raw)
+	if runtime.GOOS == "windows" && len(raw) >= 3 && raw[0] == '/' && raw[2] == ':' {
+		raw = raw[1:]
+	}
 	if raw == "" || strings.EqualFold(raw, ":memory:") {
 		return ""
 	}
 	return filepath.Clean(raw)
 }
 
-func normalizeSQLitePathKey(raw string) string {
+// IsRemoteDatabaseDSN reports whether raw is a non-SQLite database URL
+// (mysql://, postgres://, dm://, etc.) rather than a local SQLite file path.
+func IsRemoteDatabaseDSN(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	return strings.Contains(raw, "://") && ResolveLocalSQLiteDatabasePath(raw) == ""
+}
+
+// LocalSQLitePathKey returns a canonical map key for a local SQLite database
+// path/URI, or "" for empty, in-memory, or remote DSNs.
+func LocalSQLitePathKey(raw string) string {
 	p := ResolveLocalSQLiteDatabasePath(raw)
 	if p == "" {
 		return ""
@@ -204,9 +214,8 @@ func normalizeSQLitePathKey(raw string) string {
 	if abs, err := filepath.Abs(p); err == nil {
 		p = abs
 	}
-	p = filepath.Clean(p)
-	if runtime.GOOS == "windows" {
-		p = strings.ToLower(p)
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		return strings.ToLower(p)
 	}
 	return p
 }
@@ -214,21 +223,112 @@ func normalizeSQLitePathKey(raw string) string {
 // SameLocalSQLiteDatabasePath reports whether two SQLite paths/URIs refer to
 // the same local database file.
 func SameLocalSQLiteDatabasePath(a, b string) bool {
-	ka := normalizeSQLitePathKey(a)
-	if ka == "" {
-		return false
-	}
-	return ka == normalizeSQLitePathKey(b)
+	return yakitenv.SamePath(ResolveLocalSQLiteDatabasePath(a), ResolveLocalSQLiteDatabasePath(b))
 }
 
-func closeGormDB(db *gorm.DB) error {
-	if db == nil {
+type sqliteHandleEntry struct {
+	readers map[*gorm.DB]struct{}
+	writers map[*gorm.DB]struct{}
+}
+
+type sqliteHandleRegistry struct {
+	mu      sync.Mutex
+	current string
+	byPath  map[string]*sqliteHandleEntry
+}
+
+func (r *sqliteHandleRegistry) track(rawPath string, writer, reader *gorm.DB) {
+	key := LocalSQLitePathKey(rawPath)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.current = key
+	if key == "" || (writer == nil && reader == nil) {
+		return
+	}
+	if r.byPath == nil {
+		r.byPath = make(map[string]*sqliteHandleEntry)
+	}
+	entry := r.byPath[key]
+	if entry == nil {
+		entry = &sqliteHandleEntry{
+			readers: make(map[*gorm.DB]struct{}),
+			writers: make(map[*gorm.DB]struct{}),
+		}
+		r.byPath[key] = entry
+	}
+	if writer != nil {
+		entry.writers[writer] = struct{}{}
+	}
+	if reader != nil && reader != writer {
+		entry.readers[reader] = struct{}{}
+	}
+}
+
+func (r *sqliteHandleRegistry) clearCurrent() {
+	r.mu.Lock()
+	r.current = ""
+	r.mu.Unlock()
+}
+
+func (r *sqliteHandleRegistry) currentKey() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.current
+}
+
+func (r *sqliteHandleRegistry) closeByPath(rawPath string) error {
+	key := LocalSQLitePathKey(rawPath)
+	if key == "" {
 		return nil
 	}
-	if sqlDB := db.DB(); sqlDB != nil {
-		return sqlDB.Close()
+	var readers, writers []*gorm.DB
+	r.mu.Lock()
+	if entry := r.byPath[key]; entry != nil {
+		for db := range entry.readers {
+			readers = append(readers, db)
+		}
+		for db := range entry.writers {
+			writers = append(writers, db)
+		}
+		delete(r.byPath, key)
 	}
-	return db.Close()
+	if r.current == key {
+		r.current = ""
+	}
+	r.mu.Unlock()
+	return closeGormHandles(readers, writers)
+}
+
+func (r *sqliteHandleRegistry) resetForTest() {
+	r.mu.Lock()
+	entries := r.byPath
+	r.byPath = nil
+	r.current = ""
+	r.mu.Unlock()
+	for _, entry := range entries {
+		for db := range entry.readers {
+			_ = db.Close()
+		}
+		for db := range entry.writers {
+			_ = db.Close()
+		}
+	}
+}
+
+func closeGormHandles(readers, writers []*gorm.DB) error {
+	var errs []error
+	// Close read-only pools before writers so WAL/SHM mappings release cleanly.
+	for _, db := range readers {
+		if db != nil {
+			errs = append(errs, db.Close())
+		}
+	}
+	for _, db := range writers {
+		if db != nil {
+			errs = append(errs, db.Close())
+		}
+	}
+	return utils.JoinErrors(errs...)
 }
 
 // DatabaseDeleteStage describes how far local SQLite file cleanup progressed.
@@ -249,34 +349,23 @@ const (
 	DatabaseDeleteStageComplete
 )
 
-var defaultRemoveRetryDelays = []time.Duration{
-	20 * time.Millisecond,
-	40 * time.Millisecond,
-	80 * time.Millisecond,
-	160 * time.Millisecond,
-	320 * time.Millisecond,
-}
-
-func removeFileWithRetryUsing(target string, removeFn func(string) error, delays []time.Duration) error {
-	if removeFn == nil {
-		removeFn = os.RemoveAll
-	}
-	var lastErr error
-	for attempt := 0; attempt <= len(delays); attempt++ {
+func removeSQLiteFile(target string, removeFn func(string) error) error {
+	if removeFn != nil {
 		err := removeFn(target)
-		if err == nil {
+		if err == nil || os.IsNotExist(err) {
 			return nil
 		}
 		if _, statErr := os.Stat(target); os.IsNotExist(statErr) {
 			return nil
 		}
-		lastErr = err
-		if attempt == len(delays) {
-			break
-		}
-		time.Sleep(delays[attempt])
+		return err
 	}
-	return lastErr
+	return utils.RetryWithExpBackOffEx(5, 20, func() error {
+		if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	})
 }
 
 // DeleteDatabaseFileStagedWithRemover deletes a local SQLite database in two
@@ -287,29 +376,20 @@ func removeFileWithRetryUsing(target string, removeFn func(string) error, delays
 //  2. Only after the main database file is absent, remove -wal, -shm, and
 //     -journal sidecars, reporting DatabaseDeleteStageMainDeletedSidecarPending
 //     if any sidecar remains.
-func DeleteDatabaseFileStagedWithRemover(
-	path string,
-	removeFn func(string) error,
-	retryDelays []time.Duration,
-) (DatabaseDeleteStage, error) {
+func DeleteDatabaseFileStagedWithRemover(path string, removeFn func(string) error) (DatabaseDeleteStage, error) {
 	path = ResolveLocalSQLiteDatabasePath(path)
 	if path == "" {
 		return DatabaseDeleteStageComplete, nil
 	}
-	if err := removeFileWithRetryUsing(path, removeFn, retryDelays); err != nil {
+	if err := removeSQLiteFile(path, removeFn); err != nil {
 		if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
 			return DatabaseDeleteStageNone, err
 		}
 	}
 
-	sidecars := []string{
-		path + "-wal",
-		path + "-shm",
-		path + "-journal",
-	}
 	var sidecarErrs []error
-	for _, sidecar := range sidecars {
-		if err := removeFileWithRetryUsing(sidecar, removeFn, retryDelays); err != nil {
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		if err := removeSQLiteFile(path+suffix, removeFn); err != nil {
 			sidecarErrs = append(sidecarErrs, err)
 		}
 	}
@@ -320,7 +400,7 @@ func DeleteDatabaseFileStagedWithRemover(
 }
 
 func DeleteDatabaseFileStaged(path string) (DatabaseDeleteStage, error) {
-	return DeleteDatabaseFileStagedWithRemover(path, os.RemoveAll, defaultRemoveRetryDelays)
+	return DeleteDatabaseFileStagedWithRemover(path, nil)
 }
 
 func DeleteDatabaseFile(path string) error {

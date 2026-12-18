@@ -26,6 +26,12 @@ func TestResolveLocalSQLiteDatabasePath(t *testing.T) {
 	require.Equal(t, dbFile, ResolveLocalSQLiteDatabasePath("sqlite://"+dbFile))
 	require.Equal(t, dbFile, ResolveLocalSQLiteDatabasePath("sqlite3://"+dbFile+"?_busy_timeout=5000"))
 	require.Equal(t, dbFile, ResolveLocalSQLiteDatabasePath("file:"+filepath.ToSlash(dbFile)+"?mode=rw"))
+	hashFile := filepath.Join(dir, "sample#1.sqlite3.db")
+	require.Equal(t, hashFile, ResolveLocalSQLiteDatabasePath("file:"+filepath.ToSlash(hashFile)+"?mode=rw"))
+
+	require.True(t, IsRemoteDatabaseDSN("mysql://user:pass@tcp(127.0.0.1:3306)/db"))
+	require.False(t, IsRemoteDatabaseDSN(":memory:"))
+	require.False(t, IsRemoteDatabaseDSN("sqlite://"+dbFile))
 }
 
 func TestCloseProjectDatabaseByPathReleasesPreviousGenerationAndReader(t *testing.T) {
@@ -81,9 +87,10 @@ func TestCloseSSAProjectDatabaseByPathReleasesPreviousGeneration(t *testing.T) {
 	oldRaw := SSA_PROJECT_DB_RAW
 	oldDB := ssaDatabase.Load()
 	t.Cleanup(func() {
+		ssaDBHandles.resetForTest()
 		SSA_PROJECT_DB_DIALECT = oldDialect
 		SSA_PROJECT_DB_RAW = oldRaw
-		setGormSSAProjectDatabaseWithPath(oldDB, oldDialect, oldRaw)
+		SetGormSSAProjectDatabase(oldDB)
 	})
 
 	pathA := filepath.Join(dir, "ssa-a.sqlite3.db")
@@ -122,11 +129,11 @@ func TestDeleteDatabaseFileStaged_MainFailurePreservesSidecars(t *testing.T) {
 	var touchedTargets []string
 	stage, err := DeleteDatabaseFileStagedWithRemover(dbPath, func(target string) error {
 		touchedTargets = append(touchedTargets, target)
-		if SameLocalSQLiteDatabasePath(target, dbPath) {
+		if target == dbPath {
 			return errors.New("main db file is locked")
 		}
-		return os.RemoveAll(target)
-	}, nil)
+		return os.Remove(target)
+	})
 
 	require.Error(t, err)
 	require.Equal(t, DatabaseDeleteStageNone, stage)
@@ -146,11 +153,11 @@ func TestDeleteDatabaseFileStaged_SidecarFailureReportsPendingCleanup(t *testing
 
 	walPath := dbPath + "-wal"
 	stage, err := DeleteDatabaseFileStagedWithRemover(dbPath, func(target string) error {
-		if SameLocalSQLiteDatabasePath(target, walPath) {
+		if target == walPath {
 			return errors.New("wal file is locked")
 		}
-		return os.RemoveAll(target)
-	}, nil)
+		return os.Remove(target)
+	})
 
 	require.Error(t, err)
 	require.Equal(t, DatabaseDeleteStageMainDeletedSidecarPending, stage)
@@ -165,7 +172,7 @@ func TestDeleteDatabaseFileStaged_SidecarFailureReportsPendingCleanup(t *testing
 	require.NoError(t, walStatErr, "locked -wal sidecar still exists")
 
 	// Retry once sidecar lock clears: cleanup finishes completely.
-	stage, err = DeleteDatabaseFileStagedWithRemover(dbPath, os.RemoveAll, nil)
+	stage, err = DeleteDatabaseFileStaged(dbPath)
 	require.NoError(t, err)
 	require.Equal(t, DatabaseDeleteStageComplete, stage)
 	_, walStatErr = os.Stat(walPath)

@@ -249,10 +249,6 @@ func reserveProjectDatabasePath(name, Type string) (string, error) {
 		fp, createErr := os.OpenFile(candidate, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if createErr == nil {
 			_ = fp.Close()
-			if hasSQLiteSidecarFile(candidate) {
-				_ = os.Remove(candidate)
-				continue
-			}
 			return candidate, nil
 		}
 		if !os.IsExist(createErr) {
@@ -309,21 +305,11 @@ func CreateOrUpdateProject(db *gorm.DB, name string, folderID, childFolderID int
 }
 
 func GetProjectByID(db *gorm.DB, id int64) (*schema.Project, error) {
-	var req schema.Project
-	if db := db.Model(&schema.Project{}).Where("id = ?", id).First(&req); db.Error != nil {
-		return nil, utils.Errorf("get Project failed: %s", db.Error)
-	}
-
-	return &req, nil
+	return model.GetProjectById(db, id)
 }
 
 func GetProjectByIDUnscoped(db *gorm.DB, id int64) (*schema.Project, error) {
-	var req schema.Project
-	if db := db.Unscoped().Model(&schema.Project{}).Where("id = ?", id).First(&req); db.Error != nil {
-		return nil, utils.Errorf("get Project failed: %s", db.Error)
-	}
-
-	return &req, nil
+	return model.GetProjectById(db.Unscoped(), id)
 }
 
 // IsProjectPendingCleanup 判断项目是否处于“主库已删、残留 sidecar 待清理”的软删除态。
@@ -332,46 +318,44 @@ func IsProjectPendingCleanup(p *schema.Project) bool {
 	return p != nil && p.DeletedAt != nil && !p.DeletedAt.IsZero()
 }
 
+func ErrProjectPendingCleanup(id int64) error {
+	return utils.Errorf("project[%d] main database has been deleted (pending sidecar cleanup) and cannot be reopened", id)
+}
+
 // MarkProjectPendingCleanup 将主库已删但 sidecar 删除失败的项目标记为“待清理”（软删除态）。
 func MarkProjectPendingCleanup(db *gorm.DB, id int64) error {
-	existing, err := GetProjectByIDUnscoped(db, id)
-	if err != nil {
-		return err
-	}
-	updates := map[string]interface{}{
+	res := db.Unscoped().Model(&schema.Project{}).Where("id = ?", id).Updates(map[string]interface{}{
 		"is_current_project": false,
-	}
-	if !IsProjectPendingCleanup(existing) {
-		now := time.Now()
-		updates["deleted_at"] = now
-	}
-	res := db.Unscoped().Model(&schema.Project{}).Where("id = ?", id).Updates(updates)
+		"deleted_at":         time.Now(),
+	})
 	if res.Error != nil {
 		return utils.Errorf("mark project[%d] pending cleanup failed: %s", id, res.Error)
 	}
 	return nil
 }
 
-// HasActiveProjectUsingDatabasePath 检查是否存在不在 excludeIDs 中的活跃项目引用同一本地 SQLite 路径。
-func HasActiveProjectUsingDatabasePath(db *gorm.DB, localPath string, excludeIDs map[uint]bool) bool {
-	if db == nil || localPath == "" {
-		return false
+// ActiveProjectDatabasePathKeys 返回除 excludeIDs 外所有活跃项目占用的规范化本地 SQLite 路径集合。
+func ActiveProjectDatabasePathKeys(db *gorm.DB, excludeIDs map[uint]bool) map[string]bool {
+	if db == nil {
+		return nil
 	}
 	var active []*schema.Project
 	if err := db.Model(&schema.Project{}).
+		Select("id, database_path").
 		Where("database_path IS NOT NULL AND database_path != ''").
 		Find(&active).Error; err != nil {
-		return false
+		return nil
 	}
+	keys := make(map[string]bool, len(active))
 	for _, p := range active {
 		if p == nil || excludeIDs[p.ID] {
 			continue
 		}
-		if consts.SameLocalSQLiteDatabasePath(p.DatabasePath, localPath) {
-			return true
+		if key := consts.LocalSQLitePathKey(p.DatabasePath); key != "" {
+			keys[key] = true
 		}
 	}
-	return false
+	return keys
 }
 
 func GetProjectByName(db *gorm.DB, name string) (*schema.Project, error) {
@@ -656,9 +640,8 @@ func RepairProjectDatabasePath(profileDB *gorm.DB, proj *schema.Project) (string
 	if utils.FileExists(proj.DatabasePath) {
 		return proj.DatabasePath, true
 	}
-	// SSA 项目可能使用 MySQL/Postgres DSN（非文件路径），跳过文件级修复
-	// DSN 格式如 "mysql://..." / "postgres://..."，SQLite 文件路径不含 "://"
-	if proj.Type == TypeSSAProject && strings.Contains(proj.DatabasePath, "://") {
+	// SSA 项目可能使用 MySQL/Postgres/DM DSN（非本地 SQLite 文件路径），跳过文件级修复
+	if proj.Type == TypeSSAProject && consts.IsRemoteDatabaseDSN(proj.DatabasePath) {
 		return proj.DatabasePath, false
 	}
 	// 按 type 确定预期目录
@@ -738,7 +721,7 @@ func SaveTemporaryProjectAsProject(ctx context.Context, profileDB *gorm.DB, temp
 	if srcPath == "" {
 		return nil, utils.Error("temporary project has no database file")
 	}
-	if typ == TypeSSAProject && strings.Contains(srcPath, "://") {
+	if typ == TypeSSAProject && consts.IsRemoteDatabaseDSN(srcPath) {
 		return nil, utils.Errorf("cannot copy non-file ssa project database: %s", srcPath)
 	}
 	if !utils.FileExists(srcPath) {
