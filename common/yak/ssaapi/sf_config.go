@@ -539,6 +539,31 @@ func pathCalleeMatchesAnyID(path sf.Values, ids map[sf.InstructionKey]struct{}) 
 	return false
 }
 
+// FastIncludeInstructionKeys returns the instruction-key sets of include items
+// that can be evaluated by membership in a bound symbol (`* & $symbol` or
+// `<self> & $symbol`). Path filtering uses them as a reachability precheck:
+// if none of an include's target ids can even be reached from a value through
+// its DependOn/EffectOn edges, no simple path from that value can satisfy the
+// include, so the exponential path walk can be skipped without changing the
+// match set. Non-fast includes are left to the full path check.
+func (r *sfCheck) FastIncludeInstructionKeys() []map[sf.InstructionKey]struct{} {
+	if r == nil {
+		return nil
+	}
+	var sets []map[sf.InstructionKey]struct{}
+	for _, item := range r.matchItem {
+		if item == nil || item.RecursiveConfigItem == nil || item.Key != string(sf.RecursiveConfig_Include) {
+			continue
+		}
+		item.resolveFastPath(r)
+		if item.fastKind != fastPathInclude || len(item.fastIDs) == 0 {
+			continue
+		}
+		sets = append(sets, item.fastIDs)
+	}
+	return sets
+}
+
 // ExcludePrunable reports whether every exclude sub-rule is the monotone
 // `*<getCallee> & $symbol` shape, so a single call node can reject a branch.
 func (r *sfCheck) ExcludePrunable() bool {
