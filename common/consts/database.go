@@ -25,6 +25,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/damenggorm"
 	"github.com/yaklang/yaklang/common/utils/permutil"
+	"github.com/yaklang/yaklang/common/utils/yakitenv"
 	"github.com/yaklang/yaklang/common/yak/yaklib/codec"
 )
 
@@ -143,15 +144,268 @@ func checkpointPages(pages, pageSize int) int {
 	return max(1, int(int64(pages)*4096/int64(pageSize)))
 }
 
-func DeleteDatabaseFile(path string) error {
-	err := os.RemoveAll(path)
-	if err != nil {
+// ResolveLocalSQLiteDatabasePath extracts the local filesystem path from a
+// SQLite path or URI (e.g. sqlite:///path, file:/path?mode=rw). It returns an
+// empty string for empty inputs, in-memory databases, or non-SQLite DSNs
+// (mysql://, postgres://, dm://, etc.).
+func ResolveLocalSQLiteDatabasePath(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if strings.HasPrefix(strings.ToLower(raw), "file:") {
+		pathPart, query, _ := strings.Cut(raw[len("file:"):], "?")
+		if q, err := url.ParseQuery(query); err == nil && strings.EqualFold(q.Get("mode"), "memory") {
+			return ""
+		}
+		if strings.HasPrefix(pathPart, "//") {
+			rest := pathPart[2:]
+			slash := strings.IndexByte(rest, '/')
+			if slash < 0 {
+				return ""
+			}
+			if host := rest[:slash]; host != "" && !strings.EqualFold(host, "localhost") {
+				return ""
+			}
+			pathPart = rest[slash:]
+		}
+		if unescaped, err := url.PathUnescape(pathPart); err == nil {
+			pathPart = unescaped
+		}
+		if runtime.GOOS == "windows" && len(pathPart) >= 3 && pathPart[0] == '/' && pathPart[2] == ':' {
+			pathPart = pathPart[1:]
+		}
+		if pathPart == "" || strings.EqualFold(pathPart, ":memory:") {
+			return ""
+		}
+		return filepath.Clean(filepath.FromSlash(pathPart))
+	}
+	if scheme, rest, hasScheme := strings.Cut(raw, "://"); hasScheme {
+		if !strings.EqualFold(scheme, "sqlite") && !strings.EqualFold(scheme, "sqlite3") {
+			return ""
+		}
+		raw = rest
+	}
+	raw, _, _ = strings.Cut(raw, "?")
+	raw = strings.TrimSpace(raw)
+	if runtime.GOOS == "windows" && len(raw) >= 3 && raw[0] == '/' && raw[2] == ':' {
+		raw = raw[1:]
+	}
+	if raw == "" || strings.EqualFold(raw, ":memory:") {
+		return ""
+	}
+	return filepath.Clean(raw)
+}
+
+// IsRemoteDatabaseDSN reports whether raw is a non-SQLite database URL
+// (mysql://, postgres://, dm://, etc.) rather than a local SQLite file path.
+func IsRemoteDatabaseDSN(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	return strings.Contains(raw, "://") && ResolveLocalSQLiteDatabasePath(raw) == ""
+}
+
+// LocalSQLitePathKey returns a canonical map key for a local SQLite database
+// path/URI, or "" for empty, in-memory, or remote DSNs.
+func LocalSQLitePathKey(raw string) string {
+	p := ResolveLocalSQLiteDatabasePath(raw)
+	if p == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		return strings.ToLower(p)
+	}
+	return p
+}
+
+// SameLocalSQLiteDatabasePath reports whether two SQLite paths/URIs refer to
+// the same local database file.
+func SameLocalSQLiteDatabasePath(a, b string) bool {
+	return yakitenv.SamePath(ResolveLocalSQLiteDatabasePath(a), ResolveLocalSQLiteDatabasePath(b))
+}
+
+type sqliteHandleEntry struct {
+	readers map[*gorm.DB]struct{}
+	writers map[*gorm.DB]struct{}
+}
+
+type sqliteHandleRegistry struct {
+	mu      sync.Mutex
+	current string
+	byPath  map[string]*sqliteHandleEntry
+}
+
+func (r *sqliteHandleRegistry) track(rawPath string, writer, reader *gorm.DB) {
+	key := LocalSQLitePathKey(rawPath)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.current = key
+	if key == "" || (writer == nil && reader == nil) {
+		return
+	}
+	if r.byPath == nil {
+		r.byPath = make(map[string]*sqliteHandleEntry)
+	}
+	entry := r.byPath[key]
+	if entry == nil {
+		entry = &sqliteHandleEntry{
+			readers: make(map[*gorm.DB]struct{}),
+			writers: make(map[*gorm.DB]struct{}),
+		}
+		r.byPath[key] = entry
+	}
+	if writer != nil {
+		entry.writers[writer] = struct{}{}
+	}
+	if reader != nil && reader != writer {
+		entry.readers[reader] = struct{}{}
+	}
+}
+
+func (r *sqliteHandleRegistry) clearCurrent() {
+	r.mu.Lock()
+	r.current = ""
+	r.mu.Unlock()
+}
+
+func (r *sqliteHandleRegistry) currentKey() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.current
+}
+
+func (r *sqliteHandleRegistry) closeByPath(rawPath string) error {
+	key := LocalSQLitePathKey(rawPath)
+	if key == "" {
+		return nil
+	}
+	var readers, writers []*gorm.DB
+	r.mu.Lock()
+	if entry := r.byPath[key]; entry != nil {
+		for db := range entry.readers {
+			readers = append(readers, db)
+		}
+		for db := range entry.writers {
+			writers = append(writers, db)
+		}
+		delete(r.byPath, key)
+	}
+	if r.current == key {
+		r.current = ""
+	}
+	r.mu.Unlock()
+	return closeGormHandles(readers, writers)
+}
+
+func (r *sqliteHandleRegistry) resetForTest() {
+	r.mu.Lock()
+	entries := r.byPath
+	r.byPath = nil
+	r.current = ""
+	r.mu.Unlock()
+	for _, entry := range entries {
+		for db := range entry.readers {
+			_ = db.Close()
+		}
+		for db := range entry.writers {
+			_ = db.Close()
+		}
+	}
+}
+
+func closeGormHandles(readers, writers []*gorm.DB) error {
+	var errs []error
+	// Close read-only pools before writers so WAL/SHM mappings release cleanly.
+	for _, db := range readers {
+		if db != nil {
+			errs = append(errs, db.Close())
+		}
+	}
+	for _, db := range writers {
+		if db != nil {
+			errs = append(errs, db.Close())
+		}
+	}
+	return utils.JoinErrors(errs...)
+}
+
+// DatabaseDeleteStage describes how far local SQLite file cleanup progressed.
+type DatabaseDeleteStage int
+
+const (
+	// DatabaseDeleteStageNone indicates the main database file still exists on
+	// disk; sidecar recovery files (-wal/-shm/-journal) were left untouched so
+	// committed data in WAL/journal remains intact and the database can reopen.
+	DatabaseDeleteStageNone DatabaseDeleteStage = iota
+	// DatabaseDeleteStageMainDeletedSidecarPending indicates the main database
+	// file has been removed (so the database is no longer reopenable), while one
+	// or more sidecar files (-wal/-shm/-journal) could not be removed yet and
+	// remain pending cleanup.
+	DatabaseDeleteStageMainDeletedSidecarPending
+	// DatabaseDeleteStageComplete indicates the main database file and all
+	// sidecar files are absent from disk.
+	DatabaseDeleteStageComplete
+)
+
+func removeSQLiteFile(target string, removeFn func(string) error) error {
+	if removeFn != nil {
+		err := removeFn(target)
+		if err == nil || os.IsNotExist(err) {
+			return nil
+		}
+		if _, statErr := os.Stat(target); os.IsNotExist(statErr) {
+			return nil
+		}
 		return err
 	}
-	// delete wal log and shm file
-	os.RemoveAll(path + "-wal")
-	os.RemoveAll(path + "-shm")
-	return nil
+	return utils.RetryWithExpBackOffEx(5, 20, func() error {
+		if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	})
+}
+
+// DeleteDatabaseFileStagedWithRemover deletes a local SQLite database in two
+// strict phases:
+//  1. Remove the main database file first. If it cannot be removed and still
+//     exists on disk, stop immediately without touching -wal/-shm/-journal so
+//     uncheckpointed WAL commits or hot rollback journals are preserved.
+//  2. Only after the main database file is absent, remove -wal, -shm, and
+//     -journal sidecars, reporting DatabaseDeleteStageMainDeletedSidecarPending
+//     if any sidecar remains.
+func DeleteDatabaseFileStagedWithRemover(path string, removeFn func(string) error) (DatabaseDeleteStage, error) {
+	path = ResolveLocalSQLiteDatabasePath(path)
+	if path == "" {
+		return DatabaseDeleteStageComplete, nil
+	}
+	if err := removeSQLiteFile(path, removeFn); err != nil {
+		if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+			return DatabaseDeleteStageNone, err
+		}
+	}
+
+	var sidecarErrs []error
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		if err := removeSQLiteFile(path+suffix, removeFn); err != nil {
+			sidecarErrs = append(sidecarErrs, err)
+		}
+	}
+	if len(sidecarErrs) > 0 {
+		return DatabaseDeleteStageMainDeletedSidecarPending, utils.JoinErrors(sidecarErrs...)
+	}
+	return DatabaseDeleteStageComplete, nil
+}
+
+func DeleteDatabaseFileStaged(path string) (DatabaseDeleteStage, error) {
+	return DeleteDatabaseFileStagedWithRemover(path, nil)
+}
+
+func DeleteDatabaseFile(path string) error {
+	_, err := DeleteDatabaseFileStaged(path)
+	return err
 }
 
 func registerDriver() {

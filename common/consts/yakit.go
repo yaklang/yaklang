@@ -35,6 +35,7 @@ var (
 
 	projectDatabaseBinding    atomic.Pointer[ProjectDatabaseBinding]
 	projectDatabaseGeneration atomic.Uint64
+	projectDBHandles          sqliteHandleRegistry
 )
 
 // ProjectDatabaseBinding is an immutable snapshot of the active project DB.
@@ -68,8 +69,41 @@ func publishProjectDatabaseBinding(
 	// Queued writes and in-flight queries can retain the previous generation.
 	// Its writer already follows this deferred lifecycle, so the optional reader
 	// must not be closed eagerly during an atomic project rebind either.
+	// Track every generation's handles by path so DeleteProject can release all
+	// OS file locks (critical on Windows) once the database is explicitly removed.
+	projectDBHandles.track(path, db, readDB)
 	projectDatabaseBinding.Store(binding)
 	return *binding
+}
+
+// IsCurrentProjectDatabasePath reports whether path matches the currently bound
+// project database without triggering lazy database initialization.
+func IsCurrentProjectDatabasePath(path string) bool {
+	if binding := projectDatabaseBinding.Load(); binding != nil && binding.Path != "" {
+		return SameLocalSQLiteDatabasePath(binding.Path, path)
+	}
+	return SameLocalSQLiteDatabasePath(currentProjectDatabasePath, path)
+}
+
+// CloseCurrentProjectDatabase closes both the writer and optional read-only
+// handles of the currently active project database.
+func CloseCurrentProjectDatabase() error {
+	if binding := projectDatabaseBinding.Load(); binding != nil {
+		err := projectDBHandles.closeByPath(binding.Path)
+		return utils.JoinErrors(err, closeGormHandles([]*gorm.DB{binding.ReadDatabase}, []*gorm.DB{binding.Database}))
+	}
+	if projectDataBase != nil {
+		err := projectDBHandles.closeByPath(currentProjectDatabasePath)
+		return utils.JoinErrors(err, projectDataBase.Close())
+	}
+	return nil
+}
+
+// CloseProjectDatabaseByPath closes all tracked project DB writer and reader
+// handles (including previous generations left open across SetCurrentProject)
+// that point to the given SQLite file path.
+func CloseProjectDatabaseByPath(path string) error {
+	return projectDBHandles.closeByPath(path)
 }
 
 func DebugProjectDatabase() {

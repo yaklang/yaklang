@@ -213,10 +213,21 @@ func projectDatabaseBasePath(name, Type string) (string, error) {
 	return filepath.Join(dir, fmt.Sprintf("%s-%v-%v.sqlite3.db", prefix, projectNameToFileName(name), ts)), nil
 }
 
+func hasSQLiteSidecarFile(path string) bool {
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		if _, err := os.Stat(path + suffix); err == nil || !os.IsNotExist(err) {
+			return true
+		}
+	}
+	return false
+}
+
 // reserveProjectDatabasePath 以 O_EXCL 独占预留一个项目数据库文件路径。
 //
 // 调用方拥有返回的文件，任何失败都只允许清理自己预留的文件，
 // 不能删除并发请求创建的文件。快照写完后会原子 rename 覆盖这个空占位文件。
+// 若候选路径仍残留 -wal/-shm/-journal 附件（例如同秒删除主库后附件待清理），
+// 必须跳过该候选名，防止新空库挂载旧残留 WAL 或与待清理记录冲突。
 func reserveProjectDatabasePath(name, Type string) (string, error) {
 	base, err := projectDatabaseBasePath(name, Type)
 	if err != nil {
@@ -231,6 +242,9 @@ func reserveProjectDatabasePath(name, Type string) (string, error) {
 		candidate := base
 		if i > 0 {
 			candidate = fmt.Sprintf("%s-%d.sqlite3.db", stem, i)
+		}
+		if hasSQLiteSidecarFile(candidate) {
+			continue
 		}
 		fp, createErr := os.OpenFile(candidate, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if createErr == nil {
@@ -291,12 +305,57 @@ func CreateOrUpdateProject(db *gorm.DB, name string, folderID, childFolderID int
 }
 
 func GetProjectByID(db *gorm.DB, id int64) (*schema.Project, error) {
-	var req schema.Project
-	if db := db.Model(&schema.Project{}).Where("id = ?", id).First(&req); db.Error != nil {
-		return nil, utils.Errorf("get Project failed: %s", db.Error)
-	}
+	return model.GetProjectById(db, id)
+}
 
-	return &req, nil
+func GetProjectByIDUnscoped(db *gorm.DB, id int64) (*schema.Project, error) {
+	return model.GetProjectById(db.Unscoped(), id)
+}
+
+// IsProjectPendingCleanup 判断项目是否处于“主库已删、残留 sidecar 待清理”的软删除态。
+// 该状态下项目已不可重开，不出现在正常项目列表中，仅保留记录供 DeleteProject 重试清理附件。
+func IsProjectPendingCleanup(p *schema.Project) bool {
+	return p != nil && p.DeletedAt != nil && !p.DeletedAt.IsZero()
+}
+
+func ErrProjectPendingCleanup(id int64) error {
+	return utils.Errorf("project[%d] main database has been deleted (pending sidecar cleanup) and cannot be reopened", id)
+}
+
+// MarkProjectPendingCleanup 将主库已删但 sidecar 删除失败的项目标记为“待清理”（软删除态）。
+func MarkProjectPendingCleanup(db *gorm.DB, id int64) error {
+	res := db.Unscoped().Model(&schema.Project{}).Where("id = ?", id).Updates(map[string]interface{}{
+		"is_current_project": false,
+		"deleted_at":         time.Now(),
+	})
+	if res.Error != nil {
+		return utils.Errorf("mark project[%d] pending cleanup failed: %s", id, res.Error)
+	}
+	return nil
+}
+
+// ActiveProjectDatabasePathKeys 返回除 excludeIDs 外所有活跃项目占用的规范化本地 SQLite 路径集合。
+func ActiveProjectDatabasePathKeys(db *gorm.DB, excludeIDs map[uint]bool) map[string]bool {
+	if db == nil {
+		return nil
+	}
+	var active []*schema.Project
+	if err := db.Model(&schema.Project{}).
+		Select("id, database_path").
+		Where("database_path IS NOT NULL AND database_path != ''").
+		Find(&active).Error; err != nil {
+		return nil
+	}
+	keys := make(map[string]bool, len(active))
+	for _, p := range active {
+		if p == nil || excludeIDs[p.ID] {
+			continue
+		}
+		if key := consts.LocalSQLitePathKey(p.DatabasePath); key != "" {
+			keys[key] = true
+		}
+	}
+	return keys
 }
 
 func GetProjectByName(db *gorm.DB, name string) (*schema.Project, error) {
@@ -506,12 +565,15 @@ func GetProjectDetail(db *gorm.DB, id int64) (*schema.BackProject, error) {
 	var req schema.BackProject
 	db = db.Table("projects")
 	db = db.Select("projects.*, F.project_name as folder_name, C.project_name as child_folder_name")
-	db = db.Where("projects.id = ? and (projects.type != ?)", id, TypeFile)
+	db = db.Where("projects.id = ? and (projects.type != ?) and (projects.deleted_at IS NULL or projects.deleted_at = '')", id, TypeFile)
 	db = db.Joins("left join projects F on projects.folder_id = F.id ")
 	db = db.Joins("left join projects C on projects.child_folder_id = C.id ")
 	db = db.Scan(&req)
 	if db.Error != nil {
 		return nil, utils.Errorf("get Project failed: %s", db.Error)
+	}
+	if req.ID == 0 {
+		return nil, utils.Errorf("get Project failed: %s", gorm.ErrRecordNotFound)
 	}
 
 	return &req, nil
@@ -578,9 +640,8 @@ func RepairProjectDatabasePath(profileDB *gorm.DB, proj *schema.Project) (string
 	if utils.FileExists(proj.DatabasePath) {
 		return proj.DatabasePath, true
 	}
-	// SSA 项目可能使用 MySQL/Postgres DSN（非文件路径），跳过文件级修复
-	// DSN 格式如 "mysql://..." / "postgres://..."，SQLite 文件路径不含 "://"
-	if proj.Type == TypeSSAProject && strings.Contains(proj.DatabasePath, "://") {
+	// SSA 项目可能使用 MySQL/Postgres/DM DSN（非本地 SQLite 文件路径），跳过文件级修复
+	if proj.Type == TypeSSAProject && consts.IsRemoteDatabaseDSN(proj.DatabasePath) {
 		return proj.DatabasePath, false
 	}
 	// 按 type 确定预期目录
@@ -660,7 +721,7 @@ func SaveTemporaryProjectAsProject(ctx context.Context, profileDB *gorm.DB, temp
 	if srcPath == "" {
 		return nil, utils.Error("temporary project has no database file")
 	}
-	if typ == TypeSSAProject && strings.Contains(srcPath, "://") {
+	if typ == TypeSSAProject && consts.IsRemoteDatabaseDSN(srcPath) {
 		return nil, utils.Errorf("cannot copy non-file ssa project database: %s", srcPath)
 	}
 	if !utils.FileExists(srcPath) {

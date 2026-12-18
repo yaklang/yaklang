@@ -89,6 +89,12 @@ func resetYakitDatabaseForBindTest(t *testing.T) {
 	oldProfilePath := currentProfileDatabasePath
 	oldProjectPath := currentProjectDatabasePath
 	oldProjectBinding := projectDatabaseBinding.Load()
+	projectDBHandles.mu.Lock()
+	oldTrackedByPath := projectDBHandles.byPath
+	oldTrackedCurrent := projectDBHandles.current
+	projectDBHandles.byPath = nil
+	projectDBHandles.current = ""
+	projectDBHandles.mu.Unlock()
 	t.Cleanup(func() {
 		if profileDatabase != nil && profileDatabase != oldProfileDB {
 			_ = profileDatabase.Close()
@@ -96,6 +102,11 @@ func resetYakitDatabaseForBindTest(t *testing.T) {
 		if projectDataBase != nil && projectDataBase != oldProjectDB {
 			_ = projectDataBase.Close()
 		}
+		projectDBHandles.resetForTest()
+		projectDBHandles.mu.Lock()
+		projectDBHandles.byPath = oldTrackedByPath
+		projectDBHandles.current = oldTrackedCurrent
+		projectDBHandles.mu.Unlock()
 		initYakitDatabaseOnce = oldOnce
 		profileDatabase = oldProfileDB
 		projectDataBase = oldProjectDB

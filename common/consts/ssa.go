@@ -69,6 +69,7 @@ var (
 	SSA_PROJECT_DB_RAW     = "default-yakssa.db"
 	SSA_PROJECT_DB_DIALECT = SQLiteExtend
 	ssaDatabase            atomic.Pointer[gorm.DB]
+	ssaDBHandles           sqliteHandleRegistry
 )
 
 const (
@@ -331,6 +332,42 @@ func SetGormSSAProjectDatabase(db *gorm.DB) {
 	// schema 里的句柄只是这里的镜像，一起赋值。
 	schema.SetDefaultSSADatabase(db)
 	ssaDatabase.Store(db)
+	if SSA_PROJECT_DB_DIALECT == SQLiteExtend || SSA_PROJECT_DB_DIALECT == SQLite {
+		ssaDBHandles.track(SSA_PROJECT_DB_RAW, db, nil)
+	} else {
+		ssaDBHandles.clearCurrent()
+	}
+}
+
+// IsCurrentSSAProjectDatabasePath reports whether raw matches the currently
+// bound SSA SQLite database path without triggering lazy initialization.
+func IsCurrentSSAProjectDatabasePath(raw string) bool {
+	if currentKey := ssaDBHandles.currentKey(); currentKey != "" {
+		return currentKey == LocalSQLitePathKey(raw)
+	}
+	if ssaDatabase.Load() != nil && (SSA_PROJECT_DB_DIALECT == SQLiteExtend || SSA_PROJECT_DB_DIALECT == SQLite) {
+		return SameLocalSQLiteDatabasePath(SSA_PROJECT_DB_RAW, raw)
+	}
+	return false
+}
+
+// CloseCurrentSSAProjectDatabase closes the currently bound SSA database handle.
+func CloseCurrentSSAProjectDatabase() error {
+	db := ssaDatabase.Load()
+	if db == nil {
+		return nil
+	}
+	var trackErr error
+	if cur := ssaDBHandles.currentKey(); cur != "" {
+		trackErr = ssaDBHandles.closeByPath(cur)
+	}
+	return utils.JoinErrors(trackErr, db.Close())
+}
+
+// CloseSSAProjectDatabaseByPath closes all tracked SSA SQLite handles (current
+// and previous generations) referencing the given path.
+func CloseSSAProjectDatabaseByPath(raw string) error {
+	return ssaDBHandles.closeByPath(raw)
 }
 
 func GetGormSSAProjectDataBase() *gorm.DB {
