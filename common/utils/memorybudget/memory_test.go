@@ -3,6 +3,7 @@ package memorybudget
 import (
 	"math"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -50,4 +51,42 @@ func TestPressureThresholdsScaleAndRespectRuntimeLimit(t *testing.T) {
 	w, c = PressureThresholds(0, math.MaxInt64)
 	require.Equal(t, int64(2<<30), w)
 	require.Equal(t, int64(4<<30), c)
+}
+
+func TestCgroupWorkingSetSubtractsReclaimableFileCache(t *testing.T) {
+	const groups = "0::/job"
+	const mounts = "1 0 0:1 / /cg rw - cgroup2 cgroup rw"
+	currentPath := filepath.Join("/cg", "job", "memory.current")
+	statPath := filepath.Join("/cg", "job", "memory.stat")
+	files := map[string]string{
+		currentPath: "1000",
+		statPath:    "anon 300\nfile 500\ninactive_file 400\nactive_file 100\n",
+	}
+	got := cgroupWorkingSet(groups, mounts, func(path string) ([]byte, error) {
+		if v, ok := files[path]; ok {
+			return []byte(v), nil
+		}
+		return nil, os.ErrNotExist
+	})
+	require.Equal(t, int64(600), got)
+
+	// Without inactive_file the whole file category is treated conservatively
+	// as reclaimable.
+	files[statPath] = "anon 300\nfile 500\n"
+	got = cgroupWorkingSet(groups, mounts, func(path string) ([]byte, error) {
+		if v, ok := files[path]; ok {
+			return []byte(v), nil
+		}
+		return nil, os.ErrNotExist
+	})
+	require.Equal(t, int64(500), got)
+
+	// A path outside the cgroup2 mount is ignored instead of reading another
+	// host path.
+	require.Zero(t, cgroupWorkingSet("0::/other/job", mounts, func(path string) ([]byte, error) {
+		if v, ok := files[path]; ok {
+			return []byte(v), nil
+		}
+		return nil, os.ErrNotExist
+	}))
 }

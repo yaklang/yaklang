@@ -1,9 +1,14 @@
 package ssaapi
 
 import (
+	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/yaklang/yaklang/common/utils/memorybudget"
 )
 
 // valueTTLCache stores analysis-local Values for a short sliding window.
@@ -40,9 +45,12 @@ type valueTTLShard struct {
 	writes     atomic.Uint64
 	count      atomic.Int64
 	minHeapExp atomic.Int64
+	// maxEntries is this shard's share of the cache entry budget. 0 disables
+	// eviction for this shard.
+	maxEntries int
 	// Pad beyond 64B (to 128B on 64-bit) to prevent false sharing between
 	// adjacent shard locks/counters, including L2 spatial prefetch pairs.
-	_ [48]byte
+	_ [32]byte
 }
 
 type valueTTLCache struct {
@@ -53,16 +61,82 @@ type valueTTLCache struct {
 	shards      [valueTTLCacheShards]valueTTLShard
 }
 
+const (
+	// valueCacheEntryWeight estimates the retained footprint of one cached
+	// *Value, including its struct header, map/heap entry and a light allowance
+	// for the analysis edges it owns. It turns the byte budget into an entry
+	// budget without reading mutable Value fields concurrently with rules.
+	valueCacheEntryWeight int64 = 512
+	// defaultValueCacheMaxEntries bounds the sharded map and entry overhead even
+	// when the machine reports a very large byte budget.
+	defaultValueCacheMaxEntries = 1 << 18
+)
+
+// defaultValueCacheBudgetBytes scales the nodeId2ValueCache budget with the
+// cgroup/host memory. A cached Value can retain Predecessors/EffectOn/DependOn
+// graphs, so this is a soft per-program cap, not a substitute for the runtime
+// memory guard.
+func defaultValueCacheBudgetBytes() int64 {
+	if raw := strings.TrimSpace(os.Getenv("YAK_SSA_VALUE_CACHE_MB")); raw != "" {
+		if mb, err := strconv.ParseInt(raw, 10, 64); err == nil && mb > 0 {
+			return mb << 20
+		}
+	}
+	const (
+		floor   = int64(64) << 20
+		ceiling = int64(2) << 30
+	)
+	if usable := memorybudget.Usable(); usable > 0 {
+		budget := usable / 16
+		if budget < floor {
+			budget = floor
+		}
+		if budget > ceiling {
+			budget = ceiling
+		}
+		return budget
+	}
+	return 1 << 30
+}
+
 func newValueTTLCache(ttl time.Duration) *valueTTLCache {
+	return newValueTTLCacheWithBudget(ttl, defaultValueCacheBudgetBytes(), defaultValueCacheMaxEntries)
+}
+
+// newValueTTLCacheWithBudget builds a sharded TTL cache with an approximate
+// global byte budget and an entry budget. Each shard receives ceil(entries/
+// shards) slots so a single hot shard cannot grow without bound; the total
+// bound is therefore at most maxEntries rounded up to a shard boundary.
+func newValueTTLCacheWithBudget(ttl time.Duration, maxBytes int64, maxEntries int) *valueTTLCache {
 	var refreshStep int64
 	if ttl > 0 {
 		refreshStep = int64(ttl) / 64
 	}
-	return &valueTTLCache{
+	if maxBytes > 0 {
+		byBytes := int(maxBytes / valueCacheEntryWeight)
+		if byBytes < 1 {
+			byBytes = 1
+		}
+		if maxEntries <= 0 || byBytes < maxEntries {
+			maxEntries = byBytes
+		}
+	}
+	shardCap := 0
+	if maxEntries > 0 {
+		shardCap = (maxEntries + valueTTLCacheShards - 1) / valueTTLCacheShards
+		if shardCap < 1 {
+			shardCap = 1
+		}
+	}
+	c := &valueTTLCache{
 		ttl:         ttl,
 		refreshStep: refreshStep,
 		epoch:       time.Now(),
 	}
+	for i := range c.shards {
+		c.shards[i].maxEntries = shardCap
+	}
+	return c
 }
 
 func (c *valueTTLCache) nowNano() int64 {
@@ -225,6 +299,40 @@ func (s *valueTTLShard) sweepLocked(now int64, limit int) int {
 	return ops
 }
 
+// evictOldestLocked removes the least-recently accessed entry from a shard.
+// The heap is ordered by heapExp, which is only refreshed when an atomic Get
+// renews expiresAt under RLock; before evicting, refresh the top's heapExp so a
+// recently read hot entry is not mistaken for the oldest one.
+func (s *valueTTLShard) evictOldestLocked() *valueTTLEntry {
+	for len(s.heap) > 0 {
+		top := s.heap[0]
+		trueExp := top.expiresAt.Load()
+		if trueExp > top.heapExp {
+			top.heapExp = trueExp
+			s.heapSiftDown(0)
+			continue
+		}
+		s.heapPop()
+		delete(s.items, top.key)
+		s.syncStatsLocked()
+		return top
+	}
+	return nil
+}
+
+func (s *valueTTLShard) enforceMaxEntriesLocked(now int64) {
+	if s.maxEntries <= 0 || len(s.items) <= s.maxEntries {
+		return
+	}
+	// Drop already-expired entries before evicting live ones.
+	s.sweepLocked(now, 0)
+	for len(s.items) > s.maxEntries {
+		if s.evictOldestLocked() == nil {
+			break
+		}
+	}
+}
+
 func (c *valueTTLCache) deleteIfExpired(s *valueTTLShard, key string, now int64) {
 	s.mu.Lock()
 	if e, ok := s.items[key]; ok {
@@ -368,6 +476,7 @@ func (c *valueTTLCache) Set(key string, val *Value) {
 	if s.writes.Add(1)&(valueTTLCacheSweepOps-1) == 0 {
 		s.sweepLocked(now, valueTTLCacheSweepMax)
 	}
+	s.enforceMaxEntriesLocked(now)
 	s.mu.Unlock()
 }
 

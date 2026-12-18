@@ -9044,6 +9044,8 @@ message SyntaxFlowScanTask {
   int64 FailedQuery = 9;
   int64 SkipQuery = 10;
   int64 SuccessQuery = 11;
+  // partial rules (budget/memory truncated; not counted in SuccessQuery)
+  int64 PartialQuery = 27;
   // risk
   int64 RiskCount = 12;
   // query process

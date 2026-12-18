@@ -61,6 +61,10 @@ type scanManager struct {
 
 	// 扫描耗时（在 StartQuerySF 结束时记录，在 Stop 之后输出）
 	scanDuration time.Duration
+
+	// memoryGuard samples Go managed memory during an analyze scan and cancels
+	// the oldest active rule when the process approaches the cgroup/host limit.
+	memoryGuard *scanMemoryGuard
 }
 
 // var syntaxFlowScanManagerMap = omap.NewEmptyOrderedMap[string, *scanManager]()
@@ -228,6 +232,7 @@ func (m *scanManager) captureTaskSnapshot(withLevelCounts bool) *schema.SyntaxFl
 	m.taskRecorder.TaskId = m.taskID
 	m.taskRecorder.Status = m.getStatus()
 	m.taskRecorder.SuccessQuery = m.GetSuccessQuery()
+	m.taskRecorder.PartialQuery = m.GetPartialQuery()
 	m.taskRecorder.FailedQuery = m.GetFailedQuery()
 	m.taskRecorder.SkipQuery = m.GetSkippedQuery()
 	m.taskRecorder.RiskCount = m.GetRiskCount()
@@ -310,10 +315,11 @@ func (m *scanManager) RestoreTask() error {
 
 	// restore process
 	m.SetSuccessQuery(task.SuccessQuery)
+	m.SetPartialQuery(task.PartialQuery)
 	m.SetFailedQuery(task.FailedQuery)
 	m.SetSkippedQuery(task.SkipQuery)
-	log.Errorf("restore task, success: %d; failed: %d; skip: %d", task.SuccessQuery, task.FailedQuery, task.SkipQuery)
-	m.SetFinishedQuery(task.SuccessQuery + task.FailedQuery + task.SkipQuery)
+	log.Errorf("restore task, success: %d; partial: %d; failed: %d; skip: %d", task.SuccessQuery, task.PartialQuery, task.FailedQuery, task.SkipQuery)
+	m.SetFinishedQuery(task.SuccessQuery + task.PartialQuery + task.FailedQuery + task.SkipQuery)
 	m.setRiskCount(task.RiskCount)
 	m.setTotalQuery(task.TotalQuery)
 	m.kind = task.Kind
