@@ -74,7 +74,11 @@ func directlyAnswerDeliveredWithoutTodoDelta(loop *ReActLoop) bool {
 // state change. A directly_answer with an effective todo_delta remains valid:
 // it is a progress handoff rather than an accidental replay.
 func RejectDuplicateDirectlyAnswerWithoutTodoDelta(loop *ReActLoop, action *aicommon.Action) error {
-	if loop == nil || action == nil || directlyAnswerHasTodoDelta(loop, action) || !directlyAnswerDeliveredWithoutTodoDelta(loop) || loop.subAgentModelSeen > loop.subAgentAnswerSeen {
+	if loop == nil || action == nil || directlyAnswerHasTodoDelta(loop, action) || !directlyAnswerDeliveredWithoutTodoDelta(loop) {
+		return nil
+	}
+	// Verification runs before committing the request's input revision.
+	if loop.subAgentModelSeen > loop.subAgentAnswerSeen || loop.requestUserRevision > loop.modelSeenUserRevision {
 		return nil
 	}
 	return utils.Error(errDuplicateDirectlyAnswerWithoutTodoDelta)

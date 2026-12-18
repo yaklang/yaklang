@@ -40,6 +40,15 @@ func failedLoopStopReason(descriptor *LoopResultDescriptor, err error) LoopStopR
 	return LoopStopUnknown
 }
 
+// Both text and native tool calls must use the same prompt snapshot.
+func (r *ReActLoop) loopPromptRequestOptions() []aicommon.AIRequestOption {
+	opts := r.imageRequestOptions()
+	if r.requestUserRevision > r.modelSeenUserRevision {
+		opts = append(opts, aicommon.WithAIRequest_SkipCheckpointReplay())
+	}
+	return opts
+}
+
 // LoopCall keeps the native call identity alongside the existing action pair.
 // The executor can use ToolCallID to return a matching tool result later.
 type LoopCall struct {
@@ -691,7 +700,7 @@ func (r *ReActLoop) callAIFunctionTransaction(
 	}
 	// Inherit the model's configured thinking level so compression can reuse
 	// the preceding main-model prefix without a forced mode switch.
-	requestOpts = append(requestOpts, r.imageRequestOptions()...)
+	requestOpts = append(requestOpts, r.loopPromptRequestOptions()...)
 
 	postHandler := func(resp *aicommon.AIResponse) error {
 		r.clearCallsExecutionValues(acceptedCalls)
@@ -1001,7 +1010,7 @@ func (r *ReActLoop) callAINormalTransaction(streamWg *sync.WaitGroup, prompt str
 	}
 	// Inherit the model's configured thinking level so compression can reuse
 	// the preceding main-model prefix without a forced mode switch.
-	requestOpts = append(requestOpts, r.imageRequestOptions()...)
+	requestOpts = append(requestOpts, r.loopPromptRequestOptions()...)
 	var acceptedResp *aicommon.AIResponse
 
 	postHandler := func(resp *aicommon.AIResponse) (err error) {

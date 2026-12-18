@@ -87,3 +87,43 @@ func TestExecuteWithExistedTask_PanicCanRecoverUnlessCancelled(t *testing.T) {
 		})
 	}
 }
+
+func TestUserInputRevisionRequiresPrimaryDecision(t *testing.T) {
+	loop, cfg := newPromptOverflowRetryTestLoop(t)
+	timeline := cfg.GetTimeline()
+	taskID := loop.GetCurrentTask().GetId()
+	snapshot := func(mode aicommon.LoopPromptMode) *LoopPromptAssemblyResult {
+		blocks := aicommon.RenderTimelineFrozenOpenWithOptions(timeline, aicommon.TimelinePromptOptions{PromoteUserInput: true})
+		return &LoopPromptAssemblyResult{Mode: mode, TimelineItemIDs: blocks.ItemIDs}
+	}
+	stale := snapshot(aicommon.LoopPromptModeNormal)
+	_, err := cfg.AppendUserInputHistory("answer one", time.Now())
+	require.NoError(t, err)
+	first, _ := timeline.UserInputRevision()
+	require.NotZero(t, first)
+	// A reply between rendering and dispatch is absent from this snapshot.
+	loop.captureUserInputRevision(stale)
+	loop.confirmUserInputRevision()
+	require.Zero(t, loop.modelSeenUserRevision)
+	timeline.FreezeAll()
+	loop.captureUserInputRevision(snapshot(aicommon.LoopPromptModeCompressContext))
+	loop.confirmUserInputRevision()
+	require.Zero(t, loop.modelSeenUserRevision)
+	loop.useSpeedPriorityAI = true
+	loop.captureUserInputRevision(snapshot(aicommon.LoopPromptModeNormal))
+	loop.confirmUserInputRevision()
+	require.Zero(t, loop.modelSeenUserRevision)
+	loop.useSpeedPriorityAI = false
+
+	loop.captureUserInputRevision(snapshot(aicommon.LoopPromptModeNormal))
+	require.Equal(t, first, loop.requestUserRevision)
+	require.Error(t, cfg.TryFinishUserInput(taskID, loop.modelSeenUserRevision), "building a prompt is not a successful decision")
+	_, err = cfg.AppendUserInputHistory("answer two", time.Now())
+	require.NoError(t, err)
+	loop.confirmUserInputRevision()
+	require.Equal(t, first, loop.modelSeenUserRevision)
+	require.Error(t, cfg.TryFinishUserInput(taskID, loop.modelSeenUserRevision))
+	loop.captureUserInputRevision(snapshot(aicommon.LoopPromptModeNormal))
+	loop.confirmUserInputRevision()
+	require.NoError(t, cfg.TryFinishUserInput(taskID, loop.modelSeenUserRevision))
+}

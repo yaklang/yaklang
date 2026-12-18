@@ -19,6 +19,7 @@ type ImageData struct {
 type AIRequest struct {
 	taskIndex              string
 	detachCheckpoint       bool
+	skipCheckpointReplay   bool
 	prompt                 string
 	startTime              time.Time
 	seqId                  int64
@@ -90,6 +91,13 @@ func WithAIRequest_DetachCheckpoint() AIRequestOption {
 	return func(req *AIRequest) {
 		req.SetDetachCheckpoint(true)
 	}
+}
+
+// WithAIRequest_SkipCheckpointReplay requires a fresh response while preserving
+// sequence allocation and checkpoint writes. An old response for this sequence
+// cannot acknowledge a user message received during execution.
+func WithAIRequest_SkipCheckpointReplay() AIRequestOption {
+	return func(req *AIRequest) { req.skipCheckpointReplay = true }
 }
 
 func (a *AIRequest) HaveSaveCheckpointCallback() bool {

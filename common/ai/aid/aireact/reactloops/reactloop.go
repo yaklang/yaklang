@@ -123,6 +123,8 @@ type ReActLoop struct {
 	promptMode               aicommon.LoopPromptMode
 	requestTimelineThroughID *int64
 	requestTimelineItemIDs   []int64
+	requestUserRevision      uint64
+	modelSeenUserRevision    uint64
 	imagePrompt              *imagePromptSnapshot
 	imageRejectedModel       string
 	// requestAIBinding pins the main-model routing of this iteration. Its

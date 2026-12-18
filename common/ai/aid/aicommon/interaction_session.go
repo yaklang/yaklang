@@ -33,6 +33,14 @@ type uiQuestion struct {
 	answer     string
 	receipt    *questionReceipt
 	submission *interaction.Submission
+
+	async *asyncClarificationState
+}
+
+// All async questions from one task share its decision boundary. A question
+// keeps the closed state even when the task ID is reused by a later loop.
+type asyncClarificationState struct {
+	closed bool
 }
 
 type clarificationResult struct {
@@ -316,6 +324,9 @@ func (c *Config) requestClarification(ctx context.Context, taskID string, reques
 		s.mu.Unlock()
 		return clarificationResult{}, err
 	}
+	if !blocking {
+		q.async = c.asyncClarificationLocked(taskID)
+	}
 	if request.Deadline > 0 {
 		q.timer = time.AfterFunc(time.Until(time.UnixMilli(request.Deadline)), func() {
 			if c.GetContext().Err() == nil {
@@ -437,6 +448,56 @@ func (c *Config) HandleUIControl(event *ypb.AIInputEvent) error {
 	return err
 }
 
+func (c *Config) asyncClarificationLocked(taskID string) *asyncClarificationState {
+	if c.asyncClarifications == nil {
+		c.asyncClarifications = make(map[string]*asyncClarificationState)
+	}
+	if c.asyncClarifications[taskID] == nil {
+		c.asyncClarifications[taskID] = &asyncClarificationState{}
+	}
+	return c.asyncClarifications[taskID]
+}
+
+// RouteLateClarifications sends replies to the queue when the loop has no
+// further decision available. An iteration extension can reopen the route.
+func (c *Config) RouteLateClarifications(taskID string, queue bool) {
+	s := c.UISession()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if queue || c.asyncClarifications[taskID] != nil {
+		c.asyncClarificationLocked(taskID).closed = queue
+	}
+}
+
+// TryFinishUserInput checks the last successful decision and detaches pending
+// questions in the same critical section as AcceptQuestionAnswer. A task
+// context can remain live throughout finalization.
+func (c *Config) TryFinishUserInput(taskID string, observed uint64) error {
+	s := c.UISession()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, _ := c.GetTimeline().UserInputRevision()
+	if err := CheckUserInputRevision(current, observed); err != nil {
+		return err
+	}
+	c.closeAsyncClarificationsLocked(taskID)
+	return nil
+}
+
+func (c *Config) CloseAsyncClarifications(taskID string) {
+	s := c.UISession()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c.closeAsyncClarificationsLocked(taskID)
+}
+
+func (c *Config) closeAsyncClarificationsLocked(taskID string) {
+	if state := c.asyncClarifications[taskID]; state != nil {
+		state.closed = true
+		delete(c.asyncClarifications, taskID)
+	}
+}
+
 // AcceptQuestionAnswer owns deduplication, validation, journaling and wakeup.
 // deliver chooses current-task steering or new-task admission at the server.
 func (c *Config) AcceptQuestionAnswer(event *ypb.AIInputEvent, deliver func(string, string, *Config) (string, error)) error {
@@ -519,7 +580,7 @@ func (c *Config) AcceptQuestionAnswer(event *ypb.AIInputEvent, deliver func(stri
 		*q = next
 	} else if text != "" {
 		origin := q.origin
-		if q.ctx == nil || q.ctx.Err() != nil {
+		if q.ctx == nil || q.ctx.Err() != nil || (q.async != nil && q.async.closed) {
 			origin = nil
 		}
 		taskID, err := deliver(text, q.Request.TaskID, origin)

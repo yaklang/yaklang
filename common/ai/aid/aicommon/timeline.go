@@ -55,7 +55,10 @@ type Timeline struct {
 	freezeState       *TimelineFreezeState
 	// Private framing key: persisted only in the internal Timeline snapshot.
 	userInputBoundaryKey string
-	evidenceInitialized  bool // namespace survives rollback and empty serialized journals
+	// Runtime-only cursor for user messages appended through the input journal.
+	userInputRevision   uint64
+	userInputItemID     int64
+	evidenceInitialized bool // namespace survives rollback and empty serialized journals
 
 	// this limit is used to limit the timeline dump content size (in tokens).
 	totalDumpContentLimit int64
