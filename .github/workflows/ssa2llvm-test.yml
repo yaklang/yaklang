@@ -3,9 +3,33 @@ name: ssa2llvm-test
 on:
   pull_request:
     branches: [ main ]
+    # Conservative gate: this suite is heavy (roughly 36-51m of test time on a
+    # shared 4-core runner), so do not run it for every SSA edit. Trigger on
+    # ssa2llvm changes and the narrow SSA IR contract files that directly
+    # change the lowering assumptions (folded values, phis, member calls,
+    # variables, values, scopes, closures). Broader SSA changes are covered by
+    # the nightly run and manual dispatch; a lightweight smoke gate can be
+    # split out separately once its corpus and timings are stable.
     paths:
       - 'common/yak/ssa2llvm/**'
       - '.github/workflows/ssa2llvm-test.yml'
+      - 'common/yak/ssa/folded_value.go'
+      - 'common/yak/ssa/phi.go'
+      - 'common/yak/ssa/phi_member_relations.go'
+      - 'common/yak/ssa/member_call*.go'
+      - 'common/yak/ssa/variable*.go'
+      - 'common/yak/ssa/value.go'
+      - 'common/yak/ssa/value_members.go'
+      - 'common/yak/ssa/ssa.go'
+      - 'common/yak/ssa/return.go'
+      - 'common/yak/ssa/func.go'
+      - 'common/yak/ssa/closure.go'
+      - 'common/yak/ssa/ssautil/phi.go'
+      - 'common/yak/ssa/ssautil/scope.go'
+      - 'common/yak/ssa/ssautil/versioned.go'
+  # Catch SSA IR drift outside the high-risk path list at least once a day.
+  schedule:
+    - cron: '0 18 * * *'
   workflow_dispatch:
     inputs:
       yak_e2e:
