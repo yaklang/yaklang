@@ -32,6 +32,15 @@ type processResult struct {
 func buildSSA2LLVMCLI(t *testing.T) string {
 	t.Helper()
 
+	// CI builds the CLI once in a separate job and exports it as an artifact;
+	// reuse that binary instead of rebuilding it in every test process.
+	if prebuilt := os.Getenv("SSA2LLVM_CLI_PATH"); prebuilt != "" {
+		if info, err := os.Stat(prebuilt); err != nil || info.IsDir() {
+			t.Fatalf("SSA2LLVM_CLI_PATH=%q is not a readable executable: %v", prebuilt, err)
+		}
+		return prebuilt
+	}
+
 	repoRoot := RepoRoot(t)
 	ssa2llvmCLIOnce.Do(func() {
 		buildDir, err := os.MkdirTemp("", "ssa2llvm-cli-*")
