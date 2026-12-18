@@ -188,3 +188,76 @@ func TestReplaceBuiltinFreeUserAPIKey(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, changed)
 }
+
+func TestReplaceAIBalanceModelAPIKey(t *testing.T) {
+	db := setupAIProviderTestDB(t)
+	defer db.Close()
+
+	aibalanceModel := func(name, apiKey string) *ypb.AIModelConfig {
+		return &ypb.AIModelConfig{
+			ModelName: name,
+			Provider: &ypb.ThirdPartyApplicationConfig{
+				Type: "aibalance", APIKey: apiKey, Domain: "aibalance.yaklang.com",
+			},
+		}
+	}
+	openAI := func(name string) *ypb.AIModelConfig {
+		return &ypb.AIModelConfig{
+			ModelName: name,
+			Provider:  &ypb.ThirdPartyApplicationConfig{Type: "openai", APIKey: "openai-key"},
+		}
+	}
+
+	cfg, err := SetAIGlobalConfig(db, &ypb.AIGlobalConfig{
+		Enabled:       true,
+		RoutingPolicy: "balance",
+		IntelligentModels: []*ypb.AIModelConfig{
+			aibalanceModel("same-model", "old-key-1"),
+			aibalanceModel("same-model", "team-key-2"),
+			openAI("gpt-x"),
+		},
+		LightweightModels: []*ypb.AIModelConfig{aibalanceModel("free-light", "free-user")},
+		VisionModels:      []*ypb.AIModelConfig{aibalanceModel("free-vision", "free-user")},
+	})
+	require.NoError(t, err)
+	require.NoError(t, ApplyAIGlobalConfig(db, cfg))
+
+	pinnedSecond := cfg.GetIntelligentModels()[1]
+	require.NotEmpty(t, pinnedSecond.GetContextOwnerId())
+
+	// 空值、free-user、或与当前模型配置相同的 Key 都不会触发写入。
+	updatedModel, err := ReplaceAIBalanceModelAPIKey(db, pinnedSecond, "")
+	require.NoError(t, err)
+	require.Nil(t, updatedModel)
+	updatedModel, err = ReplaceAIBalanceModelAPIKey(db, pinnedSecond, "free-user")
+	require.NoError(t, err)
+	require.Nil(t, updatedModel)
+	updatedModel, err = ReplaceAIBalanceModelAPIKey(db, pinnedSecond, "team-key-2")
+	require.NoError(t, err)
+	require.Nil(t, updatedModel)
+
+	// 按 ContextOwnerId 精确定位当前使用的模型配置（同名模型也不会误改另一条配置，其他 tier 也不动）。
+	updatedModel, err = ReplaceAIBalanceModelAPIKey(db, pinnedSecond, " user-paid-key ")
+	require.NoError(t, err)
+	require.NotNil(t, updatedModel)
+	require.Equal(t, pinnedSecond.GetContextOwnerId(), updatedModel.GetContextOwnerId())
+
+	updated, err := GetAIGlobalConfig(db)
+	require.NoError(t, err)
+	require.Equal(t, "old-key-1", updated.GetIntelligentModels()[0].GetProvider().GetAPIKey())
+	require.Equal(t, "user-paid-key", updated.GetIntelligentModels()[1].GetProvider().GetAPIKey())
+	require.Equal(t, "openai-key", updated.GetIntelligentModels()[2].GetProvider().GetAPIKey())
+	require.Equal(t, "free-user", updated.GetLightweightModels()[0].GetProvider().GetAPIKey())
+	require.Equal(t, "free-user", updated.GetVisionModels()[0].GetProvider().GetAPIKey())
+
+	// 未携带 ContextOwnerId 时按模型名与当前 Key 匹配对应条目。
+	manualPinned := aibalanceModel("same-model", "old-key-1")
+	updatedModel, err = ReplaceAIBalanceModelAPIKey(db, manualPinned, "rotated-key-1")
+	require.NoError(t, err)
+	require.NotNil(t, updatedModel)
+
+	updated, err = GetAIGlobalConfig(db)
+	require.NoError(t, err)
+	require.Equal(t, "rotated-key-1", updated.GetIntelligentModels()[0].GetProvider().GetAPIKey())
+	require.Equal(t, "user-paid-key", updated.GetIntelligentModels()[1].GetProvider().GetAPIKey())
+}

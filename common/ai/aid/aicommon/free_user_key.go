@@ -2,6 +2,7 @@ package aicommon
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -63,6 +64,7 @@ var (
 
 	freeUserKeyReplaceMu sync.Mutex
 	freeUserKeyLastFetch time.Time
+	freeUserKeyLastToken string
 )
 
 // OnlineLoginTokenFromKV 读取前端登录后写入配置库的在线账号 token。
@@ -86,125 +88,174 @@ func SetFreeUserKeyDatabaseForTest(db *gorm.DB) (restore func()) {
 // 同时重置失败冷却。返回恢复原行为的函数。仅供测试。
 func SetOnlineAPIKeyFetchForTest(fetch func(context.Context, string) (string, error)) (restore func()) {
 	freeUserKeyReplaceMu.Lock()
-	previousFetch, previousLast := fetchAIBalanceAPIKeyWithToken, freeUserKeyLastFetch
+	previousFetch, previousLast, previousToken := fetchAIBalanceAPIKeyWithToken, freeUserKeyLastFetch, freeUserKeyLastToken
 	if fetch != nil {
 		fetchAIBalanceAPIKeyWithToken = fetch
 	}
 	freeUserKeyLastFetch = time.Time{}
+	freeUserKeyLastToken = ""
 	freeUserKeyReplaceMu.Unlock()
 	return func() {
 		freeUserKeyReplaceMu.Lock()
-		fetchAIBalanceAPIKeyWithToken, freeUserKeyLastFetch = previousFetch, previousLast
+		fetchAIBalanceAPIKeyWithToken, freeUserKeyLastFetch, freeUserKeyLastToken = previousFetch, previousLast, previousToken
 		freeUserKeyReplaceMu.Unlock()
 	}
 }
 
-// EnsureBuiltinFreeUserAPIKeyReplaced 把 AI 全局配置里仍为内置 aibalance
-// free-user 的模型替换成当前登录账号的线上 Key。
+// IsAPIKeyRelatedAIError 判断 AI 请求错误是否为 API Key 相关问题：
+//   - 401 / 403：Key 无效、过期、被禁用或无权限；
+//   - 402：Key 对应账户余额/计费不足；
+//   - 429：额度/Token 耗尽类 429（排除已走完频率限流重试预算或明确 RPM/QPS 频率限流的 429）；
+//   - 400：仅当错误文案明确指出 invalid api key 时。
+func IsAPIKeyRelatedAIError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var statusErr *AIHTTPStatusError
+	if !errors.As(err, &statusErr) {
+		return false
+	}
+	switch statusErr.StatusCode {
+	case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden:
+		return true
+	case http.StatusTooManyRequests:
+		if is429RetryBudgetExhausted(err) {
+			return false
+		}
+		msg := strings.ToLower(strings.TrimSpace(statusErr.Message))
+		if msg != "" && isPureRateFrequency429Message(msg) {
+			return false
+		}
+		return true
+	case http.StatusBadRequest:
+		msg := strings.ToLower(strings.TrimSpace(statusErr.Message))
+		return msg != "" && containsAny(msg,
+			"invalid_api_key",
+			"invalid api key",
+			"api key not valid",
+			"api_key_invalid",
+			"incorrect api key",
+			"invalid apikey",
+		)
+	default:
+		return false
+	}
+}
+
+func isPureRateFrequency429Message(lowerMsg string) bool {
+	if containsAny(lowerMsg,
+		"quota",
+		"token exhausted",
+		"token limit",
+		"daily token",
+		"balance",
+		"credit",
+		"free-user",
+		"额度",
+		"余额",
+		"欠费",
+	) {
+		return false
+	}
+	return containsAny(lowerMsg,
+		"per minute",
+		"per second",
+		"requests per",
+		"tokens per",
+		"rpm",
+		"tpm",
+		"qps",
+		"rate_limit",
+		"rate limit",
+	)
+}
+
+// ReplaceBuiltinFreeUserAPIKeyForPinnedModel 是 ReAct 主循环的触发入口，严格按 4 步执行：
+//  1. 检查本次使用的模型配置（pinnedModel）是否为 aibalance；
+//  2. 检查错误是否为 API Key 相关问题；
+//  3. 用登录 token 获取线上 API Key，检查是否存在不同于当前模型配置的新 API Key；
+//  4. 在数据库全局配置中找到当前使用的这一个模型配置并替换其 API Key，同步刷新运行时配置。
 //
-// token 来自前端登录后写入 profile KV 的 consts.OnlineLoginTokenKey，
-// 通过在线服务换取 API Key（token 不是 Key 本身）。替换完成后再
-// ApplyAIGlobalConfig 刷新运行时 tier 配置，调用方（ReAct 主循环）下一次
-// 重新解析快照时就会拿到新 Key，因此不需要在 wrapper 里介入重试。
-//
-// 返回被替换的模型列表；空列表表示没有变化（未登录 / 没有内置免费配置 /
-// 换 Key 失败且仍在冷却期 / 已经替换过）。
-func EnsureBuiltinFreeUserAPIKeyReplaced(ctx context.Context) (replaced []FreeUserAPIKeyModel, err error) {
+// 返回被替换的模型列表，非空表示下一轮请求会使用新 Key。
+func ReplaceBuiltinFreeUserAPIKeyForPinnedModel(ctx context.Context, err error, pinnedModel *ypb.AIModelConfig) ([]FreeUserAPIKeyModel, error) {
+	// 1. 先检查本次使用的模型的配置，是不是 aibalance
+	if !yakit.IsAIBalanceModel(pinnedModel) {
+		return nil, nil
+	}
+
+	// 2. 检查什么错误，是 apikey 相关的问题再触发
+	if !IsAPIKeyRelatedAIError(err) {
+		return nil, nil
+	}
+
+	// 3. 获取 apikey，检查是否有新的 apikey，如果有才能触发
 	db := freeUserKeyDatabase()
 	if db == nil {
 		return nil, nil
 	}
-	cfg, err := yakit.GetAIGlobalConfig(db)
-	if err != nil || cfg == nil {
-		if err != nil {
-			log.Warnf("load ai global config for free-user replacement failed: %v", err)
-		}
-		return nil, err
-	}
-	for _, models := range [][]*ypb.AIModelConfig{
-		cfg.GetIntelligentModels(),
-		cfg.GetLightweightModels(),
-		cfg.GetVisionModels(),
-	} {
-		for _, model := range models {
-			if !yakit.IsBuiltinFreeUserModel(model) {
-				continue
-			}
-			replaced = append(replaced, FreeUserAPIKeyModel{
-				Provider: model.GetProvider().GetType(),
-				Model:    model.GetModelName(),
-			})
-		}
-	}
-	if len(replaced) == 0 {
-		return nil, nil
-	}
-
 	token := OnlineLoginTokenFromKV(db)
 	if token == "" {
-		// 未登录 / 前端还没写入 token：保持内置 free-user 不动。
+		// 未登录 / 前端还没写入 token：保持现有配置不动。
 		return nil, nil
 	}
 
 	// 串行化同一进程内的换 Key + 读改写，避免并发覆盖配置或重复请求。
 	freeUserKeyReplaceMu.Lock()
 	defer freeUserKeyReplaceMu.Unlock()
-	if !freeUserKeyLastFetch.IsZero() && time.Since(freeUserKeyLastFetch) < freeUserKeyFetchCooldown {
-		// 上一轮换 Key 失败过，冷却期内不再打在线服务。
+	if token == freeUserKeyLastToken && !freeUserKeyLastFetch.IsZero() && time.Since(freeUserKeyLastFetch) < freeUserKeyFetchCooldown {
+		// 同一登录 token 在冷却期内不再重复打在线服务；若前端写入了新 token 则立即允许换取。
 		return nil, nil
 	}
 	freeUserKeyLastFetch = time.Now()
+	freeUserKeyLastToken = token
 
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	fetchCtx, cancel := context.WithTimeout(ctx, freeUserKeyFetchTimeout)
 	defer cancel()
-	apiKey, err := fetchAIBalanceAPIKeyWithToken(fetchCtx, token)
-	if err != nil {
-		log.Warnf("fetch online api key for builtin free-user replacement failed: %v", err)
-		return nil, err
+	newAPIKey, fetchErr := fetchAIBalanceAPIKeyWithToken(fetchCtx, token)
+	if fetchErr != nil {
+		log.Warnf("fetch online api key for aibalance replacement failed: %v", fetchErr)
+		return nil, fetchErr
 	}
-	apiKey = strings.TrimSpace(apiKey)
-	if apiKey == "" {
+	newAPIKey = strings.TrimSpace(newAPIKey)
+	currentAPIKey := strings.TrimSpace(pinnedModel.GetProvider().GetAPIKey())
+	if !yakit.IsValidReplacementAIBalanceAPIKey(newAPIKey) || newAPIKey == currentAPIKey {
 		return nil, nil
 	}
 
-	changed, err := yakit.ReplaceBuiltinFreeUserAPIKey(db, apiKey)
-	if err != nil {
-		log.Warnf("replace builtin free-user api key failed: %v", err)
-		return nil, err
+	// 4. 找到当前使用的模型的配置在数据库里，替换 apikey
+	updatedModel, replaceErr := yakit.ReplaceAIBalanceModelAPIKey(db, pinnedModel, newAPIKey)
+	if replaceErr != nil {
+		log.Warnf("replace aibalance model api key failed: %v", replaceErr)
+		return nil, replaceErr
 	}
-	if !changed {
+	if updatedModel == nil {
 		return nil, nil
 	}
-	log.Infof("builtin free-user api key replaced with the online key of the login account: %v", replaced)
+
+	replaced := []FreeUserAPIKeyModel{{
+		Provider: updatedModel.GetProvider().GetType(),
+		Model:    updatedModel.GetModelName(),
+	}}
+	log.Infof("aibalance model api key replaced with the online key of the login account: %v", replaced)
 	return replaced, nil
-}
-
-// ReplaceBuiltinFreeUserAPIKeyForPinnedModel 是 ReAct 主循环的触发入口：
-// 只有 provider 返回 429 且本轮 pin 住的模型仍是内置 aibalance free-user 时，
-// 才换取并应用线上 Key。返回被替换的模型列表，非空表示下一轮请求会用新 Key。
-//
-// 判定用 pin 住的模型快照，而不是失败的响应头：429 响应上 provider 名字不可靠，
-// 而快照同时能确认 provider 类型和内嵌的 API Key。
-func ReplaceBuiltinFreeUserAPIKeyForPinnedModel(ctx context.Context, err error, pinnedModel *ypb.AIModelConfig) ([]FreeUserAPIKeyModel, error) {
-	if !IsAIHTTPStatusCodeError(err, http.StatusTooManyRequests) {
-		return nil, nil
-	}
-	if !yakit.IsBuiltinFreeUserModel(pinnedModel) {
-		return nil, nil
-	}
-	return EnsureBuiltinFreeUserAPIKeyReplaced(ctx)
 }
 
 // NewFreeUserAPIKeyReplacedEvent 组装面向用户的配置变更事件。
 func NewFreeUserAPIKeyReplacedEvent(pinnedModel *ypb.AIModelConfig, replaced []FreeUserAPIKeyModel) *FreeUserAPIKeyReplacedEvent {
+	reason := "aibalance_api_key_updated"
+	message := "检测到当前登录账号有新的线上 Key，系统已自动更新 aibalance 配置，下一轮请求将使用新 Key"
+	if yakit.IsBuiltinFreeUserModel(pinnedModel) {
+		reason = "builtin_free_user_exhausted"
+		message = "内置免费额度已用尽，系统已自动切换为当前登录账号的线上 Key，下一轮请求将使用新 Key"
+	}
 	event := &FreeUserAPIKeyReplacedEvent{
 		Source:  consts.OnlineLoginTokenKey,
-		Reason:  "builtin_free_user_exhausted",
+		Reason:  reason,
 		Models:  make([]string, 0, len(replaced)),
-		Message: "内置免费额度已用尽，系统已自动切换为当前登录账号的线上 Key，下一轮请求将使用新 Key",
+		Message: message,
 	}
 	if pinnedModel != nil && pinnedModel.GetProvider() != nil {
 		event.Provider = pinnedModel.GetProvider().GetType()
