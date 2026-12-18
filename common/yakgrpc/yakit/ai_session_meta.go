@@ -76,6 +76,8 @@ func marshalAISessionStartParams(params *ypb.AIStartParams) (string, error) {
 	// in start_params as well would create a second, stale source of truth.
 	persisted := proto.Clone(params).(*ypb.AIStartParams)
 	persisted.WorkSpaceId = 0
+	// Tool-calling mode is a connection/model preference, never durable session state.
+	persisted.EnableFunctionCallMode = nil
 	raw, err := protojson.Marshal(persisted)
 	if err != nil {
 		return "", utils.Errorf("marshal ai start params failed: %v", err)
@@ -251,7 +253,9 @@ func MergeCachedAISessionStartParams(cached, request *ypb.AIStartParams) *ypb.AI
 		return proto.Clone(request).(*ypb.AIStartParams)
 	}
 	if request == nil {
-		return proto.Clone(cached).(*ypb.AIStartParams)
+		merged := proto.Clone(cached).(*ypb.AIStartParams)
+		merged.EnableFunctionCallMode = nil
+		return merged
 	}
 
 	merged := proto.Clone(cached).(*ypb.AIStartParams)
@@ -273,6 +277,8 @@ func MergeCachedAISessionStartParams(cached, request *ypb.AIStartParams) *ypb.AI
 		value := request.GetDisableBuiltinSyntaxFlowRules()
 		merged.DisableBuiltinSyntaxFlowRules = &value
 	}
+	// Tool-calling mode describes this connection, never durable session state.
+	merged.EnableFunctionCallMode = nil
 	if request.EnableFunctionCallMode != nil {
 		value := request.GetEnableFunctionCallMode()
 		merged.EnableFunctionCallMode = &value
@@ -295,13 +301,18 @@ func OverlayAISessionStartParams(base, patch *ypb.AIStartParams) *ypb.AIStartPar
 		return nil
 	}
 	if base == nil {
-		return proto.Clone(patch).(*ypb.AIStartParams)
+		next := proto.Clone(patch).(*ypb.AIStartParams)
+		next.EnableFunctionCallMode = nil
+		return next
 	}
 	if patch == nil {
-		return proto.Clone(base).(*ypb.AIStartParams)
+		next := proto.Clone(base).(*ypb.AIStartParams)
+		next.EnableFunctionCallMode = nil
+		return next
 	}
 
 	next := proto.Clone(base).(*ypb.AIStartParams)
+	next.EnableFunctionCallMode = nil
 	if patch.ImageInput != nil {
 		next.ImageInput = proto.Clone(patch.ImageInput).(*ypb.AIImageInputConfig)
 	}
@@ -316,10 +327,6 @@ func OverlayAISessionStartParams(base, patch *ypb.AIStartParams) *ypb.AIStartPar
 	if patch.DisableBuiltinSyntaxFlowRules != nil {
 		value := patch.GetDisableBuiltinSyntaxFlowRules()
 		next.DisableBuiltinSyntaxFlowRules = &value
-	}
-	if patch.EnableFunctionCallMode != nil {
-		value := patch.GetEnableFunctionCallMode()
-		next.EnableFunctionCallMode = &value
 	}
 	if patch.GetSingleModelMode() {
 		next.SingleModelMode = true

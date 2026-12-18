@@ -2427,7 +2427,9 @@ message AIStartParams {
   // 为 true 时禁用全部命令执行安全规则（内置规则与自定义规则都不生效）。
   // 未设置时继承 AIGlobalConfig.DisableCommandSecurityRules。
   optional bool DisableCommandSecurityRules = 59;
-  // Agent tool-calling protocol for this session.
+  // Agent tool-calling protocol for this connection. Never persisted into
+  // session start_params: reconnects use this request's value or fall back to
+  // the provider default when omitted.
   // true: function call (provider native tool_calls);
   // false: native @action text protocol;
   // unset: follow provider default (function call for standard providers, native @action for yak-script unless EnableNativeToolCalling is true).
