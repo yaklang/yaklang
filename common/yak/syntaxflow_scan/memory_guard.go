@@ -92,6 +92,10 @@ type scanMemoryGuard struct {
 	doneCh           chan struct{}
 }
 
+// scanMemoryGuardFactory lets tests inject a deterministic sampler while the
+// scan scheduler still runs through the production guard lifecycle.
+var scanMemoryGuardFactory = newScanMemoryGuard
+
 func newScanMemoryGuard() *scanMemoryGuard {
 	total := memorybudget.Total()
 	if total <= 0 {
@@ -198,6 +202,14 @@ func (g *scanMemoryGuard) Track(cancel context.CancelCauseFunc, target, rule str
 		return func() {}
 	}
 	g.mu.Lock()
+	// Check escalation under the same lock that registers active rules. If
+	// escalation committed first, this rule must be cancelled immediately
+	// instead of joining active after the guard's one-shot cancel scan.
+	if g.escalated {
+		g.mu.Unlock()
+		cancel(errScanMemoryPressure)
+		return func() {}
+	}
 	g.nextID++
 	id := g.nextID
 	if g.active == nil {

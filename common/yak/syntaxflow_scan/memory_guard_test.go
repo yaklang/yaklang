@@ -175,6 +175,36 @@ func TestScanMemoryGuardBelowWarningResetsCriticalStreak(t *testing.T) {
 	require.ErrorIs(t, context.Cause(ctx1), errScanMemoryPressure)
 }
 
+func TestScanMemoryGuardTrackAfterEscalationCancelsImmediately(t *testing.T) {
+	managed := uint64(250)
+	now := time.Unix(1000, 0)
+	reclaims := 0
+	guard := newTestScanMemoryGuard(&managed, &now, &reclaims)
+
+	victimCtx, cancelVictim := context.WithCancelCause(context.Background())
+	defer cancelVictim(nil)
+	untrackVictim := guard.Track(cancelVictim, "prog", "victim")
+	defer untrackVictim()
+
+	guard.check(now)
+	guard.check(now.Add(500 * time.Millisecond))
+	require.ErrorIs(t, context.Cause(victimCtx), errScanMemoryPressure)
+	guard.check(now.Add(3 * time.Second))
+	require.True(t, guard.Escalated())
+
+	lateCtx, cancelLate := context.WithCancelCause(context.Background())
+	defer cancelLate(nil)
+	untrackLate := guard.Track(cancelLate, "prog", "late-rule")
+	defer untrackLate()
+
+	require.ErrorIs(t, context.Cause(lateCtx), errScanMemoryPressure,
+		"a rule registered after escalation must be cancelled immediately")
+	guard.mu.Lock()
+	active := len(guard.active)
+	guard.mu.Unlock()
+	require.Equal(t, 1, active, "late registration must not join the active set")
+}
+
 func TestScanMemoryGuardStartStop(t *testing.T) {
 	managed := uint64(0)
 	now := time.Unix(1000, 0)

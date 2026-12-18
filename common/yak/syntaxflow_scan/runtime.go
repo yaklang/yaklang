@@ -64,7 +64,7 @@ func (m *scanManager) StartQuerySF(startIndex ...int64) (retErr error) {
 	// the oldest active rule after confirmed critical pressure, and escalate to
 	// cancelling every active rule and stopping admission if memory stays
 	// critical.
-	m.memoryGuard = newScanMemoryGuard()
+	m.memoryGuard = scanMemoryGuardFactory()
 	if m.memoryGuard != nil {
 		m.memoryGuard.Start()
 		defer m.memoryGuard.Stop()
@@ -84,6 +84,7 @@ func (m *scanManager) StartQuerySF(startIndex ...int64) (retErr error) {
 	}
 	swg := utils.NewSizedWaitGroup(concurrency)
 	defer swg.Wait()
+dispatchLoop:
 	for rule := range m.ruleChan {
 		if m.IsPause() || m.IsStop() || m.memoryGuard.Escalated() {
 			break
@@ -114,6 +115,14 @@ func (m *scanManager) StartQuerySF(startIndex ...int64) (retErr error) {
 			}
 
 			swg.Add()
+			// Add may block behind a full pool. If the guard escalates while
+			// this goroutine waits, an active rule exits and frees the slot;
+			// without this re-check the queued rule would start after
+			// escalation and escape the guard's one-shot cancel path.
+			if m.IsPause() || m.IsStop() || m.memoryGuard.Escalated() {
+				swg.Done()
+				break dispatchLoop
+			}
 			go func(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlowQueryInstance) {
 				// Done runs last, so Wait cannot return while this snapshot is still
 				// being queued. The scan boundary then flushes a newer snapshot.
