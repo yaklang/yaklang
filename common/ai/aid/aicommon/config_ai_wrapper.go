@@ -167,16 +167,33 @@ func (c *Config) wrapper(i AICallbackType, tier consts.ModelTier) AICallbackType
 		}
 		// 不需要 checkpoint 的请求直接执行就好
 		if request.IsDetachedCheckpoint() {
+			rateLimit429Retries := 0
+			var rateLimit429Waited time.Duration
 			for _idx := 0; _idx < maxAttempts; {
 				rsp, err = i(wrapCallerWithTierConsumption(outConfig, tier), request)
-				if is429, shouldRetry, done := c.handle429RateLimitContext(requestCtx, rsp); is429 {
-					err = ensure429CallbackError(rsp, err)
+				if is429, shouldRetry, done, waitedDelta, budgetExhausted := c.handle429RateLimitWithBudget(
+					requestCtx, rsp,
+					rateLimit429Retries, rateLimit429Waited, true,
+				); is429 {
 					if done {
 						return nil, requestCtx.Err()
 					}
 					if !shouldRetry {
-						_idx++
+						if !waitOrigAIResponseCallbackContext(requestCtx, rsp) {
+							return nil, requestCtx.Err()
+						}
+						err = ensure429CallbackError(rsp, err)
+						if budgetExhausted {
+							err = wrap429RetryBudgetExhausted(err)
+						}
+						if rsp != nil {
+							rsp.SetTaskIndex(request.GetTaskIndex())
+						}
+						return rsp, err
 					}
+					rateLimit429Retries++
+					rateLimit429Waited += waitedDelta
+					err = ensure429CallbackError(rsp, err)
 					continue
 				}
 				if ctxErr := requestCtx.Err(); ctxErr != nil {
@@ -256,16 +273,33 @@ func (c *Config) wrapper(i AICallbackType, tier consts.ModelTier) AICallbackType
 		}
 
 		start := time.Now()
+		rateLimit429Retries := 0
+		var rateLimit429Waited time.Duration
 		for _idx := 0; _idx < maxAttempts; {
 			rsp, err = i(wrapCallerWithTierConsumption(outConfig, tier), request)
-			if is429, shouldRetry, done := c.handle429RateLimitContext(requestCtx, rsp); is429 {
-				err = ensure429CallbackError(rsp, err)
+			if is429, shouldRetry, done, waitedDelta, budgetExhausted := c.handle429RateLimitWithBudget(
+				requestCtx, rsp,
+				rateLimit429Retries, rateLimit429Waited, true,
+			); is429 {
 				if done {
 					return nil, requestCtx.Err()
 				}
 				if !shouldRetry {
-					_idx++
+					if !waitOrigAIResponseCallbackContext(requestCtx, rsp) {
+						return nil, requestCtx.Err()
+					}
+					err = ensure429CallbackError(rsp, err)
+					if budgetExhausted {
+						err = wrap429RetryBudgetExhausted(err)
+					}
+					if rsp != nil {
+						rsp.SetTaskIndex(request.GetTaskIndex())
+					}
+					return rsp, err
 				}
+				rateLimit429Retries++
+				rateLimit429Waited += waitedDelta
+				err = ensure429CallbackError(rsp, err)
 				continue
 			}
 			if ctxErr := requestCtx.Err(); ctxErr != nil {

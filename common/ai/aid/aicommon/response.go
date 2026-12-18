@@ -92,6 +92,7 @@ type AIResponse struct {
 	// SetRawHTTPResponseHeader path.
 	httpBodyReady     chan struct{}
 	httpBodyReadyOnce sync.Once
+	httpBodySet       atomic.Bool
 
 	usageInfo      *aispec.ChatUsage
 	usageObservers []func(*aispec.ChatUsage)
@@ -465,8 +466,18 @@ func (a *AIResponse) SetRawHTTPResponseData(header []byte, body []byte) {
 	a.rawHTTPResponseBody = body
 	a.rawHTTPResponseHeaderMu.Unlock()
 
+	a.httpBodySet.Store(true)
 	a.SetHeaderReady()
 	a.SetHTTPBodyReady()
+}
+
+// HasHTTPBodyData reports whether SetRawHTTPResponseData was called for this
+// response (as opposed to a header-only response closed due to transport error).
+func (a *AIResponse) HasHTTPBodyData() bool {
+	if a == nil {
+		return false
+	}
+	return a.httpBodySet.Load()
 }
 
 func (a *AIResponse) SetRawHTTPResponseHeader(header []byte) {
@@ -939,6 +950,7 @@ func (r *AIResponse) Close() {
 
 	r.markCallbackDone()
 	r.SetHeaderReady()
+	r.SetHTTPBodyReady()
 	r.ch.Close()
 }
 

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/gorm"
@@ -120,10 +121,30 @@ func TestReplaceBuiltinFreeUserKeyEmitsEvent(t *testing.T) {
 
 	// 非 429 不触发；同一轮 pin 的 free-user 再遇到 429 也不会重复发事件
 	// （数据库里已经没有 free-user 可替换了）。
-	loop.replaceBuiltinFreeUserKey(context.Canceled, input)
-	loop.replaceBuiltinFreeUserKey(&aicommon.AIHTTPStatusError{StatusCode: http.StatusInternalServerError}, input)
-	loop.replaceBuiltinFreeUserKey(&aicommon.AIHTTPStatusError{StatusCode: http.StatusTooManyRequests}, input)
+	require.False(t, loop.replaceBuiltinFreeUserKey(context.Canceled, input))
+	require.False(t, loop.replaceBuiltinFreeUserKey(&aicommon.AIHTTPStatusError{StatusCode: http.StatusInternalServerError}, input))
+	require.False(t, loop.replaceBuiltinFreeUserKey(&aicommon.AIHTTPStatusError{StatusCode: http.StatusTooManyRequests}, input))
 	emitter.WaitForStream()
 	count, _ = countConfigEvents()
 	require.Equal(t, 1, count, "only a real configuration change emits the event")
+}
+
+func TestLoopTransactionFailureCooldown(t *testing.T) {
+	// L1/L2 秒返（elapsed=0）时按 15s -> 30s -> 60s 阶梯冷却，与状态码无关。
+	require.Equal(t, 15*time.Second, loopTransactionFailureCooldown(1, 0))
+	require.Equal(t, 30*time.Second, loopTransactionFailureCooldown(2, 0))
+	require.Equal(t, 60*time.Second, loopTransactionFailureCooldown(3, 0))
+	require.Equal(t, 60*time.Second, loopTransactionFailureCooldown(5, 0))
+
+	// 本轮事务已耗时部分扣除：只补齐剩余冷却时长。
+	require.Equal(t, 10*time.Second, loopTransactionFailureCooldown(1, 5*time.Second))
+	require.Equal(t, 12*time.Second, loopTransactionFailureCooldown(2, 18*time.Second))
+
+	// 本轮事务已在 L1/L2 退避耗时 >= 目标间隔（如 5xx / 限流重试）：不额外等待。
+	require.Equal(t, time.Duration(0), loopTransactionFailureCooldown(1, 15*time.Second))
+	require.Equal(t, time.Duration(0), loopTransactionFailureCooldown(2, 45*time.Second))
+	require.Equal(t, time.Duration(0), loopTransactionFailureCooldown(3, 90*time.Second))
+
+	// 非法/非正次数不等待。
+	require.Equal(t, time.Duration(0), loopTransactionFailureCooldown(0, 0))
 }

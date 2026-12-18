@@ -2,6 +2,7 @@ package reactloops
 
 import (
 	"context"
+	"time"
 
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
 	"github.com/yaklang/yaklang/common/log"
@@ -17,18 +18,18 @@ import (
 // 替换成功后发出 EVENT_TYPE_AI_API_KEY_REPLACED，让用户明确知道
 // 系统改动了 AI 配置，而不是静默换 Key。
 // 关键词: free-user 替换, 429 恢复, 循环级触发, 配置变更事件
-func (r *ReActLoop) replaceBuiltinFreeUserKey(err error, input *loopPromptBuildInput) {
+func (r *ReActLoop) replaceBuiltinFreeUserKey(err error, input *loopPromptBuildInput) bool {
 	if r == nil || err == nil || input == nil || input.aiBinding == nil {
-		return
+		return false
 	}
 	pinned := input.aiBinding.ModelConfig
 	replaced, replaceErr := aicommon.ReplaceBuiltinFreeUserAPIKeyForPinnedModel(r.recoveryContext(), err, pinned)
 	if replaceErr != nil {
 		log.Warnf("replace builtin free-user api key failed: %v", replaceErr)
-		return
+		return false
 	}
 	if len(replaced) == 0 {
-		return
+		return false
 	}
 	event, emitErr := aicommon.EmitFreeUserAPIKeyReplacedEvent(r.GetEmitter(), pinned, replaced)
 	if emitErr != nil {
@@ -39,6 +40,32 @@ func (r *ReActLoop) replaceBuiltinFreeUserKey(err error, input *loopPromptBuildI
 		log.Infof("%s", message)
 	}
 	r.emitRecoveryWarning(message)
+	return true
+}
+
+// loopTransactionFailureCooldown 计算 ReAct 主循环在 transactionErr 未通过换 Key 解决时的
+// 轮间剩余冷却时长：按连续失败次数对应的目标最小间隔（15s -> 30s -> 60s）扣除本轮事务
+// 实际已耗时 elapsed。
+//   - 若 L1/L2 已退避耗时 >= 目标间隔（如 5xx / 网络 / 限流重试），返回 0 不额外等待；
+//   - 若 L1/L2 秒返（如 429 额度耗尽 / 402 / 401 / 403 / 400 / 404 / 未配置模型），
+//     补齐剩余冷却时长，防止主循环高频空转。
+func loopTransactionFailureCooldown(consecutiveFailures int, elapsed time.Duration) time.Duration {
+	if consecutiveFailures <= 0 {
+		return 0
+	}
+	var target time.Duration
+	switch consecutiveFailures {
+	case 1:
+		target = 15 * time.Second
+	case 2:
+		target = 30 * time.Second
+	default:
+		target = 60 * time.Second
+	}
+	if elapsed >= target {
+		return 0
+	}
+	return target - elapsed
 }
 
 // recoveryContext 返回本轮恢复可以使用的 context：优先任务上下文，

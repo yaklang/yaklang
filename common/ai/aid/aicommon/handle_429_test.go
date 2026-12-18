@@ -192,19 +192,19 @@ func TestHandle429_Generic429_EmitsNotifyEvent(t *testing.T) {
 	cancel()
 
 	cfg, snapshot := newTestConfigForHandle429WithEvents(ctx)
-	// make429Response() has no Retry-After → quota-exceeded notify type
+	// make429Response() has no Retry-After and no explicit quota signal → rate_limited notify type (RFC 6585 §4)
 	rsp := make429Response()
 
-	is429, _, ctxDone := cfg.handle429RateLimit(rsp)
+	is429, shouldRetry, ctxDone := cfg.handle429RateLimit(rsp)
 	cfg.Emitter.WaitForStream()
 
 	assert.True(t, is429)
+	assert.True(t, shouldRetry, "generic 429 without Retry-After and without quota signal must stay retryable")
 	assert.True(t, ctxDone)
 
 	payload := requireNotifyPayload(t, snapshot())
-	// No Retry-After → quota-exceeded type
-	require.Equal(t, "quota_exceeded", payload["type"])
-	require.Equal(t, "quota_exceeded", payload["warning_type"])
+	require.Equal(t, "rate_limited", payload["type"])
+	require.Equal(t, "rate_limited", payload["warning_type"])
 	require.Contains(t, payload["content"], "HTTP 429")
 	require.GreaterOrEqual(t, payload["duration"].(float64), float64(5))
 	require.LessOrEqual(t, payload["duration"].(float64), float64(15))
@@ -225,7 +225,7 @@ func TestHandle429_Generic429_WaitsWhenContextAlive(t *testing.T) {
 	is429, shouldRetry, ctxDone := cfg.handle429RateLimit(rsp)
 
 	assert.True(t, is429)
-	assert.False(t, shouldRetry, "a generic 429 without Retry-After must not auto-retry")
+	assert.True(t, shouldRetry, "a generic 429 without Retry-After and without explicit quota signal must remain retryable")
 	assert.False(t, ctxDone)
 	require.Len(t, waits, 1)
 	require.GreaterOrEqual(t, waits[0], 5*time.Second)

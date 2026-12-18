@@ -50,6 +50,12 @@ func aiRetryWaitFuncFromContext(ctx context.Context) func(context.Context, time.
 	return value.wait
 }
 
+// WaitBeforeAIRetry keeps retry delays context-aware and gives callers/tests a
+// shared clock seam via WithAIRetryWaitFunc.
+func WaitBeforeAIRetry(ctx context.Context, owner any, delay time.Duration) error {
+	return waitBeforeAIRetry(ctx, owner, delay)
+}
+
 // waitBeforeAIRetry keeps retry delays context-aware and gives package tests a
 // clock seam, so the production schedule can be verified without sleeping for
 // the full backoff duration.
