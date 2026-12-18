@@ -427,6 +427,27 @@ func (c *Compiler) CompileFunction(fn *ssa.Function) error {
 				isTerminator = true
 			}
 
+			isCatchBody := false
+			if c.function.catchTargetByBlock != nil {
+				_, isCatchBody = c.function.catchTargetByBlock[blockID]
+			}
+			if isCatchBody {
+				switch inst.(type) {
+				case *ssa.Jump, *ssa.Return, *ssa.If, *ssa.Switch, *ssa.Loop:
+					// A catch body handles the caught panic. #5720 emits an explicit
+					// terminator (jump to finally/done) instead of leaving the block
+					// unterminated, so the old fallback clear below no longer runs and
+					// the consumed panic leaks into the caller / exit code.
+					if err := c.clearContextPanic(); err != nil {
+						return err
+					}
+				}
+			}
+			if isTerminator {
+				if err := c.emitFoldedMemberWritesForBlock(fn, blockID, inst); err != nil {
+					return err
+				}
+			}
 			if err := c.compileInstWithDeferGuard(fn, inst); err != nil {
 				return err
 			}
@@ -449,6 +470,18 @@ func (c *Compiler) CompileFunction(fn *ssa.Function) error {
 
 		// Add terminator based on block structure if not already present
 		if !hasTerminator {
+			var writeCtx ssa.Instruction
+			for i := len(blockObj.Insts) - 1; i >= 0; i-- {
+				if v, ok := fn.GetInstructionById(blockObj.Insts[i]); ok && v != nil {
+					writeCtx = v
+					break
+				}
+			}
+			if writeCtx != nil {
+				if err := c.emitFoldedMemberWritesForBlock(fn, blockID, writeCtx); err != nil {
+					return err
+				}
+			}
 			// Defer block always falls through to the unified return.
 			if fn.DeferBlock > 0 && blockID == fn.DeferBlock && !c.function.returnBlock.IsNil() {
 				c.Builder.CreateBr(c.function.returnBlock)

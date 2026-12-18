@@ -28,7 +28,16 @@ func (c *Compiler) withLazyCompileInsertPoint(contextInst, targetInst ssa.Instru
 		// Never emit them here; the owning function compiles them itself.
 		return nil
 	}
-	restoreBB := c.restoreInsertBlock(contextInst)
+	// Restore to the actual insertion block, which is not always the context
+	// instruction's own block: resolvePhi emits predecessor stores before a
+	// predecessor's terminator while contextInst is the phi in the merge
+	// block. Restoring to the context block would let a subsequent load be
+	// emitted in the merge block and stored from the predecessor, violating
+	// dominance.
+	restoreBB := c.currentInsertBlock()
+	if restoreBB.IsNil() {
+		restoreBB = c.restoreInsertBlock(contextInst)
+	}
 	prevActive := int64(0)
 	if c != nil && c.function != nil {
 		prevActive = c.function.activeBlockID
