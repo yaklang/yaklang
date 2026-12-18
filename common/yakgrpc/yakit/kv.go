@@ -17,8 +17,10 @@ import (
 
 	"github.com/jinzhu/copier"
 	"github.com/yaklang/gorm"
+	"github.com/yaklang/secvec"
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/log"
+	"github.com/yaklang/yaklang/common/secvectag"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/bizhelper"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
@@ -352,6 +354,15 @@ func InitNetworkConfig(config *ypb.GlobalNetworkConfig) { // init some network c
 	if config.MaxContentLength == 0 {
 		config.MaxContentLength = 1024 * 1024 * 10 // default 10M
 	}
+	if config.SecvecAutoTagConfig == nil {
+		config.SecvecAutoTagConfig = DefaultSecvecAutoTagProtoConfig()
+	}
+	if config.SecvecAutoTagConfig.Mode == "" {
+		config.SecvecAutoTagConfig.Mode = secvectag.ModeBalanced.String()
+	}
+	if config.SecvecAutoTagConfig.MinAttackTier == "" {
+		config.SecvecAutoTagConfig.MinAttackTier = secvec.TierReview
+	}
 }
 
 // LoadGlobalNetworkConfig load config from yakit config in db
@@ -368,6 +379,7 @@ func GetDefaultNetworkConfig() *ypb.GlobalNetworkConfig {
 		CustomDoHServers:                     nil,
 		SkipSaveHTTPFlow:                     false,
 		DisableHTTPFlowSlowQueryNotification: false,
+		SecvecAutoTagConfig:                  DefaultSecvecAutoTagProtoConfig(),
 		AuthInfos:                            make([]*ypb.AuthInfo, 0),
 		DbSaveSync:                           false,
 		CallPluginTimeout:                    float32(consts.GLOBAL_CALLER_CALL_PLUGIN_TIMEOUT.Load()),
@@ -453,6 +465,9 @@ func ConfigureNetWork(c *ypb.GlobalNetworkConfig) {
 		}
 		Set(consts.GLOBAL_NETWORK_CONFIG, data)
 	}()
+	if err := ApplySecvecAutoTagProtoConfig(c.GetSecvecAutoTagConfig()); err != nil {
+		log.Errorf("apply secvec auto tag config failed: %v", err)
+	}
 	consts.GLOBAL_HTTP_FLOW_SAVE.SetTo(!c.GetSkipSaveHTTPFlow())
 	consts.GLOBAL_HTTPFLOW_SLOW_QUERY_NOTIFICATION_DISABLED.SetTo(c.GetDisableHTTPFlowSlowQueryNotification())
 	consts.GLOBAL_DB_SAVE_SYNC.SetTo(c.GetDbSaveSync())

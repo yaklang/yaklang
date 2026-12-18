@@ -908,10 +908,12 @@ func UpdateHTTPFlowTags(db *gorm.DB, i *schema.HTTPFlow) (finErr error) {
 }
 
 func InsertHTTPFlow(db *gorm.DB, i *schema.HTTPFlow) error {
+	applySecvecAutoTagsBeforePersist(i)
 	return insertHTTPFlow(db, i, nil)
 }
 
 func InsertHTTPFlowObserved(db *gorm.DB, i *schema.HTTPFlow, observe HTTPFlowWriteObserver) error {
+	applySecvecAutoTagsBeforePersist(i)
 	observe.notify(HTTPFlowWriteSubmitting, 0, nil)
 	return insertHTTPFlow(db, i, observe)
 }
@@ -1013,6 +1015,7 @@ func CreateOrUpdateHTTPFlow(db *gorm.DB, hash string, i *schema.HTTPFlow) (fErr 
 	if i.PathSuffix == "" && i.Path != "" {
 		i.PathSuffix = lowhttp.GetPathSuffix(i.Path)
 	}
+	applySecvecAutoTagsBeforePersist(i)
 	var flowCopy schema.HTTPFlow
 	if db := db.Model(&flowCopy).Where("hash = ?", hash).Assign(i).FirstOrCreate(&flowCopy); db.Error != nil {
 		return utils.Errorf("create/update HTTPFlow failed: %s", db.Error)
@@ -1028,6 +1031,9 @@ func SaveHTTPFlow(db *gorm.DB, i *schema.HTTPFlow) error {
 
 func saveHTTPFlow(db *gorm.DB, i *schema.HTTPFlow, observe HTTPFlowWriteObserver) error {
 	defer releaseHTTPFlowPersistResources(i)
+	// The stream recorder saves the completed (header + body) flow here, so this
+	// is where response-side signals become visible to the tagger.
+	applySecvecAutoTagsBeforePersist(i)
 	observe.notify(HTTPFlowWriteSubmitting, 0, nil)
 	observe.notify(HTTPFlowWriteStarted, 0, nil)
 	result := db.Model(&schema.HTTPFlow{}).Save(i)
@@ -1107,6 +1113,12 @@ func InsertHTTPFlowExObserved(i *schema.HTTPFlow, forceSync bool, observe HTTPFl
 }
 
 func insertHTTPFlowTo(binding consts.ProjectDatabaseBinding, i *schema.HTTPFlow, forceSync bool, observe HTTPFlowWriteObserver, finishHandler ...func()) error {
+	// Opt-in (YAK_SECVEC_HTTPFLOW_AUTOTAG / EnableHTTPFlowSecvecAutoTag): append
+	// "secvec:" risk tags on the caller goroutine *before* the write is (possibly)
+	// dispatched to the async DB writer. This keeps Tags + Hash consistent in a
+	// single insert and avoids mutating the flow from the writer goroutine, which
+	// the MITM mirror still reads. No-op and zero cost when disabled.
+	applySecvecAutoTagsBeforePersist(i)
 	if i != nil && i.RuntimeTiming != nil {
 		i.RuntimeTiming.PersistEnqueuedAtUnixMs = time.Now().UnixMilli()
 		i.RuntimeTiming.DatabaseIdentity = HTTPFlowDatabaseIdentity(binding.Path)

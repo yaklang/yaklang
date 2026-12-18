@@ -31,6 +31,8 @@ import (
 	"github.com/davecgh/go-spew/spew"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/netx"
+	"github.com/yaklang/yaklang/common/schema"
+	"github.com/yaklang/yaklang/common/secvectag"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
@@ -969,6 +971,108 @@ func TestDisableHTTPFlowSlowQueryNotification(t *testing.T) {
 	_, err = client.ResetGlobalNetworkConfig(context.Background(), &ypb.ResetGlobalNetworkConfigRequest{})
 	require.NoError(t, err)
 	require.False(t, consts.GLOBAL_HTTPFLOW_SLOW_QUERY_NOTIFICATION_DISABLED.IsSet())
+}
+
+func TestSecvecAutoTagGlobalNetworkConfig(t *testing.T) {
+	yakit.GuardConfigurationForTest(t)
+	client, err := NewLocalClientWithTempDatabase(t)
+	require.NoError(t, err, "new local client error")
+
+	localClient, ok := client.(*Client)
+	require.True(t, ok)
+	db := localClient.server.GetProjectDatabase()
+	require.NoError(t, db.AutoMigrate(&schema.HTTPFlow{}).Error)
+
+	// 1) Default state: disabled with balanced/T2_Review and no colour tag.
+	config, err := client.GetGlobalNetworkConfig(context.Background(), &ypb.GetGlobalNetworkConfigRequest{})
+	require.NoError(t, err)
+	secvecCfg := config.GetSecvecAutoTagConfig()
+	require.NotNil(t, secvecCfg)
+	require.False(t, secvecCfg.GetEnabled())
+	require.Equal(t, "balanced", secvecCfg.GetMode())
+	require.Equal(t, "T2_Review", secvecCfg.GetMinAttackTier())
+	require.False(t, secvecCfg.GetIncludeColorTags())
+	require.False(t, yakit.HTTPFlowSecvecAutoTagEnabled())
+
+	// 2) Enable and configure through SetGlobalNetworkConfig.
+	config.SecvecAutoTagConfig = &ypb.SecvecAutoTagConfig{
+		Enabled:          true,
+		Mode:             "fast",
+		MinAttackTier:    "T3_High",
+		IncludeColorTags: true,
+	}
+	_, err = client.SetGlobalNetworkConfig(context.Background(), config)
+	require.NoError(t, err)
+	require.True(t, yakit.HTTPFlowSecvecAutoTagEnabled())
+	tagger, ok := yakit.CurrentSecvecTagger()
+	require.True(t, ok)
+	require.NotNil(t, tagger)
+	require.Equal(t, secvectag.ModeFast, tagger.Config().Mode)
+	require.Equal(t, "T3_High", tagger.Config().MinAttackTier)
+	require.True(t, tagger.Config().IncludeColorTags)
+
+	persisted, err := client.GetGlobalNetworkConfig(context.Background(), &ypb.GetGlobalNetworkConfigRequest{})
+	require.NoError(t, err)
+	require.Equal(t, &ypb.SecvecAutoTagConfig{
+		Enabled:          true,
+		Mode:             "fast",
+		MinAttackTier:    "T3_High",
+		IncludeColorTags: true,
+	}, persisted.GetSecvecAutoTagConfig())
+
+	flow := &schema.HTTPFlow{
+		Url:         "http://secvec.example/api/user?id=1%20union%20select%20username,password%20from%20users--",
+		Path:        "/api/user",
+		Method:      "GET",
+		SourceType:  schema.HTTPFlow_SourceType_MITM,
+		HiddenIndex: "secvec-global-network-config-flow",
+		RemoteAddr:  "10.0.0.5:54321",
+	}
+	flow.SetRequest("GET /api/user?id=1%20union%20select%20username,password%20from%20users-- HTTP/1.1\r\nHost: secvec.example\r\n\r\n")
+	flow.SetResponse("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n[]")
+	require.NoError(t, yakit.InsertHTTPFlow(db, flow))
+	require.NotZero(t, flow.ID)
+	require.Contains(t, flow.Tags, "secvec:sqli")
+	require.NotContains(t, flow.Tags, "secvec:CWE-89")
+	require.NotContains(t, flow.Tags, "secvec:T4")
+	require.Contains(t, flow.Tags, "YAKIT_COLOR_RED")
+
+	// 3) Invalid mode / tier must be rejected without changing runtime or persistence.
+	validConfig := proto.Clone(persisted).(*ypb.GlobalNetworkConfig)
+	activeTagger, ok := yakit.CurrentSecvecTagger()
+	require.True(t, ok)
+
+	for _, tc := range []struct {
+		name string
+		cfg  *ypb.SecvecAutoTagConfig
+		want string
+	}{
+		{"invalid mode", &ypb.SecvecAutoTagConfig{Enabled: true, Mode: "nope"}, "invalid mode"},
+		{"invalid min attack tier", &ypb.SecvecAutoTagConfig{Enabled: true, MinAttackTier: "T5_Critical"}, "invalid min attack tier"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			badConfig := proto.Clone(validConfig).(*ypb.GlobalNetworkConfig)
+			badConfig.SecvecAutoTagConfig = tc.cfg
+			_, err := client.SetGlobalNetworkConfig(context.Background(), badConfig)
+			require.ErrorContains(t, err, tc.want)
+
+			afterInvalid, err := client.GetGlobalNetworkConfig(context.Background(), &ypb.GetGlobalNetworkConfigRequest{})
+			require.NoError(t, err)
+			require.Equal(t, validConfig.GetSecvecAutoTagConfig(), afterInvalid.GetSecvecAutoTagConfig())
+			require.True(t, yakit.HTTPFlowSecvecAutoTagEnabled())
+			stillActive, ok := yakit.CurrentSecvecTagger()
+			require.True(t, ok)
+			require.Same(t, activeTagger, stillActive)
+		})
+	}
+
+	// 4) Reset closes auto tagging and restores the disabled defaults.
+	_, err = client.ResetGlobalNetworkConfig(context.Background(), &ypb.ResetGlobalNetworkConfigRequest{})
+	require.NoError(t, err)
+	require.False(t, yakit.HTTPFlowSecvecAutoTagEnabled())
+	resetConfig, err := client.GetGlobalNetworkConfig(context.Background(), &ypb.GetGlobalNetworkConfigRequest{})
+	require.NoError(t, err)
+	require.Equal(t, yakit.DefaultSecvecAutoTagProtoConfig(), resetConfig.GetSecvecAutoTagConfig())
 }
 
 func TestInitNetworkConfig(t *testing.T) {

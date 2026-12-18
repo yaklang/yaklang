@@ -106,6 +106,7 @@ require (
 	github.com/yaklang/gorm v1.9.19
 	github.com/yaklang/javajive v1.4.0
 	github.com/yaklang/pcap v1.0.7-0.20261013042911-fa4332334a4a
+	github.com/yaklang/secvec v0.3.0
 	github.com/ysmood/gson v0.7.3
 	github.com/ysmood/leakless v0.9.0
 	go.uber.org/atomic v1.7.0
@@ -203,7 +204,7 @@ require (
 )
 
 require (
-	github.com/yaklang/minirehs v0.2.3
+	github.com/yaklang/minirehs v0.2.4
 	github.com/yaklang/shark v0.1.1
 	github.com/yaklang/urfavecli v0.1.0
 )
