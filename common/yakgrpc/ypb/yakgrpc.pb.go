@@ -66021,6 +66021,8 @@ type SyntaxFlowScanTask struct {
 	FailedQuery  int64 `protobuf:"varint,9,opt,name=FailedQuery,proto3" json:"FailedQuery,omitempty"`
 	SkipQuery    int64 `protobuf:"varint,10,opt,name=SkipQuery,proto3" json:"SkipQuery,omitempty"`
 	SuccessQuery int64 `protobuf:"varint,11,opt,name=SuccessQuery,proto3" json:"SuccessQuery,omitempty"`
+	// partial rules (budget/memory truncated; not counted in SuccessQuery)
+	PartialQuery int64 `protobuf:"varint,27,opt,name=PartialQuery,proto3" json:"PartialQuery,omitempty"`
 	// risk
 	RiskCount int64 `protobuf:"varint,12,opt,name=RiskCount,proto3" json:"RiskCount,omitempty"`
 	// query process
@@ -66146,6 +66148,13 @@ func (x *SyntaxFlowScanTask) GetSkipQuery() int64 {
 func (x *SyntaxFlowScanTask) GetSuccessQuery() int64 {
 	if x != nil {
 		return x.SuccessQuery
+	}
+	return 0
+}
+
+func (x *SyntaxFlowScanTask) GetPartialQuery() int64 {
+	if x != nil {
+		return x.PartialQuery
 	}
 	return 0
 }
@@ -90508,7 +90517,7 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"Pagination\x18\x01 \x01(\v2\v.ypb.PagingR\n" +
 	"Pagination\x12+\n" +
 	"\x04Data\x18\x02 \x03(\v2\x17.ypb.SyntaxFlowScanTaskR\x04Data\x12\x14\n" +
-	"\x05Total\x18\x03 \x01(\x03R\x05Total\"\xd2\x06\n" +
+	"\x05Total\x18\x03 \x01(\x03R\x05Total\"\xf6\x06\n" +
 	"\x12SyntaxFlowScanTask\x12\x0e\n" +
 	"\x02Id\x18\x01 \x01(\x04R\x02Id\x12\x1c\n" +
 	"\tCreatedAt\x18\x02 \x01(\x03R\tCreatedAt\x12\x1c\n" +
@@ -90521,7 +90530,8 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\vFailedQuery\x18\t \x01(\x03R\vFailedQuery\x12\x1c\n" +
 	"\tSkipQuery\x18\n" +
 	" \x01(\x03R\tSkipQuery\x12\"\n" +
-	"\fSuccessQuery\x18\v \x01(\x03R\fSuccessQuery\x12\x1c\n" +
+	"\fSuccessQuery\x18\v \x01(\x03R\fSuccessQuery\x12\"\n" +
+	"\fPartialQuery\x18\x1b \x01(\x03R\fPartialQuery\x12\x1c\n" +
 	"\tRiskCount\x18\f \x01(\x03R\tRiskCount\x12\x1e\n" +
 	"\n" +
 	"TotalQuery\x18\r \x01(\x03R\n" +

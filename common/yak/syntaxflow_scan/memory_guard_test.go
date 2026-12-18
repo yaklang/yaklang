@@ -10,17 +10,21 @@ import (
 
 func newTestScanMemoryGuard(managed *uint64, now *time.Time, reclaims *int) *scanMemoryGuard {
 	return &scanMemoryGuard{
-		interval:          time.Second,
-		warning:           100,
-		critical:          200,
-		sampler:           func() uint64 { return *managed },
-		reclaim:           func() { *reclaims++ },
-		now:               func() time.Time { return *now },
-		emergencyCooldown: time.Second,
-		reclaimCooldown:   10 * time.Second,
-		active:            make(map[uint64]*guardedScanRule),
-		stopCh:            make(chan struct{}),
-		doneCh:            make(chan struct{}),
+		interval:             time.Second,
+		warning:              100,
+		critical:             200,
+		criticalSamples:      2,
+		sampler:              func() uint64 { return *managed },
+		reclaim:              func() { *reclaims++ },
+		now:                  func() time.Time { return *now },
+		emergencyCooldown:    time.Second,
+		escalationGrace:      2 * time.Second,
+		reclaimCooldown:      10 * time.Second,
+		predictionWindow:     10 * time.Second,
+		minGrowthBytesPerSec: 1 << 30,
+		active:               make(map[uint64]*guardedScanRule),
+		stopCh:               make(chan struct{}),
+		doneCh:               make(chan struct{}),
 	}
 }
 
@@ -32,7 +36,7 @@ func TestScanMemoryGuardWarningReclaimsOncePerCooldown(t *testing.T) {
 
 	guard.check(now)
 	require.Equal(t, 1, reclaims)
-	_, warnings := guard.stats()
+	_, warnings, _ := guard.stats()
 	require.Equal(t, 1, warnings)
 
 	// Within the cooldown the guard must not trigger repeated GC storms.
@@ -52,7 +56,7 @@ func TestScanMemoryGuardWarningReclaimsOncePerCooldown(t *testing.T) {
 	require.Equal(t, 2, reclaims)
 }
 
-func TestScanMemoryGuardCriticalCancelsOldestActiveRule(t *testing.T) {
+func TestScanMemoryGuardCriticalNeedsConsecutiveSamplesAndKeepsVictim(t *testing.T) {
 	managed := uint64(50)
 	now := time.Unix(1000, 0)
 	reclaims := 0
@@ -78,26 +82,97 @@ func TestScanMemoryGuardCriticalCancelsOldestActiveRule(t *testing.T) {
 	untrackDone := guard.Track(cancelDone, "prog", "rule-done")
 	untrackDone()
 
+	// One critical sample is debounced: no rule is cancelled yet.
 	managed = 250
+	guard.check(now)
+	require.NoError(t, context.Cause(ctx1))
+
+	// A second consecutive critical sample cancels the oldest active rule.
+	now = now.Add(500 * time.Millisecond)
 	guard.check(now)
 	require.ErrorIs(t, context.Cause(ctx1), errScanMemoryPressure)
 	require.NoError(t, context.Cause(ctx2))
 	require.NoError(t, context.Cause(ctx3))
 	require.NoError(t, context.Cause(ctxDone))
+	cancels, _, escalations := guard.stats()
+	require.Equal(t, 1, cancels)
+	require.Zero(t, escalations)
 
-	// One cancellation per cooldown; a second rule is not aborted until the
-	// cooldown elapses and memory is still critical.
+	// The victim remains tracked. While inside the grace window the guard
+	// waits instead of immediately cancelling another rule.
 	now = now.Add(500 * time.Millisecond)
 	guard.check(now)
 	require.NoError(t, context.Cause(ctx2))
 
-	now = now.Add(time.Second)
+	// If memory stays critical past the grace period, escalation cancels all
+	// remaining active rules and reports it to the scan.
+	escalated := false
+	guard.onEscalate = func() { escalated = true }
+	now = now.Add(2 * time.Second)
 	guard.check(now)
 	require.ErrorIs(t, context.Cause(ctx2), errScanMemoryPressure)
-	require.NoError(t, context.Cause(ctx3))
+	require.ErrorIs(t, context.Cause(ctx3), errScanMemoryPressure)
+	require.ErrorIs(t, context.Cause(ctx1), errScanMemoryPressure, "victim stays cancelled with the original cause")
+	require.True(t, escalated)
+	require.True(t, guard.Escalated())
 
-	cancels, _ := guard.stats()
-	require.Equal(t, 2, cancels)
+	cancels, _, escalations = guard.stats()
+	require.Equal(t, 3, cancels)
+	require.Equal(t, 1, escalations)
+}
+
+func TestScanMemoryGuardPredictsCriticalFromGrowthRate(t *testing.T) {
+	managed := uint64(105)
+	now := time.Unix(1000, 0)
+	reclaims := 0
+	guard := newTestScanMemoryGuard(&managed, &now, &reclaims)
+	// 10 bytes/s would cross critical=200 in 10s from 115.
+	guard.minGrowthBytesPerSec = 5
+
+	ctx1, cancel1 := context.WithCancelCause(context.Background())
+	defer cancel1(nil)
+	untrack := guard.Track(cancel1, "prog", "growing-rule")
+	defer untrack()
+
+	guard.check(now)
+	now = now.Add(time.Second)
+	managed = 115
+	guard.check(now)
+	require.NoError(t, context.Cause(ctx1), "first predicted-critical sample is debounced")
+
+	now = now.Add(time.Second)
+	managed = 125
+	guard.check(now)
+	require.ErrorIs(t, context.Cause(ctx1), errScanMemoryPressure)
+	cancels, _, _ := guard.stats()
+	require.Equal(t, 1, cancels)
+}
+
+func TestScanMemoryGuardBelowWarningResetsCriticalStreak(t *testing.T) {
+	managed := uint64(250)
+	now := time.Unix(1000, 0)
+	reclaims := 0
+	guard := newTestScanMemoryGuard(&managed, &now, &reclaims)
+
+	ctx1, cancel1 := context.WithCancelCause(context.Background())
+	defer cancel1(nil)
+	untrack := guard.Track(cancel1, "prog", "rule-1")
+	defer untrack()
+
+	guard.check(now)
+	require.NoError(t, context.Cause(ctx1))
+
+	// A recovery sample resets debounce before another critical sample.
+	now = now.Add(500 * time.Millisecond)
+	managed = 50
+	guard.check(now)
+	now = now.Add(500 * time.Millisecond)
+	managed = 250
+	guard.check(now)
+	require.NoError(t, context.Cause(ctx1))
+	now = now.Add(500 * time.Millisecond)
+	guard.check(now)
+	require.ErrorIs(t, context.Cause(ctx1), errScanMemoryPressure)
 }
 
 func TestScanMemoryGuardStartStop(t *testing.T) {

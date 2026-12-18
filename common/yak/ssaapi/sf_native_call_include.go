@@ -67,7 +67,11 @@ const (
 	// includeCacheTTL bounds how long a completed include stays reusable.
 	includeCacheTTL = 10 * time.Minute
 	// includeCacheMaxEntries stays as a secondary bound in addition to bytes.
-	includeCacheMaxEntries = 512
+	includeCacheMaxEntries = 128
+	// includeCacheValueLimit skips caching a single oversized result. A result
+	// this large is both expensive to retain and unlikely to be requested again
+	// with the exact same input hash; recomputing it is the cheaper trade.
+	includeCacheValueLimit = 4096
 	// includeCacheValuesElementBytes is a conservative estimate for one *Value
 	// and its slice slot retained by an include result. The retained graph can
 	// share *Value pointers, so this intentionally bounds the entry count and

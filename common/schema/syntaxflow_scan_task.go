@@ -44,7 +44,8 @@ type SyntaxFlowScanTask struct {
 	// query execute
 	FailedQuery  int64 // query failed
 	SkipQuery    int64 // language not match, skip this rule
-	SuccessQuery int64
+	SuccessQuery int64 // complete rules only
+	PartialQuery int64 // finished rules with incomplete coverage (budget/memory/truncated include)
 	// risk
 	RiskCount     int64
 	InfoCount     int64
@@ -89,6 +90,7 @@ func (s *SyntaxFlowScanTask) ToGRPCModel() *ypb.SyntaxFlowScanTask {
 	if len(s.Config) != 0 {
 		_ = json.Unmarshal(s.Config, &res.Config)
 	}
+	res.PartialQuery = s.PartialQuery
 	return res
 }
 
