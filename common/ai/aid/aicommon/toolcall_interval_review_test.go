@@ -778,3 +778,70 @@ func TestToolQuestionInterruptsActiveReview(t *testing.T) {
 		t.Fatal("cancelling a tool must also stop a paused review loop")
 	}
 }
+
+func TestIntervalReviewCommitsCancellationBeforePublishing(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), testWaitTimeout)
+	defer cancel()
+	caller := &ToolCaller{
+		intervalReviewDuration: testShortInterval,
+		intervalReviewHandler: func(context.Context, *aitool.Tool, aitool.InvokeParams, []byte, []byte, string) (bool, error) {
+			return false, nil
+		},
+	}
+	var completed bool
+	caller.emitter = NewEmitter("review-commit", func(event *schema.AiOutputEvent) (*schema.AiOutputEvent, error) {
+		if event.Type == schema.EVENT_TOOL_CALL_PROGRESS_REVIEW {
+			var payload ToolCallProgressReviewPayload
+			require.NoError(t, json.Unmarshal(event.Content, &payload))
+			if payload.Phase == schema.TOOL_CALL_PROGRESS_REVIEW_PHASE_COMPLETED {
+				// A synchronous subscriber can start a question. By this point
+				// cancellation must already be visible and the lock released.
+				resume := caller.intervalReviewWait.pause()
+				defer resume()
+				require.Equal(t, "cancel", payload.Decision)
+				require.ErrorIs(t, ctx.Err(), context.Canceled)
+				completed = true
+			}
+		}
+		return event, nil
+	})
+	caller.intervalReviewContext(ctx, cancel, nil, nil, nil, nil, nil)
+	require.True(t, completed)
+}
+
+func TestIntervalReviewDiscardsDecisionAcrossQuestion(t *testing.T) {
+	for _, answered := range []bool{false, true} {
+		t.Run(map[bool]string{false: "waiting", true: "already answered"}[answered], func(t *testing.T) {
+			var wait toolReviewWait
+			ctx, cancel := context.WithTimeout(context.Background(), testWaitTimeout)
+			defer cancel()
+			active, finish := wait.next(ctx, 0)
+			defer finish()
+
+			// Hold a completed decision just before applying it. Even an
+			// entire pause/resume between these two points invalidates it.
+			decided, apply := make(chan struct{}), make(chan struct{})
+			committed := make(chan bool, 1)
+			go func() {
+				close(decided)
+				<-apply
+				committed <- wait.commit(active, cancel)
+			}()
+			<-decided
+			resume := wait.pause()
+			if answered {
+				resume()
+			}
+			close(apply)
+			require.False(t, <-committed)
+			require.NoError(t, ctx.Err())
+			if !answered {
+				resume()
+			}
+			fresh, end := wait.next(ctx, 0)
+			defer end()
+			require.True(t, wait.commit(fresh, cancel))
+			require.ErrorIs(t, ctx.Err(), context.Canceled)
+		})
+	}
+}

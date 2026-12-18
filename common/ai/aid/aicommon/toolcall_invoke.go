@@ -103,6 +103,21 @@ func (w *toolReviewWait) pause() func() {
 	}
 }
 
+// commit serializes a review decision with pause. The per-interval context
+// stays cancelled even when a question has already been answered. Only the
+// tool's context cancellation belongs here, never event delivery or reporting.
+func (w *toolReviewWait) commit(active context.Context, cancel context.CancelFunc) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.waiters != 0 || active.Err() != nil {
+		return false
+	}
+	if cancel != nil {
+		cancel()
+	}
+	return true
+}
+
 // Start a fresh interval after the last answer, even if the original
 // deadline passed while the user was deciding.
 func (w *toolReviewWait) next(ctx context.Context, interval time.Duration) (context.Context, context.CancelFunc) {
@@ -215,10 +230,13 @@ func (a *ToolCaller) intervalReviewContext(
 		}
 		shouldContinue, err := a.intervalReviewHandler(reviewCtx, tool, params, stdout, stderr, a.callExpectations)
 		reviewDurationMS := time.Since(reviewStartedAt).Milliseconds()
-		// Discard the decision if the tool stopped or asked for input mid-review.
-		interrupted := active.Err() != nil
+		var cancelTool context.CancelFunc
+		if err == nil && !shouldContinue {
+			cancelTool = reviewCancel
+		}
+		committed := a.intervalReviewWait.commit(active, cancelTool)
 		finish()
-		if interrupted {
+		if !committed {
 			continue
 		}
 		if err != nil {
@@ -253,7 +271,6 @@ func (a *ToolCaller) intervalReviewContext(
 			NextReviewAtMS:   nextReviewAtMS,
 		})
 		if !shouldContinue {
-			reviewCancel()
 			if !utils.IsNil(onAICanceled) {
 				onAICanceled("tool execution cancelled by interval progress review")
 			}
