@@ -8,9 +8,11 @@ import (
 	"github.com/yaklang/yaklang/common/log"
 )
 
-// replaceBuiltinFreeUserKey 在 provider 返回 429/401/402/403 且本轮 pin 住的模型
-// 为 aibalance 类型时，尝试用前端登录后写入 KV 的 token 查取线上 Key；若查到与
-// 当前配置不同的新 API Key，则替换全部 aibalance 类型配置。
+// replaceBuiltinFreeUserKey 按 4 步处理本轮主模型的 aibalance Key 自动替换：
+//  1. 检查本轮使用的模型配置（input.aiBinding.ModelConfig）是否为 aibalance；
+//  2. 检查错误是否为 API Key 相关问题；
+//  3. 用登录 token 获取线上 API Key，仅在存在不同于当前配置的新 Key 时继续；
+//  4. 在数据库中定位当前使用的模型配置并替换其 API Key，刷新运行时缓存。
 //
 // 这里刻意不做重试：替换只改数据库与运行时 tier 配置，exec 主循环本来就会
 // 把这一轮记为 recoverable error 并 continue LOOP，下一轮重新

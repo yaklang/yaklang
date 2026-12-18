@@ -109,17 +109,20 @@ func TestReplaceBuiltinFreeUserKeyEmitsEvent(t *testing.T) {
 	require.NoError(t, json.Unmarshal(configEvents[0].Content, &payload))
 	require.Equal(t, consts.OnlineLoginTokenKey, payload.Source)
 	require.Equal(t, "aibalance", payload.Provider)
-	require.ElementsMatch(t, []string{"free-smart", "free-fast", "free-vision"}, payload.Models)
+	require.Equal(t, []string{"free-smart"}, payload.Models)
 	require.NotEmpty(t, payload.Message)
 	require.NotContains(t, string(configEvents[0].Content), "user-paid-key", "事件不能携带 Key 内容")
 	require.NotContains(t, string(configEvents[0].Content), "login-token", "事件不能携带登录 token")
 
-	// 配置确实已经改了：下一轮 snapshot 不再是 free-user。
-	needsFallback, err := yakit.HasBuiltinFreeUserAPIKey(db)
+	// 当前使用的模型配置已更新，其他模型配置保持不动。
+	updated, err := yakit.GetAIGlobalConfig(db)
 	require.NoError(t, err)
-	require.False(t, needsFallback)
+	require.Equal(t, "user-paid-key", updated.GetIntelligentModels()[0].GetProvider().GetAPIKey())
+	require.Equal(t, "user-paid-key", consts.GetIntelligentAIConfigs()[0].GetProvider().GetAPIKey())
+	require.Equal(t, "free-user", updated.GetLightweightModels()[0].GetProvider().GetAPIKey())
+	require.Equal(t, "free-user", updated.GetVisionModels()[0].GetProvider().GetAPIKey())
 
-	// 非 429/401/402/403 不触发；同一 token 冷却期内再遇到 429 也不会重复发事件。
+	// 非 API Key 相关错误不触发；同一 token 冷却期内再遇到 429 也不会重复发事件。
 	require.False(t, loop.replaceBuiltinFreeUserKey(context.Canceled, input))
 	require.False(t, loop.replaceBuiltinFreeUserKey(&aicommon.AIHTTPStatusError{StatusCode: http.StatusInternalServerError}, input))
 	require.False(t, loop.replaceBuiltinFreeUserKey(&aicommon.AIHTTPStatusError{StatusCode: http.StatusTooManyRequests}, input))
@@ -128,7 +131,7 @@ func TestReplaceBuiltinFreeUserKeyEmitsEvent(t *testing.T) {
 	require.Equal(t, 1, count, "only a real configuration change emits the event")
 }
 
-func TestReplaceAllAIBalanceConfigsWhenNewKeyAvailable(t *testing.T) {
+func TestReplacePinnedAIBalanceModelWhenNewKeyAvailable(t *testing.T) {
 	db := newFreeUserKeyTestDB(t)
 	onlineKey := "user-paid-key"
 	restoreFetch := aicommon.SetOnlineAPIKeyFetchForTest(func(context.Context, string) (string, error) {
@@ -148,9 +151,13 @@ func TestReplaceAllAIBalanceConfigsWhenNewKeyAvailable(t *testing.T) {
 	}
 
 	normalized, err := yakit.SetAIGlobalConfig(db, &ypb.AIGlobalConfig{
-		Enabled:           true,
-		RoutingPolicy:     "balance",
-		IntelligentModels: []*ypb.AIModelConfig{aibalance("old-smart", "old-aibalance-key"), openAI},
+		Enabled:       true,
+		RoutingPolicy: "balance",
+		IntelligentModels: []*ypb.AIModelConfig{
+			aibalance("old-smart", "old-aibalance-key"),
+			aibalance("other-smart", "other-aibalance-key"),
+			openAI,
+		},
 		LightweightModels: []*ypb.AIModelConfig{aibalance("free-fast", "free-user")},
 		VisionModels:      []*ypb.AIModelConfig{aibalance("old-vision", "another-old-key")},
 	})
@@ -171,8 +178,19 @@ func TestReplaceAllAIBalanceConfigsWhenNewKeyAvailable(t *testing.T) {
 	loop.emitter = emitter
 
 	input := &loopPromptBuildInput{
-		aiBinding: &aicommon.PrimaryAICallbackBinding{ModelConfig: aibalance("old-smart", "old-aibalance-key")},
+		aiBinding: &aicommon.PrimaryAICallbackBinding{ModelConfig: normalized.GetIntelligentModels()[0]},
 	}
+	// 非 API Key 错误（如 RPM 频率限流 429 或普通 400）不触发替换。
+	require.False(t, loop.replaceBuiltinFreeUserKey(&aicommon.AIHTTPStatusError{
+		StatusCode: http.StatusTooManyRequests,
+		Message:    "rate limit exceeded: 60 requests per minute",
+	}, input))
+	require.False(t, loop.replaceBuiltinFreeUserKey(&aicommon.AIHTTPStatusError{
+		StatusCode: http.StatusBadRequest,
+		Message:    "invalid tool schema",
+	}, input))
+
+	// API Key 错误（401）且能查到新 Key：仅替换当前使用的这一个模型配置。
 	require.True(t, loop.replaceBuiltinFreeUserKey(&aicommon.AIHTTPStatusError{
 		StatusCode: http.StatusUnauthorized,
 		Message:    "expired api key",
@@ -182,11 +200,12 @@ func TestReplaceAllAIBalanceConfigsWhenNewKeyAvailable(t *testing.T) {
 	updated, err := yakit.GetAIGlobalConfig(db)
 	require.NoError(t, err)
 	require.Equal(t, "user-paid-key", updated.GetIntelligentModels()[0].GetProvider().GetAPIKey())
-	require.Equal(t, "openai-key", updated.GetIntelligentModels()[1].GetProvider().GetAPIKey())
-	require.Equal(t, "user-paid-key", updated.GetLightweightModels()[0].GetProvider().GetAPIKey())
-	require.Equal(t, "user-paid-key", updated.GetVisionModels()[0].GetProvider().GetAPIKey())
+	require.Equal(t, "other-aibalance-key", updated.GetIntelligentModels()[1].GetProvider().GetAPIKey())
+	require.Equal(t, "openai-key", updated.GetIntelligentModels()[2].GetProvider().GetAPIKey())
+	require.Equal(t, "free-user", updated.GetLightweightModels()[0].GetProvider().GetAPIKey())
+	require.Equal(t, "another-old-key", updated.GetVisionModels()[0].GetProvider().GetAPIKey())
 
-	// 查到新的线上 Key（如用户重新登录）时再次触发替换全部 aibalance 配置。
+	// 查到新的线上 Key（如用户重新登录）时再次触发替换当前使用的模型配置。
 	onlineKey = "user-rotated-key"
 	require.NoError(t, yakit.SetKey(db, consts.OnlineLoginTokenKey, "login-token-2"))
 	input.aiBinding.ModelConfig = updated.GetIntelligentModels()[0]
@@ -199,9 +218,10 @@ func TestReplaceAllAIBalanceConfigsWhenNewKeyAvailable(t *testing.T) {
 	updated, err = yakit.GetAIGlobalConfig(db)
 	require.NoError(t, err)
 	require.Equal(t, "user-rotated-key", updated.GetIntelligentModels()[0].GetProvider().GetAPIKey())
-	require.Equal(t, "openai-key", updated.GetIntelligentModels()[1].GetProvider().GetAPIKey())
-	require.Equal(t, "user-rotated-key", updated.GetLightweightModels()[0].GetProvider().GetAPIKey())
-	require.Equal(t, "user-rotated-key", updated.GetVisionModels()[0].GetProvider().GetAPIKey())
+	require.Equal(t, "other-aibalance-key", updated.GetIntelligentModels()[1].GetProvider().GetAPIKey())
+	require.Equal(t, "openai-key", updated.GetIntelligentModels()[2].GetProvider().GetAPIKey())
+	require.Equal(t, "free-user", updated.GetLightweightModels()[0].GetProvider().GetAPIKey())
+	require.Equal(t, "another-old-key", updated.GetVisionModels()[0].GetProvider().GetAPIKey())
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -215,7 +235,7 @@ func TestReplaceAllAIBalanceConfigsWhenNewKeyAvailable(t *testing.T) {
 	var payload aicommon.FreeUserAPIKeyReplacedEvent
 	require.NoError(t, json.Unmarshal(configEvents[0].Content, &payload))
 	require.Equal(t, "aibalance_api_key_updated", payload.Reason)
-	require.ElementsMatch(t, []string{"old-smart", "free-fast", "old-vision"}, payload.Models)
+	require.Equal(t, []string{"old-smart"}, payload.Models)
 }
 
 func TestLoopTransactionFailureCooldown(t *testing.T) {

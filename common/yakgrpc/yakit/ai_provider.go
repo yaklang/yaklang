@@ -424,6 +424,12 @@ func IsAIBalanceModel(model *ypb.AIModelConfig) bool {
 	return strings.EqualFold(strings.TrimSpace(model.Provider.Type), aiProviderTypeAIBalance)
 }
 
+// IsValidReplacementAIBalanceAPIKey 判断线上返回的 Key 是否可作为有效的替换 Key（非空且不是内置 free-user）。
+func IsValidReplacementAIBalanceAPIKey(apiKey string) bool {
+	apiKey = strings.TrimSpace(apiKey)
+	return apiKey != "" && apiKey != aiProviderDefaultAPIKey
+}
+
 // IsBuiltinFreeUserModel 判断该模型是否仍使用内置 aibalance 的 free-user key。
 func IsBuiltinFreeUserModel(model *ypb.AIModelConfig) bool {
 	return IsBuiltinAIProvider(model) && strings.TrimSpace(model.GetProvider().GetAPIKey()) == aiProviderDefaultAPIKey
@@ -486,39 +492,27 @@ func ReplaceBuiltinFreeUserAPIKey(db *gorm.DB, apiKey string) (bool, error) {
 	return true, nil
 }
 
-// ReplaceAIBalanceAPIKey 将全局配置里所有 aibalance 类型且当前 Key 与 apiKey
-// 不同的模型替换为新的 apiKey，并同步刷新运行时 tier 配置。
-// 返回实际被替换的模型列表；若无变化（无 aibalance 配置或所有 aibalance 模型
-// 已使用该 apiKey），返回空切片且不写入数据库。
-func ReplaceAIBalanceAPIKey(db *gorm.DB, apiKey string) ([]*ypb.AIModelConfig, error) {
+// ReplaceAIBalanceModelAPIKey 在数据库全局配置中定位当前使用的这一个 aibalance
+// 模型配置（优先按 ContextOwnerId 精确匹配；未携带 ContextOwnerId 时按模型名与当前 Key 匹配），
+// 将其 APIKey 替换为新的 apiKey，并同步刷新运行时 tier 配置。
+// 若未匹配到目标配置或数据库中的该配置已使用相同 apiKey，返回 nil 且不写入数据库。
+func ReplaceAIBalanceModelAPIKey(db *gorm.DB, target *ypb.AIModelConfig, apiKey string) (*ypb.AIModelConfig, error) {
 	apiKey = strings.TrimSpace(apiKey)
-	if apiKey == "" || apiKey == aiProviderDefaultAPIKey {
+	if db == nil || !IsAIBalanceModel(target) || !IsValidReplacementAIBalanceAPIKey(apiKey) {
+		return nil, nil
+	}
+	if strings.TrimSpace(target.GetProvider().GetAPIKey()) == apiKey {
 		return nil, nil
 	}
 	cfg, err := GetAIGlobalConfig(db)
 	if err != nil || cfg == nil {
 		return nil, err
 	}
-	var replaced []*ypb.AIModelConfig
-	for _, models := range [][]*ypb.AIModelConfig{
-		cfg.GetIntelligentModels(),
-		cfg.GetLightweightModels(),
-		cfg.GetVisionModels(),
-	} {
-		for _, model := range models {
-			if !IsAIBalanceModel(model) {
-				continue
-			}
-			if strings.TrimSpace(model.GetProvider().GetAPIKey()) == apiKey {
-				continue
-			}
-			model.Provider.APIKey = apiKey
-			replaced = append(replaced, model)
-		}
-	}
-	if len(replaced) == 0 {
+	matched := findMatchingAIBalanceModel(cfg, target)
+	if matched == nil || strings.TrimSpace(matched.GetProvider().GetAPIKey()) == apiKey {
 		return nil, nil
 	}
+	matched.Provider.APIKey = apiKey
 	normalized, err := SetAIGlobalConfig(db, cfg)
 	if err != nil {
 		return nil, err
@@ -526,5 +520,65 @@ func ReplaceAIBalanceAPIKey(db *gorm.DB, apiKey string) ([]*ypb.AIModelConfig, e
 	if err := ApplyAIGlobalConfig(db, normalized); err != nil {
 		return nil, err
 	}
-	return replaced, nil
+	return matched, nil
+}
+
+func findMatchingAIBalanceModel(cfg *ypb.AIGlobalConfig, target *ypb.AIModelConfig) *ypb.AIModelConfig {
+	if cfg == nil || !IsAIBalanceModel(target) {
+		return nil
+	}
+	lists := [][]*ypb.AIModelConfig{
+		cfg.GetIntelligentModels(),
+		cfg.GetLightweightModels(),
+		cfg.GetVisionModels(),
+	}
+	if ownerID := strings.TrimSpace(target.GetContextOwnerId()); ownerID != "" {
+		for _, models := range lists {
+			for _, model := range models {
+				if IsAIBalanceModel(model) && strings.TrimSpace(model.GetContextOwnerId()) == ownerID {
+					return model
+				}
+			}
+		}
+		return nil
+	}
+
+	targetModelName := strings.TrimSpace(target.GetModelName())
+	targetAPIKey := strings.TrimSpace(target.GetProvider().GetAPIKey())
+	targetBaseURL := strings.TrimSpace(target.GetProvider().GetBaseURL())
+	targetDomain := strings.TrimSpace(target.GetProvider().GetDomain())
+
+	if targetBaseURL != "" || targetDomain != "" {
+		for _, models := range lists {
+			for _, model := range models {
+				if !IsAIBalanceModel(model) {
+					continue
+				}
+				if strings.TrimSpace(model.GetModelName()) != targetModelName ||
+					strings.TrimSpace(model.GetProvider().GetAPIKey()) != targetAPIKey {
+					continue
+				}
+				if targetBaseURL != "" && strings.TrimSpace(model.GetProvider().GetBaseURL()) != targetBaseURL {
+					continue
+				}
+				if targetDomain != "" && strings.TrimSpace(model.GetProvider().GetDomain()) != targetDomain {
+					continue
+				}
+				return model
+			}
+		}
+	}
+
+	for _, models := range lists {
+		for _, model := range models {
+			if !IsAIBalanceModel(model) {
+				continue
+			}
+			if strings.TrimSpace(model.GetModelName()) == targetModelName &&
+				strings.TrimSpace(model.GetProvider().GetAPIKey()) == targetAPIKey {
+				return model
+			}
+		}
+	}
+	return nil
 }
