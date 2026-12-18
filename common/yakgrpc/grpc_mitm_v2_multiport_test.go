@@ -3,9 +3,11 @@
 package yakgrpc
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"net"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -133,6 +135,62 @@ func TestGRPCMUSTPASS_MITMV2_MultiPort(t *testing.T) {
 		require.Equalf(t, expected, body,
 			"port index %d: response body mismatch", i)
 	}
+}
+
+func TestGRPCMUSTPASS_MITMV2_MultiPortSharesClientConnectionLimit(t *testing.T) {
+	client, err := NewLocalClient()
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	stream, err := client.MITMV2(ctx)
+	require.NoError(t, err)
+
+	primaryPort, extraPort := utils.GetRandomAvailableTCPPort(), utils.GetRandomAvailableTCPPort()
+	require.NoError(t, stream.Send(&ypb.MITMV2Request{
+		Host:               "127.0.0.1",
+		Port:               uint32(primaryPort),
+		ExtraPorts:         []uint32{uint32(extraPort)},
+		SetAutoForward:     true,
+		AutoForwardValue:   true,
+		DisableSystemProxy: true,
+		ConnectionLimits:   &ypb.MITMConnectionLimits{MaxClientConnections: 1},
+	}))
+	require.True(t, waitMITMV2Started(stream, 10*time.Second))
+
+	primaryConn, err := net.DialTimeout("tcp", utils.HostPort("127.0.0.1", primaryPort), time.Second)
+	require.NoError(t, err)
+	defer primaryConn.Close()
+	require.NoError(t, primaryConn.SetDeadline(time.Now().Add(2*time.Second)))
+	_, err = fmt.Fprint(primaryConn, "CONNECT 127.0.0.1:8080 HTTP/1.1\r\nHost: 127.0.0.1:8080\r\n\r\n")
+	require.NoError(t, err)
+	response, err := http.ReadResponse(bufio.NewReader(primaryConn), &http.Request{Method: http.MethodConnect})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	_ = response.Body.Close()
+
+	extraAddr := utils.HostPort("127.0.0.1", extraPort)
+	extraConn, err := net.DialTimeout("tcp", extraAddr, time.Second)
+	require.NoError(t, err)
+	defer extraConn.Close()
+	require.NoError(t, extraConn.SetReadDeadline(time.Now().Add(time.Second)))
+	_, err = extraConn.Read(make([]byte, 1))
+	require.Error(t, err)
+	if netErr, ok := err.(net.Error); ok {
+		require.False(t, netErr.Timeout(), "extra listener did not honor the shared limit")
+	}
+	_ = primaryConn.Close()
+
+	upstreamHost, upstreamPort := startMITMV2RawAndHTTPUpstream(t)
+	proxyURL := "http://" + extraAddr
+	require.Eventually(t, func() bool {
+		rsp, err := lowhttp.HTTPWithoutRedirect(
+			lowhttp.WithPacketBytes([]byte(fmt.Sprintf("GET /healthy HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", utils.HostPort(upstreamHost, upstreamPort)))),
+			lowhttp.WithProxy(proxyURL),
+			lowhttp.WithConnectTimeout(time.Second),
+			lowhttp.WithTimeout(time.Second),
+		)
+		return err == nil && strings.Contains(string(rsp.RawPacket), "/healthy")
+	}, 2*time.Second, 20*time.Millisecond)
 }
 
 // TestGRPCMUSTPASS_MITMV2_MultiPort_BindFailRollback verifies that when one of

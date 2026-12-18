@@ -8026,6 +8026,9 @@ message MITMRequest {
 
   // disable built-in TrafficGuard sensitive-info scanning
   bool DisableTrafficGuard = 69;
+
+  // Startup limits for this MITM session.
+  MITMConnectionLimits ConnectionLimits = 70;
 }
 
 message FilterDataItem {
@@ -10003,6 +10006,9 @@ message MITMV2Request{
 
   // Opt in to the compromised eMudhra CA for TLS trust testing. Default: false.
   bool UseEMudhra = 59;
+
+  // Startup limits shared by the primary listener and extra ports.
+  MITMConnectionLimits ConnectionLimits = 60;
 }
 
 message MITMV2Response {
@@ -11259,4 +11265,15 @@ message ModelVisionImageProfile {
   repeated ModelVisionProbeSample Samples = 3;
   // Pixel step that fits the small-size measurements, when identifiable.
   optional int32 GridSizeHint = 4;
+}
+
+// Zero fields select engine defaults. Upstream limits cover HTTP, WebSocket,
+// and raw TCP tunnels, including connections kept idle for reuse.
+message MITMConnectionLimits {
+  uint32 MaxClientConnections = 1; // default 96
+  uint32 MaxUpstreamConnections = 2; // default 96
+  uint32 MaxUpstreamConnectionsPerTarget = 3; // default 24 per host:port
+  uint32 UpstreamDialTimeoutSeconds = 4; // default 8, including DNS and TLS
+  uint32 ClientHandshakeTimeoutSeconds = 5; // default 10
+  uint32 ClientRequestIOTimeoutSeconds = 6; // default 60
 }

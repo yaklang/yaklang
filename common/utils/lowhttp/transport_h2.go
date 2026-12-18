@@ -57,7 +57,7 @@ func (t *h2Transport) RoundTrip(ctx context.Context, tr *transportRequest) (*tra
 
 RECONNECT:
 	observer := tr.observer.BeginAttempt("HTTP/2")
-	entry, err := h2Pool.getOrCreateObserved(ctx, tr.cacheKey, tr.dialOpts, observer)
+	entry, err := h2Pool.getOrCreateObserved(ctx, tr.cacheKey, tr.dialOpts, observer, tr.connectTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -85,6 +85,10 @@ RECONNECT:
 			if canReconnect(err) {
 				goto RECONNECT
 			}
+		} else if errors.Is(err, errH2ConnClosed) && ctx.Err() == nil && canReconnect(err) {
+			// Idle reclamation may win between pool lookup and stream admission.
+			// No request bytes have been written, so any method can retry here.
+			goto RECONNECT
 		}
 		return partial, err
 	}
@@ -119,7 +123,9 @@ RECONNECT:
 	observer.Phase(httpctx.UpstreamFirstByte)
 	timeout := tr.timeout
 	resp, responsePacket, responseStarted, err := h2Stream.waitResponse(ctx, timeout)
-	if resp.StatusCode != 0 {
+	// The packet dumper can synthesize a status line for an empty response.
+	// Keep the partial packet only if the peer actually sent headers.
+	if responseStarted && resp.StatusCode != 0 {
 		partial.firstResponse = &resp
 		partial.rawBytes = responsePacket
 	}

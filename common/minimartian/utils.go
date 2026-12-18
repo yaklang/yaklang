@@ -174,10 +174,10 @@ func IsSocks5HandleShake(conn net.Conn) (fConn net.Conn, _ bool, _ byte, _ error
 		}
 	}()
 
-	raw, err := peekable.Peek(2)
+	raw, err := peekable.PeekFull(2)
 	if err != nil {
 		if err == io.EOF {
-			return peekable, false, 0, nil
+			return nil, false, 0, err
 		}
 		return nil, false, 0, utils.Errorf("peek failed: %s", err)
 	}
@@ -230,6 +230,9 @@ func detectTunnelPayloadProtocol(conn net.Conn) (net.Conn, tunnelPayloadProtocol
 	raw, err := peekable.Peek(2)
 	if err != nil {
 		if err == io.EOF {
+			if len(raw) == 0 {
+				return nil, tunnelPayloadProtocolUnknown, err
+			}
 			return peekable, tunnelPayloadProtocolUnknown, nil
 		}
 		return nil, tunnelPayloadProtocolUnknown, utils.Errorf("peek tunnel payload protocol failed: %s", err)
@@ -269,7 +272,7 @@ func peekTLSVersion(conn net.Conn) (fConn net.Conn, version int, _ error) {
 		}
 	}()
 
-	headerByte, err := peekable.Peek(5)
+	headerByte, err := peekable.PeekFull(5)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -280,7 +283,7 @@ func peekTLSVersion(conn net.Conn) (fConn net.Conn, version int, _ error) {
 		return nil, 0, utils.Errorf("failed to parse TLS header")
 	}
 
-	clientHelloByte, err := peekable.Peek(5 + int(clientHelloLength))
+	clientHelloByte, err := peekable.PeekFull(5 + int(clientHelloLength))
 	if err != nil {
 		return nil, 0, err
 	}

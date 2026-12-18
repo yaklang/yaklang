@@ -949,12 +949,15 @@ func TestConnPool_H1_RequestContextCancelClosesUpstream(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	pool := NewHttpConnPool(ctx, 10, 2)
+	poolCtx, cancelPool := context.WithCancel(context.Background())
+	defer cancelPool()
+	pool := NewHttpConnPool(poolCtx, 10, 2)
 	defer pool.Clear()
 
 	// Establish the goroutine baseline before issuing the request so the leak
 	// checker only counts goroutines created by this request.
 	checker := newGoroutineLeakChecker(t, 2, 3*time.Second)
+	persistBaseline := countPersistConnGoroutines()
 
 	req := buildBasicRequest(host, port)
 	requestDone := make(chan error, 1)
@@ -1001,7 +1004,9 @@ func TestConnPool_H1_RequestContextCancelClosesUpstream(t *testing.T) {
 	// Socket closure wakes the read/write loops asynchronously. Verify they
 	// actually exit within the same bounded teardown budget, rather than racing
 	// their last instructions immediately after the server observes EOF.
-	if !waitCondition(func() bool { return countPersistConnGoroutines() == 0 }, 10*time.Millisecond, 3*time.Second) {
+	if !waitCondition(func() bool {
+		return len(pool.connSem) == 0 && countPersistConnGoroutines() <= persistBaseline
+	}, 10*time.Millisecond, 3*time.Second) {
 		t.Fatalf("persistConn goroutines did not exit after cancel\n%s", dumpAllGoroutines())
 	}
 	checker.Check()

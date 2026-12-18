@@ -30,6 +30,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/minimartian/mitm"
+	"github.com/yaklang/yaklang/common/netx"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/lowhttp"
 	"github.com/yaklang/yaklang/common/utils/sysproc"
@@ -66,7 +67,8 @@ type Proxy struct {
 	proxyURL        *url.URL
 	conns           sync.WaitGroup
 	connsMu         sync.Mutex // protects conns.Add/Wait from concurrent access
-	closing         chan bool
+	closeCtx        context.Context
+	cancelClose     context.CancelFunc
 	http2           bool
 	gmTLS           bool
 	gmPrefer        bool
@@ -102,8 +104,6 @@ type Proxy struct {
 	maxReadWaitTime  time.Duration
 
 	h2Cache sync.Map
-	// h2ProbeInflight deduplicates background origin h2 probes (per host:port)
-	h2ProbeInflight sync.Map
 
 	forceDisableKeepAlive bool
 	disableSystemProxy    bool
@@ -111,6 +111,8 @@ type Proxy struct {
 	// connection pool for remote server connections
 	connPool           *lowhttp.LowHttpConnPool
 	strongHostConnPool *lowhttp.LowHttpConnPool
+	limits             ConnectionLimits
+	upstreamLimiter    *netx.TCPConnectionLimiter
 
 	extraIncomingConnCh chan *WrapperedConn
 
@@ -135,6 +137,9 @@ func (p *Proxy) MergeExtraIncomingConnectionChannel(ctx context.Context, ch chan
 				select {
 				case p.extraIncomingConnCh <- conn:
 				case <-ctx.Done():
+					if conn != nil && conn.Conn != nil {
+						_ = conn.Close()
+					}
 					return
 				}
 			}
@@ -213,9 +218,11 @@ func (p *Proxy) deleteCache(req *http.Request) {
 
 // NewProxy returns a new HTTP proxy.
 func NewProxy() *Proxy {
+	closeCtx, cancelClose := context.WithCancel(context.Background())
 	proxy := &Proxy{
 		timeout:             5 * time.Minute,
-		closing:             make(chan bool),
+		closeCtx:            closeCtx,
+		cancelClose:         cancelClose,
 		reqmod:              noop,
 		resmod:              noop,
 		ctxCacheInitOnce:    new(sync.Once),
@@ -225,6 +232,7 @@ func NewProxy() *Proxy {
 		proxyExactRoutes:    make(map[string][]string),
 		extraIncomingConnCh: make(chan *WrapperedConn),
 	}
+	proxy.SetConnectionLimits(ConnectionLimits{})
 	return proxy
 }
 
@@ -527,18 +535,16 @@ func (p *Proxy) SetStrongHostConnPool(pool *lowhttp.LowHttpConnPool) {
 	p.strongHostConnPool = pool
 }
 
-// Close sets the proxy to the closing state so it stops receiving new connections,
-// finishes processing any inflight requests, and closes existing connections without
-// reading anymore requests from them.
+// Close stops accepting connections and cancels active client sessions.
 func (p *Proxy) Close() {
 	log.Infof("mitm: closing down proxy")
 
-	close(p.closing)
+	p.cancelClose()
 
 	log.Infof("mitm: waiting for connections to close")
 	p.connsMu.Lock()
-	p.conns.Wait()
 	p.connsMu.Unlock()
+	p.conns.Wait()
 	log.Infof("mitm: all connections closed")
 
 	// Clean up connection pool if it exists
@@ -557,12 +563,7 @@ func (p *Proxy) Close() {
 
 // Closing returns whether the proxy is in the closing state.
 func (p *Proxy) Closing() bool {
-	select {
-	case <-p.closing:
-		return true
-	default:
-		return false
-	}
+	return p.closeCtx.Err() != nil
 }
 
 // SetRequestModifier sets the request modifier.

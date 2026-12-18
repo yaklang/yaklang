@@ -289,10 +289,8 @@ func TestMTLS_MITM(t *testing.T) {
 		writer.Write([]byte(uid))
 	}))
 	server.TLS, _ = tlsutils.GetX509MutualAuthServerTlsConfig(ca, serverCert, serverKey)
-	go func() {
-		server.StartTLS()
-	}()
-	time.Sleep(time.Second)
+	server.StartTLS()
+	t.Cleanup(server.Close)
 
 	client := utils.NewDefaultHTTPClient()
 	_, err := client.Get(server.URL)

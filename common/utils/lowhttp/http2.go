@@ -3,6 +3,7 @@ package lowhttp
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -394,50 +395,51 @@ func HTTP2ResponseToHTTP(frame *http2.Frame) ([]byte, error) {
 //}
 
 type windowSizeControl struct {
-	windowMutex   *sync.Mutex
-	windowSize    int64
-	windowChanged *sync.Cond
+	mu     sync.Mutex
+	size   int64
+	change chan struct{}
 }
 
 func newControl(size int64) *windowSizeControl {
-	mu := new(sync.Mutex)
-	return &windowSizeControl{
-		windowMutex:   mu,
-		windowSize:    size,
-		windowChanged: sync.NewCond(mu),
+	return &windowSizeControl{size: size}
+}
+
+// increaseWindowSize applies a WINDOW_UPDATE or a possibly negative SETTINGS delta.
+func (wc *windowSizeControl) increaseWindowSize(delta int64) {
+	wc.mu.Lock()
+	defer wc.mu.Unlock()
+	wc.size += delta
+	if wc.size > 0 && wc.change != nil {
+		close(wc.change)
+		wc.change = nil
 	}
 }
 
-func (wc *windowSizeControl) increaseWindowSize(i int64) {
-	wc.windowMutex.Lock()
-	defer wc.windowMutex.Unlock()
-
-	var notify = false
-	if wc.windowSize <= 0 {
-		notify = true
-	}
-	wc.windowSize += i
-	if wc.windowSize > 0 && notify {
-		wc.windowChanged.Broadcast()
-	}
-}
-
-func (wc *windowSizeControl) decreaseWindowSize(i int64) {
-	wc.windowMutex.Lock()
-	defer wc.windowMutex.Unlock()
-	wc.windowSize -= i
-	for wc.windowSize <= 0 {
-		wc.windowChanged.Wait()
-	}
-}
-
-// adjustWindowSize applies a delta from SETTINGS_INITIAL_WINDOW_SIZE change (RFC 7540 Section 6.9.2)
-func (wc *windowSizeControl) adjustWindowSize(delta int64) {
-	wc.windowMutex.Lock()
-	defer wc.windowMutex.Unlock()
-	wasNonPositive := wc.windowSize <= 0
-	wc.windowSize += delta
-	if wasNonPositive && wc.windowSize > 0 {
-		wc.windowChanged.Broadcast()
+func (wc *windowSizeControl) take(ctx context.Context, maximum int64) (int64, error) {
+	for {
+		wc.mu.Lock()
+		if err := ctx.Err(); err != nil {
+			wc.mu.Unlock()
+			return 0, err
+		}
+		if wc.size > 0 {
+			available := maximum
+			if wc.size < available {
+				available = wc.size
+			}
+			wc.size -= available
+			wc.mu.Unlock()
+			return available, nil
+		}
+		if wc.change == nil {
+			wc.change = make(chan struct{})
+		}
+		change := wc.change
+		wc.mu.Unlock()
+		select {
+		case <-change:
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		}
 	}
 }

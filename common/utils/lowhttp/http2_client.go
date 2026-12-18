@@ -418,6 +418,11 @@ func (h2Conn *http2ClientConn) setClose() {
 
 	h2Conn.closeOnce.Do(func() {
 		close(h2Conn.closeCh)
+		// Wake stream admission and stop network I/O before releasing pool
+		// ownership so a concurrent shutdown can see sockets still closing.
+		h2Conn.streamsCond.Broadcast()
+		_ = h2Conn.conn.SetWriteDeadline(time.Now())
+		_ = h2Conn.conn.Close()
 		// Evict this connection from the pool's h2ConnMap exactly once,
 		// so the debug printer and getOrCreateH2Conn never see a CLOSED
 		// entry lingering in the map.
@@ -425,9 +430,6 @@ func (h2Conn *http2ClientConn) setClose() {
 			h2Conn.pc.pool.removeEntry(h2Conn.pc)
 		}
 	})
-	// Wake all goroutines blocked in newStream waiting for a stream slot.
-	h2Conn.streamsCond.Broadcast()
-	h2Conn.conn.Close()
 }
 
 func (h2Conn *http2ClientConn) setPreface() {

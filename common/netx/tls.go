@@ -9,12 +9,12 @@ import (
 	"time"
 
 	"github.com/davecgh/go-spew/spew"
-	utls "github.com/yaklang/yaklang/common/third_party/utls"
 	"github.com/samber/lo"
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/gmsm/gmtls"
 	"github.com/yaklang/yaklang/common/go-funk"
 	"github.com/yaklang/yaklang/common/log"
+	utls "github.com/yaklang/yaklang/common/third_party/utls"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/tlsutils"
 )
@@ -46,10 +46,11 @@ func UpgradeToTLSConnection(conn net.Conn, sni string, i any, spec *utls.ClientH
 }
 
 func UpgradeToTLSConnectionWithTimeout(conn net.Conn, sni string, i any, timeout time.Duration, spec *utls.ClientHelloSpec, tlsNextProto ...string) (net.Conn, error) {
-	return upgradeToTLSConnectionWithTimeout(conn, sni, i, timeout, spec, nil, tlsNextProto...)
+	return upgradeToTLSConnectionWithTimeout(nil, conn, sni, i, timeout, spec, nil, tlsNextProto...)
 }
 
 func upgradeToTLSConnectionWithTimeout(
+	ctx context.Context,
 	conn net.Conn,
 	sni string,
 	i any,
@@ -170,7 +171,12 @@ func upgradeToTLSConnectionWithTimeout(
 		return nil, utils.Errorf("invalid tlsConfig type %T", i)
 	}
 
-	err := handshakeConn.HandshakeContext(utils.TimeoutContext(timeout))
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	handshakeCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	err := handshakeConn.HandshakeContext(handshakeCtx)
 	if err != nil {
 		conn.Close()
 		return nil, err

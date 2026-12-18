@@ -34,9 +34,9 @@ go func {
     )
 }
 
-
-poc.Get("http://127.0.0.1:" + sprint(port), poc.ua(uaRand), poc.cookie(cookieKey, cookieValue))
+os.WaitConnect(f"127.0.0.1:${port}", 3)~
+poc.Get("http://127.0.0.1:" + sprint(port), poc.ua(uaRand), poc.cookie(cookieKey, cookieValue))~
 assert uaChecked
 assert cookieCheck1
-poc.Get("http://127.0.0.1:" + sprint(port), poc.cookie(cookieFull))
+poc.Get("http://127.0.0.1:" + sprint(port), poc.cookie(cookieFull))~
 assert cookieCheck2

@@ -12,7 +12,7 @@ type bufferable interface {
 	SetBuf([]byte)
 }
 
-func _peekablePeek(r bufferable, i int) (_ []byte, fErr error) {
+func _peekablePeek(r bufferable, i int, read func(io.Reader, []byte) (int, error)) (_ []byte, fErr error) {
 	defer func() {
 		if err := recover(); err != nil {
 			log.Infof("peekable failed: %s", err)
@@ -31,36 +31,36 @@ func _peekablePeek(r bufferable, i int) (_ []byte, fErr error) {
 		if a == nil {
 			return nil, io.EOF
 		}
-		n, err := a.Read(buf[l:])
+		n, err := read(a, buf[l:])
 		r.SetBuf(buf[:l+n])
 		return r.GetBuf(), err
 	}
 }
 
 func _peekableRead(p bufferable, b []byte) (int, error) {
-	l := len(p.GetBuf())
-	if l <= 0 {
+	buffered := p.GetBuf()
+	if len(buffered) == 0 {
 		return p.GetReader().Read(b)
 	}
-	rl := len(b)
-	if rl <= l {
-		copy(b, p.GetBuf()[:rl])
-		p.SetBuf(p.GetBuf()[rl:])
-		return rl, nil
+	n := copy(b, buffered)
+	p.SetBuf(buffered[n:])
+	if n == len(b) {
+		return n, nil
 	}
-	if l > 0 {
-		n1 := copy(b, p.GetBuf())
-		p.SetBuf(p.GetBuf()[n1:])
-		n2, err := p.GetReader().Read(b[n1:])
-		return n1 + n2, err
-	}
-	return p.GetReader().Read(b)
+	m, err := p.GetReader().Read(b[n:])
+	return n + m, err
 }
 
 func NewPeekableNetConn(r net.Conn) *BufferedPeekableConn {
 	return &BufferedPeekableConn{
 		Conn: r,
 	}
+}
+
+// NewReplayNetConn takes ownership of prefix, returning those bytes before
+// waiting for more input from conn.
+func NewReplayNetConn(conn net.Conn, prefix []byte) *BufferedPeekableConn {
+	return &BufferedPeekableConn{Conn: conn, buf: prefix, replay: true}
 }
 
 func NewPeekableReader(r io.Reader) *BufferedPeekableReader {
@@ -77,7 +77,8 @@ func NewPeekableReaderWriter(r io.ReadWriter) *BufferedPeekableReaderWriter {
 
 type BufferedPeekableConn struct {
 	net.Conn
-	buf []byte
+	buf    []byte
+	replay bool
 }
 
 func (b *BufferedPeekableConn) GetOriginConn() net.Conn {
@@ -85,7 +86,12 @@ func (b *BufferedPeekableConn) GetOriginConn() net.Conn {
 }
 
 func (b *BufferedPeekableConn) Peek(i int) ([]byte, error) {
-	return _peekablePeek(b, i)
+	return _peekablePeek(b, i, io.Reader.Read)
+}
+
+// PeekFull waits for exactly i bytes without consuming them.
+func (b *BufferedPeekableConn) PeekFull(i int) ([]byte, error) {
+	return _peekablePeek(b, i, io.ReadFull)
 }
 
 func (b *BufferedPeekableConn) PeekByte() (byte, error) {
@@ -111,6 +117,11 @@ func (b *BufferedPeekableConn) PeekUint16() uint16 {
 }
 
 func (b *BufferedPeekableConn) Read(buf []byte) (int, error) {
+	if b.replay && len(b.buf) > 0 {
+		n := copy(buf, b.buf)
+		b.buf = b.buf[n:]
+		return n, nil
+	}
 	return _peekableRead(b, buf)
 }
 
@@ -132,7 +143,7 @@ type BufferedPeekableReaderWriter struct {
 }
 
 func (b *BufferedPeekableReaderWriter) Peek(i int) ([]byte, error) {
-	return _peekablePeek(b, i)
+	return _peekablePeek(b, i, io.Reader.Read)
 }
 
 func (b *BufferedPeekableReaderWriter) Read(buf []byte) (int, error) {
@@ -157,7 +168,7 @@ type BufferedPeekableReader struct {
 }
 
 func (b *BufferedPeekableReader) Peek(i int) ([]byte, error) {
-	return _peekablePeek(b, i)
+	return _peekablePeek(b, i, io.Reader.Read)
 }
 
 func (b *BufferedPeekableReader) Read(buf []byte) (int, error) {

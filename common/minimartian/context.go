@@ -16,6 +16,7 @@ package minimartian
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -194,6 +195,15 @@ func (s *Session) Hijacked() bool {
 	return s.hijacked
 }
 
+// WatchDownstreamDisconnect allows an upgrade handler to observe client
+// cancellation while opening the upstream connection. Stop it before reading
+// frames from the session's reader.
+func (s *Session) WatchDownstreamDisconnect(cancel context.CancelFunc) func() {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return watchHTTPDownstreamDisconnect(s.conn, s.brw.Reader, cancel)
+}
+
 // setConn resets the underlying connection and bufio.ReadWriter of the
 // session. Used by the proxy when the connection is upgraded to TLS.
 func (s *Session) setConn(conn net.Conn, brw *bufio.ReadWriter) {
@@ -211,7 +221,15 @@ func (s *Session) releaseProxyHandleBuffers() {
 	s.mu.Lock()
 	buffers := s.proxyHandleBuffers
 	s.proxyHandleBuffers = nil
+	hijacked := s.hijacked
 	s.mu.Unlock()
+	if hijacked && buffers != nil {
+		// A hijacker can still hold the stream buffers in a frame callback
+		// after the connection closes. Let those buffers be collected when
+		// the hijacker releases them.
+		buffers.contextIOBinding.stopAndWait()
+		return
+	}
 	releaseProxyHandleBuffers(buffers)
 }
 
@@ -338,6 +356,21 @@ func unlink(req *http.Request, proxy *Proxy) {
 	defer ctxmu.Unlock()
 
 	proxy.deleteCache(req)
+}
+
+// bindRequestLifetime preserves the parser's packet metadata while making the
+// request cancel when its owning connection or stream closes.
+func bindRequestLifetime(req *http.Request, lifetime context.Context) func() {
+	ctx, cancel := context.WithCancel(req.Context())
+	stop := context.AfterFunc(lifetime, cancel)
+	if lifetime.Err() != nil {
+		cancel()
+	}
+	*req = *req.WithContext(ctx)
+	return func() {
+		stop()
+		cancel()
+	}
 }
 
 // newSession builds a new session.

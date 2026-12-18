@@ -15,6 +15,7 @@ import (
 )
 
 type http2ConnectionConfig struct {
+	timeouts     HTTP2ServerTimeouts
 	handler      func(context.Context, []byte, io.ReadCloser) ([]byte, io.ReadCloser, error)
 	frame        *http2.Framer
 	conn         net.Conn
@@ -25,9 +26,8 @@ type http2ConnectionConfig struct {
 	henc      *hpack.Encoder
 	hencMutex *sync.Mutex
 
-	wg *sync.WaitGroup
-
 	connWindowControl     *windowSizeControl
+	peerWindowMu          sync.Mutex
 	peerInitialWindowSize uint32
 	streamWindows         sync.Map // streamID (uint32) -> *windowSizeControl
 }
@@ -37,12 +37,25 @@ func (c *http2ConnectionConfig) close() error {
 }
 
 func (c *http2ConnectionConfig) getStreamWindow(streamID uint32) *windowSizeControl {
+	c.peerWindowMu.Lock()
+	defer c.peerWindowMu.Unlock()
 	if v, ok := c.streamWindows.Load(streamID); ok {
 		return v.(*windowSizeControl)
 	}
 	w := newControl(int64(c.peerInitialWindowSize))
 	actual, _ := c.streamWindows.LoadOrStore(streamID, w)
 	return actual.(*windowSizeControl)
+}
+
+func (c *http2ConnectionConfig) setPeerInitialWindowSize(size uint32) {
+	c.peerWindowMu.Lock()
+	defer c.peerWindowMu.Unlock()
+	delta := int64(size) - int64(c.peerInitialWindowSize)
+	c.peerInitialWindowSize = size
+	c.streamWindows.Range(func(key, value any) bool {
+		value.(*windowSizeControl).increaseWindowSize(delta)
+		return true
+	})
 }
 
 func (c *http2ConnectionConfig) removeStreamWindow(streamID uint32) {
@@ -131,20 +144,35 @@ func (c *http2ConnectionConfig) writer(wrapper *h2RequestState, header []byte, b
 		return headerErr
 	}
 
+	defer body.Close()
 	results, err := io.ReadAll(body)
 	streamWindow := c.getStreamWindow(uint32(streamId))
 	defer c.removeStreamWindow(uint32(streamId))
 
 	if len(results) > 0 {
-		chunks := funk.Chunk(results, defaultMaxFrameSize).([][]byte)
-		for index, dataFrameBytes := range chunks {
-			dataLen := int64(len(dataFrameBytes))
-
-			streamWindow.decreaseWindowSize(dataLen)
-			c.connWindowControl.decreaseWindowSize(dataLen)
-
+		for len(results) > 0 {
+			waitCtx := wrapper.ctx
+			cancel := func() {}
+			if c.timeouts.FlowControl > 0 {
+				waitCtx, cancel = context.WithTimeout(waitCtx, c.timeouts.FlowControl)
+			}
+			streamCredit, err := streamWindow.take(waitCtx, int64(min(len(results), defaultMaxFrameSize)))
+			if err != nil {
+				cancel()
+				return err
+			}
+			connCredit, err := c.connWindowControl.take(waitCtx, streamCredit)
+			cancel()
+			if connCredit < streamCredit {
+				streamWindow.increaseWindowSize(streamCredit - connCredit)
+			}
+			if err != nil {
+				return err
+			}
+			packet := results[:int(connCredit)]
+			results = results[len(packet):]
 			frWriteMutex.Lock()
-			dataFrameErr := frame.WriteData(uint32(streamId), index == len(chunks)-1, dataFrameBytes)
+			dataFrameErr := frame.WriteData(uint32(streamId), len(results) == 0, packet)
 			frWriteMutex.Unlock()
 			if dataFrameErr != nil {
 				return utils.Wrapf(dataFrameErr, "framer WriteData for stream{%v} failed", streamId)
@@ -186,7 +214,7 @@ func (c *http2ConnectionConfig) handleRequest(wrapper *h2RequestState, header []
 	}
 	header, rc, err := c.handler(wrapper.ctx, header, body)
 	if err != nil {
-		return utils.Errorf("waiting for userspace handling for h2 stream(%v) failed: %v", wrapper.streamId, err)
+		return fmt.Errorf("waiting for handler for h2 stream %v: %w", wrapper.streamId, err)
 	}
 	return c.writer(wrapper, header, rc)
 }

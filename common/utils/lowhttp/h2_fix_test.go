@@ -1,82 +1,61 @@
 package lowhttp
 
 import (
+	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
 )
 
-func TestWindowSizeControl_CondLinkedToMutex(t *testing.T) {
-	wc := newControl(100)
-	done := make(chan struct{})
-
-	go func() {
-		wc.decreaseWindowSize(150) // blocks: 100 - 150 = -50
-		close(done)
-	}()
-
-	time.Sleep(20 * time.Millisecond)
-	select {
-	case <-done:
-		t.Fatal("should block when window <= 0")
-	default:
-	}
-
-	wc.increaseWindowSize(100) // -50 + 100 = 50 > 0 → unblock
-
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("should unblock after increase")
+func TestWindowSizeControlUsesExactCredit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	window := newControl(100)
+	for _, maximum := range []int64{100, 150} {
+		credit, err := window.take(ctx, maximum)
+		if err != nil || credit != 100 {
+			t.Fatalf("window credit = %d, error = %v", credit, err)
+		}
+		window.increaseWindowSize(100)
 	}
 }
 
-func TestWindowSizeControl_AdjustWindowSize(t *testing.T) {
-	wc := newControl(100)
-	done := make(chan struct{})
-
-	go func() {
-		wc.decreaseWindowSize(150) // blocks
-		close(done)
-	}()
-
-	time.Sleep(20 * time.Millisecond)
-	select {
-	case <-done:
-		t.Fatal("should block")
-	default:
+func TestWindowSizeControlCancellationDoesNotConsumeCredit(t *testing.T) {
+	window := newControl(0)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	if _, err := window.take(ctx, 50); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("flow-control wait returned %v", err)
 	}
-
-	wc.adjustWindowSize(100) // unblock via SETTINGS delta
-
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("adjustWindowSize should wake blocked goroutine")
+	window.increaseWindowSize(50)
+	ctx, cancel = context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if credit, err := window.take(ctx, 50); credit != 50 || err != nil {
+		t.Fatalf("credit after cancellation = %d, error = %v", credit, err)
 	}
 }
 
-func TestWindowSizeControl_ConcurrentSafety(t *testing.T) {
-	wc := newControl(10000)
-	var wg sync.WaitGroup
+func TestWindowSizeControlConcurrentSafety(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	window := newControl(3)
+	var workers sync.WaitGroup
 	for i := 0; i < 10; i++ {
-		wg.Add(1)
+		workers.Add(1)
 		go func() {
-			defer wg.Done()
+			defer workers.Done()
 			for j := 0; j < 100; j++ {
-				wc.decreaseWindowSize(10)
-				wc.increaseWindowSize(10)
+				credit, err := window.take(ctx, 1)
+				if err != nil || credit != 1 {
+					t.Errorf("flow-control wait = %d, %v", credit, err)
+					return
+				}
+				window.increaseWindowSize(credit)
 			}
 		}()
 	}
-
-	done := make(chan struct{})
-	go func() { wg.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("deadlock detected")
-	}
+	workers.Wait()
 }
 
 func TestStreamID_UniqueAndOdd(t *testing.T) {
