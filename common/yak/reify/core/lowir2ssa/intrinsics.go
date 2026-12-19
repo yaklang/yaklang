@@ -157,7 +157,7 @@ func (c *converter) lowerIntrinsic(name string, instruction core.Instruction) (s
 		return c.lowerX86Div(instruction, true, true)
 	case "x86.mul.lo":
 		return c.lowerWideMul(instruction, false, false)
-	case "x86.mul.hi", "arm64.umulh", "riscv.mulhu", "loong64.mulh.du", "loong64.mulh.wu", "ppc.mulhdu", "ppc.mulhwu":
+	case "x86.mul.hi", "arm64.umulh", "riscv.mulhu", "loong64.mulh.du", "loong64.mulh.wu", "ppc.mulhdu", "ppc.mulhwu", "s390x.mulhu":
 		return c.lowerWideMul(instruction, false, true)
 	case "x86.imul.lo":
 		return c.lowerWideMul(instruction, true, false)

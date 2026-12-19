@@ -509,10 +509,16 @@ func TestCLILiftsControlFlowExample(t *testing.T) {
 		}
 	}
 	accumulate := lift("accumulate")
-	for _, fragment := range []string{"reify_accumulate(", "L_", "0x4", "return "} {
+	for _, fragment := range []string{"reify_accumulate(", "0x4", "return "} {
 		if !strings.Contains(accumulate, fragment) {
 			t.Fatalf("accumulate lacks %q:\n%s", fragment, accumulate)
 		}
+	}
+	// The loop may be structured (while/for/do) or, for irreducible shapes,
+	// kept as labels and gotos; either way it must be present.
+	if !strings.Contains(accumulate, "while (") && !strings.Contains(accumulate, "for (") &&
+		!strings.Contains(accumulate, "do {") && !strings.Contains(accumulate, "L_") {
+		t.Fatalf("accumulate lacks a loop:\n%s", accumulate)
 	}
 	if !strings.Contains(accumulate, "<= 0x4") && !strings.Contains(accumulate, "< 0x5") {
 		// Clang on arm64 can subtract five and compare the signed result to zero.
