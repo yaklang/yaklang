@@ -277,20 +277,20 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 		}
 	}
 	converter := &converter{
-		ctx:                     ctx,
-		program:                 program,
-		machine:                 machine,
-		skipInstructionSource:   settings.SkipInstructionSource,
-		pointer:                 pointer,
-		byteOrder:               ir.Target.ByteOrder,
-		disableMemoryForwarding: settings.DisableMemoryForwarding,
-		directIDF:               settings.DirectIDF,
-		livenessPrune:           settings.LivenessPrune,
-		simplifyPhis:            settings.SimplifyPhis,
-		nativeSelect:            settings.NativeSelect,
-		indexedMemory:           settings.IndexedMemory,
-		facts:                   ir.Facts(),
-		pointerAt:               settings.PointerAt,
+		ctx:                        ctx,
+		program:                    program,
+		machine:                    machine,
+		skipInstructionSource:      settings.SkipInstructionSource,
+		pointer:                    pointer,
+		byteOrder:                  ir.Target.ByteOrder,
+		disableMemoryForwarding:    settings.DisableMemoryForwarding,
+		directIDF:                  settings.DirectIDF,
+		livenessPrune:              settings.LivenessPrune,
+		simplifyPhis:               settings.SimplifyPhis,
+		nativeSelect:               settings.NativeSelect,
+		indexedMemory:              settings.IndexedMemory,
+		facts:                      ir.Facts(),
+		pointerAt:                  settings.PointerAt,
 		guardCFDispatches:          guardSet,
 		guardCFValues:              make(map[int64]bool),
 		internalArity:              make(map[string]int, len(ir.Functions)*2),
@@ -312,42 +312,42 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 		memory:                     make(map[string]*ssa.Variable),
 		memoryNames:                make(map[string]string),
 		functions:                  make(map[string]*ssa.Function),
-		flags:                   make(map[int64]flagInfo),
-		loopHeaders:             make(map[core.BlockID]bool),
-		loopPhis:                make(map[core.BlockID]map[string]*ssa.Phi),
-		loopPhiOrder:            make(map[core.BlockID][]loopPhiRef),
-		loopPhiDone:             make(map[int64]bool),
-		headerStore:             make(map[core.BlockID]map[string]bool),
-		loopCarried:             make(map[core.BlockID][]string),
-		mergePhis:               make(map[core.BlockID]map[string]*ssa.Phi),
-		mergePhiOrder:           make(map[core.BlockID][]string),
-		blockOut:                make(map[core.BlockID]map[string]ssa.Value),
-		lowirBySSA:              make(map[int64]core.BlockID),
-		convertedBlocks:         make(map[core.BlockID]bool),
-		domOutCache:             make(map[domRegKey]ssa.Value),
-		undefined:               make(map[string]ssa.Value),
-		memoryReadIDs:           make(map[int64]bool),
-		scalarMemReadIDs:        make(map[int64]bool),
-		memoryValid:             make(map[string]bool),
-		memoryKind:              make(map[string]memorySlotKind),
-		memorySlotVal:           make(map[string]ssa.Value),
-		memBlockOut:             make(map[core.BlockID]memState),
-		memJoinInvalid:          make(map[core.BlockID]map[string]bool),
-		memJoinOther:            make(map[core.BlockID]bool),
-		memJoinFrame:            make(map[core.BlockID]bool),
-		memWritten:              make(map[string]bool),
-		frameValues:             make(map[ssa.Value]bool),
-		stackArgParams:          make(map[int64]ssa.Value),
-		spDerived:               make(map[ssa.Value]bool),
-		frameDerived:            make(map[ssa.Value]bool),
-		fpMasks:                 make(map[int64]ssa.Value),
-		fpMaskHalves:            make(map[int64]fpMaskHalf),
-		blockRetLive:            make(map[core.BlockID]retLiveness),
-		blockArgs:               make(map[core.BlockID]uint32),
-		blockXMMArgs:            make(map[core.BlockID]uint8),
-		blockCalled:             make(map[core.BlockID]bool),
-		diagnostics:             make([]core.Diagnostic, 0),
-		stageObserver:           settings.StageObserver,
+		flags:                      make(map[int64]flagInfo),
+		loopHeaders:                make(map[core.BlockID]bool),
+		loopPhis:                   make(map[core.BlockID]map[string]*ssa.Phi),
+		loopPhiOrder:               make(map[core.BlockID][]loopPhiRef),
+		loopPhiDone:                make(map[int64]bool),
+		headerStore:                make(map[core.BlockID]map[string]bool),
+		loopCarried:                make(map[core.BlockID][]string),
+		mergePhis:                  make(map[core.BlockID]map[string]*ssa.Phi),
+		mergePhiOrder:              make(map[core.BlockID][]string),
+		blockOut:                   make(map[core.BlockID]map[string]ssa.Value),
+		lowirBySSA:                 make(map[int64]core.BlockID),
+		convertedBlocks:            make(map[core.BlockID]bool),
+		domOutCache:                make(map[domRegKey]ssa.Value),
+		undefined:                  make(map[string]ssa.Value),
+		memoryReadIDs:              make(map[int64]bool),
+		scalarMemReadIDs:           make(map[int64]bool),
+		memoryValid:                make(map[string]bool),
+		memoryKind:                 make(map[string]memorySlotKind),
+		memorySlotVal:              make(map[string]ssa.Value),
+		memBlockOut:                make(map[core.BlockID]memState),
+		memJoinInvalid:             make(map[core.BlockID]map[string]bool),
+		memJoinOther:               make(map[core.BlockID]bool),
+		memJoinFrame:               make(map[core.BlockID]bool),
+		memWritten:                 make(map[string]bool),
+		frameValues:                make(map[ssa.Value]bool),
+		stackArgParams:             make(map[int64]ssa.Value),
+		spDerived:                  make(map[ssa.Value]bool),
+		frameDerived:               make(map[ssa.Value]bool),
+		fpMasks:                    make(map[int64]ssa.Value),
+		fpMaskHalves:               make(map[int64]fpMaskHalf),
+		blockRetLive:               make(map[core.BlockID]retLiveness),
+		blockArgs:                  make(map[core.BlockID]uint32),
+		blockXMMArgs:               make(map[core.BlockID]uint8),
+		blockCalled:                make(map[core.BlockID]bool),
+		diagnostics:                make([]core.Diagnostic, 0),
+		stageObserver:              settings.StageObserver,
 	}
 	names := settings.LowIRPasses
 	if len(names) == 0 {
@@ -775,44 +775,44 @@ type converter struct {
 	// memoryCurrent holds the value of a slot whose last store stored a memory
 	// read. A read is an undefined value, and YakSSA deletes it when the slot's
 	// variable is overwritten, so the slot value lives here instead.
-	memoryCurrent           map[string]ssa.Value
-	memorySlotVal           map[string]ssa.Value
-	memorySlotWidth         map[string]int64
-	memorySlotInterval      map[string]slotInterval
-	fixedFrameMemo          map[core.ValueID]bool
-	constCoreMemo           map[core.ValueID]bool
-	staticFrameMemo         map[core.ValueID]staticFrameResult
-	frameOffMemo            map[int64]frameOffMemoEntry
-	derivedMemMemo          map[int64]bool
-	flagJoinInvalid         map[core.BlockID]bool
-	joinFlagConds           []string
-	entryParamOfReg         map[string]int64
-	loopMemBackOut          map[core.BlockID]map[string]ssa.Value
-	ownedSSAValues          map[int64]bool
-	validFrame              map[string]struct{}
-	validConst              map[string]struct{}
-	validOther              map[string]struct{}
-	domChildRem             map[core.BlockID]int
-	memBaseSnap             *memState
-	memBlockOut             map[core.BlockID]memState
-	indexedMemory           bool
-	curMemSnap              memSnapV2
-	memBlockOutV2           map[core.BlockID]memSnapV2
-	memStats                memPerfStats
-	memJoinInvalid          map[core.BlockID]map[string]bool
-	memJoinOther            map[core.BlockID]bool
-	memJoinFrame            map[core.BlockID]bool
-	memWritten              map[string]bool
-	frameAddressEscapes     bool
-	spRedefined             bool
-	byteOrder               core.ByteOrder
-	disableMemoryForwarding bool
-	memDF                   *memoryDataflow
-	staticFrameValOff       map[core.ValueID]int64
-	memStoreValBySource     map[memSourceID]ssa.Value
-	currentInstIdx          int
-	guardCFDispatches       map[uint64]bool
-	guardCFValues           map[int64]bool
+	memoryCurrent              map[string]ssa.Value
+	memorySlotVal              map[string]ssa.Value
+	memorySlotWidth            map[string]int64
+	memorySlotInterval         map[string]slotInterval
+	fixedFrameMemo             map[core.ValueID]bool
+	constCoreMemo              map[core.ValueID]bool
+	staticFrameMemo            map[core.ValueID]staticFrameResult
+	frameOffMemo               map[int64]frameOffMemoEntry
+	derivedMemMemo             map[int64]bool
+	flagJoinInvalid            map[core.BlockID]bool
+	joinFlagConds              []string
+	entryParamOfReg            map[string]int64
+	loopMemBackOut             map[core.BlockID]map[string]ssa.Value
+	ownedSSAValues             map[int64]bool
+	validFrame                 map[string]struct{}
+	validConst                 map[string]struct{}
+	validOther                 map[string]struct{}
+	domChildRem                map[core.BlockID]int
+	memBaseSnap                *memState
+	memBlockOut                map[core.BlockID]memState
+	indexedMemory              bool
+	curMemSnap                 memSnapV2
+	memBlockOutV2              map[core.BlockID]memSnapV2
+	memStats                   memPerfStats
+	memJoinInvalid             map[core.BlockID]map[string]bool
+	memJoinOther               map[core.BlockID]bool
+	memJoinFrame               map[core.BlockID]bool
+	memWritten                 map[string]bool
+	frameAddressEscapes        bool
+	spRedefined                bool
+	byteOrder                  core.ByteOrder
+	disableMemoryForwarding    bool
+	memDF                      *memoryDataflow
+	staticFrameValOff          map[core.ValueID]int64
+	memStoreValBySource        map[memSourceID]ssa.Value
+	currentInstIdx             int
+	guardCFDispatches          map[uint64]bool
+	guardCFValues              map[int64]bool
 	internalArity              map[string]int
 	internalTotalArity         map[string]int
 	internalWin64Vararg        map[string]bool
@@ -825,8 +825,8 @@ type converter struct {
 	blockXMMArgs               map[core.BlockID]uint8
 	calledInPath               bool
 	blockCalled                map[core.BlockID]bool
-	win64StackArgs          map[int64]ssa.Value
-	dynamicStackVals        map[int64]bool
+	win64StackArgs             map[int64]ssa.Value
+	dynamicStackVals           map[int64]bool
 	// stackStores collects the values a cdecl caller stores for its arguments.
 	stackStores []ssa.Value
 	// frameParam is the entry stack pointer. A positive frame offset is a
