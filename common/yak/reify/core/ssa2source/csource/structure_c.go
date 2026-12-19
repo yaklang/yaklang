@@ -958,9 +958,7 @@ func (s *cStructurer) emitRegion(block *ssa.BasicBlock, stop int64, loopCtx *cLo
 		}
 		switch inst := term.(type) {
 		case *ssa.Return:
-			s.emitIndentedInst(indent, func() {
-				s.e.returnValue(inst)
-			})
+			s.emitReturnStmt(indent, inst)
 			return true
 		case *ssa.Jump:
 			to, _ := s.e.getBlock(inst.To)
@@ -1217,7 +1215,7 @@ func (s *cStructurer) emitLoop(lp *cLoopInfo, stop int64, outerCtx *cLoopScope, 
 	if !branchExit {
 		switch inst := term.(type) {
 		case *ssa.Return:
-			s.emitIndentedInst(bodyIndent, func() { s.e.returnValue(inst) })
+			s.emitReturnStmt(bodyIndent, inst)
 			bodyTerm = true
 		case *ssa.Jump:
 			to, _ := s.e.getBlock(inst.To)
@@ -2083,4 +2081,28 @@ func collectUsedIdentifiers(src string) map[string]bool {
 		i++
 	}
 	return used
+}
+
+// emitReturnStmt renders one return and records its source range. A return
+// whose value folded into the statement (return "text";) is the only line
+// left for that machine instruction, so without the range the source map of
+// a one-statement function would be empty.
+func (s *cStructurer) emitReturnStmt(indent string, inst *ssa.Return) {
+	start := s.e.out.Len()
+	s.emitIndentedInst(indent, func() {
+		s.e.returnValue(inst)
+	})
+	end := s.e.out.Len()
+	s.e.markSource(start, end, inst.GetId())
+	if len(s.e.sourceRanges) == 0 || s.e.sourceRanges[len(s.e.sourceRanges)-1].start != start {
+		// The return itself has no machine origin; fall back to the values it
+		// returns.
+		for _, id := range inst.Results {
+			before := len(s.e.sourceRanges)
+			s.e.markSource(start, end, id)
+			if len(s.e.sourceRanges) > before {
+				break
+			}
+		}
+	}
 }
