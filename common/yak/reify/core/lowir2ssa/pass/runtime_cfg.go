@@ -48,9 +48,13 @@ func IsNoreturnSymbol(symbol string) bool {
 		"runtime.gopanic", "runtime.throw", "runtime.fatalthrow",
 		"runtime.badmorestackg0", "runtime.badmorestackgsignal",
 		"exit", "_exit", "_Exit", "quick_exit", "abort", "_abort",
-		"__assert_fail", "__assert_rtn", "__stack_chk_fail",
+		"ExitProcess", "ExitThread", "FatalAppExitA", "FatalAppExitW",
+		"_amsg_exit", "__fastfail", "__report_gsfailure",
+		"__assert_fail", "__assert_rtn", "__assert_perror_fail", "_assert", "_wassert",
+		"__stack_chk_fail", "__stack_chk_fail_local",
 		"__chk_fail", "__fortify_fail", "__cxa_throw", "__cxa_rethrow",
-		"_Unwind_Resume", "rust_begin_unwind", "std::process::exit":
+		"_Unwind_Resume", "rust_begin_unwind", "std::process::exit",
+		"thrd_exit", "pthread_exit":
 		return true
 	}
 	if strings.HasPrefix(norm, "runtime.panic") ||
@@ -144,6 +148,8 @@ func removeGoMorestack(function *core.Function, facts core.ArchFacts) int {
 		last.Kind = core.OpJump
 		last.Operands = nil
 		last.Targets = []core.BlockID{keepTarget}
+		last.BranchSlots = nil
+		last.Effects &^= core.EffectUnknown
 		rewritten++
 
 		pruneDeadGuardInstructions(function, guardIdx, facts)

@@ -1358,9 +1358,13 @@ func isNoreturnCallInst(instruction ssa.Instruction) bool {
 	case "os.Exit", "syscall.Exit",
 		"runtime.gopanic", "runtime.throw", "runtime.fatalthrow",
 		"exit", "_exit", "_Exit", "quick_exit", "abort", "_abort",
-		"__assert_fail", "__assert_rtn", "__stack_chk_fail",
+		"ExitProcess", "ExitThread", "FatalAppExitA", "FatalAppExitW",
+		"_amsg_exit", "__fastfail", "__report_gsfailure",
+		"__assert_fail", "__assert_rtn", "__assert_perror_fail", "_assert", "_wassert",
+		"__stack_chk_fail", "__stack_chk_fail_local",
 		"__chk_fail", "__fortify_fail", "__cxa_throw", "__cxa_rethrow",
-		"_Unwind_Resume", "rust_begin_unwind", "std::process::exit":
+		"_Unwind_Resume", "rust_begin_unwind", "std::process::exit",
+		"thrd_exit", "pthread_exit":
 		return true
 	}
 	return strings.HasPrefix(norm, "runtime.panic") ||

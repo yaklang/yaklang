@@ -19,11 +19,14 @@ func reorderReversePostorder(function *core.Function) {
 			if instruction.Kind != core.OpJump && instruction.Kind != core.OpBranch && instruction.Kind != core.OpSwitch {
 				continue
 			}
-			targets := append([]core.BlockID(nil), instruction.Targets...)
+			var targets []core.BlockID
 			if instruction.Kind == core.OpBranch {
+				targets = instruction.LocalBranchTargets()
 				for left, right := 0, len(targets)-1; left < right; left, right = left+1, right-1 {
 					targets[left], targets[right] = targets[right], targets[left]
 				}
+			} else {
+				targets = append([]core.BlockID(nil), instruction.Targets...)
 			}
 			for _, target := range targets {
 				if next, ok := index[target]; ok {

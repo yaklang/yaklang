@@ -1,0 +1,2062 @@
+package csource
+
+import (
+	"bytes"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/yaklang/yaklang/common/yak/reify/core"
+	"github.com/yaklang/yaklang/common/yak/reify/core/ssamachine"
+	"github.com/yaklang/yaklang/common/yak/ssa"
+)
+
+type phiCopy struct {
+	lhs   string
+	typ   string
+	expr  string
+	isVec bool
+}
+
+type cLoopInfo struct {
+	headerID    int64
+	headerIdx   int
+	latches     []int
+	body        []bool // indexed by rpoIdx
+	blocks      []int  // sorted rpoIdx of blocks in body
+	followID    int64
+	exitTargets map[int64]int
+}
+
+type cLoopScope struct {
+	headerID    int64
+	followID    int64
+	body        []bool
+	switchDepth int
+}
+
+type labelSlot struct {
+	blockID    int64
+	byteOffset int
+	indent     string
+}
+
+type cStructurer struct {
+	e          *ssaEmitter
+	fn         *ssa.Function
+	n          int
+	rpo        []*ssa.BasicBlock
+	rpoIdx     map[int64]int
+	succsIdx   [][]int
+	predsIdx   [][]int
+	idom       []int
+	domIn      []int
+	domOut     []int
+	pdomIn     []int
+	pdomOut    []int
+	ipdomID    map[int64]int64
+	loops      map[int64]*cLoopInfo
+	loopList   []*cLoopInfo
+	emitted    []bool
+	inProgress []bool
+	usedLabels map[int64]bool
+	labelSlots []labelSlot
+	stmtTmp    bytes.Buffer
+	rangeStart int
+	megaCFG    bool
+}
+
+func (e *ssaEmitter) structureFunction(fn *ssa.Function, rangeStart int) []sourceRange {
+	s := newCStructurer(e, fn, rangeStart)
+	if s.n == 0 {
+		return nil
+	}
+	terminated := s.emitRegion(s.rpo[0], 0, nil, "")
+	for i := 0; i < s.n; i++ {
+		if !s.emitted[i] {
+			if !terminated {
+				if e.signatureReturnVoid() {
+					e.out.WriteString("    return;\n")
+				} else {
+					e.out.WriteString("    return 0;\n")
+				}
+			}
+			terminated = s.emitRegion(s.rpo[i], 0, nil, "")
+		}
+	}
+	if !terminated {
+		if e.signatureReturnVoid() {
+			e.out.WriteString("    return;\n")
+		} else {
+			e.out.WriteString("    return 0;\n")
+		}
+	}
+	s.applyUsedLabels()
+	return e.sourceRanges[rangeStart:]
+}
+
+func newCStructurer(e *ssaEmitter, fn *ssa.Function, rangeStart int) *cStructurer {
+	s := &cStructurer{
+		e:          e,
+		fn:         fn,
+		rpoIdx:     make(map[int64]int, len(fn.Blocks)),
+		ipdomID:    make(map[int64]int64, len(fn.Blocks)),
+		loops:      make(map[int64]*cLoopInfo),
+		usedLabels: make(map[int64]bool),
+		rangeStart: rangeStart,
+	}
+	if len(fn.Blocks) == 0 {
+		return s
+	}
+	reachable := e.computeReachableBlocks(fn)
+	rawSuccs := make(map[int64][]int64, len(reachable))
+	for _, bid := range fn.Blocks {
+		if len(reachable) > 0 && !reachable[bid] {
+			continue
+		}
+		blk, ok := e.getBlock(bid)
+		if !ok || blk == nil {
+			continue
+		}
+		rawSuccs[bid] = s.blockSuccs(blk, reachable)
+	}
+	var postorder []*ssa.BasicBlock
+	visited := make(map[int64]bool, len(reachable))
+	type dfsFrame struct {
+		blk   *ssa.BasicBlock
+		succs []int64
+		next  int
+	}
+	entryBlk, ok := e.getBlock(fn.Blocks[0])
+	if ok && entryBlk != nil {
+		visited[entryBlk.GetId()] = true
+		stack := []dfsFrame{{blk: entryBlk, succs: rawSuccs[entryBlk.GetId()]}}
+		for len(stack) > 0 {
+			top := &stack[len(stack)-1]
+			if top.next < len(top.succs) {
+				tid := top.succs[top.next]
+				top.next++
+				if !visited[tid] {
+					if tb, ok := e.getBlock(tid); ok && tb != nil {
+						visited[tid] = true
+						stack = append(stack, dfsFrame{blk: tb, succs: rawSuccs[tid]})
+					}
+				}
+				continue
+			}
+			postorder = append(postorder, top.blk)
+			stack = stack[:len(stack)-1]
+		}
+	}
+	s.n = len(postorder)
+	if s.n == 0 {
+		return s
+	}
+	s.rpo = make([]*ssa.BasicBlock, s.n)
+	for i := 0; i < s.n; i++ {
+		blk := postorder[s.n-1-i]
+		s.rpo[i] = blk
+		s.rpoIdx[blk.GetId()] = i
+	}
+	s.succsIdx = make([][]int, s.n)
+	s.predsIdx = make([][]int, s.n)
+	for i, blk := range s.rpo {
+		for _, tid := range rawSuccs[blk.GetId()] {
+			if ti, ok := s.rpoIdx[tid]; ok {
+				s.succsIdx[i] = append(s.succsIdx[i], ti)
+				s.predsIdx[ti] = append(s.predsIdx[ti], i)
+			}
+		}
+	}
+	s.emitted = make([]bool, s.n)
+	s.inProgress = make([]bool, s.n)
+	s.megaCFG = s.n > 2048
+	s.idom = computeCHKDom(s.n, func(i int) []int { return s.predsIdx[i] })
+	s.domIn, s.domOut = buildTreeEuler(s.n, 0, func(i int) int { return s.idom[i] })
+	if !s.megaCFG {
+		s.computePostDom()
+	}
+	s.findNaturalLoops()
+	return s
+}
+
+func (s *cStructurer) blockSuccs(block *ssa.BasicBlock, reachable map[int64]bool) []int64 {
+	var out []int64
+	add := func(tid int64) {
+		if tid == 0 || (len(reachable) > 0 && !reachable[tid]) {
+			return
+		}
+		for _, existing := range out {
+			if existing == tid {
+				return
+			}
+		}
+		out = append(out, tid)
+	}
+	for _, id := range block.Insts {
+		inst, ok := s.e.getInst(id)
+		if !ok || inst == nil {
+			continue
+		}
+		if call, okCall := inst.(*ssa.Call); okCall {
+			if callee, okCallee := s.e.getValue(call.Method); okCallee && callee != nil {
+				cn := callee.GetName()
+				if cn == "__reify_external_branch" || cn == "__reify_unresolved_branch" {
+					return nil
+				}
+			}
+		}
+		switch t := inst.(type) {
+		case *ssa.Return:
+			return nil
+		case *ssa.Jump:
+			add(t.To)
+			return out
+		case *ssa.If:
+			if t.True == t.False {
+				add(t.True)
+				return out
+			}
+			if cond, okC := s.e.getValue(t.Cond); okC && cond != nil {
+				if bv, okB := s.e.evalConstBool(cond, 0); okB {
+					if bv {
+						add(t.True)
+					} else {
+						add(t.False)
+					}
+					return out
+				}
+			}
+			add(t.True)
+			add(t.False)
+			return out
+		case *ssa.Switch:
+			for _, lbl := range t.Label {
+				add(lbl.Dest)
+			}
+			if t.DefaultBlock != nil {
+				add(t.DefaultBlock.GetId())
+			}
+			return out
+		}
+	}
+	return out
+}
+
+func computeCHKDom(n int, predsFn func(int) []int) []int {
+	idom := make([]int, n)
+	for i := range idom {
+		idom[i] = -1
+	}
+	if n == 0 {
+		return idom
+	}
+	idom[0] = 0
+	intersect := func(b1, b2 int) int {
+		f1, f2 := b1, b2
+		steps := 0
+		maxSteps := n*2 + 8
+		for f1 != f2 {
+			for f1 > f2 {
+				next := idom[f1]
+				if next < 0 || next >= f1 {
+					return 0
+				}
+				f1 = next
+				steps++
+				if steps > maxSteps {
+					return 0
+				}
+			}
+			for f2 > f1 {
+				next := idom[f2]
+				if next < 0 || next >= f2 {
+					return 0
+				}
+				f2 = next
+				steps++
+				if steps > maxSteps {
+					return 0
+				}
+			}
+		}
+		return f1
+	}
+	maxIters := n*2 + 16
+	for iter, changed := 0, true; changed && iter < maxIters; iter++ {
+		changed = false
+		for i := 1; i < n; i++ {
+			newIdom := -1
+			for _, p := range predsFn(i) {
+				if p < 0 || idom[p] < 0 {
+					continue
+				}
+				if newIdom < 0 {
+					newIdom = p
+				} else {
+					newIdom = intersect(p, newIdom)
+				}
+			}
+			if newIdom >= 0 && idom[i] != newIdom {
+				idom[i] = newIdom
+				changed = true
+			}
+		}
+	}
+	return idom
+}
+
+func (s *cStructurer) computePostDom() {
+	vExit := s.n
+	total := s.n + 1
+	revSuccs := make([][]int, total)
+	for u := 0; u < s.n; u++ {
+		if len(s.succsIdx[u]) == 0 {
+			revSuccs[vExit] = append(revSuccs[vExit], u)
+			continue
+		}
+		for _, v := range s.succsIdx[u] {
+			revSuccs[v] = append(revSuccs[v], u)
+		}
+	}
+	// Ensure exitless loops connect into virtual exit so reverse postorder reaches every block.
+	revReached := make([]bool, total)
+	markReach := func(start int) {
+		queue := []int{start}
+		revReached[start] = true
+		for head := 0; head < len(queue); head++ {
+			cur := queue[head]
+			for _, prev := range revSuccs[cur] {
+				if !revReached[prev] {
+					revReached[prev] = true
+					queue = append(queue, prev)
+				}
+			}
+		}
+	}
+	markReach(vExit)
+	for u := s.n - 1; u >= 0; u-- {
+		if !revReached[u] {
+			revSuccs[vExit] = append(revSuccs[vExit], u)
+			markReach(u)
+		}
+	}
+	// Build reverse RPO from vExit along revSuccs.
+	type frame struct {
+		node int
+		next int
+	}
+	vis := make([]bool, total)
+	vis[vExit] = true
+	var po []int
+	stack := []frame{{node: vExit}}
+	for len(stack) > 0 {
+		top := &stack[len(stack)-1]
+		succs := revSuccs[top.node]
+		if top.next < len(succs) {
+			nx := succs[top.next]
+			top.next++
+			if !vis[nx] {
+				vis[nx] = true
+				stack = append(stack, frame{node: nx})
+			}
+			continue
+		}
+		po = append(po, top.node)
+		stack = stack[:len(stack)-1]
+	}
+	m := len(po)
+	rRPO := make([]int, m)
+	nodeToRRPO := make([]int, total)
+	for i := range nodeToRRPO {
+		nodeToRRPO[i] = -1
+	}
+	for i := 0; i < m; i++ {
+		node := po[m-1-i]
+		rRPO[i] = node
+		nodeToRRPO[node] = i
+	}
+	// Reverse-CFG predecessors of node X are original forward successors of X (plus vExit if exit/connected).
+	exitConn := make([]bool, total)
+	for _, u := range revSuccs[vExit] {
+		exitConn[u] = true
+	}
+	revPreds := make([][]int, m)
+	for rr := 1; rr < m; rr++ {
+		node := rRPO[rr]
+		for _, nxt := range s.succsIdx[node] {
+			if pi := nodeToRRPO[nxt]; pi >= 0 {
+				revPreds[rr] = append(revPreds[rr], pi)
+			}
+		}
+		if exitConn[node] {
+			revPreds[rr] = append(revPreds[rr], 0)
+		}
+	}
+	pdom := computeCHKDom(m, func(i int) []int { return revPreds[i] })
+	rIn, rOut := buildTreeEuler(m, 0, func(i int) int { return pdom[i] })
+	s.pdomIn = make([]int, s.n)
+	s.pdomOut = make([]int, s.n)
+	for i := range s.pdomIn {
+		s.pdomIn[i] = -1
+	}
+	for rr := 1; rr < m; rr++ {
+		node := rRPO[rr]
+		s.pdomIn[node] = rIn[rr]
+		s.pdomOut[node] = rOut[rr]
+		pd := pdom[rr]
+		if pd <= 0 || pd >= m {
+			s.ipdomID[s.rpo[node].GetId()] = 0
+		} else {
+			pdNode := rRPO[pd]
+			s.ipdomID[s.rpo[node].GetId()] = s.rpo[pdNode].GetId()
+		}
+	}
+}
+
+func buildTreeEuler(n, root int, parentFn func(int) int) (in, out []int) {
+	in = make([]int, n)
+	out = make([]int, n)
+	for i := 0; i < n; i++ {
+		in[i] = -1
+	}
+	if n == 0 || root < 0 || root >= n {
+		return in, out
+	}
+	children := make([][]int, n)
+	for i := 0; i < n; i++ {
+		if i == root {
+			continue
+		}
+		p := parentFn(i)
+		if p >= 0 && p < n && p != i {
+			children[p] = append(children[p], i)
+		}
+	}
+	type frame struct {
+		node int
+		next int
+	}
+	timer := 0
+	stack := []frame{{node: root}}
+	in[root] = timer
+	timer++
+	for len(stack) > 0 {
+		top := &stack[len(stack)-1]
+		ch := children[top.node]
+		if top.next < len(ch) {
+			c := ch[top.next]
+			top.next++
+			in[c] = timer
+			timer++
+			stack = append(stack, frame{node: c})
+			continue
+		}
+		out[top.node] = timer
+		timer++
+		stack = stack[:len(stack)-1]
+	}
+	return in, out
+}
+
+func (s *cStructurer) dominates(aIdx, bIdx int) bool {
+	if aIdx < 0 || bIdx < 0 || aIdx >= s.n || bIdx >= s.n {
+		return false
+	}
+	if aIdx == bIdx {
+		return true
+	}
+	return s.domIn[aIdx] >= 0 && s.domIn[bIdx] >= 0 &&
+		s.domIn[aIdx] <= s.domIn[bIdx] && s.domOut[bIdx] <= s.domOut[aIdx]
+}
+
+func (s *cStructurer) postDominates(pdID, nodeID int64) bool {
+	if s.megaCFG || pdID == 0 || nodeID == 0 {
+		return false
+	}
+	if pdID == nodeID {
+		return true
+	}
+	aIdx, okA := s.rpoIdx[pdID]
+	bIdx, okB := s.rpoIdx[nodeID]
+	if !okA || !okB || len(s.pdomIn) != s.n {
+		return false
+	}
+	return s.pdomIn[aIdx] >= 0 && s.pdomIn[bIdx] >= 0 &&
+		s.pdomIn[aIdx] <= s.pdomIn[bIdx] && s.pdomOut[bIdx] <= s.pdomOut[aIdx]
+}
+
+func (s *cStructurer) findNaturalLoops() {
+	for u := 0; u < s.n; u++ {
+		for _, hIdx := range s.succsIdx[u] {
+			if !s.dominates(hIdx, u) {
+				continue
+			}
+			hid := s.rpo[hIdx].GetId()
+			loop := s.loops[hid]
+			if loop == nil {
+				loop = &cLoopInfo{
+					headerID:    hid,
+					headerIdx:   hIdx,
+					body:        make([]bool, s.n),
+					blocks:      []int{hIdx},
+					exitTargets: make(map[int64]int),
+				}
+				loop.body[hIdx] = true
+				s.loops[hid] = loop
+				s.loopList = append(s.loopList, loop)
+			}
+			loop.latches = append(loop.latches, u)
+			if !loop.body[u] {
+				loop.body[u] = true
+				loop.blocks = append(loop.blocks, u)
+				queue := []int{u}
+				for head := 0; head < len(queue); head++ {
+					cur := queue[head]
+					for _, p := range s.predsIdx[cur] {
+						if !loop.body[p] && s.dominates(hIdx, p) {
+							loop.body[p] = true
+							loop.blocks = append(loop.blocks, p)
+							queue = append(queue, p)
+						}
+					}
+				}
+			}
+		}
+	}
+	for _, loop := range s.loopList {
+		sort.Ints(loop.latches)
+		sort.Ints(loop.blocks)
+		for _, bi := range loop.blocks {
+			for _, si := range s.succsIdx[bi] {
+				if !loop.body[si] {
+					tid := s.rpo[si].GetId()
+					loop.exitTargets[tid]++
+				}
+			}
+		}
+		if len(loop.exitTargets) == 1 {
+			for tid := range loop.exitTargets {
+				loop.followID = tid
+			}
+		} else if len(loop.exitTargets) > 1 {
+			if pd := s.ipdomID[loop.headerID]; pd != 0 {
+				if pi, ok := s.rpoIdx[pd]; ok && !loop.body[pi] {
+					loop.followID = pd
+				}
+			}
+			if loop.followID == 0 {
+				bestID := int64(0)
+				bestCount := -1
+				bestRPO := s.n
+				for tid, cnt := range loop.exitTargets {
+					ti := s.rpoIdx[tid]
+					if cnt > bestCount || (cnt == bestCount && ti < bestRPO) {
+						bestID = tid
+						bestCount = cnt
+						bestRPO = ti
+					}
+				}
+				loop.followID = bestID
+			}
+		}
+	}
+}
+
+func (s *cStructurer) collectEdgeCopies(from, to *ssa.BasicBlock) ([]phiCopy, bool) {
+	if from == nil || to == nil || len(to.Phis) == 0 {
+		return nil, false
+	}
+	var copies []phiCopy
+	index, ok := s.e.lookupPredIndex(to, from.GetId())
+	if !ok && len(to.Phis) > 0 {
+		s.e.partial = true
+		s.e.diags = append(s.e.diags, core.Diagnostic{
+			Code:    "csource-phi-missing-pred",
+			Message: fmt.Sprintf("function %s edge %s -> %s not found in target Preds", s.fn.GetName(), from.GetName(), to.GetName()),
+		})
+		return nil, true
+	}
+	if ok {
+		for _, phiID := range to.Phis {
+			value, ok := s.e.getValue(phiID)
+			if !ok || value == nil {
+				s.e.partial = true
+				s.e.diags = append(s.e.diags, core.Diagnostic{
+					Code:    "csource-phi-missing-value",
+					Message: fmt.Sprintf("function %s block %s missing phi value %d", s.fn.GetName(), to.GetName(), phiID),
+				})
+				return nil, true
+			}
+			phi, ok := value.(*ssa.Phi)
+			if !ok {
+				continue
+			}
+			if index < 0 || index >= len(phi.Edge) {
+				s.e.partial = true
+				s.e.diags = append(s.e.diags, core.Diagnostic{
+					Code:    "csource-phi-edge-mismatch",
+					Message: fmt.Sprintf("function %s block %s phi %s(%d) has %d edges for pred %s (slot %d)", s.fn.GetName(), to.GetName(), phi.GetName(), phiID, len(phi.Edge), from.GetName(), index),
+				})
+				return nil, true
+			}
+			incoming, ok := s.e.getValue(phi.Edge[index])
+			if !ok || incoming == nil {
+				s.e.partial = true
+				s.e.diags = append(s.e.diags, core.Diagnostic{
+					Code:    "csource-phi-missing-value",
+					Message: fmt.Sprintf("function %s block %s phi %s(%d) edge[%d] value %d missing", s.fn.GetName(), to.GetName(), phi.GetName(), phiID, index, phi.Edge[index]),
+				})
+				return nil, true
+			}
+			lhs := s.e.valueName(phiID)
+			expr := s.e.expression(incoming)
+			if lhs == expr {
+				continue
+			}
+			phiType := s.e.valueType(phiID)
+			isVec := phiType != nil && phiType.Kind == TypeVec128
+			if isVec {
+				s.e.hasVec128 = true
+				expr = s.e.coerceExprToVec128(incoming, expr)
+			} else if s.e.isVec128Value(incoming) {
+				expr = fmt.Sprintf("((%s).u64[0])", expr)
+			}
+			copies = append(copies, phiCopy{
+				lhs:   lhs,
+				typ:   CTypeName(phiType),
+				expr:  expr,
+				isVec: isVec,
+			})
+		}
+	}
+	return copies, false
+}
+
+func (s *cStructurer) writePhiCopies(indent string, copies []phiCopy) {
+	if len(copies) == 0 {
+		return
+	}
+	baseIndent := "    " + indent
+	if len(copies) == 1 {
+		c := copies[0]
+		if c.isVec {
+			fmt.Fprintf(&s.e.out, "%s%s = %s;\n", baseIndent, c.lhs, c.expr)
+		} else {
+			fmt.Fprintf(&s.e.out, "%s%s = (%s)(%s);\n", baseIndent, c.lhs, c.typ, c.expr)
+		}
+		return
+	}
+	s.e.out.WriteString(baseIndent + "{\n")
+	for i, c := range copies {
+		if c.isVec {
+			fmt.Fprintf(&s.e.out, "%s    %s __phi_%d = %s;\n", baseIndent, c.typ, i, c.expr)
+		} else {
+			fmt.Fprintf(&s.e.out, "%s    %s __phi_%d = (%s)(%s);\n", baseIndent, c.typ, i, c.typ, c.expr)
+		}
+	}
+	for i, c := range copies {
+		fmt.Fprintf(&s.e.out, "%s    %s = __phi_%d;\n", baseIndent, c.lhs, i)
+	}
+	s.e.out.WriteString(baseIndent + "}\n")
+}
+
+func (s *cStructurer) hasEdgeCopies(from, to *ssa.BasicBlock) bool {
+	if from == nil || to == nil || len(to.Phis) == 0 {
+		return false
+	}
+	index, ok := s.e.lookupPredIndex(to, from.GetId())
+	if !ok {
+		return true
+	}
+	for _, phiID := range to.Phis {
+		value, okV := s.e.getValue(phiID)
+		if !okV || value == nil {
+			return true
+		}
+		phi, okP := value.(*ssa.Phi)
+		if !okP {
+			continue
+		}
+		if index < 0 || index >= len(phi.Edge) {
+			return true
+		}
+		inID := phi.Edge[index]
+		incoming, okI := s.e.getValue(inID)
+		if !okI || incoming == nil {
+			return true
+		}
+		if inID == phiID {
+			continue
+		}
+		if s.e.valueName(phiID) != s.e.expression(incoming) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *cStructurer) emitIndentedInst(indent string, fn func()) {
+	if indent == "" {
+		fn()
+		return
+	}
+	s.stmtTmp.Reset()
+	savedOut := s.e.out
+	s.e.out = s.stmtTmp
+	fn()
+	s.stmtTmp = s.e.out
+	s.e.out = savedOut
+	written := s.stmtTmp.Bytes()
+	if len(written) == 0 {
+		return
+	}
+	pos := 0
+	for pos < len(written) {
+		nl := bytes.IndexByte(written[pos:], '\n')
+		if nl < 0 {
+			s.e.out.WriteString(indent)
+			s.e.out.Write(written[pos:])
+			break
+		}
+		line := written[pos : pos+nl+1]
+		if len(line) > 1 {
+			s.e.out.WriteString(indent)
+		}
+		s.e.out.Write(line)
+		pos += nl + 1
+	}
+}
+
+func (s *cStructurer) emitBlockBodyStmts(block *ssa.BasicBlock, indent string) (term ssa.Instruction, terminatedByBranchExit bool) {
+	s.e.activeStorePlan = s.e.buildBlockStoreCoalescePlan(block)
+	defer func() { s.e.activeStorePlan = nil }()
+
+	emitEff := func(eff *ssamachine.Effect) {
+		s.emitIndentedInst(indent, func() {
+			s.e.effect(eff)
+		})
+	}
+	if !s.e.startEmitted {
+		for _, effect := range s.e.startEffect {
+			emitEff(effect)
+		}
+		s.e.startEmitted = true
+	}
+	for _, effect := range s.e.blockStartEffects[block.GetId()] {
+		emitEff(effect)
+	}
+	for _, id := range block.Insts {
+		if s.e.ctx != nil && s.e.ctx.Err() != nil {
+			return nil, terminatedByBranchExit
+		}
+		instruction, ok := s.e.getInst(id)
+		if !ok || instruction == nil {
+			continue
+		}
+		switch inst := instruction.(type) {
+		case *ssa.If, *ssa.Jump, *ssa.Switch, *ssa.Return:
+			return inst, terminatedByBranchExit
+		case ssa.Value:
+			s.e.lineNotes = s.e.lineNotes[:0]
+			start := s.e.out.Len()
+			s.emitIndentedInst(indent, func() {
+				s.e.emitValue(inst)
+				s.e.emitEffects(id)
+				s.e.flushLineNotes()
+			})
+			s.e.markSource(start, s.e.out.Len(), id)
+			if call, okCall := inst.(*ssa.Call); okCall {
+				if callee, okCallee := s.e.getValue(call.Method); okCallee && callee != nil {
+					cn := callee.GetName()
+					if cn == "__reify_external_branch" || cn == "__reify_unresolved_branch" {
+						terminatedByBranchExit = true
+					}
+				}
+			}
+		default:
+			s.e.lineNotes = s.e.lineNotes[:0]
+			start := s.e.out.Len()
+			s.emitIndentedInst(indent, func() {
+				s.e.emitEffects(id)
+				s.e.flushLineNotes()
+			})
+			s.e.markSource(start, s.e.out.Len(), id)
+		}
+	}
+	return nil, terminatedByBranchExit
+}
+
+func (s *cStructurer) emitEdgeJumpOrContinue(from, to *ssa.BasicBlock, indent string, stop int64, loopCtx *cLoopScope, suppressEndContinue bool) bool {
+	if to == nil {
+		reason := "missing-target"
+		if from != nil {
+			reason = fmt.Sprintf("missing-target-from-%s", from.GetName())
+		}
+		s.e.emitUnresolvedBranch("    "+indent, reason)
+		return true
+	}
+	copies, bad := s.collectEdgeCopies(from, to)
+	if bad {
+		s.e.emitUnresolvedBranch("    "+indent, fmt.Sprintf("phi-edge-%s-to-%s", from.GetName(), to.GetName()))
+		return true
+	}
+	s.writePhiCopies(indent, copies)
+	tid := to.GetId()
+	if loopCtx != nil {
+		if tid == loopCtx.headerID {
+			if !suppressEndContinue {
+				fmt.Fprintf(&s.e.out, "    %scontinue;\n", indent)
+			}
+			return true
+		}
+		if loopCtx.followID != 0 && tid == loopCtx.followID && loopCtx.switchDepth == 0 {
+			fmt.Fprintf(&s.e.out, "    %sbreak;\n", indent)
+			return true
+		}
+	}
+	if stop != 0 && tid == stop {
+		if loopCtx == nil || loopCtx.switchDepth == 0 {
+			return false
+		}
+		fmt.Fprintf(&s.e.out, "    %sbreak;\n", indent)
+		return true
+	}
+	ti, ok := s.rpoIdx[tid]
+	if ok && !s.emitted[ti] && !s.inProgress[ti] {
+		canInline := len(s.predsIdx[ti]) == 1
+		if !canInline {
+			if lp := s.loops[tid]; lp != nil && s.isLoopHeaderSingleExternalEntry(lp, from.GetId()) {
+				canInline = true
+			}
+		}
+		if canInline && s.checkStopPostDom(stop, tid, loopCtx) && inLoopScope(loopCtx, ti) {
+			return s.emitRegion(to, stop, loopCtx, indent)
+		}
+	}
+	s.usedLabels[tid] = true
+	fmt.Fprintf(&s.e.out, "    %sgoto L_%s;\n", indent, sanitize(to.GetName()))
+	return true
+}
+
+func inLoopScope(loopCtx *cLoopScope, idx int) bool {
+	if loopCtx == nil || len(loopCtx.body) == 0 {
+		return true
+	}
+	return idx >= 0 && idx < len(loopCtx.body) && loopCtx.body[idx]
+}
+
+func (s *cStructurer) checkStopPostDom(stop, tid int64, loopCtx *cLoopScope) bool {
+	if stop == 0 {
+		return true
+	}
+	if loopCtx != nil && loopCtx.headerID != 0 && stop == loopCtx.headerID {
+		return true
+	}
+	return s.postDominates(stop, tid)
+}
+
+func (s *cStructurer) canContinueAtMerge(ownerID, mergeID, stop int64, loopCtx *cLoopScope) bool {
+	if mergeID == 0 || (stop != 0 && mergeID == stop) {
+		return false
+	}
+	mi, ok := s.rpoIdx[mergeID]
+	if !ok || s.emitted[mi] || s.inProgress[mi] {
+		return false
+	}
+	if !inLoopScope(loopCtx, mi) {
+		return false
+	}
+	oi, okO := s.rpoIdx[ownerID]
+	return okO && s.idom[mi] == oi
+}
+
+func (s *cStructurer) isLoopHeaderSingleExternalEntry(lp *cLoopInfo, fromID int64) bool {
+	if lp == nil {
+		return false
+	}
+	extCount := 0
+	sawFrom := false
+	for _, pi := range s.predsIdx[lp.headerIdx] {
+		if lp.body[pi] {
+			continue
+		}
+		extCount++
+		if s.rpo[pi].GetId() == fromID {
+			sawFrom = true
+		}
+	}
+	return extCount == 1 && sawFrom
+}
+
+func (s *cStructurer) emitEdgeOnly(from, to *ssa.BasicBlock, indent string, stop int64, loopCtx *cLoopScope, suppressEndContinue bool) bool {
+	return s.emitEdgeJumpOrContinue(from, to, indent, stop, loopCtx, suppressEndContinue)
+}
+
+func (s *cStructurer) emitRegion(block *ssa.BasicBlock, stop int64, loopCtx *cLoopScope, indent string) bool {
+	cur := block
+	terminated := false
+	for cur != nil {
+		if s.e.ctx != nil && s.e.ctx.Err() != nil {
+			return true
+		}
+		cid := cur.GetId()
+		if stop != 0 && cid == stop {
+			return false
+		}
+		ci, ok := s.rpoIdx[cid]
+		if !ok {
+			return true
+		}
+		if s.emitted[ci] || s.inProgress[ci] {
+			s.usedLabels[cid] = true
+			fmt.Fprintf(&s.e.out, "    %sgoto L_%s;\n", indent, sanitize(cur.GetName()))
+			return true
+		}
+		if lp := s.loops[cid]; lp != nil && (loopCtx == nil || loopCtx.headerID != cid) {
+			next, loopTerm := s.emitLoop(lp, stop, loopCtx, indent)
+			if loopTerm || next == nil {
+				return true
+			}
+			cur = next
+			continue
+		}
+		s.emitted[ci] = true
+		s.labelSlots = append(s.labelSlots, labelSlot{
+			blockID:    cid,
+			byteOffset: s.e.out.Len(),
+			indent:     indent,
+		})
+		term, branchExit := s.emitBlockBodyStmts(cur, indent)
+		if branchExit {
+			return true
+		}
+		switch inst := term.(type) {
+		case *ssa.Return:
+			s.emitIndentedInst(indent, func() {
+				s.e.returnValue(inst)
+			})
+			return true
+		case *ssa.Jump:
+			to, _ := s.e.getBlock(inst.To)
+			if to == nil {
+				s.e.emitUnresolvedBranch("    "+indent, fmt.Sprintf("missing-target-from-%s", cur.GetName()))
+				return true
+			}
+			copies, bad := s.collectEdgeCopies(cur, to)
+			if bad {
+				s.e.emitUnresolvedBranch("    "+indent, fmt.Sprintf("phi-edge-%s-to-%s", cur.GetName(), to.GetName()))
+				return true
+			}
+			s.writePhiCopies(indent, copies)
+			tid := to.GetId()
+			if loopCtx != nil {
+				if tid == loopCtx.headerID {
+					fmt.Fprintf(&s.e.out, "    %scontinue;\n", indent)
+					return true
+				}
+				if loopCtx.followID != 0 && tid == loopCtx.followID && loopCtx.switchDepth == 0 {
+					fmt.Fprintf(&s.e.out, "    %sbreak;\n", indent)
+					return true
+				}
+			}
+			if stop != 0 && tid == stop {
+				return false
+			}
+			ti, okT := s.rpoIdx[tid]
+			if okT && !s.emitted[ti] && !s.inProgress[ti] {
+				if inLoopScope(loopCtx, ti) {
+					canFollow := len(s.predsIdx[ti]) == 1
+					if !canFollow {
+						if nextLp := s.loops[tid]; nextLp != nil && s.isLoopHeaderSingleExternalEntry(nextLp, cid) {
+							canFollow = true
+						}
+					}
+					if canFollow && s.checkStopPostDom(stop, tid, loopCtx) {
+						cur = to
+						continue
+					}
+				}
+			}
+			s.usedLabels[tid] = true
+			fmt.Fprintf(&s.e.out, "    %sgoto L_%s;\n", indent, sanitize(to.GetName()))
+			return true
+		case *ssa.If:
+			next, ifTerm := s.emitIfStructured(cur, inst, stop, loopCtx, indent)
+			if ifTerm || next == nil {
+				return true
+			}
+			cur = next
+			continue
+		case *ssa.Switch:
+			next, swTerm := s.emitSwitchStructured(cur, inst, stop, loopCtx, indent)
+			if swTerm || next == nil {
+				return true
+			}
+			cur = next
+			continue
+		default:
+			if len(s.succsIdx[ci]) == 0 {
+				if s.e.signatureReturnVoid() {
+					fmt.Fprintf(&s.e.out, "    %sreturn;\n", indent)
+				} else {
+					fmt.Fprintf(&s.e.out, "    %sreturn 0;\n", indent)
+				}
+				return true
+			}
+			return terminated
+		}
+	}
+	return terminated
+}
+
+func (s *cStructurer) isCleanHeaderBlock(block *ssa.BasicBlock) (*ssa.If, string, bool) {
+	if s.megaCFG || block == nil || len(block.Insts) == 0 || len(block.Insts) > 12 {
+		return nil, "", false
+	}
+	if !s.e.startEmitted && len(s.e.startEffect) > 0 {
+		return nil, "", false
+	}
+	if len(s.e.blockStartEffects[block.GetId()]) > 0 {
+		return nil, "", false
+	}
+	if len(block.Phis) > 0 && len(s.predsIdx[s.rpoIdx[block.GetId()]]) == 1 {
+		return nil, "", false
+	}
+	lastInst, ok := s.e.getInst(block.Insts[len(block.Insts)-1])
+	if !ok {
+		return nil, "", false
+	}
+	ifInst, ok := lastInst.(*ssa.If)
+	if !ok || ifInst == nil || ifInst.True == ifInst.False {
+		return nil, "", false
+	}
+	condVal, ok := s.e.getValue(ifInst.Cond)
+	if !ok || condVal == nil {
+		return nil, "", false
+	}
+	if _, okConst := s.e.evalConstBool(condVal, 0); okConst {
+		return nil, "", false
+	}
+	var pureBuf [12]int64
+	pureLen := 0
+	for _, id := range block.Insts[:len(block.Insts)-1] {
+		if len(s.e.effects[id]) > 0 || s.e.loadResultIDs[id] || s.e.effectUsedIDs[id] {
+			return nil, "", false
+		}
+		inst, ok := s.e.getInst(id)
+		if !ok || inst == nil {
+			continue
+		}
+		val, okVal := inst.(ssa.Value)
+		if !okVal {
+			return nil, "", false
+		}
+		if vt := s.e.valueType(id); vt != nil && vt.Kind == TypeVec128 {
+			return nil, "", false
+		}
+		switch val.(type) {
+		case *ssa.ConstInst, *ssa.TypeCast, *ssa.BinOp, *ssa.UnOp:
+		default:
+			return nil, "", false
+		}
+		users := val.GetUsers()
+		if len(users) > 2 {
+			return nil, "", false
+		}
+		for _, u := range users {
+			if u == nil || !containsInt64(block.Insts, u.GetId()) {
+				return nil, "", false
+			}
+		}
+		pureBuf[pureLen] = id
+		pureLen++
+	}
+	expr := s.e.expressionWithUnfold(condVal, pureBuf[:pureLen])
+	if expr == "" || len(expr) > 200 || strings.ContainsAny(expr, "/%") {
+		return nil, "", false
+	}
+	return ifInst, expr, true
+}
+
+func (s *cStructurer) emitLoop(lp *cLoopInfo, stop int64, outerCtx *cLoopScope, indent string) (*ssa.BasicBlock, bool) {
+	hid := lp.headerID
+	hi := lp.headerIdx
+	header := s.rpo[hi]
+	s.inProgress[hi] = true
+	s.emitted[hi] = true
+	innerCtx := &cLoopScope{
+		headerID: hid,
+		followID: lp.followID,
+		body:     lp.body,
+	}
+
+	var followBlk *ssa.BasicBlock
+	if lp.followID != 0 {
+		followBlk, _ = s.e.getBlock(lp.followID)
+	}
+
+	// Check clean top-tested while (cond) loop when header has no side effects,
+	// one branch stays in the loop, the other exits to follow, and neither header
+	// edge has PHI copies.
+	if ifInst, condExpr, clean := s.isCleanHeaderBlock(header); clean {
+		tBlk, _ := s.e.getBlock(ifInst.True)
+		fBlk, _ := s.e.getBlock(ifInst.False)
+		tIn := tBlk != nil && s.rpoIdx[tBlk.GetId()] < s.n && lp.body[s.rpoIdx[tBlk.GetId()]]
+		fIn := fBlk != nil && s.rpoIdx[fBlk.GetId()] < s.n && lp.body[s.rpoIdx[fBlk.GetId()]]
+		if tIn != fIn {
+			var bodyStart, exitTarget *ssa.BasicBlock
+			loopCond := condExpr
+			if tIn {
+				bodyStart = tBlk
+				exitTarget = fBlk
+			} else {
+				bodyStart = fBlk
+				exitTarget = tBlk
+				loopCond = negateConditionExpr(condExpr)
+			}
+			if (lp.followID == 0 || (exitTarget != nil && exitTarget.GetId() == lp.followID)) &&
+				!s.hasEdgeCopies(header, bodyStart) &&
+				!s.hasEdgeCopies(header, exitTarget) {
+				s.labelSlots = append(s.labelSlots, labelSlot{
+					blockID:    hid,
+					byteOffset: s.e.out.Len(),
+					indent:     indent,
+				})
+				fmt.Fprintf(&s.e.out, "    %swhile (%s) {\n", indent, loopCond)
+				bodyIndent := indent + "    "
+				bodyTerm := s.emitRegion(bodyStart, hid, innerCtx, bodyIndent)
+				for _, bi := range lp.blocks {
+					if !s.emitted[bi] {
+						if !bodyTerm {
+							fmt.Fprintf(&s.e.out, "    %scontinue;\n", bodyIndent)
+						}
+						bodyTerm = s.emitRegion(s.rpo[bi], hid, innerCtx, bodyIndent)
+					}
+				}
+				s.inProgress[hi] = false
+				fmt.Fprintf(&s.e.out, "    %s}\n", indent)
+				return s.afterLoop(lp, exitTarget, followBlk, stop, outerCtx, indent)
+			}
+		}
+	}
+
+	// Check bottom-tested do { ... } while (cond); for single-latch self-loops (or latch == body end).
+	if len(lp.latches) == 1 {
+		li := lp.latches[0]
+		latch := s.rpo[li]
+		if latch.GetId() == hid {
+			// Single-block loop H -> {H, exit}
+			if ifInst, condExpr, okIf := s.findBlockEndIf(header); okIf {
+				tID, fID := ifInst.True, ifInst.False
+				if (tID == hid && fID != hid) || (fID == hid && tID != hid) {
+					exitID := fID
+					loopCond := condExpr
+					if fID == hid {
+						exitID = tID
+						loopCond = negateConditionExpr(condExpr)
+					}
+					exitBlk, _ := s.e.getBlock(exitID)
+					if !s.hasEdgeCopies(header, exitBlk) && s.canEmitDoWhileBackCopiesSafely(header, lp, condExpr) {
+						copies, bad := s.collectEdgeCopies(header, header)
+						if !bad {
+							s.labelSlots = append(s.labelSlots, labelSlot{
+								blockID:    hid,
+								byteOffset: s.e.out.Len(),
+								indent:     indent,
+							})
+							fmt.Fprintf(&s.e.out, "    %sdo {\n", indent)
+							bodyIndent := indent + "    "
+							_, _ = s.emitBlockBodyStmts(header, bodyIndent)
+							s.writePhiCopies(bodyIndent, copies)
+							s.inProgress[hi] = false
+							fmt.Fprintf(&s.e.out, "    %s} while (%s);\n", indent, loopCond)
+							return s.afterLoop(lp, exitBlk, followBlk, stop, outerCtx, indent)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// General natural loop: while (1) { ... }
+	s.labelSlots = append(s.labelSlots, labelSlot{
+		blockID:    hid,
+		byteOffset: s.e.out.Len(),
+		indent:     indent,
+	})
+	fmt.Fprintf(&s.e.out, "    %swhile (1) {\n", indent)
+	bodyIndent := indent + "    "
+	term, branchExit := s.emitBlockBodyStmts(header, bodyIndent)
+	bodyTerm := branchExit
+	if !branchExit {
+		switch inst := term.(type) {
+		case *ssa.Return:
+			s.emitIndentedInst(bodyIndent, func() { s.e.returnValue(inst) })
+			bodyTerm = true
+		case *ssa.Jump:
+			to, _ := s.e.getBlock(inst.To)
+			bodyTerm = s.emitEdgeJumpOrContinue(header, to, bodyIndent, hid, innerCtx, true)
+		case *ssa.If:
+			next, ifTerm := s.emitIfStructured(header, inst, hid, innerCtx, bodyIndent)
+			if ifTerm {
+				bodyTerm = true
+			} else if next != nil && next.GetId() != hid {
+				bodyTerm = s.emitRegion(next, hid, innerCtx, bodyIndent)
+			}
+		case *ssa.Switch:
+			next, swTerm := s.emitSwitchStructured(header, inst, hid, innerCtx, bodyIndent)
+			if swTerm {
+				bodyTerm = true
+			} else if next != nil && next.GetId() != hid {
+				bodyTerm = s.emitRegion(next, hid, innerCtx, bodyIndent)
+			}
+		}
+	}
+	// Emit any loop-body blocks not yet reached by header's inlined paths.
+	for _, bi := range lp.blocks {
+		if !s.emitted[bi] {
+			if !bodyTerm {
+				fmt.Fprintf(&s.e.out, "    %scontinue;\n", bodyIndent)
+			}
+			bodyTerm = s.emitRegion(s.rpo[bi], hid, innerCtx, bodyIndent)
+		}
+	}
+	s.inProgress[hi] = false
+	fmt.Fprintf(&s.e.out, "    %s}\n", indent)
+	return s.afterLoop(lp, followBlk, followBlk, stop, outerCtx, indent)
+}
+
+func (s *cStructurer) canEmitDoWhileBackCopiesSafely(header *ssa.BasicBlock, lp *cLoopInfo, condExpr string) bool {
+	if len(header.Phis) == 0 {
+		return true
+	}
+	index, ok := s.e.lookupPredIndex(header, header.GetId())
+	if !ok {
+		return false
+	}
+	usedIdents := collectUsedIdentifiers(condExpr)
+	for _, phiID := range header.Phis {
+		val, ok := s.e.getValue(phiID)
+		if !ok || val == nil {
+			continue
+		}
+		phi, ok := val.(*ssa.Phi)
+		if !ok || index < 0 || index >= len(phi.Edge) {
+			continue
+		}
+		if phi.Edge[index] == phiID {
+			continue
+		}
+		lhs := s.e.valueName(phiID)
+		if s.e.effectUsedIDs[phiID] || usedIdents[lhs] {
+			return false
+		}
+		for _, u := range phi.GetUsers() {
+			if u == nil {
+				continue
+			}
+			ub := u.GetBlock()
+			if ub == nil {
+				return false
+			}
+			if _, isPhi := u.(*ssa.Phi); isPhi {
+				if ui, okU := s.rpoIdx[ub.GetId()]; !okU || !lp.body[ui] {
+					return false
+				}
+				continue
+			}
+			if ui, okU := s.rpoIdx[ub.GetId()]; !okU || !lp.body[ui] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (s *cStructurer) afterLoop(lp *cLoopInfo, exitBlk, followBlk *ssa.BasicBlock, stop int64, outerCtx *cLoopScope, indent string) (*ssa.BasicBlock, bool) {
+	next := followBlk
+	if next == nil {
+		next = exitBlk
+	}
+	if next == nil || (stop != 0 && next.GetId() == stop) {
+		return nil, false
+	}
+	ni, ok := s.rpoIdx[next.GetId()]
+	if ok && !s.emitted[ni] && !s.inProgress[ni] && inLoopScope(outerCtx, ni) {
+		allPredsInLoop := true
+		for _, pi := range s.predsIdx[ni] {
+			if !s.emitted[pi] && !lp.body[pi] {
+				allPredsInLoop = false
+				break
+			}
+		}
+		if (len(s.predsIdx[ni]) == 1 || allPredsInLoop || s.dominates(lp.headerIdx, ni)) && s.checkStopPostDom(stop, next.GetId(), outerCtx) {
+			return next, false
+		}
+	}
+	if outerCtx != nil && next.GetId() == outerCtx.followID && outerCtx.switchDepth == 0 {
+		fmt.Fprintf(&s.e.out, "    %sbreak;\n", indent)
+		return nil, true
+	}
+	s.usedLabels[next.GetId()] = true
+	fmt.Fprintf(&s.e.out, "    %sgoto L_%s;\n", indent, sanitize(next.GetName()))
+	return nil, true
+}
+
+func (s *cStructurer) findBlockEndIf(block *ssa.BasicBlock) (*ssa.If, string, bool) {
+	if block == nil || len(block.Insts) == 0 {
+		return nil, "", false
+	}
+	last, ok := s.e.getInst(block.Insts[len(block.Insts)-1])
+	if !ok {
+		return nil, "", false
+	}
+	ifInst, ok := last.(*ssa.If)
+	if !ok || ifInst == nil || ifInst.True == ifInst.False {
+		return nil, "", false
+	}
+	cond, ok := s.e.getValue(ifInst.Cond)
+	if !ok || cond == nil {
+		return nil, "", false
+	}
+	if _, okC := s.e.evalConstBool(cond, 0); okC {
+		return nil, "", false
+	}
+	return ifInst, s.e.expression(cond), true
+}
+
+func (s *cStructurer) emitIfStructured(block *ssa.BasicBlock, instruction *ssa.If, stop int64, loopCtx *cLoopScope, indent string) (*ssa.BasicBlock, bool) {
+	condition, ok := s.e.getValue(instruction.Cond)
+	if !ok || condition == nil {
+		s.e.emitUnresolvedBranch("    "+indent, "missing-condition")
+		return nil, true
+	}
+	trueBlock, _ := s.e.getBlock(instruction.True)
+	falseBlock, _ := s.e.getBlock(instruction.False)
+	if instruction.True == instruction.False {
+		term := s.emitEdgeJumpOrContinue(block, trueBlock, indent, stop, loopCtx, false)
+		return nil, term
+	}
+	if bv, okConst := s.e.evalConstBool(condition, 0); okConst {
+		target := falseBlock
+		if bv {
+			target = trueBlock
+		}
+		term := s.emitEdgeJumpOrContinue(block, target, indent, stop, loopCtx, false)
+		return nil, term
+	}
+
+	// 1. Fold >= 4-arm equality cascade into a C switch.
+	if swNext, swTerm, okCascade := s.tryEmitEqualityCascadeSwitch(block, instruction, stop, loopCtx, indent); okCascade {
+		return swNext, swTerm
+	}
+
+	// 2. Fold short-circuit && / || chains cleanly when RHS block is single-pred & pure.
+	condText := s.e.expression(condition)
+	curBlock := block
+	curIf := instruction
+	for steps := 0; !s.megaCFG && steps < 8; steps++ {
+		tb, _ := s.e.getBlock(curIf.True)
+		fb, _ := s.e.getBlock(curIf.False)
+		folded := false
+		if tb != nil && fb != nil {
+			tbi, okT := s.rpoIdx[tb.GetId()]
+			fbi, okF := s.rpoIdx[fb.GetId()]
+			if okT && !s.emitted[tbi] && len(s.predsIdx[tbi]) == 1 &&
+				s.loops[tb.GetId()] == nil && !s.hasEdgeCopies(curBlock, tb) {
+				if rhsIf, rhsExpr, clean := s.isCleanHeaderBlock(tb); clean {
+					if rhsIf.False == fb.GetId() && !s.hasEdgeCopies(curBlock, fb) && !s.hasEdgeCopies(tb, fb) {
+						condText = fmt.Sprintf("(%s && %s)", condText, rhsExpr)
+						s.emitted[tbi] = true
+						curBlock = tb
+						curIf = rhsIf
+						folded = true
+					} else if rhsIf.True == fb.GetId() && !s.hasEdgeCopies(curBlock, fb) && !s.hasEdgeCopies(tb, fb) {
+						condText = fmt.Sprintf("(%s && !(%s))", condText, rhsExpr)
+						s.emitted[tbi] = true
+						curBlock = tb
+						curIf = &ssa.If{Cond: rhsIf.Cond, True: rhsIf.False, False: rhsIf.True}
+						folded = true
+					}
+				}
+			}
+			// A || B: cur.False -> B (clean single-pred), cur.True == B.True (or B.False), no phi copies to shared True
+			if !folded && okF && !s.emitted[fbi] && len(s.predsIdx[fbi]) == 1 &&
+				s.loops[fb.GetId()] == nil && !s.hasEdgeCopies(curBlock, fb) {
+				if rhsIf, rhsExpr, clean := s.isCleanHeaderBlock(fb); clean {
+					if rhsIf.True == tb.GetId() && !s.hasEdgeCopies(curBlock, tb) && !s.hasEdgeCopies(fb, tb) {
+						condText = fmt.Sprintf("(%s || %s)", condText, rhsExpr)
+						s.emitted[fbi] = true
+						curBlock = fb
+						curIf = rhsIf
+						folded = true
+					} else if rhsIf.False == tb.GetId() && !s.hasEdgeCopies(curBlock, tb) && !s.hasEdgeCopies(fb, tb) {
+						condText = fmt.Sprintf("(%s || !(%s))", condText, rhsExpr)
+						s.emitted[fbi] = true
+						curBlock = fb
+						curIf = &ssa.If{Cond: rhsIf.Cond, True: rhsIf.False, False: rhsIf.True}
+						folded = true
+					}
+				}
+			}
+		}
+		if !folded {
+			break
+		}
+	}
+	// If curBlock changed because of short-circuit folding, note curBlock's True/False may differ from block's.
+	trueBlock, _ = s.e.getBlock(curIf.True)
+	falseBlock, _ = s.e.getBlock(curIf.False)
+
+	// Guarded early return / loop break / loop continue on one side -> flatten continuation without else!
+	tIsExit := s.isLoopEarlyExitTarget(trueBlock, loopCtx)
+	fIsExit := s.isLoopEarlyExitTarget(falseBlock, loopCtx)
+	if tIsExit != fIsExit && loopCtx != nil {
+		if tIsExit {
+			fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, condText)
+			s.emitEdgeJumpOrContinue(curBlock, trueBlock, indent+"    ", stop, loopCtx, false)
+			fmt.Fprintf(&s.e.out, "    %s}\n", indent)
+			term := s.emitEdgeJumpOrContinue(curBlock, falseBlock, indent, stop, loopCtx, false)
+			return nil, term
+		}
+		fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, negateConditionExpr(condText))
+		s.emitEdgeJumpOrContinue(curBlock, falseBlock, indent+"    ", stop, loopCtx, false)
+		fmt.Fprintf(&s.e.out, "    %s}\n", indent)
+		term := s.emitEdgeJumpOrContinue(curBlock, trueBlock, indent, stop, loopCtx, false)
+		return nil, term
+	}
+
+	// Compute structured merge block via ipdom of block.
+	mergeID := s.ipdomID[block.GetId()]
+	if stop != 0 && mergeID != 0 && !(loopCtx != nil && loopCtx.headerID != 0 && stop == loopCtx.headerID) && !s.postDominates(stop, mergeID) && mergeID != stop {
+		mergeID = stop
+	}
+	if loopCtx != nil && len(loopCtx.body) > 0 && mergeID != 0 {
+		if mi, okM := s.rpoIdx[mergeID]; !okM || !loopCtx.body[mi] {
+			if mergeID != loopCtx.followID && mergeID != loopCtx.headerID {
+				mergeID = stop
+			}
+		}
+	}
+	armStop := stop
+	if s.canContinueAtMerge(block.GetId(), mergeID, stop, loopCtx) {
+		armStop = mergeID
+	} else {
+		mergeID = 0
+	}
+
+	// Avoid empty if { } else { F } when True arm falls straight into armStop without copies.
+	if trueBlock != nil && armStop != 0 && trueBlock.GetId() == armStop && !s.hasEdgeCopies(curBlock, trueBlock) &&
+		falseBlock != nil && (falseBlock.GetId() != armStop || s.hasEdgeCopies(curBlock, falseBlock)) {
+		fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, negateConditionExpr(condText))
+		_ = s.emitEdgeJumpOrContinue(curBlock, falseBlock, indent+"    ", armStop, loopCtx, false)
+		fmt.Fprintf(&s.e.out, "    %s}\n", indent)
+		return s.continueAtMerge(block.GetId(), mergeID, stop, loopCtx, indent)
+	}
+
+	// Build flat if / else if / else chain whenever else branch is a clean single-pred branch sharing armStop.
+	fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, condText)
+	tTerm := s.emitEdgeJumpOrContinue(curBlock, trueBlock, indent+"    ", armStop, loopCtx, false)
+	elsePred := curBlock
+	elseBlk := falseBlock
+	elseChainCount := 0
+	for elseBlk != nil && elseChainCount < 64 &&
+		(armStop == 0 || elseBlk.GetId() != armStop) {
+		ebi, okE := s.rpoIdx[elseBlk.GetId()]
+		if !okE || s.emitted[ebi] || len(s.predsIdx[ebi]) != 1 || s.loops[elseBlk.GetId()] != nil || s.hasEdgeCopies(elsePred, elseBlk) {
+			break
+		}
+		if nextIf, nextCond, clean := s.isCleanHeaderBlock(elseBlk); clean {
+			nextMerge := s.ipdomID[elseBlk.GetId()]
+			if armStop == 0 || nextMerge == armStop || nextMerge == 0 || s.postDominates(armStop, nextMerge) {
+				s.emitted[ebi] = true
+				fmt.Fprintf(&s.e.out, "    %s} else if (%s) {\n", indent, nextCond)
+				ntBlk, _ := s.e.getBlock(nextIf.True)
+				_ = s.emitEdgeJumpOrContinue(elseBlk, ntBlk, indent+"    ", armStop, loopCtx, false)
+				elsePred = elseBlk
+				elseBlk, _ = s.e.getBlock(nextIf.False)
+				elseChainCount++
+				continue
+			}
+		}
+		break
+	}
+	omitElse := elseBlk != nil && armStop != 0 && elseBlk.GetId() == armStop && !s.hasEdgeCopies(elsePred, elseBlk)
+	if !omitElse {
+		if tTerm && mergeID == 0 && stop == 0 && loopCtx == nil && elseChainCount == 0 {
+			fmt.Fprintf(&s.e.out, "    %s}\n", indent)
+			term := s.emitEdgeJumpOrContinue(elsePred, elseBlk, indent, stop, loopCtx, false)
+			return nil, term
+		}
+		fmt.Fprintf(&s.e.out, "    %s} else {\n", indent)
+		_ = s.emitEdgeJumpOrContinue(elsePred, elseBlk, indent+"    ", armStop, loopCtx, false)
+		fmt.Fprintf(&s.e.out, "    %s}\n", indent)
+	} else {
+		fmt.Fprintf(&s.e.out, "    %s}\n", indent)
+	}
+	return s.continueAtMerge(block.GetId(), mergeID, stop, loopCtx, indent)
+}
+
+func (s *cStructurer) continueAtMerge(ownerID, mergeID, stop int64, loopCtx *cLoopScope, indent string) (*ssa.BasicBlock, bool) {
+	if mergeID == 0 || (stop != 0 && mergeID == stop) {
+		return nil, false
+	}
+	mi, ok := s.rpoIdx[mergeID]
+	if !ok {
+		return nil, false
+	}
+	if s.emitted[mi] || s.inProgress[mi] {
+		s.usedLabels[mergeID] = true
+		blk, _ := s.e.getBlock(mergeID)
+		if blk != nil {
+			fmt.Fprintf(&s.e.out, "    %sgoto L_%s;\n", indent, sanitize(blk.GetName()))
+			return nil, true
+		}
+		return nil, false
+	}
+	if !inLoopScope(loopCtx, mi) {
+		if loopCtx.followID != 0 && mergeID == loopCtx.followID && loopCtx.switchDepth == 0 {
+			fmt.Fprintf(&s.e.out, "    %sbreak;\n", indent)
+			return nil, true
+		}
+		s.usedLabels[mergeID] = true
+		blk, _ := s.e.getBlock(mergeID)
+		if blk != nil {
+			fmt.Fprintf(&s.e.out, "    %sgoto L_%s;\n", indent, sanitize(blk.GetName()))
+			return nil, true
+		}
+		return nil, false
+	}
+	oi := s.rpoIdx[ownerID]
+	if s.idom[mi] == oi {
+		blk, _ := s.e.getBlock(mergeID)
+		return blk, false
+	}
+	s.usedLabels[mergeID] = true
+	blk, _ := s.e.getBlock(mergeID)
+	if blk != nil {
+		fmt.Fprintf(&s.e.out, "    %sgoto L_%s;\n", indent, sanitize(blk.GetName()))
+		return nil, true
+	}
+	return nil, false
+}
+
+func (s *cStructurer) isLoopEarlyExitTarget(target *ssa.BasicBlock, loopCtx *cLoopScope) bool {
+	if loopCtx == nil || len(loopCtx.body) == 0 || target == nil {
+		return false
+	}
+	ti, ok := s.rpoIdx[target.GetId()]
+	return ok && !loopCtx.body[ti]
+}
+
+func (s *cStructurer) emitSwitchStructured(block *ssa.BasicBlock, instruction *ssa.Switch, stop int64, loopCtx *cLoopScope, indent string) (*ssa.BasicBlock, bool) {
+	cond, ok := s.e.getValue(instruction.Cond)
+	if !ok || cond == nil {
+		fmt.Fprintf(&s.e.out, "    %sreturn 0;\n", indent)
+		return nil, true
+	}
+	type switchGroup struct {
+		destID int64
+		cases  []uint64
+	}
+	groups := make([]switchGroup, 0, len(instruction.Label))
+	groupIdx := make(map[int64]int, len(instruction.Label))
+	for _, lbl := range instruction.Label {
+		val, ok := s.e.getValue(lbl.Value)
+		if !ok || val == nil {
+			continue
+		}
+		cval, ok := constInt(val)
+		if !ok {
+			continue
+		}
+		if idx, exists := groupIdx[lbl.Dest]; exists {
+			groups[idx].cases = append(groups[idx].cases, uint64(cval))
+		} else {
+			groupIdx[lbl.Dest] = len(groups)
+			groups = append(groups, switchGroup{destID: lbl.Dest, cases: []uint64{uint64(cval)}})
+		}
+	}
+
+	mergeID := s.ipdomID[block.GetId()]
+	if stop != 0 && mergeID != 0 && !(loopCtx != nil && loopCtx.headerID != 0 && stop == loopCtx.headerID) && !s.postDominates(stop, mergeID) && mergeID != stop {
+		mergeID = stop
+	}
+	if loopCtx != nil && len(loopCtx.body) > 0 && mergeID != 0 {
+		if mi, okM := s.rpoIdx[mergeID]; !okM || !loopCtx.body[mi] {
+			if mergeID != loopCtx.followID && mergeID != loopCtx.headerID {
+				mergeID = stop
+			}
+		}
+	}
+	armStop := stop
+	if s.canContinueAtMerge(block.GetId(), mergeID, stop, loopCtx) {
+		armStop = mergeID
+	} else {
+		mergeID = 0
+	}
+
+	fmt.Fprintf(&s.e.out, "    %sswitch ((uint64_t)(%s)) {\n", indent, s.e.expression(cond))
+	var innerCtx *cLoopScope
+	if loopCtx != nil {
+		c := *loopCtx
+		c.switchDepth++
+		innerCtx = &c
+	} else {
+		innerCtx = &cLoopScope{switchDepth: 1}
+	}
+	var numBuf [24]byte
+	for _, g := range groups {
+		for _, cv := range g.cases {
+			s.e.out.WriteString("    " + indent + "case ")
+			s.e.out.Write(strconv.AppendUint(numBuf[:0], cv, 10))
+			s.e.out.WriteString("ULL:\n")
+		}
+		destBlk, _ := s.e.getBlock(g.destID)
+		term := s.emitEdgeJumpOrContinue(block, destBlk, indent+"    ", armStop, innerCtx, false)
+		if !term {
+			fmt.Fprintf(&s.e.out, "    %s    break;\n", indent)
+		}
+	}
+	fmt.Fprintf(&s.e.out, "    %sdefault:\n", indent)
+	term := s.emitEdgeJumpOrContinue(block, instruction.DefaultBlock, indent+"    ", armStop, innerCtx, false)
+	if !term {
+		fmt.Fprintf(&s.e.out, "    %s    break;\n", indent)
+	}
+	fmt.Fprintf(&s.e.out, "    %s}\n", indent)
+	return s.continueAtMerge(block.GetId(), mergeID, stop, loopCtx, indent)
+}
+
+func (s *cStructurer) tryEmitEqualityCascadeSwitch(block *ssa.BasicBlock, firstIf *ssa.If, stop int64, loopCtx *cLoopScope, indent string) (*ssa.BasicBlock, bool, bool) {
+	if s.megaCFG {
+		return nil, false, false
+	}
+	scrutinee, firstConst, caseBlk, fallBlk, ok := s.extractEqCondition(firstIf)
+	if !ok || fallBlk == nil {
+		return nil, false, false
+	}
+	// Fast pre-check on the immediate fallthrough arm before allocating any maps or slices.
+	fIdx, okFIdx := s.rpoIdx[fallBlk.GetId()]
+	if !okFIdx || s.emitted[fIdx] || s.loops[fallBlk.GetId()] != nil || len(s.predsIdx[fIdx]) != 1 || len(fallBlk.Insts) == 0 || len(fallBlk.Insts) > 12 {
+		return nil, false, false
+	}
+	lastF, okLF := s.e.getInst(fallBlk.Insts[len(fallBlk.Insts)-1])
+	nextFIf, okNF := lastF.(*ssa.If)
+	if !okLF || !okNF || nextFIf == nil {
+		return nil, false, false
+	}
+	if _, kvF, _, _, ok2 := s.extractEqCondition(nextFIf); !ok2 || kvF == firstConst {
+		return nil, false, false
+	}
+
+	var firstBuf [16]int64
+	firstPure := firstBuf[:0]
+	for _, id := range block.Insts {
+		if len(s.e.effects[id]) > 0 || s.e.loadResultIDs[id] || s.e.effectUsedIDs[id] {
+			continue
+		}
+		if inst, okI := s.e.getInst(id); okI && inst != nil {
+			switch inst.(type) {
+			case *ssa.ConstInst, *ssa.TypeCast, *ssa.BinOp, *ssa.UnOp:
+				firstPure = append(firstPure, id)
+			}
+		}
+	}
+	// If scrutinee itself is a pure in-block op whose operand is already available, match its unfolded C form across blocks.
+	scrutineeExpr := s.e.expression(scrutinee)
+	if containsInt64(firstPure, scrutinee.GetId()) {
+		scrutineeExpr = s.e.expressionWithUnfold(scrutinee, firstPure)
+	}
+	if scrutineeExpr == "" {
+		return nil, false, false
+	}
+	type cascadeArm struct {
+		val  uint64
+		pred *ssa.BasicBlock
+		dest *ssa.BasicBlock
+	}
+	var arms []cascadeArm
+	var seenVals map[uint64]bool
+	var foldedNodes []int
+	curPred := block
+	cur := fallBlk
+	for armCount := 1; armCount < 256 && cur != nil; armCount++ {
+		ci, okIdx := s.rpoIdx[cur.GetId()]
+		if !okIdx || s.emitted[ci] || s.loops[cur.GetId()] != nil || len(s.predsIdx[ci]) != 1 || s.hasEdgeCopies(curPred, cur) {
+			break
+		}
+		if len(cur.Insts) == 0 || len(cur.Insts) > 12 {
+			break
+		}
+		// Require zero side effects and zero non-local escaping values in cur.
+		clean := len(s.e.blockStartEffects[cur.GetId()]) == 0 && (s.e.startEmitted || len(s.e.startEffect) == 0)
+		var nextIf *ssa.If
+		if clean {
+			for _, id := range cur.Insts[:len(cur.Insts)-1] {
+				if len(s.e.effects[id]) > 0 || s.e.loadResultIDs[id] || s.e.effectUsedIDs[id] {
+					clean = false
+					break
+				}
+				inst, okI := s.e.getInst(id)
+				if !okI || inst == nil {
+					clean = false
+					break
+				}
+				val, okV := inst.(ssa.Value)
+				if !okV {
+					clean = false
+					break
+				}
+				switch val.(type) {
+				case *ssa.ConstInst, *ssa.TypeCast, *ssa.BinOp, *ssa.UnOp:
+				default:
+					clean = false
+				}
+				if !clean {
+					break
+				}
+				for _, u := range val.GetUsers() {
+					if u == nil || !containsInt64(cur.Insts, u.GetId()) {
+						clean = false
+						break
+					}
+				}
+				if !clean {
+					break
+				}
+			}
+			if last, okL := s.e.getInst(cur.Insts[len(cur.Insts)-1]); okL {
+				nextIf, _ = last.(*ssa.If)
+			}
+		}
+		if !clean || nextIf == nil {
+			break
+		}
+		sc2, kv2, cBlk2, fBlk2, ok2 := s.extractEqCondition(nextIf)
+		if !ok2 || kv2 == firstConst || (seenVals != nil && seenVals[kv2]) {
+			break
+		}
+		if sc2.GetId() != scrutinee.GetId() && s.e.expressionWithUnfold(sc2, cur.Insts[:len(cur.Insts)-1]) != scrutineeExpr {
+			break
+		}
+		if seenVals == nil {
+			seenVals = make(map[uint64]bool, 16)
+			seenVals[firstConst] = true
+			arms = make([]cascadeArm, 0, 16)
+			arms = append(arms, cascadeArm{val: firstConst, pred: block, dest: caseBlk})
+			foldedNodes = make([]int, 0, 15)
+		}
+		seenVals[kv2] = true
+		foldedNodes = append(foldedNodes, ci)
+		arms = append(arms, cascadeArm{val: kv2, pred: cur, dest: cBlk2})
+		curPred = cur
+		cur = fBlk2
+	}
+	if len(arms) < 4 {
+		return nil, false, false
+	}
+	for _, ci := range foldedNodes {
+		s.emitted[ci] = true
+	}
+
+	mergeID := s.ipdomID[block.GetId()]
+	if stop != 0 && mergeID != 0 && !(loopCtx != nil && loopCtx.headerID != 0 && stop == loopCtx.headerID) && !s.postDominates(stop, mergeID) && mergeID != stop {
+		mergeID = stop
+	}
+	if loopCtx != nil && len(loopCtx.body) > 0 && mergeID != 0 {
+		if mi, okM := s.rpoIdx[mergeID]; !okM || !loopCtx.body[mi] {
+			if mergeID != loopCtx.followID && mergeID != loopCtx.headerID {
+				mergeID = stop
+			}
+		}
+	}
+	armStop := stop
+	if s.canContinueAtMerge(block.GetId(), mergeID, stop, loopCtx) {
+		armStop = mergeID
+	} else {
+		mergeID = 0
+	}
+
+	var innerCtx *cLoopScope
+	if loopCtx != nil {
+		c := *loopCtx
+		c.switchDepth++
+		innerCtx = &c
+	} else {
+		innerCtx = &cLoopScope{switchDepth: 1}
+	}
+	fmt.Fprintf(&s.e.out, "    %sswitch ((uint64_t)(%s)) {\n", indent, scrutineeExpr)
+	var numBuf [24]byte
+	for _, arm := range arms {
+		s.e.out.WriteString("    " + indent + "case ")
+		s.e.out.Write(strconv.AppendUint(numBuf[:0], arm.val, 10))
+		s.e.out.WriteString("ULL:\n")
+		term := s.emitEdgeJumpOrContinue(arm.pred, arm.dest, indent+"    ", armStop, innerCtx, false)
+		if !term {
+			fmt.Fprintf(&s.e.out, "    %s    break;\n", indent)
+		}
+	}
+	fmt.Fprintf(&s.e.out, "    %sdefault:\n", indent)
+	term := s.emitEdgeJumpOrContinue(curPred, cur, indent+"    ", armStop, innerCtx, false)
+	if !term {
+		fmt.Fprintf(&s.e.out, "    %s    break;\n", indent)
+	}
+	fmt.Fprintf(&s.e.out, "    %s}\n", indent)
+	next, swTerm := s.continueAtMerge(block.GetId(), mergeID, stop, loopCtx, indent)
+	return next, swTerm, true
+}
+
+func (s *cStructurer) extractEqCondition(ifInst *ssa.If) (scrutinee ssa.Value, val uint64, eqBlk, neqBlk *ssa.BasicBlock, ok bool) {
+	if ifInst == nil {
+		return nil, 0, nil, nil, false
+	}
+	condVal, okC := s.e.getValue(ifInst.Cond)
+	if !okC || condVal == nil {
+		return nil, 0, nil, nil, false
+	}
+	binop, okB := ssa.ToBinOp(condVal)
+	if !okB || binop == nil || (binop.Op != ssa.OpEq && binop.Op != ssa.OpNotEq) {
+		return nil, 0, nil, nil, false
+	}
+	left, _ := s.e.getValue(binop.X)
+	right, _ := s.e.getValue(binop.Y)
+	if left == nil || right == nil {
+		return nil, 0, nil, nil, false
+	}
+	var cval int64
+	if cv, okK := s.e.evalConstInt(right, 0); okK {
+		scrutinee = left
+		cval = cv
+	} else if cv, okK := s.e.evalConstInt(left, 0); okK {
+		scrutinee = right
+		cval = cv
+	} else {
+		return nil, 0, nil, nil, false
+	}
+	// Strip outer widening casts so x == 1ULL and (uint32_t)x == 2ULL keep same scrutinee if widths match.
+	if s.e.isPointerOperand(scrutinee) || s.e.isFloatSSAValue(scrutinee) {
+		return nil, 0, nil, nil, false
+	}
+	tb, _ := s.e.getBlock(ifInst.True)
+	fb, _ := s.e.getBlock(ifInst.False)
+	if binop.Op == ssa.OpEq {
+		return scrutinee, uint64(cval), tb, fb, true
+	}
+	return scrutinee, uint64(cval), fb, tb, true
+}
+
+func (s *cStructurer) applyUsedLabels() {
+	if len(s.labelSlots) == 0 || len(s.usedLabels) == 0 {
+		return
+	}
+	var active []labelSlot
+	for _, slot := range s.labelSlots {
+		if s.usedLabels[slot.blockID] {
+			active = append(active, slot)
+		}
+	}
+	if len(active) == 0 {
+		return
+	}
+	sort.Slice(active, func(i, j int) bool {
+		return active[i].byteOffset < active[j].byteOffset
+	})
+	raw := s.e.out.String()
+	var rebuilt strings.Builder
+	rebuilt.Grow(len(raw) + len(active)*24)
+	lastPos := 0
+	type shiftEntry struct {
+		origPos int
+		delta   int
+	}
+	shifts := make([]shiftEntry, 0, len(active))
+	cumShift := 0
+	for _, slot := range active {
+		pos := slot.byteOffset
+		if pos < lastPos {
+			pos = lastPos
+		}
+		if pos > len(raw) {
+			pos = len(raw)
+		}
+		rebuilt.WriteString(raw[lastPos:pos])
+		blk, _ := s.e.getBlock(slot.blockID)
+		bname := "block"
+		if blk != nil {
+			bname = sanitize(blk.GetName())
+		}
+		lbl := slot.indent + "L_" + bname + ": ;\n"
+		rebuilt.WriteString(lbl)
+		cumShift += len(lbl)
+		shifts = append(shifts, shiftEntry{origPos: pos, delta: cumShift})
+		lastPos = pos
+	}
+	rebuilt.WriteString(raw[lastPos:])
+	s.e.out.Reset()
+	s.e.out.WriteString(rebuilt.String())
+	if !s.e.skipSourceMap && len(shifts) > 0 {
+		ranges := s.e.sourceRanges[s.rangeStart:]
+		for i := range ranges {
+			r := &ranges[i]
+			// Binary search total label bytes inserted at or before r.start / r.end.
+			sShift := 0
+			si := sort.Search(len(shifts), func(k int) bool { return shifts[k].origPos > r.start })
+			if si > 0 {
+				sShift = shifts[si-1].delta
+			}
+			eShift := 0
+			ei := sort.Search(len(shifts), func(k int) bool { return shifts[k].origPos >= r.end })
+			if ei > 0 {
+				eShift = shifts[ei-1].delta
+			}
+			r.start += sShift
+			r.end += eShift
+		}
+	}
+}
+
+func negateConditionExpr(expr string) string {
+	if strings.HasPrefix(expr, "!(") && strings.HasSuffix(expr, ")") {
+		// Careful not to unwrap !(a) && !(b)
+		depth := 0
+		valid := true
+		for i := 1; i < len(expr); i++ {
+			switch expr[i] {
+			case '(':
+				depth++
+			case ')':
+				depth--
+				if depth == 0 && i < len(expr)-1 {
+					valid = false
+				}
+			}
+		}
+		if valid {
+			return expr[2 : len(expr)-1]
+		}
+	}
+	return "!(" + expr + ")"
+}
+
+func isAllASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func collectUsedIdentifiersFast(src string, denseBase, denseLen int64, customNames map[string]bool) ([]bool, map[string]bool) {
+	var usedDense []bool
+	if denseLen > 0 {
+		usedDense = make([]bool, denseLen)
+	}
+	used := make(map[string]bool, 32)
+	n := len(src)
+	i := 0
+	for i < n {
+		c := src[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' {
+			start := i
+			i++
+			for i < n {
+				ch := src[i]
+				if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' {
+					i++
+				} else {
+					break
+				}
+			}
+			tok := src[start:i]
+			if tok[0] == 'v' && len(tok) >= 2 && tok[1] >= '0' && tok[1] <= '9' && denseLen > 0 {
+				var val int64
+				allDigits := true
+				for j := 1; j < len(tok); j++ {
+					d := tok[j]
+					if d < '0' || d > '9' {
+						allDigits = false
+						break
+					}
+					val = val*10 + int64(d-'0')
+				}
+				if allDigits {
+					if off := val - denseBase; uint64(off) < uint64(denseLen) {
+						usedDense[off] = true
+						continue
+					}
+					used[tok] = true
+					continue
+				}
+			}
+			if tok == "frame" || strings.HasPrefix(tok, "__reify_frame_") || (customNames != nil && customNames[tok]) {
+				used[tok] = true
+			}
+			continue
+		}
+		if c == '"' {
+			i++
+			for i < n {
+				if src[i] == '\\' && i+1 < n {
+					i += 2
+					continue
+				}
+				if src[i] == '"' {
+					i++
+					break
+				}
+				i++
+			}
+			continue
+		}
+		i++
+	}
+	return usedDense, used
+}
+
+func collectUsedIdentifiers(src string) map[string]bool {
+	used := make(map[string]bool, 64)
+	n := len(src)
+	i := 0
+	for i < n {
+		c := src[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' {
+			start := i
+			i++
+			for i < n {
+				ch := src[i]
+				if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' {
+					i++
+				} else {
+					break
+				}
+			}
+			used[src[start:i]] = true
+			continue
+		}
+		// Skip string literals so identifier tokens inside quoted strings don't pin dead locals?
+		// Keep simple: checking raw identifier bytes inside string literals wouldn't matter unless variable named same word; skip strings safely.
+		if c == '"' {
+			i++
+			for i < n {
+				if src[i] == '\\' && i+1 < n {
+					i += 2
+					continue
+				}
+				if src[i] == '"' {
+					i++
+					break
+				}
+				i++
+			}
+			continue
+		}
+		i++
+	}
+	return used
+}

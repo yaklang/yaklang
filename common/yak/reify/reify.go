@@ -750,6 +750,13 @@ func finishLiftFromParsed(ctx context.Context, artifact *core.Artifact, parsed *
 	if settings.CacheKind != 0 {
 		convertOptions = append(convertOptions, lowir2ssa.WithProgramCache(settings.CacheKind))
 	}
+	if settings.Mode == ModeSource {
+		convertOptions = append(convertOptions,
+			lowir2ssa.WithLivenessPrune(true),
+			lowir2ssa.WithSimplifyPhis(true),
+			lowir2ssa.WithNativeSelect(true),
+		)
+	}
 	converted, err := compileSingleBatch(ctx, artifact, parsed.IR, settings.SSAPasses, convertOptions)
 	if err != nil {
 		return err

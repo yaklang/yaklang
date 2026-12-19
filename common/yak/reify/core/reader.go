@@ -117,13 +117,14 @@ func (c *pageCache) readPageSlice(dst []byte, pageIdx uint64, pageOff int) (int,
 // multi-byte integer reads. Create one reader per input; call WithOrder after
 // the container header determines the target byte order.
 type ByteReader struct {
-	name  string
-	src   io.ReaderAt
-	base  uint64
-	size  uint64
-	order ByteOrder
-	owned bool
-	cache *pageCache
+	name    string
+	src     io.ReaderAt
+	rawData []byte
+	base    uint64
+	size    uint64
+	order   ByteOrder
+	owned   bool
+	cache   *pageCache
 }
 
 func NewByteReader(name string, src io.ReaderAt, size int64) (*ByteReader, error) {
@@ -138,6 +139,30 @@ func NewByteReader(name string, src io.ReaderAt, size int64) (*ByteReader, error
 		cache = newPageCache(src, uint64(size))
 	}
 	return &ByteReader{name: name, src: src, size: uint64(size), order: ByteOrderUnknown, cache: cache}, nil
+}
+
+// NewSliceReader creates a ByteReader backed directly by an immutable byte slice
+// so callers reading contiguous windows avoid extra copy allocations.
+func NewSliceReader(name string, data []byte) (*ByteReader, error) {
+	if name == "" {
+		return nil, fmt.Errorf("byte reader requires a name")
+	}
+	return &ByteReader{
+		name:    name,
+		src:     bytes.NewReader(data),
+		rawData: data,
+		size:    uint64(len(data)),
+		order:   ByteOrderUnknown,
+	}, nil
+}
+
+// RawSlice exposes the underlying read-only byte slice when backed by NewSliceReader
+// at offset 0 for the full reader size. Callers must not mutate it.
+func (r *ByteReader) RawSlice() ([]byte, bool) {
+	if r == nil || r.rawData == nil || r.base != 0 || r.size > uint64(len(r.rawData)) {
+		return nil, false
+	}
+	return r.rawData[:r.size], true
 }
 
 func (r *ByteReader) Name() string { return r.name }

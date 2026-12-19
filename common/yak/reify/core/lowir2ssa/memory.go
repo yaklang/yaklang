@@ -44,7 +44,7 @@ func (c *converter) isConstantCoreValue(id core.ValueID, depth int, visiting map
 	if depth > 16 || visiting[id] {
 		return false
 	}
-	if value, ok := c.values[id]; ok && value != nil {
+	if value, ok := c.getVal(id); ok {
 		if _, isConst := ssa.ToConstInst(value); isConst {
 			if c.constCoreMemo == nil {
 				c.constCoreMemo = make(map[core.ValueID]bool, 64)
@@ -873,7 +873,7 @@ func (c *converter) enterBlockMemory(blockID core.BlockID) {
 	c.memBaseSnap = nil
 
 	var baseSnap *memState
-	if dom, ok := c.idom[blockID]; ok && dom != blockID && c.convertedBlocks[dom] {
+	if dom, ok := c.idom[blockID]; ok && dom != blockID && c.isConverted(dom) {
 		if snap, ok := c.memBlockOut[dom]; ok {
 			for _, e := range snap.entries {
 				c.memoryValid[e.key] = e.valid
@@ -910,7 +910,7 @@ func (c *converter) enterBlockMemory(blockID core.BlockID) {
 		(c.loops != nil && c.loops.InResidualCycle[blockID])
 	if !isJoinOrLoop {
 		for _, p := range c.predsOf[blockID] {
-			if !c.convertedBlocks[p] {
+			if !c.isConverted(p) {
 				isJoinOrLoop = true
 				break
 			}
@@ -1348,7 +1348,7 @@ func (c *converter) enterBlockMemoryIndexed(blockID core.BlockID) {
 	c.memoryCurrent = resetMap(c.memoryCurrent)
 	var baseSnap memSnapV2
 	hasBase := false
-	if dom, ok := c.idom[blockID]; ok && dom != blockID && c.convertedBlocks[dom] {
+	if dom, ok := c.idom[blockID]; ok && dom != blockID && c.isConverted(dom) {
 		if snap, ok := c.memBlockOutV2[dom]; ok {
 			baseSnap = snap
 			hasBase = true
@@ -1368,7 +1368,7 @@ func (c *converter) enterBlockMemoryIndexed(blockID core.BlockID) {
 		(c.loops != nil && c.loops.InResidualCycle[blockID])
 	if !isJoinOrLoop {
 		for _, p := range c.predsOf[blockID] {
-			if !c.convertedBlocks[p] {
+			if !c.isConverted(p) {
 				isJoinOrLoop = true
 				break
 			}
@@ -1472,7 +1472,7 @@ func (c *converter) memoryInvalidatedAt(key string) bool {
 // relational fact. It deliberately emits no OpLoad/OpSpill instruction.
 func (c *converter) emitMemoryRead(instruction core.Instruction, address core.Operand, frameSpill bool) ssa.Value {
 	c.recordAddressPlace(address)
-	addressValue := c.values[address.Value]
+	addressValue := c.val(address.Value)
 	if addressValue == nil || (addressValue.IsUndefined() && !c.isMemoryRead(addressValue)) {
 		if len(instruction.Results) == 0 {
 			return nil

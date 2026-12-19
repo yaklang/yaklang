@@ -23,17 +23,17 @@ func ScanXrefs(ctx context.Context, profile Profile, request core.XrefRequest) (
 	if request.Reader == nil || request.Reader.Size() == 0 {
 		return nil, nil
 	}
-	data, err := request.Reader.Bytes(0, uint64(request.Reader.Size()))
-	if err != nil {
-		return nil, fmt.Errorf("read code region at 0x%x: %w", request.Address, err)
-	}
-	result := make([]core.Xref, 0, 64)
-	matches := func(target uint64) bool {
-		if request.Targets == nil {
-			return true
+	data, ok := request.Reader.RawSlice()
+	if !ok {
+		var err error
+		data, err = request.Reader.Bytes(0, uint64(request.Reader.Size()))
+		if err != nil {
+			return nil, fmt.Errorf("read code region at 0x%x: %w", request.Address, err)
 		}
-		return request.Targets[target]
 	}
+	var result []core.Xref
+	targetSet := request.Targets
+	hasTargets := targetSet != nil
 	address := request.Address
 	steps := 0
 	for offset := 0; offset < len(data); {
@@ -50,55 +50,72 @@ func ScanXrefs(ctx context.Context, profile Profile, request core.XrefRequest) (
 		if available > 15 {
 			available = 15
 		}
-		item, size, err := decodeInstruction(profile, data[offset:offset+available], address)
-		if err != nil || size <= 0 {
+		buf := data[offset : offset+available]
+		if vectorPrefix(profile.Mode, buf) {
+			enc, err := parseVector(profile.Mode, buf)
+			if err != nil || enc.size <= 0 {
+				offset++
+				address++
+				continue
+			}
+			offset += enc.size
+			address += uint64(enc.size)
+			continue
+		}
+		if len(buf) >= 4 && buf[0] == 0xf3 && buf[1] == 0x0f && buf[2] == 0x1e && (buf[3] == 0xfa || buf[3] == 0xfb) {
+			offset += 4
+			address += 4
+			continue
+		}
+		inst, err := x86asm.Decode(buf, profile.Mode)
+		if err != nil || inst.Len <= 0 || inst.Len > available || inst.Op == 0 {
 			offset++
 			address++
 			continue
 		}
+		size := inst.Len
 		next := address + uint64(size)
-		// Format the instruction only for a reference the caller keeps. A
-		// target query on a large region rejects almost every candidate, and
-		// IntelSyntax is the most expensive step in the loop.
-		emit := func(target uint64, kind core.XrefKind) {
-			text := item.text(profile, core.AsmSyntaxIntel)
-			raw := append([]byte(nil), data[offset:offset+size]...)
-			result = append(result, core.Xref{From: address, To: target, Kind: kind, Instruction: text, Size: size, Raw: raw})
-		}
-		for argIndex, arg := range item.inst.Args {
+		for argIndex, arg := range inst.Args {
+			if arg == nil {
+				break
+			}
 			switch value := arg.(type) {
 			case x86asm.Mem:
 				target, ok := memoryTarget(value, next)
-				if !ok || !matches(target) {
+				if !ok || (hasTargets && !targetSet[target]) {
 					continue
 				}
 				kind := core.XrefRIPRead
 				switch {
 				case value.Base != x86asm.RIP:
 					kind = core.XrefAbsolute
-				case item.inst.Op == x86asm.LEA:
+				case inst.Op == x86asm.LEA:
 					kind = core.XrefRIPAddress
-				case argIndex == 0 && memoryWrite(item.inst):
+				case argIndex == 0 && memoryWrite(inst):
 					kind = core.XrefRIPWrite
 				}
-				emit(target, kind)
+				item := instruction{address: address, size: size, inst: inst}
+				raw := append([]byte(nil), data[offset:offset+size]...)
+				result = append(result, core.Xref{From: address, To: target, Kind: kind, Instruction: item.text(profile, core.AsmSyntaxIntel), Size: size, Raw: raw})
 			case x86asm.Rel:
 				target := uint64(int64(next) + int64(value))
-				if !matches(target) {
+				if hasTargets && !targetSet[target] {
 					continue
 				}
 				kind := core.XrefJump
-				if item.inst.Op == x86asm.CALL {
+				if inst.Op == x86asm.CALL {
 					kind = core.XrefCall
 				}
-				emit(target, kind)
+				item := instruction{address: address, size: size, inst: inst}
+				raw := append([]byte(nil), data[offset:offset+size]...)
+				result = append(result, core.Xref{From: address, To: target, Kind: kind, Instruction: item.text(profile, core.AsmSyntaxIntel), Size: size, Raw: raw})
 			case x86asm.Imm:
-				if value <= 0 || !matches(uint64(value)) {
+				if value <= 0 || (hasTargets && !targetSet[uint64(value)]) {
 					continue
 				}
-				// An immediate is only a candidate: the caller filters it to a
-				// mapped address, and it is always heuristic.
-				emit(uint64(value), core.XrefAbsolute)
+				item := instruction{address: address, size: size, inst: inst}
+				raw := append([]byte(nil), data[offset:offset+size]...)
+				result = append(result, core.Xref{From: address, To: uint64(value), Kind: core.XrefAbsolute, Instruction: item.text(profile, core.AsmSyntaxIntel), Size: size, Raw: raw})
 			}
 		}
 		offset += size

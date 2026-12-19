@@ -517,6 +517,14 @@ var (
 	cTypeU16      = &CType{Kind: TypeUInt, Bits: 16, Size: 2}
 	cTypeU32      = &CType{Kind: TypeUInt, Bits: 32, Size: 4}
 	cTypeU64      = &CType{Kind: TypeUInt, Bits: 64, Size: 8}
+	cTypeBool     = &CType{Kind: TypeBool, Bits: 1, Size: 1}
+	cTypeChar     = &CType{Kind: TypeChar, Bits: 8, Size: 1, Signed: true}
+	cTypeUChar    = &CType{Kind: TypeChar, Bits: 8, Size: 1}
+	cTypeCharPtr4 = &CType{Kind: TypePointer, Elem: cTypeChar, Size: 4}
+	cTypeCharPtr8 = &CType{Kind: TypePointer, Elem: cTypeChar, Size: 8}
+	cTypeF32      = &CType{Kind: TypeFloat, Bits: 32, Size: 4}
+	cTypeF64      = &CType{Kind: TypeFloat, Bits: 64, Size: 8}
+	cTypeVec128   = &CType{Kind: TypeVec128, Bits: 128, Size: 16}
 )
 
 func scalarType(size int64) *CType {
@@ -991,23 +999,23 @@ func (l *dwarfLoader) convertDepth(raw dwarf.Type, offset dwarf.Offset, depth in
 	case *dwarf.UintType:
 		return unsignedType(int64(value.Size()))
 	case *dwarf.CharType:
-		return &CType{Kind: TypeChar, Size: 1, Signed: true}
+		return cTypeChar
 	case *dwarf.UcharType:
-		return &CType{Kind: TypeChar, Size: 1}
+		return cTypeUChar
 	case *dwarf.BoolType:
-		return &CType{Kind: TypeBool, Size: 1}
+		return cTypeBool
 	case *dwarf.FloatType:
 		size := int64(value.Size())
 		if size == 4 {
-			return &CType{Kind: TypeFloat, Bits: 32, Size: 4}
+			return cTypeF32
 		}
-		return &CType{Kind: TypeFloat, Bits: 64, Size: 8}
+		return cTypeF64
 	case *dwarf.VoidType:
-		return &CType{Kind: TypeVoid}
+		return cTypeVoid
 	case *dwarf.FuncType:
 		return &CType{Kind: TypeFunc, Size: l.p.pointerSize}
 	case *dwarf.AddrType:
-		return &CType{Kind: TypeUInt, Bits: int64(l.p.pointerSize * 8), Size: l.p.pointerSize}
+		return unsignedType(l.p.pointerSize)
 	default:
 		size := int64(raw.Size())
 		if size <= 0 {
