@@ -394,8 +394,14 @@ func indexLowIRWithArtifact(artifact *core.Artifact, registers core.RegisterMode
 // A name is only evidence, not proof: the table read still validates any base
 // that this pruning makes reachable.
 var noreturnSymbols = map[string]bool{
-	"abort": true, "__assert_fail": true, "__fortify_fail": true,
-	"__stack_chk_fail": true, "exit": true, "_exit": true, "_Exit": true,
+	"abort": true, "_abort": true, "__assert_fail": true, "__assert_rtn": true,
+	"__assert_perror_fail": true, "_assert": true, "_wassert": true,
+	"__fortify_fail": true, "__chk_fail": true,
+	"__stack_chk_fail": true, "__stack_chk_fail_local": true,
+	"exit": true, "_exit": true, "_Exit": true, "quick_exit": true,
+	"ExitProcess": true, "ExitThread": true, "FatalAppExitA": true, "FatalAppExitW": true,
+	"_amsg_exit": true, "__fastfail": true, "__report_gsfailure": true,
+	"thrd_exit": true, "pthread_exit": true,
 	"err": true, "errx": true, "fatal": true, "fatalx": true, "die": true, "diex": true,
 }
 

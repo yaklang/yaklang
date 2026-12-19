@@ -235,7 +235,7 @@ func (c *converter) insertMergePhi(key string, defs []core.BlockID, frontier map
 			return
 		}
 		for _, join := range joins {
-			if c.blocks[join] == nil {
+			if _, ok := c.getBlock(join); !ok {
 				continue
 			}
 			c.newMergePhi(join, key)
@@ -255,7 +255,7 @@ func (c *converter) insertMergePhi(key string, defs []core.BlockID, frontier map
 		blockID := work[0]
 		work = work[1:]
 		for _, join := range frontier[blockID] {
-			if inserted[join] || c.blocks[join] == nil {
+			if _, ok := c.getBlock(join); inserted[join] || !ok {
 				continue
 			}
 			if c.regLive != nil && !c.regLive.isLiveAt(join, key) {
@@ -271,7 +271,7 @@ func (c *converter) insertMergePhi(key string, defs []core.BlockID, frontier map
 }
 
 func (c *converter) newMergePhi(blockID core.BlockID, key string) *ssa.Phi {
-	target := c.blocks[blockID]
+	target, _ := c.getBlock(blockID)
 	if target == nil {
 		return nil
 	}
@@ -343,7 +343,7 @@ func (c *converter) fillMergePhis() {
 		if len(c.mergePhiOrder[blockID]) == 0 {
 			continue
 		}
-		block := c.blocks[blockID]
+		block, _ := c.getBlock(blockID)
 		if block == nil || len(block.Preds) == 0 {
 			continue
 		}
@@ -386,7 +386,7 @@ func (c *converter) outgoingRegisterValue(blockID core.BlockID, key string) ssa.
 	if blockID == 0 {
 		return nil
 	}
-	if blockID != c.current && c.convertedBlocks[blockID] {
+	if blockID != c.current && c.isConverted(blockID) {
 		if cached, ok := c.domOutCache[domRegKey{block: blockID, key: key}]; ok {
 			return cached
 		}
@@ -400,7 +400,7 @@ func (c *converter) outgoingRegisterValue(blockID core.BlockID, key string) ssa.
 	isFlagKey := strings.HasPrefix(key, "reg:") && c.isFlagsRegister(strings.TrimPrefix(key, "reg:"))
 	for steps := 0; steps <= maxSteps; steps++ {
 		if node != c.current {
-			if c.convertedBlocks[node] {
+			if c.isConverted(node) {
 				if cached, ok := c.domOutCache[domRegKey{block: node, key: key}]; ok {
 					found = cached
 					break

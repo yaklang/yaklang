@@ -671,7 +671,7 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 		} else {
 			res.Functions = len(parsed.IR.Functions)
 		}
-		conv, err := compileSingleBatch(ctx, artifact, parsed.IR, settings.SSAPasses, baseConvertOpts)
+		conv, err := compileSingleBatch(ctx, artifact, parsed.IR, settings.SSAPasses, buildBaseConvertOptions(artifact, settings, settings.Mode))
 		if err != nil {
 			return err
 		}
@@ -1261,7 +1261,7 @@ func runOrderedBatches[T any](ctx context.Context, batches []funcBatch, workers,
 }
 
 func buildBaseConvertOptions(artifact *core.Artifact, settings Config, mode Mode) []lowir2ssa.Option {
-	opts := make([]lowir2ssa.Option, 0, 4)
+	opts := make([]lowir2ssa.Option, 0, 6)
 	passSettings := settings
 	passSettings.Mode = mode
 	plan := buildExecutionPlan(passSettings, true, false)
@@ -1273,6 +1273,13 @@ func buildBaseConvertOptions(artifact *core.Artifact, settings Config, mode Mode
 		lowir2ssa.WithPointerReader(pointerReader(artifact)),
 		lowir2ssa.WithLanguage(ssaconfig.C),
 	)
+	if mode == ModeSource {
+		opts = append(opts,
+			lowir2ssa.WithLivenessPrune(true),
+			lowir2ssa.WithSimplifyPhis(true),
+			lowir2ssa.WithNativeSelect(true),
+		)
+	}
 	return opts
 }
 

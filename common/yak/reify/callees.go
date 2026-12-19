@@ -1511,32 +1511,66 @@ func mergeLowIR(dst, src *core.LowIR) {
 		if uint64(function.ID) > newFuncMax {
 			newFuncMax = uint64(function.ID)
 		}
-		for blockIndex := range function.Blocks {
-			block := &function.Blocks[blockIndex]
-			block.ID += core.BlockID(blockBase)
-			if uint64(block.ID) > newBlockMax {
-				newBlockMax = uint64(block.ID)
-			}
-			for instructionIndex := range block.Instructions {
-				instruction := &block.Instructions[instructionIndex]
-				for targetIndex := range instruction.Targets {
-					instruction.Targets[targetIndex] += core.BlockID(blockBase)
+		if len(function.Blocks) > 0 {
+			blocksCopy := make([]core.Block, len(function.Blocks))
+			for blockIndex := range function.Blocks {
+				block := function.Blocks[blockIndex]
+				block.ID += core.BlockID(blockBase)
+				if uint64(block.ID) > newBlockMax {
+					newBlockMax = uint64(block.ID)
 				}
-				for operandIndex := range instruction.Operands {
-					if instruction.Operands[operandIndex].Kind == core.OperandValue {
-						instruction.Operands[operandIndex].Value += core.ValueID(valueBase)
-						if uint64(instruction.Operands[operandIndex].Value) > newValueMax {
-							newValueMax = uint64(instruction.Operands[operandIndex].Value)
+				if len(block.Instructions) > 0 {
+					instsCopy := make([]core.Instruction, len(block.Instructions))
+					for instructionIndex := range block.Instructions {
+						instruction := block.Instructions[instructionIndex]
+						if len(instruction.Targets) > 0 {
+							targets := make([]core.BlockID, len(instruction.Targets))
+							for targetIndex, tid := range instruction.Targets {
+								targets[targetIndex] = tid + core.BlockID(blockBase)
+							}
+							instruction.Targets = targets
 						}
+						if len(instruction.BranchSlots) > 0 {
+							slots := make([]core.BranchSlot, len(instruction.BranchSlots))
+							for slotIndex, slot := range instruction.BranchSlots {
+								if slot.Kind == core.BranchSlotLocal && slot.Block != 0 {
+									slot.Block += core.BlockID(blockBase)
+								}
+								slots[slotIndex] = slot
+							}
+							instruction.BranchSlots = slots
+						}
+						if len(instruction.Operands) > 0 {
+							operands := make([]core.Operand, len(instruction.Operands))
+							for operandIndex, op := range instruction.Operands {
+								if op.Kind == core.OperandValue {
+									op.Value += core.ValueID(valueBase)
+									if uint64(op.Value) > newValueMax {
+										newValueMax = uint64(op.Value)
+									}
+								}
+								operands[operandIndex] = op
+							}
+							instruction.Operands = operands
+						}
+						if len(instruction.Results) > 0 {
+							results := make([]core.Value, len(instruction.Results))
+							for resultIndex, res := range instruction.Results {
+								res.ID += core.ValueID(valueBase)
+								if uint64(res.ID) > newValueMax {
+									newValueMax = uint64(res.ID)
+								}
+								results[resultIndex] = res
+							}
+							instruction.Results = results
+						}
+						instsCopy[instructionIndex] = instruction
 					}
+					block.Instructions = instsCopy
 				}
-				for resultIndex := range instruction.Results {
-					instruction.Results[resultIndex].ID += core.ValueID(valueBase)
-					if uint64(instruction.Results[resultIndex].ID) > newValueMax {
-						newValueMax = uint64(instruction.Results[resultIndex].ID)
-					}
-				}
+				blocksCopy[blockIndex] = block
 			}
+			function.Blocks = blocksCopy
 		}
 		dst.Functions = append(dst.Functions, function)
 	}

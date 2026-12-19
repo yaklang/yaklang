@@ -95,6 +95,7 @@ func (c *converter) computeRegisterLiveness(
 	}
 
 	regIdx := make(map[string]int, len(candidateKeys))
+	canonIdx := make(map[string]int, len(candidateKeys))
 	fullMasks := make([]uint64, 0, len(candidateKeys))
 	for _, key := range candidateKeys {
 		if !c.isPrunableRegKey(key) {
@@ -105,7 +106,9 @@ func (c *converter) computeRegisterLiveness(
 		}
 		canon := strings.TrimPrefix(key, "reg:")
 		view := c.registerView(canon, 0)
-		regIdx[key] = len(fullMasks)
+		idx := len(fullMasks)
+		regIdx[key] = idx
+		canonIdx[canon] = idx
 		fullMasks = append(fullMasks, fullCanonicalMask(view.canonicalBits))
 	}
 	nRegs := len(fullMasks)
@@ -129,7 +132,7 @@ func (c *converter) computeRegisterLiveness(
 			return
 		}
 		v := c.registerView(name, 0)
-		if idx, ok := regIdx["reg:"+v.canonical]; ok && !seenArg[idx] {
+		if idx, ok := canonIdx[v.canonical]; ok && !seenArg[idx] {
 			seenArg[idx] = true
 			argRegIndices = append(argRegIndices, idx)
 		}
@@ -152,7 +155,7 @@ func (c *converter) computeRegisterLiveness(
 			return
 		}
 		v := c.registerView(name, 0)
-		if idx, ok := regIdx["reg:"+v.canonical]; ok && !seenRet[idx] {
+		if idx, ok := canonIdx[v.canonical]; ok && !seenRet[idx] {
 			seenRet[idx] = true
 			retRegIndices = append(retRegIndices, idx)
 		}
@@ -166,14 +169,15 @@ func (c *converter) computeRegisterLiveness(
 	mustDef := make([]uint64, total)
 	extUse := make([]uint64, total)
 
-	for bi, blk := range function.Blocks {
+	for bi := range function.Blocks {
+		blk := &function.Blocks[bi]
 		if bi&255 == 0 && ctx != nil && ctx.Err() != nil {
 			return nil
 		}
 		base := bi * nRegs
 		markRead := func(name string, bits uint16) {
 			v := c.registerView(name, bits)
-			r, ok := regIdx["reg:"+v.canonical]
+			r, ok := canonIdx[v.canonical]
 			if !ok {
 				return
 			}
@@ -187,7 +191,8 @@ func (c *converter) computeRegisterLiveness(
 		}
 
 		sawTerminator := false
-		for _, inst := range blk.Instructions {
+		for j := range blk.Instructions {
+			inst := &blk.Instructions[j]
 			if sawTerminator {
 				break
 			}
@@ -202,7 +207,7 @@ func (c *converter) computeRegisterLiveness(
 				if len(inst.Operands) > 0 {
 					op := inst.Operands[0]
 					v := c.registerView(op.Name, op.Type.Bits)
-					if r, ok := regIdx["reg:"+v.canonical]; ok {
+					if r, ok := canonIdx[v.canonical]; ok {
 						fm := fullMasks[r]
 						if v.partial() {
 							// Partial write reads preserved bits before overwriting its slice.
@@ -278,7 +283,7 @@ func (c *converter) computeRegisterLiveness(
 						markRead(op.Name, op.Type.Bits)
 					}
 				}
-				if inst.Kind == core.OpIntrinsic && core.InstructionHasObservableEffect(inst) {
+				if inst.Kind == core.OpIntrinsic && core.InstructionHasObservableEffect(*inst) {
 					// Conservatively keep registers live across unmodeled observable
 					// intrinsics (syscalls, fences, string ops).
 					for r := 0; r < nRegs; r++ {
@@ -465,8 +470,13 @@ func (c *converter) simplifyFunctionPhis(fn *ssa.Function) PhiSimplifyStats {
 		}
 	}
 
-	// Compute SSA block dominators for exact dominance checks.
+	// Compute SSA block dominators and Euler tour intervals for O(1) dominance checks.
 	ssaIdom, ssaBlkMap := computeSSABlockIdom(fn)
+	domIn, domOut := buildSSABlockEuler(ssaIdom, int64(fn.Blocks[0]))
+	var replacedTo map[int64]ssa.Value
+	if c.machine != nil {
+		replacedTo = make(map[int64]ssa.Value)
+	}
 
 	reject := func(reason string) {
 		stats.Rejected[reason]++
@@ -501,26 +511,18 @@ func (c *converter) simplifyFunctionPhis(fn *ssa.Function) PhiSimplifyStats {
 			if !phiTypesEquivalent(p.GetType(), seed.GetType()) {
 				return nil, "type-mismatch"
 			}
-			if !ssaValueDominatesPhi(ssaIdom, ssaBlkMap, seed, p) {
+			if !ssaValueDominatesPhiEuler(ssaIdom, domIn, domOut, ssaBlkMap, seed, p) {
 				return nil, "non-dominating-seed"
 			}
 		}
 		return seed, ""
 	}
 
-	rewriteMachineRefs := func(fromID int64, to ssa.Value) {
+	recordMachineReplace := func(fromID int64, to ssa.Value) {
 		if c.machine == nil {
 			return
 		}
-		effects := c.machine.Effects[fn]
-		for i := range effects {
-			if effects[i].Address != nil && effects[i].Address.GetId() == fromID {
-				effects[i].Address = to
-			}
-			if effects[i].Value != nil && effects[i].Value.GetId() == fromID {
-				effects[i].Value = to
-			}
-		}
+		replacedTo[fromID] = to
 		if src, ok := c.machine.InstructionSource[fromID]; ok {
 			if _, hasTo := c.machine.InstructionSource[to.GetId()]; !hasTo {
 				c.machine.InstructionSource[to.GetId()] = src
@@ -544,7 +546,7 @@ func (c *converter) simplifyFunctionPhis(fn *ssa.Function) PhiSimplifyStats {
 		}
 
 		ssa.ReplaceValue(p, seed, func(ssa.Instruction) bool { return false })
-		rewriteMachineRefs(pid, seed)
+		recordMachineReplace(pid, seed)
 
 		// Remove p from its own edge operands' user lists.
 		seenOp := make(map[int64]bool, len(p.Edge))
@@ -732,6 +734,30 @@ func (c *converter) simplifyFunctionPhis(fn *ssa.Function) PhiSimplifyStats {
 		}
 	}
 
+	if c.machine != nil && len(replacedTo) > 0 {
+		maxSteps := len(replacedTo) + 1
+		resolve := func(v ssa.Value) ssa.Value {
+			cur := v
+			for steps := 0; cur != nil && steps < maxSteps; steps++ {
+				next, ok := replacedTo[cur.GetId()]
+				if !ok || next == nil || next.GetId() == cur.GetId() {
+					break
+				}
+				cur = next
+			}
+			return cur
+		}
+		effects := c.machine.Effects[fn]
+		for i := range effects {
+			if effects[i].Address != nil {
+				effects[i].Address = resolve(effects[i].Address)
+			}
+			if effects[i].Value != nil {
+				effects[i].Value = resolve(effects[i].Value)
+			}
+		}
+	}
+
 	return stats
 }
 
@@ -811,19 +837,29 @@ func computeSSABlockIdom(fn *ssa.Function) (map[int64]int64, map[int64]*ssa.Basi
 	blkMap := make(map[int64]*ssa.BasicBlock, len(fn.Blocks))
 	preds := make(map[core.BlockID][]core.BlockID, len(fn.Blocks))
 	succs := make(map[core.BlockID][]core.BlockID, len(fn.Blocks))
+	type blkEdge struct{ from, to core.BlockID }
+	seenEdge := make(map[blkEdge]struct{}, len(fn.Blocks)*2)
+	addEdge := func(from, to core.BlockID) {
+		k := blkEdge{from: from, to: to}
+		if _, dup := seenEdge[k]; dup {
+			return
+		}
+		seenEdge[k] = struct{}{}
+		succs[from] = append(succs[from], to)
+		preds[to] = append(preds[to], from)
+	}
 	for _, id := range fn.Blocks {
 		blk, ok := fn.GetBasicBlockByID(id)
 		if !ok || blk == nil {
 			continue
 		}
 		blkMap[id] = blk
+		bid := core.BlockID(id)
 		for _, p := range blk.Preds {
-			preds[core.BlockID(id)] = appendUniqueBlock(preds[core.BlockID(id)], core.BlockID(p))
-			succs[core.BlockID(p)] = appendUniqueBlock(succs[core.BlockID(p)], core.BlockID(id))
+			addEdge(core.BlockID(p), bid)
 		}
 		for _, s := range blk.Succs {
-			succs[core.BlockID(id)] = appendUniqueBlock(succs[core.BlockID(id)], core.BlockID(s))
-			preds[core.BlockID(s)] = appendUniqueBlock(preds[core.BlockID(s)], core.BlockID(id))
+			addEdge(bid, core.BlockID(s))
 		}
 	}
 	if len(fn.Blocks) == 0 {
@@ -836,6 +872,48 @@ func computeSSABlockIdom(fn *ssa.Function) (map[int64]int64, map[int64]*ssa.Basi
 		idom[int64(k)] = int64(v)
 	}
 	return idom, blkMap
+}
+
+func buildSSABlockEuler(idom map[int64]int64, entry int64) (map[int64]int32, map[int64]int32) {
+	if len(idom) == 0 {
+		return nil, nil
+	}
+	children := make(map[int64][]int64, len(idom))
+	for node, parent := range idom {
+		if parent != node {
+			children[parent] = append(children[parent], node)
+		}
+	}
+	domIn := make(map[int64]int32, len(idom))
+	domOut := make(map[int64]int32, len(idom))
+	type frame struct {
+		id  int64
+		idx int
+	}
+	stack := make([]frame, 0, 64)
+	if _, ok := idom[entry]; ok {
+		var timer int32
+		timer++
+		domIn[entry] = timer
+		stack = append(stack, frame{id: entry})
+		for len(stack) > 0 {
+			top := &stack[len(stack)-1]
+			kids := children[top.id]
+			if top.idx < len(kids) {
+				child := kids[top.idx]
+				top.idx++
+				if _, seen := domIn[child]; !seen {
+					timer++
+					domIn[child] = timer
+					stack = append(stack, frame{id: child})
+				}
+			} else {
+				domOut[top.id] = timer
+				stack = stack[:len(stack)-1]
+			}
+		}
+	}
+	return domIn, domOut
 }
 
 func ssaBlockDominates(idom map[int64]int64, dom, node int64) bool {
@@ -860,6 +938,10 @@ func ssaBlockDominates(idom map[int64]int64, dom, node int64) bool {
 }
 
 func ssaValueDominatesPhi(idom map[int64]int64, blkMap map[int64]*ssa.BasicBlock, seed ssa.Value, target *ssa.Phi) bool {
+	return ssaValueDominatesPhiEuler(idom, nil, nil, blkMap, seed, target)
+}
+
+func ssaValueDominatesPhiEuler(idom map[int64]int64, domIn, domOut map[int64]int32, blkMap map[int64]*ssa.BasicBlock, seed ssa.Value, target *ssa.Phi) bool {
 	if seed == nil || target == nil || target.GetBlock() == nil {
 		return false
 	}
@@ -891,6 +973,13 @@ func ssaValueDominatesPhi(idom map[int64]int64, blkMap map[int64]*ssa.BasicBlock
 		// regular instructions execute after PHIs and cannot dominate a PHI.
 		_, isPhi := ssa.ToPhi(seed)
 		return isPhi
+	}
+	if len(domIn) > 0 {
+		inDef, ok1 := domIn[defID]
+		inTgt, ok2 := domIn[tgtID]
+		if ok1 && ok2 {
+			return inDef <= inTgt && domOut[tgtID] <= domOut[defID]
+		}
 	}
 	return ssaBlockDominates(idom, defID, tgtID)
 }

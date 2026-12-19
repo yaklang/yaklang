@@ -1,6 +1,7 @@
 package csource
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -18,6 +19,8 @@ import (
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/ssamachine"
+	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
+	"github.com/yaklang/yaklang/common/yak/reify/core/symbol/funcdefs"
 	"github.com/yaklang/yaklang/common/yak/reify/loader/language/cpp"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
@@ -131,7 +134,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 	// Render all function bodies and the wrapper into a temporary buffer before
 	// emitting the header so any late data blobs added via e.data.ensure() during
 	// function rendering are guaranteed to be declared in the header.
-	var bodyBuf strings.Builder
+	var bodyBuf bytes.Buffer
 	savedOut := e.out
 	e.out = bodyBuf
 	if e.skipSourceMap && len(e.functions) >= 32 {
@@ -227,7 +230,7 @@ type ssaEmitter struct {
 	model           *Model
 	data            *ssaData
 	inlineDataLimit uint64
-	out             strings.Builder
+	out             bytes.Buffer
 	diags           []core.Diagnostic
 	lineNotes       []string
 	importNames     map[uint64]string
@@ -257,6 +260,7 @@ type ssaEmitter struct {
 	usedBranchExits    bool
 	cppEHDescCode      string
 	activeStorePlan    *storeCoalescePlan
+	unfoldPureIDs      []int64
 
 	partial        bool
 	noExterns      bool
@@ -288,6 +292,7 @@ type ssaEmitter struct {
 	instSlots            []ssa.Instruction
 	instSeen             []bool
 	typeSlots            []*CType
+	recoveredDense       []int64
 	analyzeIdx           []int32
 	analyzeMarks         []uint32
 	analyzeEntries       []cachedAnalyze
@@ -296,6 +301,7 @@ type ssaEmitter struct {
 	declared             map[int64]bool
 	stmtValues           map[int64]bool
 	phiValues            map[int64]bool
+	inlinedIDs           map[int64]bool
 	loadResults          map[int64]*ssamachine.Effect
 	loadResultIDs        map[int64]bool
 	effectUsedIDs        map[int64]bool
@@ -1271,7 +1277,7 @@ func (e *ssaEmitter) ssaReturnType(function *ssa.Function) *CType {
 
 func (e *ssaEmitter) paramDecls(params []*Local) string {
 	if len(params) == 0 {
-		return ""
+		return "void"
 	}
 	parts := make([]string, 0, len(params))
 	for index, param := range params {
@@ -1700,6 +1706,7 @@ func isInternalReifyHelper(name string) bool {
 		strings.HasPrefix(name, "__reify_eh_") ||
 		strings.HasPrefix(name, "__reify_intrinsic_") ||
 		name == "__reify_alloca" ||
+		name == "__reify_select" ||
 		name == "__reify_external_branch" ||
 		name == "__reify_unresolved_branch" ||
 		isSetjmpName(name) ||
@@ -2346,6 +2353,8 @@ func (e *ssaEmitter) initDenseCaches() {
 		clear(e.instSeen)
 		e.typeSlots = e.typeSlots[:n]
 		clear(e.typeSlots)
+		e.recoveredDense = e.recoveredDense[:n]
+		clear(e.recoveredDense)
 		e.analyzeIdx = e.analyzeIdx[:n]
 		e.analyzeMarks = e.analyzeMarks[:n]
 		clear(e.analyzeMarks)
@@ -2355,6 +2364,7 @@ func (e *ssaEmitter) initDenseCaches() {
 		e.instSlots = make([]ssa.Instruction, n)
 		e.instSeen = make([]bool, n)
 		e.typeSlots = make([]*CType, n)
+		e.recoveredDense = make([]int64, n)
 		e.analyzeIdx = make([]int32, n)
 		e.analyzeMarks = make([]uint32, n)
 	}
@@ -2367,6 +2377,15 @@ func (e *ssaEmitter) getValue(id int64) (ssa.Value, bool) {
 		if e.valSeen[off] {
 			v := e.valSlots[off]
 			return v, v != nil
+		}
+		if e.instSeen[off] {
+			if inst := e.instSlots[off]; inst != nil {
+				if v, ok := ssa.ToValue(inst); ok && v != nil {
+					e.valSlots[off] = v
+					e.valSeen[off] = true
+					return v, true
+				}
+			}
 		}
 		if e.fn == nil {
 			return nil, false
@@ -2396,6 +2415,13 @@ func (e *ssaEmitter) getInst(id int64) (ssa.Instruction, bool) {
 		if e.instSeen[off] {
 			inst := e.instSlots[off]
 			return inst, inst != nil
+		}
+		if e.valSeen[off] {
+			if inst, ok := e.valSlots[off].(ssa.Instruction); ok && inst != nil {
+				e.instSlots[off] = inst
+				e.instSeen[off] = true
+				return inst, true
+			}
 		}
 		if e.fn == nil {
 			return nil, false
@@ -2474,6 +2500,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.declared = reuseMap(e.declared, 0)
 	e.stmtValues = reuseMap(e.stmtValues, 0)
 	e.phiValues = reuseMap(e.phiValues, 0)
+	e.inlinedIDs = reuseMap(e.inlinedIDs, 0)
 	e.loadResults = reuseMap(e.loadResults, 0)
 	e.loadResultIDs = reuseMap(e.loadResultIDs, 0)
 	e.effectUsedIDs = reuseMap(e.effectUsedIDs, 0)
@@ -2509,17 +2536,69 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	// TypeCasts into e.valueNames; clear it so block emission never reads stale names.
 	e.clearAnalyzeCache()
 
+	rangeStart := len(e.sourceRanges)
+	var bodyBuf bytes.Buffer
+	savedOut := e.out
+	e.out = bodyBuf
+	if nb := len(function.Blocks); nb >= 64 {
+		grow := nb * 384
+		if grow > 16<<20 {
+			grow = 16 << 20
+		}
+		e.out.Grow(grow)
+	}
+	e.structureFunction(function, rangeStart)
+	bodyText := e.out.String()
+	e.out = savedOut
+
+	var customNames map[string]bool
+	if len(e.locals) > 0 || len(e.valueNames) > 0 {
+		customNames = make(map[string]bool, len(e.locals)+len(e.valueNames))
+		for _, local := range e.locals {
+			if local.Name != "" && !local.Local.Param {
+				customNames[local.Name] = true
+			}
+		}
+		for _, vn := range e.valueNames {
+			if vn != "" {
+				customNames[vn] = true
+			}
+		}
+	}
+	usedDense, usedNames := collectUsedIdentifiersFast(bodyText, e.denseBase, e.denseLen, customNames)
+	isUsedIdent := func(name string) bool {
+		return usedNames[name]
+	}
+	isUsedTempID := func(id int64, ident string) bool {
+		if len(ident) >= 2 && ident[0] == 'v' && isAllASCIIDigits(ident[1:]) {
+			if off := id - e.denseBase; uint64(off) < uint64(e.denseLen) {
+				return usedDense[off]
+			}
+		}
+		return usedNames[ident]
+	}
+
 	fmt.Fprintf(&e.out, "/* ABI %s */\n", e.abiComment(ret, params))
 	fmt.Fprintf(&e.out, "static %s %s(%s) {\n", CTypeName(ret), name, e.paramDecls(params))
+	emittedDecl := false
 	if e.frameSize > 0 {
-		fmt.Fprintf(&e.out, "    uint8_t __reify_frame_%d[%d] = {0};\n", e.frameID, e.frameSize+e.frameAbove)
-		fmt.Fprintf(&e.out, "    uint8_t *frame = __reify_frame_%d + %d;\n", e.frameID, e.frameSize)
+		frameArrName := fmt.Sprintf("__reify_frame_%d", e.frameID)
+		if isUsedIdent("frame") || isUsedIdent(frameArrName) {
+			fmt.Fprintf(&e.out, "    uint8_t %s[%d] = {0};\n", frameArrName, e.frameSize+e.frameAbove)
+			fmt.Fprintf(&e.out, "    uint8_t *frame = %s + %d;\n", frameArrName, e.frameSize)
+			emittedDecl = true
+		}
 	}
 	for _, local := range e.locals {
-		if local.Name == "" || local.Local.Param {
+		if local.Name == "" || local.Local.Param || !isUsedIdent(local.Name) {
 			continue
 		}
-		fmt.Fprintf(&e.out, "    %s = {0};\n", Declare(local.Local.Type, local.Name))
+		if isAggregateCType(local.Local.Type) {
+			fmt.Fprintf(&e.out, "    %s = {0};\n", Declare(local.Local.Type, local.Name))
+		} else {
+			fmt.Fprintf(&e.out, "    %s = 0;\n", Declare(local.Local.Type, local.Name))
+		}
+		emittedDecl = true
 	}
 	type tempDecl struct {
 		id       int64
@@ -2569,7 +2648,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 				if call, ok := value.(*ssa.Call); ok {
 					if callee, ok := e.getValue(call.Method); ok && callee != nil {
 						cname := callee.GetName()
-						if cname == "__reify_v128_store" || strings.HasPrefix(cname, "__reify_intrinsic_") {
+						if cname == "__reify_v128_store" || strings.HasPrefix(cname, "__reify_intrinsic_") || cname == "__reify_external_branch" || cname == "__reify_unresolved_branch" {
 							markDecl(id)
 							continue
 						}
@@ -2583,18 +2662,26 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 				initZero = true
 			}
 		}
+		if customName == "" {
+			if off := id - e.denseBase; uint64(off) < uint64(e.denseLen) && !usedDense[off] {
+				markDecl(id)
+				continue
+			}
+		}
 		typ := e.valueType(id)
 		if typ != nil && typ.Kind == TypeVec128 {
 			e.hasVec128 = true
 		}
 		var prefix string
 		var td tempDecl
+		var ident string
 		if customName == "" && (typ == nil || (typ.Kind != TypeArray && typ.Kind != TypePointer)) {
 			if typ == nil {
 				prefix = "uint64_t "
 			} else {
 				prefix = CTypeName(typ) + " "
 			}
+			ident = "v" + strconv.FormatInt(id, 10)
 			td = tempDecl{id: id, initZero: initZero}
 		} else {
 			vname := customName
@@ -2603,7 +2690,12 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 			}
 			decl := Declare(typ, vname)
 			prefix = declarationTypePrefix(decl)
+			ident = declIdentName(strings.TrimPrefix(decl, prefix))
 			td = tempDecl{id: id, custom: strings.TrimPrefix(decl, prefix), initZero: initZero}
+		}
+		if !isUsedTempID(id, ident) {
+			markDecl(id)
+			continue
 		}
 		if _, ok := declGroups[prefix]; !ok {
 			declOrder = append(declOrder, prefix)
@@ -2614,12 +2706,18 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	needsVolatile := e.functionNeedsVolatileLocals(function)
 	var numBuf [24]byte
 	for _, prefix := range declOrder {
+		items := declGroups[prefix]
+		if len(items) == 0 {
+			continue
+		}
+		emittedDecl = true
 		e.out.WriteString("    ")
-		if needsVolatile && !strings.Contains(prefix, "*") && !strings.Contains(prefix, "reify_v128") && !strings.HasPrefix(prefix, "struct ") {
+		if needsVolatile && !strings.Contains(prefix, "*") && !strings.Contains(prefix, "reify_v128") && !strings.HasPrefix(prefix, "struct ") && !strings.HasPrefix(prefix, "union ") {
 			e.out.WriteString("volatile ")
 		}
 		e.out.WriteString(prefix)
-		for i, d := range declGroups[prefix] {
+		isAggPrefix := strings.HasPrefix(prefix, "struct ") || strings.HasPrefix(prefix, "union ") || strings.Contains(prefix, "reify_v128")
+		for i, d := range items {
 			if i > 0 {
 				e.out.WriteString(", ")
 			}
@@ -2630,27 +2728,48 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 				e.out.Write(strconv.AppendInt(numBuf[:0], d.id, 10))
 			}
 			if d.initZero {
-				e.out.WriteString(" = {0}")
+				if (isAggPrefix && !strings.Contains(d.custom, "*")) || strings.Contains(d.custom, "[") {
+					e.out.WriteString(" = {0}")
+				} else {
+					e.out.WriteString(" = 0")
+				}
 			}
 		}
 		e.out.WriteString(";\n")
 	}
-	e.out.WriteString("\n")
-	reachable := e.computeReachableBlocks(function)
-	for _, blockID := range function.Blocks {
-		if err := e.ctx.Err(); err != nil {
-			return
-		}
-		if len(reachable) > 0 && !reachable[blockID] {
-			continue
-		}
-		block, ok := function.GetBasicBlockByID(blockID)
-		if !ok || block == nil {
-			continue
-		}
-		e.block(block)
+	if emittedDecl {
+		e.out.WriteString("\n")
 	}
+	if !e.skipSourceMap && rangeStart < len(e.sourceRanges) {
+		bodyOffset := e.out.Len()
+		for i := rangeStart; i < len(e.sourceRanges); i++ {
+			e.sourceRanges[i].start += bodyOffset
+			e.sourceRanges[i].end += bodyOffset
+		}
+	}
+	e.out.WriteString(bodyText)
 	e.out.WriteString("}\n\n")
+}
+
+func isAggregateCType(t *CType) bool {
+	if t == nil {
+		return false
+	}
+	switch t.Kind {
+	case TypeStruct, TypeArray, TypeVec128:
+		return true
+	}
+	return false
+}
+
+func declIdentName(declarator string) string {
+	s := strings.TrimSpace(declarator)
+	s = strings.TrimLeft(s, "*")
+	s = strings.TrimSpace(s)
+	if idx := strings.IndexByte(s, '['); idx >= 0 {
+		s = s[:idx]
+	}
+	return strings.TrimSpace(s)
 }
 
 // declarationLines groups temporaries that share a C type. One declaration per
@@ -3417,19 +3536,37 @@ func (e *ssaEmitter) collectValues() {
 			continue
 		}
 		e.blocks[blockID] = block
-		for index, pred := range block.Preds {
-			if e.predIndex[blockID] == nil {
-				e.predIndex[blockID] = make(map[int64]int)
+		if len(block.Preds) <= 8 {
+			for index, pred := range block.Preds {
+				dup := false
+				for k := 0; k < index; k++ {
+					if block.Preds[k] == pred {
+						dup = true
+						break
+					}
+				}
+				if dup {
+					e.partial = true
+					e.diags = append(e.diags, core.Diagnostic{
+						Code:    "csource-phi-duplicate-pred",
+						Message: fmt.Sprintf("function %s block %s(%d) has duplicate predecessor %d", e.fn.GetName(), block.GetName(), blockID, pred),
+					})
+				}
 			}
-			if _, dup := e.predIndex[blockID][pred]; dup {
-				e.partial = true
-				e.diags = append(e.diags, core.Diagnostic{
-					Code:    "csource-phi-duplicate-pred",
-					Message: fmt.Sprintf("function %s block %s(%d) has duplicate predecessor %d", e.fn.GetName(), block.GetName(), blockID, pred),
-				})
-				continue
+		} else {
+			predMap := make(map[int64]int, len(block.Preds))
+			e.predIndex[blockID] = predMap
+			for index, pred := range block.Preds {
+				if _, dup := predMap[pred]; dup {
+					e.partial = true
+					e.diags = append(e.diags, core.Diagnostic{
+						Code:    "csource-phi-duplicate-pred",
+						Message: fmt.Sprintf("function %s block %s(%d) has duplicate predecessor %d", e.fn.GetName(), block.GetName(), blockID, pred),
+					})
+					continue
+				}
+				predMap[pred] = index
 			}
-			e.predIndex[blockID][pred] = index
 		}
 		for _, id := range block.Phis {
 			e.phiValues[id] = true
@@ -3872,17 +4009,19 @@ func (e *ssaEmitter) emitValue(value ssa.Value) bool {
 		// declaration only makes a large function harder to read.
 		return false
 	}
-	if cast, ok := value.(*ssa.TypeCast); ok && !e.effectUsedIDs[id] && len(value.GetUsers()) == 1 && len(expression) <= 160 {
-		// A cast is pure and this one has a single user. Naming the use site
-		// with the cast text removes a temporary without duplicating work. The
-		// use must follow the definition in the same block, or the inlined
-		// text would reference a name before its declaration.
+	if e.canInlinePureSingleUse(value, expression) {
 		user := value.GetUsers()[0]
-		if sameBlockAfterDefinition(cast.GetBlock(), id, user.GetId()) {
-			e.setValueName(id, expression)
-			e.invalidateAnalyzeIDs(id, user.GetId())
-			return false
+		inlined := expression
+		if _, isCast := value.(*ssa.TypeCast); !isCast && (!strings.HasPrefix(inlined, "(") || !strings.HasSuffix(inlined, ")")) {
+			inlined = "(" + inlined + ")"
 		}
+		e.setValueName(id, inlined)
+		if e.inlinedIDs == nil {
+			e.inlinedIDs = make(map[int64]bool)
+		}
+		e.inlinedIDs[id] = true
+		e.invalidateAnalyzeIDs(id, user.GetId())
+		return false
 	}
 	if call, ok := value.(*ssa.Call); ok {
 		if callee, ok := e.getValue(call.Method); ok && callee != nil {
@@ -3916,6 +4055,39 @@ func (e *ssaEmitter) emitValue(value ssa.Value) bool {
 	return true
 }
 
+func (e *ssaEmitter) canInlinePureSingleUse(value ssa.Value, expression string) bool {
+	if value == nil || expression == "" {
+		return false
+	}
+	id := value.GetId()
+	if e.effectUsedIDs[id] || e.loadResultIDs[id] || e.stmtValues[id] {
+		return false
+	}
+	users := value.GetUsers()
+	if len(users) != 1 || users[0] == nil {
+		return false
+	}
+	if cast, ok := value.(*ssa.TypeCast); ok {
+		return len(expression) <= 160 && sameBlockAfterDefinition(cast.GetBlock(), id, users[0].GetId())
+	}
+	if len(expression) > 120 || strings.ContainsAny(expression, "/%") || e.isVec128Value(value) {
+		return false
+	}
+	switch v := value.(type) {
+	case *ssa.BinOp, *ssa.UnOp:
+		return sameBlockAfterDefinition(value.GetBlock(), id, users[0].GetId())
+	case *ssa.Call:
+		if callee, ok := e.getValue(v.Method); ok && callee != nil {
+			switch callee.GetName() {
+			case "__reify_select", "__reify_fp_select", "__reify_fp_min", "__reify_fp_max",
+				"__reify_fp_to_bits64", "__reify_fp_to_bits32", "__reify_fp_from_bits64", "__reify_fp_from_bits32":
+				return sameBlockAfterDefinition(v.GetBlock(), id, users[0].GetId())
+			}
+		}
+	}
+	return false
+}
+
 // sameBlockAfterDefinition reports that useID comes after defID in block's
 // instruction list.
 func sameBlockAfterDefinition(block *ssa.BasicBlock, defID, useID int64) bool {
@@ -3945,9 +4117,18 @@ func pureDeadValue(value ssa.Value, expression string) bool {
 	if strings.ContainsAny(expression, "/%") {
 		return false
 	}
-	switch value.(type) {
+	switch v := value.(type) {
 	case *ssa.BinOp, *ssa.UnOp, *ssa.TypeCast:
 		return true
+	case *ssa.Call:
+		if callee, ok := v.GetValueById(v.Method); ok && callee != nil {
+			switch callee.GetName() {
+			case "__reify_select", "__reify_fp_select", "__reify_fp_min", "__reify_fp_max",
+				"__reify_fp_unordered", "__reify_fp_to_bits64", "__reify_fp_to_bits32",
+				"__reify_fp_from_bits64", "__reify_fp_from_bits32":
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -4057,6 +4238,9 @@ func (e *ssaEmitter) edge(from, to *ssa.BasicBlock) {
 		e.emitUnresolvedBranch("        ", reason)
 		return
 	}
+	if from == nil || to == nil || len(to.Phis) == 0 {
+		return
+	}
 	type phiCopy struct {
 		lhs   string
 		typ   string
@@ -4064,7 +4248,7 @@ func (e *ssaEmitter) edge(from, to *ssa.BasicBlock) {
 		isVec bool
 	}
 	var copies []phiCopy
-	index, ok := e.predIndex[to.GetId()][from.GetId()]
+	index, ok := e.lookupPredIndex(to, from.GetId())
 	if !ok && len(to.Phis) > 0 {
 		e.partial = true
 		e.diags = append(e.diags, core.Diagnostic{
@@ -4234,12 +4418,32 @@ func (e *ssaEmitter) expression(value ssa.Value) string {
 	return e.operandExpression(value, 0)
 }
 
+func (e *ssaEmitter) expressionWithUnfold(value ssa.Value, unfold []int64) string {
+	saved := e.unfoldPureIDs
+	e.unfoldPureIDs = unfold
+	defer func() { e.unfoldPureIDs = saved }()
+	return e.operandExpression(value, 0)
+}
+
+func containsInt64(ids []int64, target int64) bool {
+	for _, id := range ids {
+		if id == target {
+			return true
+		}
+	}
+	return false
+}
+
 func (e *ssaEmitter) operandExpression(value ssa.Value, depth int) string {
 	if value == nil {
 		return "0"
 	}
 	id := value.GetId()
-	if e.loadResultIDs[id] || e.stmtValues[id] {
+	unfolding := len(e.unfoldPureIDs) > 0 && depth <= 12 && containsInt64(e.unfoldPureIDs, id)
+	if !unfolding && e.inlinedIDs[id] {
+		return e.valueNames[id]
+	}
+	if !unfolding && (e.loadResultIDs[id] || e.stmtValues[id]) {
 		return e.valueName(id)
 	}
 	if _, ok := value.(*ssa.Call); ok {
@@ -4853,6 +5057,17 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 		if len(args) >= 3 {
 			return fmt.Sprintf("((%s) ? (%s) : (%s))", args[0], args[1], args[2])
 		}
+	case "__reify_select":
+		if len(args) >= 3 {
+			if dt := e.cType(call.GetType()); dt != nil && dt.Kind != TypeVoid {
+				ct := CTypeName(dt)
+				if dt.Kind == TypePointer {
+					return fmt.Sprintf("((%s) ? ((%s)(uintptr_t)(%s)) : ((%s)(uintptr_t)(%s)))", args[0], ct, args[1], ct, args[2])
+				}
+				return fmt.Sprintf("((%s) ? ((%s)(%s)) : ((%s)(%s)))", args[0], ct, args[1], ct, args[2])
+			}
+			return fmt.Sprintf("((%s) ? (%s) : (%s))", args[0], args[1], args[2])
+		}
 	case "__reify_fp_xor64", "__reify_fp_and64", "__reify_fp_or64":
 		if len(args) >= 2 {
 			op := "^"
@@ -4953,9 +5168,13 @@ func (e *ssaEmitter) emitExternalCall(rawName string, args []string) string {
 			description = &Function{Name: base, Params: params}
 		} else if params, ok := fallbacks[name]; ok {
 			description = &Function{Name: name, Params: params}
+		} else if def, ok := symbol.Lookup(rawName); ok {
+			description = csourceFuncFromDef(def, e.p)
+		} else if def, ok := symbol.Lookup(base); ok {
+			description = csourceFuncFromDef(def, e.p)
 		}
 	}
-	variadic := isVariadic(base) || isVariadic(name)
+	variadic := isVariadic(base) || isVariadic(name) || (description != nil && funcdefIsVariadic(rawName, base))
 	if description != nil {
 		args = fitArguments(args, description.Params, variadic)
 		for index := range args {
@@ -4988,6 +5207,64 @@ func (e *ssaEmitter) emitExternalCall(rawName string, args []string) string {
 		return fmt.Sprintf("((void)(%s), 0)", callText)
 	}
 	return callText
+}
+
+func csourceTypeFromDef(t funcdefs.Type, p *platform) *CType {
+	switch t.Kind {
+	case funcdefs.Void:
+		return cTypeVoid
+	case funcdefs.Int:
+		if t.Bits == 64 {
+			return cTypeI64
+		}
+		return cTypeI32
+	case funcdefs.UInt:
+		if t.Bits == 64 {
+			return cTypeU64
+		}
+		return cTypeU32
+	case funcdefs.Size:
+		return unsignedType(p.pointerSize)
+	case funcdefs.Float:
+		if t.Bits == 32 {
+			return cTypeF32
+		}
+		return cTypeF64
+	case funcdefs.String:
+		if p.pointerSize == 4 {
+			return cTypeCharPtr4
+		}
+		return cTypeCharPtr8
+	default:
+		return p.pointerType()
+	}
+}
+
+func csourceFuncFromDef(def funcdefs.Definition, p *platform) *Function {
+	params := make([]*Local, len(def.Params))
+	for i, pm := range def.Params {
+		name := pm.Name
+		if name == "" {
+			name = fmt.Sprintf("p%d", i)
+		}
+		params[i] = &Local{Name: name, Type: csourceTypeFromDef(pm.Type, p)}
+	}
+	return &Function{
+		Name:   def.Name,
+		Extern: true,
+		Params: params,
+		Return: csourceTypeFromDef(def.Return, p),
+	}
+}
+
+func funcdefIsVariadic(rawName, base string) bool {
+	if def, ok := symbol.Lookup(rawName); ok {
+		return def.Variadic
+	}
+	if def, ok := symbol.Lookup(base); ok {
+		return def.Variadic
+	}
+	return false
 }
 
 // indirectCall renders a call through a register or a memory slot. The callee
@@ -5635,8 +5912,12 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 					copyBytes = loadTyp.SizeBytes()
 				}
 				if loadTyp != nil && loadTyp.Kind != TypeVoid && copyBytes > 0 {
-					fmt.Fprintf(&e.out, "    { %s __reify_lv = {0}; memcpy((void *)&__reify_lv, (const void *)(uintptr_t)(%s), %d); %s = (%s)(__reify_lv); }\n",
-						CTypeName(loadTyp), rawAddr, copyBytes, e.valueName(effect.Result.GetId()), CTypeName(resType))
+					zeroInit := "0"
+					if isAggregateCType(loadTyp) {
+						zeroInit = "{0}"
+					}
+					fmt.Fprintf(&e.out, "    { %s __reify_lv = %s; memcpy((void *)&__reify_lv, (const void *)(uintptr_t)(%s), %d); %s = (%s)(__reify_lv); }\n",
+						CTypeName(loadTyp), zeroInit, rawAddr, copyBytes, e.valueName(effect.Result.GetId()), CTypeName(resType))
 					return
 				}
 			}
@@ -5666,8 +5947,12 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 			if copyBytes <= 0 {
 				copyBytes = 8
 			}
-			fmt.Fprintf(&e.out, "    { %s __reify_lv = {0}; memcpy((void *)&__reify_lv, (const void *)&(%s), %d); %s = (%s)(__reify_lv); }\n",
-				CTypeName(loadTyp), value, copyBytes, e.valueName(effect.Result.GetId()), CTypeName(resType))
+			zeroInit := "0"
+			if isAggregateCType(loadTyp) {
+				zeroInit = "{0}"
+			}
+			fmt.Fprintf(&e.out, "    { %s __reify_lv = %s; memcpy((void *)&__reify_lv, (const void *)&(%s), %d); %s = (%s)(__reify_lv); }\n",
+				CTypeName(loadTyp), zeroInit, value, copyBytes, e.valueName(effect.Result.GetId()), CTypeName(resType))
 			return
 		}
 		fmt.Fprintf(&e.out, "    %s = (%s)(%s);\n", e.valueName(effect.Result.GetId()), CTypeName(resType), value)
@@ -5757,6 +6042,14 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 	}
 	if targetType == nil || targetType.Kind == TypeVoid {
 		targetType = typ
+	}
+	valType := e.valueType(effect.Value.GetId())
+	valIsPtr := (valType != nil && valType.Kind == TypePointer) || e.isPointerOperand(effect.Value)
+	dstIsPtr := targetType != nil && targetType.Kind == TypePointer
+	dstIsInt := targetType != nil && (targetType.Kind == TypeInt || targetType.Kind == TypeUInt || targetType.Kind == TypeBool || targetType.Kind == TypeChar)
+	if (dstIsInt && valIsPtr) || (dstIsPtr && !valIsPtr) {
+		fmt.Fprintf(&e.out, "    %s = (%s)(uintptr_t)(%s);\n", target, CTypeName(targetType), value)
+		return
 	}
 	fmt.Fprintf(&e.out, "    %s = (%s)(%s);\n", target, CTypeName(targetType), value)
 }
@@ -5887,18 +6180,30 @@ func (e *ssaEmitter) cType(typ ssa.Type) *CType {
 	name := typ.String()
 	switch typ.GetTypeKind() {
 	case ssa.StringTypeKind:
-		return &CType{Kind: TypePointer, Elem: &CType{Kind: TypeChar, Bits: 8, Size: 1}, Size: e.p.pointerSize}
+		if e.p.pointerSize == 4 {
+			return cTypeCharPtr4
+		}
+		if e.p.pointerSize == 8 {
+			return cTypeCharPtr8
+		}
+		return &CType{Kind: TypePointer, Elem: cTypeChar, Size: e.p.pointerSize}
 	case ssa.BooleanTypeKind:
-		return &CType{Kind: TypeBool, Bits: 1, Size: 1}
+		return cTypeBool
 	case ssa.NumberTypeKind:
 		if strings.HasPrefix(name, "ptr") {
 			return e.p.pointerType()
 		}
 		if name == "v128" {
-			return &CType{Kind: TypeVec128, Bits: 128, Size: 16}
+			return cTypeVec128
 		}
 		if strings.HasPrefix(name, "f") {
 			bits := typeBits(name, 64)
+			if bits == 32 {
+				return cTypeF32
+			}
+			if bits == 64 {
+				return cTypeF64
+			}
 			return &CType{Kind: TypeFloat, Bits: int64(bits), Size: int64(bits / 8)}
 		}
 		bits := typeBits(name, 64)
@@ -6520,37 +6825,67 @@ func (e *ssaEmitter) invalidateAnalyzeIDs(ids ...int64) {
 // recoveredID finds the value behind a cast or constant offset whose recovered
 // type applies to the address. A call argument such as &head->name has no memory
 // op of its own, but the load of head does.
+func (e *ssaEmitter) lookupPredIndex(to *ssa.BasicBlock, fromID int64) (int, bool) {
+	if to == nil {
+		return 0, false
+	}
+	if len(to.Preds) <= 8 {
+		for i, p := range to.Preds {
+			if p == fromID {
+				return i, true
+			}
+		}
+		return 0, false
+	}
+	idx, ok := e.predIndex[to.GetId()][fromID]
+	return idx, ok
+}
+
 func (e *ssaEmitter) recoveredID(value ssa.Value, depth int) int64 {
 	if value == nil || depth > 8 || e.model == nil || len(e.model.Recovered) == 0 || (e.ctx != nil && e.ctx.Err() != nil) {
 		return 0
 	}
 	id := value.GetId()
-	if _, ok := e.model.Recovered[id]; ok {
-		return id
-	}
-	// Single-key map encoding:
-	//   > 0  : resolved recovered SSA id (valid for all depths)
-	//   -1   : currently on recursion stack (cycle)
-	//   <= -2: known miss at depth >= int(-val - 2)
-	// This avoids both exponential phi DAG blowup and the 9x memory footprint
-	// of keying by (id, depth).
-	prevVal, hadPrev := e.recoveredByID[id]
-	if hadPrev {
+	off := id - e.denseBase
+	dense := uint64(off) < uint64(e.denseLen)
+	if dense {
+		prevVal := e.recoveredDense[off]
 		if prevVal > 0 {
 			return prevVal
 		}
 		if prevVal == -1 {
 			return 0
 		}
-		failedAt := int(-prevVal - 2)
-		if depth >= failedAt {
+		if prevVal <= -2 && depth >= int(-prevVal-2) {
 			return 0
 		}
+		if _, ok := e.model.Recovered[id]; ok {
+			e.recoveredDense[off] = id
+			return id
+		}
+		e.recoveredDense[off] = -1
+	} else {
+		if _, ok := e.model.Recovered[id]; ok {
+			return id
+		}
+		prevVal, hadPrev := e.recoveredByID[id]
+		if hadPrev {
+			if prevVal > 0 {
+				return prevVal
+			}
+			if prevVal == -1 {
+				return 0
+			}
+			failedAt := int(-prevVal - 2)
+			if depth >= failedAt {
+				return 0
+			}
+		}
+		if e.recoveredByID == nil {
+			e.recoveredByID = make(map[int64]int64)
+		}
+		e.recoveredByID[id] = -1
 	}
-	if e.recoveredByID == nil {
-		e.recoveredByID = make(map[int64]int64)
-	}
-	e.recoveredByID[id] = -1
 	found := int64(0)
 	if cast, ok := ssa.ToTypeCast(value); ok {
 		if inner, ok := e.getValue(cast.Value); ok {
@@ -6580,10 +6915,18 @@ func (e *ssaEmitter) recoveredID(value ssa.Value, depth int) int64 {
 			}
 		}
 	}
-	if found != 0 {
-		e.recoveredByID[id] = found
+	if dense {
+		if found != 0 {
+			e.recoveredDense[off] = found
+		} else {
+			e.recoveredDense[off] = -int64(depth + 2)
+		}
 	} else {
-		e.recoveredByID[id] = -int64(depth + 2)
+		if found != 0 {
+			e.recoveredByID[id] = found
+		} else {
+			e.recoveredByID[id] = -int64(depth + 2)
+		}
 	}
 	return found
 }
@@ -7409,6 +7752,9 @@ func offsetExpression(base string, displacement int64) string {
 }
 
 func (e *ssaEmitter) lvalueType(info addressInfo, fallback *CType) *CType {
+	if info.isAbsolute {
+		return fallback
+	}
 	if info.local != nil {
 		local := info.local
 		relative := info.disp - local.Offset
@@ -7951,7 +8297,10 @@ func (d *ssaData) initializerBytes() uint64 {
 	return total
 }
 
-func (d *ssaData) definition(out *strings.Builder, blob *dataBlob) {
+func (d *ssaData) definition(out interface {
+	Write([]byte) (int, error)
+	WriteString(string) (int, error)
+}, blob *dataBlob) {
 	if d.external {
 		fmt.Fprintf(out, "extern uint8_t %s[]; /* base 0x%x size 0x%x section %s */\n", blob.name, blob.base, blob.size, blob.section)
 		return

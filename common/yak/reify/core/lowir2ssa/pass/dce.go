@@ -50,15 +50,15 @@ func DropDeadFlags(function *core.Function, facts core.ArchFacts) int {
 		return 0
 	}
 	isFlagsReg := func(name string) bool {
-		lower := strings.ToLower(strings.TrimSpace(name))
-		if lower == "" {
+		t := asciiTrimSpace(name)
+		if t == "" {
 			return false
 		}
-		if lower == flagsName {
+		if asciiEqualFold(t, flagsName) {
 			return true
 		}
 		if isX86 {
-			return lower == "rflags" || lower == "eflags" || lower == "flags"
+			return asciiEqualFold(t, "rflags") || asciiEqualFold(t, "eflags") || asciiEqualFold(t, "flags")
 		}
 		return false
 	}
@@ -71,7 +71,7 @@ func DropDeadFlags(function *core.Function, facts core.ArchFacts) int {
 		insts := function.Blocks[i].Instructions
 		totalInsts += len(insts)
 		for j := range insts {
-			inst := insts[j]
+			inst := &insts[j]
 			if !hasFlagsWrite && writesFlags(inst, isFlagsReg) {
 				hasFlagsWrite = true
 			}
@@ -99,15 +99,52 @@ func DropDeadFlags(function *core.Function, facts core.ArchFacts) int {
 		blk int32
 		idx int32
 	}
-	defInst := make(map[core.ValueID]*core.Instruction, totalInsts)
-	defLoc := make(map[core.ValueID]instPos, totalInsts)
+	var defInstDense []*core.Instruction
+	var defLocDense []instPos
+	var defInstMap map[core.ValueID]*core.Instruction
+	var defLocMap map[core.ValueID]instPos
+	if maxVal > 0 && maxVal < 2_000_000 {
+		defInstDense = make([]*core.Instruction, int(maxVal)+1)
+		defLocDense = make([]instPos, int(maxVal)+1)
+	} else {
+		defInstMap = make(map[core.ValueID]*core.Instruction, totalInsts)
+		defLocMap = make(map[core.ValueID]instPos, totalInsts)
+	}
+	getDefInst := func(id core.ValueID) *core.Instruction {
+		if defInstDense != nil {
+			if id > 0 && int(id) < len(defInstDense) {
+				return defInstDense[id]
+			}
+			return nil
+		}
+		return defInstMap[id]
+	}
+	getDefLoc := func(id core.ValueID) (instPos, bool) {
+		if defLocDense != nil {
+			if id > 0 && int(id) < len(defLocDense) {
+				dp := defLocDense[id]
+				if dp.blk > 0 {
+					dp.blk--
+					return dp, true
+				}
+			}
+			return instPos{}, false
+		}
+		dp, ok := defLocMap[id]
+		return dp, ok
+	}
 	for i := range function.Blocks {
 		insts := function.Blocks[i].Instructions
 		for j := range insts {
 			for _, res := range insts[j].Results {
 				if res.ID != 0 {
-					defInst[res.ID] = &insts[j]
-					defLoc[res.ID] = instPos{blk: int32(i), idx: int32(j)}
+					if defInstDense != nil {
+						defInstDense[res.ID] = &insts[j]
+						defLocDense[res.ID] = instPos{blk: int32(i + 1), idx: int32(j)}
+					} else {
+						defInstMap[res.ID] = &insts[j]
+						defLocMap[res.ID] = instPos{blk: int32(i), idx: int32(j)}
+					}
 				}
 			}
 		}
@@ -134,7 +171,7 @@ func DropDeadFlags(function *core.Function, facts core.ArchFacts) int {
 		killMask  core.FlagMask
 	}
 
-	summarize := func(inst core.Instruction) instFlagSummary {
+	summarize := func(inst *core.Instruction) instFlagSummary {
 		if writesFlags(inst, isFlagsReg) {
 			s := instFlagSummary{
 				isWrite:   true,
@@ -145,7 +182,7 @@ func DropDeadFlags(function *core.Function, facts core.ArchFacts) int {
 			if !isX86 || len(inst.Operands) < 2 || inst.Operands[1].Kind != core.OperandValue {
 				return s
 			}
-			def := defInst[inst.Operands[1].Value]
+			def := getDefInst(inst.Operands[1].Value)
 			if def == nil {
 				return s
 			}
@@ -155,7 +192,7 @@ func DropDeadFlags(function *core.Function, facts core.ArchFacts) int {
 			if def.Kind == core.OpSelect && len(def.Operands) >= 3 {
 				for _, arm := range def.Operands[1:3] {
 					if arm.Kind == core.OperandValue {
-						if armDef := defInst[arm.Value]; armDef != nil && armDef.Kind == core.OpIntrinsic &&
+						if armDef := getDefInst(arm.Value); armDef != nil && armDef.Kind == core.OpIntrinsic &&
 							len(armDef.Operands) > 0 && armDef.Operands[0].Kind == core.OperandSymbol &&
 							strings.HasPrefix(armDef.Operands[0].Name, core.FlagsIntrinsicPrefix) {
 							suffix := strings.TrimPrefix(armDef.Operands[0].Name, core.FlagsIntrinsicPrefix)
@@ -183,7 +220,7 @@ func DropDeadFlags(function *core.Function, facts core.ArchFacts) int {
 			}
 			suffix := strings.TrimPrefix(sym, core.FlagsIntrinsicPrefix)
 			eff := core.X86FlagsEffect(suffix)
-			eff = refineDynamicShiftEffect(suffix, def, eff, defInst)
+			eff = refineDynamicShiftEffect(suffix, def, eff, getDefInst)
 			s.readMask = eff.Read
 			s.writeMask = eff.Written()
 			s.killMask = eff.DefinitelyOverwritten()
@@ -256,12 +293,13 @@ func DropDeadFlags(function *core.Function, facts core.ArchFacts) int {
 	summaries := make([][]instFlagSummary, nBlocks)
 	sumBuf := make([]instFlagSummary, totalInsts)
 	off := 0
-	for i, b := range function.Blocks {
+	for i := range function.Blocks {
+		b := &function.Blocks[i]
 		nInst := len(b.Instructions)
 		summaries[i] = sumBuf[off : off+nInst]
 		off += nInst
-		for j, inst := range b.Instructions {
-			summaries[i][j] = summarize(inst)
+		for j := range b.Instructions {
+			summaries[i][j] = summarize(&b.Instructions[j])
 		}
 		var g, k core.FlagMask
 		for j := nInst - 1; j >= 0; j-- {
@@ -372,11 +410,11 @@ func DropDeadFlags(function *core.Function, facts core.ArchFacts) int {
 			}
 			live = (live &^ s.killMask) | s.readMask
 		}
-		for j, inst := range b.Instructions {
+		for j := range b.Instructions {
 			if dead[i][j] {
 				continue
 			}
-			for _, op := range inst.Operands {
+			for _, op := range b.Instructions[j].Operands {
 				if op.Kind == core.OperandValue && op.Value > 0 && op.Value <= maxVal {
 					uses.inc(op.Value)
 				}
@@ -389,9 +427,10 @@ func DropDeadFlags(function *core.Function, facts core.ArchFacts) int {
 		// Def-use count worklist: each pure def deleted at most once; each operand
 		// occurrence decremented at most once (O(N + Uses) total).
 		delQueue := make([]instPos, 0, 32)
-		for i, b := range function.Blocks {
-			for j, inst := range b.Instructions {
-				if !dead[i][j] && isDeadFlagIntrinsic(inst, &uses, maxVal) {
+		for i := range function.Blocks {
+			insts := function.Blocks[i].Instructions
+			for j := range insts {
+				if !dead[i][j] && isDeadFlagIntrinsic(&insts[j], &uses, maxVal) {
 					dead[i][j] = true
 					delQueue = append(delQueue, instPos{blk: int32(i), idx: int32(j)})
 				}
@@ -402,7 +441,7 @@ func DropDeadFlags(function *core.Function, facts core.ArchFacts) int {
 			if stats != nil {
 				stats.DeleteQueuePops++
 			}
-			inst := function.Blocks[pos.blk].Instructions[pos.idx]
+			inst := &function.Blocks[pos.blk].Instructions[pos.idx]
 			for _, op := range inst.Operands {
 				if op.Kind != core.OperandValue || op.Value <= 0 || op.Value > maxVal {
 					continue
@@ -412,8 +451,8 @@ func DropDeadFlags(function *core.Function, facts core.ArchFacts) int {
 					stats.OperandDecrements++
 				}
 				if uses.get(op.Value) == 0 {
-					if dp, ok := defLoc[op.Value]; ok && !dead[dp.blk][dp.idx] {
-						defIns := function.Blocks[dp.blk].Instructions[dp.idx]
+					if dp, ok := getDefLoc(op.Value); ok && !dead[dp.blk][dp.idx] {
+						defIns := &function.Blocks[dp.blk].Instructions[dp.idx]
 						if isDeadFlagIntrinsic(defIns, &uses, maxVal) {
 							dead[dp.blk][dp.idx] = true
 							delQueue = append(delQueue, dp)
@@ -425,8 +464,10 @@ func DropDeadFlags(function *core.Function, facts core.ArchFacts) int {
 	} else {
 		for changed := true; changed; {
 			changed = false
-			for i, b := range function.Blocks {
-				for j, inst := range b.Instructions {
+			for i := range function.Blocks {
+				insts := function.Blocks[i].Instructions
+				for j := range insts {
+					inst := &insts[j]
 					if stats != nil {
 						stats.DeleteQueuePops++
 					}
@@ -696,7 +737,7 @@ func computeFlagValueDemandLegacy(function *core.Function, isFlagsReg func(strin
 	return demand
 }
 
-func refineDynamicShiftEffect(suffix string, def *core.Instruction, eff core.FlagEffect, defInst map[core.ValueID]*core.Instruction) core.FlagEffect {
+func refineDynamicShiftEffect(suffix string, def *core.Instruction, eff core.FlagEffect, getDefInst func(core.ValueID) *core.Instruction) core.FlagEffect {
 	switch suffix {
 	case "shl", "shr", "sar", "shld", "shrd", "rol", "ror", "rcl", "rcr":
 	default:
@@ -705,7 +746,7 @@ func refineDynamicShiftEffect(suffix string, def *core.Instruction, eff core.Fla
 	if len(def.Operands) < 3 || def.Operands[2].Kind != core.OperandValue {
 		return eff
 	}
-	cDef := defInst[def.Operands[2].Value]
+	cDef := getDefInst(def.Operands[2].Value)
 	if cDef == nil || cDef.Kind != core.OpConstant || len(cDef.Operands) == 0 || cDef.Operands[0].Kind != core.OperandConstant {
 		return eff
 	}
@@ -733,7 +774,40 @@ func isX86StringIntrinsic(name string) bool {
 		strings.HasPrefix(name, "x86.scas")
 }
 
-func writesFlags(inst core.Instruction, isFlagsReg func(string) bool) bool {
+func asciiTrimSpace(s string) string {
+	start, end := 0, len(s)
+	for start < end && (s[start] == ' ' || s[start] == '\t' || s[start] == '\n' || s[start] == '\r') {
+		start++
+	}
+	for end > start && (s[end-1] == ' ' || s[end-1] == '\t' || s[end-1] == '\n' || s[end-1] == '\r') {
+		end--
+	}
+	return s[start:end]
+}
+
+func asciiEqualFold(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		ca, cb := a[i], b[i]
+		if ca == cb {
+			continue
+		}
+		if ca >= 'A' && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if cb >= 'A' && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
+	}
+	return true
+}
+
+func writesFlags(inst *core.Instruction, isFlagsReg func(string) bool) bool {
 	if inst.Kind != core.OpWriteRegister || len(inst.Operands) < 1 {
 		return false
 	}
@@ -781,7 +855,7 @@ func (c *valueUseCounter) get(id core.ValueID) int32 {
 	return c.sparse[id]
 }
 
-func isDeadFlagIntrinsic(inst core.Instruction, uses *valueUseCounter, maxVal core.ValueID) bool {
+func isDeadFlagIntrinsic(inst *core.Instruction, uses *valueUseCounter, maxVal core.ValueID) bool {
 	if inst.Kind != core.OpIntrinsic || len(inst.Results) != 1 {
 		return false
 	}

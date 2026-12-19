@@ -487,7 +487,7 @@ func (n *anValue) GetType() Type {
 		n.typId = defaultAnyType.GetId()
 		return defaultAnyType
 	}
-	if typ := n.lookupTypeById(n.typId); !utils.IsNil(typ) {
+	if typ := n.lookupTypeById(n.typId); typ != nil {
 		return typ
 	}
 	return defaultAnyType
@@ -584,7 +584,7 @@ func (n *anValue) cacheType(typ Type) int64 {
 func (n *anValue) lookupTypeById(id int64) Type {
 	cache := n.getProgramCache()
 	if cache != nil {
-		if typ, ok := cache.getType(id); ok && !utils.IsNil(typ) {
+		if typ, ok := cache.getType(id); ok && typ != nil {
 			return typ
 		}
 	}

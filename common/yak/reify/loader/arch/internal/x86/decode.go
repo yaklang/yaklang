@@ -341,8 +341,29 @@ func decodeReachable(ctx context.Context, profile Profile, request core.ParseReq
 	if capHint > 65536 {
 		capHint = 65536
 	}
-	byAddr := make(map[uint64]instruction, capHint)
-	leaders := make(map[uint64]bool, capHint/4+4)
+	const (
+		x86FlagVisited uint8 = 1 << 0
+		x86FlagQueued  uint8 = 1 << 1
+		x86FlagLeader  uint8 = 1 << 2
+	)
+	useDense := total > 0 && total <= 16<<20
+	var addrFlags []uint8
+	var insSizeAt []uint8
+	var leaderAddrs []uint64
+	var byAddr map[uint64]instruction
+	var leaders map[uint64]bool
+	var visited map[uint64]bool
+	var queued map[uint64]bool
+	if useDense {
+		addrFlags = make([]uint8, int(total))
+		insSizeAt = make([]uint8, int(total))
+		leaderAddrs = make([]uint64, 0, capHint/4+4)
+	} else {
+		byAddr = make(map[uint64]instruction, capHint)
+		leaders = make(map[uint64]bool, capHint/4+4)
+		visited = make(map[uint64]bool, capHint)
+		queued = make(map[uint64]bool, capHint/4+4)
+	}
 	// forcedJumps is intentionally never populated by adjacency-based
 	// complementary-Jcc heuristics; retained on decodedProgram for probe
 	// compatibility.
@@ -351,7 +372,47 @@ func decodeReachable(ctx context.Context, profile Profile, request core.ParseReq
 	decodeConflicts := make(map[uint64]string)
 	jumpOverThunks := make(map[uint64]pcThunkInfo)
 
+	isVisited := func(addr uint64) bool {
+		if useDense {
+			return addr >= start && addr < end && (addrFlags[addr-start]&x86FlagVisited) != 0
+		}
+		return visited[addr]
+	}
+	isQueued := func(addr uint64) bool {
+		if useDense {
+			return addr >= start && addr < end && (addrFlags[addr-start]&x86FlagQueued) != 0
+		}
+		return queued[addr]
+	}
+	markLeader := func(addr uint64) {
+		if useDense {
+			if addr >= start && addr < end {
+				off := addr - start
+				if addrFlags[off]&x86FlagLeader == 0 {
+					addrFlags[off] |= x86FlagLeader
+					leaderAddrs = append(leaderAddrs, addr)
+				}
+			}
+			return
+		}
+		leaders[addr] = true
+	}
+
 	overlapsDecoded := func(cur uint64, size int) (uint64, bool) {
+		if useDense {
+			off := cur - start
+			for back := uint64(1); back <= 15 && off >= back; back++ {
+				if prevSz := insSizeAt[off-back]; prevSz > 0 && uint64(prevSz) > back {
+					return cur - back, true
+				}
+			}
+			for delta := uint64(1); delta < uint64(size) && off+delta < uint64(len(insSizeAt)); delta++ {
+				if insSizeAt[off+delta] > 0 {
+					return cur + delta, true
+				}
+			}
+			return 0, false
+		}
 		for back := uint64(1); back <= 15 && cur >= start+back; back++ {
 			prevAddr := cur - back
 			if prev, ok := byAddr[prevAddr]; ok && prevAddr+uint64(prev.size) > cur {
@@ -366,15 +427,21 @@ func decodeReachable(ctx context.Context, profile Profile, request core.ParseReq
 		return 0, false
 	}
 
-	visited := make(map[uint64]bool, capHint)
-	queued := make(map[uint64]bool, capHint/4+4)
 	worklist := make([]uint64, 0, 64)
 	enqueue := func(addr uint64, isLeader bool) {
 		if addr < start || addr >= end {
 			return
 		}
 		if isLeader {
-			leaders[addr] = true
+			markLeader(addr)
+		}
+		if useDense {
+			off := addr - start
+			if addrFlags[off]&(x86FlagVisited|x86FlagQueued) == 0 {
+				addrFlags[off] |= x86FlagQueued
+				worklist = append(worklist, addr)
+			}
+			return
 		}
 		if !visited[addr] && !queued[addr] {
 			queued[addr] = true
@@ -391,6 +458,10 @@ func decodeReachable(ctx context.Context, profile Profile, request core.ParseReq
 		}
 	}
 
+	var decodedAll []instruction
+	if useDense {
+		decodedAll = make([]instruction, 0, capHint)
+	}
 	var decoded []instruction
 	var jumpTables map[uint64]resolvedJumpTable
 
@@ -405,7 +476,7 @@ func decodeReachable(ctx context.Context, profile Profile, request core.ParseReq
 					}
 				}
 				steps++
-				if visited[cur] {
+				if isVisited(cur) {
 					break
 				}
 				code := readSlice(cur, 15)
@@ -426,11 +497,18 @@ func decodeReachable(ctx context.Context, profile Profile, request core.ParseReq
 					diagnostics.add("branch-target-misaligned", fmt.Sprintf("decoded instruction at 0x%x overlaps instruction at 0x%x", cur, conflictAddr))
 					break
 				}
-				visited[cur] = true
 				if keepRaw {
 					ins.raw = append([]byte(nil), code[:size]...)
 				}
-				byAddr[cur] = ins
+				if useDense {
+					off := cur - start
+					addrFlags[off] |= x86FlagVisited
+					insSizeAt[off] = uint8(size)
+					decodedAll = append(decodedAll, ins)
+				} else {
+					visited[cur] = true
+					byAddr[cur] = ins
+				}
 				next := cur + uint64(size)
 
 				if ins.endbr != "" {
@@ -478,9 +556,14 @@ func decodeReachable(ctx context.Context, profile Profile, request core.ParseReq
 		}
 		worklist = worklist[:0]
 
-		decoded = make([]instruction, 0, len(byAddr))
-		for _, ins := range byAddr {
-			decoded = append(decoded, ins)
+		if useDense {
+			decoded = make([]instruction, len(decodedAll))
+			copy(decoded, decodedAll)
+		} else {
+			decoded = make([]instruction, 0, len(byAddr))
+			for _, ins := range byAddr {
+				decoded = append(decoded, ins)
+			}
 		}
 		sort.Slice(decoded, func(i, j int) bool { return decoded[i].address < decoded[j].address })
 
@@ -499,24 +582,35 @@ func decodeReachable(ctx context.Context, profile Profile, request core.ParseReq
 		added := 0
 		for _, jt := range jumpTables {
 			for _, t := range jt.targets {
-				if t >= start && t < end && !visited[t] && !queued[t] {
+				if t >= start && t < end && !isVisited(t) && !isQueued(t) {
 					enqueue(t, true)
 					added++
 				} else if t >= start && t < end {
-					leaders[t] = true
+					markLeader(t)
 				}
 			}
 			if jt.defaultTarget != 0 && jt.defaultTarget >= start && jt.defaultTarget < end {
-				if !visited[jt.defaultTarget] && !queued[jt.defaultTarget] {
+				if !isVisited(jt.defaultTarget) && !isQueued(jt.defaultTarget) {
 					enqueue(jt.defaultTarget, true)
 					added++
 				} else {
-					leaders[jt.defaultTarget] = true
+					markLeader(jt.defaultTarget)
 				}
 			}
 		}
 		if added == 0 {
 			break
+		}
+	}
+
+	if useDense {
+		byAddr = make(map[uint64]instruction, len(decoded))
+		for i := range decoded {
+			byAddr[decoded[i].address] = decoded[i]
+		}
+		leaders = make(map[uint64]bool, len(leaderAddrs))
+		for _, addr := range leaderAddrs {
+			leaders[addr] = true
 		}
 	}
 

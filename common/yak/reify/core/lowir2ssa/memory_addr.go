@@ -226,7 +226,7 @@ func (c *converter) resolveAddrDesc(operand core.Operand, width int64) addrDesc 
 	}
 
 	// 2. Proven entry_sp-relative frame offset via SSA definition chain.
-	if val := c.values[operand.Value]; val != nil {
+	if val := c.val(operand.Value); val != nil {
 		if off, ok := c.frameOffsetValue(val, 0); ok {
 			return addrDesc{
 				Space:    addrSpaceFrame,
@@ -363,7 +363,7 @@ func (c *converter) resolvePointerBaseOffset(id core.ValueID, depth int, visitin
 	}
 	def, ok := c.defOf(id)
 	if !ok {
-		if v := c.values[id]; v != nil {
+		if v := c.val(id); v != nil {
 			return v.GetId(), 0, true
 		}
 		return int64(id), 0, true
@@ -408,7 +408,7 @@ func (c *converter) resolvePointerBaseOffset(id core.ValueID, depth int, visitin
 		// Truncation/casts on pointers can lose upper bits; treat as opaque.
 		return 0, 0, false
 	}
-	if v := c.values[id]; v != nil {
+	if v := c.val(id); v != nil {
 		return v.GetId(), 0, true
 	}
 	return int64(id), 0, true
