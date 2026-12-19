@@ -31,6 +31,9 @@ type JumpTable struct {
 	indexBits  uint16
 	blockID    core.BlockID
 	instPos    int
+	// unsignedEntries marks Thumb-2 TBB/TBH tables, whose relative entries
+	// are unsigned forward halfword counts.
+	unsignedEntries bool
 }
 
 // JumpTables recovers the switch dispatch tables of the named functions, or of
@@ -172,6 +175,10 @@ func functionJumpTables(artifact *core.Artifact, registers core.RegisterModel, f
 			if table.Base == 0 && table.RelBase != 0 {
 				table.Base = table.RelBase
 			}
+			if artifact != nil && artifact.Target.Architecture == core.ArchARM && table.Relative &&
+				(table.EntrySize == 1 || table.EntrySize == 2) && table.EntryShift == 1 {
+				table.unsignedEntries = true
+			}
 			if table.EntrySize <= 0 {
 				continue
 			}
@@ -251,14 +258,18 @@ func readJumpEntries(artifact *core.Artifact, table JumpTable, limit int) ([]uin
 		var target uint64
 		switch table.EntrySize {
 		case 1:
-			if table.Relative {
+			if table.Relative && table.unsignedEntries {
+				target = uint64(raw[0])<<table.EntryShift + relBase
+			} else if table.Relative {
 				target = uint64((int64(int8(raw[0])) << table.EntryShift) + int64(relBase))
 			} else {
 				target = uint64(raw[0])
 			}
 		case 2:
 			v := order.Uint16(raw)
-			if table.Relative {
+			if table.Relative && table.unsignedEntries {
+				target = uint64(v)<<table.EntryShift + relBase
+			} else if table.Relative {
 				target = uint64((int64(int16(v)) << table.EntryShift) + int64(relBase))
 			} else {
 				target = uint64(v)
@@ -303,6 +314,7 @@ func isPCRelativeJumpReloc(relType string) bool {
 // indexLowIR answers the two questions a table trace needs: which instruction
 // defines a value, and which instruction last wrote a register in a block.
 type lowIRIndex struct {
+	artifact  *core.Artifact
 	function  core.Function
 	registers core.RegisterModel
 	defs      map[core.ValueID]valuePosition
@@ -348,6 +360,7 @@ func indexLowIR(registers core.RegisterModel, function core.Function) *lowIRInde
 // for a register that is stable on every executable path.
 func indexLowIRWithArtifact(artifact *core.Artifact, registers core.RegisterModel, function core.Function) *lowIRIndex {
 	index := &lowIRIndex{
+		artifact:  artifact,
 		function:  function,
 		registers: registers,
 		defs:      map[core.ValueID]valuePosition{},
@@ -394,8 +407,14 @@ func indexLowIRWithArtifact(artifact *core.Artifact, registers core.RegisterMode
 // A name is only evidence, not proof: the table read still validates any base
 // that this pruning makes reachable.
 var noreturnSymbols = map[string]bool{
-	"abort": true, "__assert_fail": true, "__fortify_fail": true,
-	"__stack_chk_fail": true, "exit": true, "_exit": true, "_Exit": true,
+	"abort": true, "_abort": true, "__assert_fail": true, "__assert_rtn": true,
+	"__assert_perror_fail": true, "_assert": true, "_wassert": true,
+	"__fortify_fail": true, "__chk_fail": true,
+	"__stack_chk_fail": true, "__stack_chk_fail_local": true,
+	"exit": true, "_exit": true, "_Exit": true, "quick_exit": true,
+	"ExitProcess": true, "ExitThread": true, "FatalAppExitA": true, "FatalAppExitW": true,
+	"_amsg_exit": true, "__fastfail": true, "__report_gsfailure": true,
+	"thrd_exit": true, "pthread_exit": true,
 	"err": true, "errx": true, "fatal": true, "fatalx": true, "die": true, "diex": true,
 }
 
@@ -635,10 +654,58 @@ func (i *lowIRIndex) constant(value core.ValueID, depth int) (uint64, bool) {
 			return leftValue + rightValue, true
 		}
 		return leftValue - rightValue, true
+	case core.OpShl, core.OpLShr, core.OpOr, core.OpAnd, core.OpXor:
+		// RISC targets build addresses from immediate halves: lis/addis on
+		// PowerPC and lui on MIPS shift a constant into the high bits.
+		leftValue, leftDone := i.operandConstantDepth(instruction, 0, depth+1)
+		rightValue, rightDone := i.operandConstantDepth(instruction, 1, depth+1)
+		if !leftDone || !rightDone {
+			return 0, false
+		}
+		var result uint64
+		switch instruction.Kind {
+		case core.OpShl:
+			if rightValue >= 64 {
+				return 0, false
+			}
+			result = leftValue << rightValue
+		case core.OpLShr:
+			if rightValue >= 64 {
+				return 0, false
+			}
+			result = leftValue >> rightValue
+		case core.OpOr:
+			result = leftValue | rightValue
+		case core.OpAnd:
+			result = leftValue & rightValue
+		default:
+			result = leftValue ^ rightValue
+		}
+		return truncateToResult(instruction, result), true
+	case core.OpLoad:
+		// A load from a constant address in a read-only or GOT section folds
+		// to the stored word (MIPS reaches the jump table through the GOT).
+		if i.artifact == nil || len(instruction.Results) == 0 {
+			return 0, false
+		}
+		address, ok := valueOperand(instruction, 0)
+		if !ok {
+			return 0, false
+		}
+		pointer, ok := i.constant(address, depth+1)
+		if !ok {
+			return 0, false
+		}
+		return readConstantWord(i.artifact, pointer, instruction.Results[0].Type.Bits)
 	case core.OpReadRegister:
 		if name, ok := registerOperand(instruction); ok {
 			writer, ok := i.reachingWriter(position.block, position.position, name)
 			if !ok {
+				// SVR4 MIPS PIC code enters a function with t9 holding the
+				// function's own address and derives gp from it.
+				if i.isMIPSEntryT9(position, name) {
+					return i.function.Address, true
+				}
 				return 0, false
 			}
 			if written, ok := valueOperand(writer, 1); ok {
@@ -647,6 +714,96 @@ func (i *lowIRIndex) constant(value core.ValueID, depth int) (uint64, bool) {
 		}
 	}
 	return 0, false
+}
+
+// operandConstantDepth folds one operand while carrying the recursion depth,
+// so a register cycle cannot recurse without bound.
+func (i *lowIRIndex) operandConstantDepth(instruction core.Instruction, index, depth int) (uint64, bool) {
+	if index < 0 || index >= len(instruction.Operands) {
+		return 0, false
+	}
+	operand := instruction.Operands[index]
+	switch operand.Kind {
+	case core.OperandConstant:
+		return literalOperand(operand), true
+	case core.OperandValue:
+		return i.constant(operand.Value, depth)
+	}
+	return 0, false
+}
+
+// truncateToResult keeps the bits the instruction's result type can hold.
+func truncateToResult(instruction core.Instruction, value uint64) uint64 {
+	if len(instruction.Results) == 0 {
+		return value
+	}
+	if bits := instruction.Results[0].Type.Bits; bits > 0 && bits < 64 {
+		return value & (uint64(1)<<bits - 1)
+	}
+	return value
+}
+
+// readConstantWord reads one pointer-sized or narrower word from a mapped,
+// non-executable section. A dynamic relocation at the address wins over the
+// file bytes.
+func readConstantWord(artifact *core.Artifact, address uint64, bits uint16) (uint64, bool) {
+	if artifact == nil || artifact.Reader == nil || address == 0 {
+		return 0, false
+	}
+	size := uint64(bits / 8)
+	if size != 4 && size != 8 {
+		return 0, false
+	}
+	if _, err := artifact.ExecutableRegionAt(address, size); err == nil {
+		return 0, false
+	}
+	if artifact.Image != nil {
+		for _, r := range artifact.Image.RelocationsInRange(address, address+size) {
+			if r.Address == address && r.Value != 0 {
+				return r.Value, true
+			}
+		}
+	}
+	region, err := artifact.RegionAt(address, size)
+	if err != nil {
+		return 0, false
+	}
+	raw, err := artifact.Reader.Bytes(region.Offset, size)
+	if err != nil || uint64(len(raw)) < size {
+		return 0, false
+	}
+	var order binary.ByteOrder = binary.LittleEndian
+	if artifact.Target.ByteOrder == core.BigEndian {
+		order = binary.BigEndian
+	}
+	if size == 8 {
+		return order.Uint64(raw), true
+	}
+	return uint64(order.Uint32(raw)), true
+}
+
+// isMIPSEntryT9 reports whether a read of t9 sees the value the caller put
+// there: the address of the called function (SVR4 MIPS PIC convention). It
+// holds only when no write of t9 can reach the read.
+func (i *lowIRIndex) isMIPSEntryT9(position valuePosition, register string) bool {
+	if i.artifact == nil || i.function.Address == 0 {
+		return false
+	}
+	switch i.artifact.Target.Architecture {
+	case core.ArchMIPS, core.ArchMIPS64:
+	default:
+		return false
+	}
+	name := i.canonical(register)
+	if name != "t9" && name != "r25" && name != "$25" {
+		return false
+	}
+	for _, block := range i.function.Blocks {
+		if len(i.writers[block.ID][name]) > 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // numeric resolves a value to a number: either a constant or an address whose
@@ -1044,6 +1201,11 @@ func (i *lowIRIndex) blockBound(block core.BlockID, position int) (int, bool) {
 				value, ok := i.operandConstant(instruction, operand)
 				if !ok || value < 2 || value > 65536 {
 					continue
+				}
+				// index < K admits K entries; K < index (bltu K, index to the
+				// default) means K is the last valid index.
+				if operand == 0 {
+					return int(value) + 1, true
 				}
 				return int(value), true
 			}

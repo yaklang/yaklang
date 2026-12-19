@@ -63,7 +63,7 @@ func (c *converter) signedTypeFor(bits uint16) ssa.Type {
 // before the operand's own type.
 func (c *converter) operandWidth(operand core.Operand, fallback uint16) uint16 {
 	if operand.Kind == core.OperandValue {
-		if value, ok := c.values[operand.Value]; ok && value != nil {
+		if value, ok := c.getVal(operand.Value); ok {
 			if bits := widthOfSSAType(value.GetType()); bits > 0 {
 				return bits
 			}

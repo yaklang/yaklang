@@ -17,7 +17,9 @@ import (
 type Loader struct{}
 
 var (
-	_ core.Loader = Loader{}
+	_ core.Loader         = Loader{}
+	_ core.ProfileLoader  = Loader{}
+	_ core.ProfileChecker = Loader{}
 )
 
 const (
@@ -72,7 +74,11 @@ func fatHeaderPlausible(prefix []byte) bool {
 }
 
 func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
-	image, target, _, diagnostics, _, err := inspectMachO(r)
+	return (Loader{}).CheckProfile(r, core.LoadOptions{})
+}
+
+func (Loader) CheckProfile(r *core.ByteReader, options core.LoadOptions) (*core.CheckResult, error) {
+	image, target, _, diagnostics, _, err := inspectMachO(r, options.Target)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +86,11 @@ func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
 }
 
 func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, error) {
-	image, target, hints, diagnostics, debug, err := inspectMachO(r)
+	return (Loader{}).LoadProfile(ctx, r, core.LoadOptions{})
+}
+
+func (Loader) LoadProfile(ctx context.Context, r *core.ByteReader, options core.LoadOptions) (*core.Artifact, error) {
+	image, target, hints, diagnostics, debug, err := inspectMachO(r, options.Target)
 	if err != nil {
 		return nil, err
 	}
@@ -93,8 +103,8 @@ func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, err
 	return artifact, nil
 }
 
-func inspectMachO(reader *core.ByteReader) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, *dwarf.Data, error) {
-	file, sliceOffset, diagnostics, err := openMachO(reader)
+func inspectMachO(reader *core.ByteReader, targetOverrides core.TargetOverrides) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, *dwarf.Data, error) {
+	file, sliceOffset, diagnostics, err := openMachO(reader, targetOverrides)
 	if err != nil {
 		return nil, core.Target{}, nil, nil, nil, err
 	}
@@ -317,13 +327,13 @@ func isAssemblerTempSymbol(item macho.Symbol) bool {
 // openMachO opens a thin or a universal image. A universal image exposes one
 // slice per architecture; the loader picks ARM64 first, then AMD64, then the
 // first slice, and returns the slice's file offset for all later reads.
-func openMachO(reader *core.ByteReader) (*macho.File, uint64, []core.Diagnostic, error) {
+func openMachO(reader *core.ByteReader, target core.TargetOverrides) (*macho.File, uint64, []core.Diagnostic, error) {
 	if core.CheckFormat(prefixOf(reader)) != core.FormatMachO {
 		fat, err := macho.NewFatFile(reader)
 		if err != nil {
 			return nil, 0, nil, err
 		}
-		arch, err := selectFatArch(fat)
+		arch, err := selectFatArch(fat, target)
 		if err != nil {
 			_ = fat.Close()
 			return nil, 0, nil, err
@@ -359,9 +369,19 @@ func prefixOf(reader *core.ByteReader) []byte {
 	return prefix
 }
 
-// selectFatArch prefers ARM64 because Apple silicon is the current target,
-// then AMD64, and otherwise the first slice in header order.
-func selectFatArch(fat *macho.FatFile) (*macho.FatArch, error) {
+// selectFatArch selects the requested architecture slice from a universal
+// Mach-O image, or prefers ARM64, then AMD64, then the first slice when no
+// explicit architecture override is given.
+func selectFatArch(fat *macho.FatFile, target core.TargetOverrides) (*macho.FatArch, error) {
+	if wantCPU, requested := normalizeRequestedMachOCPU(target.Arch); requested {
+		for index := range fat.Arches {
+			arch := &fat.Arches[index]
+			if wantCPU != 0 && arch.Cpu == wantCPU {
+				return arch, nil
+			}
+		}
+		return nil, fmt.Errorf("universal Mach-O image has no slice matching requested arch %q", target.Arch)
+	}
 	var arm64, amd64 *macho.FatArch
 	for index := range fat.Arches {
 		arch := &fat.Arches[index]
@@ -385,6 +405,27 @@ func selectFatArch(fat *macho.FatFile) (*macho.FatArch, error) {
 		return &fat.Arches[0], nil
 	default:
 		return nil, fmt.Errorf("universal Mach-O image has no slices")
+	}
+}
+
+func normalizeRequestedMachOCPU(arch core.Architecture) (macho.Cpu, bool) {
+	switch strings.ToLower(strings.TrimSpace(string(arch))) {
+	case "":
+		return 0, false
+	case "amd64", "x86_64", "x86-64", "x64":
+		return macho.CpuAmd64, true
+	case "arm64", "aarch64":
+		return macho.CpuArm64, true
+	case "386", "i386", "x86":
+		return macho.Cpu386, true
+	case "arm", "arm32":
+		return macho.CpuArm, true
+	case "ppc":
+		return macho.CpuPpc, true
+	case "ppc64":
+		return macho.CpuPpc64, true
+	default:
+		return 0, true
 	}
 }
 

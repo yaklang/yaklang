@@ -80,6 +80,9 @@ func duplicateReturnBlocks(function *core.Function) {
 			if len(inst.Targets) > 0 {
 				cp.Targets = append([]core.BlockID(nil), inst.Targets...)
 			}
+			if len(inst.BranchSlots) > 0 {
+				cp.BranchSlots = append([]core.BranchSlot(nil), inst.BranchSlots...)
+			}
 			out[i] = cp
 		}
 		return out

@@ -204,10 +204,17 @@ func TestARMBitfieldAndExtendAreExplicit(t *testing.T) {
 	if _, ok := findInstruction(result.IR, core.OpZeroExtend, nil); !ok {
 		t.Fatal("uxtb did not lift to a zero extension")
 	}
+	// ubfx r2, r3, #4, #8 lowers to (r3 >> 4) & 0xff, not an opaque intrinsic.
 	if _, ok := findInstruction(result.IR, core.OpIntrinsic, func(instruction core.Instruction) bool {
 		return len(instruction.Operands) > 0 && instruction.Operands[0].Name == "arm.ubfx"
-	}); !ok {
-		t.Fatal("ubfx did not lift to an intrinsic")
+	}); ok {
+		t.Fatal("ubfx stayed an opaque intrinsic")
+	}
+	if _, ok := findInstruction(result.IR, core.OpLShr, nil); !ok {
+		t.Fatal("ubfx did not lift to a logical shift")
+	}
+	if _, ok := findInstruction(result.IR, core.OpAnd, nil); !ok {
+		t.Fatal("ubfx did not lift to a field mask")
 	}
 }
 

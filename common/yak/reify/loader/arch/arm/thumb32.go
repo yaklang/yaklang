@@ -151,8 +151,20 @@ func thumb32ShiftedRegister(first, second uint16) (thumbInstruction, bool) {
 	case 0x2:
 		op = armasm.ORR
 	case 0x3:
-		// armasm has no ORN, so the form stays opaque.
-		return thumb32Opaque("orn", rd, rn, second), true
+		// ORN. With Rn of pc it is MVN; otherwise Rd = Rn | ~operand, which
+		// armasm has no opcode for and the lifter models directly.
+		if move {
+			op := armasm.MVN
+			if setFlags && !test {
+				op += 16
+			}
+			return thumb32Set(14, op, destination, operand), true
+		}
+		return thumbInstruction{
+			text:       "orn " + registerText(rd) + ", " + registerText(rn) + ", " + registerText(rm),
+			opaque:     "orn",
+			opaqueArgs: []armasm.Arg{armasm.Reg(rd), armasm.Reg(rn), operand},
+		}, true
 	case 0x4:
 		op = armasm.EOR
 	case 0x6:
@@ -196,6 +208,9 @@ func thumb32ShiftedRegister(first, second uint16) (thumbInstruction, bool) {
 			op = armasm.MOV
 		case 0x3:
 			op = armasm.MVN
+		}
+		if setFlags {
+			op += 16
 		}
 		return thumb32Set(14, op, destination, operand), true
 	}
@@ -271,8 +286,19 @@ func thumb32ModifiedImmediate(first, second uint16) (thumbInstruction, bool) {
 	case 0x2:
 		op = armasm.ORR
 	case 0x3:
-		// armasm has no ORN, so the form stays opaque.
-		return thumb32Opaque("orn", rd, rn, second), true
+		// ORN with a modified immediate; Rn of pc is MVN.
+		if move {
+			op := armasm.MVN
+			if setFlags {
+				op += 16
+			}
+			return thumb32Set(14, op, thumb2Reg(uint16(rd)), imm(uint32(value))), true
+		}
+		return thumbInstruction{
+			text:       "orn " + registerText(rd) + ", " + registerText(rn) + ", #" + itoa(int64(value)),
+			opaque:     "orn",
+			opaqueArgs: []armasm.Arg{armasm.Reg(rd), armasm.Reg(rn), imm(uint32(value))},
+		}, true
 	case 0x4:
 		op = armasm.EOR
 	case 0x8:
@@ -307,6 +333,9 @@ func thumb32ModifiedImmediate(first, second uint16) (thumbInstruction, bool) {
 			op = armasm.MOV
 		case 0x3:
 			op = armasm.MVN
+		}
+		if setFlags {
+			op += 16
 		}
 		return thumb32Set(14, op, thumb2Reg(uint16(rd)), imm(uint32(value))), true
 	}
@@ -483,6 +512,27 @@ func thumb32LoadStoreSingle(first, second uint16) (thumbInstruction, bool) {
 		memory := armasm.Mem{Base: thumb2Reg(uint16(rn)), Mode: armasm.AddrOffset, Offset: offset}
 		return thumb32Set(14, opcode, thumb2Reg(uint16(rd)), memory), true
 	}
+	if second&0x0800 != 0 && rn != 0x0f {
+		// T4 immediate form: 1 P U W imm8. P=1,W=0 is an offset access (U=1
+		// is the unprivileged LDRT family), P=1,W=1 pre-indexes and P=0,W=1
+		// post-indexes the base register.
+		offset := int16(second & 0xff)
+		if second&0x0200 == 0 {
+			offset = -offset
+		}
+		pre := second&0x0400 != 0
+		writeback := second&0x0100 != 0
+		memory := armasm.Mem{Base: thumb2Reg(uint16(rn)), Mode: armasm.AddrOffset, Offset: offset}
+		switch {
+		case pre && writeback:
+			memory.Mode = armasm.AddrPreIndex
+		case !pre && writeback:
+			memory.Mode = armasm.AddrPostIndex
+		case !pre:
+			return thumbInstruction{}, false
+		}
+		return thumb32Set(14, opcode, thumb2Reg(uint16(rd)), memory), true
+	}
 	// Register offset form: Rt in bits 15..12, Rm in bits 3..0, shift in 5..4.
 	shift := armasm.Shift(second >> 4 & 0x03)
 	count := uint8(second >> 6 & 0x03)
@@ -514,6 +564,11 @@ func thumb32RegisterOp(first, second uint16) (thumbInstruction, bool) {
 
 	switch op {
 	case 0x30:
+		// op2 (bits 7..4 of the second halfword) 0000 is MLA/MUL and 0001 is
+		// MLS, which subtracts the product from the accumulator.
+		if second&0x00f0 == 0x0010 {
+			return thumb32Set(14, armasm.MLS, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm)), thumb2Reg(uint16(ra))), true
+		}
 		// MLA or MUL: an accumulator of r15 marks the multiply.
 		if ra == 0x0f {
 			return thumb32Set(14, armasm.MUL, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm))), true

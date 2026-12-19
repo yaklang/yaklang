@@ -63,6 +63,9 @@ func formatInstruction(raw uint32, order binary.ByteOrder) string {
 func mnemonicText(ins instruction) string {
 	text := ins.inst.String()
 	name := normalize(opName(ins.inst.Op))
+	if simplified, ok := conditionalBranchText(ins); ok {
+		return simplified
+	}
 	switch name {
 	case "bclr":
 		// bclr 20, 0, 0 is blr; bclr 20, 1, 0 is blrl.
@@ -76,6 +79,54 @@ func mnemonicText(ins instruction) string {
 		return strings.Replace(text, "bcctr 20,", "bctr", 1)
 	}
 	return text
+}
+
+// conditionalBranchText renders BC with the extended mnemonic the assembler
+// prints (bgt, bne, bdnz, ...). The library spelling drops the mnemonic and
+// leaves only "12, Cond0GT, PC+0x334".
+func conditionalBranchText(ins instruction) (string, bool) {
+	if ins.undefined || ins.raw>>26 != 16 {
+		return "", false
+	}
+	bo := (ins.raw >> 21) & 0x1f
+	bi := (ins.raw >> 16) & 0x1f
+	displacement := int64(int16(uint16(ins.raw & 0xfffc)))
+	absolute := ins.raw&2 != 0
+	link := ins.raw&1 != 0
+	target := uint64(displacement)
+	if !absolute {
+		target = ins.address + uint64(displacement)
+	}
+	ignoreCondition := bo&0x10 != 0
+	noDecrement := bo&0x04 != 0
+	var name string
+	switch {
+	case ignoreCondition && noDecrement:
+		name = "b"
+	case ignoreCondition:
+		name = "bdnz"
+		if bo&0x02 != 0 {
+			name = "bdz"
+		}
+	case noDecrement:
+		names := [4]string{"lt", "gt", "eq", "so"}
+		if bo&0x08 == 0 {
+			names = [4]string{"ge", "le", "ne", "ns"}
+		}
+		name = "b" + names[bi&3]
+	default:
+		return "", false
+	}
+	if link {
+		name += "l"
+	}
+	if absolute {
+		name += "a"
+	}
+	if noDecrement && !ignoreCondition {
+		return fmt.Sprintf("%s cr%d, 0x%x", name, bi/4, target), true
+	}
+	return fmt.Sprintf("%s 0x%x", name, target), true
 }
 
 // disassemblyLines pairs each rendered line with the decoded instruction.

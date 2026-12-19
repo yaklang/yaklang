@@ -205,7 +205,7 @@ func (c *converter) emitVecIntrinsic(name string, instruction core.Instruction) 
 			return false
 		}
 		call.SetType(vec128SSAType())
-		c.values[instruction.Results[0].ID] = call
+		c.setVal(instruction.Results[0].ID, call)
 		c.anchor = call
 		return true
 	}
@@ -267,13 +267,13 @@ func (c *converter) emitVecIntrinsic(name string, instruction core.Instruction) 
 		switch spec.resultBits {
 		case 128:
 			call.SetType(vec128SSAType())
-			c.values[instruction.Results[0].ID] = call
+			c.setVal(instruction.Results[0].ID, call)
 		case 32:
 			call.SetType(c.typeFor(integerType(32)))
-			c.values[instruction.Results[0].ID] = call
+			c.setVal(instruction.Results[0].ID, call)
 		case 64:
 			call.SetType(c.typeFor(integerType(64)))
-			c.values[instruction.Results[0].ID] = call
+			c.setVal(instruction.Results[0].ID, call)
 		default:
 			c.setResult(instruction, call)
 		}

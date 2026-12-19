@@ -663,6 +663,9 @@ func (l *lifter) lea(ins instruction) {
 		l.unsupported(ins)
 		return
 	}
+	// LEA computes the effective address offset only; a segment override
+	// (the cs-prefixed multi-byte NOP `lea esi, cs:[esi+0]`) has no effect.
+	memory.Segment = 0
 	destinationBits := l.argBits(ins, args[0], l.profile.Bits)
 	destination, ok := l.place(ins, args[0], destinationBits)
 	if !ok {
@@ -1990,7 +1993,7 @@ func (l *lifter) address(ins instruction, memory x86asm.Mem) core.ValueID {
 	if result == 0 {
 		result = l.pointerConstant(ins.address, 0)
 	}
-	if memory.Segment != 0 {
+	if memory.Segment != 0 && !(l.profile.Mode != 16 && isFlatSegment(memory.Segment)) {
 		segment := strings.ToLower(memory.Segment.String())
 		name := "x86.segment." + segment
 		if canary := l.profile.Canary; canary.Kind == core.CanarySegment && canary.Register == segment {
@@ -2306,4 +2309,15 @@ func findPCThunks(blocks []block, relocations []core.Relocation, relocIdx *reloc
 		}
 	}
 	return result
+}
+
+// isFlatSegment reports whether a segment register has a zero base in the
+// 32-bit and 64-bit flat memory model used by Linux, macOS and Windows.
+// Only FS and GS carry a real base (thread-local storage).
+func isFlatSegment(segment x86asm.Reg) bool {
+	switch segment {
+	case x86asm.CS, x86asm.DS, x86asm.ES, x86asm.SS:
+		return true
+	}
+	return false
 }

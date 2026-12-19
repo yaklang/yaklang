@@ -3,6 +3,21 @@
 // explicit and easy to extend.
 package funcdefs
 
+import "strings"
+
+func init() {
+	for k, v := range posixFunctions {
+		if _, exists := cFunctions[k]; !exists {
+			cFunctions[k] = v
+		}
+	}
+	for k, v := range win32Functions {
+		if _, exists := cFunctions[k]; !exists {
+			cFunctions[k] = v
+		}
+	}
+}
+
 // Kind is a C-level type category.
 type Kind string
 
@@ -84,10 +99,56 @@ func (t Type) CType() string {
 	}
 }
 
-// Lookup returns a definition by C symbol name.
+// Lookup returns a definition by C symbol name after normalizing import
+// thunks (`__imp_`, `_imp__`, `imp.`, `DLL!`), ELF symbol versions (`@GLIBC_`),
+// and PE x86 stdcall (`@N`) or leading underscore decorations.
 func Lookup(name string) (Definition, bool) {
-	definition, ok := cFunctions[name]
-	return definition, ok
+	if name == "" {
+		return Definition{}, false
+	}
+	if definition, ok := cFunctions[name]; ok {
+		return definition, true
+	}
+	clean := normalizeSymbolName(name)
+	if clean != "" {
+		if definition, ok := cFunctions[clean]; ok {
+			return definition, true
+		}
+		if strings.HasPrefix(clean, "_") && !strings.HasPrefix(clean, "__") {
+			if definition, ok := cFunctions[clean[1:]]; ok {
+				return definition, true
+			}
+		}
+	}
+	return Definition{}, false
+}
+
+func normalizeSymbolName(name string) string {
+	s := strings.TrimSpace(name)
+	if bang := strings.IndexByte(s, '!'); bang >= 0 && bang+1 < len(s) {
+		s = s[bang+1:]
+	}
+	for {
+		switch {
+		case strings.HasPrefix(s, "__imp_"):
+			s = strings.TrimPrefix(s, "__imp_")
+		case strings.HasPrefix(s, "_imp__"):
+			s = strings.TrimPrefix(s, "_imp__")
+		case strings.HasPrefix(s, "imp."):
+			s = strings.TrimPrefix(s, "imp.")
+		default:
+			goto strippedPrefix
+		}
+	}
+strippedPrefix:
+	s = strings.TrimSuffix(s, "@plt")
+	s = strings.TrimSuffix(s, ".plt")
+	s = strings.TrimSuffix(s, ".abi0")
+	s = strings.TrimSuffix(s, ".abiinternal")
+	if at := strings.IndexByte(s, '@'); at > 0 {
+		s = s[:at]
+	}
+	return s
 }
 
 // All returns every registered C definition.

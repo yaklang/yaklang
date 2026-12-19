@@ -46,9 +46,12 @@ func isKnownNoReturnName(name string) bool {
 	switch name {
 	case "abort", "_abort",
 		"exit", "_exit", "_Exit", "quick_exit",
+		"ExitProcess", "ExitThread", "FatalAppExitA", "FatalAppExitW",
+		"_amsg_exit", "__fastfail", "__report_gsfailure",
 		"longjmp", "_longjmp", "siglongjmp", "__longjmp_chk", "__siglongjmp",
 		"__stack_chk_fail", "__stack_chk_fail_local",
-		"__assert_fail", "__assert_perror_fail", "__chk_fail",
+		"__assert_fail", "__assert_rtn", "__assert_perror_fail", "_assert", "_wassert",
+		"__chk_fail", "__fortify_fail",
 		"__cxa_throw", "__cxa_rethrow", "__cxa_call_unexpected",
 		"_Unwind_Resume", "_Unwind_Resume_or_Rethrow",
 		"_ZSt9terminatev", "__cxa_pure_virtual",

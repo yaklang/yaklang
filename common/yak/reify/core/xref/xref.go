@@ -15,8 +15,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -180,7 +182,25 @@ func Scan(ctx context.Context, artifact *core.Artifact, options Options) (*Resul
 	if interval <= 0 {
 		interval = 2 * time.Second
 	}
+	type discoverResult struct {
+		boundaries []core.FunctionBoundary
+		err        error
+	}
 	var boundaries []core.FunctionBoundary
+	var discCh chan discoverResult
+	var discOnce sync.Once
+	var cachedDisc discoverResult
+	ensureBoundaries := func() []core.FunctionBoundary {
+		if discCh != nil {
+			discOnce.Do(func() {
+				cachedDisc = <-discCh
+			})
+			if cachedDisc.err == nil && len(cachedDisc.boundaries) > 0 {
+				boundaries = cachedDisc.boundaries
+			}
+		}
+		return boundaries
+	}
 	var lastTick time.Time
 	lastPercent := -1
 	emit := func(phase string, done, total uint64, refs int, force bool) {
@@ -207,20 +227,33 @@ func Scan(ctx context.Context, artifact *core.Artifact, options Options) (*Resul
 			ElapsedMS: time.Since(started).Milliseconds(),
 		})
 	}
+	var execSections []core.Region
+	if artifact.Hints != nil {
+		execSections = artifact.Hints.ExecSections
+	}
+	var totalExec uint64
+	if !options.SkipInstructions {
+		for _, region := range execSections {
+			totalExec += region.Size
+		}
+	}
+	var discCtx context.Context
+	var cancelDisc context.CancelFunc
 	if options.Discover {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		emit("boundaries", 0, 0, 0, true)
-		discovered, _, err := asm2lowir.DiscoverContext(ctx, artifact, asm2lowir.WithAll())
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-		} else {
-			boundaries = discovered
+		discCtx, cancelDisc = context.WithCancel(ctx)
+		defer cancelDisc()
+		discOpts := []asm2lowir.Option{asm2lowir.WithAll()}
+		if totalExec >= 4<<20 {
+			discOpts = append(discOpts, asm2lowir.WithBudgetedDiscovery())
 		}
-		emit("boundaries", 1, 1, 0, true)
+		discCh = make(chan discoverResult, 1)
+		go func() {
+			discovered, _, err := asm2lowir.DiscoverContext(discCtx, artifact, discOpts...)
+			discCh <- discoverResult{boundaries: discovered, err: err}
+		}()
 	} else {
 		boundaries = options.Boundaries
 	}
@@ -259,18 +292,7 @@ func Scan(ctx context.Context, artifact *core.Artifact, options Options) (*Resul
 	if len(targets) > 0 {
 		targetFilter = targets
 	}
-	var execSections []core.Region
-	if artifact.Hints != nil {
-		execSections = artifact.Hints.ExecSections
-	}
-	var totalExec uint64
-	for _, region := range execSections {
-		totalExec += region.Size
-	}
 	var scannedExec uint64
-	if options.SkipInstructions {
-		totalExec = 0
-	}
 regionLoop:
 	for _, region := range execSections {
 		if options.SkipInstructions {
@@ -307,15 +329,24 @@ regionLoop:
 			result.Stats.ScannedSections++
 			result.Stats.ScannedBytes += window.Size
 			before := scannedExec
-			refs, err := scanRegionSafely(ctx, scanner, core.XrefRequest{
-				Target:  artifact.Target,
-				Address: window.Address,
-				Reader:  reader,
-				Targets: targetFilter,
-				Progress: func(done, total uint64) {
-					emit("exec", before+done, totalExec, len(result.Refs), false)
-				},
-			})
+			var refs []core.Xref
+			if window.Size >= 1<<20 && runtime.GOMAXPROCS(0) > 1 {
+				cutAddrs := collectCutAddresses(artifact, window, boundaries)
+				if len(cutAddrs) < 2 && isVariableWidthArch(artifact.Target.Architecture) {
+					cutAddrs = collectCutAddresses(artifact, window, ensureBoundaries())
+				}
+				refs, err = scanWindowParallel(ctx, scanner, artifact, window, reader, targetFilter, cutAddrs)
+			} else {
+				refs, err = scanRegionSafely(ctx, scanner, core.XrefRequest{
+					Target:  artifact.Target,
+					Address: window.Address,
+					Reader:  reader,
+					Targets: targetFilter,
+					Progress: func(done, total uint64) {
+						emit("exec", before+done, totalExec, len(result.Refs), false)
+					},
+				})
+			}
 			scannedExec += window.Size
 			emit("exec", scannedExec, totalExec, len(result.Refs), false)
 			if err != nil {
@@ -328,6 +359,10 @@ regionLoop:
 				})
 				continue
 			}
+			var bList []core.FunctionBoundary
+			if len(refs) > 0 {
+				bList = ensureBoundaries()
+			}
 			for _, ref := range refs {
 				entry := Ref{
 					From:        ref.From,
@@ -339,7 +374,7 @@ regionLoop:
 					Size:        ref.Size,
 					Confidence:  confidenceFor(ref.Kind),
 				}
-				if boundary, ok := boundaryAt(boundaries, ref.From); ok {
+				if boundary, ok := boundaryAt(bList, ref.From); ok {
 					entry.FuncAddress = boundary.Address
 					entry.FuncName = boundary.Name
 					entry.BoundarySource = boundary.Source
@@ -396,7 +431,7 @@ regionLoop:
 				entry.Instruction = "relocation " + relocation.Symbol
 			}
 			result.Stats.Relocations++
-			if boundary, ok := boundaryAt(boundaries, relocation.Address); ok {
+			if boundary, ok := boundaryAt(ensureBoundaries(), relocation.Address); ok {
 				entry.FuncAddress = boundary.Address
 				entry.FuncName = boundary.Name
 			}
@@ -515,17 +550,238 @@ regionLoop:
 		}
 		return result.Refs[i].To < result.Refs[j].To
 	})
+	if options.Discover && len(targets) > 0 && len(result.Refs) == 0 {
+		if cancelDisc != nil {
+			cancelDisc()
+		}
+	} else {
+		bList := ensureBoundaries()
+		result.Boundaries = bList
+		if cachedDisc.err != nil {
+			result.Diagnostics = append(result.Diagnostics, core.Diagnostic{
+				Code:    "xref-boundaries",
+				Message: cachedDisc.err.Error(),
+			})
+		}
+		result.Stats.Boundaries = len(bList)
+	}
 	if len(result.Refs) >= maxRefs {
 		result.Diagnostics = append(result.Diagnostics, core.Diagnostic{
 			Code:    "xref-limit",
 			Message: fmt.Sprintf("stopped after %d references", maxRefs),
 		})
 	}
-	result.Stats.Boundaries = len(boundaries)
 	result.Stats.Xrefs = len(result.Refs)
 	result.Stats.ElapsedMS = time.Since(started).Milliseconds()
 	emit("done", 1, 1, len(result.Refs), true)
 	return result, nil
+}
+
+func isVariableWidthArch(arch core.Architecture) bool {
+	switch arch {
+	case core.ArchAMD64, core.Arch386:
+		return true
+	}
+	return false
+}
+
+func fixedInsnAlign(arch core.Architecture) uint64 {
+	switch arch {
+	case core.ArchARM64, core.ArchARM, core.ArchPPC, core.ArchPPC64, core.ArchMIPS, core.ArchMIPS64, core.ArchLOONG64:
+		return 4
+	case core.ArchRISCV32, core.ArchRISCV64:
+		return 2
+	}
+	return 0
+}
+
+func collectCutAddresses(artifact *core.Artifact, window core.Region, boundaries []core.FunctionBoundary) []uint64 {
+	winStart := window.Address
+	winEnd := window.Address + window.Size
+	var addrs []uint64
+	if len(boundaries) > 0 {
+		for _, b := range boundaries {
+			if b.Address > winStart && b.Address < winEnd {
+				addrs = append(addrs, b.Address)
+			}
+		}
+	} else if artifact != nil {
+		if artifact.Hints != nil {
+			for _, a := range artifact.Hints.FunctionStarts {
+				if a > winStart && a < winEnd {
+					addrs = append(addrs, a)
+				}
+			}
+		}
+		if artifact.Image != nil {
+			for _, s := range artifact.Image.Symbols {
+				if s.Kind == sym.SymbolFunction && !s.Imported && s.Address > winStart && s.Address < winEnd {
+					addrs = append(addrs, s.Address)
+				}
+			}
+		}
+	}
+	if len(addrs) > 1 {
+		sort.Slice(addrs, func(i, j int) bool { return addrs[i] < addrs[j] })
+		out := addrs[:0]
+		for _, a := range addrs {
+			if len(out) == 0 || a != out[len(out)-1] {
+				out = append(out, a)
+			}
+		}
+		addrs = out
+	}
+	return addrs
+}
+
+func scanWindowParallel(
+	ctx context.Context,
+	scanner core.XrefScanner,
+	artifact *core.Artifact,
+	window core.Region,
+	reader *core.ByteReader,
+	targetFilter map[uint64]bool,
+	cutAddrs []uint64,
+) ([]core.Xref, error) {
+	chunkTarget := uint64(512 << 10)
+	if window.Size >= 4<<20 {
+		chunkTarget = 256 << 10
+	}
+	winStart := window.Address
+	winEnd := window.Address + window.Size
+	align := fixedInsnAlign(artifact.Target.Architecture)
+
+	type scanChunk struct {
+		start uint64
+		end   uint64
+	}
+	var chunks []scanChunk
+	cur := winStart
+	for cur < winEnd {
+		next := cur + chunkTarget
+		if next >= winEnd {
+			chunks = append(chunks, scanChunk{start: cur, end: winEnd})
+			break
+		}
+		chosen := next
+		if len(cutAddrs) > 0 {
+			pos := sort.Search(len(cutAddrs), func(i int) bool { return cutAddrs[i] >= next })
+			best := uint64(0)
+			if pos < len(cutAddrs) && cutAddrs[pos]-next <= 64<<10 && cutAddrs[pos] > cur {
+				best = cutAddrs[pos]
+			} else if pos > 0 && cutAddrs[pos-1] > cur && next-cutAddrs[pos-1] <= 64<<10 {
+				best = cutAddrs[pos-1]
+			}
+			if best != 0 {
+				chosen = best
+			} else if align > 1 {
+				chosen &^= (align - 1)
+			}
+		} else if align > 1 {
+			chosen &^= (align - 1)
+		}
+		if chosen <= cur {
+			chosen = next
+		}
+		if chosen > winEnd {
+			chosen = winEnd
+		}
+		chunks = append(chunks, scanChunk{start: cur, end: chosen})
+		cur = chosen
+	}
+	if len(chunks) <= 1 || (isVariableWidthArch(artifact.Target.Architecture) && len(cutAddrs) == 0) {
+		return scanRegionSafely(ctx, scanner, core.XrefRequest{
+			Target:  artifact.Target,
+			Address: window.Address,
+			Reader:  reader,
+			Targets: targetFilter,
+		})
+	}
+	data, err := reader.Bytes(0, window.Size)
+	if err != nil {
+		return nil, err
+	}
+	workers := runtime.GOMAXPROCS(0)
+	if workers > 16 {
+		workers = 16
+	}
+	if workers > len(chunks) {
+		workers = len(chunks)
+	}
+	results := make([][]core.Xref, len(chunks))
+	errs := make([]error, len(chunks))
+	var nextChunk int64 = -1
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for w := 0; w < workers; w++ {
+		go func() {
+			defer wg.Done()
+			for {
+				if err := ctx.Err(); err != nil {
+					return
+				}
+				mu.Lock()
+				nextChunk++
+				idx := int(nextChunk)
+				mu.Unlock()
+				if idx >= len(chunks) {
+					return
+				}
+				ch := chunks[idx]
+				relStart := int(ch.start - winStart)
+				relEnd := int(ch.end - winStart)
+				readEnd := relEnd
+				if ch.end < winEnd {
+					// Provide a small tail overlap for fixed-width or cross-seam decoding,
+					// filtering results strictly back to [ch.start, ch.end).
+					readEnd += 16
+					if readEnd > len(data) {
+						readEnd = len(data)
+					}
+				}
+				sliceData := data[relStart:readEnd]
+				cr, cerr := core.NewSliceReader(fmt.Sprintf("%s#chunk%d", artifact.Origin.Name, idx), sliceData)
+				if cerr != nil {
+					errs[idx] = cerr
+					continue
+				}
+				chunkRefs, rerr := scanRegionSafely(ctx, scanner, core.XrefRequest{
+					Target:  artifact.Target,
+					Address: ch.start,
+					Reader:  cr,
+					Targets: targetFilter,
+				})
+				if rerr != nil {
+					errs[idx] = rerr
+					continue
+				}
+				filtered := chunkRefs[:0]
+				for _, ref := range chunkRefs {
+					if ref.From >= ch.start && ref.From < ch.end {
+						filtered = append(filtered, ref)
+					}
+				}
+				results[idx] = filtered
+			}
+		}()
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	total := 0
+	for i := range chunks {
+		if errs[i] != nil {
+			return nil, errs[i]
+		}
+		total += len(results[i])
+	}
+	merged := make([]core.Xref, 0, total)
+	for i := range chunks {
+		merged = append(merged, results[i]...)
+	}
+	return merged, nil
 }
 
 func scanRegionSafely(ctx context.Context, scanner core.XrefScanner, request core.XrefRequest) (refs []core.Xref, err error) {

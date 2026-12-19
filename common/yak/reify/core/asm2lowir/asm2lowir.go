@@ -51,12 +51,18 @@ type Config struct {
 	// SkipInstructionBytes omits attaching raw instruction bytes when source
 	// mapping is disabled.
 	SkipInstructionBytes bool
+	// Budgeted disables the slow whole-image direct-call refinement pass when
+	// callers (such as xref) only need symbol/EH-frame/entry function starts.
+	Budgeted bool
 	// Context optionally cancels boundary discovery inside Discover/Parse.
 	Context context.Context
 }
 
 // Option customizes Parse.
 type Option func(*Config)
+
+// WithBudgetedDiscovery skips full direct-call boundary refinement during Discover.
+func WithBudgetedDiscovery() Option { return func(config *Config) { config.Budgeted = true } }
 
 // WithRegion decodes one address range.
 func WithRegion(region core.Region) Option { return func(config *Config) { config.Region = &region } }
@@ -700,7 +706,7 @@ func discover(ctx context.Context, artifact *core.Artifact, config Config) ([]co
 	if ctx != nil {
 		hints.Context = ctx
 	}
-	if config.MaxFunctions > 0 || config.MaxBytes > 0 {
+	if config.Budgeted || config.MaxFunctions > 0 || config.MaxBytes > 0 {
 		hints.Budgeted = true
 	}
 	if config.Function != "" {

@@ -78,6 +78,11 @@ func (Parser) DiscoverBoundaries(reader *core.ByteReader, hints core.BoundaryHin
 		if err := scanner.walkDirectCalls(); err != nil {
 			return core.BoundaryResult{}, err
 		}
+		if scanner.addCodePointerTargets() {
+			if err := scanner.walkDirectCalls(); err != nil {
+				return core.BoundaryResult{}, err
+			}
+		}
 	}
 	scanner.finishRanges()
 	if hints.Context != nil {
@@ -154,6 +159,166 @@ func (s *boundaryScanner) add(address, size uint64, name string, source core.Bou
 	}
 	s.index.Add(address)
 	return true
+}
+
+func (s *boundaryScanner) isInsideKnownFunction(address uint64) (uint64, uint64, bool) {
+	for _, entry := range s.entries {
+		if entry.Size > 0 && address >= entry.Address && address < entry.Address+entry.Size {
+			return entry.Address, entry.Size, true
+		}
+	}
+	return 0, 0, false
+}
+
+func (s *boundaryScanner) addCodePointerTargets() bool {
+	type adrpState struct {
+		valid  bool
+		page   uint64
+		offset int
+	}
+	added := false
+	for _, region := range s.hints.ExecSections {
+		data := s.regionData(&region)
+		if len(data) < 4 {
+			continue
+		}
+		limit := len(data) &^ 3
+		var adrp [31]adrpState
+		for offset := 0; offset+4 <= limit; offset += 4 {
+			if offset&0x3ff == 0 && s.hints.Context != nil && s.hints.Context.Err() != nil {
+				return added
+			}
+			pc := region.Address + uint64(offset)
+			raw := binary.LittleEndian.Uint32(data[offset : offset+4])
+			switch raw & 0x9F000000 {
+			case 0x90000000: // ADRP Xd, page
+				rd := int(raw & 0x1F)
+				imm21 := signExtendARM64((((raw>>5)&0x7FFFF)<<2)|((raw>>29)&0x3), 21)
+				page := uint64(int64(pc&^0xFFF) + (imm21 << 12))
+				if rd < len(adrp) {
+					adrp[rd] = adrpState{valid: true, page: page, offset: offset}
+				}
+				continue
+			case 0x10000000: // ADR Xd, target
+				rd := int(raw & 0x1F)
+				imm21 := signExtendARM64((((raw>>5)&0x7FFFF)<<2)|((raw>>29)&0x3), 21)
+				target := uint64(int64(pc) + imm21)
+				if rd < len(adrp) {
+					adrp[rd] = adrpState{}
+				}
+				if s.tryPromoteCodePointerTarget(pc, target) {
+					added = true
+				}
+				continue
+			}
+			// ADD Xd, Xn, #imm12{, LSL #12}
+			if raw&0xFF800000 == 0x91000000 {
+				rn := int((raw >> 5) & 0x1F)
+				rd := int(raw & 0x1F)
+				if rn < len(adrp) && adrp[rn].valid && (offset-adrp[rn].offset) <= 32*4 {
+					imm := uint64((raw >> 10) & 0xFFF)
+					if (raw>>22)&1 != 0 {
+						imm <<= 12
+					}
+					target := adrp[rn].page + imm
+					if s.tryPromoteCodePointerTarget(pc, target) {
+						added = true
+					}
+				}
+				if rd < len(adrp) {
+					adrp[rd] = adrpState{}
+				}
+				continue
+			}
+			// Reset ADRP state at unconditional control flow barriers.
+			switch raw & 0xFC000000 {
+			case 0x94000000, 0x14000000:
+				adrp = [31]adrpState{}
+				continue
+			}
+			if raw&0xFFFFFC1F == 0xD65F0000 || raw == 0xD65F03C0 {
+				adrp = [31]adrpState{}
+				continue
+			}
+			clobberADRP(raw, func(reg int) {
+				if reg >= 0 && reg < len(adrp) {
+					adrp[reg] = adrpState{}
+				}
+			})
+		}
+	}
+	return added
+}
+
+func (s *boundaryScanner) tryPromoteCodePointerTarget(pc, target uint64) bool {
+	if target%4 != 0 || target == pc || s.regionFor(target) == nil {
+		return false
+	}
+	if _, exists := s.entries[target]; exists {
+		return false
+	}
+	// Do not promote jump targets internal to the caller function.
+	if fStart, fSize, ok := s.isInsideKnownFunction(pc); ok {
+		if target >= fStart && target < fStart+fSize {
+			return false
+		}
+	}
+	if _, _, covered := s.isInsideKnownFunction(target); covered {
+		return false
+	}
+	if !s.looksLikeValidFunctionTarget(target) {
+		return false
+	}
+	return s.add(target, 0, "", core.BoundaryCall, priorityCall)
+}
+
+func (s *boundaryScanner) looksLikeValidFunctionTarget(start uint64) bool {
+	region := s.regionFor(start)
+	if region == nil {
+		return false
+	}
+	limit := region.Address + region.Size
+	if next := s.index.Next(start); next > start && next < limit {
+		limit = next
+	}
+	work := []uint64{start}
+	visited := make(map[uint64]bool, 32)
+	decoded := 0
+	sawTerm := false
+	for len(work) > 0 && decoded < 128 {
+		addr := work[len(work)-1]
+		work = work[:len(work)-1]
+		if addr < start || addr >= limit || visited[addr] {
+			continue
+		}
+		visited[addr] = true
+		raw, okRaw := s.rawWord(addr)
+		if !okRaw || raw == 0 || raw == 0xffffffff {
+			return false
+		}
+		if decoded == 0 && isARM64PrologueHint(raw) {
+			decoded++
+			work = append(work, addr+4)
+			continue
+		}
+		inst, ok := s.decode(addr)
+		if !ok {
+			return false
+		}
+		if decoded == 0 && (inst.Op == arm64asm.BRK || inst.Op == arm64asm.HLT) {
+			return false
+		}
+		decoded++
+		if isARM64BoundaryTerminator(inst) {
+			sawTerm = true
+			continue
+		}
+		if tgt, hasTgt := branchTarget(inst, addr); hasTgt && inst.Op != arm64asm.BL && tgt >= start && tgt < limit {
+			work = append(work, tgt)
+		}
+		work = append(work, addr+4)
+	}
+	return decoded >= 1 && sawTerm
 }
 
 func (s *boundaryScanner) addSymbols() {

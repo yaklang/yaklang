@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
+	"math/bits"
 	"runtime/debug"
 	"slices"
 	"sort"
@@ -22,6 +23,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowir2ssa/pass"
 	"github.com/yaklang/yaklang/common/yak/reify/core/ssamachine"
+	"github.com/yaklang/yaklang/common/yak/reify/core/symbol/funcdefs"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssairtext"
@@ -78,6 +80,10 @@ type Options struct {
 	// SimplifyPhis eliminates provably trivial PHIs and single-seed PHI cycles
 	// after backfilling (PERF-02B). Opt-in (default false).
 	SimplifyPhis bool
+	// NativeSelect defers provably pure OpSelect instructions in split-select
+	// and lowers them directly into pure SSA __reify_select calls instead of
+	// 3-block CFG diamonds + PHIs. Opt-in (default false).
+	NativeSelect bool
 	// IndexedMemory enables bucketed persistent interval indices and shared
 	// copy-on-write memory snapshots in memory dataflow and emission (PERF-03).
 	// Enabled by default after PERF-07 gate verification; pass WithIndexedMemory(false)
@@ -104,6 +110,12 @@ func WithLivenessPrune(enabled bool) Option {
 // SCC PHI elimination (PERF-02B).
 func WithSimplifyPhis(enabled bool) Option {
 	return func(options *Options) { options.SimplifyPhis = enabled }
+}
+
+// WithNativeSelect enables or disables pure OpSelect deferral in split-select
+// and native lowering to pure ternary SSA calls.
+func WithNativeSelect(enabled bool) Option {
+	return func(options *Options) { options.NativeSelect = enabled }
 }
 
 // WithIndexedMemory enables or disables bucketed interval indexing and shared
@@ -265,71 +277,77 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 		}
 	}
 	converter := &converter{
-		ctx:                     ctx,
-		program:                 program,
-		machine:                 machine,
-		skipInstructionSource:   settings.SkipInstructionSource,
-		pointer:                 pointer,
-		byteOrder:               ir.Target.ByteOrder,
-		disableMemoryForwarding: settings.DisableMemoryForwarding,
-		directIDF:               settings.DirectIDF,
-		livenessPrune:           settings.LivenessPrune,
-		simplifyPhis:            settings.SimplifyPhis,
-		indexedMemory:           settings.IndexedMemory,
-		facts:                   ir.Facts(),
-		pointerAt:               settings.PointerAt,
-		guardCFDispatches:       guardSet,
-		guardCFValues:           make(map[int64]bool),
-		internalArity:           make(map[string]int, len(ir.Functions)*2),
-		internalTotalArity:      make(map[string]int, len(ir.Functions)*2),
-		internalWin64Vararg:     make(map[string]bool, len(ir.Functions)),
-		internalClobbers:        make(map[string]uint32, len(ir.Functions)*2),
-		funcNameByAddr:          make(map[uint64]string, len(ir.Functions)),
-		win64StackArgs:          make(map[int64]ssa.Value),
-		types:                   make(map[core.ValueType]ssa.Type, 16),
-		signedTypes:             make(map[uint16]ssa.Type, 8),
-		blocks:                  make(map[core.BlockID]*ssa.BasicBlock),
-		values:                  make(map[core.ValueID]ssa.Value),
-		defs:                    make(map[core.ValueID]*core.Instruction),
-		variables:               make(map[string]*ssa.Variable),
-		memory:                  make(map[string]*ssa.Variable),
-		memoryNames:             make(map[string]string),
-		functions:               make(map[string]*ssa.Function),
-		flags:                   make(map[int64]flagInfo),
-		arguments:               make(map[string]bool),
-		loopHeaders:             make(map[core.BlockID]bool),
-		loopPhis:                make(map[core.BlockID]map[string]*ssa.Phi),
-		loopPhiOrder:            make(map[core.BlockID][]loopPhiRef),
-		loopPhiDone:             make(map[int64]bool),
-		headerStore:             make(map[core.BlockID]map[string]bool),
-		loopCarried:             make(map[core.BlockID][]string),
-		mergePhis:               make(map[core.BlockID]map[string]*ssa.Phi),
-		mergePhiOrder:           make(map[core.BlockID][]string),
-		blockOut:                make(map[core.BlockID]map[string]ssa.Value),
-		lowirBySSA:              make(map[int64]core.BlockID),
-		convertedBlocks:         make(map[core.BlockID]bool),
-		domOutCache:             make(map[domRegKey]ssa.Value),
-		undefined:               make(map[string]ssa.Value),
-		memoryReadIDs:           make(map[int64]bool),
-		scalarMemReadIDs:        make(map[int64]bool),
-		memoryValid:             make(map[string]bool),
-		memoryKind:              make(map[string]memorySlotKind),
-		memorySlotVal:           make(map[string]ssa.Value),
-		memBlockOut:             make(map[core.BlockID]memState),
-		memJoinInvalid:          make(map[core.BlockID]map[string]bool),
-		memJoinOther:            make(map[core.BlockID]bool),
-		memJoinFrame:            make(map[core.BlockID]bool),
-		memWritten:              make(map[string]bool),
-		frameValues:             make(map[ssa.Value]bool),
-		stackArgParams:          make(map[int64]ssa.Value),
-		spDerived:               make(map[ssa.Value]bool),
-		frameDerived:            make(map[ssa.Value]bool),
-		fpMasks:                 make(map[int64]ssa.Value),
-		fpMaskHalves:            make(map[int64]fpMaskHalf),
-		blockRetLive:            make(map[core.BlockID]retLiveness),
-		blockArgs:               make(map[core.BlockID]map[string]bool),
-		diagnostics:             make([]core.Diagnostic, 0),
-		stageObserver:           settings.StageObserver,
+		ctx:                        ctx,
+		program:                    program,
+		machine:                    machine,
+		skipInstructionSource:      settings.SkipInstructionSource,
+		pointer:                    pointer,
+		byteOrder:                  ir.Target.ByteOrder,
+		disableMemoryForwarding:    settings.DisableMemoryForwarding,
+		directIDF:                  settings.DirectIDF,
+		livenessPrune:              settings.LivenessPrune,
+		simplifyPhis:               settings.SimplifyPhis,
+		nativeSelect:               settings.NativeSelect,
+		indexedMemory:              settings.IndexedMemory,
+		facts:                      ir.Facts(),
+		pointerAt:                  settings.PointerAt,
+		guardCFDispatches:          guardSet,
+		guardCFValues:              make(map[int64]bool),
+		internalArity:              make(map[string]int, len(ir.Functions)*2),
+		internalTotalArity:         make(map[string]int, len(ir.Functions)*2),
+		internalWin64Vararg:        make(map[string]bool, len(ir.Functions)),
+		internalClobbers:           make(map[string]uint32, len(ir.Functions)*2),
+		internalWin64FloatMask:     make(map[string]uint8, len(ir.Functions)*2),
+		internalSysVFloatOnly:      make(map[string]int, len(ir.Functions)*2),
+		internalSysVMixedFloatMask: make(map[string]uint8, len(ir.Functions)*2),
+		callerContiguousArgs:       make(map[string]int, len(ir.Functions)*2),
+		funcNameByAddr:             make(map[uint64]string, len(ir.Functions)),
+		win64StackArgs:             make(map[int64]ssa.Value),
+		types:                      make(map[core.ValueType]ssa.Type, 16),
+		signedTypes:                make(map[uint16]ssa.Type, 8),
+		blocks:                     make(map[core.BlockID]*ssa.BasicBlock),
+		values:                     make(map[core.ValueID]ssa.Value),
+		defs:                       make(map[core.ValueID]*core.Instruction),
+		variables:                  make(map[string]*ssa.Variable),
+		memory:                     make(map[string]*ssa.Variable),
+		memoryNames:                make(map[string]string),
+		functions:                  make(map[string]*ssa.Function),
+		flags:                      make(map[int64]flagInfo),
+		loopHeaders:                make(map[core.BlockID]bool),
+		loopPhis:                   make(map[core.BlockID]map[string]*ssa.Phi),
+		loopPhiOrder:               make(map[core.BlockID][]loopPhiRef),
+		loopPhiDone:                make(map[int64]bool),
+		headerStore:                make(map[core.BlockID]map[string]bool),
+		loopCarried:                make(map[core.BlockID][]string),
+		mergePhis:                  make(map[core.BlockID]map[string]*ssa.Phi),
+		mergePhiOrder:              make(map[core.BlockID][]string),
+		blockOut:                   make(map[core.BlockID]map[string]ssa.Value),
+		lowirBySSA:                 make(map[int64]core.BlockID),
+		convertedBlocks:            make(map[core.BlockID]bool),
+		domOutCache:                make(map[domRegKey]ssa.Value),
+		undefined:                  make(map[string]ssa.Value),
+		memoryReadIDs:              make(map[int64]bool),
+		scalarMemReadIDs:           make(map[int64]bool),
+		memoryValid:                make(map[string]bool),
+		memoryKind:                 make(map[string]memorySlotKind),
+		memorySlotVal:              make(map[string]ssa.Value),
+		memBlockOut:                make(map[core.BlockID]memState),
+		memJoinInvalid:             make(map[core.BlockID]map[string]bool),
+		memJoinOther:               make(map[core.BlockID]bool),
+		memJoinFrame:               make(map[core.BlockID]bool),
+		memWritten:                 make(map[string]bool),
+		frameValues:                make(map[ssa.Value]bool),
+		stackArgParams:             make(map[int64]ssa.Value),
+		spDerived:                  make(map[ssa.Value]bool),
+		frameDerived:               make(map[ssa.Value]bool),
+		fpMasks:                    make(map[int64]ssa.Value),
+		fpMaskHalves:               make(map[int64]fpMaskHalf),
+		blockRetLive:               make(map[core.BlockID]retLiveness),
+		blockArgs:                  make(map[core.BlockID]uint32),
+		blockXMMArgs:               make(map[core.BlockID]uint8),
+		blockCalled:                make(map[core.BlockID]bool),
+		diagnostics:                make([]core.Diagnostic, 0),
+		stageObserver:              settings.StageObserver,
 	}
 	names := settings.LowIRPasses
 	if len(names) == 0 {
@@ -348,36 +366,67 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 				return nil, nil, nil, err
 			}
 		}
-		regArity, totalArity, win64Vararg, clobberMask, isLeaf := estimateFunctionArity(fn, ir.FactsFor(fn), pointer)
+		fnFacts := ir.FactsFor(fn)
+		regArity, totalArity, win64Vararg, clobberMask, isLeaf := estimateFunctionArity(fn, fnFacts, pointer)
+		win64FloatMask, sysvFloatOnly, sysvMixedFloatMask, floatMaxSlot := analyzeFunctionFloatABI(fn, fnFacts, pointer)
+		if floatMaxSlot > regArity {
+			regArity = floatMaxSlot
+		}
+		if regArity > totalArity {
+			totalArity = regArity
+		}
 		name := functionName(fn)
 		if fn.Address != 0 && name != "" {
 			converter.funcNameByAddr[fn.Address] = name
 		}
+		altName := ""
+		if fn.Address != 0 {
+			altName = fmt.Sprintf("sub_0x%x", fn.Address)
+		}
 		if isLeaf {
 			converter.internalClobbers[name] = clobberMask
-			if fn.Address != 0 {
-				converter.internalClobbers[fmt.Sprintf("sub_0x%x", fn.Address)] = clobberMask
+			if altName != "" {
+				converter.internalClobbers[altName] = clobberMask
 			}
 		}
 		if regArity > 0 {
 			converter.internalArity[name] = regArity
-			if fn.Address != 0 {
-				converter.internalArity[fmt.Sprintf("sub_0x%x", fn.Address)] = regArity
+			if altName != "" {
+				converter.internalArity[altName] = regArity
 			}
 		}
 		if totalArity > 0 {
 			converter.internalTotalArity[name] = totalArity
-			if fn.Address != 0 {
-				converter.internalTotalArity[fmt.Sprintf("sub_0x%x", fn.Address)] = totalArity
+			if altName != "" {
+				converter.internalTotalArity[altName] = totalArity
 			}
 		}
 		if win64Vararg {
 			converter.internalWin64Vararg[name] = true
-			if fn.Address != 0 {
-				converter.internalWin64Vararg[fmt.Sprintf("sub_0x%x", fn.Address)] = true
+			if altName != "" {
+				converter.internalWin64Vararg[altName] = true
+			}
+		}
+		if win64FloatMask != 0 {
+			converter.internalWin64FloatMask[name] = win64FloatMask
+			if altName != "" {
+				converter.internalWin64FloatMask[altName] = win64FloatMask
+			}
+		}
+		if sysvFloatOnly > 0 {
+			converter.internalSysVFloatOnly[name] = sysvFloatOnly
+			if altName != "" {
+				converter.internalSysVFloatOnly[altName] = sysvFloatOnly
+			}
+		}
+		if sysvMixedFloatMask != 0 {
+			converter.internalSysVMixedFloatMask[name] = sysvMixedFloatMask
+			if altName != "" {
+				converter.internalSysVMixedFloatMask[altName] = sysvMixedFloatMask
 			}
 		}
 	}
+	analyzeCallerContiguousArgs(ir.Functions, ir.Facts(), pointer, converter.funcNameByAddr, converter.internalClobbers, converter.callerContiguousArgs)
 	converted := make([]*ssa.Function, 0, len(ir.Functions))
 	convertedNames := make([]string, 0, len(ir.Functions))
 	for index := range ir.Functions {
@@ -392,10 +441,22 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 		if converter.stageObserver != nil {
 			converter.emitStageSnapshot(StageInitialLowIR, "", function)
 			for _, passName := range names {
-				if err := pass.ApplyContext(ctx, &function, facts, passName); err != nil {
+				if settings.NativeSelect && passName == "split-select" {
+					_ = pass.SplitSelectWithOptions(&function, pass.SplitSelectOptions{DeferPureSelect: true})
+				} else if err := pass.ApplyContext(ctx, &function, facts, passName); err != nil {
 					return nil, nil, nil, err
 				}
 				converter.emitStageSnapshot(StageAfterPass, passName, function)
+			}
+		} else if settings.NativeSelect {
+			for _, passName := range names {
+				if passName == "split-select" {
+					_ = pass.SplitSelectWithOptions(&function, pass.SplitSelectOptions{DeferPureSelect: true})
+					continue
+				}
+				if err := pass.ApplyContext(ctx, &function, facts, passName); err != nil {
+					return nil, nil, nil, err
+				}
 			}
 		} else {
 			if err := pass.ApplyContext(ctx, &function, facts, names...); err != nil {
@@ -633,6 +694,15 @@ type retLiveness struct {
 	lastIsFP    bool
 }
 
+type denseBlockState struct {
+	ssaBlock  *ssa.BasicBlock
+	retLive   retLiveness
+	args      uint32
+	xmmArgs   uint8
+	converted bool
+	called    bool
+}
+
 type converter struct {
 	ctx            context.Context
 	program        *ssa.Program
@@ -641,8 +711,10 @@ type converter struct {
 	builder        *ssa.FunctionBuilder
 	entry          *ssa.BasicBlock
 	blocks         map[core.BlockID]*ssa.BasicBlock
+	blockSlots     []denseBlockState
 	blockOrder     []core.BlockID
 	values         map[core.ValueID]ssa.Value
+	valSlots       []ssa.Value
 	defs           map[core.ValueID]*core.Instruction
 	defSlots       []*core.Instruction
 	variables      map[string]*ssa.Variable
@@ -652,7 +724,8 @@ type converter struct {
 	functions      map[string]*ssa.Function
 	funcNameByAddr map[uint64]string
 	flags          map[int64]flagInfo
-	arguments      map[string]bool
+	arguments      uint32
+	argRegBit      map[string]uint32
 	loopHeaders    map[core.BlockID]bool
 	loopPhis       map[core.BlockID]map[string]*ssa.Phi
 	// loopPhiOrder lists the phis of a header in creation order, which decides
@@ -683,6 +756,7 @@ type converter struct {
 	idf                   *idfTree
 	livenessPrune         bool
 	simplifyPhis          bool
+	nativeSelect          bool
 	regLive               *regLiveness
 	lastPhiOptStats       PhiSimplifyStats
 	current               core.BlockID
@@ -701,50 +775,58 @@ type converter struct {
 	// memoryCurrent holds the value of a slot whose last store stored a memory
 	// read. A read is an undefined value, and YakSSA deletes it when the slot's
 	// variable is overwritten, so the slot value lives here instead.
-	memoryCurrent           map[string]ssa.Value
-	memorySlotVal           map[string]ssa.Value
-	memorySlotWidth         map[string]int64
-	memorySlotInterval      map[string]slotInterval
-	fixedFrameMemo          map[core.ValueID]bool
-	constCoreMemo           map[core.ValueID]bool
-	staticFrameMemo         map[core.ValueID]staticFrameResult
-	frameOffMemo            map[int64]frameOffMemoEntry
-	derivedMemMemo          map[int64]bool
-	flagJoinInvalid         map[core.BlockID]bool
-	joinFlagConds           []string
-	entryParamOfReg         map[string]int64
-	loopMemBackOut          map[core.BlockID]map[string]ssa.Value
-	ownedSSAValues          map[int64]bool
-	validFrame              map[string]struct{}
-	validConst              map[string]struct{}
-	validOther              map[string]struct{}
-	domChildRem             map[core.BlockID]int
-	memBaseSnap             *memState
-	memBlockOut             map[core.BlockID]memState
-	indexedMemory           bool
-	curMemSnap              memSnapV2
-	memBlockOutV2           map[core.BlockID]memSnapV2
-	memStats                memPerfStats
-	memJoinInvalid          map[core.BlockID]map[string]bool
-	memJoinOther            map[core.BlockID]bool
-	memJoinFrame            map[core.BlockID]bool
-	memWritten              map[string]bool
-	frameAddressEscapes     bool
-	spRedefined             bool
-	byteOrder               core.ByteOrder
-	disableMemoryForwarding bool
-	memDF                   *memoryDataflow
-	staticFrameValOff       map[core.ValueID]int64
-	memStoreValBySource     map[memSourceID]ssa.Value
-	currentInstIdx          int
-	guardCFDispatches       map[uint64]bool
-	guardCFValues           map[int64]bool
-	internalArity           map[string]int
-	internalTotalArity      map[string]int
-	internalWin64Vararg     map[string]bool
-	internalClobbers        map[string]uint32
-	win64StackArgs          map[int64]ssa.Value
-	dynamicStackVals        map[int64]bool
+	memoryCurrent              map[string]ssa.Value
+	memorySlotVal              map[string]ssa.Value
+	memorySlotWidth            map[string]int64
+	memorySlotInterval         map[string]slotInterval
+	fixedFrameMemo             map[core.ValueID]bool
+	constCoreMemo              map[core.ValueID]bool
+	staticFrameMemo            map[core.ValueID]staticFrameResult
+	frameOffMemo               map[int64]frameOffMemoEntry
+	derivedMemMemo             map[int64]bool
+	flagJoinInvalid            map[core.BlockID]bool
+	joinFlagConds              []string
+	entryParamOfReg            map[string]int64
+	loopMemBackOut             map[core.BlockID]map[string]ssa.Value
+	ownedSSAValues             map[int64]bool
+	validFrame                 map[string]struct{}
+	validConst                 map[string]struct{}
+	validOther                 map[string]struct{}
+	domChildRem                map[core.BlockID]int
+	memBaseSnap                *memState
+	memBlockOut                map[core.BlockID]memState
+	indexedMemory              bool
+	curMemSnap                 memSnapV2
+	memBlockOutV2              map[core.BlockID]memSnapV2
+	memStats                   memPerfStats
+	memJoinInvalid             map[core.BlockID]map[string]bool
+	memJoinOther               map[core.BlockID]bool
+	memJoinFrame               map[core.BlockID]bool
+	memWritten                 map[string]bool
+	frameAddressEscapes        bool
+	spRedefined                bool
+	byteOrder                  core.ByteOrder
+	disableMemoryForwarding    bool
+	memDF                      *memoryDataflow
+	staticFrameValOff          map[core.ValueID]int64
+	memStoreValBySource        map[memSourceID]ssa.Value
+	currentInstIdx             int
+	guardCFDispatches          map[uint64]bool
+	guardCFValues              map[int64]bool
+	internalArity              map[string]int
+	internalTotalArity         map[string]int
+	internalWin64Vararg        map[string]bool
+	internalClobbers           map[string]uint32
+	internalWin64FloatMask     map[string]uint8
+	internalSysVFloatOnly      map[string]int
+	internalSysVMixedFloatMask map[string]uint8
+	callerContiguousArgs       map[string]int
+	xmmArguments               uint8
+	blockXMMArgs               map[core.BlockID]uint8
+	calledInPath               bool
+	blockCalled                map[core.BlockID]bool
+	win64StackArgs             map[int64]ssa.Value
+	dynamicStackVals           map[int64]bool
 	// stackStores collects the values a cdecl caller stores for its arguments.
 	stackStores []ssa.Value
 	// frameParam is the entry stack pointer. A positive frame offset is a
@@ -778,7 +860,7 @@ type converter struct {
 	fpMasks             map[int64]ssa.Value
 	fpMaskHalves        map[int64]fpMaskHalf
 	blockRetLive        map[core.BlockID]retLiveness
-	blockArgs           map[core.BlockID]map[string]bool
+	blockArgs           map[core.BlockID]uint32
 	retLive             retLiveness
 	hasFPArg0           bool
 	hasVecOps           bool
@@ -839,6 +921,23 @@ func (c *converter) convertFunction(function core.Function) error {
 	}
 	c.hasVecOps = functionHasVecOps(function)
 
+	var maxBlockID core.BlockID
+	for i := range view.Blocks {
+		if view.Blocks[i].ID > maxBlockID {
+			maxBlockID = view.Blocks[i].ID
+		}
+	}
+	if maxBlockID > 0 && int(maxBlockID) <= len(view.Blocks)*4+64 && maxBlockID < 1_000_000 {
+		n := int(maxBlockID) + 1
+		if cap(c.blockSlots) >= n && cap(c.blockSlots) <= n*4+4096 {
+			c.blockSlots = c.blockSlots[:n]
+			clear(c.blockSlots)
+		} else {
+			c.blockSlots = make([]denseBlockState, n)
+		}
+	} else {
+		c.blockSlots = nil
+	}
 	for index, block := range view.Blocks {
 		if index&255 == 0 && c.ctx != nil {
 			if err := c.ctx.Err(); err != nil {
@@ -855,12 +954,15 @@ func (c *converter) convertFunction(function core.Function) error {
 			return fmt.Errorf("lowir2ssa: cannot create block b%d", block.ID)
 		}
 		c.blocks[block.ID] = ssaBlock
+		if block.ID > 0 && int(block.ID) < len(c.blockSlots) {
+			c.blockSlots[block.ID].ssaBlock = ssaBlock
+		}
 		c.blockOrder = append(c.blockOrder, block.ID)
 	}
 	// The block ids are stable only after every block exists, so the reverse map is
 	// built here rather than inside the creation loop.
 	for _, block := range view.Blocks {
-		if ssaBlock := c.blocks[block.ID]; ssaBlock != nil {
+		if ssaBlock, ok := c.getBlock(block.ID); ok {
 			c.lowirBySSA[ssaBlock.GetId()] = block.ID
 		}
 	}
@@ -888,8 +990,28 @@ func (c *converter) convertFunction(function core.Function) error {
 		} else {
 			c.defSlots = make([]*core.Instruction, n)
 		}
+		if cap(c.valSlots) >= n && cap(c.valSlots) <= n*4+4096 {
+			c.valSlots = c.valSlots[:n]
+			clear(c.valSlots)
+		} else {
+			c.valSlots = make([]ssa.Value, n)
+		}
 	} else {
 		c.defSlots = nil
+		c.valSlots = nil
+	}
+	if c.argRegBit == nil && len(c.facts.Registers.Arguments) > 0 {
+		c.argRegBit = make(map[string]uint32, len(c.facts.Registers.Arguments)*2)
+		for i, arg := range c.facts.Registers.Arguments {
+			if i >= 32 {
+				break
+			}
+			bit := uint32(1) << uint(i)
+			canon := c.registerView(arg, 0).canonical
+			if canon != "" {
+				c.argRegBit[canon] |= bit
+			}
+		}
 	}
 	for idx := range view.Blocks {
 		if idx&255 == 0 && c.ctx != nil {
@@ -955,16 +1077,17 @@ func (c *converter) convertFunction(function core.Function) error {
 			return err
 		}
 	}
-	for blockIdx, block := range view.Blocks {
+	for blockIdx := range view.Blocks {
 		if blockIdx&63 == 0 && c.ctx != nil {
 			if err := c.ctx.Err(); err != nil {
 				return err
 			}
 		}
+		block := &view.Blocks[blockIdx]
 		if err := c.convertBlock(block); err != nil {
 			return err
 		}
-		c.convertedBlocks[block.ID] = true
+		c.markConverted(block.ID)
 	}
 	if err := c.cfg.verifyActualPreds(c.blocks, c.lowirBySSA); err != nil {
 		c.addDiagnostic("lowir2ssa-cfg-mismatch", fmt.Sprintf("function %s: %v", name, err))
@@ -1018,8 +1141,10 @@ func resetMap[K comparable, V any](m map[K]V) map[K]V {
 
 func (c *converter) resetFunctionState() {
 	c.blocks = resetMap(c.blocks)
+	c.blockSlots = c.blockSlots[:0]
 	c.blockOrder = c.blockOrder[:0]
 	c.values = resetMap(c.values)
+	c.valSlots = c.valSlots[:0]
 	c.defs = resetMap(c.defs)
 	c.defSlots = c.defSlots[:0]
 	if c.keyer == nil {
@@ -1037,7 +1162,8 @@ func (c *converter) resetFunctionState() {
 	c.memoryIndex = 0
 	c.functions = resetMap(c.functions)
 	c.flags = resetMap(c.flags)
-	c.arguments = resetMap(c.arguments)
+	c.arguments = 0
+	c.xmmArguments = 0
 	c.loopHeaders = resetMap(c.loopHeaders)
 	c.loopPhis = resetMap(c.loopPhis)
 	c.loopPhiOrder = resetMap(c.loopPhiOrder)
@@ -1103,6 +1229,9 @@ func (c *converter) resetFunctionState() {
 	c.fpMaskHalves = resetMap(c.fpMaskHalves)
 	c.blockRetLive = resetMap(c.blockRetLive)
 	c.blockArgs = resetMap(c.blockArgs)
+	c.blockXMMArgs = resetMap(c.blockXMMArgs)
+	c.blockCalled = resetMap(c.blockCalled)
+	c.calledInPath = false
 	c.retLive = retLiveness{}
 	c.hasFPArg0 = false
 	c.hasVecOps = false
@@ -1402,6 +1531,9 @@ func (c *converter) bindParameters() {
 				parameter.SetType(c.typeFor(ft))
 				c.function.Params = append(c.function.Params, parameter.GetId())
 				c.assignRegister(xmmName, parameter)
+				if canon := c.registerView(xmmName, 0).canonical; canon != "" {
+					c.entryParamOfReg[canon] = parameter.GetId()
+				}
 				if i == 0 {
 					c.hasFPArg0 = true
 				}
@@ -1422,6 +1554,9 @@ func (c *converter) bindParameters() {
 				parameter.SetType(c.typeFor(ft))
 				c.function.Params = append(c.function.Params, parameter.GetId())
 				c.assignRegister(xmmName, parameter)
+				if canon := c.registerView(xmmName, 0).canonical; canon != "" {
+					c.entryParamOfReg[canon] = parameter.GetId()
+				}
 				if i == 0 {
 					c.hasFPArg0 = true
 				}
@@ -1471,10 +1606,14 @@ func (c *converter) bindParameters() {
 // Accepts both typed scalar float reads (addsd/mulsd/movsd) and register-copy
 // reads (movapd/movaps), preferring any explicit scalar float width observed.
 func (c *converter) detectEntryFloatArgs() map[string]core.ValueType {
-	if c.facts.Registers.Naming != core.RegisterNamingX86 {
+	return analyzeEntryFloatArgs(c.sourceFunction, c.facts)
+}
+
+func analyzeEntryFloatArgs(fn core.Function, facts core.ArchFacts) map[string]core.ValueType {
+	if facts.Registers.Naming != core.RegisterNamingX86 {
 		return nil
 	}
-	argRegs := c.argumentRegisters()
+	argRegs := facts.Registers.Arguments
 	maxReg := 7
 	if len(argRegs) == 4 && strings.EqualFold(argRegs[0], "rcx") {
 		maxReg = 3
@@ -1489,7 +1628,7 @@ func (c *converter) detectEntryFloatArgs() map[string]core.ValueType {
 	written := make(map[string]bool)
 	live := make(map[string]core.ValueType)
 	fallback := make(map[string]bool)
-	for _, block := range c.sourceFunction.Blocks {
+	for _, block := range fn.Blocks {
 		for _, inst := range block.Instructions {
 			switch inst.Kind {
 			case core.OpReadRegister:
@@ -1524,7 +1663,7 @@ func (c *converter) detectEntryFloatArgs() map[string]core.ValueType {
 	// Only promote non-float XMM reads (like movapd reg-to-reg) when the function
 	// actually performs floating-point arithmetic, avoiding false positives on
 	// pure integer SIMD/memcpy functions that use xmm0..xmm3 as byte scratch.
-	if len(fallback) > 0 && c.functionHasFloatOps() {
+	if len(fallback) > 0 && functionHasFloatOps(fn) {
 		defaultBits := uint16(64)
 		for _, ft := range live {
 			if ft.Bits == 32 || ft.Bits == 64 {
@@ -1541,8 +1680,8 @@ func (c *converter) detectEntryFloatArgs() map[string]core.ValueType {
 	return live
 }
 
-func (c *converter) functionHasFloatOps() bool {
-	for _, block := range c.sourceFunction.Blocks {
+func functionHasFloatOps(fn core.Function) bool {
+	for _, block := range fn.Blocks {
 		for _, inst := range block.Instructions {
 			switch inst.Kind {
 			case core.OpReadRegister, core.OpWriteRegister:
@@ -1570,22 +1709,30 @@ func (c *converter) functionHasFloatOps() bool {
 // detectEntryIntArgs reports which canonical integer argument registers are read
 // before being written in the function.
 func (c *converter) detectEntryIntArgs(argRegs []string) map[string]bool {
+	return analyzeEntryIntArgs(c.sourceFunction, c.facts, argRegs)
+}
+
+func analyzeEntryIntArgs(fn core.Function, facts core.ArchFacts, argRegs []string) map[string]bool {
 	want := make(map[string]bool, len(argRegs))
 	for _, name := range argRegs {
-		if canon := c.registerView(name, 0).canonical; canon != "" {
+		if canon := registerViewFor(name, 0, facts.Registers).canonical; canon != "" {
 			want[canon] = true
 		}
 	}
 	written := make(map[string]bool, len(argRegs))
 	live := make(map[string]bool, len(argRegs))
-	for _, block := range c.sourceFunction.Blocks {
+	for _, block := range fn.Blocks {
+		deadReads := zeroIdiomDeadReads(block)
 		for _, inst := range block.Instructions {
 			switch inst.Kind {
 			case core.OpReadRegister:
 				if len(inst.Operands) == 0 {
 					continue
 				}
-				canon := c.registerView(inst.Operands[0].Name, inst.Operands[0].Type.Bits).canonical
+				if len(inst.Results) == 1 && deadReads[inst.Results[0].ID] {
+					continue
+				}
+				canon := registerViewFor(inst.Operands[0].Name, inst.Operands[0].Type.Bits, facts.Registers).canonical
 				if want[canon] && !written[canon] {
 					live[canon] = true
 				}
@@ -1593,7 +1740,7 @@ func (c *converter) detectEntryIntArgs(argRegs []string) map[string]bool {
 				if len(inst.Operands) == 0 {
 					continue
 				}
-				canon := c.registerView(inst.Operands[0].Name, inst.Operands[0].Type.Bits).canonical
+				canon := registerViewFor(inst.Operands[0].Name, inst.Operands[0].Type.Bits, facts.Registers).canonical
 				if want[canon] {
 					written[canon] = true
 				}
@@ -1601,6 +1748,70 @@ func (c *converter) detectEntryIntArgs(argRegs []string) map[string]bool {
 		}
 	}
 	return live
+}
+
+// zeroIdiomDeadReads identifies OpReadRegister results fed only into hardware
+// zeroing idioms (xor reg, reg; sub reg, reg) before foldZeroIdioms runs, so
+// pre-pass arity and Win64 float-mask analyses agree with post-pass parameter
+// detection.
+func zeroIdiomDeadReads(block core.Block) map[core.ValueID]bool {
+	hasCandidate := false
+	for i := range block.Instructions {
+		inst := &block.Instructions[i]
+		if (inst.Kind == core.OpXor || inst.Kind == core.OpSub) &&
+			len(inst.Results) == 1 && len(inst.Operands) == 2 &&
+			inst.Operands[0].Kind == core.OperandValue && inst.Operands[1].Kind == core.OperandValue {
+			hasCandidate = true
+			break
+		}
+	}
+	if !hasCandidate {
+		return nil
+	}
+	type regRead struct {
+		reg     string
+		bits    uint16
+		address uint64
+	}
+	reads := make(map[core.ValueID]regRead)
+	var dead map[core.ValueID]bool
+	for i := range block.Instructions {
+		inst := &block.Instructions[i]
+		if inst.Kind == core.OpReadRegister && len(inst.Results) == 1 && len(inst.Operands) == 1 && inst.Operands[0].Kind == core.OperandRegister {
+			reads[inst.Results[0].ID] = regRead{
+				reg:     inst.Operands[0].Name,
+				bits:    inst.Results[0].Type.Bits,
+				address: inst.Address,
+			}
+			continue
+		}
+		if (inst.Kind == core.OpXor || inst.Kind == core.OpSub) &&
+			len(inst.Results) == 1 && len(inst.Operands) == 2 &&
+			inst.Operands[0].Kind == core.OperandValue && inst.Operands[1].Kind == core.OperandValue {
+			lhsID := inst.Operands[0].Value
+			rhsID := inst.Operands[1].Value
+			same := lhsID == rhsID
+			if !same {
+				lr, okL := reads[lhsID]
+				rr, okR := reads[rhsID]
+				if okL && okR && lr.reg == rr.reg && lr.bits == rr.bits && lr.address == inst.Address && rr.address == inst.Address {
+					same = true
+				}
+			}
+			if same {
+				if dead == nil {
+					dead = make(map[core.ValueID]bool, 4)
+				}
+				if _, isRead := reads[lhsID]; isRead {
+					dead[lhsID] = true
+				}
+				if _, isRead := reads[rhsID]; isRead {
+					dead[rhsID] = true
+				}
+			}
+		}
+	}
+	return dead
 }
 
 // entryRegisters lists the frame registers that start with ABI-defined values.
@@ -1620,8 +1831,100 @@ func (c *converter) returnRegister() string {
 	return c.facts.Registers.Return
 }
 
-func (c *converter) convertBlock(block core.Block) error {
-	ssaBlock, ok := c.blocks[block.ID]
+func (c *converter) getVal(id core.ValueID) (ssa.Value, bool) {
+	if id > 0 && int(id) < len(c.valSlots) {
+		v := c.valSlots[id]
+		return v, v != nil
+	}
+	v, ok := c.values[id]
+	return v, ok && v != nil
+}
+
+func (c *converter) val(id core.ValueID) ssa.Value {
+	if id > 0 && int(id) < len(c.valSlots) {
+		return c.valSlots[id]
+	}
+	return c.values[id]
+}
+
+func (c *converter) setVal(id core.ValueID, v ssa.Value) {
+	if id > 0 && int(id) < len(c.valSlots) {
+		c.valSlots[id] = v
+		return
+	}
+	c.values[id] = v
+}
+
+func (c *converter) getBlock(id core.BlockID) (*ssa.BasicBlock, bool) {
+	if id > 0 && int(id) < len(c.blockSlots) {
+		b := c.blockSlots[id].ssaBlock
+		return b, b != nil
+	}
+	b, ok := c.blocks[id]
+	return b, ok && b != nil
+}
+
+func (c *converter) isConverted(id core.BlockID) bool {
+	if id > 0 && int(id) < len(c.blockSlots) {
+		return c.blockSlots[id].converted
+	}
+	return c.convertedBlocks[id]
+}
+
+func (c *converter) markConverted(id core.BlockID) {
+	if id > 0 && int(id) < len(c.blockSlots) {
+		c.blockSlots[id].converted = true
+		return
+	}
+	c.convertedBlocks[id] = true
+}
+
+func (c *converter) getBlockRetLive(id core.BlockID) retLiveness {
+	if id > 0 && int(id) < len(c.blockSlots) {
+		return c.blockSlots[id].retLive
+	}
+	return c.blockRetLive[id]
+}
+
+func (c *converter) getBlockArgs(id core.BlockID) uint32 {
+	if id > 0 && int(id) < len(c.blockSlots) {
+		return c.blockSlots[id].args
+	}
+	return c.blockArgs[id]
+}
+
+func (c *converter) getBlockXMMArgs(id core.BlockID) uint8 {
+	if id > 0 && int(id) < len(c.blockSlots) {
+		return c.blockSlots[id].xmmArgs
+	}
+	return c.blockXMMArgs[id]
+}
+
+func (c *converter) getBlockCalled(id core.BlockID) bool {
+	if id > 0 && int(id) < len(c.blockSlots) {
+		return c.blockSlots[id].called
+	}
+	return c.blockCalled[id]
+}
+
+func (c *converter) finishBlockState(blockID core.BlockID) {
+	if blockID > 0 && int(blockID) < len(c.blockSlots) {
+		st := &c.blockSlots[blockID]
+		st.retLive = c.retLive
+		st.args = c.arguments
+		st.xmmArgs = c.xmmArguments
+		st.called = c.calledInPath
+	} else {
+		c.blockRetLive[blockID] = c.retLive
+		c.blockArgs[blockID] = c.arguments
+		c.blockXMMArgs[blockID] = c.xmmArguments
+		c.blockCalled[blockID] = c.calledInPath
+	}
+	c.leaveBlockMemory(blockID)
+}
+
+func (c *converter) convertBlock(block *core.Block) error {
+	ssaBlock, ok := c.getBlock(block.ID)
 	if !ok {
 		return fmt.Errorf("lowir2ssa: block b%d is missing", block.ID)
 	}
@@ -1630,29 +1933,22 @@ func (c *converter) convertBlock(block core.Block) error {
 	c.anchor = nil
 	c.retLive = c.initialBlockRetLive(block.ID)
 	c.arguments = c.initialBlockArguments(block.ID)
-	defer func() {
-		c.blockRetLive[block.ID] = c.retLive
-		snap := make(map[string]bool, len(c.arguments))
-		for k, v := range c.arguments {
-			if v {
-				snap[k] = true
-			}
-		}
-		c.blockArgs[block.ID] = snap
-	}()
+	c.xmmArguments = c.initialBlockXMMArguments(block.ID)
+	c.calledInPath = c.initialBlockCalled(block.ID)
 	c.enterBlockMemory(block.ID)
-	defer c.leaveBlockMemory(block.ID)
 	clear(c.win64StackArgs)
 	c.prepareLoopPhis(block.ID)
-	for instIdx, instruction := range block.Instructions {
+	for instIdx := range block.Instructions {
+		instruction := &block.Instructions[instIdx]
 		if err := c.ctx.Err(); err != nil {
+			c.finishBlockState(block.ID)
 			return err
 		}
 		c.currentInstIdx = instIdx
 		before := len(ssaBlock.Insts)
-		c.convertInstruction(instruction)
+		c.convertInstruction(*instruction)
 		if c.machine != nil && !c.skipInstructionSource {
-			location := core.LocationOf(instruction)
+			location := core.LocationOf(*instruction)
 			if location.ID == 0 || location.Size == 0 || len(location.Bytes) == 0 {
 				location = c.sourceByAddress[instruction.Address]
 			}
@@ -1675,15 +1971,17 @@ func (c *converter) convertBlock(block core.Block) error {
 		switch instruction.Kind {
 		case core.OpJump, core.OpBranch, core.OpSwitch, core.OpReturn, core.OpTrap:
 			c.builder.EmitReturn(nil)
-			c.fillLoopCarried(block)
+			c.fillLoopCarried(*block)
+			c.finishBlockState(block.ID)
 			return nil
 		}
 	}
-	c.fillLoopCarried(block)
+	c.fillLoopCarried(*block)
 	// A malformed or truncated LowIR block may have no terminator. Preserve a
 	// complete CFG by closing it with an empty return; terminated blocks ignore
 	// this call.
 	c.builder.EmitReturn(nil)
+	c.finishBlockState(block.ID)
 	return nil
 }
 
@@ -1715,6 +2013,19 @@ func (c *converter) convertInstruction(instruction core.Instruction) {
 	case core.OpPhi:
 		c.emitPhi(instruction)
 	case core.OpSelect:
+		if c.nativeSelect && len(instruction.Operands) >= 3 && len(instruction.Results) > 0 {
+			cond := c.operandValue(instruction.Operands[0])
+			tVal := c.operandValue(instruction.Operands[1])
+			fVal := c.operandValue(instruction.Operands[2])
+			if cond != nil && tVal != nil && fVal != nil {
+				call := c.builder.EmitCall(c.builder.NewCall(c.externFunction("__reify_select"), []ssa.Value{cond, tVal, fVal}))
+				if call != nil {
+					call.SetType(c.typeFor(instruction.Results[0].Type))
+					c.setResult(instruction, call)
+					return
+				}
+			}
+		}
 		// The split-select pass rewrites a conditional move into control flow, so a
 		// select that reaches the conversion was not split.
 		c.addDiagnostic("lowir2ssa-unexpected-select", fmt.Sprintf("select at 0x%x was not split into control flow", instruction.Address))
@@ -1860,7 +2171,7 @@ func (c *converter) emitBinary(instruction core.Instruction, op ssa.BinaryOpcode
 					sel.SetType(falseVal.GetType())
 				}
 				if len(instruction.Results) > 0 {
-					c.values[instruction.Results[0].ID] = sel
+					c.setVal(instruction.Results[0].ID, sel)
 				}
 				return
 			}
@@ -1894,7 +2205,7 @@ func (c *converter) emitBinary(instruction core.Instruction, op ssa.BinaryOpcode
 				call.SetType(fpType)
 			}
 			if len(instruction.Results) > 0 {
-				c.values[instruction.Results[0].ID] = call
+				c.setVal(instruction.Results[0].ID, call)
 			}
 			return
 		}
@@ -2015,7 +2326,7 @@ func (c *converter) emitRegisterRead(instruction core.Instruction) {
 				if isVectorRegName(view.canonical) && len(instruction.Results) > 0 {
 					vt := value.GetType()
 					if isVec128SSAType(vt) || (instruction.Results[0].Type.Kind != core.TypeFloat && (isFloatSSAType(vt) || (vt != nil && vt.GetTypeKind() == ssa.BooleanTypeKind) || c.fpMasks[value.GetId()] != nil)) {
-						c.values[instruction.Results[0].ID] = value
+						c.setVal(instruction.Results[0].ID, value)
 						return
 					}
 				}
@@ -2049,7 +2360,7 @@ func (c *converter) emitRegisterRead(instruction core.Instruction) {
 	if isVectorRegName(view.canonical) && len(instruction.Results) > 0 {
 		vt := value.GetType()
 		if isVec128SSAType(vt) || (instruction.Results[0].Type.Kind != core.TypeFloat && (isFloatSSAType(vt) || (vt != nil && vt.GetTypeKind() == ssa.BooleanTypeKind) || c.fpMasks[value.GetId()] != nil)) {
-			c.values[instruction.Results[0].ID] = value
+			c.setVal(instruction.Results[0].ID, value)
 			return
 		}
 	}
@@ -2188,8 +2499,11 @@ func (c *converter) emitRegisterWrite(instruction core.Instruction) {
 		c.retLive.raxUnread = true
 		c.retLive.lastIsFP = false
 	}
-	if c.isArgumentRegister(view.canonical) {
-		c.arguments[view.canonical] = true
+	if bit, ok := c.argRegBit[view.canonical]; ok {
+		c.arguments |= bit
+	}
+	if isXMMArgumentReg(c.facts.Registers, view.canonical) {
+		c.xmmArguments |= uint8(1) << (view.canonical[3] - '0')
 	}
 }
 
@@ -2471,6 +2785,7 @@ func (c *converter) emitCall(instruction core.Instruction) {
 		call.SetVerboseName("variadic")
 	}
 	c.anchor = call
+	c.calledInPath = true
 	c.invalidateMemoryOnCall(args)
 	c.setResult(instruction, call)
 	c.markCallMemory(target, call, args)
@@ -2506,6 +2821,9 @@ func (c *converter) stackArguments() []ssa.Value {
 }
 
 func (c *converter) captureArguments(calleeName string) []ssa.Value {
+	if args, ok := c.captureSpecialABICall(calleeName); ok {
+		return args
+	}
 	names := c.argumentRegisters()
 	// Arguments are positional: the caller fills a prefix of the argument
 	// registers. A register written past a gap was written for something else, so
@@ -2517,15 +2835,23 @@ func (c *converter) captureArguments(calleeName string) []ssa.Value {
 	count := 0
 	if calleeName == "" && !c.facts.Registers.StackArguments {
 		maxWritten := -1
-		for i, name := range names {
-			if c.arguments[name] {
+		for i := range names {
+			if i < 32 && c.arguments&(uint32(1)<<uint(i)) != 0 {
 				maxWritten = i
 			}
 		}
 		count = maxWritten + 1
+		if !c.calledInPath {
+			if fwd := c.indirectForwardArity(); fwd > count {
+				if fwd > len(names) {
+					fwd = len(names)
+				}
+				count = fwd
+			}
+		}
 	} else {
-		for _, name := range names {
-			if !c.arguments[name] {
+		for i := range names {
+			if i >= 32 || c.arguments&(uint32(1)<<uint(i)) == 0 {
 				break
 			}
 			count++
@@ -2549,26 +2875,38 @@ func (c *converter) captureArguments(calleeName string) []ssa.Value {
 		}
 	}
 	if count == 0 {
+		c.xmmArguments = 0
 		return nil
+	}
+	floatMask := uint8(0)
+	if c.isWin64ABI() {
+		if calleeName != "" {
+			floatMask = c.internalWin64FloatMask[calleeName]
+		} else if !c.calledInPath {
+			floatMask = c.currentFuncWin64FloatMask()
+		}
 	}
 	args := make([]ssa.Value, 0, count)
 	for index := 0; index < count; index++ {
 		name := names[index]
-		args = append(args, c.registerValue(c.registerView(name, 0)))
-		c.arguments[name] = false
-	}
-	clobbers, knownLeaf := c.internalClobbers[calleeName]
-	for index := count; index < len(names); index++ {
-		name := names[index]
-		// GCC -fipa-ra keeps caller-saved argument registers (e.g. r8) live
-		// across calls to internal leaf helpers that never write those
-		// registers. Only clear unconsumed argument registers if the callee
-		// is unknown/non-leaf or actually writes that register.
-		if !knownLeaf || (clobbers&(uint32(1)<<uint(index))) != 0 {
-			c.arguments[name] = false
+		regName := name
+		if floatMask&(1<<uint(index)) != 0 {
+			regName = xmmRegName(index)
+			if index < 8 {
+				c.xmmArguments &^= uint8(1) << uint(index)
+			}
+		} else if index < 32 {
+			c.arguments &^= uint32(1) << uint(index)
 		}
+		args = append(args, c.registerValue(c.registerView(regName, 0)))
 	}
+	c.clearUnconsumedAfterCall(calleeName, names, count)
+	c.xmmArguments = 0
 	return args
+}
+
+func lookupExternalDef(name string) (funcdefs.Definition, bool) {
+	return funcdefs.Lookup(name)
 }
 
 func knownCalleeMinArgs(name string) int {
@@ -2599,6 +2937,9 @@ func knownCalleeMinArgs(name string) int {
 		return 3
 	case "fread", "fwrite", "qsort", "setvbuf", "vsnprintf", "vsnwprintf":
 		return 4
+	}
+	if def, ok := lookupExternalDef(name); ok && len(def.Params) > 0 {
+		return len(def.Params)
 	}
 	return 0
 }
@@ -2948,7 +3289,7 @@ func (c *converter) conditionFromFlagPhi(cc string, phi *ssa.Phi, depth int) ssa
 		if !ok || inOp.Kind != core.OperandValue {
 			return nil
 		}
-		inVal := c.values[inOp.Value]
+		inVal := c.val(inOp.Value)
 		if inVal == nil {
 			return nil
 		}
@@ -3053,8 +3394,8 @@ func (c *converter) conditionFromFlagInfoDepth(cc string, info flagInfo, depth i
 		if len(info.operands) < 4 {
 			return nil
 		}
-		guard := c.values[info.operands[0]]
-		nzcvVal := c.values[info.operands[3]]
+		guard := c.val(info.operands[0])
+		nzcvVal := c.val(info.operands[3])
 		if guard == nil {
 			return nil
 		}
@@ -3112,8 +3453,8 @@ func (c *converter) conditionFromFlagInfoDepth(cc string, info flagInfo, depth i
 		if len(info.operands) < 2 {
 			return nil
 		}
-		left := c.values[info.operands[0]]
-		right := c.values[info.operands[1]]
+		left := c.val(info.operands[0])
+		right := c.val(info.operands[1])
 		if left == nil || right == nil {
 			return nil
 		}
@@ -3129,9 +3470,9 @@ func (c *converter) conditionFromFlagInfoDepth(cc string, info flagInfo, depth i
 	case "add":
 		if len(info.operands) >= 3 {
 			if cond, okCond := core.ParseCondition(cc); okCond {
-				lhs := c.values[info.operands[0]]
-				rhs := c.values[info.operands[1]]
-				sum := c.values[info.operands[2]]
+				lhs := c.val(info.operands[0])
+				rhs := c.val(info.operands[1])
+				sum := c.val(info.operands[2])
 				if lhs != nil && rhs != nil && sum != nil {
 					if !cond.Signed && (cond.Op == core.CompareLT || cond.Op == core.CompareGE || cond.Op == core.CompareLE || cond.Op == core.CompareGT) {
 						cf := c.orderedCompareSource(ssa.OpLt, sum, lhs, false)
@@ -3170,7 +3511,7 @@ func (c *converter) conditionFromFlagInfoDepth(cc string, info flagInfo, depth i
 		if len(info.operands) == 0 {
 			return nil
 		}
-		subject := c.values[info.operands[len(info.operands)-1]]
+		subject := c.val(info.operands[len(info.operands)-1])
 		if subject == nil {
 			return nil
 		}
@@ -3184,7 +3525,7 @@ func (c *converter) conditionFromFlagInfoDepth(cc string, info flagInfo, depth i
 		if len(info.operands) == 0 {
 			return nil
 		}
-		subject := c.values[info.operands[len(info.operands)-1]]
+		subject := c.val(info.operands[len(info.operands)-1])
 		if subject == nil {
 			return nil
 		}
@@ -3217,8 +3558,8 @@ func (c *converter) conditionFromFlagInfoDepth(cc string, info flagInfo, depth i
 			return res
 		}
 		if len(info.operands) >= 3 {
-			lhs := c.values[info.operands[0]]
-			rhs := c.values[info.operands[1]]
+			lhs := c.val(info.operands[0])
+			rhs := c.val(info.operands[1])
 			if lhs != nil && rhs != nil {
 				if res := c.arithFlagCondition(cc, lhs, rhs, subject, info.name == "inc"); res != nil {
 					return res
@@ -3287,9 +3628,9 @@ func (c *converter) conditionFromFlagInfoDepth(cc string, info flagInfo, depth i
 		if len(info.operands) < 3 {
 			return nil
 		}
-		val := c.values[info.operands[0]]
-		cnt := c.values[info.operands[1]]
-		subject := c.values[info.operands[2]]
+		val := c.val(info.operands[0])
+		cnt := c.val(info.operands[1])
+		subject := c.val(info.operands[2])
 		if val == nil || cnt == nil || subject == nil {
 			return nil
 		}
@@ -3354,8 +3695,8 @@ func (c *converter) conditionFromFlagInfoDepth(cc string, info flagInfo, depth i
 		if len(info.operands) < 2 {
 			return nil
 		}
-		val := c.values[info.operands[0]]
-		idx := c.values[info.operands[1]]
+		val := c.val(info.operands[0])
+		idx := c.val(info.operands[1])
 		if val == nil || idx == nil {
 			return nil
 		}
@@ -3387,7 +3728,7 @@ func (c *converter) conditionFromFlagInfoDepth(cc string, info flagInfo, depth i
 		}
 		if len(info.operands) == 1 {
 			// x86 unary NEG emits flags.neg(src); its flags reflect (-src), not src.
-			src := c.values[info.operands[0]]
+			src := c.val(info.operands[0])
 			if src == nil {
 				return nil
 			}
@@ -3400,7 +3741,7 @@ func (c *converter) conditionFromFlagInfoDepth(cc string, info flagInfo, depth i
 			}
 			return c.zeroCondition(cc, subject)
 		}
-		subject := c.values[info.operands[len(info.operands)-1]]
+		subject := c.val(info.operands[len(info.operands)-1])
 		if subject == nil {
 			return nil
 		}
@@ -3409,7 +3750,7 @@ func (c *converter) conditionFromFlagInfoDepth(cc string, info flagInfo, depth i
 		if len(info.operands) == 0 {
 			return nil
 		}
-		subject := c.values[info.operands[len(info.operands)-1]]
+		subject := c.val(info.operands[len(info.operands)-1])
 		if subject == nil {
 			return nil
 		}
@@ -3547,8 +3888,8 @@ func (c *converter) compareCondition(cc string, leftID, rightID core.ValueID) ss
 }
 
 func (c *converter) compareConditionEx(cc string, leftID, rightID core.ValueID, forceUnsigned, negateRight bool) ssa.Value {
-	left := c.values[leftID]
-	right := c.values[rightID]
+	left := c.val(leftID)
+	right := c.val(rightID)
 	if left == nil || right == nil {
 		return nil
 	}
@@ -3575,7 +3916,7 @@ func (c *converter) compareConditionEx(cc string, leftID, rightID core.ValueID, 
 		}
 		uType := integerType(bits)
 		uLeft := c.normalizeUnsigned(left, bits)
-		origRight := c.values[rightID]
+		origRight := c.val(rightID)
 		uRight := c.normalizeUnsigned(origRight, bits)
 		var res ssa.Value
 		if negateRight {
@@ -4669,7 +5010,7 @@ func (c *converter) loopPhi(key string, variable *ssa.Variable) *ssa.Phi {
 		// whichever unrelated block (such as an early-return epilogue) was
 		// converted most recently in reverse postorder.
 		for _, pred := range c.predsOf[c.current] {
-			if pred != c.current && c.convertedBlocks[pred] {
+			if pred != c.current && c.isConverted(pred) {
 				if v := c.outgoingRegisterValue(pred, key); v != nil {
 					current = v
 					break
@@ -4724,7 +5065,7 @@ func (c *converter) emitSwitch(instruction core.Instruction) {
 	if keyVal == nil {
 		return
 	}
-	defaultBlock := c.blocks[instruction.Targets[0]]
+	defaultBlock, _ := c.getBlock(instruction.Targets[0])
 	armCount := len(instruction.Targets) - 1
 	if len(instruction.Operands)-1 < armCount {
 		armCount = len(instruction.Operands) - 1
@@ -4732,7 +5073,7 @@ func (c *converter) emitSwitch(instruction core.Instruction) {
 	labels := make([]ssa.SwitchLabel, 0, armCount)
 	keyType := keyVal.GetType()
 	for i := 0; i < armCount; i++ {
-		targetBlock := c.blocks[instruction.Targets[1+i]]
+		targetBlock, _ := c.getBlock(instruction.Targets[1+i])
 		if targetBlock == nil {
 			continue
 		}
@@ -4824,7 +5165,7 @@ func (c *converter) finalizeLoopPhis() {
 		if len(carriedList) == 0 {
 			continue
 		}
-		headerBlock := c.blocks[target]
+		headerBlock, _ := c.getBlock(target)
 		var backPreds []core.BlockID
 		if headerBlock != nil && len(headerBlock.Preds) > 0 {
 			for _, ssaPred := range headerBlock.Preds {
@@ -5030,7 +5371,7 @@ func (c *converter) memoryVariable(name string) *ssa.Variable {
 
 func (c *converter) emitJump(instruction core.Instruction) {
 	if len(instruction.Targets) == 1 {
-		if target, ok := c.blocks[instruction.Targets[0]]; ok && target != nil {
+		if target, ok := c.getBlock(instruction.Targets[0]); ok {
 			c.builder.EmitJump(target)
 			return
 		}
@@ -5302,11 +5643,37 @@ func (c *converter) functionArguments() []ssa.Value {
 // into the callee: any argument register written before the jump implies all
 // preceding positional argument registers (e.g. an unmodified forwarded rcx/p0)
 // are live inputs to the tail callee.
+func xmmRegName(idx int) string {
+	switch idx {
+	case 0:
+		return "xmm0"
+	case 1:
+		return "xmm1"
+	case 2:
+		return "xmm2"
+	case 3:
+		return "xmm3"
+	case 4:
+		return "xmm4"
+	case 5:
+		return "xmm5"
+	case 6:
+		return "xmm6"
+	case 7:
+		return "xmm7"
+	default:
+		return fmt.Sprintf("xmm%d", idx)
+	}
+}
+
 func (c *converter) captureTailArguments(calleeName string) []ssa.Value {
+	if args, ok := c.captureSpecialABICall(calleeName); ok {
+		return args
+	}
 	names := c.argumentRegisters()
 	maxWritten := -1
-	for i, name := range names {
-		if c.arguments[name] {
+	for i := range names {
+		if i < 32 && c.arguments&(uint32(1)<<uint(i)) != 0 {
 			maxWritten = i
 		}
 	}
@@ -5324,26 +5691,179 @@ func (c *converter) captureTailArguments(calleeName string) []ssa.Value {
 		}
 	}
 	if count == 0 {
+		c.xmmArguments = 0
 		return nil
+	}
+	floatMask := uint8(0)
+	if c.isWin64ABI() && calleeName != "" {
+		floatMask = c.internalWin64FloatMask[calleeName]
 	}
 	args := make([]ssa.Value, 0, count)
 	for index := 0; index < count; index++ {
 		name := names[index]
-		args = append(args, c.registerValue(c.registerView(name, 0)))
-		c.arguments[name] = false
+		regName := name
+		if floatMask&(1<<uint(index)) != 0 {
+			regName = xmmRegName(index)
+			if index < 8 {
+				c.xmmArguments &^= uint8(1) << uint(index)
+			}
+		} else if index < 32 {
+			c.arguments &^= uint32(1) << uint(index)
+		}
+		args = append(args, c.registerValue(c.registerView(regName, 0)))
 	}
+	c.clearUnconsumedAfterCall(calleeName, names, count)
+	c.xmmArguments = 0
+	return args
+}
+
+func (c *converter) clearUnconsumedAfterCall(calleeName string, names []string, from int) {
 	clobbers, knownLeaf := c.internalClobbers[calleeName]
-	for index := count; index < len(names); index++ {
-		name := names[index]
+	for index := from; index < len(names); index++ {
 		// GCC -fipa-ra keeps caller-saved argument registers (e.g. r8) live
 		// across calls to internal leaf helpers that never write those
 		// registers. Only clear unconsumed argument registers if the callee
 		// is unknown/non-leaf or actually writes that register.
-		if !knownLeaf || (clobbers&(uint32(1)<<uint(index))) != 0 {
-			c.arguments[name] = false
+		if (!knownLeaf || (clobbers&(uint32(1)<<uint(index))) != 0) && index < 32 {
+			c.arguments &^= uint32(1) << uint(index)
 		}
 	}
-	return args
+}
+
+func (c *converter) indirectForwardArity() int {
+	curName := functionName(c.sourceFunction)
+	fwd := c.callerContiguousArgs[curName]
+	if c.sourceFunction.Address != 0 {
+		altName := fmt.Sprintf("sub_0x%x", c.sourceFunction.Address)
+		if ca := c.callerContiguousArgs[altName]; ca > fwd {
+			fwd = ca
+		}
+	}
+	return fwd
+}
+
+func (c *converter) currentFuncWin64FloatMask() uint8 {
+	curName := functionName(c.sourceFunction)
+	if mask := c.internalWin64FloatMask[curName]; mask != 0 {
+		return mask
+	}
+	if c.sourceFunction.Address != 0 {
+		return c.internalWin64FloatMask[fmt.Sprintf("sub_0x%x", c.sourceFunction.Address)]
+	}
+	return 0
+}
+
+func (c *converter) captureSpecialABICall(calleeName string) ([]ssa.Value, bool) {
+	if c.facts.Registers.StackArguments || calleeName == "" {
+		return nil, false
+	}
+	names := c.argumentRegisters()
+	if n := c.internalSysVFloatOnly[calleeName]; n > 0 {
+		args := make([]ssa.Value, 0, n)
+		for i := 0; i < n; i++ {
+			reg := xmmRegName(i)
+			args = append(args, c.registerValue(c.registerView(reg, 0)))
+		}
+		c.clearUnconsumedAfterCall(calleeName, names, 0)
+		c.xmmArguments = 0
+		return args, true
+	}
+	if mask := c.internalSysVMixedFloatMask[calleeName]; mask != 0 {
+		args := make([]ssa.Value, 0, len(names)+8)
+		for i, name := range names {
+			args = append(args, c.registerValue(c.registerView(name, 0)))
+			if i < 32 {
+				c.arguments &^= uint32(1) << uint(i)
+			}
+		}
+		for i := 0; i < 8; i++ {
+			if mask&(1<<uint(i)) != 0 {
+				reg := xmmRegName(i)
+				args = append(args, c.registerValue(c.registerView(reg, 0)))
+			}
+		}
+		c.xmmArguments = 0
+		return args, true
+	}
+	if c.facts.Registers.Naming != core.RegisterNamingX86 {
+		return nil, false
+	}
+	def, ok := lookupExternalDef(calleeName)
+	if !ok {
+		return nil, false
+	}
+	if !def.Variadic && len(def.Params) == 0 {
+		c.clearUnconsumedAfterCall(calleeName, names, 0)
+		c.xmmArguments = 0
+		return nil, true
+	}
+	hasFloat := false
+	for _, p := range def.Params {
+		if p.Type.Kind == funcdefs.Float {
+			hasFloat = true
+			break
+		}
+	}
+	if !hasFloat {
+		return nil, false
+	}
+	if c.isWin64ABI() {
+		n := len(def.Params)
+		if n > len(names) {
+			n = len(names)
+		}
+		args := make([]ssa.Value, 0, n)
+		for i := 0; i < n; i++ {
+			if def.Params[i].Type.Kind == funcdefs.Float {
+				reg := xmmRegName(i)
+				args = append(args, c.registerValue(c.registerView(reg, 0)))
+			} else {
+				reg := names[i]
+				args = append(args, c.registerValue(c.registerView(reg, 0)))
+				if i < 32 {
+					c.arguments &^= uint32(1) << uint(i)
+				}
+			}
+		}
+		c.clearUnconsumedAfterCall(calleeName, names, n)
+		c.xmmArguments = 0
+		return args, true
+	}
+	// SysV AMD64 draws float params from xmm0..xmm7 and integer params from
+	// rdi..r9 independently.
+	args := make([]ssa.Value, 0, len(def.Params))
+	intIdx := 0
+	fpIdx := 0
+	for _, p := range def.Params {
+		if p.Type.Kind == funcdefs.Float {
+			if fpIdx >= 8 {
+				break
+			}
+			reg := xmmRegName(fpIdx)
+			args = append(args, c.registerValue(c.registerView(reg, 0)))
+			fpIdx++
+		} else {
+			if intIdx >= len(names) {
+				break
+			}
+			reg := names[intIdx]
+			args = append(args, c.registerValue(c.registerView(reg, 0)))
+			if intIdx < 32 {
+				c.arguments &^= uint32(1) << uint(intIdx)
+			}
+			intIdx++
+		}
+	}
+	if def.Variadic {
+		for intIdx < len(names) && intIdx < 32 && c.arguments&(uint32(1)<<uint(intIdx)) != 0 {
+			args = append(args, c.registerValue(c.registerView(names[intIdx], 0)))
+			c.arguments &^= uint32(1) << uint(intIdx)
+			intIdx++
+		}
+	}
+	c.clearUnconsumedAfterCall(calleeName, names, intIdx)
+	c.xmmArguments = 0
+	return args, true
 }
 
 func (c *converter) isWin64ABI() bool {
@@ -5441,10 +5961,14 @@ func estimateFunctionArity(fn core.Function, facts core.ArchFacts, pointer int64
 	succs := make([][]int, n)
 	isLeaf = true
 	for i, b := range fn.Blocks {
+		deadReads := zeroIdiomDeadReads(b)
 		for _, inst := range b.Instructions {
 			switch inst.Kind {
 			case core.OpReadRegister:
 				if len(inst.Operands) == 0 {
+					continue
+				}
+				if len(inst.Results) == 1 && deadReads[inst.Results[0].ID] {
 					continue
 				}
 				v := registerViewFor(inst.Operands[0].Name, inst.Operands[0].Type.Bits, facts.Registers)
@@ -5694,6 +6218,150 @@ func estimateFunctionArity(fn core.Function, facts core.ArchFacts, pointer int64
 	return regArity, totalArity, win64Vararg, clobberMask, isLeaf
 }
 
+func analyzeFunctionFloatABI(fn core.Function, facts core.ArchFacts, pointer int64) (win64FloatMask uint8, sysvFloatOnly int, sysvMixedFloatMask uint8, floatMaxSlot int) {
+	if facts.Registers.Naming != core.RegisterNamingX86 || facts.Registers.StackArguments || len(fn.Blocks) == 0 {
+		return 0, 0, 0, 0
+	}
+	entryFloat := analyzeEntryFloatArgs(fn, facts)
+	if len(entryFloat) == 0 {
+		return 0, 0, 0, 0
+	}
+	argRegs := facts.Registers.Arguments
+	entryInt := analyzeEntryIntArgs(fn, facts, argRegs)
+	isWin64 := len(argRegs) == 4 && strings.EqualFold(argRegs[0], "rcx") && pointer == 8
+	if isWin64 {
+		for i, reg := range argRegs {
+			canon := registerViewFor(reg, 0, facts.Registers).canonical
+			if entryInt[canon] {
+				continue
+			}
+			xmmName := fmt.Sprintf("xmm%d", i)
+			if _, ok := entryFloat[xmmName]; ok {
+				win64FloatMask |= 1 << uint(i)
+				if i+1 > floatMaxSlot {
+					floatMaxSlot = i + 1
+				}
+			}
+		}
+		return win64FloatMask, 0, 0, floatMaxSlot
+	}
+	maxXMM := -1
+	var mixedMask uint8
+	for i := 0; i < 8; i++ {
+		if _, ok := entryFloat[fmt.Sprintf("xmm%d", i)]; ok {
+			maxXMM = i
+			mixedMask |= 1 << uint(i)
+		}
+	}
+	if maxXMM < 0 {
+		return 0, 0, 0, 0
+	}
+	if len(entryInt) == 0 {
+		return 0, maxXMM + 1, 0, 0
+	}
+	return 0, 0, mixedMask, 0
+}
+
+func analyzeCallerContiguousArgs(functions []core.Function, defaultFacts core.ArchFacts, pointer int64, funcNameByAddr map[uint64]string, internalClobbers map[string]uint32, out map[string]int) {
+	if defaultFacts.Registers.StackArguments {
+		return
+	}
+	argRegs := defaultFacts.Registers.Arguments
+	if len(argRegs) == 0 || len(argRegs) > 16 {
+		return
+	}
+	argIdx := make(map[string]int, len(argRegs))
+	for i, name := range argRegs {
+		if canon := registerViewFor(name, 0, defaultFacts.Registers).canonical; canon != "" {
+			argIdx[canon] = i
+		}
+	}
+	for _, fn := range functions {
+		divValues := make(map[core.ValueID]bool)
+		preds := make(map[core.BlockID]int, len(fn.Blocks))
+		blockOutMask := make(map[core.BlockID]uint32, len(fn.Blocks))
+		for _, b := range fn.Blocks {
+			for _, inst := range b.Instructions {
+				switch inst.Kind {
+				case core.OpIntrinsic:
+					if len(inst.Operands) > 0 && (strings.HasPrefix(inst.Operands[0].Name, "x86.div.") || strings.HasPrefix(inst.Operands[0].Name, "x86.idiv.")) {
+						for _, res := range inst.Results {
+							divValues[res.ID] = true
+						}
+					}
+				case core.OpJump, core.OpBranch, core.OpSwitch:
+					for _, tid := range inst.Targets {
+						preds[tid]++
+					}
+				}
+			}
+		}
+		for _, b := range fn.Blocks {
+			mask := blockOutMask[b.ID]
+			if len(b.Instructions) == 0 {
+				continue
+			}
+			for _, inst := range b.Instructions {
+				switch inst.Kind {
+				case core.OpWriteRegister:
+					if len(inst.Operands) < 2 {
+						continue
+					}
+					if inst.Operands[1].Kind == core.OperandValue && divValues[inst.Operands[1].Value] {
+						continue
+					}
+					canon := registerViewFor(inst.Operands[0].Name, inst.Operands[0].Type.Bits, defaultFacts.Registers).canonical
+					if idx, ok := argIdx[canon]; ok {
+						mask |= uint32(1) << uint(idx)
+					}
+				case core.OpCall:
+					if len(inst.Operands) > 0 {
+						calleeName := ""
+						altCallee := ""
+						op := inst.Operands[0]
+						switch op.Kind {
+						case core.OperandConstant:
+							addr := literalUint64(op.Literal)
+							if pointer == 4 && defaultFacts.Frame.ReturnAddress == "lr" {
+								addr &^= 1
+							}
+							calleeName = funcNameByAddr[addr]
+							altCallee = fmt.Sprintf("sub_0x%x", addr)
+						case core.OperandSymbol:
+							calleeName = op.Name
+						}
+						if mask != 0 && (calleeName != "" || altCallee != "") {
+							writtenArity := 32 - bits.LeadingZeros32(mask)
+							if writtenArity > len(argRegs) {
+								writtenArity = len(argRegs)
+							}
+							if calleeName != "" && writtenArity > out[calleeName] {
+								out[calleeName] = writtenArity
+							}
+							if altCallee != "" && writtenArity > out[altCallee] {
+								out[altCallee] = writtenArity
+							}
+						}
+						clobbers, knownLeaf := internalClobbers[calleeName]
+						if !knownLeaf && altCallee != "" {
+							clobbers, knownLeaf = internalClobbers[altCallee]
+						}
+						if knownLeaf {
+							mask &^= clobbers
+						} else {
+							mask = 0
+						}
+					}
+				case core.OpJump:
+					if len(inst.Targets) == 1 && preds[inst.Targets[0]] == 1 {
+						blockOutMask[inst.Targets[0]] = mask
+					}
+				}
+			}
+		}
+	}
+}
+
 func (c *converter) emitTailCall(instruction core.Instruction, target ssa.Value) {
 	if target == nil {
 		c.addDiagnostic("lowir2ssa-tail-call", fmt.Sprintf("tail call at 0x%x has no target", instruction.Address))
@@ -5767,7 +6435,7 @@ func (c *converter) emitBranchExitStub(instruction core.Instruction, slotName st
 
 func (c *converter) resolveBranchTarget(instruction core.Instruction, slotName string, slot core.BranchSlot) *ssa.BasicBlock {
 	if slot.Kind == core.BranchSlotLocal {
-		if block, ok := c.blocks[slot.Block]; ok && block != nil {
+		if block, ok := c.getBlock(slot.Block); ok {
 			return block
 		}
 		slot = core.UnresolvedBranchSlot("missing-local-block", slot.Address)
@@ -5789,7 +6457,7 @@ func (c *converter) emitBranch(instruction core.Instruction) {
 	if slots[0].Kind == core.BranchSlotLocal &&
 		slots[1].Kind == core.BranchSlotLocal &&
 		slots[0].Block == slots[1].Block {
-		if target, ok := c.blocks[slots[0].Block]; ok && target != nil {
+		if target, ok := c.getBlock(slots[0].Block); ok {
 			c.builder.EmitJump(target)
 			return
 		}
@@ -5828,7 +6496,7 @@ func (c *converter) emitIf(condition ssa.Value, trueBlock, falseBlock *ssa.Basic
 func (c *converter) targetBlocks(ids []core.BlockID) []*ssa.BasicBlock {
 	var targets []*ssa.BasicBlock
 	for _, id := range ids {
-		if block, ok := c.blocks[id]; ok && block != nil {
+		if block, ok := c.getBlock(id); ok {
 			targets = append(targets, block)
 		}
 	}
@@ -5846,7 +6514,7 @@ func (c *converter) operandValues(operands []core.Operand) []ssa.Value {
 func (c *converter) operandValue(operand core.Operand) ssa.Value {
 	switch operand.Kind {
 	case core.OperandValue:
-		if value, ok := c.values[operand.Value]; ok && value != nil {
+		if value, ok := c.getVal(operand.Value); ok {
 			return value
 		}
 		c.addDiagnostic("lowir2ssa-missing-value", fmt.Sprintf("value v%d is not defined", operand.Value))
@@ -5892,35 +6560,75 @@ func isFloatSSAType(typ ssa.Type) bool {
 	return typ.GetTypeKind() == ssa.NumberTypeKind && strings.HasPrefix(typ.String(), "f")
 }
 
-func (c *converter) initialBlockArguments(blockID core.BlockID) map[string]bool {
-	result := make(map[string]bool, 8)
-	preds := c.predsOf[blockID]
-	if len(preds) == 0 {
-		return result
+func isXMMArgumentReg(model core.RegisterModel, canonical string) bool {
+	if model.Naming != core.RegisterNamingX86 || len(canonical) != 4 || !strings.HasPrefix(canonical, "xmm") {
+		return false
 	}
+	return canonical[3] >= '0' && canonical[3] <= '7'
+}
+
+func (c *converter) initialBlockXMMArguments(blockID core.BlockID) uint8 {
+	var result uint8
+	preds := c.predsOf[blockID]
 	saw := false
 	for _, pred := range preds {
-		if pred == blockID || !c.convertedBlocks[pred] {
+		if pred == blockID || !c.isConverted(pred) {
 			continue
 		}
-		for k, v := range c.blockArgs[pred] {
-			if v {
-				result[k] = true
-			}
-		}
+		result |= c.getBlockXMMArgs(pred)
 		saw = true
 	}
 	if saw {
 		return result
 	}
-	if idom, ok := c.idom[blockID]; ok && idom != 0 && idom != blockID && c.convertedBlocks[idom] {
-		for k, v := range c.blockArgs[idom] {
-			if v {
-				result[k] = true
-			}
+	if idom, ok := c.idom[blockID]; ok && idom != 0 && idom != blockID && c.isConverted(idom) {
+		return c.getBlockXMMArgs(idom)
+	}
+	return 0
+}
+
+func (c *converter) initialBlockCalled(blockID core.BlockID) bool {
+	preds := c.predsOf[blockID]
+	saw := false
+	for _, pred := range preds {
+		if pred == blockID || !c.isConverted(pred) {
+			continue
+		}
+		saw = true
+		if c.getBlockCalled(pred) {
+			return true
 		}
 	}
-	return result
+	if saw {
+		return false
+	}
+	if idom, ok := c.idom[blockID]; ok && idom != 0 && idom != blockID && c.isConverted(idom) {
+		return c.getBlockCalled(idom)
+	}
+	return false
+}
+
+func (c *converter) initialBlockArguments(blockID core.BlockID) uint32 {
+	var result uint32
+	preds := c.predsOf[blockID]
+	if len(preds) == 0 {
+		return 0
+	}
+	saw := false
+	for _, pred := range preds {
+		if pred == blockID || !c.isConverted(pred) {
+			continue
+		}
+		result |= c.getBlockArgs(pred)
+		saw = true
+	}
+	if saw {
+		return result
+	}
+	if idom, ok := c.idom[blockID]; ok && idom != 0 && idom != blockID && c.isConverted(idom) {
+		return c.getBlockArgs(idom)
+	}
+	return 0
 }
 
 func (c *converter) initialBlockRetLive(blockID core.BlockID) retLiveness {
@@ -5935,10 +6643,10 @@ func (c *converter) initialBlockRetLive(blockID core.BlockID) retLiveness {
 	saw := false
 	allLastFP := true
 	for _, pred := range preds {
-		if !c.convertedBlocks[pred] {
+		if !c.isConverted(pred) {
 			continue
 		}
-		p := c.blockRetLive[pred]
+		p := c.getBlockRetLive(pred)
 		if !saw {
 			merged = p
 			allLastFP = p.lastIsFP
@@ -5954,8 +6662,8 @@ func (c *converter) initialBlockRetLive(blockID core.BlockID) retLiveness {
 		merged.lastIsFP = allLastFP
 		return merged
 	}
-	if idom, ok := c.idom[blockID]; ok && idom != 0 && idom != blockID && c.convertedBlocks[idom] {
-		return c.blockRetLive[idom]
+	if idom, ok := c.idom[blockID]; ok && idom != 0 && idom != blockID && c.isConverted(idom) {
+		return c.getBlockRetLive(idom)
 	}
 	return retLiveness{}
 }
@@ -6015,8 +6723,8 @@ func (c *converter) entryUpperBitsLive(canonical string, width, shift uint16) bo
 }
 
 func (c *converter) floatCompareCondition(cc string, leftID, rightID core.ValueID) ssa.Value {
-	left := c.values[leftID]
-	right := c.values[rightID]
+	left := c.val(leftID)
+	right := c.val(rightID)
 	if left == nil || right == nil {
 		return nil
 	}
@@ -6174,7 +6882,7 @@ func (c *converter) emitFPIntrinsic(name string, instruction core.Instruction) b
 				return false
 			}
 			call.SetType(vec128SSAType())
-			c.values[instruction.Results[0].ID] = call
+			c.setVal(instruction.Results[0].ID, call)
 			return true
 		}
 		callee := "__reify_fp_from_bits64"
@@ -6261,7 +6969,7 @@ func (c *converter) emitFPIntrinsic(name string, instruction core.Instruction) b
 			return false
 		}
 		c.fpMasks[cond.GetId()] = cond
-		c.values[instruction.Results[0].ID] = cond
+		c.setVal(instruction.Results[0].ID, cond)
 		return true
 	}
 	return false
@@ -6348,7 +7056,7 @@ func (c *converter) setResult(instruction core.Instruction, value ssa.Value) {
 			}
 		}
 	}
-	c.values[instruction.Results[0].ID] = value
+	c.setVal(instruction.Results[0].ID, value)
 	// Mark the values that derive from the stack pointer, so a call can tell a
 	// pushed argument from an ordinary spill.
 	if c.isStackDerived(instruction) {
@@ -6360,7 +7068,7 @@ func (c *converter) setResult(instruction core.Instruction, value ssa.Value) {
 	// A copy of a frame register is still that register: the prologue saves the
 	// frame pointer through a copy, and that value is not an argument.
 	if instruction.Kind == core.OpCopy && len(instruction.Operands) > 0 {
-		if source, ok := c.values[instruction.Operands[0].Value]; ok && c.frameValues[source] {
+		if source, ok := c.getVal(instruction.Operands[0].Value); ok && c.frameValues[source] {
 			c.frameValues[value] = true
 		}
 	}
@@ -6416,8 +7124,28 @@ func (v registerView) mask() uint64 {
 // The rule follows the register model, not a table of every name the parsers
 // might emit. x86 splits one register into 8, 16 and 32-bit views; AArch64 shares
 // a variable between Wn and Xn; every other target treats a name as one register.
+func asciiLower(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 'A' && s[i] <= 'Z' {
+			if len(s) <= 32 {
+				var buf [32]byte
+				for j := 0; j < len(s); j++ {
+					c := s[j]
+					if c >= 'A' && c <= 'Z' {
+						c += 'a' - 'A'
+					}
+					buf[j] = c
+				}
+				return string(buf[:len(s)])
+			}
+			return strings.ToLower(s)
+		}
+	}
+	return s
+}
+
 func registerViewFor(name string, bits uint16, model core.RegisterModel) registerView {
-	lower := strings.ToLower(name)
+	lower := asciiLower(name)
 	if lower == "" {
 		return registerView{}
 	}
@@ -6587,7 +7315,7 @@ func (c *converter) isStackDerived(instruction core.Instruction) bool {
 		if operand.Kind != core.OperandValue {
 			continue
 		}
-		if value, ok := c.values[operand.Value]; ok && c.spDerived[value] {
+		if value, ok := c.getVal(operand.Value); ok && c.spDerived[value] {
 			return true
 		}
 	}
@@ -6607,7 +7335,7 @@ func (c *converter) isFramePointerDerived(instruction core.Instruction) bool {
 		if operand.Kind != core.OperandValue {
 			continue
 		}
-		if value, ok := c.values[operand.Value]; ok && (c.spDerived[value] || c.frameDerived[value]) {
+		if value, ok := c.getVal(operand.Value); ok && (c.spDerived[value] || c.frameDerived[value]) {
 			return true
 		}
 	}
@@ -6616,8 +7344,8 @@ func (c *converter) isFramePointerDerived(instruction core.Instruction) bool {
 
 // constantAddress resolves one operand to a constant image address.
 func (c *converter) constantAddress(id core.ValueID) (uint64, bool) {
-	value, ok := c.values[id]
-	if !ok || value == nil {
+	value, ok := c.getVal(id)
+	if !ok {
 		return 0, false
 	}
 	constant, ok := ssa.ToConstInst(value)
@@ -6657,8 +7385,8 @@ func (c *converter) flagInfoOf(value ssa.Value) (flagInfo, bool) {
 // PHI references resolve cleanly during unified per-edge backfilling.
 func (c *converter) planExplicitPhis(function core.Function) {
 	for _, block := range function.Blocks {
-		ssaBlock := c.blocks[block.ID]
-		if ssaBlock == nil {
+		ssaBlock, ok := c.getBlock(block.ID)
+		if !ok {
 			continue
 		}
 		for _, inst := range block.Instructions {
@@ -6674,7 +7402,7 @@ func (c *converter) planExplicitPhis(function core.Function) {
 				phi.SetType(typ)
 			}
 			ssaBlock.Phis = append(ssaBlock.Phis, phi.GetId())
-			c.values[res.ID] = phi
+			c.setVal(res.ID, phi)
 			if c.explicitPhiByResult == nil {
 				c.explicitPhiByResult = make(map[core.ValueID]*ssa.Phi)
 			}
@@ -6697,7 +7425,7 @@ func (c *converter) emitPhi(instruction core.Instruction) {
 		return
 	}
 	if phi, ok := c.explicitPhiByResult[instruction.Results[0].ID]; ok && phi != nil {
-		c.values[instruction.Results[0].ID] = phi
+		c.setVal(instruction.Results[0].ID, phi)
 		return
 	}
 	block := c.builder.CurrentBlock
@@ -6724,8 +7452,7 @@ func (c *converter) emitPhi(instruction core.Instruction) {
 func (c *converter) resolveExplicitPhiOperand(op core.Operand, pred core.BlockID) (ssa.Value, bool) {
 	switch op.Kind {
 	case core.OperandValue:
-		v, ok := c.values[op.Value]
-		return v, ok && v != nil
+		return c.getVal(op.Value)
 	case core.OperandConstant:
 		v := c.constValue(op)
 		return v, v != nil

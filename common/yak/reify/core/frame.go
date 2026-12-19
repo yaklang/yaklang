@@ -224,8 +224,47 @@ type RegisterAlias struct {
 // A caller keeps the width the disassembly reported and falls back to the width
 // of the name. Plain naming has no partial views, so a name is its own alias and
 // AliasOf reports width 0.
+// asciiTrimLower returns strings.ToLower(strings.TrimSpace(s)) without
+// allocating when s has no leading/trailing ASCII space and no uppercase ASCII.
+func asciiTrimLower(s string) string {
+	start := 0
+	end := len(s)
+	for start < end && (s[start] == ' ' || s[start] == '\t' || s[start] == '\n' || s[start] == '\r') {
+		start++
+	}
+	for end > start && (s[end-1] == ' ' || s[end-1] == '\t' || s[end-1] == '\n' || s[end-1] == '\r') {
+		end--
+	}
+	if start == end {
+		return ""
+	}
+	s = s[start:end]
+	hasUpper := false
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 'A' && s[i] <= 'Z' {
+			hasUpper = true
+			break
+		}
+	}
+	if !hasUpper {
+		return s
+	}
+	if len(s) <= 32 {
+		var buf [32]byte
+		for i := 0; i < len(s); i++ {
+			c := s[i]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			buf[i] = c
+		}
+		return string(buf[:len(s)])
+	}
+	return strings.ToLower(s)
+}
+
 func (m RegisterModel) AliasOf(name string) (RegisterAlias, bool) {
-	lower := strings.ToLower(strings.TrimSpace(name))
+	lower := asciiTrimLower(name)
 	if lower == "" {
 		return RegisterAlias{}, false
 	}
@@ -239,59 +278,84 @@ func (m RegisterModel) AliasOf(name string) (RegisterAlias, bool) {
 	}
 }
 
-// x86ClassicAliases maps the byte, word, double and quad views of the eight
-// original registers. The high byte views keep their bit offset, which a write
-// needs to merge into the canonical variable.
-var x86ClassicAliases = map[string]RegisterAlias{
-	"al":  {Name: "rax", Width: 8},
-	"ah":  {Name: "rax", Width: 8, Shift: 8},
-	"ax":  {Name: "rax", Width: 16},
-	"eax": {Name: "rax", Width: 32},
-	"rax": {Name: "rax", Width: 64},
-	"cl":  {Name: "rcx", Width: 8},
-	"ch":  {Name: "rcx", Width: 8, Shift: 8},
-	"cx":  {Name: "rcx", Width: 16},
-	"ecx": {Name: "rcx", Width: 32},
-	"rcx": {Name: "rcx", Width: 64},
-	"dl":  {Name: "rdx", Width: 8},
-	"dh":  {Name: "rdx", Width: 8, Shift: 8},
-	"dx":  {Name: "rdx", Width: 16},
-	"edx": {Name: "rdx", Width: 32},
-	"rdx": {Name: "rdx", Width: 64},
-	"bl":  {Name: "rbx", Width: 8},
-	"bh":  {Name: "rbx", Width: 8, Shift: 8},
-	"bx":  {Name: "rbx", Width: 16},
-	"ebx": {Name: "rbx", Width: 32},
-	"rbx": {Name: "rbx", Width: 64},
-	"spl": {Name: "rsp", Width: 8},
-	"spb": {Name: "rsp", Width: 8},
-	"sp":  {Name: "rsp", Width: 16},
-	"esp": {Name: "rsp", Width: 32},
-	"rsp": {Name: "rsp", Width: 64},
-	"bpl": {Name: "rbp", Width: 8},
-	"bpb": {Name: "rbp", Width: 8},
-	"bp":  {Name: "rbp", Width: 16},
-	"ebp": {Name: "rbp", Width: 32},
-	"rbp": {Name: "rbp", Width: 64},
-	"sil": {Name: "rsi", Width: 8},
-	"sib": {Name: "rsi", Width: 8},
-	"si":  {Name: "rsi", Width: 16},
-	"esi": {Name: "rsi", Width: 32},
-	"rsi": {Name: "rsi", Width: 64},
-	"dil": {Name: "rdi", Width: 8},
-	"dib": {Name: "rdi", Width: 8},
-	"di":  {Name: "rdi", Width: 16},
-	"edi": {Name: "rdi", Width: 32},
-	"rdi": {Name: "rdi", Width: 64},
-	"rip": {Name: "rip", Width: 64},
-	"eip": {Name: "rip", Width: 32},
-}
-
 func x86Alias(name string) (RegisterAlias, bool) {
-	if alias, ok := x86ClassicAliases[name]; ok {
-		return alias, true
-	}
 	switch name {
+	case "al":
+		return RegisterAlias{Name: "rax", Width: 8}, true
+	case "ah":
+		return RegisterAlias{Name: "rax", Width: 8, Shift: 8}, true
+	case "ax":
+		return RegisterAlias{Name: "rax", Width: 16}, true
+	case "eax":
+		return RegisterAlias{Name: "rax", Width: 32}, true
+	case "rax":
+		return RegisterAlias{Name: "rax", Width: 64}, true
+	case "cl":
+		return RegisterAlias{Name: "rcx", Width: 8}, true
+	case "ch":
+		return RegisterAlias{Name: "rcx", Width: 8, Shift: 8}, true
+	case "cx":
+		return RegisterAlias{Name: "rcx", Width: 16}, true
+	case "ecx":
+		return RegisterAlias{Name: "rcx", Width: 32}, true
+	case "rcx":
+		return RegisterAlias{Name: "rcx", Width: 64}, true
+	case "dl":
+		return RegisterAlias{Name: "rdx", Width: 8}, true
+	case "dh":
+		return RegisterAlias{Name: "rdx", Width: 8, Shift: 8}, true
+	case "dx":
+		return RegisterAlias{Name: "rdx", Width: 16}, true
+	case "edx":
+		return RegisterAlias{Name: "rdx", Width: 32}, true
+	case "rdx":
+		return RegisterAlias{Name: "rdx", Width: 64}, true
+	case "bl":
+		return RegisterAlias{Name: "rbx", Width: 8}, true
+	case "bh":
+		return RegisterAlias{Name: "rbx", Width: 8, Shift: 8}, true
+	case "bx":
+		return RegisterAlias{Name: "rbx", Width: 16}, true
+	case "ebx":
+		return RegisterAlias{Name: "rbx", Width: 32}, true
+	case "rbx":
+		return RegisterAlias{Name: "rbx", Width: 64}, true
+	case "spl", "spb":
+		return RegisterAlias{Name: "rsp", Width: 8}, true
+	case "sp":
+		return RegisterAlias{Name: "rsp", Width: 16}, true
+	case "esp":
+		return RegisterAlias{Name: "rsp", Width: 32}, true
+	case "rsp":
+		return RegisterAlias{Name: "rsp", Width: 64}, true
+	case "bpl", "bpb":
+		return RegisterAlias{Name: "rbp", Width: 8}, true
+	case "bp":
+		return RegisterAlias{Name: "rbp", Width: 16}, true
+	case "ebp":
+		return RegisterAlias{Name: "rbp", Width: 32}, true
+	case "rbp":
+		return RegisterAlias{Name: "rbp", Width: 64}, true
+	case "sil", "sib":
+		return RegisterAlias{Name: "rsi", Width: 8}, true
+	case "si":
+		return RegisterAlias{Name: "rsi", Width: 16}, true
+	case "esi":
+		return RegisterAlias{Name: "rsi", Width: 32}, true
+	case "rsi":
+		return RegisterAlias{Name: "rsi", Width: 64}, true
+	case "dil", "dib":
+		return RegisterAlias{Name: "rdi", Width: 8}, true
+	case "di":
+		return RegisterAlias{Name: "rdi", Width: 16}, true
+	case "edi":
+		return RegisterAlias{Name: "rdi", Width: 32}, true
+	case "rdi":
+		return RegisterAlias{Name: "rdi", Width: 64}, true
+	case "rip":
+		return RegisterAlias{Name: "rip", Width: 64}, true
+	case "eip":
+		return RegisterAlias{Name: "rip", Width: 32}, true
 	case "rflags", "eflags", "flags":
 		return RegisterAlias{Name: "rflags", Width: 64}, true
 	}

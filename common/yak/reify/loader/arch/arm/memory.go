@@ -121,6 +121,13 @@ func (l *lifter) load(ins instruction) {
 		value = l.operation(ins, extKind, []core.Operand{l.value(value)}, bits, core.EffectNone)
 	}
 	l.postUpdate(ins, args[1])
+	if destination == "pc" {
+		// ldr pc, [sp], #4 is the single-register pop {pc} epilogue.
+		if base, _, _, _, _, isMemory := memoryAddress(args[1]); isMemory && base == "sp" {
+			l.emit(core.OpReturn, nil, nil, nil, core.EffectMayTrap|core.EffectUnknown, ins.address)
+			return
+		}
+	}
 	l.writeResult(ins, destination, bits, value)
 }
 

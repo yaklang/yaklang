@@ -1,6 +1,8 @@
 package arm
 
 import (
+	"strings"
+
 	"golang.org/x/arch/arm/armasm"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -140,7 +142,21 @@ func (l *lifter) binary(ins instruction) {
 		return
 	}
 	var right core.ValueID
+	base := baseOp(ins.inst.Op)
 	if len(args) == 3 {
+		// add rd, rn, #-1 is encoded as #0xffffffff. Keep the sign so pointer
+		// arithmetic stays correct when the C runs on a 64-bit host.
+		if imm, isImm := immediateValue(args[2]); isImm && imm&0x80000000 != 0 && !setsFlags(ins) &&
+			(base == armasm.ADD || base == armasm.SUB) {
+			right = l.constant(ins.address, uint64(uint32(-int32(uint32(imm)))), 32)
+			kind := core.OpSub
+			if base == armasm.SUB {
+				kind = core.OpAdd
+			}
+			result := l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, 32, core.EffectNone)
+			l.writeResult(ins, destination, 32, result)
+			return
+		}
 		right, ok = l.source(ins, args[2], 32)
 		if !ok {
 			l.unsupported(ins)
@@ -151,7 +167,6 @@ func (l *lifter) binary(ins instruction) {
 		right = left
 		left = l.readRegister(ins.address, destination, 32)
 	}
-	base := baseOp(ins.inst.Op)
 	switch base {
 	case armasm.RSB, armasm.RSC:
 		// RSB/RSC Rd, Rn, Op2 computes Op2 - Rn.
@@ -200,9 +215,14 @@ func binaryOpcode(op armasm.Op) core.Opcode {
 	}
 }
 
-// setsFlags reports whether the opcode has the S bit set. armasm appends no
-// suffix, so the encoded bit is the only reliable source.
+// setsFlags reports whether the opcode has the S bit set. ARM encodes it in
+// bit 20; the Thumb decoder selects the armasm .S opcode instead, because the
+// 16-bit forms set flags implicitly outside an IT block and the 32-bit forms
+// keep S in bit 4 of the first halfword.
 func setsFlags(ins instruction) bool {
+	if ins.thumb {
+		return strings.Contains(ins.inst.Op.String(), ".S")
+	}
 	return ins.inst.Enc&(1<<20) != 0
 }
 
@@ -546,16 +566,37 @@ func (l *lifter) bitfield(ins instruction) {
 		l.unsupported(ins)
 		return
 	}
-	operands = append(operands,
-		l.value(l.constant(ins.address, position, 8)),
-		l.value(l.constant(ins.address, width, 8)),
-	)
-	result := l.operation(ins, core.OpIntrinsic, operands, 32, core.EffectNone)
-	if baseOp(ins.inst.Op) == armasm.BFC || baseOp(ins.inst.Op) == armasm.BFI {
+	if position > 31 || width == 0 || position+width > 32 {
+		result := l.operation(ins, core.OpIntrinsic, append(operands,
+			l.value(l.constant(ins.address, position, 8)),
+			l.value(l.constant(ins.address, width, 8)),
+		), 32, core.EffectNone)
 		l.writeRegister(ins.address, destination, 32, result)
 		return
 	}
-	l.writeRegister(ins.address, destination, 32, result)
+	// Lower the bitfield forms to exact shifts and masks.
+	mask := uint64(1)<<width - 1
+	konst := func(v uint64) core.Operand { return l.value(l.constant(ins.address, v&0xffffffff, 32)) }
+	op := func(kind core.Opcode, a core.ValueID, b core.Operand) core.ValueID {
+		return l.operation(ins, kind, []core.Operand{l.value(a), b}, 32, core.EffectNone)
+	}
+	source := operands[1].Value
+	var result core.ValueID
+	switch baseOp(ins.inst.Op) {
+	case armasm.UBFX:
+		result = op(core.OpAnd, op(core.OpLShr, source, konst(position)), konst(mask))
+	case armasm.SBFX:
+		up := op(core.OpShl, source, konst(32-position-width))
+		result = op(core.OpAShr, up, konst(32-width))
+	case armasm.BFC:
+		result = op(core.OpAnd, source, konst(^(mask << position)))
+	default: // BFI
+		current := l.readRegister(ins.address, destination, 32)
+		cleared := op(core.OpAnd, current, konst(^(mask << position)))
+		field := op(core.OpShl, op(core.OpAnd, source, konst(mask)), konst(position))
+		result = l.operation(ins, core.OpOr, []core.Operand{l.value(cleared), l.value(field)}, 32, core.EffectNone)
+	}
+	l.writeResult(ins, destination, 32, result)
 }
 
 // coprocessor lifts VFP, NEON and coprocessor instructions. The register file is
