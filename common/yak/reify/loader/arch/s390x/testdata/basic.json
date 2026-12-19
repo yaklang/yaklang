@@ -45,6 +45,8 @@
       "  0x1200  v2:i64 = read_register %r2 [read_register]",
       "  0x1200  v3:i64 = add v2, v1",
       "  0x1200  write_register %r2, v3 [write_register]",
+      "  0x1200  v4:i2 = intrinsic @flags.add, v2, v1, v3",
+      "  0x1200  write_register %cc, v4 [write_register]",
       "  0x1204  trap @region-end [may_trap, unknown]"
     ]
   },

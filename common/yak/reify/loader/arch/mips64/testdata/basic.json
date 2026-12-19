@@ -355,9 +355,12 @@
       "function sub_0x2100 @ 0x2100",
       "block b1 @ 0x2100",
       "  0x2100  v1:i64 = read_register %a0 [read_register]",
-      "  0x2100  v2:i64 = read_register %a1 [read_register]",
-      "  0x2100  v3:i64 = mul v1, v2",
-      "  0x2100  write_register %v0, v3 [write_register]",
+      "  0x2100  v2:i32 = trunc v1",
+      "  0x2100  v3:i64 = read_register %a1 [read_register]",
+      "  0x2100  v4:i32 = trunc v3",
+      "  0x2100  v5:i32 = mul v2, v4",
+      "  0x2100  v6:i64 = sext v5",
+      "  0x2100  write_register %v0, v6 [write_register]",
       "  0x2104  trap @region-end [may_trap, unknown]"
     ]
   },

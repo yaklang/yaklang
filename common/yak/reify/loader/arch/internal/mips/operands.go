@@ -264,6 +264,66 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 			l.writeRegister(ins.address, "hi", bits, high)
 			return low, true
 		}
+	case "madd", "maddu", "msub", "msubu":
+		// HI:LO = HI:LO +/- rs * rt, a 32x32->64 product accumulated into the
+		// 64-bit pair. MIPS64 keeps each half sign-extended from 32 bits.
+		if len(ins.operands) != 2 {
+			return 0, false
+		}
+		left := l.readRegister(ins.address, registerName(ins.operands[0].register), bits)
+		right := l.readRegister(ins.address, registerName(ins.operands[1].register), bits)
+		extOp := core.OpSignExtend
+		if ins.op == "maddu" || ins.op == "msubu" {
+			extOp = core.OpZeroExtend
+		}
+		l32, r32 := left, right
+		if bits == 64 {
+			l32 = l.operation(ins, core.OpTruncate, []core.Operand{l.value(left)}, 32, core.EffectNone)
+			r32 = l.operation(ins, core.OpTruncate, []core.Operand{l.value(right)}, 32, core.EffectNone)
+		}
+		lw := l.operation(ins, extOp, []core.Operand{l.value(l32)}, 64, core.EffectNone)
+		rw := l.operation(ins, extOp, []core.Operand{l.value(r32)}, 64, core.EffectNone)
+		prod := l.operation(ins, core.OpMul, []core.Operand{l.value(lw), l.value(rw)}, 64, core.EffectNone)
+		hiReg := l.readRegister(ins.address, "hi", bits)
+		loReg := l.readRegister(ins.address, "lo", bits)
+		hi32 := hiReg
+		lo32 := loReg
+		if bits == 64 {
+			hi32 = l.operation(ins, core.OpTruncate, []core.Operand{l.value(hiReg)}, 32, core.EffectNone)
+			lo32 = l.operation(ins, core.OpTruncate, []core.Operand{l.value(loReg)}, 32, core.EffectNone)
+		}
+		hiWide := l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(hi32)}, 64, core.EffectNone)
+		loWide := l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(lo32)}, 64, core.EffectNone)
+		hiShift := l.operation(ins, core.OpShl, []core.Operand{l.value(hiWide), l.value(l.constant(ins.address, 32, 64))}, 64, core.EffectNone)
+		acc := l.operation(ins, core.OpOr, []core.Operand{l.value(hiShift), l.value(loWide)}, 64, core.EffectNone)
+		accKind := core.OpAdd
+		if ins.op == "msub" || ins.op == "msubu" {
+			accKind = core.OpSub
+		}
+		updated := l.operation(ins, accKind, []core.Operand{l.value(acc), l.value(prod)}, 64, core.EffectNone)
+		newLo := l.operation(ins, core.OpTruncate, []core.Operand{l.value(updated)}, 32, core.EffectNone)
+		upper := l.operation(ins, core.OpLShr, []core.Operand{l.value(updated), l.value(l.constant(ins.address, 32, 64))}, 64, core.EffectNone)
+		newHi := l.operation(ins, core.OpTruncate, []core.Operand{l.value(upper)}, 32, core.EffectNone)
+		if bits == 64 {
+			newLo = l.operation(ins, core.OpSignExtend, []core.Operand{l.value(newLo)}, 64, core.EffectNone)
+			newHi = l.operation(ins, core.OpSignExtend, []core.Operand{l.value(newHi)}, 64, core.EffectNone)
+		}
+		l.writeRegister(ins.address, "lo", bits, newLo)
+		l.writeRegister(ins.address, "hi", bits, newHi)
+		return newLo, true
+	case "mul":
+		// MIPS32r2/MIPS64r2 MUL writes the low 32 bits of the product,
+		// sign-extended on a 64-bit core. HI and LO are unpredictable.
+		if len(ins.operands) != 3 || bits != 64 {
+			break
+		}
+		destination := registerName(ins.operands[0].register)
+		left := l.operation(ins, core.OpTruncate, []core.Operand{l.value(l.readRegister(ins.address, registerName(ins.operands[1].register), bits))}, 32, core.EffectNone)
+		right := l.operation(ins, core.OpTruncate, []core.Operand{l.value(l.readRegister(ins.address, registerName(ins.operands[2].register), bits))}, 32, core.EffectNone)
+		product := l.operation(ins, core.OpMul, []core.Operand{l.value(left), l.value(right)}, 32, core.EffectNone)
+		result := l.operation(ins, core.OpSignExtend, []core.Operand{l.value(product)}, bits, core.EffectNone)
+		l.writeRegister(ins.address, destination, bits, result)
+		return result, true
 	case "movz", "movn":
 		if len(ins.operands) != 3 {
 			return 0, false

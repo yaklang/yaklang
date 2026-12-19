@@ -22,6 +22,19 @@ func buildFunctions(decoded []instruction, start, end uint64, diagnostics *diagn
 			continue
 		}
 		next := ins.address + uint64(ins.size)
+		if ins.compare != nil {
+			// CBZ/CBNZ: a conditional forward branch with a fallthrough.
+			if target := ins.address + 4 + uint64(ins.compare.target); target >= start && target < end {
+				starts[target] = true
+			}
+			starts[next] = true
+			continue
+		}
+		if ins.opaque == "tbb" || ins.opaque == "tbh" {
+			// A table branch never falls through.
+			starts[next] = true
+			continue
+		}
 		if target, ok := branchTarget(ins); ok {
 			switch {
 			case target >= start && target < end:

@@ -325,18 +325,11 @@ func (l *lifter) compareAndBranch(ins instruction) {
 	register := registerText(ins.compare.register)
 	value := l.readRegister(ins.address, register, 32)
 	zero := l.constant(ins.address, 0, 32)
-	kind := core.OpSub
+	// CBZ/CBNZ test the register directly and leave the flags untouched.
+	conditionValue := l.operation(ins, core.OpEqual, []core.Operand{l.value(value), l.value(zero)}, 1, core.EffectNone)
 	if ins.compare.mnemonic == "cbnz" {
-		kind = core.OpSub
+		conditionValue = l.operation(ins, core.OpNot, []core.Operand{l.value(conditionValue)}, 1, core.EffectNone)
 	}
-	flags := l.operation(ins, kind, []core.Operand{l.value(value), l.value(zero)}, 32, core.EffectNone)
-	condition := "eq"
-	if ins.compare.mnemonic == "cbnz" {
-		condition = "ne"
-	}
-	conditionValue := l.operation(ins, core.OpIntrinsic, []core.Operand{
-		symbolOperand("cond." + condition), l.value(flags),
-	}, 1, core.EffectReadRegister)
 	targets := make([]core.BlockID, 0, 2)
 	if ins.compare.target >= 0 {
 		target := ins.address + 4 + uint64(ins.compare.target)
@@ -357,6 +350,16 @@ func (l *lifter) compareAndBranch(ins instruction) {
 
 // opaqueInstruction lifts a Thumb form the armasm opcode set cannot express.
 func (l *lifter) opaqueInstruction(ins instruction) {
+	switch ins.opaque {
+	case "orn":
+		if l.liftOrn(ins) {
+			return
+		}
+	case "tbb", "tbh":
+		if l.liftTableBranch(ins) {
+			return
+		}
+	}
 	operands := []core.Operand{symbolOperand("arm." + ins.opaque)}
 	effects := core.EffectReadRegister
 	for index, arg := range ins.opaqueArgs {
@@ -598,4 +601,63 @@ func (l *lifter) addressFromBase(ins instruction, base string, displacement int6
 	}
 	offset := l.constant(ins.address, amount, 32)
 	return l.operation(ins, kind, []core.Operand{l.value(address), l.value(offset)}, 32, core.EffectNone)
+}
+
+// liftOrn lifts Thumb-2 ORN: Rd = Rn | ~operand.
+func (l *lifter) liftOrn(ins instruction) bool {
+	if len(ins.opaqueArgs) != 3 {
+		return false
+	}
+	destination, _, ok := argRegister(ins.opaqueArgs[0])
+	if !ok {
+		return false
+	}
+	left, ok := l.source(ins, ins.opaqueArgs[1], 32)
+	if !ok {
+		return false
+	}
+	right, ok := l.source(ins, ins.opaqueArgs[2], 32)
+	if !ok {
+		return false
+	}
+	inverted := l.operation(ins, core.OpNot, []core.Operand{l.value(right)}, 32, core.EffectNone)
+	result := l.operation(ins, core.OpOr, []core.Operand{l.value(left), l.value(inverted)}, 32, core.EffectNone)
+	l.writeResult(ins, destination, 32, result)
+	return true
+}
+
+// liftTableBranch lifts TBB [Rn, Rm] and TBH [Rn, Rm, lsl #1]. The table holds
+// unsigned forward halfword counts: target = base + 2 * entry, where base is
+// Rn, or the address of the instruction plus four when Rn is pc.
+func (l *lifter) liftTableBranch(ins instruction) bool {
+	if len(ins.opaqueArgs) != 2 {
+		return false
+	}
+	baseName, _, ok := argRegister(ins.opaqueArgs[0])
+	if !ok {
+		return false
+	}
+	indexName, _, ok := argRegister(ins.opaqueArgs[1])
+	if !ok {
+		return false
+	}
+	var base core.ValueID
+	if baseName == "pc" {
+		base = l.pointerConstant(ins.address, ins.address+4)
+	} else {
+		base = l.pointerFrom(ins.address, l.readRegister(ins.address, baseName, 32))
+	}
+	index := l.readRegister(ins.address, indexName, 32)
+	width := uint16(8)
+	if ins.opaque == "tbh" {
+		width = 16
+		index = l.operation(ins, core.OpShl, []core.Operand{l.value(index), l.value(l.constant(ins.address, 1, 32))}, 32, core.EffectNone)
+	}
+	slot := l.addAddress(ins, base, index)
+	entry := l.loadValue(ins.address, slot, width)
+	wide := l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(entry)}, 32, core.EffectNone)
+	offset := l.operation(ins, core.OpShl, []core.Operand{l.value(wide), l.value(l.constant(ins.address, 1, 32))}, 32, core.EffectNone)
+	target := l.addAddress(ins, base, offset)
+	l.emit(core.OpJump, []core.Operand{l.value(target)}, nil, nil, core.EffectUnknown, ins.address)
+	return true
 }

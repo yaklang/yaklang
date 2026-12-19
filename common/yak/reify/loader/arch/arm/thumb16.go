@@ -67,6 +67,7 @@ func thumb16ShiftOrAddSub(hw uint16, cond int) (thumbInstruction, bool) {
 		if hw&0x0200 != 0 {
 			op = armasm.SUB
 		}
+		op = thumb16Flags(op, cond)
 		destination := reg(uint32(hw & 0x07))
 		source := reg(uint32(hw >> 3 & 0x07))
 		if hw&0x0400 != 0 {
@@ -89,11 +90,21 @@ func thumb16ShiftOrAddSub(hw uint16, cond int) (thumbInstruction, bool) {
 	if count == 0 {
 		if op == armasm.LSL {
 			// A zero left shift is the canonical register move.
-			return set(cond, armasm.MOV, destination, source), true
+			return set(cond, thumb16Flags(armasm.MOV, cond), destination, source), true
 		}
 		count = 32
 	}
-	return set(cond, op, destination, source, imm(count)), true
+	return set(cond, thumb16Flags(op, cond), destination, source, imm(count)), true
+}
+
+// thumb16Flags returns the flag-setting variant of a 16-bit data-processing
+// opcode outside an IT block: MOVS, ADDS, SUBS, ANDS and their relatives set
+// the flags there, and inside an IT block the same encodings do not.
+func thumb16Flags(op armasm.Op, cond int) armasm.Op {
+	if cond != 14 {
+		return op
+	}
+	return op + 16
 }
 
 // thumb16Immediate decodes MOV, CMP, ADD and SUB with an eight-bit immediate.
@@ -109,6 +120,9 @@ func thumb16Immediate(hw uint16, cond int) (thumbInstruction, bool) {
 	default:
 		op = armasm.SUB
 	}
+	if op != armasm.CMP {
+		op = thumb16Flags(op, cond)
+	}
 	return set(cond, op, reg(uint32(hw>>8&0x07)), imm(uint32(hw&0xff))), true
 }
 
@@ -116,40 +130,41 @@ func thumb16Immediate(hw uint16, cond int) (thumbInstruction, bool) {
 func thumb16DataProcessing(hw uint16, cond int) (thumbInstruction, bool) {
 	destination := reg(uint32(hw & 0x07))
 	source := reg(uint32(hw >> 3 & 0x07))
+	s := func(op armasm.Op) armasm.Op { return thumb16Flags(op, cond) }
 	switch hw >> 6 & 0x0f {
 	case 0x0:
-		return set(cond, armasm.AND, destination, source), true
+		return set(cond, s(armasm.AND), destination, source), true
 	case 0x1:
-		return set(cond, armasm.EOR, destination, source), true
+		return set(cond, s(armasm.EOR), destination, source), true
 	case 0x2:
-		return set(cond, armasm.LSL, destination, source), true
+		return set(cond, s(armasm.LSL), destination, source), true
 	case 0x3:
-		return set(cond, armasm.LSR, destination, source), true
+		return set(cond, s(armasm.LSR), destination, source), true
 	case 0x4:
-		return set(cond, armasm.ASR, destination, source), true
+		return set(cond, s(armasm.ASR), destination, source), true
 	case 0x5:
-		return set(cond, armasm.ADC, destination, source), true
+		return set(cond, s(armasm.ADC), destination, source), true
 	case 0x6:
-		return set(cond, armasm.SBC, destination, source), true
+		return set(cond, s(armasm.SBC), destination, source), true
 	case 0x7:
-		return set(cond, armasm.ROR, destination, source), true
+		return set(cond, s(armasm.ROR), destination, source), true
 	case 0x8:
 		return set(cond, armasm.TST, destination, source), true
 	case 0x9:
 		// RSB with a zero minuend is the canonical negate.
-		return set(cond, armasm.RSB, destination, source, imm(0)), true
+		return set(cond, s(armasm.RSB), destination, source, imm(0)), true
 	case 0xa:
 		return set(cond, armasm.CMP, destination, source), true
 	case 0xb:
 		return set(cond, armasm.CMN, destination, source), true
 	case 0xc:
-		return set(cond, armasm.ORR, destination, source), true
+		return set(cond, s(armasm.ORR), destination, source), true
 	case 0xd:
-		return set(cond, armasm.MUL, destination, source, destination), true
+		return set(cond, s(armasm.MUL), destination, source, destination), true
 	case 0xe:
-		return set(cond, armasm.BIC, destination, source), true
+		return set(cond, s(armasm.BIC), destination, source), true
 	default:
-		return set(cond, armasm.MVN, destination, source), true
+		return set(cond, s(armasm.MVN), destination, source), true
 	}
 }
 
@@ -158,7 +173,8 @@ func thumb16DataProcessing(hw uint16, cond int) (thumbInstruction, bool) {
 // high bit of the source.
 func thumb16HighRegister(hw uint16, cond int) (thumbInstruction, bool) {
 	destination := uint32(hw&0x07) | uint32(hw>>4&0x08)
-	source := uint32(hw>>3&0x0f) | uint32(hw&0x80)>>4
+	// Rm is the full four-bit field at bits 6..3; only Rdn has a split high bit.
+	source := uint32(hw >> 3 & 0x0f)
 	switch hw >> 8 & 0x03 {
 	case 0x0:
 		return set(cond, armasm.ADD, reg(destination), reg(destination), reg(source)), true

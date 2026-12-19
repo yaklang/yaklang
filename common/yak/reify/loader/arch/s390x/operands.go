@@ -337,7 +337,7 @@ func (l *lifter) registers(ins instruction) (core.ValueID, bool) {
 	}
 	// Register-pair multiply/divide: mlr (32x32->64 unsigned in R1:R1+1),
 	// dlr (64/32 unsigned -> rem in R1, quot in R1+1), dlgr (128/64 unsigned).
-	if name == "mlr" || name == "dlr" || name == "dlgr" {
+	if name == "mlr" || name == "mlgr" || name == "dlr" || name == "dlgr" {
 		if len(arguments) >= 2 {
 			if r1, ok1 := arguments[0].(s390xasm.Reg); ok1 && r1 >= s390xasm.R0 && r1 < s390xasm.R15 {
 				hiName, _, okHi := registerName(r1)
@@ -345,6 +345,14 @@ func (l *lifter) registers(ins instruction) (core.ValueID, bool) {
 				r2Val, ok2 := l.sourceValue(ins, arguments[1], addressBits)
 				if okHi && okLo && ok2 {
 					switch name {
+					case "mlgr":
+						// R1:R1+1 = R1+1 * R2 as an unsigned 128-bit product.
+						a := l.readRegister(ins.address, loName, 64)
+						lo := l.operation(ins, core.OpMul, []core.Operand{l.value(a), l.value(r2Val)}, 64, core.EffectNone)
+						hi := l.operation(ins, core.OpIntrinsic, []core.Operand{symbolOperand("s390x.mulhu"), l.value(a), l.value(r2Val)}, 64, core.EffectNone)
+						l.writeRegister(ins.address, hiName, 64, hi)
+						l.writeRegister(ins.address, loName, 64, lo)
+						return lo, true
 					case "mlr":
 						a := l.operation(ins, core.OpTruncate, []core.Operand{l.value(l.readRegister(ins.address, loName, 64))}, 32, core.EffectNone)
 						b := l.operation(ins, core.OpTruncate, []core.Operand{l.value(r2Val)}, 32, core.EffectNone)
@@ -481,7 +489,7 @@ func isUnaryForm(name string) bool {
 	switch name {
 	case "lnr", "lpr", "lcr", "lcgr", "lngr", "lpgr",
 		"sllg", "srlg", "srag", "sllk", "srlk", "srak", "rll", "rllg",
-		"risbg", "rxsbg", "risbgn":
+		"risbg", "risbgn":
 		return true
 	}
 	return false
@@ -790,6 +798,74 @@ func (l *lifter) rotateOrInsert(ins instruction) (core.ValueID, bool) {
 		}
 		l.writeRegister(ins.address, dst, dstBits, res)
 		return res, true
+	case "rxsbg", "rosbg", "rnsbg":
+		// R1 = R1 op (rotl(R2, I5) masked to bits I3..I4); bits outside the
+		// mask keep R1. The T bit of I3 makes it a test that only sets CC.
+		if len(arguments) < 5 {
+			return 0, false
+		}
+		dst, dstBits, ok := firstRegister(arguments)
+		if !ok {
+			return 0, false
+		}
+		src, ok := l.sourceValue(ins, arguments[1], dstBits)
+		if !ok {
+			return 0, false
+		}
+		i3, ok3 := s390xImmByte(arguments[2])
+		i4, ok4 := s390xImmByte(arguments[3])
+		i5, ok5 := s390xImmByte(arguments[4])
+		if !ok3 || !ok4 || !ok5 {
+			return 0, false
+		}
+		testOnly := i3&0x80 != 0
+		mask := s390xMask64(i3&63, i4&63)
+		rotAmt := i5 & 63
+		rot := src
+		if rotAmt != 0 {
+			hi := l.operation(ins, core.OpShl, []core.Operand{l.value(src), l.value(l.constant(ins.address, rotAmt, 64))}, 64, core.EffectNone)
+			lo := l.operation(ins, core.OpLShr, []core.Operand{l.value(src), l.value(l.constant(ins.address, 64-rotAmt, 64))}, 64, core.EffectNone)
+			rot = l.operation(ins, core.OpOr, []core.Operand{l.value(hi), l.value(lo)}, 64, core.EffectNone)
+		}
+		cur := l.readRegister(ins.address, dst, 64)
+		var res core.ValueID
+		switch name {
+		case "rnsbg":
+			keep := l.operation(ins, core.OpOr, []core.Operand{l.value(rot), l.value(l.constant(ins.address, ^mask, 64))}, 64, core.EffectNone)
+			res = l.operation(ins, core.OpAnd, []core.Operand{l.value(cur), l.value(keep)}, 64, core.EffectNone)
+		case "rosbg":
+			selected := l.operation(ins, core.OpAnd, []core.Operand{l.value(rot), l.value(l.constant(ins.address, mask, 64))}, 64, core.EffectNone)
+			res = l.operation(ins, core.OpOr, []core.Operand{l.value(cur), l.value(selected)}, 64, core.EffectNone)
+		default:
+			selected := l.operation(ins, core.OpAnd, []core.Operand{l.value(rot), l.value(l.constant(ins.address, mask, 64))}, 64, core.EffectNone)
+			res = l.operation(ins, core.OpXor, []core.Operand{l.value(cur), l.value(selected)}, 64, core.EffectNone)
+		}
+		// CC is 0 when the selected bits of the result are zero, else 1.
+		tested := l.operation(ins, core.OpAnd, []core.Operand{l.value(res), l.value(l.constant(ins.address, mask, 64))}, 64, core.EffectNone)
+		flags := l.operation(ins, core.OpIntrinsic, []core.Operand{
+			symbolOperand(core.FlagsIntrinsicPrefix + "tst"), l.value(tested), l.value(tested),
+		}, 2, core.EffectNone)
+		l.writeRegister(ins.address, "cc", 2, flags)
+		if testOnly {
+			return flags, true
+		}
+		l.writeRegister(ins.address, dst, dstBits, res)
+		return res, true
+	}
+	return 0, false
+}
+
+// s390xImmByte reads one rotate-and-select immediate operand.
+func s390xImmByte(arg s390xasm.Arg) (uint64, bool) {
+	switch v := arg.(type) {
+	case s390xasm.Imm:
+		return uint64(v) & 0xff, true
+	case s390xasm.Sign8:
+		return uint64(uint8(v)), true
+	case s390xasm.Sign16:
+		return uint64(uint16(v)) & 0xff, true
+	case s390xasm.Sign32:
+		return uint64(uint32(v)) & 0xff, true
 	}
 	return 0, false
 }

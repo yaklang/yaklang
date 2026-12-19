@@ -705,6 +705,7 @@ func (s *cStructurer) emitIndentedInst(indent string, fn func()) {
 	s.stmtTmp.Reset()
 	savedOut := s.e.out
 	s.e.out = s.stmtTmp
+	rangeStart := len(s.e.sourceRanges)
 	fn()
 	s.stmtTmp = s.e.out
 	s.e.out = savedOut
@@ -712,20 +713,43 @@ func (s *cStructurer) emitIndentedInst(indent string, fn func()) {
 	if len(written) == 0 {
 		return
 	}
+	// Source ranges recorded by fn are offsets into the temporary buffer.
+	// Each line is copied into the output with an indent prefix, so every
+	// offset is moved by the output base plus the indents written before it.
+	trackRanges := !s.e.skipSourceMap && len(s.e.sourceRanges) > rangeStart
+	var lineTmp, lineOut []int
 	pos := 0
 	for pos < len(written) {
 		nl := bytes.IndexByte(written[pos:], '\n')
-		if nl < 0 {
-			s.e.out.WriteString(indent)
-			s.e.out.Write(written[pos:])
-			break
+		end := len(written)
+		if nl >= 0 {
+			end = pos + nl + 1
 		}
-		line := written[pos : pos+nl+1]
-		if len(line) > 1 {
+		line := written[pos:end]
+		if nl < 0 || len(line) > 1 {
 			s.e.out.WriteString(indent)
+		}
+		if trackRanges {
+			lineTmp = append(lineTmp, pos)
+			lineOut = append(lineOut, s.e.out.Len())
 		}
 		s.e.out.Write(line)
-		pos += nl + 1
+		pos = end
+	}
+	if !trackRanges {
+		return
+	}
+	translate := func(offset int) int {
+		index := sort.Search(len(lineTmp), func(k int) bool { return lineTmp[k] > offset }) - 1
+		if index < 0 {
+			index = 0
+		}
+		return lineOut[index] + (offset - lineTmp[index])
+	}
+	for i := rangeStart; i < len(s.e.sourceRanges); i++ {
+		r := &s.e.sourceRanges[i]
+		r.start = translate(r.start)
+		r.end = translate(r.end)
 	}
 }
 

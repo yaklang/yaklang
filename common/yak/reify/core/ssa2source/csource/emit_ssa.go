@@ -8533,6 +8533,25 @@ func (e *ssaEmitter) computePointerUsed32(function *ssa.Function) map[int64]bool
 			switch un := u.(type) {
 			case *ssa.Phi:
 				mark(un)
+			case *ssa.BinOp:
+				// pointer + index and pointer - constant stay pointers; a value
+				// compared with a pointer (a loop end bound) is one too.
+				ux, _ := function.GetValueById(un.X)
+				uy, _ := function.GetValueById(un.Y)
+				switch un.Op {
+				case ssa.OpAdd:
+					mark(un)
+				case ssa.OpSub:
+					if un.X == id && isConstOrScaled(uy) {
+						mark(un)
+					}
+				case ssa.OpEq, ssa.OpNotEq, ssa.OpLt, ssa.OpLtEq, ssa.OpGt, ssa.OpGtEq:
+					if un.X == id {
+						mark(uy)
+					} else {
+						mark(ux)
+					}
+				}
 			case *ssa.TypeCast:
 				if t := un.GetType(); t != nil && (isPointerSSA(t) || typeBits(t.String(), 0) == 32) {
 					mark(un)

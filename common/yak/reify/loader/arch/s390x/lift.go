@@ -419,6 +419,13 @@ func (l *lifter) branch(ins instruction) {
 	}
 	target, ok := branchTarget(ins.inst, ins.address, ins.size)
 	if !ok {
+		// BC M1, D2(X2,B2) branches to a computed address. With mask 15 it is
+		// the indirect jump GCC emits for a switch table: b 0(%r5,%r1).
+		if base, index, displacement, isMemory := memoryOperand(args(ins.inst)); isMemory && isUnconditionalMask(ins) {
+			pointer := l.addressFromBase(ins, base, index, displacement)
+			l.emit(core.OpJump, []core.Operand{l.value(pointer)}, nil, nil, core.EffectUnknown, ins.address)
+			return
+		}
 		l.unsupported(ins)
 		return
 	}
@@ -938,9 +945,55 @@ func (l *lifter) immediateForm(ins instruction) (core.ValueID, bool) {
 	if !ok {
 		return 0, false
 	}
+	if width, signedAdd := s390xArithImmediateWidth(name); width == 32 && bits == 64 {
+		// 32-bit forms operate on bits 32..63 and keep the high word of R1.
+		left32 := l.operation(ins, core.OpTruncate, []core.Operand{l.value(left)}, 32, core.EffectNone)
+		right32 := l.operation(ins, core.OpTruncate, []core.Operand{l.value(right)}, 32, core.EffectNone)
+		sum32 := l.operation(ins, kind, []core.Operand{l.value(left32), l.value(right32)}, 32, core.EffectNone)
+		high := left
+		if srcName != destination {
+			high = l.readRegister(ins.address, destination, bits)
+		}
+		kept := l.operation(ins, core.OpAnd, []core.Operand{l.value(high), l.value(l.constant(ins.address, 0xffffffff00000000, 64))}, 64, core.EffectNone)
+		wide := l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(sum32)}, 64, core.EffectNone)
+		result := l.operation(ins, core.OpOr, []core.Operand{l.value(kept), l.value(wide)}, 64, core.EffectNone)
+		l.writeRegister(ins.address, destination, bits, result)
+		if signedAdd {
+			l.writeAddFlags(ins, left32, right32, sum32)
+		}
+		return result, true
+	} else if width == 64 && signedAdd {
+		result := l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, bits, core.EffectNone)
+		l.writeRegister(ins.address, destination, bits, result)
+		l.writeAddFlags(ins, left, right, result)
+		return result, true
+	}
 	result := l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, bits, core.EffectNone)
 	l.writeRegister(ins.address, destination, bits, result)
 	return result, true
+}
+
+// s390xArithImmediateWidth returns the operand width of an add-immediate form
+// and whether it sets the condition code from a signed sum. The logical forms
+// (alfi, slfi) set a carry-based CC, which is not modeled.
+func s390xArithImmediateWidth(name string) (uint16, bool) {
+	switch name {
+	case "ahi", "afi", "ahik":
+		return 32, true
+	case "alfi", "slfi", "alhsik":
+		return 32, false
+	case "aghi", "agfi", "aghik":
+		return 64, true
+	}
+	return 0, false
+}
+
+// writeAddFlags records CC for a signed add: zero, negative, positive, overflow.
+func (l *lifter) writeAddFlags(ins instruction, left, right, sum core.ValueID) {
+	flags := l.operation(ins, core.OpIntrinsic, []core.Operand{
+		symbolOperand(core.FlagsIntrinsicPrefix + "add"), l.value(left), l.value(right), l.value(sum),
+	}, 2, core.EffectNone)
+	l.writeRegister(ins.address, "cc", 2, flags)
 }
 
 // immediateValue materializes the immediate operand of one instruction.
@@ -973,7 +1026,8 @@ func (l *lifter) immediateValue(ins instruction, arguments []s390xasm.Arg, bits 
 func immediateOpcode(name string) (core.Opcode, bool) {
 	switch name {
 	case "agrk", "ark", "ahik", "aghik", "alrk", "algrk", "alcr", "alcfr",
-		"afi", "agfi", "aghi", "ahi", "aih", "aghl", "ay", "ag", "ah", "a":
+		"afi", "agfi", "aghi", "ahi", "aih", "aghl", "ay", "ag", "ah", "a",
+		"alfi", "algfi", "alhsik", "alghsik":
 		return core.OpAdd, true
 	case "sgrk", "srk", "slrk", "slgrk", "sgr", "sg", "sh", "sr", "s",
 		"sfi", "sgfi", "slfi", "slgfi", "sgrl":

@@ -822,9 +822,24 @@ func directCallAndTailTargets(ir *core.LowIR, artifact *core.Artifact, fnStarts 
 			}
 		}
 
+		splitHalf, splitSums := riscImmediateSplits(fn, constIDs)
+		for _, sum := range splitSums {
+			if sum == 0 || !fnStarts[sum] {
+				continue
+			}
+			if fn.Size > 0 && sum >= fn.Address && sum < fn.Address+fn.Size {
+				continue
+			}
+			out = append(out, bundleCallTarget{addr: sum})
+		}
+
 		for _, blk := range fn.Blocks {
 			for _, inst := range blk.Instructions {
 				if len(inst.Operands) == 0 {
+					continue
+				}
+				if inst.Kind == core.OpConstant && len(inst.Results) > 0 && splitHalf[inst.Results[0].ID] {
+					// The high half of a lui/lis + addi pair is not an address.
 					continue
 				}
 				switch inst.Kind {
@@ -2303,4 +2318,118 @@ func relatedByName(artifact *core.Artifact, name, relation string) (RelatedFunct
 		}
 	}
 	return RelatedFunction{Name: name, Relation: relation}, true
+}
+
+// riscImmediateSplits finds constants that are only one half of a split
+// immediate: RISC-V lui+addi, MIPS lui+addiu and PowerPC lis+addi write the
+// high part to a register and add the low part on the next read. The half is
+// never an address, even when it collides with a function start in a small
+// static image; the combined value is returned instead.
+func riscImmediateSplits(fn core.Function, constIDs map[core.ValueID]bool) (map[core.ValueID]bool, []uint64) {
+	constValue := make(map[core.ValueID]uint64, len(constIDs))
+	for _, blk := range fn.Blocks {
+		for _, inst := range blk.Instructions {
+			if inst.Kind == core.OpConstant && len(inst.Results) > 0 && len(inst.Operands) > 0 &&
+				inst.Operands[0].Kind == core.OperandConstant {
+				constValue[inst.Results[0].ID] = bundleSignedLiteral(inst.Operands[0])
+			}
+		}
+	}
+	half := make(map[core.ValueID]bool)
+	var sums []uint64
+	regConst := make(map[string]core.ValueID)
+	readConst := make(map[core.ValueID]core.ValueID)
+	derived := make(map[core.ValueID]uint64)
+	immediate := func(op core.Operand) (uint64, bool) {
+		switch op.Kind {
+		case core.OperandConstant:
+			return bundleSignedLiteral(op), true
+		case core.OperandValue:
+			if constIDs[op.Value] {
+				v, ok := constValue[op.Value]
+				return v, ok
+			}
+			if v, ok := derived[op.Value]; ok {
+				return v, true
+			}
+		}
+		return 0, false
+	}
+	for _, blk := range fn.Blocks {
+		clear(regConst)
+		for _, inst := range blk.Instructions {
+			switch inst.Kind {
+			case core.OpWriteRegister:
+				if len(inst.Operands) < 2 || inst.Operands[0].Kind != core.OperandRegister {
+					continue
+				}
+				name := inst.Operands[0].Name
+				if src := inst.Operands[1]; src.Kind == core.OperandValue && constIDs[src.Value] {
+					regConst[name] = src.Value
+				} else {
+					delete(regConst, name)
+				}
+			case core.OpReadRegister:
+				if len(inst.Operands) > 0 && len(inst.Results) > 0 && inst.Operands[0].Kind == core.OperandRegister {
+					if id, ok := regConst[inst.Operands[0].Name]; ok {
+						readConst[inst.Results[0].ID] = id
+					}
+				}
+			case core.OpTruncate, core.OpSignExtend, core.OpZeroExtend, core.OpCopy:
+				// addiw/addiu read the high half through a 32-bit view.
+				if len(inst.Operands) > 0 && len(inst.Results) > 0 && inst.Operands[0].Kind == core.OperandValue {
+					if id, ok := readConst[inst.Operands[0].Value]; ok {
+						readConst[inst.Results[0].ID] = id
+					}
+					if v, ok := immediate(inst.Operands[0]); ok {
+						derived[inst.Results[0].ID] = v
+					}
+				}
+			case core.OpAdd, core.OpSub, core.OpOr:
+				if len(inst.Operands) != 2 {
+					continue
+				}
+				for k := 0; k < 2; k++ {
+					a, b := inst.Operands[k], inst.Operands[1-k]
+					if a.Kind != core.OperandValue {
+						continue
+					}
+					id, ok := readConst[a.Value]
+					if !ok {
+						continue
+					}
+					low, ok := immediate(b)
+					if !ok {
+						continue
+					}
+					high := constValue[id]
+					half[id] = true
+					switch inst.Kind {
+					case core.OpAdd:
+						sums = append(sums, high+low)
+					case core.OpSub:
+						if k == 0 {
+							sums = append(sums, high-low)
+						}
+					default:
+						sums = append(sums, high|low)
+					}
+					break
+				}
+			case core.OpCall:
+				clear(regConst)
+			}
+		}
+	}
+	return half, sums
+}
+
+// bundleSignedLiteral reads a constant operand and sign-extends it from its
+// encoded width, so a 32-bit -1367 adds correctly to a 64-bit high half.
+func bundleSignedLiteral(op core.Operand) uint64 {
+	value := bundleLiteralUint64(op.Literal)
+	if n := len(op.Literal); n > 0 && n < 8 && op.Literal[n-1]&0x80 != 0 {
+		value |= ^uint64(0) << (8 * uint(n))
+	}
+	return value
 }
