@@ -716,3 +716,64 @@ func TestRV64Unsigned32ParamSignExtendAndLibcShimAndVecBinop(t *testing.T) {
 		t.Fatalf("expected v128 vs double comparison to extract .f64[0], got %q", got)
 	}
 }
+
+func TestWave3TrimmedDataLenAndNarrowCompareMasking(t *testing.T) {
+	if got := trimmedDataLen(make([]byte, 512)); got != 0 {
+		t.Fatalf("all-zero trimmedDataLen = %d, want 0", got)
+	}
+	if got := trimmedDataLen([]byte{1, 2, 0, 0}); got != 4 {
+		t.Fatalf("short trailing zeros trimmedDataLen = %d, want 4", got)
+	}
+	sparse := make([]byte, 4096)
+	sparse[0] = 0x42
+	sparse[1] = 0x43
+	if got := trimmedDataLen(sparse); got != 2 {
+		t.Fatalf("sparse trailing zeros trimmedDataLen = %d, want 2", got)
+	}
+
+	// Narrow 32-bit unsigned compare against sign-extended -1 vs genuine positive 64-bit constant.
+	irText := strings.Join([]string{
+		"target: linux/arm64 (64-bit, little-endian)",
+		"frame: sp=sp fp=x29 lr=x30 flags=nzcv growth=-1",
+		"registers: naming=aarch64 width=64 flags=nzcv flags_width=4 args=x0,x1 return=x0",
+		"function cmp_mask @ 0x1000",
+		"block b1 @ 0x1000",
+		"  0x1000  v1:i32 = read_register %w0 [read_register]",
+		"  0x1004  v2:i64 = constant 0xffffffffffffffff",
+		"  0x1008  v3:i1 = eq v1, v2",
+		"  0x100c  v4:i64 = constant 0x100000001",
+		"  0x1010  v5:i1 = eq v1, v4",
+		"  0x1014  v6:i1 = or v3, v5",
+		"  0x1018  write_register %w0, v6 [write_register]",
+		"  0x101c  return",
+	}, "\n")
+	ir, err := lowirtext.Parse(irText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := lowir2ssa.Convert(context.Background(), ir, lowir2ssa.WithMachineModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := RenderSSA(context.Background(), res.Program, nil, res.Machine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(src, "0xffffffffU") {
+		t.Fatalf("expected sign-extended -1 to be masked to 0xffffffffU, got:\n%s", src)
+	}
+	if !strings.Contains(src, "0x100000001") {
+		t.Fatalf("expected genuine positive 64-bit constant 0x100000001 to remain unmasked, got:\n%s", src)
+	}
+
+	// isPointerOperand recognizes DWARF-typed pointer parameters via paramNames/params.
+	param := &ssa.Parameter{}
+	e := &ssaEmitter{
+		fn:         &ssa.Function{},
+		paramNames: map[int64]string{param.GetId(): "arr"},
+		params:     []*Local{{Name: "arr", Type: &CType{Kind: TypePointer, Elem: &CType{Kind: TypeUInt, Bits: 32}}}},
+	}
+	if !e.isPointerOperand(param) {
+		t.Fatal("expected DWARF-typed pointer param to be recognized by isPointerOperand")
+	}
+}

@@ -60,10 +60,15 @@ func (p Profile) Frame() core.FrameModel {
 
 // Registers describes register naming and the O32/N64 argument registers.
 func (p Profile) Registers() core.RegisterModel {
+	args := []string{"a0", "a1", "a2", "a3"}
+	if p.Bits == 64 {
+		// MIPS64 N64 passes up to 8 integer arguments in $4..$11 (a0..a3, t0..t3).
+		args = []string{"a0", "a1", "a2", "a3", "t0", "t1", "t2", "t3"}
+	}
 	return core.RegisterModel{
 		Naming:              core.RegisterNamingPlain,
 		Width:               p.Bits,
-		Arguments:           []string{"a0", "a1", "a2", "a3"},
+		Arguments:           args,
 		GlobalPointer:       "gp",
 		GlobalPointerSymbol: "_gp",
 		// A position-independent function receives its own address in t9 and

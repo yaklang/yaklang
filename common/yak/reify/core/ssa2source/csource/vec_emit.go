@@ -331,6 +331,15 @@ var vec128HelperDefs = map[string]string{
 	"__reify_v128_trn2_i16": `static inline __reify_v128_t __reify_v128_trn2_i16(__reify_v128_t a, __reify_v128_t b) { __reify_v128_t r; for (int i = 0; i < 4; i++) { r.u16[2*i] = a.u16[2*i+1]; r.u16[2*i+1] = b.u16[2*i+1]; } return r; }`,
 	"__reify_v128_trn1_i32": `static inline __reify_v128_t __reify_v128_trn1_i32(__reify_v128_t a, __reify_v128_t b) { __reify_v128_t r; r.u32[0] = a.u32[0]; r.u32[1] = b.u32[0]; r.u32[2] = a.u32[2]; r.u32[3] = b.u32[2]; return r; }`,
 	"__reify_v128_trn2_i32": `static inline __reify_v128_t __reify_v128_trn2_i32(__reify_v128_t a, __reify_v128_t b) { __reify_v128_t r; r.u32[0] = a.u32[1]; r.u32[1] = b.u32[1]; r.u32[2] = a.u32[3]; r.u32[3] = b.u32[3]; return r; }`,
+	"__reify_v128_add_f64":  `static inline __reify_v128_t __reify_v128_add_f64(__reify_v128_t a, __reify_v128_t b) { __reify_v128_t r; r.f64[0] = a.f64[0] + b.f64[0]; r.f64[1] = a.f64[1] + b.f64[1]; return r; }`,
+	"__reify_v128_sub_f64":  `static inline __reify_v128_t __reify_v128_sub_f64(__reify_v128_t a, __reify_v128_t b) { __reify_v128_t r; r.f64[0] = a.f64[0] - b.f64[0]; r.f64[1] = a.f64[1] - b.f64[1]; return r; }`,
+	"__reify_v128_mul_f64":  `static inline __reify_v128_t __reify_v128_mul_f64(__reify_v128_t a, __reify_v128_t b) { __reify_v128_t r; r.f64[0] = a.f64[0] * b.f64[0]; r.f64[1] = a.f64[1] * b.f64[1]; return r; }`,
+	"__reify_v128_div_f64":  `static inline __reify_v128_t __reify_v128_div_f64(__reify_v128_t a, __reify_v128_t b) { __reify_v128_t r; r.f64[0] = a.f64[0] / b.f64[0]; r.f64[1] = a.f64[1] / b.f64[1]; return r; }`,
+	"__reify_v128_add_f32":  `static inline __reify_v128_t __reify_v128_add_f32(__reify_v128_t a, __reify_v128_t b) { __reify_v128_t r; for (int i = 0; i < 4; i++) r.f32[i] = a.f32[i] + b.f32[i]; return r; }`,
+	"__reify_v128_sub_f32":  `static inline __reify_v128_t __reify_v128_sub_f32(__reify_v128_t a, __reify_v128_t b) { __reify_v128_t r; for (int i = 0; i < 4; i++) r.f32[i] = a.f32[i] - b.f32[i]; return r; }`,
+	"__reify_v128_mul_f32":  `static inline __reify_v128_t __reify_v128_mul_f32(__reify_v128_t a, __reify_v128_t b) { __reify_v128_t r; for (int i = 0; i < 4; i++) r.f32[i] = a.f32[i] * b.f32[i]; return r; }`,
+	"__reify_v128_div_f32":  `static inline __reify_v128_t __reify_v128_div_f32(__reify_v128_t a, __reify_v128_t b) { __reify_v128_t r; for (int i = 0; i < 4; i++) r.f32[i] = a.f32[i] / b.f32[i]; return r; }`,
+	"__reify_v128_cvtdq2pd": `static inline __reify_v128_t __reify_v128_cvtdq2pd(__reify_v128_t a) { __reify_v128_t r; r.f64[0] = (double)a.i32[0]; r.f64[1] = (double)a.i32[1]; return r; }`,
 }
 
 func (e *ssaEmitter) useVecHelper(name string) {
@@ -499,7 +508,8 @@ func (e *ssaEmitter) emitVecCall(rawName string, args []string, argVals []ssa.Va
 		"__reify_v128_sext_lo_8_16", "__reify_v128_sext_hi_8_16",
 		"__reify_v128_sext_lo_16_32", "__reify_v128_sext_hi_16_32",
 		"__reify_v128_sext_lo_32_64", "__reify_v128_sext_hi_32_64",
-		"__reify_v128_sext_lo_8_32", "__reify_v128_sext_lo_8_64", "__reify_v128_sext_lo_16_64":
+		"__reify_v128_sext_lo_8_32", "__reify_v128_sext_lo_8_64", "__reify_v128_sext_lo_16_64",
+		"__reify_v128_cvtdq2pd":
 		return fmt.Sprintf("%s(%s)", rawName, vecArg(0)), true
 	case "__reify_v128_shl_i16", "__reify_v128_shl_i32", "__reify_v128_shl_i64",
 		"__reify_v128_lshr_i16", "__reify_v128_lshr_i32", "__reify_v128_lshr_i64",

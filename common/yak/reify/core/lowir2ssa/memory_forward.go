@@ -288,13 +288,33 @@ func (c *converter) decideLoadForward(instruction core.Instruction, address core
 	// stack slot has not been explicitly overwritten or invalidated along the
 	// current path. Do not let unrelated local-frame buffer writes or later
 	// calls prevent recovering incoming caller stack arguments.
-	if index, ok := c.stackArgumentIndex(address, width); ok {
+	if index, subOff, slotSize, ok := c.stackArgumentIndex(address, width); ok {
 		if !c.hasOverlappingStackArgWrite(readDesc, key) {
 			parameter := c.stackArgumentParam(index, resType)
 			if parameter != nil {
+				val := parameter
+				shiftBytes := subOff
+				if c.byteOrder == core.BigEndian {
+					shiftBytes = slotSize - subOff - width
+				}
+				if width < slotSize && (shiftBytes > 0 || width < 4) {
+					if shiftBytes > 0 {
+						uSlot := integerType(uint16(slotSize * 8))
+						uVal := c.normalizeUnsigned(val, uint16(slotSize*8))
+						shifted := c.typedBinOp(ssa.OpShr, uVal, c.emitConstTyped(uint64(shiftBytes*8), c.typeFor(uSlot)), uSlot)
+						if shifted != nil {
+							val = shifted
+						}
+					}
+					if resType.Bits > 0 && resType.Bits < uint16(slotSize*8) {
+						if cast := c.builder.EmitTypeCast(val, c.typeFor(resType)); cast != nil {
+							val = cast
+						}
+					}
+				}
 				return loadDecision{
 					Kind:  loadForward,
-					Value: parameter,
+					Value: val,
 					Proof: loadForwardProof{
 						ReadBlock:   c.current,
 						ReadAddress: instruction.Address,

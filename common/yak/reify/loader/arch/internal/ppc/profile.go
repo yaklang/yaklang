@@ -24,7 +24,12 @@ type Profile struct {
 
 // Profile64 is the ppc64 profile.
 func Profile64() Profile {
-	return Profile{Kind: core.ArchPPC64, Name: "ppc64", Bits: 64}
+	return Profile{
+		Kind:   core.ArchPPC64,
+		Name:   "ppc64",
+		Bits:   64,
+		Canary: core.CanaryModel{Kind: core.CanaryTLS, Register: "r13", Offset: 0x7010},
+	}
 }
 
 // Profile32 is the ppc profile.

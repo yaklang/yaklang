@@ -9,7 +9,10 @@ import (
 	sym "github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 )
 
-var argRegNames = []string{"p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7"}
+var argRegNames = []string{
+	"p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7",
+	"p8", "p9", "p10", "p11", "p12", "p13", "p14", "p15",
+}
 
 // Parser parses WebAssembly Core bytecode into LowIR.
 type Parser struct{}

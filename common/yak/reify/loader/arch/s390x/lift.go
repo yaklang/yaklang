@@ -20,12 +20,14 @@ type lifter struct {
 	currentSize    uint32
 	nextBlockID    core.BlockID
 	extraBlocks    []core.Block
+	earA0          map[string]bool
+	earShifted     map[string]bool
 
 	instructions []core.Instruction
 }
 
 func liftFunctions(target core.Target, functions []function, blockIDs map[uint64]core.BlockID, diagnostics *diagnostics) *core.LowIR {
-	ir := &core.LowIR{Target: target, Frame: frame(), Registers: registers()}
+	ir := &core.LowIR{Target: target, Frame: frame(), Registers: registers(), Canary: (Parser{}).Facts().Canary}
 	for index, body := range functions {
 		ir.Functions = append(ir.Functions, liftFunction(body, core.FunctionID(index+1), blockIDs, diagnostics))
 	}
@@ -47,6 +49,8 @@ func liftFunction(body function, id core.FunctionID, blockIDs map[uint64]core.Bl
 	for index, current := range body.blocks {
 		result.MachineInstructions += len(current.instructions)
 		lifter.instructions = make([]core.Instruction, 0, len(current.instructions)*2)
+		lifter.earA0 = nil
+		lifter.earShifted = nil
 		for _, ins := range current.instructions {
 			lifter.lift(ins)
 		}
@@ -966,6 +970,15 @@ func (l *lifter) immediateForm(ins instruction) (core.ValueID, bool) {
 		result := l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, bits, core.EffectNone)
 		l.writeRegister(ins.address, destination, bits, result)
 		l.writeAddFlags(ins, left, right, result)
+		return result, true
+	} else if name == "alghsik" {
+		// ALGHSIK sets CC=0/1 when no unsigned carry occurs (left <=u sum for positive imm).
+		result := l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, bits, core.EffectNone)
+		l.writeRegister(ins.address, destination, bits, result)
+		flags := l.operation(ins, core.OpIntrinsic, []core.Operand{
+			symbolOperand(core.FlagsIntrinsicPrefix + "cmpld"), l.value(left), l.value(result),
+		}, 2, core.EffectNone)
+		l.writeRegister(ins.address, "cc", 2, flags)
 		return result, true
 	}
 	result := l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, bits, core.EffectNone)

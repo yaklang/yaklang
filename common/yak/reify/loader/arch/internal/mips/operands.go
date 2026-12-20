@@ -436,6 +436,47 @@ func (l *lifter) load(ins instruction) {
 		return
 	}
 	pointer := l.addressFromBase(ins, registerName(memory.base), memory.immediat)
+	switch ins.op {
+	case "ldl", "ldr", "lwl", "lwr":
+		is64 := ins.op == "ldl" || ins.op == "ldr"
+		isLeft := ins.op == "ldl" || ins.op == "lwl"
+		partner := "ldr"
+		if !isLeft && is64 {
+			partner = "ldl"
+		} else if isLeft && !is64 {
+			partner = "lwr"
+		} else if !isLeft && !is64 {
+			partner = "lwl"
+		}
+		emitFull := isLeft
+		if l.byteOrder != core.BigEndian {
+			emitFull = !isLeft
+		}
+		loadBits := uint16(32)
+		if is64 {
+			loadBits = 64
+		}
+		if emitFull {
+			wasDeferred := l.pendingUnaligned[destination] == "defer:"+partner
+			value := l.loadValue(ins.address, pointer, loadBits)
+			if !is64 && bits > 32 {
+				value = l.operation(ins, core.OpSignExtend, []core.Operand{l.value(value)}, bits, core.EffectNone)
+			}
+			l.writeRegister(ins.address, destination, bits, value)
+			if !wasDeferred {
+				l.pendingUnaligned[destination] = "emit:" + ins.op
+			}
+			return
+		}
+		if l.pendingUnaligned[destination] == "emit:"+partner {
+			delete(l.pendingUnaligned, destination)
+			l.emit(core.OpNop, nil, nil, nil, core.EffectNone, ins.address)
+			return
+		}
+		l.pendingUnaligned[destination] = "defer:" + ins.op
+		l.emit(core.OpNop, nil, nil, nil, core.EffectNone, ins.address)
+		return
+	}
 	width := accessWidth(ins.op, l.profile)
 	if isFloatOpcode(ins.op) {
 		value := l.newValue(core.TypeFloat, width)
@@ -467,6 +508,50 @@ func (l *lifter) store(ins instruction) {
 		return
 	}
 	pointer := l.addressFromBase(ins, registerName(memory.base), memory.immediat)
+	switch ins.op {
+	case "sdl", "sdr", "swl", "swr":
+		is64 := ins.op == "sdl" || ins.op == "sdr"
+		isLeft := ins.op == "sdl" || ins.op == "swl"
+		partner := "sdr"
+		if !isLeft && is64 {
+			partner = "sdl"
+		} else if isLeft && !is64 {
+			partner = "swr"
+		} else if !isLeft && !is64 {
+			partner = "swl"
+		}
+		emitFull := isLeft
+		if l.byteOrder != core.BigEndian {
+			emitFull = !isLeft
+		}
+		storeBits := uint16(32)
+		if is64 {
+			storeBits = 64
+		}
+		key := "store:" + source
+		if emitFull {
+			wasDeferred := l.pendingUnaligned[key] == "defer:"+partner
+			value := l.readRegister(ins.address, source, l.profile.Bits)
+			if storeBits < l.profile.Bits {
+				value = l.operation(ins, core.OpTruncate, []core.Operand{l.value(value)}, storeBits, core.EffectNone)
+			}
+			l.storeValue(ins.address, pointer, value)
+			if wasDeferred {
+				delete(l.pendingUnaligned, key)
+			} else {
+				l.pendingUnaligned[key] = "emit:" + ins.op
+			}
+			return
+		}
+		if l.pendingUnaligned[key] == "emit:"+partner {
+			delete(l.pendingUnaligned, key)
+			l.emit(core.OpNop, nil, nil, nil, core.EffectNone, ins.address)
+			return
+		}
+		l.pendingUnaligned[key] = "defer:" + ins.op
+		l.emit(core.OpNop, nil, nil, nil, core.EffectNone, ins.address)
+		return
+	}
 	if isFloatOpcode(ins.op) {
 		value := l.newValue(core.TypeFloat, accessWidth(ins.op, l.profile))
 		l.emit(core.OpReadRegister, []core.Operand{{

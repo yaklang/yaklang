@@ -301,6 +301,7 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 		internalWin64FloatMask:     make(map[string]uint8, len(ir.Functions)*2),
 		internalSysVFloatOnly:      make(map[string]int, len(ir.Functions)*2),
 		internalSysVMixedFloatMask: make(map[string]uint8, len(ir.Functions)*2),
+		internalReturnsFP:          make(map[string]core.ValueType, len(ir.Functions)*2),
 		callerContiguousArgs:       make(map[string]int, len(ir.Functions)*2),
 		funcNameByAddr:             make(map[uint64]string, len(ir.Functions)),
 		win64StackArgs:             make(map[int64]ssa.Value),
@@ -368,7 +369,7 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 			}
 		}
 		fnFacts := ir.FactsFor(fn)
-		regArity, totalArity, win64Vararg, clobberMask, isLeaf := estimateFunctionArity(fn, fnFacts, pointer)
+		regArity, totalArity, win64Vararg, clobberMask, isLeaf := estimateFunctionArityWithOrder(fn, fnFacts, pointer, ir.Target.ByteOrder)
 		win64FloatMask, sysvFloatOnly, sysvMixedFloatMask, floatMaxSlot := analyzeFunctionFloatABI(fn, fnFacts, pointer)
 		if floatMaxSlot > regArity {
 			regArity = floatMaxSlot
@@ -424,6 +425,12 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 			converter.internalSysVMixedFloatMask[name] = sysvMixedFloatMask
 			if altName != "" {
 				converter.internalSysVMixedFloatMask[altName] = sysvMixedFloatMask
+			}
+		}
+		if fpRet, ok := analyzeFunctionReturnsFP(fn, fnFacts); ok {
+			converter.internalReturnsFP[name] = fpRet
+			if altName != "" {
+				converter.internalReturnsFP[altName] = fpRet
 			}
 		}
 	}
@@ -822,6 +829,7 @@ type converter struct {
 	internalWin64FloatMask     map[string]uint8
 	internalSysVFloatOnly      map[string]int
 	internalSysVMixedFloatMask map[string]uint8
+	internalReturnsFP          map[string]core.ValueType
 	callerContiguousArgs       map[string]int
 	xmmArguments               uint8
 	blockXMMArgs               map[core.BlockID]uint8
@@ -1499,12 +1507,12 @@ func (c *converter) bindParameters() {
 			c.entryParamOfReg[canon] = parameter.GetId()
 		}
 	}
-	if !isWin64 && len(entryFloatArgs) > 0 && c.facts.Registers.Naming == core.RegisterNamingX86 {
-		// On SysV AMD64, floating-point arguments arrive in xmm0..xmm7 independently
-		// of the integer argument register file.
+	if !isWin64 && len(entryFloatArgs) > 0 && fpReturnRegName(c.facts.Registers) != "" {
+		// On SysV AMD64 and AAPCS64, floating-point arguments arrive in
+		// xmm0..xmm7 / d0..d7 independently of the integer argument register file.
 		maxXMM := -1
 		for i := 0; i < 8; i++ {
-			if _, ok := entryFloatArgs[fmt.Sprintf("xmm%d", i)]; ok {
+			if _, ok := entryFloatArgs[fpArgRegName(c.facts.Registers, i)]; ok {
 				maxXMM = i
 			}
 		}
@@ -1516,12 +1524,12 @@ func (c *converter) bindParameters() {
 			}
 		}
 		if maxXMM >= 0 && !anyIntUsed {
-			// Replace unused integer param list with float params so all-FP SysV
+			// Replace unused integer param list with float params so all-FP
 			// functions have exact positional arity.
 			c.function.Params = c.function.Params[:0]
 			for i := 0; i <= maxXMM; i++ {
-				xmmName := fmt.Sprintf("xmm%d", i)
-				ft, ok := entryFloatArgs[xmmName]
+				fpName := fpArgRegName(c.facts.Registers, i)
+				ft, ok := entryFloatArgs[fpName]
 				if !ok {
 					ft = core.ValueType{Kind: core.TypeFloat, Bits: 64}
 				}
@@ -1532,8 +1540,8 @@ func (c *converter) bindParameters() {
 				parameter.FormalParameterIndex = i
 				parameter.SetType(c.typeFor(ft))
 				c.function.Params = append(c.function.Params, parameter.GetId())
-				c.assignRegister(xmmName, parameter)
-				if canon := c.registerView(xmmName, 0).canonical; canon != "" {
+				c.assignRegister(fpName, parameter)
+				if canon := c.registerView(fpName, 0).canonical; canon != "" {
 					c.entryParamOfReg[canon] = parameter.GetId()
 				}
 				if i == 0 {
@@ -1542,8 +1550,8 @@ func (c *converter) bindParameters() {
 			}
 		} else if maxXMM >= 0 {
 			for i := 0; i <= maxXMM; i++ {
-				xmmName := fmt.Sprintf("xmm%d", i)
-				ft, ok := entryFloatArgs[xmmName]
+				fpName := fpArgRegName(c.facts.Registers, i)
+				ft, ok := entryFloatArgs[fpName]
 				if !ok {
 					continue
 				}
@@ -1555,8 +1563,8 @@ func (c *converter) bindParameters() {
 				parameter.FormalParameterIndex = idx
 				parameter.SetType(c.typeFor(ft))
 				c.function.Params = append(c.function.Params, parameter.GetId())
-				c.assignRegister(xmmName, parameter)
-				if canon := c.registerView(xmmName, 0).canonical; canon != "" {
+				c.assignRegister(fpName, parameter)
+				if canon := c.registerView(fpName, 0).canonical; canon != "" {
 					c.entryParamOfReg[canon] = parameter.GetId()
 				}
 				if i == 0 {
@@ -1612,20 +1620,23 @@ func (c *converter) detectEntryFloatArgs() map[string]core.ValueType {
 }
 
 func analyzeEntryFloatArgs(fn core.Function, facts core.ArchFacts) map[string]core.ValueType {
-	if facts.Registers.Naming != core.RegisterNamingX86 {
+	fpPrefix := ""
+	switch facts.Registers.Naming {
+	case core.RegisterNamingX86:
+		fpPrefix = "xmm"
+	case core.RegisterNamingAArch64:
+		fpPrefix = "d"
+	default:
 		return nil
 	}
 	argRegs := facts.Registers.Arguments
 	maxReg := 7
-	if len(argRegs) == 4 && strings.EqualFold(argRegs[0], "rcx") {
+	if facts.Registers.Naming == core.RegisterNamingX86 && len(argRegs) == 4 && strings.EqualFold(argRegs[0], "rcx") {
 		maxReg = 3
 	}
-	isXMMArg := func(lower string) bool {
-		if !strings.HasPrefix(lower, "xmm") || len(lower) != 4 {
-			return false
-		}
-		d := lower[3]
-		return d >= '0' && int(d-'0') <= maxReg
+	isFPArg := func(lower string) bool {
+		idx, ok := fpArgRegIndex(facts.Registers, lower)
+		return ok && idx <= maxReg
 	}
 	written := make(map[string]bool)
 	live := make(map[string]core.ValueType)
@@ -1639,7 +1650,7 @@ func analyzeEntryFloatArgs(fn core.Function, facts core.ArchFacts) map[string]co
 				}
 				op := inst.Operands[0]
 				lower := strings.ToLower(op.Name)
-				if !isXMMArg(lower) || written[lower] {
+				if !isFPArg(lower) || written[lower] {
 					continue
 				}
 				if op.Type.Kind == core.TypeFloat {
@@ -1656,7 +1667,7 @@ func analyzeEntryFloatArgs(fn core.Function, facts core.ArchFacts) map[string]co
 					continue
 				}
 				lower := strings.ToLower(inst.Operands[0].Name)
-				if strings.HasPrefix(lower, "xmm") {
+				if strings.HasPrefix(lower, fpPrefix) {
 					written[lower] = true
 				}
 			}
@@ -2095,9 +2106,11 @@ func (c *converter) convertInstruction(instruction core.Instruction) {
 		values := c.operandValues(instruction.Operands)
 		if len(values) == 0 {
 			if c.shouldReturnXMM0() {
-				xmmView := c.registerView("xmm0", 0)
-				if value := c.registerValue(xmmView); value != nil && (!value.IsUndefined() || c.isMemoryRead(value)) {
-					values = append(values, value)
+				if fpRet := fpReturnRegName(c.facts.Registers); fpRet != "" {
+					fpView := c.registerView(fpRet, 0)
+					if value := c.registerValue(fpView); value != nil && (!value.IsUndefined() || c.isMemoryRead(value)) {
+						values = append(values, value)
+					}
 				}
 			}
 		}
@@ -2301,7 +2314,7 @@ func (c *converter) emitRegisterRead(instruction core.Instruction) {
 		c.setResult(instruction, c.opaqueValue("read_register", instruction))
 		return
 	}
-	if view.canonical == "xmm0" {
+	if fpRet := fpReturnRegName(c.facts.Registers); fpRet != "" && view.canonical == fpRet {
 		c.retLive.xmm0Unread = false
 	} else if ret := c.returnRegister(); ret != "" && view.canonical == c.registerView(ret, 0).canonical {
 		c.retLive.raxUnread = false
@@ -2493,7 +2506,7 @@ func (c *converter) emitRegisterWrite(instruction core.Instruction) {
 			c.invalidateMemorySlot(k)
 		}
 	}
-	if view.canonical == "xmm0" && isFloatSSAType(value.GetType()) {
+	if fpRet := fpReturnRegName(c.facts.Registers); fpRet != "" && view.canonical == fpRet && isFloatSSAType(value.GetType()) {
 		c.retLive.xmm0IsFloat = true
 		c.retLive.xmm0Unread = true
 		c.retLive.lastIsFP = true
@@ -2504,8 +2517,8 @@ func (c *converter) emitRegisterWrite(instruction core.Instruction) {
 	if bit, ok := c.argRegBit[view.canonical]; ok {
 		c.arguments |= bit
 	}
-	if isXMMArgumentReg(c.facts.Registers, view.canonical) {
-		c.xmmArguments |= uint8(1) << (view.canonical[3] - '0')
+	if idx, ok := fpArgRegIndex(c.facts.Registers, view.canonical); ok {
+		c.xmmArguments |= uint8(1) << uint(idx)
 	}
 }
 
@@ -2748,7 +2761,7 @@ func (c *converter) emitCall(instruction core.Instruction) {
 		// last store first.
 		args = append(args, c.stackArguments()...)
 		c.stackStores = c.stackStores[:0]
-	} else if regCount, callerStackBase, _, abiOK := outgoingStackABI(c.facts, c.pointer); abiOK && len(args) == regCount && len(c.win64StackArgs) > 0 {
+	} else if regCount, callerStackBase, _, slotSize, abiOK := outgoingStackABI(c.facts, c.pointer, c.byteOrder); abiOK && len(args) == regCount && len(c.win64StackArgs) > 0 {
 		spName := c.facts.Frame.StackPointer
 		var spOff int64
 		var haveSP bool
@@ -2766,7 +2779,7 @@ func (c *converter) emitCall(instruction core.Instruction) {
 				}
 			}
 			for slot := int64(0); slot < int64(needed-regCount); slot++ {
-				v, ok := c.win64StackArgs[spOff+callerStackBase+slot*8]
+				v, ok := c.win64StackArgs[spOff+callerStackBase+slot*slotSize]
 				if !ok || v == nil {
 					break
 				}
@@ -2792,7 +2805,18 @@ func (c *converter) emitCall(instruction core.Instruction) {
 	c.setResult(instruction, call)
 	c.markCallMemory(target, call, args)
 	c.applyCallMemoryEffects(target, call, args)
-	// AMD64 returns in rax, 386 in eax, ARM64 in x0 and ARM in r0.
+	// AMD64 returns in rax, 386 in eax, ARM64 in x0 and ARM in r0; FP callees return in xmm0 / d0.
+	if fpRetType, ok := c.internalReturnsFP[calleeName]; ok {
+		if fpRet := fpReturnRegName(c.facts.Registers); fpRet != "" {
+			call.SetType(c.typeFor(fpRetType))
+			c.assignRegister(fpRet, call)
+			c.retLive.xmm0IsFloat = true
+			c.retLive.xmm0Unread = true
+			c.retLive.lastIsFP = true
+			c.markHeaderStore("reg:" + fpRet)
+			return
+		}
+	}
 	c.assignRegister(c.returnRegister(), call)
 	c.retLive.raxUnread = true
 	c.retLive.lastIsFP = false
@@ -2812,8 +2836,8 @@ func (c *converter) stackArguments() []ssa.Value {
 		return nil
 	}
 	limit := len(c.stackStores)
-	if limit > 6 {
-		limit = 6
+	if limit > 16 {
+		limit = 16
 	}
 	args := make([]ssa.Value, 0, limit)
 	for index := 0; index < limit; index++ {
@@ -3451,6 +3475,11 @@ func (c *converter) conditionFromFlagInfoDepth(cc string, info flagInfo, depth i
 			return nil
 		}
 		return c.floatCompareCondition(cc, info.operands[0], info.operands[1])
+	case "arm64_fcmp":
+		if len(info.operands) < 2 {
+			return nil
+		}
+		return c.arm64FloatCompareCondition(cc, info.operands[0], info.operands[1])
 	case "test", "tst":
 		if len(info.operands) < 2 {
 			return nil
@@ -4614,61 +4643,52 @@ func (c *converter) emitLoad(instruction core.Instruction) {
 	c.recordLoad(instruction, read)
 }
 
-// stackArgumentIndex reports the stack-passed argument slot a frame-relative
-// address names. Supports:
-//   - 32-bit/16-bit cdecl (StackArguments == true): slots start at entry_rsp + pointerSize
-//   - Win64 (rcx, rdx, r8, r9): 5th+ args start after return address + 32-byte home space (entry_rsp + 0x28)
-//   - SysV AMD64 (rdi, rsi, rdx, rcx, r8, r9): 7th+ args start at entry_rsp + 0x08
-//   - AArch64 (x0..x7): 9th+ args start at entry_sp + 0x00 (LR is in x30)
-func (c *converter) stackArgumentIndex(address core.Operand, width int64) (int64, bool) {
+// stackArgumentIndex reports the stack-passed argument slot and byte offset
+// within the slot for a frame-relative address across all supported calling
+// conventions (32-bit cdecl, Win64, SysV AMD64, AArch64, ARM32/Thumb2, RISC-V
+// 32/64, MIPS O32/N64, PPC32/PPC64 ELFv1+ELFv2, and s390x).
+func (c *converter) stackArgumentIndex(address core.Operand, width int64) (slot int64, subOff int64, slotSize int64, ok bool) {
 	if c.frameParam == nil || c.pointer <= 0 || width <= 0 {
-		return 0, false
+		return 0, 0, 0, false
 	}
 	value := c.operandValue(address)
 	offset, ok := c.frameOffsetValue(value, 0)
 	if !ok {
-		return 0, false
+		return 0, 0, 0, false
 	}
 	if c.facts.Registers.StackArguments {
-		if offset < c.pointer {
-			return 0, false
+		slotSize = c.pointer
+		rel := offset - c.pointer
+		if rel < 0 {
+			return 0, 0, 0, false
 		}
-		if (offset-c.pointer)%width != 0 {
-			return 0, false
+		slot = rel / slotSize
+		subOff = rel % slotSize
+		if slot < 0 || slot >= 16 || subOff+width > slotSize {
+			return 0, 0, 0, false
 		}
-		return (offset - c.pointer) / width, true
+		return slot, subOff, slotSize, true
 	}
-	// 64-bit register-ABI stack overflow arguments live strictly at non-negative
-	// entry-SP offsets above the return address (and Win64 shadow space) and
+	// Register-ABI stack overflow arguments live strictly at non-negative
+	// entry-SP offsets at or above the ABI parameter save/linkage area and
 	// are never written by the callee before being read.
-	argRegs := c.argumentRegisters()
 	var baseOffset int64
-	var slotSize int64 = c.pointer
-	switch {
-	case len(argRegs) == 4 && strings.EqualFold(argRegs[0], "rcx") && c.pointer == 8:
-		// Win64: +0x00 return address, +0x08..+0x27 shadow home space, +0x28.. 5th+ args.
-		baseOffset = 0x28
-	case len(argRegs) == 6 && strings.EqualFold(argRegs[0], "rdi") && c.pointer == 8:
-		// SysV AMD64: +0x00 return address, +0x08.. 7th+ args.
-		baseOffset = 0x08
-	case c.facts.Registers.Naming == core.RegisterNamingAArch64 && len(argRegs) == 8 && c.pointer == 8:
-		// AArch64: LR is in x30, 9th+ args start at entry_sp + 0x00.
-		baseOffset = 0x00
-	default:
-		return 0, false
+	var abiOK bool
+	_, _, baseOffset, slotSize, abiOK = outgoingStackABI(c.facts, c.pointer, c.byteOrder)
+	if !abiOK || offset < baseOffset {
+		return 0, 0, 0, false
 	}
-	if offset < baseOffset || (offset-baseOffset)%slotSize != 0 {
-		return 0, false
-	}
-	slot := (offset - baseOffset) / slotSize
-	if slot < 0 || slot >= 16 {
-		return 0, false
+	rel := offset - baseOffset
+	slot = rel / slotSize
+	subOff = rel % slotSize
+	if slot < 0 || slot >= 16 || subOff+width > slotSize {
+		return 0, 0, 0, false
 	}
 	key := c.addressMemoryKey(address)
 	if c.memWritten[key] {
-		return 0, false
+		return 0, 0, 0, false
 	}
-	return slot, true
+	return slot, subOff, slotSize, true
 }
 
 // frameOffsetValue resolves an SSA value to a byte offset from the entry stack
@@ -5786,7 +5806,7 @@ func (c *converter) captureSpecialABICall(calleeName string) ([]ssa.Value, bool)
 	if n := c.internalSysVFloatOnly[calleeName]; n > 0 {
 		args := make([]ssa.Value, 0, n)
 		for i := 0; i < n; i++ {
-			reg := xmmRegName(i)
+			reg := fpArgRegName(c.facts.Registers, i)
 			args = append(args, c.registerValue(c.registerView(reg, 0)))
 		}
 		c.clearUnconsumedAfterCall(calleeName, names, 0)
@@ -5803,7 +5823,7 @@ func (c *converter) captureSpecialABICall(calleeName string) ([]ssa.Value, bool)
 		}
 		for i := 0; i < 8; i++ {
 			if mask&(1<<uint(i)) != 0 {
-				reg := xmmRegName(i)
+				reg := fpArgRegName(c.facts.Registers, i)
 				args = append(args, c.registerValue(c.registerView(reg, 0)))
 			}
 		}
@@ -5918,25 +5938,55 @@ func knownWin64StackCalleeArgs(name string) int {
 	return 0
 }
 
-func outgoingStackABI(facts core.ArchFacts, pointer int64) (regCount int, callerBase, calleeBase int64, ok bool) {
-	if facts.Registers.StackArguments || pointer != 8 {
-		return 0, 0, 0, false
+func outgoingStackABI(facts core.ArchFacts, pointer int64, byteOrder core.ByteOrder) (regCount int, callerBase, calleeBase, slotSize int64, ok bool) {
+	if facts.Registers.StackArguments || (pointer != 4 && pointer != 8) {
+		return 0, 0, 0, 0, false
 	}
 	argRegs := facts.Registers.Arguments
+	if len(argRegs) == 0 {
+		return 0, 0, 0, 0, false
+	}
+	first := strings.ToLower(argRegs[0])
 	switch {
-	case len(argRegs) == 4 && strings.EqualFold(argRegs[0], "rcx"):
-		return 4, 0x20, 0x28, true
-	case len(argRegs) == 6 && strings.EqualFold(argRegs[0], "rdi"):
-		return 6, 0x00, 0x08, true
-	case facts.Registers.Naming == core.RegisterNamingAArch64 && len(argRegs) == 8:
-		return 8, 0x00, 0x00, true
+	case len(argRegs) == 4 && first == "rcx" && pointer == 8:
+		// Win64: caller [sp+0x20..], callee [entry_sp+0x28..].
+		return 4, 0x20, 0x28, 8, true
+	case len(argRegs) == 6 && first == "rdi" && pointer == 8:
+		// SysV AMD64: caller [sp+0x00..], callee [entry_sp+0x08..].
+		return 6, 0x00, 0x08, 8, true
+	case facts.Registers.Naming == core.RegisterNamingAArch64 && len(argRegs) == 8 && pointer == 8:
+		// AArch64 AAPCS64: LR in x30.
+		return 8, 0x00, 0x00, 8, true
+	case facts.Registers.Naming == core.RegisterNamingPlain && first == "r0" && len(argRegs) == 4 && pointer == 4:
+		// ARM32/Thumb2/Cortex-M AAPCS: LR in r14.
+		return 4, 0x00, 0x00, 4, true
+	case len(argRegs) == 8 && (first == "x10" || first == "a0"):
+		// RISC-V 32/64 psABI (x10) and MIPS64 N64 (a0): ra in x1 / $ra.
+		return 8, 0x00, 0x00, pointer, true
+	case len(argRegs) == 4 && first == "a0" && pointer == 4:
+		// MIPS32 O32: 16-byte argument save area at [sp+0x00..0x0f].
+		return 4, 0x10, 0x10, 4, true
+	case len(argRegs) == 8 && first == "r3" && pointer == 4:
+		// PPC32 SysV: 8-byte backchain + LR save area.
+		return 8, 0x08, 0x08, 4, true
+	case len(argRegs) == 8 && first == "r3" && pointer == 8:
+		if byteOrder == core.BigEndian {
+			// PPC64 ELFv1: 112-byte linkage+param save area; stack args start at +0x70.
+			return 8, 0x70, 0x70, 8, true
+		}
+		// PPC64 ELFv2: 96-byte linkage+param save area; stack args start at +0x60.
+		return 8, 0x60, 0x60, 8, true
+	case len(argRegs) == 5 && first == "r2" && pointer == 8:
+		// s390x ELF ABI: 160-byte register save area; stack args start at +0xa0.
+		return 5, 0xa0, 0xa0, 8, true
 	default:
-		return 0, 0, 0, false
+		return 0, 0, 0, 0, false
 	}
 }
 
 func (c *converter) recordWin64OutgoingArg(address core.Operand, value ssa.Value) {
-	if _, _, _, abiOK := outgoingStackABI(c.facts, c.pointer); !abiOK || c.frameParam == nil || value == nil {
+	_, callerBase, _, slotSize, abiOK := outgoingStackABI(c.facts, c.pointer, c.byteOrder)
+	if !abiOK || c.frameParam == nil || value == nil {
 		return
 	}
 	spName := c.facts.Frame.StackPointer
@@ -5953,15 +6003,26 @@ func (c *converter) recordWin64OutgoingArg(address core.Operand, value ssa.Value
 		return
 	}
 	rel := addrOff - spOff
-	if rel >= 0 && rel < 0x80 && rel%8 == 0 {
+	if rel < callerBase || rel >= callerBase+16*slotSize {
+		return
+	}
+	rem := (rel - callerBase) % slotSize
+	if rem == 0 {
 		c.win64StackArgs[addrOff] = value
+	} else if c.byteOrder == core.BigEndian && rem == slotSize-4 {
+		// Big-endian 64-bit caller storing a 32-bit argument into the low half of a slot.
+		c.win64StackArgs[addrOff-rem] = value
 	}
 }
 
 // estimateFunctionArity computes the live-in integer register argument count
-// (via backward dataflow over the LowIR CFG) and, for Win64, any positive
-// entry-SP stack overflow arguments read by fn or variadic home-space capture.
+// (via backward dataflow over the LowIR CFG) and positive entry-SP stack
+// overflow arguments read by fn.
 func estimateFunctionArity(fn core.Function, facts core.ArchFacts, pointer int64) (regArity, totalArity int, win64Vararg bool, clobberMask uint32, isLeaf bool) {
+	return estimateFunctionArityWithOrder(fn, facts, pointer, core.LittleEndian)
+}
+
+func estimateFunctionArityWithOrder(fn core.Function, facts core.ArchFacts, pointer int64, byteOrder core.ByteOrder) (regArity, totalArity int, win64Vararg bool, clobberMask uint32, isLeaf bool) {
 	if facts.Registers.StackArguments || len(fn.Blocks) == 0 {
 		return 0, 0, false, 0, false
 	}
@@ -6050,10 +6111,10 @@ func estimateFunctionArity(fn core.Function, facts core.ArchFacts, pointer int64
 		}
 	}
 	totalArity = regArity
-	// On Win64, detect stack overflow arguments loaded at entry_rsp + 0x28 + 8*k
-	// and variadic functions that spill home-space args and take a home-space address.
-	if regCount, _, calleeStackBase, abiOK := outgoingStackABI(facts, pointer); abiOK {
-		isWin64 := regCount == 4
+	// Detect stack overflow arguments loaded at entry_sp + calleeStackBase + slot*slotSize
+	// (including sub-word loads on big-endian 64-bit ABIs) and Win64 variadic home-space capture.
+	if regCount, _, calleeStackBase, slotSize, abiOK := outgoingStackABI(facts, pointer, byteOrder); abiOK {
+		isWin64 := regCount == 4 && pointer == 8
 		spCanon := registerViewFor(facts.Frame.StackPointer, 0, facts.Registers).canonical
 		fpCanon := ""
 		if facts.Frame.FramePointer != "" {
@@ -6223,9 +6284,14 @@ func estimateFunctionArity(fn core.Function, facts core.ArchFacts, pointer int64
 					}
 				case core.OpLoad:
 					if len(inst.Operands) > 0 && inst.Operands[0].Kind == core.OperandValue {
-						if off, ok := bSP[inst.Operands[0].Value]; ok && off >= calleeStackBase && (off-calleeStackBase)%8 == 0 {
-							slot := int((off - calleeStackBase) / 8)
-							if slot >= 0 && slot < 8 && regCount+slot+1 > totalArity {
+						if off, ok := bSP[inst.Operands[0].Value]; ok && off >= calleeStackBase {
+							slot := int((off - calleeStackBase) / slotSize)
+							subOff := (off - calleeStackBase) % slotSize
+							width := slotSize
+							if len(inst.Results) > 0 && inst.Results[0].Type.Bits > 0 {
+								width = int64(inst.Results[0].Type.Bits / 8)
+							}
+							if width > 0 && subOff+width <= slotSize && slot >= 0 && slot < 16 && regCount+slot+1 > totalArity {
 								totalArity = regCount + slot + 1
 							}
 						}
@@ -6244,7 +6310,7 @@ func estimateFunctionArity(fn core.Function, facts core.ArchFacts, pointer int64
 }
 
 func analyzeFunctionFloatABI(fn core.Function, facts core.ArchFacts, pointer int64) (win64FloatMask uint8, sysvFloatOnly int, sysvMixedFloatMask uint8, floatMaxSlot int) {
-	if facts.Registers.Naming != core.RegisterNamingX86 || facts.Registers.StackArguments || len(fn.Blocks) == 0 {
+	if fpReturnRegName(facts.Registers) == "" || facts.Registers.StackArguments || len(fn.Blocks) == 0 {
 		return 0, 0, 0, 0
 	}
 	entryFloat := analyzeEntryFloatArgs(fn, facts)
@@ -6253,7 +6319,7 @@ func analyzeFunctionFloatABI(fn core.Function, facts core.ArchFacts, pointer int
 	}
 	argRegs := facts.Registers.Arguments
 	entryInt := analyzeEntryIntArgs(fn, facts, argRegs)
-	isWin64 := len(argRegs) == 4 && strings.EqualFold(argRegs[0], "rcx") && pointer == 8
+	isWin64 := facts.Registers.Naming == core.RegisterNamingX86 && len(argRegs) == 4 && strings.EqualFold(argRegs[0], "rcx") && pointer == 8
 	if isWin64 {
 		for i, reg := range argRegs {
 			canon := registerViewFor(reg, 0, facts.Registers).canonical
@@ -6273,7 +6339,7 @@ func analyzeFunctionFloatABI(fn core.Function, facts core.ArchFacts, pointer int
 	maxXMM := -1
 	var mixedMask uint8
 	for i := 0; i < 8; i++ {
-		if _, ok := entryFloat[fmt.Sprintf("xmm%d", i)]; ok {
+		if _, ok := entryFloat[fpArgRegName(facts.Registers, i)]; ok {
 			maxXMM = i
 			mixedMask |= 1 << uint(i)
 		}
@@ -6285,6 +6351,65 @@ func analyzeFunctionFloatABI(fn core.Function, facts core.ArchFacts, pointer int
 		return 0, maxXMM + 1, 0, 0
 	}
 	return 0, 0, mixedMask, 0
+}
+
+func analyzeFunctionReturnsFP(fn core.Function, facts core.ArchFacts) (core.ValueType, bool) {
+	fpRet := fpReturnRegName(facts.Registers)
+	if fpRet == "" || len(fn.Blocks) == 0 {
+		return core.ValueType{}, false
+	}
+	retCanon := ""
+	if facts.Registers.Return != "" {
+		retCanon = registerViewFor(facts.Registers.Return, 0, facts.Registers).canonical
+	}
+	hasRet := false
+	var fpType core.ValueType
+	for _, block := range fn.Blocks {
+		if len(block.Instructions) == 0 {
+			continue
+		}
+		last := block.Instructions[len(block.Instructions)-1]
+		if last.Kind != core.OpReturn {
+			continue
+		}
+		hasRet = true
+		sawFP := false
+		sawInt := false
+		for i := len(block.Instructions) - 2; i >= 0; i-- {
+			inst := block.Instructions[i]
+			if inst.Kind == core.OpCall {
+				// Without interprocedural return types across arbitrary order,
+				// stop conservatively on an integer call preceding return.
+				sawInt = true
+				break
+			}
+			if inst.Kind != core.OpWriteRegister || len(inst.Operands) < 1 {
+				continue
+			}
+			canon := registerViewFor(inst.Operands[0].Name, inst.Operands[0].Type.Bits, facts.Registers).canonical
+			if canon == fpRet && inst.Operands[0].Type.Kind == core.TypeFloat {
+				sawFP = true
+				if fpType.Kind == "" {
+					fpType = inst.Operands[0].Type
+				}
+				break
+			}
+			if retCanon != "" && canon == retCanon {
+				sawInt = true
+				break
+			}
+		}
+		if !sawFP || sawInt {
+			return core.ValueType{}, false
+		}
+	}
+	if !hasRet || fpType.Kind != core.TypeFloat {
+		return core.ValueType{}, false
+	}
+	if fpType.Bits != 32 && fpType.Bits != 64 {
+		fpType.Bits = 64
+	}
+	return fpType, true
 }
 
 func analyzeCallerContiguousArgs(functions []core.Function, defaultFacts core.ArchFacts, pointer int64, funcNameByAddr map[uint64]string, internalClobbers map[string]uint32, out map[string]int) {
@@ -6585,11 +6710,41 @@ func isFloatSSAType(typ ssa.Type) bool {
 	return typ.GetTypeKind() == ssa.NumberTypeKind && strings.HasPrefix(typ.String(), "f")
 }
 
-func isXMMArgumentReg(model core.RegisterModel, canonical string) bool {
-	if model.Naming != core.RegisterNamingX86 || len(canonical) != 4 || !strings.HasPrefix(canonical, "xmm") {
-		return false
+func fpReturnRegName(model core.RegisterModel) string {
+	switch model.Naming {
+	case core.RegisterNamingX86:
+		return "xmm0"
+	case core.RegisterNamingAArch64:
+		return "d0"
+	default:
+		return ""
 	}
-	return canonical[3] >= '0' && canonical[3] <= '7'
+}
+
+func fpArgRegName(model core.RegisterModel, idx int) string {
+	if model.Naming == core.RegisterNamingAArch64 {
+		return fmt.Sprintf("d%d", idx)
+	}
+	return xmmRegName(idx)
+}
+
+func fpArgRegIndex(model core.RegisterModel, canonical string) (int, bool) {
+	switch model.Naming {
+	case core.RegisterNamingX86:
+		if len(canonical) == 4 && strings.HasPrefix(canonical, "xmm") && canonical[3] >= '0' && canonical[3] <= '7' {
+			return int(canonical[3] - '0'), true
+		}
+	case core.RegisterNamingAArch64:
+		if len(canonical) == 2 && canonical[0] == 'd' && canonical[1] >= '0' && canonical[1] <= '7' {
+			return int(canonical[1] - '0'), true
+		}
+	}
+	return 0, false
+}
+
+func isXMMArgumentReg(model core.RegisterModel, canonical string) bool {
+	_, ok := fpArgRegIndex(model, canonical)
+	return ok
 }
 
 func (c *converter) initialBlockXMMArguments(blockID core.BlockID) uint8 {
@@ -6747,6 +6902,63 @@ func (c *converter) entryUpperBitsLive(canonical string, width, shift uint16) bo
 	return false
 }
 
+func (c *converter) arm64FloatCompareCondition(cc string, leftID, rightID core.ValueID) ssa.Value {
+	left := c.val(leftID)
+	right := c.val(rightID)
+	if left == nil || right == nil {
+		return nil
+	}
+	emitUnordered := func() ssa.Value {
+		call := c.builder.EmitCall(c.builder.NewCall(c.externFunction("__reify_fp_unordered"), []ssa.Value{left, right}))
+		if call != nil {
+			call.SetType(c.typeFor(integerType(1)))
+		}
+		return call
+	}
+	emitNot := func(v ssa.Value) ssa.Value {
+		if v == nil {
+			return nil
+		}
+		res := c.builder.EmitUnOp(ssa.OpBitwiseNot, v)
+		if res != nil {
+			res.SetType(c.typeFor(integerType(1)))
+		}
+		return res
+	}
+	// ARM64 FCMP NZCV semantics:
+	//   Equal     (a == b): N=0, Z=1, C=1, V=0
+	//   Less      (a <  b): N=1, Z=0, C=0, V=0
+	//   Greater   (a >  b): N=0, Z=0, C=1, V=0
+	//   Unordered (NaN):    N=0, Z=0, C=1, V=1
+	switch strings.ToLower(strings.TrimSpace(cc)) {
+	case "eq":
+		return c.builder.EmitBinOp(ssa.OpEq, left, right)
+	case "ne":
+		return c.builder.EmitBinOp(ssa.OpNotEq, left, right)
+	case "mi", "lo", "cc":
+		return c.builder.EmitBinOp(ssa.OpLt, left, right)
+	case "pl", "hs", "cs":
+		return emitNot(c.builder.EmitBinOp(ssa.OpLt, left, right))
+	case "gt":
+		return c.builder.EmitBinOp(ssa.OpGt, left, right)
+	case "ge":
+		return c.builder.EmitBinOp(ssa.OpGtEq, left, right)
+	case "lt":
+		return emitNot(c.builder.EmitBinOp(ssa.OpGtEq, left, right))
+	case "le":
+		return emitNot(c.builder.EmitBinOp(ssa.OpGt, left, right))
+	case "hi":
+		return emitNot(c.builder.EmitBinOp(ssa.OpLtEq, left, right))
+	case "ls":
+		return c.builder.EmitBinOp(ssa.OpLtEq, left, right)
+	case "vs":
+		return emitUnordered()
+	case "vc":
+		return emitNot(emitUnordered())
+	}
+	return nil
+}
+
 func (c *converter) floatCompareCondition(cc string, leftID, rightID core.ValueID) ssa.Value {
 	left := c.val(leftID)
 	right := c.val(rightID)
@@ -6879,8 +7091,12 @@ func (c *converter) emitFPIntrinsic(name string, instruction core.Instruction) b
 			c.setResult(instruction, call)
 			return true
 		}
+		if !isFloatSSAType(src.GetType()) {
+			c.setResult(instruction, c.coerceType(src, instruction.Results))
+			return true
+		}
 		callee := "__reify_fp_to_bits64"
-		if instruction.Results[0].Type.Bits == 32 {
+		if instruction.Results[0].Type.Bits == 32 || (src.GetType() != nil && src.GetType().String() == "f32") {
 			callee = "__reify_fp_to_bits32"
 		}
 		call := c.builder.EmitCall(c.builder.NewCall(c.externFunction(callee), []ssa.Value{src}))
@@ -6938,7 +7154,7 @@ func (c *converter) emitFPIntrinsic(name string, instruction core.Instruction) b
 			return true
 		}
 		return false
-	case "fp.cvt", "fp.cvt.si", "fp.cvt.from_si":
+	case "fp.cvt", "fp.cvt.si", "fp.cvt.ui", "fp.cvt.from_si", "fp.cvt.from_ui":
 		if len(instruction.Operands) < 2 || len(instruction.Results) == 0 {
 			return false
 		}
@@ -6946,7 +7162,7 @@ func (c *converter) emitFPIntrinsic(name string, instruction core.Instruction) b
 		if src == nil {
 			return false
 		}
-		if name == "fp.cvt.from_si" {
+		if name == "fp.cvt.from_si" || name == "fp.cvt.from_ui" {
 			srcBits := instruction.Operands[1].Type.Bits
 			if srcBits == 0 {
 				if w, _ := c.valueWidth(src); w > 0 && w <= 64 {
@@ -6955,7 +7171,11 @@ func (c *converter) emitFPIntrinsic(name string, instruction core.Instruction) b
 					srcBits = 32
 				}
 			}
-			src = c.castType(src, c.signedTypeFor(srcBits))
+			if name == "fp.cvt.from_si" {
+				src = c.castType(src, c.signedTypeFor(srcBits))
+			} else {
+				src = c.castType(src, c.typeFor(integerType(srcBits)))
+			}
 			if src == nil {
 				return false
 			}
@@ -6975,6 +7195,25 @@ func (c *converter) emitFPIntrinsic(name string, instruction core.Instruction) b
 		if name == "fp.cvt.si" && typ != nil {
 			cast.SetType(typ)
 		}
+		return true
+	case "fp.select":
+		if len(instruction.Operands) < 4 || len(instruction.Results) == 0 {
+			return false
+		}
+		cond := c.operandValue(instruction.Operands[1])
+		trueVal := c.operandValue(instruction.Operands[2])
+		falseVal := c.operandValue(instruction.Operands[3])
+		if cond == nil || trueVal == nil || falseVal == nil {
+			return false
+		}
+		sel := c.builder.EmitCall(c.builder.NewCall(c.externFunction("__reify_fp_select"), []ssa.Value{cond, trueVal, falseVal}))
+		if sel == nil {
+			return false
+		}
+		if typ := c.typeFor(instruction.Results[0].Type); typ != nil {
+			sel.SetType(typ)
+		}
+		c.setVal(instruction.Results[0].ID, sel)
 		return true
 	}
 	if strings.HasPrefix(name, "fp.cmp.") {

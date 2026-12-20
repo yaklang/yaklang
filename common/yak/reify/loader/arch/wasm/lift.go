@@ -300,7 +300,7 @@ func parse(ctx context.Context, req core.ParseRequest) (*core.ParseResult, error
 	l.switchBlock(entry)
 	l.curAddr = req.Address
 
-	// Initialize param locals from ABI registers p0..p7 and zero-init declared locals.
+	// Initialize param locals from ABI registers p0..p15 and zero-init declared locals.
 	for i := 0; i < paramCount; i++ {
 		if i < len(argRegNames) {
 			l.writeReg(localReg(uint32(i)), l.readReg(argRegNames[i]))

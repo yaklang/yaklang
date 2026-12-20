@@ -44,20 +44,21 @@ type lifter struct {
 	regionStart      uint64
 	regionEnd        uint64
 	// jumpTables holds resolved indirect switch jumps for this function.
-	jumpTables       map[uint64]resolvedJumpTable
-	captureIndex     map[uint64]uint64
-	capturedKeys     map[uint64]core.ValueID
-	nextBlockID      core.BlockID
-	currentBlockID   core.BlockID
-	currentBlockAddr uint64
-	completedBlocks  []core.Block
-	extraBlocks      []core.Block
-	pendingMain      []core.Instruction
-	blockInsts       []instruction
-	blockPos         int
-	relocations      []core.Relocation
-	relocIdx         *relocIndex
-	tracksDF         bool
+	jumpTables        map[uint64]resolvedJumpTable
+	captureIndex      map[uint64]uint64
+	capturedKeys      map[uint64]core.ValueID
+	nextBlockID       core.BlockID
+	currentBlockID    core.BlockID
+	currentBlockAddr  uint64
+	completedBlocks   []core.Block
+	extraBlocks       []core.Block
+	pendingMain       []core.Instruction
+	blockInsts        []instruction
+	blockPos          int
+	relocations       []core.Relocation
+	relocIdx          *relocIndex
+	tracksDF          bool
+	entryPushAlignRAX bool
 }
 
 type place struct {
@@ -157,27 +158,37 @@ func liftFunction(ctx context.Context, profile Profile, target core.Target, func
 			}
 		}
 	}
+	entryPushAlignRAX := false
+	if profile.Bits == 64 && len(blocks) > 0 && len(blocks[0].instructions) > 0 {
+		first := blocks[0].instructions[0]
+		if first.inst.Op == x86asm.PUSH {
+			if fa := args(first); len(fa) == 1 && fa[0] == x86asm.RAX {
+				entryPushAlignRAX = true
+			}
+		}
+	}
 	lifter := &lifter{
-		profile:          profile,
-		blockIDs:         blockIDs,
-		diagnostics:      diagnostics,
-		values:           make([]core.ValueType, 1, valCap),
-		jumpTables:       jumpTables,
-		captureIndex:     captureIndex,
-		capturedKeys:     capturedKeys,
-		nextBlockID:      core.BlockID(len(blocks) + 1),
-		relocations:      request.Relocations,
-		relocIdx:         relocIdx,
-		decodeErrors:     decodeErrors,
-		decodeConflicts:  decodeConflicts,
-		jumpOverThunks:   jumpOverThunks,
-		pushedPCByTarget: pushedPCByTarget,
-		noReturnTargets:  request.NoReturnTargets,
-		readMem:          request.ReadMemory,
-		regionBytes:      regionBytes,
-		regionStart:      regionStart,
-		regionEnd:        regionEnd,
-		tracksDF:         hasStringOp && hasNonZeroDF,
+		profile:           profile,
+		blockIDs:          blockIDs,
+		diagnostics:       diagnostics,
+		values:            make([]core.ValueType, 1, valCap),
+		jumpTables:        jumpTables,
+		captureIndex:      captureIndex,
+		capturedKeys:      capturedKeys,
+		nextBlockID:       core.BlockID(len(blocks) + 1),
+		relocations:       request.Relocations,
+		relocIdx:          relocIdx,
+		decodeErrors:      decodeErrors,
+		decodeConflicts:   decodeConflicts,
+		jumpOverThunks:    jumpOverThunks,
+		pushedPCByTarget:  pushedPCByTarget,
+		noReturnTargets:   request.NoReturnTargets,
+		readMem:           request.ReadMemory,
+		regionBytes:       regionBytes,
+		regionStart:       regionStart,
+		regionEnd:         regionEnd,
+		tracksDF:          hasStringOp && hasNonZeroDF,
+		entryPushAlignRAX: entryPushAlignRAX,
 	}
 	lifter.pcThunks = findPCThunks(blocks, request.Relocations, relocIdx)
 	for index, block := range blocks {
@@ -1304,6 +1315,16 @@ func (l *lifter) pop(ins instruction) {
 		return
 	}
 	pointerBits := l.profile.Bits
+	if l.entryPushAlignRAX && !destination.memory && destination.reg == "rax" &&
+		l.blockPos+1 < len(l.blockInsts) && l.blockInsts[l.blockPos+1].inst.Op == x86asm.RET {
+		// Win64 stack-alignment epilogue `pop rax; ret` paired with entry `push rax`:
+		// adjust RSP only so a live FP return in xmm0 is not clobbered.
+		rsp := l.readRegister(ins.address, l.profile.StackPointer, pointerBits)
+		distance := l.constant(ins.address, l.profile.stackSlot(), pointerBits)
+		next := l.operation(ins, core.OpAdd, []core.Operand{l.value(rsp), l.value(distance)}, pointerBits, core.EffectNone)
+		l.writeRegister(ins.address, l.profile.StackPointer, pointerBits, next)
+		return
+	}
 	rsp := l.readRegister(ins.address, l.profile.StackPointer, pointerBits)
 	value := l.load(ins.address, l.pointerFrom(ins.address, rsp), bits)
 	l.writePlace(ins, destination, value)

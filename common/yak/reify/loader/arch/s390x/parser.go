@@ -48,7 +48,7 @@ func (Parser) Facts() core.ArchFacts {
 	return core.ArchFacts{
 		Frame:     frame(),
 		Registers: registers(),
-		Canary:    core.CanaryModel{},
+		Canary:    core.CanaryModel{Kind: core.CanaryTLS, Register: "a0", Offset: 0x28},
 	}
 }
 
