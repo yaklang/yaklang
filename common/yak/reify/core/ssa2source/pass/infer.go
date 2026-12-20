@@ -362,7 +362,23 @@ func valueHasScalarIntUser(value ssa.Value, ptrBits int) bool {
 		switch u := user.(type) {
 		case *ssa.BinOp:
 			switch u.Op {
-			case ssa.OpXor, ssa.OpAnd, ssa.OpOr, ssa.OpAndNot, ssa.OpShl, ssa.OpShr, ssa.OpMul, ssa.OpDiv, ssa.OpMod:
+			case ssa.OpOr, ssa.OpXor:
+				if u.X == id || u.Y == id {
+					if u.Op == ssa.OpOr && u.X == u.Y {
+						continue
+					}
+					otherID := u.Y
+					if u.Y == id {
+						otherID = u.X
+					}
+					if other, ok := u.GetValueById(otherID); ok {
+						if c, ok := ssa.ToConstInst(other); ok && isZeroConstant(c) {
+							continue
+						}
+					}
+					return true
+				}
+			case ssa.OpAnd, ssa.OpAndNot, ssa.OpShl, ssa.OpShr, ssa.OpMul, ssa.OpDiv, ssa.OpMod:
 				if u.X == id || u.Y == id {
 					return true
 				}

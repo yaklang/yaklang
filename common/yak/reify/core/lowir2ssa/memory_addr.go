@@ -330,6 +330,19 @@ func (c *converter) resolveStaticFrameOffsetVersioned(id core.ValueID, depth int
 		if len(def.Operands) > 0 && def.Operands[0].Kind == core.OperandValue {
 			return c.resolveStaticFrameOffsetVersioned(def.Operands[0].Value, depth+1, visiting)
 		}
+	case core.OpOr, core.OpXor:
+		if len(def.Operands) >= 2 {
+			a, b := def.Operands[0], def.Operands[1]
+			if def.Kind == core.OpOr && a.Kind == core.OperandValue && b.Kind == core.OperandValue && a.Value == b.Value {
+				return c.resolveStaticFrameOffsetVersioned(a.Value, depth+1, visiting)
+			}
+			if imm, okImm := c.constOperandSigned(b); okImm && imm == 0 && a.Kind == core.OperandValue {
+				return c.resolveStaticFrameOffsetVersioned(a.Value, depth+1, visiting)
+			}
+			if imm, okImm := c.constOperandSigned(a); okImm && imm == 0 && b.Kind == core.OperandValue {
+				return c.resolveStaticFrameOffsetVersioned(b.Value, depth+1, visiting)
+			}
+		}
 	case core.OpAdd:
 		if len(def.Operands) >= 2 {
 			if imm, okImm := c.constOperandSigned(def.Operands[1]); okImm && def.Operands[0].Kind == core.OperandValue {
@@ -599,6 +612,30 @@ func (c *converter) computeStaticFrameOffsets(function core.Function) {
 					if len(inst.Operands) > 0 && len(inst.Results) > 0 && inst.Operands[0].Kind == core.OperandValue {
 						if d, ok := valOff[inst.Operands[0].Value]; ok {
 							valOff[inst.Results[0].ID] = d
+						}
+					}
+				case core.OpOr, core.OpXor:
+					if len(inst.Operands) >= 2 && len(inst.Results) > 0 {
+						a, b := inst.Operands[0], inst.Operands[1]
+						if inst.Kind == core.OpOr && a.Kind == core.OperandValue && b.Kind == core.OperandValue && a.Value == b.Value {
+							if base, okBase := resolveVal(a.Value); okBase {
+								valOff[inst.Results[0].ID] = deltaLat{state: 1, off: base}
+								break
+							}
+						}
+						if a.Kind == core.OperandValue {
+							if base, okBase := resolveVal(a.Value); okBase {
+								if imm, okImm := c.constOperandSigned(b); okImm && imm == 0 {
+									valOff[inst.Results[0].ID] = deltaLat{state: 1, off: base}
+								}
+							}
+						}
+						if b.Kind == core.OperandValue {
+							if base, okBase := resolveVal(b.Value); okBase {
+								if imm, okImm := c.constOperandSigned(a); okImm && imm == 0 {
+									valOff[inst.Results[0].ID] = deltaLat{state: 1, off: base}
+								}
+							}
 						}
 					}
 				case core.OpAdd:
