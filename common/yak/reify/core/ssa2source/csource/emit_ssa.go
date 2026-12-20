@@ -1772,8 +1772,8 @@ func (e *ssaEmitter) emitCppRuntimeShims() {
 	}
 	specs := []cppShimSpec{
 		{"_Znwm", "alloc", ""}, {"_Znwj", "alloc", ""}, {"_Znam", "alloc", ""}, {"_Znaj", "alloc", ""},
-		{"_ZdlPv", "free", ""}, {"_ZdlPvm", "free", ""}, {"_ZdlPvj", "free", ""},
-		{"_ZdaPv", "free", ""}, {"_ZdaPvm", "free", ""}, {"_ZdaPvj", "free", ""},
+		{"_ZdlPv", "free", ""}, {"_ZdlPvm", "free2", ""}, {"_ZdlPvj", "free2", ""},
+		{"_ZdaPv", "free", ""}, {"_ZdaPvm", "free2", ""}, {"_ZdaPvj", "free2", ""},
 		{"__cxa_pure_virtual", "abort", ""},
 		{"__gmon_start__", "noop", ""},
 		{"__cxa_finalize", "noop", "#ifdef _WIN32"},
@@ -1801,6 +1801,8 @@ func (e *ssaEmitter) emitCppRuntimeShims() {
 			switch spec.kind {
 			case "alloc", "free":
 				params = "uint64_t p0"
+			case "free2":
+				params = "uint64_t p0, uint64_t p1"
 			case "noop":
 				// Leave C declarator parameter list empty so unprototyped
 				// weak no-op shims (e.g. __cxa_finalize) accept any call-site
@@ -1821,9 +1823,12 @@ func (e *ssaEmitter) emitCppRuntimeShims() {
 		switch spec.kind {
 		case "alloc":
 			fmt.Fprintf(&e.out, "    return (uint64_t)(uintptr_t)malloc((size_t)(p0));\n")
-		case "free":
+		case "free", "free2":
 			if params != "void" {
 				e.out.WriteString("    free((void *)(uintptr_t)(p0));\n")
+			}
+			if spec.kind == "free2" && strings.Contains(params, "p1") {
+				e.out.WriteString("    (void)p1;\n")
 			}
 			if ret != "void" {
 				e.out.WriteString("    return 0;\n")
