@@ -65,6 +65,7 @@ const (
 	slotInvalid slotKind = iota
 	slotNop
 	slotMVK
+	slotMVKH
 	slotMV
 	slotALU
 	slotALUI
@@ -170,6 +171,14 @@ func decodeWord(w uint32, pktAddr, addr uint64) slotInsn {
 		imm := irbuild.SignExtend(uint64((w>>7)&0xffff), 16)
 		d.kind, d.mnemonic, d.dst, d.imm = slotMVK, "MVK", dst, imm
 		d.text = fmt.Sprintf("%sMVK %d, %s", pfx, imm, dst)
+		return d
+	}
+
+	if ((w >> 2) & 0x1f) == 0x1a {
+		dst := sideReg(side, int((w>>23)&0x1f))
+		imm := int64((w >> 7) & 0xffff)
+		d.kind, d.mnemonic, d.dst, d.imm = slotMVKH, "MVKH", dst, imm
+		d.text = fmt.Sprintf("%sMVKH 0x%x, %s", pfx, imm, dst)
 		return d
 	}
 
@@ -426,6 +435,11 @@ func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.Parse
 				case slotNop, slotInvalid:
 				case slotMVK:
 					v := b.ConstInt(s.imm)
+					commits = append(commits, pendingWrite{reg: s.dst, val: applyPred(s, v)})
+				case slotMVKH:
+					lo := b.Bin(core.OpAnd, b.ReadReg(s.dst, 32), b.ConstInt(0xffff))
+					hi := b.ConstInt((s.imm & 0xffff) << 16)
+					v := b.Bin(core.OpOr, lo, hi)
 					commits = append(commits, pendingWrite{reg: s.dst, val: applyPred(s, v)})
 				case slotMV:
 					v := b.ReadReg(s.src1, 32)

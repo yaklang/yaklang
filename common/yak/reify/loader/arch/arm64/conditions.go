@@ -183,6 +183,57 @@ func (l *lifter) bitfield(ins instruction) {
 		l.unsupported(ins)
 		return
 	}
+	if ins.inst.Op == arm64asm.BFXIL || ins.inst.Op == arm64asm.BFI {
+		if width == 0 || width > uint64(bits) || lsb >= uint64(bits) {
+			l.unsupported(ins)
+			return
+		}
+		var mask uint64
+		if width == 64 {
+			mask = ^uint64(0)
+		} else {
+			mask = (uint64(1) << width) - 1
+		}
+		oldDst := l.readRegister(ins.address, destination, bits)
+		var result core.ValueID
+		if ins.inst.Op == arm64asm.BFXIL {
+			// BFXIL Rd, Rn, #lsb, #width: Rd = (Rd & ~mask) | ((Rn >> lsb) & mask)
+			extracted := source
+			if lsb > 0 {
+				extracted = l.operation(ins, core.OpLShr, []core.Operand{
+					l.value(extracted), l.value(l.constant(ins.address, lsb, bits)),
+				}, bits, core.EffectNone)
+			}
+			extracted = l.operation(ins, core.OpAnd, []core.Operand{
+				l.value(extracted), l.value(l.constant(ins.address, mask, bits)),
+			}, bits, core.EffectNone)
+			cleared := l.operation(ins, core.OpAnd, []core.Operand{
+				l.value(oldDst), l.value(l.constant(ins.address, ^mask, bits)),
+			}, bits, core.EffectNone)
+			result = l.operation(ins, core.OpOr, []core.Operand{
+				l.value(cleared), l.value(extracted),
+			}, bits, core.EffectNone)
+		} else {
+			// BFI Rd, Rn, #lsb, #width: Rd = (Rd & ~(mask << lsb)) | ((Rn & mask) << lsb)
+			fieldMask := mask << lsb
+			inserted := l.operation(ins, core.OpAnd, []core.Operand{
+				l.value(source), l.value(l.constant(ins.address, mask, bits)),
+			}, bits, core.EffectNone)
+			if lsb > 0 {
+				inserted = l.operation(ins, core.OpShl, []core.Operand{
+					l.value(inserted), l.value(l.constant(ins.address, lsb, bits)),
+				}, bits, core.EffectNone)
+			}
+			cleared := l.operation(ins, core.OpAnd, []core.Operand{
+				l.value(oldDst), l.value(l.constant(ins.address, ^fieldMask, bits)),
+			}, bits, core.EffectNone)
+			result = l.operation(ins, core.OpOr, []core.Operand{
+				l.value(cleared), l.value(inserted),
+			}, bits, core.EffectNone)
+		}
+		l.writeRegister(ins.address, destination, bits, result)
+		return
+	}
 	result := l.operation(ins, core.OpIntrinsic, []core.Operand{
 		symbolOperand("arm64." + lower(ins.inst.Op)),
 		l.value(source),

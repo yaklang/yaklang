@@ -365,3 +365,86 @@ func TestWasmMalformedModuleDiagnostics(t *testing.T) {
 		})
 	}
 }
+
+func TestWasmFloatAndConversionOpcodes(t *testing.T) {
+	var mod bytes.Buffer
+	mod.Write([]byte{0x00, 'a', 's', 'm', 0x01, 0x00, 0x00, 0x00})
+
+	// Type 0: (i64, i32) -> (i64)
+	// Type 1: (f64) -> (f32)
+	// Type 2: (f32, f32) -> (i32)
+	var typeSec bytes.Buffer
+	typeSec.Write(uleb(3))
+	typeSec.Write([]byte{0x60, 0x02, 0x7e, 0x7f, 0x01, 0x7e})
+	typeSec.Write([]byte{0x60, 0x01, 0x7c, 0x01, 0x7d})
+	typeSec.Write([]byte{0x60, 0x02, 0x7d, 0x7d, 0x01, 0x7f})
+	mod.Write(wasmSection(1, typeSec.Bytes()))
+
+	// 3 functions
+	mod.Write(wasmSection(3, []byte{3, 0, 1, 2}))
+	// Memory: 1 page
+	mod.Write(wasmSection(5, []byte{1, 0x00, 1}))
+	// Exports
+	var expSec bytes.Buffer
+	expSec.Write(uleb(3))
+	for idx, name := range []string{"cvt_chain", "demote_f64", "f32_cmp_add"} {
+		expSec.Write(wasmName(name))
+		expSec.WriteByte(0x00)
+		expSec.Write(uleb(uint32(idx)))
+	}
+	mod.Write(wasmSection(7, expSec.Bytes()))
+
+	var codeSec bytes.Buffer
+	codeSec.Write(uleb(3))
+	// func 0: f64.reinterpret_i64 (0xbf), i64.trunc_f64_u (0xb1),
+	//         f32.convert_i64_s (0xb4), i64.trunc_f32_s (0xae), drop,
+	//         f32.convert_i32_s (0xb2), f64.promote_f32 (0xbb), i64.trunc_f64_s (0xb0)
+	codeSec.Write(wasmBody(nil, []byte{
+		0x20, 0x00, // local.get 0 (i64)
+		0xbf,       // f64.reinterpret_i64 -> f64
+		0xb1,       // i64.trunc_f64_u -> i64
+		0xb4,       // f32.convert_i64_s -> f32
+		0xae,       // i64.trunc_f32_s -> i64
+		0x1a,       // drop
+		0x20, 0x01, // local.get 1 (i32)
+		0xb2, // f32.convert_i32_s -> f32
+		0xbb, // f64.promote_f32 -> f64
+		0xb0, // i64.trunc_f64_s -> i64
+	}))
+	// func 1: demote_f64(x) = f32.demote_f64(x) (0xb6 must pop once as 64-bit)
+	codeSec.Write(wasmBody(nil, []byte{
+		0x20, 0x00,
+		0xb6,
+	}))
+	// func 2: f32_cmp_add(a, b): store a at 0, load f32 from 0, add b, compare lt
+	codeSec.Write(wasmBody(nil, []byte{
+		0x41, 0x00, 0x20, 0x00, 0x38, 0x02, 0x00, // f32.store mem[0], a
+		0x41, 0x00, 0x2a, 0x02, 0x00, // f32.load mem[0]
+		0x20, 0x01, // local.get b
+		0x92,       // f32.add
+		0x20, 0x00, // local.get a
+		0x5d, // f32.lt
+	}))
+	mod.Write(wasmSection(10, codeSec.Bytes()))
+
+	dir := t.TempDir()
+	wasmPath := filepath.Join(dir, "fp_ops.wasm")
+	if err := os.WriteFile(wasmPath, mod.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := reify.Lift(context.Background(), wasmPath, reify.WithMode(reify.ModeAll))
+	if err != nil {
+		t.Fatalf("wasm fp lift failed: %v", err)
+	}
+	defer res.Close()
+	for _, d := range res.Diagnostics {
+		if d.Code == "wasm-unsupported-opcode" || d.Code == "wasm-stack-underflow" {
+			t.Fatalf("unexpected diagnostic: %+v", d)
+		}
+	}
+	for _, want := range []string{"f64.reinterpret_i64", "i64.trunc_f64_u", "f32.convert_i64_s", "i64.trunc_f32_s", "f32.demote_f64", "f32.add", "f32.lt", "f32.store", "f32.load"} {
+		if !strings.Contains(res.Assembly, want) {
+			t.Fatalf("disassembly missing %q:\n%s", want, res.Assembly)
+		}
+	}
+}

@@ -172,6 +172,7 @@ func (e *ssaEmitter) emitSetjmpHeader() {
 		return
 	}
 	e.out.WriteString(`#include <setjmp.h>
+struct __jmp_buf_tag;
 typedef struct { uintptr_t key; jmp_buf env; int active; } __reify_jmp_slot;
 static __reify_jmp_slot __reify_jmp_slots[64];
 static jmp_buf *__reify_jmpbuf_for(uintptr_t key) {

@@ -697,20 +697,30 @@ func (l *dwarfLoader) readSubprogram(reader *dwarf.Reader, entry *dwarf.Entry) {
 			depth--
 			continue
 		}
+		childDepth := depth
 		if child.Children {
 			depth++
 		}
-		if child.Tag != dwarf.TagFormalParameter && child.Tag != dwarf.TagVariable {
+		if child.Tag == dwarf.TagFormalParameter {
+			if childDepth != 0 {
+				continue
+			}
+		} else if child.Tag != dwarf.TagVariable {
 			continue
 		}
 		children = append(children, childEntry{tag: child.Tag, attrs: child.Field})
 	}
+	paramIndex := 0
 	for _, child := range children {
 		local := l.readLocal(child.attrs, base, child.tag)
 		if local == nil {
 			continue
 		}
 		if child.tag == dwarf.TagFormalParameter {
+			if local.Name == "" {
+				local.Name = fmt.Sprintf("p%d", paramIndex)
+			}
+			paramIndex++
 			function.Params = append(function.Params, local)
 		} else {
 			function.Locals = append(function.Locals, local)
@@ -725,19 +735,19 @@ func (l *dwarfLoader) readSubprogram(reader *dwarf.Reader, entry *dwarf.Entry) {
 }
 
 func (l *dwarfLoader) readLocal(fields []dwarf.Field, base frameBase, tag dwarf.Tag) *Local {
-	var name, location, typeOffset any
+	var name, locationVal, typeOffset any
 	for _, field := range fields {
 		switch field.Attr {
 		case dwarf.AttrName:
 			name = field.Val
 		case dwarf.AttrLocation:
-			location = field.Val
+			locationVal = field.Val
 		case dwarf.AttrType:
 			typeOffset = field.Val
 		}
 	}
 	display, _ := name.(string)
-	if display == "" {
+	if display == "" && tag != dwarf.TagFormalParameter {
 		return nil
 	}
 	offset, ok := typeOffset.(dwarf.Offset)
@@ -748,9 +758,12 @@ func (l *dwarfLoader) readLocal(fields []dwarf.Field, base frameBase, tag dwarf.
 	if err != nil || typ == nil {
 		return nil
 	}
-	loc, ok := parseLocation(location, base, l.p)
+	loc, ok := parseLocation(locationVal, base, l.p)
 	if !ok {
-		return nil
+		if tag != dwarf.TagFormalParameter {
+			return nil
+		}
+		loc = location{}
 	}
 	size := typ.Size
 	if size == 0 && typ.Kind == TypePointer {
@@ -1261,7 +1274,9 @@ func (p *platform) buildFallbackExterns() map[string][]*Local {
 		"labs":     {{Name: "n", Type: longType()}},
 		"llabs":    {{Name: "n", Type: i64()}},
 		// runtime
-		"__stack_chk_fail": {},
+		"__stack_chk_fail":             {},
+		"__local_stdio_printf_options": {},
+		"__local_stdio_scanf_options":  {},
 		// <stdio.h>
 		"printf":      {{Name: "format", Type: charPointer()}},
 		"fprintf":     {{Name: "stream", Type: voidPointer()}, {Name: "format", Type: charPointer()}},

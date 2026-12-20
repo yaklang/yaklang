@@ -59,7 +59,7 @@ func annotateSymbols(a *core.Artifact, ir *core.LowIR) {
 						instruction.Operands[0] = core.Operand{Kind: core.OperandSymbol, Name: name}
 					}
 				case core.OperandValue:
-					if !isCall {
+					if !isCall && !isExternalTailJump {
 						continue
 					}
 					if !defsLoaded {

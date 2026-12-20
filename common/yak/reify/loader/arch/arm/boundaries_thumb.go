@@ -129,28 +129,74 @@ type thumbCallTarget struct {
 // walkThumbFunction walks one Thumb function and returns its reached extent
 // and direct call targets.
 func (s *boundaryScanner) walkThumbFunction(start, limit uint64) (uint64, []thumbCallTarget) {
-	work := []uint64{start}
+	type thumbWork struct {
+		addr  uint64
+		state thumbState
+	}
+	work := []thumbWork{{addr: start}}
 	visited := make(map[uint64]bool)
 	var calls []thumbCallTarget
 	maxEnd := start
 	for len(work) > 0 {
-		address := work[len(work)-1]
+		item := work[len(work)-1]
 		work = work[:len(work)-1]
+		address := item.addr
 		if address < start || address >= limit || visited[address] {
 			continue
 		}
 		visited[address] = true
-		inst, size, ok := s.decodeAny(address)
-		if !ok {
-			continue
+		var inst armasm.Inst
+		var size int
+		if s.modeFor(address) == "thumb" {
+			region := s.regionFor(address)
+			if region == nil {
+				continue
+			}
+			data := s.regionData(region)
+			offset := address - region.Address
+			if offset+2 > uint64(len(data)) {
+				continue
+			}
+			avail := uint64(4)
+			if offset+4 > uint64(len(data)) {
+				avail = 2
+			}
+			decoded, decodedSize := decodeThumb(data[offset:offset+avail], &item.state)
+			if decoded.undefined {
+				continue
+			}
+			size = decodedSize
+			end := address + uint64(size)
+			if end > limit {
+				continue
+			}
+			if end > maxEnd {
+				maxEnd = end
+			}
+			if decoded.compare != nil {
+				target := address + 4 + uint64(decoded.compare.target)
+				if target >= start && target < limit {
+					work = append(work, thumbWork{addr: target})
+				}
+				work = append(work, thumbWork{addr: end, state: item.state})
+				continue
+			}
+			inst = decoded.inst
+		} else {
+			var ok bool
+			inst, size, ok = s.decodeAny(address)
+			if !ok {
+				continue
+			}
+			end := address + uint64(size)
+			if end > limit {
+				continue
+			}
+			if end > maxEnd {
+				maxEnd = end
+			}
 		}
 		end := address + uint64(size)
-		if end > limit {
-			continue
-		}
-		if end > maxEnd {
-			maxEnd = end
-		}
 		base := baseOp(inst.Op)
 		if base == armasm.BL || base == armasm.BLX {
 			if target, ok := thumbStaticTarget(inst, address, size); ok {
@@ -167,18 +213,18 @@ func (s *boundaryScanner) walkThumbFunction(start, limit uint64) (uint64, []thum
 				}
 				calls = append(calls, thumbCallTarget{address: target, mode: mode})
 			}
-			work = append(work, end)
+			work = append(work, thumbWork{addr: end, state: item.state})
 			continue
 		}
 		if base == armasm.B {
 			if target, ok := thumbStaticTarget(inst, address, size); ok {
 				if target >= start && target < limit {
-					work = append(work, target)
+					work = append(work, thumbWork{addr: target})
 				}
 			}
 			// Conditional Thumb branches (B.EQ, B.NE, ...) fall through when not taken.
 			if cond := condition(inst.Op); cond != "al" && cond != "nv" {
-				work = append(work, end)
+				work = append(work, thumbWork{addr: end, state: item.state})
 			}
 			continue
 		}
@@ -191,21 +237,21 @@ func (s *boundaryScanner) walkThumbFunction(start, limit uint64) (uint64, []thum
 				}
 			}
 			if !isRet {
-				work = append(work, end)
+				work = append(work, thumbWork{addr: end, state: item.state})
 			}
 			continue
 		}
 		if base == armasm.BX || base == armasm.BKPT {
 			if cond := condition(inst.Op); cond != "al" && cond != "nv" {
-				work = append(work, end)
+				work = append(work, thumbWork{addr: end, state: item.state})
 			}
 			continue
 		}
-		// Conditional branches such as CBZ/CBNZ and all normal instructions fall through.
+		// All normal instructions fall through preserving active IT-block state.
 		if target, ok := thumbStaticTarget(inst, address, size); ok && target >= start && target < limit {
-			work = append(work, target)
+			work = append(work, thumbWork{addr: target})
 		}
-		work = append(work, end)
+		work = append(work, thumbWork{addr: end, state: item.state})
 	}
 	return maxEnd, calls
 }

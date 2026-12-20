@@ -304,6 +304,9 @@ var headerExterns = map[string]bool{
 	"wcsicmp": true, "_wcsicmp": true, "wcsnicmp": true, "_wcsnicmp": true,
 	// runtime
 	"__stack_chk_fail": true,
+	// Windows UCRT <stdio.h> inline helpers
+	"__local_stdio_printf_options": true,
+	"__local_stdio_scanf_options":  true,
 }
 
 func validIdentifier(name string) bool {
@@ -337,6 +340,9 @@ var headerStructs = map[string]bool{
 	"__sFILE":                  true,
 	"__sbuf":                   true,
 	"_exception":               true,
+	// <setjmp.h> / POSIX headers
+	"__jmp_buf_tag": true,
+	"__sigset_t":    true,
 }
 
 func (e *emitter) structDef(def *StructDef) {

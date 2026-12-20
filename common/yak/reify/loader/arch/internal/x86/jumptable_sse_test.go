@@ -166,3 +166,89 @@ func TestPICJumpTableCFGLifting(t *testing.T) {
 		t.Fatalf("expected >= 3 branch instructions for switch dispatch, got %d", branches)
 	}
 }
+
+func TestPICJumpTableNegativeRIPDisp(t *testing.T) {
+	// Synthetic 3-case PIC switch at 0x2000 with table at 0x1000 (disp = -0x1007):
+	//   0x2000: lea rax, [rip-0x1007]     ; 48 8d 05 f9 ef ff ff (next=0x2007 -> 0x1000)
+	//   0x2007: cmp ecx, 2                ; 83 f9 02
+	//   0x200a: ja 0x2028                 ; 77 1c
+	//   0x200c: movsxd rdx, [rax+rcx*4]   ; 48 63 14 88
+	//   0x2010: add rdx, rax              ; 48 01 c2
+	//   0x2013: jmp rdx                   ; ff e2
+	//   0x2015: mov eax, 10; ret
+	//   0x201b: mov eax, 20; ret
+	//   0x2021: mov eax, 30; ret; nop
+	//   0x2028: mov eax, -1; ret
+	code := []byte{
+		0x48, 0x8d, 0x05, 0xf9, 0xef, 0xff, 0xff,
+		0x83, 0xf9, 0x02,
+		0x77, 0x1c,
+		0x48, 0x63, 0x14, 0x88,
+		0x48, 0x01, 0xc2,
+		0xff, 0xe2,
+		0xb8, 0x0a, 0x00, 0x00, 0x00, 0xc3,
+		0xb8, 0x14, 0x00, 0x00, 0x00, 0xc3,
+		0xb8, 0x1e, 0x00, 0x00, 0x00, 0xc3, 0x90,
+		0xb8, 0xff, 0xff, 0xff, 0xff, 0xc3,
+	}
+	tableBase := uint64(0x1000)
+	tableBytes := make([]byte, 12)
+	binary.LittleEndian.PutUint32(tableBytes[0:4], uint32(int32(0x2015-int64(tableBase))))
+	binary.LittleEndian.PutUint32(tableBytes[4:8], uint32(int32(0x201b-int64(tableBase))))
+	binary.LittleEndian.PutUint32(tableBytes[8:12], uint32(int32(0x2021-int64(tableBase))))
+
+	reader, err := core.NewByteReader("switch3_neg", bytes.NewReader(code), int64(len(code)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := Parse(context.Background(), Profile64(), core.ParseRequest{
+		Target:  core.Target{OS: core.OSWindows, Architecture: core.ArchAMD64, Bits: 64, ByteOrder: core.LittleEndian},
+		Address: 0x2000,
+		Reader:  reader,
+		ReadMemory: func(addr uint64, size int) ([]byte, bool) {
+			if addr < tableBase || addr+uint64(size) > tableBase+uint64(len(tableBytes)) {
+				return nil, false
+			}
+			off := addr - tableBase
+			return tableBytes[off : off+uint64(size)], true
+		},
+	})
+	if err != nil {
+		t.Fatalf("Parse switch3_neg failed: %v", err)
+	}
+	blockAddrs := map[uint64]bool{}
+	for _, b := range parsed.IR.Functions[0].Blocks {
+		blockAddrs[b.Address] = true
+	}
+	for _, want := range []uint64{0x2015, 0x201b, 0x2021, 0x2028} {
+		if !blockAddrs[want] {
+			t.Fatalf("missing negative-disp switch case block at 0x%x (blocks=%v)", want, blockAddrs)
+		}
+	}
+}
+
+func TestCallZeroDoesNotSplitFunctionBoundary(t *testing.T) {
+	// 0x1000: call +0 (e8 00 00 00 00); pop rax (58); ret (c3)
+	code := []byte{0xe8, 0x00, 0x00, 0x00, 0x00, 0x58, 0xc3}
+	reader, err := core.NewByteReader("call0", bytes.NewReader(code), int64(len(code)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := uint64(0x1000)
+	image := &core.Image{
+		Sections: []core.Section{{
+			Name: ".text", VirtualAddress: entry, FileOffset: 0,
+			FileSize: uint64(len(code)), MemorySize: uint64(len(code)),
+		}},
+	}
+	res, err := discoverBoundaries(Profile64(), reader, core.BoundaryHints{
+		ExecSections:   []core.Region{{Address: entry, Size: uint64(len(code)), Offset: 0}},
+		FunctionStarts: []uint64{entry},
+	}, image)
+	if err != nil {
+		t.Fatalf("discoverBoundaries failed: %v", err)
+	}
+	if len(res.Functions) != 1 || res.Functions[0].Address != entry {
+		t.Fatalf("call +0 split boundary: %+v", res.Functions)
+	}
+}

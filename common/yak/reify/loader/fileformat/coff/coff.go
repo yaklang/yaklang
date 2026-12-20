@@ -22,11 +22,13 @@ const (
 
 // Machine identifiers from the COFF specification.
 const (
-	machineI386  = 0x014c
-	machineAMD64 = 0x8664
-	machineARM   = 0x01c0
-	machineARMNT = 0x01c4
-	machineARM64 = 0xaa64
+	machineI386    = 0x014c
+	machineAMD64   = 0x8664
+	machineARM     = 0x01c0
+	machineARMNT   = 0x01c4
+	machineARM64   = 0xaa64
+	machineRISCV32 = 0x5032
+	machineRISCV64 = 0x5064
 )
 
 // section characteristics.
@@ -72,7 +74,7 @@ func (Loader) Match(prefix []byte) bool {
 // knownMachine reports whether the identifier matches a supported architecture.
 func knownMachine(machine uint16) bool {
 	switch machine {
-	case machineI386, machineAMD64, machineARM, machineARMNT, machineARM64:
+	case machineI386, machineAMD64, machineARM, machineARMNT, machineARM64, machineRISCV32, machineRISCV64:
 		return true
 	}
 	return false
@@ -481,6 +483,10 @@ func architecture(machine uint16) core.Architecture {
 		return core.ArchARM
 	case machineARM64:
 		return core.ArchARM64
+	case machineRISCV32:
+		return core.ArchRISCV32
+	case machineRISCV64:
+		return core.ArchRISCV64
 	}
 	return core.ArchUnknown
 }
@@ -488,7 +494,7 @@ func architecture(machine uint16) core.Architecture {
 // bitsOf returns the address width of one machine.
 func bitsOf(machine uint16) int {
 	switch machine {
-	case machineAMD64, machineARM64:
+	case machineAMD64, machineARM64, machineRISCV64:
 		return 64
 	}
 	return 32
@@ -507,6 +513,10 @@ func machineName(machine uint16) string {
 		return "armnt"
 	case machineARM64:
 		return "arm64"
+	case machineRISCV32:
+		return "riscv32"
+	case machineRISCV64:
+		return "riscv64"
 	}
 	return fmt.Sprintf("0x%04x", machine)
 }
