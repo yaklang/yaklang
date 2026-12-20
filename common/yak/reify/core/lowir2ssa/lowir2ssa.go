@@ -467,6 +467,7 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 		}
 	}
 	analyzeCallerContiguousArgs(ir.Functions, ir.Facts(), pointer, converter.funcNameByAddr, converter.internalClobbers, converter.callerContiguousArgs)
+	propagateInterproceduralArity(ir, pointer, converter.funcNameByAddr, converter.callerContiguousArgs, converter.internalArity, converter.internalTotalArity)
 	converted := make([]*ssa.Function, 0, len(ir.Functions))
 	convertedNames := make([]string, 0, len(ir.Functions))
 	for index := range ir.Functions {
@@ -6624,6 +6625,246 @@ func analyzeCallerContiguousArgs(functions []core.Function, defaultFacts core.Ar
 					}
 				}
 			}
+		}
+	}
+}
+
+func propagateInterproceduralArity(ir *core.LowIR, pointer int64, funcNameByAddr map[uint64]string, callerContiguousArgs map[string]int, internalArity map[string]int, internalTotalArity map[string]int) {
+	if ir == nil || len(ir.Functions) == 0 {
+		return
+	}
+	type directCallSite struct {
+		calleeName string
+		altCallee  string
+		liveMask   uint32
+	}
+	type fnForwardInfo struct {
+		name        string
+		altName     string
+		argCount    int
+		directCalls []directCallSite
+	}
+	bumpArity := func(name, altName string, arity int) bool {
+		changed := false
+		if name != "" {
+			if arity > internalArity[name] {
+				internalArity[name] = arity
+				changed = true
+			}
+			if arity > internalTotalArity[name] {
+				internalTotalArity[name] = arity
+			}
+		}
+		if altName != "" {
+			if arity > internalArity[altName] {
+				internalArity[altName] = arity
+				changed = true
+			}
+			if arity > internalTotalArity[altName] {
+				internalTotalArity[altName] = arity
+			}
+		}
+		return changed
+	}
+	resolveCallee := func(op core.Operand, fnFacts core.ArchFacts) (string, string) {
+		switch op.Kind {
+		case core.OperandConstant:
+			addr := literalUint64(op.Literal)
+			if pointer == 4 && fnFacts.Frame.ReturnAddress == "lr" {
+				addr &^= 1
+			}
+			return funcNameByAddr[addr], fmt.Sprintf("sub_0x%x", addr)
+		case core.OperandSymbol:
+			return op.Name, ""
+		default:
+			return "", ""
+		}
+	}
+
+	fnInfos := make([]fnForwardInfo, 0, len(ir.Functions))
+	for _, fn := range ir.Functions {
+		fnFacts := ir.FactsFor(fn)
+		if fnFacts.Registers.StackArguments || len(fn.Blocks) == 0 {
+			continue
+		}
+		argRegs := fnFacts.Registers.Arguments
+		if len(argRegs) == 0 || len(argRegs) > 16 {
+			continue
+		}
+		argIdx := make(map[string]int, len(argRegs))
+		for i, name := range argRegs {
+			if canon := registerViewFor(name, 0, fnFacts.Registers).canonical; canon != "" {
+				argIdx[canon] = i
+			}
+		}
+		allMask := uint32((1 << uint(len(argRegs))) - 1)
+		n := len(fn.Blocks)
+		blockIndex := make(map[core.BlockID]int, n)
+		for i, b := range fn.Blocks {
+			blockIndex[b.ID] = i
+		}
+		reachable := make([]bool, n)
+		mustDefIn := make([]uint32, n)
+		reachable[0] = true
+		for i := 1; i < n; i++ {
+			mustDefIn[i] = allMask
+		}
+		for changed := true; changed; {
+			changed = false
+			for i, b := range fn.Blocks {
+				if !reachable[i] {
+					continue
+				}
+				d := mustDefIn[i]
+				for _, inst := range b.Instructions {
+					switch inst.Kind {
+					case core.OpWriteRegister:
+						if len(inst.Operands) == 0 {
+							continue
+						}
+						v := registerViewFor(inst.Operands[0].Name, inst.Operands[0].Type.Bits, fnFacts.Registers)
+						if !v.partial() {
+							if idx, ok := argIdx[v.canonical]; ok {
+								d |= uint32(1) << uint(idx)
+							}
+						}
+					case core.OpCall:
+						d |= allMask
+					case core.OpJump, core.OpBranch, core.OpSwitch:
+						for _, tid := range inst.Targets {
+							if si, ok := blockIndex[tid]; ok {
+								if !reachable[si] {
+									reachable[si] = true
+									mustDefIn[si] = d
+									changed = true
+								} else if (mustDefIn[si] & d) != mustDefIn[si] {
+									mustDefIn[si] &= d
+									changed = true
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+
+		name := functionName(fn)
+		altName := ""
+		if fn.Address != 0 {
+			altName = fmt.Sprintf("sub_0x%x", fn.Address)
+		}
+		var indirectLiveMask uint32
+		var directCalls []directCallSite
+		for i, b := range fn.Blocks {
+			if !reachable[i] {
+				continue
+			}
+			d := mustDefIn[i]
+			for _, inst := range b.Instructions {
+				switch inst.Kind {
+				case core.OpCall:
+					liveMask := allMask &^ d
+					if liveMask != 0 && len(inst.Operands) > 0 {
+						op := inst.Operands[0]
+						if op.Kind == core.OperandValue {
+							indirectLiveMask |= liveMask
+						} else {
+							cn, ac := resolveCallee(op, fnFacts)
+							if cn != "" || ac != "" {
+								directCalls = append(directCalls, directCallSite{calleeName: cn, altCallee: ac, liveMask: liveMask})
+							}
+						}
+					}
+					d |= allMask
+				case core.OpJump:
+					if len(inst.Targets) == 0 && len(inst.Operands) > 0 {
+						liveMask := allMask &^ d
+						if liveMask != 0 {
+							cn, ac := resolveCallee(inst.Operands[0], fnFacts)
+							if cn != "" || ac != "" {
+								directCalls = append(directCalls, directCallSite{calleeName: cn, altCallee: ac, liveMask: liveMask})
+							}
+						}
+					}
+				case core.OpWriteRegister:
+					if len(inst.Operands) == 0 {
+						continue
+					}
+					v := registerViewFor(inst.Operands[0].Name, inst.Operands[0].Type.Bits, fnFacts.Registers)
+					if !v.partial() {
+						if idx, ok := argIdx[v.canonical]; ok {
+							d |= uint32(1) << uint(idx)
+						}
+					}
+				}
+			}
+		}
+
+		// Phase 1: indirect-call forwarded arity from callers' contiguous writes.
+		if indirectLiveMask != 0 {
+			fwd := 0
+			if name != "" {
+				fwd = callerContiguousArgs[name]
+			}
+			if altName != "" && callerContiguousArgs[altName] > fwd {
+				fwd = callerContiguousArgs[altName]
+			}
+			if fwd > len(argRegs) {
+				fwd = len(argRegs)
+			}
+			if fwd > 0 {
+				fwdMask := uint32((1<<uint(fwd))-1) & indirectLiveMask
+				if fwdMask != 0 {
+					arity := 32 - bits.LeadingZeros32(fwdMask)
+					bumpArity(name, altName, arity)
+				}
+			}
+		}
+
+		if len(directCalls) > 0 {
+			fnInfos = append(fnInfos, fnForwardInfo{
+				name:        name,
+				altName:     altName,
+				argCount:    len(argRegs),
+				directCalls: directCalls,
+			})
+		}
+	}
+
+	// Phase 2: transitive pass-through fixed point along direct/tail call sites.
+	for iter := 0; iter < len(fnInfos)+1; iter++ {
+		changed := false
+		for _, info := range fnInfos {
+			for _, site := range info.directCalls {
+				calleeArity := 0
+				if site.calleeName != "" {
+					if ia := internalArity[site.calleeName]; ia > calleeArity {
+						calleeArity = ia
+					}
+				}
+				if site.altCallee != "" {
+					if ia := internalArity[site.altCallee]; ia > calleeArity {
+						calleeArity = ia
+					}
+				}
+				if calleeArity > info.argCount {
+					calleeArity = info.argCount
+				}
+				if calleeArity == 0 {
+					continue
+				}
+				forwarded := uint32((1<<uint(calleeArity))-1) & site.liveMask
+				if forwarded == 0 {
+					continue
+				}
+				arity := 32 - bits.LeadingZeros32(forwarded)
+				if bumpArity(info.name, info.altName, arity) {
+					changed = true
+				}
+			}
+		}
+		if !changed {
+			break
 		}
 	}
 }

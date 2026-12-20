@@ -18,7 +18,8 @@ func annotateSymbols(a *core.Artifact, ir *core.LowIR) {
 	hasSymbols := len(a.Image.Symbols) > 0
 	hasRelocs := len(a.Image.Relocations) > 0
 	hasIAT := len(a.Image.IATSlots) > 0
-	if !hasSymbols && !hasRelocs && !hasIAT {
+	hasOPD := a.Hints != nil && len(a.Hints.OpdDescriptors) > 0
+	if !hasSymbols && !hasRelocs && !hasIAT && !hasOPD {
 		return
 	}
 	var definitions map[core.ValueID]*core.Instruction
@@ -45,7 +46,7 @@ func annotateSymbols(a *core.Artifact, ir *core.LowIR) {
 						continue
 					}
 				}
-				if !hasSymbols && !hasIAT {
+				if !hasSymbols && !hasIAT && !hasOPD {
 					continue
 				}
 				callee := instruction.Operands[0]
@@ -53,6 +54,36 @@ func annotateSymbols(a *core.Artifact, ir *core.LowIR) {
 				case core.OperandConstant:
 					targetAddr := literalValue(callee.Literal)
 					if isExternalTailJump && function.Size > 0 && targetAddr >= function.Address && targetAddr < function.Address+function.Size {
+						continue
+					}
+					if hasOPD {
+						if code, ok := a.Hints.OpdDescriptors[targetAddr]; ok && code != 0 {
+							targetAddr = code
+							if isExternalTailJump && function.Size > 0 && targetAddr >= function.Address && targetAddr < function.Address+function.Size {
+								continue
+							}
+							if hasSymbols || hasIAT {
+								if name := functionSymbol(a, targetAddr); name != "" {
+									instruction.Operands[0] = core.Operand{Kind: core.OperandSymbol, Name: name}
+									continue
+								}
+							}
+							bits := callee.Type.Bits
+							if bits == 0 {
+								bits = uint16(a.Target.Bits)
+							}
+							if bits == 0 {
+								bits = 64
+							}
+							instruction.Operands[0] = core.Operand{
+								Kind:    core.OperandConstant,
+								Type:    callee.Type,
+								Literal: core.EncodeLiteral(targetAddr, bits),
+							}
+							continue
+						}
+					}
+					if !hasSymbols && !hasIAT {
 						continue
 					}
 					if name := functionSymbol(a, targetAddr); name != "" {

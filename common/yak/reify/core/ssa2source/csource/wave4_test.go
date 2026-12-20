@@ -439,6 +439,30 @@ block b4 @ 0x1050
 	}
 }
 
+func TestEmitCppRuntimeShimsSizedDeleteTakesTwoArgs(t *testing.T) {
+	e := &ssaEmitter{
+		declaredExterns: map[string]bool{
+			"_ZdlPvm": true,
+			"_ZdlPv":  true,
+		},
+		externDecls: map[string]string{
+			"_ZdlPvm": "uint64_t|",
+			"_ZdlPv":  "uint64_t|",
+		},
+	}
+	e.emitCppRuntimeShims()
+	got := e.out.String()
+	for _, want := range []string{
+		"uint64_t _ZdlPvm(uint64_t p0, uint64_t p1) {",
+		"(void)p1;",
+		"uint64_t _ZdlPv(uint64_t p0) {",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("emitCppRuntimeShims() missing %q:\n%s", want, got)
+		}
+	}
+}
+
 func containsAll(s string, subs ...string) bool {
 	for _, sub := range subs {
 		found := false

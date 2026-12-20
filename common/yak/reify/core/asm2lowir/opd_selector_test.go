@@ -66,3 +66,51 @@ func TestWithFunctionResolvesPPC64OPDDescriptor(t *testing.T) {
 		}
 	}
 }
+
+func TestAnnotateSymbolsResolvesStrippedPPC64OPDCall(t *testing.T) {
+	t64 := core.ValueType{Kind: core.TypeInteger, Bits: 64}
+	artifact := &core.Artifact{
+		Format: core.FormatELF,
+		Target: core.Target{OS: core.OSLinux, Architecture: core.ArchPPC64, Bits: 64, ByteOrder: core.BigEndian},
+		Image:  &core.Image{},
+		Hints: &core.BoundaryHints{
+			OpdDescriptors: map[uint64]uint64{0x30670: 0x1043c},
+		},
+	}
+	ir := &core.LowIR{
+		Functions: []core.Function{
+			{
+				ID:      1,
+				Name:    "sub_0x104a4",
+				Address: 0x104a4,
+				Size:    0x80,
+				Blocks: []core.Block{
+					{
+						ID:      1,
+						Address: 0x104a4,
+						Instructions: []core.Instruction{
+							{
+								Kind:    core.OpCall,
+								Address: 0x10538,
+								Operands: []core.Operand{{
+									Kind:    core.OperandConstant,
+									Type:    t64,
+									Literal: core.EncodeLiteral(0x30670, 64),
+								}},
+							},
+							{Kind: core.OpReturn, Address: 0x10548},
+						},
+					},
+				},
+			},
+		},
+	}
+	annotateSymbols(artifact, ir)
+	got := ir.Functions[0].Blocks[0].Instructions[0].Operands[0]
+	if got.Kind != core.OperandConstant {
+		t.Fatalf("expected OperandConstant, got %v", got.Kind)
+	}
+	if addr := literalValue(got.Literal); addr != 0x1043c {
+		t.Fatalf("annotated stripped OPD call target = 0x%x, want 0x1043c", addr)
+	}
+}
