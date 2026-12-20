@@ -150,6 +150,7 @@ func Profile32() Profile {
 		CountRegister:    "ecx",
 		Flags:            "eflags",
 		CalleeSaved:      []string{"ebp", "ebx", "esi", "edi"},
+		Canary:           core.CanaryModel{Kind: core.CanarySegment, Register: "gs", Offset: 0x14},
 	}
 }
 

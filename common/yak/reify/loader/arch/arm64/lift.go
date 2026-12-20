@@ -95,6 +95,9 @@ func (l *lifter) lift(ins instruction) {
 	if l.hasVectorOperand(ins) && l.liftNEON(ins) {
 		return
 	}
+	if !l.hasNEON && l.liftScalarFP(ins) {
+		return
+	}
 	switch ins.inst.Op {
 	case arm64asm.NOP:
 		l.emit(core.OpNop, nil, nil, nil, core.EffectNone, ins.address)

@@ -4850,6 +4850,40 @@ func (e *ssaEmitter) valueExpression(value ssa.Value, depth int) string {
 						rightText = wrapSigned(right, rightText)
 					}
 				}
+			} else {
+				// Narrow-width (8/16/32-bit) equality or unsigned ordered compares
+				// against a sign-extended 64-bit constant (e.g. cmn w9, #1 ->
+				// uint32_t != 0xffffffffffffffffULL) zero-extend the narrow side
+				// in C and never match. Mask the constant to the narrow width.
+				leftC, leftIsConst := constInt(left)
+				rightC, rightIsConst := constInt(right)
+				if leftIsConst != rightIsConst {
+					other := left
+					cval := rightC
+					if leftIsConst {
+						other = right
+						cval = leftC
+					}
+					otherT := e.valueType(other.GetId())
+					if otherT == nil {
+						otherT = e.cType(other.GetType())
+					}
+					if otherT != nil && (otherT.Kind == TypeUInt || otherT.Kind == TypeInt) &&
+						(otherT.Bits == 8 || otherT.Bits == 16 || otherT.Bits == 32) &&
+						cval < 0 && cval >= -(int64(1)<<(otherT.Bits-1)) {
+						mask := (uint64(1) << otherT.Bits) - 1
+						masked := uint64(cval) & mask
+						lit := "0"
+						if masked != 0 {
+							lit = fmt.Sprintf("0x%xU", masked)
+						}
+						if leftIsConst && uint64(leftC) != masked {
+							leftText = lit
+						} else if rightIsConst && uint64(rightC) != masked {
+							rightText = lit
+						}
+					}
+				}
 			}
 		case ssa.OpShr:
 			shiftBits := 64
@@ -5181,7 +5215,20 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 		}
 	case "__reify_fp_select":
 		if len(args) >= 3 {
-			return fmt.Sprintf("((%s) ? (%s) : (%s))", args[0], args[1], args[2])
+			a1, a2 := args[1], args[2]
+			ct := e.cType(call.GetType())
+			isF32 := ct != nil && ct.Kind == TypeFloat && ct.Bits == 32
+			lane := ".f64[0]"
+			if isF32 {
+				lane = ".f32[0]"
+			}
+			if len(argVals) > 1 && e.isVec128Value(argVals[1]) {
+				a1 = fmt.Sprintf("((%s)%s)", a1, lane)
+			}
+			if len(argVals) > 2 && e.isVec128Value(argVals[2]) {
+				a2 = fmt.Sprintf("((%s)%s)", a2, lane)
+			}
+			return fmt.Sprintf("((%s) ? (%s) : (%s))", args[0], a1, a2)
 		}
 	case "__reify_select":
 		if len(args) >= 3 {
@@ -6027,6 +6074,7 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 				localLimit = rem
 			}
 		}
+		swapBE := e.isBERodataScalarLoad(info, wantBytes, resType)
 		if e.overlappingFrameOps[effect] || e.maybeUnalignedAccess(info, wantBytes) {
 			if rawAddr, ok := e.rawAddressExpr(info); ok {
 				loadTyp := typ
@@ -6045,8 +6093,12 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 					if isAggregateCType(loadTyp) {
 						zeroInit = "{0}"
 					}
-					fmt.Fprintf(&e.out, "    { %s __reify_lv = %s; memcpy((void *)&__reify_lv, (const void *)(uintptr_t)(%s), %d); %s = (%s)(__reify_lv); }\n",
-						CTypeName(loadTyp), zeroInit, rawAddr, copyBytes, e.valueName(effect.Result.GetId()), CTypeName(resType))
+					expr := "__reify_lv"
+					if swapBE {
+						expr = wrapBSwap(expr, wantBytes)
+					}
+					fmt.Fprintf(&e.out, "    { %s __reify_lv = %s; memcpy((void *)&__reify_lv, (const void *)(uintptr_t)(%s), %d); %s = (%s)(%s); }\n",
+						CTypeName(loadTyp), zeroInit, rawAddr, copyBytes, e.valueName(effect.Result.GetId()), CTypeName(resType), expr)
 					return
 				}
 			}
@@ -6080,9 +6132,16 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 			if isAggregateCType(loadTyp) {
 				zeroInit = "{0}"
 			}
-			fmt.Fprintf(&e.out, "    { %s __reify_lv = %s; memcpy((void *)&__reify_lv, (const void *)&(%s), %d); %s = (%s)(__reify_lv); }\n",
-				CTypeName(loadTyp), zeroInit, value, copyBytes, e.valueName(effect.Result.GetId()), CTypeName(resType))
+			expr := "__reify_lv"
+			if swapBE {
+				expr = wrapBSwap(expr, wantBytes)
+			}
+			fmt.Fprintf(&e.out, "    { %s __reify_lv = %s; memcpy((void *)&__reify_lv, (const void *)&(%s), %d); %s = (%s)(%s); }\n",
+				CTypeName(loadTyp), zeroInit, value, copyBytes, e.valueName(effect.Result.GetId()), CTypeName(resType), expr)
 			return
+		}
+		if swapBE {
+			value = wrapBSwap(value, wantBytes)
 		}
 		fmt.Fprintf(&e.out, "    %s = (%s)(%s);\n", e.valueName(effect.Result.GetId()), CTypeName(resType), value)
 		return
@@ -7867,6 +7926,51 @@ func (e *ssaEmitter) dataBaseOffset(base string, disp int64, offsetExpr string) 
 	return fmt.Sprintf("(((uint8_t *)(uintptr_t)(%s)) + ((uint64_t)(uintptr_t)(%s)))", e.data.pointerExpr(blob, offset), offsetExpr), true
 }
 
+func (e *ssaEmitter) isBERodataScalarLoad(info addressInfo, wantBytes int64, resType *CType) bool {
+	if e.artifact == nil || e.artifact.Image == nil || e.artifact.Target.ByteOrder != core.BigEndian {
+		return false
+	}
+	if wantBytes != 2 && wantBytes != 4 {
+		return false
+	}
+	if resType == nil || (resType.Kind != TypeInt && resType.Kind != TypeUInt) {
+		return false
+	}
+	if !info.isAbsolute {
+		return false
+	}
+	absAddr := info.absolute + uint64(info.disp)
+	if e.p.bits == 32 {
+		absAddr = uint64(uint32(absAddr))
+	}
+	if info.index != "" {
+		return false
+	}
+	sec, ok := e.artifact.Image.SectionAt(absAddr)
+	if !ok || sec.Writable {
+		return false
+	}
+	secLower := strings.ToLower(sec.Name)
+	if strings.Contains(secLower, "got") || strings.Contains(secLower, "rel.ro") || secLower == ".opd" {
+		return false
+	}
+	if len(e.artifact.Image.RelocationsInRange(absAddr, absAddr+uint64(wantBytes))) > 0 {
+		return false
+	}
+	return true
+}
+
+func wrapBSwap(expr string, wantBytes int64) string {
+	switch wantBytes {
+	case 2:
+		return fmt.Sprintf("__builtin_bswap16((uint16_t)(%s))", expr)
+	case 4:
+		return fmt.Sprintf("__builtin_bswap32((uint32_t)(%s))", expr)
+	default:
+		return expr
+	}
+}
+
 // offsetExpression renders a signed displacement. A negative value becomes a
 // subtraction, so the generated C does not show "+ -4096".
 func offsetExpression(base string, displacement int64) string {
@@ -8407,21 +8511,28 @@ func (d *ssaData) pointerExpr(blob *dataBlob, offset uint64) string {
 	return fmt.Sprintf("(%s + %d)", blob.name, offset)
 }
 
-func hasInitializer(blob *dataBlob) bool {
-	for _, value := range blob.bytes {
-		if value != 0 {
-			return true
-		}
+func trimmedDataLen(data []byte) int {
+	n := len(data)
+	for n > 0 && data[n-1] == 0 {
+		n--
 	}
-	return false
+	if n == 0 {
+		return 0
+	}
+	if len(data)-n < 256 {
+		return len(data)
+	}
+	return n
+}
+
+func hasInitializer(blob *dataBlob) bool {
+	return trimmedDataLen(blob.bytes) > 0
 }
 
 func (d *ssaData) initializerBytes() uint64 {
 	var total uint64
 	for _, blob := range d.blobs {
-		if hasInitializer(blob) {
-			total += uint64(len(blob.bytes))
-		}
+		total += uint64(trimmedDataLen(blob.bytes))
 	}
 	return total
 }
@@ -8441,12 +8552,13 @@ func (d *ssaData) definition(out interface {
 		fmt.Fprintf(out, "/* data omitted: 0x%x bytes at 0x%x in %s */\n", blob.size, blob.base, blob.section)
 		return
 	}
-	if !hasInitializer(blob) {
+	nzLen := trimmedDataLen(blob.bytes)
+	if nzLen == 0 {
 		fmt.Fprintf(out, "static uint8_t %s[%d];\n", blob.name, blob.size)
 		return
 	}
 	fmt.Fprintf(out, "static uint8_t %s[%d] = {\n", blob.name, blob.size)
-	for index, value := range blob.bytes {
+	for index, value := range blob.bytes[:nzLen] {
 		if index%16 == 0 {
 			out.WriteString("    ")
 		}
@@ -8457,7 +8569,7 @@ func (d *ssaData) definition(out interface {
 			out.WriteString(" ")
 		}
 	}
-	if len(blob.bytes)%16 != 0 {
+	if nzLen%16 != 0 {
 		out.WriteString("\n")
 	}
 	out.WriteString("};\n")
@@ -8699,6 +8811,13 @@ func (e *ssaEmitter) isPointerOperand(val ssa.Value) bool {
 		return true
 	}
 	if e.fn != nil {
+		if pname, ok := e.paramNames[val.GetId()]; ok && pname != "" {
+			for _, p := range e.params {
+				if p != nil && p.Name == pname && p.Type != nil && (p.Type.Kind == TypePointer || p.Type.Kind == TypeArray) {
+					return true
+				}
+			}
+		}
 		if typ := e.valueType(val.GetId()); typ != nil && (typ.Kind == TypePointer || typ.Kind == TypeArray) {
 			return true
 		}

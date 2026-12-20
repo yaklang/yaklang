@@ -151,18 +151,18 @@ func (s *canaryState) scanCanary() bool {
 			bases[instruction.Results[0].ID] = true
 		}
 	}
-	// The offset may be added after the marker, in which case the sum is the
-	// guard address.
+	// The offset may be added (arm64/s390x) or subtracted (ppc64 -0x7010(r13))
+	// after the marker, in which case the result is the guard address.
 	for blockIndex := range s.function.Blocks {
 		for _, instruction := range s.function.Blocks[blockIndex].Instructions {
-			if instruction.Kind != core.OpAdd || len(instruction.Operands) < 2 || len(instruction.Results) == 0 {
+			if (instruction.Kind != core.OpAdd && instruction.Kind != core.OpSub) || len(instruction.Operands) < 2 || len(instruction.Results) == 0 {
 				continue
 			}
 			left, right := s.resolve(instruction.Operands[0].Value), s.resolve(instruction.Operands[1].Value)
 			if bases[left] && s.constant(right) == offset {
 				addresses[instruction.Results[0].ID] = true
 			}
-			if bases[right] && s.constant(left) == offset {
+			if instruction.Kind == core.OpAdd && bases[right] && s.constant(left) == offset {
 				addresses[instruction.Results[0].ID] = true
 			}
 		}

@@ -185,6 +185,15 @@ var vecIntrinsicSpecs = map[string]vecIntrinsicSpec{
 	"vec.trn2.i16":      {"__reify_v128_trn2_i16", 2, 128},
 	"vec.trn1.i32":      {"__reify_v128_trn1_i32", 2, 128},
 	"vec.trn2.i32":      {"__reify_v128_trn2_i32", 2, 128},
+	"vec.add.f64":       {"__reify_v128_add_f64", 2, 128},
+	"vec.sub.f64":       {"__reify_v128_sub_f64", 2, 128},
+	"vec.mul.f64":       {"__reify_v128_mul_f64", 2, 128},
+	"vec.div.f64":       {"__reify_v128_div_f64", 2, 128},
+	"vec.add.f32":       {"__reify_v128_add_f32", 2, 128},
+	"vec.sub.f32":       {"__reify_v128_sub_f32", 2, 128},
+	"vec.mul.f32":       {"__reify_v128_mul_f32", 2, 128},
+	"vec.div.f32":       {"__reify_v128_div_f32", 2, 128},
+	"vec.cvtdq2pd":      {"__reify_v128_cvtdq2pd", 1, 128},
 }
 
 func (c *converter) emitVecIntrinsic(name string, instruction core.Instruction) bool {

@@ -140,6 +140,9 @@ func (l *lifter) lift(ins instruction) {
 		l.jump(ins)
 		return
 	case isVectorIndexed(name):
+		if l.vsxMemory(ins, name) {
+			return
+		}
 		l.vector(ins)
 		return
 	case isLoad(name):
@@ -280,7 +283,15 @@ func (l *lifter) addAddress(ins instruction, left, right core.ValueID) core.Valu
 }
 
 func (l *lifter) addressFromBase(ins instruction, base string, displacement int64) core.ValueID {
-	address := l.pointerFrom(ins.address, l.readRegister(ins.address, base, l.profile.Bits))
+	var address core.ValueID
+	if l.profile.Bits == 64 && base == "r13" && displacement <= -0x7000 && displacement >= -0x8000 {
+		// PPC64 Linux stores the thread-local stack canary at -0x7010(r13).
+		tls := l.newValue(core.TypePointer, l.profile.Bits)
+		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand(core.TLSBaseIntrinsic)}, []core.Value{tls}, nil, core.EffectReadRegister, ins.address)
+		address = tls.ID
+	} else {
+		address = l.pointerFrom(ins.address, l.readRegister(ins.address, base, l.profile.Bits))
+	}
 	if displacement == 0 {
 		return address
 	}

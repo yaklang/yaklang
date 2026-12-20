@@ -326,3 +326,29 @@ func TestFPCvtFromSISignedCast(t *testing.T) {
 		t.Fatalf("expected f64 conversion result, got:\n%s", text)
 	}
 }
+
+func TestOutgoingStackABIGeneralized(t *testing.T) {
+	cases := []struct {
+		name                                  string
+		facts                                 core.ArchFacts
+		ptr                                   int64
+		order                                 core.ByteOrder
+		wantRegs                              int
+		wantCaller, wantCallee, wantSlotBytes int64
+	}{
+		{"arm32", core.ArchFacts{Registers: core.RegisterModel{Naming: core.RegisterNamingPlain, Arguments: []string{"r0", "r1", "r2", "r3"}}}, 4, core.LittleEndian, 4, 0x00, 0x00, 4},
+		{"mips_o32", core.ArchFacts{Registers: core.RegisterModel{Arguments: []string{"a0", "a1", "a2", "a3"}}}, 4, core.BigEndian, 4, 0x10, 0x10, 4},
+		{"mips64_n64", core.ArchFacts{Registers: core.RegisterModel{Arguments: []string{"a0", "a1", "a2", "a3", "t0", "t1", "t2", "t3"}}}, 8, core.BigEndian, 8, 0x00, 0x00, 8},
+		{"ppc32", core.ArchFacts{Registers: core.RegisterModel{Arguments: []string{"r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"}}}, 4, core.BigEndian, 8, 0x08, 0x08, 4},
+		{"ppc64_elfv2", core.ArchFacts{Registers: core.RegisterModel{Arguments: []string{"r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"}}}, 8, core.LittleEndian, 8, 0x60, 0x60, 8},
+		{"ppc64_elfv1", core.ArchFacts{Registers: core.RegisterModel{Arguments: []string{"r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"}}}, 8, core.BigEndian, 8, 0x70, 0x70, 8},
+		{"s390x", core.ArchFacts{Registers: core.RegisterModel{Arguments: []string{"r2", "r3", "r4", "r5", "r6"}}}, 8, core.BigEndian, 5, 0xa0, 0xa0, 8},
+	}
+	for _, tc := range cases {
+		regs, caller, callee, slot, ok := outgoingStackABI(tc.facts, tc.ptr, tc.order)
+		if !ok || regs != tc.wantRegs || caller != tc.wantCaller || callee != tc.wantCallee || slot != tc.wantSlotBytes {
+			t.Fatalf("%s: got (%d,%#x,%#x,%d,%v), want (%d,%#x,%#x,%d,true)",
+				tc.name, regs, caller, callee, slot, ok, tc.wantRegs, tc.wantCaller, tc.wantCallee, tc.wantSlotBytes)
+		}
+	}
+}

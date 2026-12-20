@@ -200,12 +200,15 @@ func (l *lifter) liftXMMRIPBitwise(ins instruction) bool {
 	default:
 		return false
 	}
-	if srcName, _, okS := l.vectorRegisterOperand(a[1]); okS && srcName != dstName && (ins.inst.Op == x86asm.XORPD || ins.inst.Op == x86asm.XORPS) {
-		left := l.readFloatRegister(ins.address, dstName, bits)
-		right := l.readFloatRegister(ins.address, srcName, bits)
-		result := l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, bits, core.EffectNone)
-		l.writeFloatRegister(ins.address, dstName, bits, result)
-		return true
+	if srcName, _, okS := l.vectorRegisterOperand(a[1]); okS {
+		isXor := ins.inst.Op == x86asm.XORPD || ins.inst.Op == x86asm.XORPS
+		if !isXor || srcName != dstName {
+			left := l.readFloatRegister(ins.address, dstName, bits)
+			right := l.readFloatRegister(ins.address, srcName, bits)
+			result := l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, bits, core.EffectNone)
+			l.writeFloatRegister(ins.address, dstName, bits, result)
+			return true
+		}
 	}
 	mem, okM := a[1].(x86asm.Mem)
 	if !okM || mem.Base != x86asm.RIP || mem.Index != 0 {

@@ -10,13 +10,15 @@ import (
 // lifter converts one function body into LowIR. Registers keep their ABI names
 // (a0, sp, ra, ...) because that is how MIPS assembly and the ABI refer to them.
 type lifter struct {
-	profile        Profile
-	blockIDs       map[uint64]core.BlockID
-	diagnostics    *diagnostics
-	nextValue      core.ValueID
-	values         map[core.ValueID]core.ValueType
-	currentAddress uint64
-	currentSize    uint32
+	profile          Profile
+	byteOrder        core.ByteOrder
+	blockIDs         map[uint64]core.BlockID
+	diagnostics      *diagnostics
+	nextValue        core.ValueID
+	values           map[core.ValueID]core.ValueType
+	currentAddress   uint64
+	currentSize      uint32
+	pendingUnaligned map[string]string
 
 	instructions []core.Instruction
 }
@@ -24,26 +26,29 @@ type lifter struct {
 func liftFunctions(profile Profile, target core.Target, functions []function, blockIDs map[uint64]core.BlockID, diagnostics *diagnostics) *core.LowIR {
 	ir := &core.LowIR{Target: target, Frame: profile.Frame(), Registers: profile.Registers()}
 	for index, body := range functions {
-		ir.Functions = append(ir.Functions, liftFunction(profile, body, core.FunctionID(index+1), blockIDs, diagnostics))
+		ir.Functions = append(ir.Functions, liftFunction(profile, target.ByteOrder, body, core.FunctionID(index+1), blockIDs, diagnostics))
 	}
 	return ir
 }
 
-func liftFunction(profile Profile, body function, id core.FunctionID, blockIDs map[uint64]core.BlockID, diagnostics *diagnostics) core.Function {
+func liftFunction(profile Profile, byteOrder core.ByteOrder, body function, id core.FunctionID, blockIDs map[uint64]core.BlockID, diagnostics *diagnostics) core.Function {
 	result := core.Function{
 		ID:      id,
 		Address: body.blocks[0].start,
 		Blocks:  make([]core.Block, 0, len(body.blocks)),
 	}
 	lifter := &lifter{
-		profile:     profile,
-		blockIDs:    blockIDs,
-		diagnostics: diagnostics,
-		values:      make(map[core.ValueID]core.ValueType),
+		profile:          profile,
+		byteOrder:        byteOrder,
+		blockIDs:         blockIDs,
+		diagnostics:      diagnostics,
+		values:           make(map[core.ValueID]core.ValueType),
+		pendingUnaligned: make(map[string]string),
 	}
 	for index, current := range body.blocks {
 		result.MachineInstructions += len(current.instructions)
 		lifter.instructions = make([]core.Instruction, 0, len(current.instructions)*2)
+		clear(lifter.pendingUnaligned)
 		// A MIPS branch or jump evaluates its condition or indirect target
 		// BEFORE the delay slot runs, executes the delay slot, and then
 		// transfers control. Lifting the delay slot before reading branch
@@ -194,6 +199,7 @@ func (l *lifter) writeRegister(address uint64, name string, bits uint16, value c
 	if name == "zero" {
 		return
 	}
+	delete(l.pendingUnaligned, name)
 	l.emit(core.OpWriteRegister, []core.Operand{registerOperand(name, bits), l.value(value)}, nil, nil, core.EffectWriteRegister, address)
 }
 

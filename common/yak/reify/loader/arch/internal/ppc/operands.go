@@ -65,6 +65,62 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 		return l.rotateMask(ins, name)
 	case "isel":
 		return l.selectInstruction(ins)
+	case "mcrf":
+		if len(arguments) != 2 {
+			return 0, false
+		}
+		dstCR, ok1 := arguments[0].(ppc64asm.CondReg)
+		srcCR, ok2 := arguments[1].(ppc64asm.CondReg)
+		if !ok1 || !ok2 {
+			return 0, false
+		}
+		dstName := "cr" + conditionIndex(dstCR)
+		srcName := "cr" + conditionIndex(srcCR)
+		var val core.ValueID
+		if srcName == "cr0" && l.hasFlagsValue {
+			val = l.flagsValue
+		} else {
+			val = l.readRegister(ins.address, srcName, 32)
+		}
+		l.writeRegister(ins.address, dstName, 32, val)
+		if dstName == "cr0" {
+			l.flagsValue = val
+			l.hasFlagsValue = true
+		}
+		return val, true
+	case "addze", "addme", "subfze", "subfme":
+		if len(arguments) < 2 {
+			return 0, false
+		}
+		destination, ok := l.destinationName(arguments[0])
+		if !ok {
+			return 0, false
+		}
+		left, ok := l.readOperand(ins, arguments[1])
+		if !ok {
+			return 0, false
+		}
+		ca := l.readRegister(ins.address, "xer_ca", bits)
+		var result core.ValueID
+		switch name {
+		case "addze":
+			result = l.operation(ins, core.OpAdd, []core.Operand{l.value(left), l.value(ca)}, bits, core.EffectNone)
+		case "addme":
+			negOne := l.constant(ins.address, ^uint64(0), bits)
+			tmp := l.operation(ins, core.OpAdd, []core.Operand{l.value(left), l.value(negOne)}, bits, core.EffectNone)
+			result = l.operation(ins, core.OpAdd, []core.Operand{l.value(tmp), l.value(ca)}, bits, core.EffectNone)
+		case "subfze":
+			notLeft := l.operation(ins, core.OpNot, []core.Operand{l.value(left)}, bits, core.EffectNone)
+			result = l.operation(ins, core.OpAdd, []core.Operand{l.value(notLeft), l.value(ca)}, bits, core.EffectNone)
+		case "subfme":
+			notLeft := l.operation(ins, core.OpNot, []core.Operand{l.value(left)}, bits, core.EffectNone)
+			negOne := l.constant(ins.address, ^uint64(0), bits)
+			tmp := l.operation(ins, core.OpAdd, []core.Operand{l.value(notLeft), l.value(negOne)}, bits, core.EffectNone)
+			result = l.operation(ins, core.OpAdd, []core.Operand{l.value(tmp), l.value(ca)}, bits, core.EffectNone)
+		}
+		l.writeRegister(ins.address, destination, bits, result)
+		l.maybeRecordCR0(ins, result)
+		return result, true
 	}
 
 	if normalize(name) == "or" && len(arguments) == 3 && arguments[1] == arguments[2] {
@@ -153,17 +209,65 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 		return result, true
 	case "slw", "srw", "sraw", "slwi", "srwi", "srawi":
 		// 32-bit word shifts on 64-bit PPC operate on the low 32 bits.
+		if name == "sraw" || name == "srawi" {
+			l32 := left
+			r32 := right
+			if bits == 64 {
+				l32 = l.operation(ins, core.OpTruncate, []core.Operand{l.value(left)}, 32, core.EffectNone)
+				r32 = l.operation(ins, core.OpTruncate, []core.Operand{l.value(right)}, 32, core.EffectNone)
+			}
+			shMasked := l.operation(ins, core.OpAnd, []core.Operand{l.value(r32), l.value(l.constant(ins.address, 31, 32))}, 32, core.EffectNone)
+			res32 := l.operation(ins, core.OpAShr, []core.Operand{l.value(l32), l.value(shMasked)}, 32, core.EffectNone)
+			// XER[CA] = 1 iff source is negative and at least one 1-bit is shifted out.
+			one32 := l.constant(ins.address, 1, 32)
+			zero32 := l.constant(ins.address, 0, 32)
+			isNeg := l.operation(ins, core.OpSLess, []core.Operand{l.value(l32), l.value(zero32)}, 1, core.EffectNone)
+			lostBits := l.operation(ins, core.OpSub, []core.Operand{
+				l.value(l.operation(ins, core.OpShl, []core.Operand{l.value(one32), l.value(shMasked)}, 32, core.EffectNone)),
+				l.value(one32),
+			}, 32, core.EffectNone)
+			lostVal := l.operation(ins, core.OpAnd, []core.Operand{l.value(l32), l.value(lostBits)}, 32, core.EffectNone)
+			hasLost := l.operation(ins, core.OpULess, []core.Operand{l.value(zero32), l.value(lostVal)}, 1, core.EffectNone)
+			caBit := l.operation(ins, core.OpAnd, []core.Operand{l.value(isNeg), l.value(hasLost)}, 1, core.EffectNone)
+			ca := l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(caBit)}, bits, core.EffectNone)
+			l.writeRegister(ins.address, "xer_ca", bits, ca)
+			if bits == 64 {
+				result = l.operation(ins, core.OpSignExtend, []core.Operand{l.value(res32)}, 64, core.EffectNone)
+			} else {
+				result = res32
+			}
+			l.writeRegister(ins.address, destination, bits, result)
+			l.maybeRecordCR0(ins, result)
+			return result, true
+		}
 		if bits == 64 {
 			l32 := l.operation(ins, core.OpTruncate, []core.Operand{l.value(left)}, 32, core.EffectNone)
 			r32 := l.operation(ins, core.OpTruncate, []core.Operand{l.value(right)}, 32, core.EffectNone)
 			r32 = l.operation(ins, core.OpAnd, []core.Operand{l.value(r32), l.value(l.constant(ins.address, 31, 32))}, 32, core.EffectNone)
 			res32 := l.operation(ins, kind, []core.Operand{l.value(l32), l.value(r32)}, 32, core.EffectNone)
 			extOp := core.OpZeroExtend
-			if name == "sraw" || name == "srawi" {
-				extOp = core.OpSignExtend
-			}
 			result = l.operation(ins, extOp, []core.Operand{l.value(res32)}, 64, core.EffectNone)
 			l.writeRegister(ins.address, destination, bits, result)
+			l.maybeRecordCR0(ins, result)
+			return result, true
+		}
+	case "srad", "sradi":
+		if bits == 64 {
+			shMasked := l.operation(ins, core.OpAnd, []core.Operand{l.value(right), l.value(l.constant(ins.address, 63, 64))}, 64, core.EffectNone)
+			result = l.operation(ins, core.OpAShr, []core.Operand{l.value(left), l.value(shMasked)}, 64, core.EffectNone)
+			one64 := l.constant(ins.address, 1, 64)
+			zero64 := l.constant(ins.address, 0, 64)
+			isNeg := l.operation(ins, core.OpSLess, []core.Operand{l.value(left), l.value(zero64)}, 1, core.EffectNone)
+			lostBits := l.operation(ins, core.OpSub, []core.Operand{
+				l.value(l.operation(ins, core.OpShl, []core.Operand{l.value(one64), l.value(shMasked)}, 64, core.EffectNone)),
+				l.value(one64),
+			}, 64, core.EffectNone)
+			lostVal := l.operation(ins, core.OpAnd, []core.Operand{l.value(left), l.value(lostBits)}, 64, core.EffectNone)
+			hasLost := l.operation(ins, core.OpULess, []core.Operand{l.value(zero64), l.value(lostVal)}, 1, core.EffectNone)
+			caBit := l.operation(ins, core.OpAnd, []core.Operand{l.value(isNeg), l.value(hasLost)}, 1, core.EffectNone)
+			ca := l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(caBit)}, 64, core.EffectNone)
+			l.writeRegister(ins.address, "xer_ca", 64, ca)
+			l.writeRegister(ins.address, destination, 64, result)
 			l.maybeRecordCR0(ins, result)
 			return result, true
 		}
@@ -1225,9 +1329,56 @@ func (l *lifter) selectInstruction(ins instruction) (core.ValueID, bool) {
 	return result, true
 }
 
+// vsxMemory lifts VSX 128-bit load/store pairs (lxvd2x/stxvd2x/lxvw4x/stxvw4x)
+// as two 64-bit integer memory accesses into shadow registers vsN_lo/vsN_hi so
+// structure/array copies compiled to VSX remain exact and byte-preserving.
+func (l *lifter) vsxMemory(ins instruction, name string) bool {
+	isLoad := name == "lxvd2x" || name == "lxvw4x"
+	isStore := name == "stxvd2x" || name == "stxvw4x"
+	if !isLoad && !isStore {
+		return false
+	}
+	arguments := args(ins)
+	if len(arguments) < 3 {
+		return false
+	}
+	vreg, ok := l.destinationName(arguments[0])
+	if !ok || !isVectorRegister(vreg) {
+		return false
+	}
+	pointer, _, ok := l.memoryAddress(ins, arguments)
+	if !ok {
+		return false
+	}
+	loName := vreg + "_lo"
+	hiName := vreg + "_hi"
+	hiPtr := l.operation(ins, core.OpAdd, []core.Operand{l.value(pointer), l.value(l.constant(ins.address, 8, l.profile.Bits))}, l.profile.Bits, core.EffectNone)
+	if isLoad {
+		lo := l.loadValue(ins.address, pointer, 64)
+		hi := l.loadValue(ins.address, hiPtr, 64)
+		l.writeRegister(ins.address, loName, 64, lo)
+		l.writeRegister(ins.address, hiName, 64, hi)
+	} else {
+		lo := l.readRegister(ins.address, loName, 64)
+		hi := l.readRegister(ins.address, hiName, 64)
+		l.storeValue(ins.address, pointer, lo)
+		l.storeValue(ins.address, hiPtr, hi)
+	}
+	return true
+}
+
 // conditionValue materializes one CR field condition.
 func (l *lifter) conditionValue(ins instruction, code ppc64asm.CondReg) core.ValueID {
-	cr := l.readRegister(ins.address, "cr", 32)
+	fieldName := "cr0"
+	if int(code) >= 1 {
+		fieldName = fmt.Sprintf("cr%d", (int(code)-1)/4)
+	}
+	var cr core.ValueID
+	if fieldName == "cr0" && l.hasFlagsValue {
+		cr = l.flagsValue
+	} else {
+		cr = l.readRegister(ins.address, fieldName, 32)
+	}
 	cc := ""
 	switch (int(code) - 1) % 4 {
 	case 0:

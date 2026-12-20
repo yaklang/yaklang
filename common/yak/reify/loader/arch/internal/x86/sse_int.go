@@ -247,6 +247,32 @@ func (l *lifter) liftIntSIMD(ins instruction) bool {
 		return l.liftVecBinaryImm(ins, "vec.shufps")
 	case x86asm.SHUFPD:
 		return l.liftVecBinaryImm(ins, "vec.shufpd")
+	case x86asm.ADDPD:
+		return l.liftVecBinary(ins, "vec.add.f64")
+	case x86asm.SUBPD:
+		return l.liftVecBinary(ins, "vec.sub.f64")
+	case x86asm.MULPD:
+		return l.liftVecBinary(ins, "vec.mul.f64")
+	case x86asm.DIVPD:
+		return l.liftVecBinary(ins, "vec.div.f64")
+	case x86asm.ADDPS:
+		return l.liftVecBinary(ins, "vec.add.f32")
+	case x86asm.SUBPS:
+		return l.liftVecBinary(ins, "vec.sub.f32")
+	case x86asm.MULPS:
+		return l.liftVecBinary(ins, "vec.mul.f32")
+	case x86asm.DIVPS:
+		return l.liftVecBinary(ins, "vec.div.f32")
+	case x86asm.UNPCKHPD:
+		return l.liftVecBinary(ins, "vec.punpckh.i64")
+	case x86asm.UNPCKLPD:
+		return l.liftVecBinary(ins, "vec.punpckl.i64")
+	case x86asm.UNPCKHPS:
+		return l.liftVecBinary(ins, "vec.punpckh.i32")
+	case x86asm.UNPCKLPS:
+		return l.liftVecBinary(ins, "vec.punpckl.i32")
+	case x86asm.CVTDQ2PD:
+		return l.liftVecExtend(ins, "vec.cvtdq2pd", 8)
 	}
 	return false
 }

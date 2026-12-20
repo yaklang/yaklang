@@ -757,6 +757,11 @@ func discover(ctx context.Context, artifact *core.Artifact, config Config) ([]co
 		// sub_0x<addr> is what the LowIR uses, so resolve it against the
 		// boundaries the parser already discovered.
 		if address, ok := syntheticFunctionAddress(config.Function); ok {
+			if artifact.Hints != nil {
+				if code, isOPD := artifact.Hints.OpdDescriptors[address]; isOPD {
+					address = code
+				}
+			}
 			for _, boundary := range boundaries {
 				if boundary.Address != address {
 					continue

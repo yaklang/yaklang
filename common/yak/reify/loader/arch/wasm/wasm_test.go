@@ -448,3 +448,51 @@ func TestWasmFloatAndConversionOpcodes(t *testing.T) {
 		}
 	}
 }
+
+func TestWasmTenArgFunction(t *testing.T) {
+	var mod bytes.Buffer
+	mod.Write([]byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00})
+	// type 0: (i32 x 10) -> (i32)
+	typeBody := []byte{0x01, 0x60, 0x0a}
+	for i := 0; i < 10; i++ {
+		typeBody = append(typeBody, 0x7f)
+	}
+	typeBody = append(typeBody, 0x01, 0x7f)
+	mod.Write(wasmSection(1, typeBody))
+	mod.Write(wasmSection(3, []byte{0x01, 0x00}))
+	// sum param 0 + param 9
+	codeSec := bytes.NewBuffer([]byte{0x01})
+	codeSec.Write(wasmBody(nil, []byte{
+		0x20, 0x00, // local.get 0
+		0x20, 0x09, // local.get 9
+		0x6a, // i32.add
+	}))
+	mod.Write(wasmSection(10, codeSec.Bytes()))
+
+	dir := t.TempDir()
+	wasmPath := filepath.Join(dir, "ten_args.wasm")
+	if err := os.WriteFile(wasmPath, mod.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := reify.Lift(context.Background(), wasmPath, reify.WithMode(reify.ModeLowIR))
+	if err != nil {
+		t.Fatalf("wasm 10-arg lift failed: %v", err)
+	}
+	defer res.Close()
+	if res.IR == nil || len(res.IR.Functions) == 0 {
+		t.Fatal("expected lifted wasm function")
+	}
+	sawP9 := false
+	for _, blk := range res.IR.Functions[0].Blocks {
+		for _, ins := range blk.Instructions {
+			for _, op := range ins.Operands {
+				if op.Kind == core.OperandRegister && op.Name == "p9" {
+					sawP9 = true
+				}
+			}
+		}
+	}
+	if !sawP9 {
+		t.Fatal("expected p9 register read in 10-argument wasm function LowIR")
+	}
+}

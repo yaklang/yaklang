@@ -21,6 +21,8 @@ func registerName(reg ppc64asm.Reg) (string, uint16, bool) {
 		return fmt.Sprintf("f%d", int(reg-ppc64asm.F0)), 0, true
 	case reg >= ppc64asm.V0 && reg <= ppc64asm.V31:
 		return fmt.Sprintf("v%d", int(reg-ppc64asm.V0)), 0, true
+	case reg >= ppc64asm.VS0 && reg <= ppc64asm.VS63:
+		return fmt.Sprintf("vs%d", int(reg-ppc64asm.VS0)), 0, true
 	default:
 		return "", 0, false
 	}
@@ -31,7 +33,7 @@ func isFloatRegister(name string) bool {
 	return len(name) > 0 && name[0] == 'f'
 }
 
-// isVectorRegister reports whether the name belongs to the vector file.
+// isVectorRegister reports whether the name belongs to the vector/VSX file.
 func isVectorRegister(name string) bool {
 	return len(name) > 0 && name[0] == 'v'
 }
