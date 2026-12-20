@@ -204,8 +204,70 @@ func TestWave4DPtr32SignExtAndStructPtrFieldLayout(t *testing.T) {
 	}
 	em.structDef(sd)
 	got := em.out.String()
-	if !containsAll(got, "uint32_t next;") {
-		t.Fatalf("expected 32-bit struct pointer field to emit uint32_t (4 bytes), got:\n%s", got)
+	if !containsAll(got, "__SIZEOF_POINTER__ == 4", "uint8_t *next;", "uint32_t next;") {
+		t.Fatalf("expected 32-bit struct pointer field to guard pointer vs uint32_t, got:\n%s", got)
+	}
+}
+
+func TestWave4GPPC64BEBackChainDoesNotBlockLocalPromotion(t *testing.T) {
+	ppcSrc := `target: linux/ppc64 (64-bit, big-endian)
+function f_ppc_bc @ 0x1000
+block b1 @ 0x1000
+  0x1000  v1:i64 = read_register %r1 [read_register]
+  0x1000  v2:i64 = constant 0x90
+  0x1000  v3:ptr64 = sub v1, v2
+  0x1000  store v3, v1 [write_memory]
+  0x1004  v4:i64 = read_register %r3 [read_register]
+  0x1004  v5:i64 = constant 0x20
+  0x1004  v6:ptr64 = sub v1, v5
+  0x1004  store v6, v4 [write_memory]
+  0x1008  v7:i64 = constant 0x10
+  0x1008  v8:ptr64 = sub v1, v7
+  0x1008  call 0x2000, v8 [call]
+  0x100c  write_register %r3, v4 [write_register]
+  0x100c  return [may_trap, unknown]
+`
+	ir, err := lowirtext.Parse(ppcSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ir.Registers = core.RegisterModel{
+		Naming:    core.RegisterNamingPlain,
+		Width:     64,
+		Arguments: []string{"r3", "r4"},
+		Return:    "r3",
+	}
+	ir.Frame = core.FrameModel{StackPointer: "r1"}
+	res, err := lowir2ssa.Convert(context.Background(), ir, lowir2ssa.WithMachineModel())
+	if err != nil {
+		t.Fatalf("Convert failed: %v", err)
+	}
+	var fn *ssa.Function
+	res.Program.Funcs.ForEach(func(_ string, f *ssa.Function) bool {
+		if f != nil && !f.IsExtern() {
+			fn = f
+			return false
+		}
+		return true
+	})
+	if fn == nil {
+		t.Fatal("expected non-nil function")
+	}
+	em := &ssaEmitter{
+		artifact: &core.Artifact{Target: core.Target{OS: core.OSLinux, Architecture: core.ArchPPC64, Bits: 64, ByteOrder: core.BigEndian}},
+		p:        &platform{arch: core.ArchPPC64, bits: 64, pointerSize: 8},
+		machine:  res.Machine,
+		fn:       fn,
+	}
+	fe := em.computeFrameEscapes()
+	if fe.allEscape {
+		t.Fatalf("expected back-chain store and direct frame arg NOT to set allEscape; got offsets=%v", fe.offsets)
+	}
+	if fe.escapesSlot(-0x20, 8) {
+		t.Fatalf("expected non-escaping pointer local at -0x20 NOT to be blocked by back-chain store; got offsets=%v", fe.offsets)
+	}
+	if !fe.escapesSlot(-0x10, 4) {
+		t.Fatalf("expected escaping scalar local at -0x10 to be blocked from promotion; got offsets=%v", fe.offsets)
 	}
 }
 
