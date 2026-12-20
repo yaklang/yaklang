@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -786,10 +787,20 @@ func parsePEIATThunks(reader *core.ByteReader, target *core.Target, image *core.
 	is64 := target.Architecture == core.ArchAMD64
 	const maxThunkScanBytes = 32 << 20
 	symByAddr := make(map[uint64]int, len(image.Symbols))
+	type fnRange struct{ start, end uint64 }
+	var fnRanges []fnRange
 	for i, s := range image.Symbols {
 		if s.Address != 0 {
 			symByAddr[s.Address] = i
+			if !s.Imported && s.Kind == sym.SymbolFunction && s.Size > 0 {
+				fnRanges = append(fnRanges, fnRange{start: s.Address, end: s.Address + s.Size})
+			}
 		}
+	}
+	sort.Slice(fnRanges, func(i, j int) bool { return fnRanges[i].start < fnRanges[j].start })
+	insideFunc := func(addr uint64) bool {
+		idx := sort.Search(len(fnRanges), func(i int) bool { return fnRanges[i].end > addr })
+		return idx < len(fnRanges) && fnRanges[idx].start < addr && addr < fnRanges[idx].end
 	}
 	seenPLT := make(map[uint64]bool, len(hints.PLTTargets))
 	for _, p := range hints.PLTTargets {
@@ -807,6 +818,7 @@ func parsePEIATThunks(reader *core.ByteReader, target *core.Target, image *core.
 			limit = maxThunkScanBytes - totalScanned
 		}
 		totalScanned += limit
+		var prevByte byte
 		for off := uint64(0); off+6 <= limit; {
 			readLen := limit - off
 			if readLen > chunkSize+6 {
@@ -828,7 +840,21 @@ func parsePEIATThunks(reader *core.ByteReader, target *core.Target, image *core.
 				if data[i] != 0xff || data[i+1] != 0x25 {
 					continue
 				}
+				// Skip REX-prefixed 7-byte tail jumps (e.g. `48 ff 25 <disp32>`) in PE32+
+				// and any match strictly inside a .pdata runtime function body.
+				if is64 {
+					p := prevByte
+					if i > 0 {
+						p = data[i-1]
+					}
+					if p >= 0x40 && p <= 0x4f {
+						continue
+					}
+				}
 				va := sec.Address + off + uint64(i)
+				if insideFunc(va) {
+					continue
+				}
 				disp := binary.LittleEndian.Uint32(data[i+2 : i+6])
 				var slot uint64
 				if is64 {
@@ -862,6 +888,9 @@ func parsePEIATThunks(reader *core.ByteReader, target *core.Target, image *core.
 					})
 				}
 				i += 5
+			}
+			if scanEnd >= 0 && scanEnd < n {
+				prevByte = data[scanEnd]
 			}
 			if err != nil || off+uint64(n) >= limit {
 				break

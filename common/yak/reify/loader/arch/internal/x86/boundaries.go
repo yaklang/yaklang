@@ -468,7 +468,9 @@ func (s *boundaryScanner) walkFunction(region *core.Region, start, limit uint64)
 		switch inst.Op {
 		case x86asm.CALL:
 			if target, ok := directX86Target(inst, address); ok {
-				s.calls = append(s.calls, target)
+				if target < address || target > end {
+					s.calls = append(s.calls, target)
+				}
 			} else if target, ok := s.indirectGOTTarget(inst, address); ok {
 				s.calls = append(s.calls, target)
 			}

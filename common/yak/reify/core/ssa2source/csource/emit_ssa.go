@@ -242,6 +242,7 @@ type ssaEmitter struct {
 	selected           map[string]bool
 	functionByName     map[string]*ssa.Function
 	cNames             map[string]string
+	cNamesByFn         map[int64]string
 	funcByAddr         map[uint64]string
 	funcValByAddr      map[uint64]*ssa.Function
 	recoveredCache     map[recoveredLookup]int64
@@ -1085,7 +1086,7 @@ func (e *ssaEmitter) signature(function *ssa.Function) (*CType, []*Local, string
 }
 
 func (e *ssaEmitter) computeSignature(function *ssa.Function) (*CType, []*Local, string) {
-	name := e.cFunctionName(function.GetName())
+	name := e.cFunctionNameFor(function)
 	description := e.modelFunction(function.GetName())
 	goABI := e.artifact != nil && e.artifact.Language != nil && e.artifact.Language.Language == core.LanguageGo
 	if description == nil || !e.model.HasDWARF || goABI {
@@ -1339,6 +1340,7 @@ func (e *ssaEmitter) emittedName(name string) string {
 // instead of reify__ZN...; a collision gets a short name hash.
 func (e *ssaEmitter) assignCNames() {
 	e.cNames = make(map[string]string, len(e.functions))
+	e.cNamesByFn = make(map[int64]string, len(e.functions))
 	used := make(map[string]bool, len(e.functions))
 	for _, function := range e.functions {
 		if function == nil {
@@ -1355,7 +1357,10 @@ func (e *ssaEmitter) assignCNames() {
 			cname += "_"
 		}
 		used[cname] = true
-		e.cNames[name] = cname
+		e.cNamesByFn[function.GetId()] = cname
+		if e.cNames[name] == "" {
+			e.cNames[name] = cname
+		}
 	}
 	e.funcByAddr = make(map[uint64]string, len(e.functions))
 	e.funcValByAddr = make(map[uint64]*ssa.Function, len(e.functions))
@@ -1409,6 +1414,16 @@ func (e *ssaEmitter) cFunctionName(name string) string {
 		return cname
 	}
 	return cFunctionName(name)
+}
+
+func (e *ssaEmitter) cFunctionNameFor(function *ssa.Function) string {
+	if function != nil {
+		if cname := e.cNamesByFn[function.GetId()]; cname != "" {
+			return cname
+		}
+		return e.cFunctionName(function.GetName())
+	}
+	return ""
 }
 
 // collectCallSignatures records the argument count and types of every call to
@@ -1500,11 +1515,59 @@ func (e *ssaEmitter) externPrototypes() {
 		e.declaredExterns = seen
 		e.externDecls = decls
 	}()
+	emitTypedExtern := func(emitName string, rawName string) bool {
+		if isCppRuntimeNoopShim(rawName) || isCppRuntimeNoopShim(emitName) {
+			return false
+		}
+		base := debugName(rawName)
+		var def funcdefs.Definition
+		found := false
+		if d, ok := symbol.Lookup(rawName); ok {
+			def, found = d, true
+		} else if d, ok := symbol.Lookup(base); ok {
+			def, found = d, true
+		} else if d, ok := symbol.Lookup(emitName); ok {
+			def, found = d, true
+		}
+		if !found || def.Variadic || len(def.Params) == 0 {
+			return false
+		}
+		fn := csourceFuncFromDef(def, e.p)
+		if obs := e.callParams[emitName]; len(obs) > len(fn.Params) {
+			return false
+		}
+		if obs := e.callParams[rawName]; len(obs) > len(fn.Params) {
+			return false
+		}
+		ret := CTypeName(fn.Return)
+		paramDecl := e.paramDecls(fn.Params)
+		if paramDecl == "" {
+			paramDecl = "void"
+		}
+		fmt.Fprintf(&e.out, "%s %s(%s);\n", ret, emitName, paramDecl)
+		decls[emitName] = ret + "|" + paramDecl
+		return true
+	}
 	for _, name := range e.importedSlotNames() {
-		if name == "" || seen[name] || headerExterns[name] || isInternalReifyHelper(name) {
+		if name == "" || seen[name] || headerExterns[name] || headerExterns[debugName(name)] || isInternalReifyHelper(name) {
 			continue
 		}
 		seen[name] = true
+		if emitTypedExtern(name, name) {
+			continue
+		}
+		if !isCppRuntimeNoopShim(name) {
+			if params, ok := e.callParams[name]; ok && len(params) > 0 {
+				ret := "uint64_t"
+				if isVoidExtern(debugName(name)) {
+					ret = "void"
+				}
+				paramDecl := e.paramDecls(params)
+				fmt.Fprintf(&e.out, "%s %s(%s);\n", ret, name, paramDecl)
+				decls[name] = ret + "|" + paramDecl
+				continue
+			}
+		}
 		if isVoidExtern(debugName(name)) {
 			fmt.Fprintf(&e.out, "void %s();\n", name)
 			decls[name] = "void|"
@@ -1548,18 +1611,23 @@ func (e *ssaEmitter) externPrototypes() {
 				if !validIdentifier(name) {
 					name = sanitize(name)
 				}
-				if name == "" || seen[name] || headerExterns[name] {
+				if name == "" || seen[name] || headerExterns[name] || headerExterns[debugName(callee.GetName())] {
 					continue
 				}
 				seen[name] = true
-				if params, ok := e.callParams[callee.GetName()]; ok {
-					paramDecl := e.paramDecls(params)
-					if paramDecl == "" {
-						paramDecl = "void"
-					}
-					fmt.Fprintf(&e.out, "uint64_t %s(%s);\n", name, paramDecl)
-					decls[name] = "uint64_t|" + paramDecl
+				if emitTypedExtern(name, callee.GetName()) {
 					continue
+				}
+				if !isCppRuntimeNoopShim(callee.GetName()) && !isCppRuntimeNoopShim(name) {
+					if params, ok := e.callParams[callee.GetName()]; ok {
+						paramDecl := e.paramDecls(params)
+						if paramDecl == "" {
+							paramDecl = "void"
+						}
+						fmt.Fprintf(&e.out, "uint64_t %s(%s);\n", name, paramDecl)
+						decls[name] = "uint64_t|" + paramDecl
+						continue
+					}
 				}
 				fmt.Fprintf(&e.out, "uint64_t %s();\n", name)
 				decls[name] = "uint64_t|"
@@ -1583,6 +1651,21 @@ func (e *ssaEmitter) isEntryMainFunction(function *ssa.Function) bool {
 	}
 	emitted := e.emittedName(fnName)
 	return fnName == e.entryMain || emitted == e.entryMain || emitted == wantPrefixed
+}
+
+func isCppRuntimeNoopShim(name string) bool {
+	switch name {
+	case "_Znwm", "_Znwj", "_Znam", "_Znaj",
+		"_ZdlPv", "_ZdlPvm", "_ZdlPvj",
+		"_ZdaPv", "_ZdaPvm", "_ZdaPvj",
+		"__cxa_pure_virtual", "__gmon_start__",
+		"__cxa_finalize", "__cxa_atexit",
+		"_ITM_registerTMCloneTable", "_ITM_deregisterTMCloneTable",
+		"__libc_start_main",
+		"ppc_bcctrl", "ppc_link_register", "ppc_bctr", "ppc_bcctr", "ppc_bclrl":
+		return true
+	}
+	return false
 }
 
 func (e *ssaEmitter) emitCppRuntimeShims() {
@@ -3141,6 +3224,24 @@ func (e *ssaEmitter) localAt(offset int64) *ssaLocal {
 	return nil
 }
 
+func (e *ssaEmitter) needsSignExtend32Param(name string, param *ssa.Parameter) bool {
+	if e.p == nil || (e.p.arch != core.ArchRISCV64 && e.p.arch != core.ArchMIPS64) {
+		return false
+	}
+	if e.model == nil || !e.model.HasDWARF || param == nil {
+		return false
+	}
+	if st := e.cType(param.GetType()); st == nil || (st.Kind != TypeInt && st.Kind != TypeUInt) || st.Bits != 64 {
+		return false
+	}
+	for _, p := range e.params {
+		if p != nil && p.Name == name && p.Type != nil && p.Type.Kind == TypeUInt && p.Type.Bits == 32 {
+			return true
+		}
+	}
+	return false
+}
+
 func (e *ssaEmitter) paramLocal(name string) *ssaLocal {
 	for _, param := range e.params {
 		if param.Name == name && param.Type != nil && param.Type.Kind == TypePointer {
@@ -3249,7 +3350,7 @@ func (e *ssaEmitter) collectPointerAliases() {
 					if name, ok := e.paramNames[param.GetId()]; ok {
 						if local := e.paramLocal(name); local != nil {
 							e.setCachedType(phiValue.GetId(), local.Local.Type)
-							if e.model.HasDWARF && phiHasLiveUse(phiValue) && paramSafeToAlias(param) {
+							if e.model.HasDWARF && phiHasLiveUse(phiValue) && paramSafeToAlias(param) && !e.needsSignExtend32Param(name, param) {
 								paramCandidates[param.GetId()] = append(paramCandidates[param.GetId()], paramPhiCandidate{
 									phi:   phiValue,
 									local: local,
@@ -4449,7 +4550,7 @@ func (e *ssaEmitter) operandExpression(value ssa.Value, depth int) string {
 	if _, ok := value.(*ssa.Call); ok {
 		return e.valueName(id)
 	}
-	if depth > 8 {
+	if depth > 8 && !unfolding {
 		return e.valueName(id)
 	}
 	return e.valueExpression(value, depth)
@@ -4539,27 +4640,28 @@ func (e *ssaEmitter) valueExpression(value ssa.Value, depth int) string {
 		operator := binaryOperator(binop.Op)
 		leftText := e.operandExpression(left, depth+1)
 		rightText := e.operandExpression(right, depth+1)
-		if e.isVec128Value(left) {
-			if dt := e.cType(binop.GetType()); dt != nil && dt.Kind == TypeFloat {
-				if dt.Bits == 32 {
-					leftText = fmt.Sprintf("((%s).f32[0])", leftText)
-				} else {
-					leftText = fmt.Sprintf("((%s).f64[0])", leftText)
+		vecBinopExtract := func(text string, other ssa.Value) string {
+			dt := e.cType(binop.GetType())
+			if dt == nil || dt.Kind != TypeFloat {
+				if other != nil {
+					if ot := e.cType(other.GetType()); ot != nil && ot.Kind == TypeFloat {
+						dt = ot
+					}
 				}
-			} else {
-				leftText = fmt.Sprintf("((%s).u64[0])", leftText)
 			}
+			if dt != nil && dt.Kind == TypeFloat {
+				if dt.Bits == 32 {
+					return fmt.Sprintf("((%s).f32[0])", text)
+				}
+				return fmt.Sprintf("((%s).f64[0])", text)
+			}
+			return fmt.Sprintf("((%s).u64[0])", text)
+		}
+		if e.isVec128Value(left) {
+			leftText = vecBinopExtract(leftText, right)
 		}
 		if e.isVec128Value(right) {
-			if dt := e.cType(binop.GetType()); dt != nil && dt.Kind == TypeFloat {
-				if dt.Bits == 32 {
-					rightText = fmt.Sprintf("((%s).f32[0])", rightText)
-				} else {
-					rightText = fmt.Sprintf("((%s).f64[0])", rightText)
-				}
-			} else {
-				rightText = fmt.Sprintf("((%s).u64[0])", rightText)
-			}
+			rightText = vecBinopExtract(rightText, left)
 		}
 		// The two operands can be different SSA ids with the same spelling
 		// after casts, as in (v ^ (uint64_t)v). Fold the text as well.
@@ -4894,6 +4996,9 @@ func (e *ssaEmitter) valueExpression(value ssa.Value, depth int) string {
 	}
 	if parameter, ok := ssa.ToParameter(value); ok {
 		if name, ok := e.paramNames[parameter.GetId()]; ok {
+			if e.needsSignExtend32Param(name, parameter) {
+				return fmt.Sprintf("((uint64_t)(int64_t)(int32_t)(%s))", name)
+			}
 			return name
 		}
 		return e.valueName(parameter.GetId())
@@ -5013,7 +5118,14 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 		}
 	case "__reify_fp_unordered":
 		if len(args) >= 2 {
-			return fmt.Sprintf("(__builtin_isunordered((double)(%s), (double)(%s)))", args[0], args[1])
+			a0, a1 := args[0], args[1]
+			if len(argVals) > 0 && e.isVec128Value(argVals[0]) {
+				a0 = fmt.Sprintf("((%s).f64[0])", a0)
+			}
+			if len(argVals) > 1 && e.isVec128Value(argVals[1]) {
+				a1 = fmt.Sprintf("((%s).f64[0])", a1)
+			}
+			return fmt.Sprintf("(__builtin_isunordered((double)(%s), (double)(%s)))", a0, a1)
 		}
 	case "x86.div.quot.64", "x86.div.rem.64", "x86.idiv.quot.64", "x86.idiv.rem.64",
 		"x86.div.quot.32", "x86.div.rem.32", "x86.idiv.quot.32", "x86.idiv.rem.32",
@@ -5047,11 +5159,25 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 		}
 	case "__reify_fp_min":
 		if len(args) >= 2 {
-			return fmt.Sprintf("((%s) < (%s) ? (%s) : (%s))", args[0], args[1], args[0], args[1])
+			a0, a1 := args[0], args[1]
+			if len(argVals) > 0 && e.isVec128Value(argVals[0]) {
+				a0 = fmt.Sprintf("((%s).f64[0])", a0)
+			}
+			if len(argVals) > 1 && e.isVec128Value(argVals[1]) {
+				a1 = fmt.Sprintf("((%s).f64[0])", a1)
+			}
+			return fmt.Sprintf("((%s) < (%s) ? (%s) : (%s))", a0, a1, a0, a1)
 		}
 	case "__reify_fp_max":
 		if len(args) >= 2 {
-			return fmt.Sprintf("((%s) > (%s) ? (%s) : (%s))", args[0], args[1], args[0], args[1])
+			a0, a1 := args[0], args[1]
+			if len(argVals) > 0 && e.isVec128Value(argVals[0]) {
+				a0 = fmt.Sprintf("((%s).f64[0])", a0)
+			}
+			if len(argVals) > 1 && e.isVec128Value(argVals[1]) {
+				a1 = fmt.Sprintf("((%s).f64[0])", a1)
+			}
+			return fmt.Sprintf("((%s) > (%s) ? (%s) : (%s))", a0, a1, a0, a1)
 		}
 	case "__reify_fp_select":
 		if len(args) >= 3 {
@@ -5119,8 +5245,10 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 		return e.indirectCall(call, callee, args)
 	}
 	if function, ok := callee.(*ssa.Function); ok && e.selected[function.GetName()] && !e.knownExtern(function.GetName()) {
-		if canonical := e.functionByName[function.GetName()]; canonical != nil {
-			function = canonical
+		if _, hasOwn := e.cNamesByFn[function.GetId()]; !hasOwn {
+			if canonical := e.functionByName[function.GetName()]; canonical != nil {
+				function = canonical
+			}
 		}
 		ret, params, _ := e.signature(function)
 		if !isVariadic(function.GetName()) && len(params) < len(args) {
@@ -5139,7 +5267,7 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 				}
 			}
 		}
-		callText := fmt.Sprintf("%s(%s)", e.cFunctionName(function.GetName()), strings.Join(args, ", "))
+		callText := fmt.Sprintf("%s(%s)", e.cFunctionNameFor(function), strings.Join(args, ", "))
 		if ret.Kind == TypeVoid {
 			return fmt.Sprintf("((void)(%s), 0)", callText)
 		}
@@ -5296,7 +5424,7 @@ func (e *ssaEmitter) indirectCall(call *ssa.Call, callee ssa.Value, args []strin
 					}
 				}
 			}
-			callText := fmt.Sprintf("%s(%s)", e.cFunctionName(fn.GetName()), strings.Join(args, ", "))
+			callText := fmt.Sprintf("%s(%s)", e.cFunctionNameFor(fn), strings.Join(args, ", "))
 			if ret.Kind == TypeVoid {
 				return fmt.Sprintf("((void)(%s), 0)", callText)
 			}
@@ -5532,6 +5660,7 @@ func (e *ssaEmitter) renderFunctionsParallel(ctx context.Context) error {
 				selected:             e.selected,
 				functionByName:       e.functionByName,
 				cNames:               e.cNames,
+				cNamesByFn:           e.cNamesByFn,
 				funcByAddr:           e.funcByAddr,
 				funcValByAddr:        e.funcValByAddr,
 				sigCache:             sigClone,

@@ -245,15 +245,53 @@ type Segment struct {
 	Data []byte
 }
 
+// ValidateTargetAddressRange checks address bounds for a concrete target.
+// Intel 8086 real-mode uses 20-bit segmented physical addressing up to
+// 0xFFFF<<4 + 0xFFFF = 0x10FFEF (covered by 0x110000), while generic 16-bit
+// targets keep the strict 64 KiB limit.
+func ValidateTargetAddressRange(addr, size uint64, target core.Target) error {
+	if size == 0 {
+		return nil
+	}
+	if size > math.MaxUint64-addr {
+		return fmt.Errorf("address overflow: 0x%x + 0x%x exceeds 64-bit address space", addr, size)
+	}
+	if target.Bits == 16 && target.Architecture == core.Arch8086 {
+		if addr+size > 0x110000 {
+			return fmt.Errorf("address overflow: 0x%x..0x%x exceeds 8086 20-bit segmented address space (0x110000)", addr, addr+size)
+		}
+		return nil
+	}
+	return ValidateAddressRange(addr, size, target.Bits)
+}
+
+// CoalesceChunksForTarget validates address bounds for target and merges
+// strictly adjacent ranges while preserving sparse gaps as separate segments.
+func CoalesceChunksForTarget(chunks []Chunk, target core.Target) ([]Segment, error) {
+	if len(chunks) == 0 {
+		return nil, fmt.Errorf("firmware image contains no data records")
+	}
+	for _, c := range chunks {
+		if len(c.Data) == 0 {
+			continue
+		}
+		if err := ValidateTargetAddressRange(c.Addr, uint64(len(c.Data)), target); err != nil {
+			if c.Line > 0 {
+				return nil, fmt.Errorf("line %d: %w", c.Line, err)
+			}
+			return nil, err
+		}
+	}
+	return coalesceValidatedChunks(chunks)
+}
+
 // CoalesceChunks validates address bounds and overlap on chunks, then merges
 // strictly adjacent ranges while preserving sparse gaps as separate segments.
 func CoalesceChunks(chunks []Chunk, bits int) ([]Segment, error) {
 	if len(chunks) == 0 {
 		return nil, fmt.Errorf("firmware image contains no data records")
 	}
-	sorted := make([]Chunk, len(chunks))
-	copy(sorted, chunks)
-	for _, c := range sorted {
+	for _, c := range chunks {
 		if len(c.Data) == 0 {
 			continue
 		}
@@ -264,6 +302,12 @@ func CoalesceChunks(chunks []Chunk, bits int) ([]Segment, error) {
 			return nil, err
 		}
 	}
+	return coalesceValidatedChunks(chunks)
+}
+
+func coalesceValidatedChunks(chunks []Chunk) ([]Segment, error) {
+	sorted := make([]Chunk, len(chunks))
+	copy(sorted, chunks)
 	sort.SliceStable(sorted, func(i, j int) bool {
 		return sorted[i].Addr < sorted[j].Addr
 	})

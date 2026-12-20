@@ -1228,8 +1228,21 @@ func (l *lifter) selectInstruction(ins instruction) (core.ValueID, bool) {
 // conditionValue materializes one CR field condition.
 func (l *lifter) conditionValue(ins instruction, code ppc64asm.CondReg) core.ValueID {
 	cr := l.readRegister(ins.address, "cr", 32)
+	cc := ""
+	switch (int(code) - 1) % 4 {
+	case 0:
+		cc = "lt"
+	case 1:
+		cc = "gt"
+	case 2:
+		cc = "eq"
+	case 3:
+		cc = "o"
+	default:
+		cc = strings.ToLower(code.String())
+	}
 	return l.operation(ins, core.OpIntrinsic, []core.Operand{
-		symbolOperand("cond." + strings.ToLower(code.String())), l.value(cr),
+		symbolOperand("cond." + cc), l.value(cr),
 	}, 1, core.EffectReadRegister)
 }
 

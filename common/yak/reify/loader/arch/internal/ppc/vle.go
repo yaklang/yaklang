@@ -20,6 +20,7 @@ const (
 	vleLi
 	vleLis
 	vleALU
+	vleAndc
 	vleALUI
 	vleCmp
 	vleCmpI
@@ -85,8 +86,9 @@ func decodeVLEOne(buf []byte, addr uint64) (vleInsn, error) {
 	h0 := binary.BigEndian.Uint16(buf[:2])
 	op6 := (h0 >> 10) & 0x3f
 
-	// 32-bit VLE instructions use primary opcodes 6, 7, 12..15, 20..28, 30, 31.
-	is32 := op6 == 6 || op6 == 7 || (op6 >= 12 && op6 <= 15) || (op6 >= 20 && op6 <= 28) || op6 == 30 || op6 == 31
+	// 32-bit VLE instructions use primary opcodes 6, 7, 12..15, 28, 30, 31.
+	// Opcodes 20..27 (0x5000..0x6fff) are 16-bit `se_*` forms (se_li, se_srawi, se_srwi, se_slwi, etc.).
+	is32 := op6 == 6 || op6 == 7 || (op6 >= 12 && op6 <= 15) || op6 == 28 || op6 == 30 || op6 == 31
 	if is32 {
 		if len(buf) < 4 {
 			return vleInsn{}, fmt.Errorf("truncated 32-bit ppc vle instruction at 0x%x", addr)
@@ -193,6 +195,52 @@ func decodeVLEOne(buf []byte, addr uint64) (vleInsn, error) {
 	switch {
 	case h0 == 0x4400:
 		d.kind, d.mnemonic, d.text = vleNop, "se_nop", "se_nop"
+		return d, nil
+	case (h0 & 0xff00) == 0x4400:
+		ry := vleReg(int((h0 >> 4) & 0xf))
+		rx := vleReg(int(h0 & 0xf))
+		d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.rt = vleALU, "se_or", core.OpOr, rx, rx, ry
+		d.text = fmt.Sprintf("se_or %s, %s", vleRegName(rx), vleRegName(ry))
+		return d, nil
+	case (h0 & 0xff00) == 0x4500:
+		ry := vleReg(int((h0 >> 4) & 0xf))
+		rx := vleReg(int(h0 & 0xf))
+		d.kind, d.mnemonic, d.rd, d.rs, d.rt = vleAndc, "se_andc", rx, rx, ry
+		d.text = fmt.Sprintf("se_andc %s, %s", vleRegName(rx), vleRegName(ry))
+		return d, nil
+	case (h0 & 0xff00) == 0x4600, (h0 & 0xff00) == 0x4700:
+		ry := vleReg(int((h0 >> 4) & 0xf))
+		rx := vleReg(int(h0 & 0xf))
+		mn := "se_and"
+		if (h0 & 0xff00) == 0x4700 {
+			mn = "se_and."
+		}
+		d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.rt = vleALU, mn, core.OpAnd, rx, rx, ry
+		d.text = fmt.Sprintf("%s %s, %s", mn, vleRegName(rx), vleRegName(ry))
+		return d, nil
+	case (h0 & 0xfe00) == 0x2600:
+		rx := vleReg(int(h0 & 0xf))
+		oim5 := int64(((h0 >> 4) & 0x1f) + 1)
+		d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.imm = vleALUI, "se_subi.", core.OpSub, rx, rx, oim5
+		d.text = fmt.Sprintf("se_subi. %s, %d", vleRegName(rx), oim5)
+		return d, nil
+	case (h0 & 0xfc00) == 0x6400:
+		rx := vleReg(int(h0 & 0xf))
+		ui5 := int64((h0 >> 4) & 0x1f)
+		d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.imm = vleALUI, "se_srawi", core.OpAShr, rx, rx, ui5
+		d.text = fmt.Sprintf("se_srawi %s, %d", vleRegName(rx), ui5)
+		return d, nil
+	case (h0 & 0xfc00) == 0x6800:
+		rx := vleReg(int(h0 & 0xf))
+		ui5 := int64((h0 >> 4) & 0x1f)
+		d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.imm = vleALUI, "se_srwi", core.OpLShr, rx, rx, ui5
+		d.text = fmt.Sprintf("se_srwi %s, %d", vleRegName(rx), ui5)
+		return d, nil
+	case (h0 & 0xfc00) == 0x6c00:
+		rx := vleReg(int(h0 & 0xf))
+		ui5 := int64((h0 >> 4) & 0x1f)
+		d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.imm = vleALUI, "se_slwi", core.OpShl, rx, rx, ui5
+		d.text = fmt.Sprintf("se_slwi %s, %d", vleRegName(rx), ui5)
 		return d, nil
 	case h0 == 0x0004:
 		d.kind, d.mnemonic, d.text = vleBlr, "se_blr", "se_blr"
@@ -392,6 +440,9 @@ func parseVLE(ctx context.Context, request core.ParseRequest) (*core.ParseResult
 				b.WriteReg(vleRegName(ins.rd), b.ConstInt(ins.imm))
 			case vleALU:
 				b.WriteReg(vleRegName(ins.rd), b.Bin(ins.opcode, b.ReadReg(vleRegName(ins.rs), 32), b.ReadReg(vleRegName(ins.rt), 32)))
+			case vleAndc:
+				notRT := b.Bin(core.OpXor, b.ReadReg(vleRegName(ins.rt), 32), b.ConstInt(0xffffffff))
+				b.WriteReg(vleRegName(ins.rd), b.Bin(core.OpAnd, b.ReadReg(vleRegName(ins.rs), 32), notRT))
 			case vleALUI:
 				b.WriteReg(vleRegName(ins.rd), b.Bin(ins.opcode, b.ReadReg(vleRegName(ins.rs), 32), b.ConstInt(ins.imm)))
 			case vleCmp:

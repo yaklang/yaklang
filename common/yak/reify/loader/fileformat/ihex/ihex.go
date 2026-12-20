@@ -166,7 +166,7 @@ func (Loader) LoadProfile(ctx context.Context, reader *core.ByteReader, options 
 	if err != nil {
 		return nil, fmt.Errorf("ihex: %w", err)
 	}
-	segments, err := firmware.CoalesceChunks(chunks, target.Bits)
+	segments, err := firmware.CoalesceChunksForTarget(chunks, target)
 	if err != nil {
 		return nil, fmt.Errorf("ihex: %w", err)
 	}

@@ -87,6 +87,14 @@ func (l *wasmLifter) newVal(bits uint16) core.Value {
 	}
 }
 
+func (l *wasmLifter) newFloatVal(bits uint16) core.Value {
+	l.nextValID++
+	return core.Value{
+		ID:   l.nextValID,
+		Type: core.ValueType{Kind: core.TypeFloat, Bits: bits},
+	}
+}
+
 func (l *wasmLifter) emit(kind core.Opcode, ops []core.Operand, res []core.Value, targets []core.BlockID, effects core.Effect) {
 	if l.curBlock == nil {
 		return
@@ -618,10 +626,10 @@ func (l *wasmLifter) liftInst(ins wasmInst) {
 		addr := l.constVal(wasmfmt.GlobalsBaseAddr+uint64(ins.immU32)*8, 64)
 		l.emit(core.OpStore, []core.Operand{valOp(addr), valOp(v)}, nil, nil, core.EffectWriteMemory)
 
-	case 0x28, 0x29, 0x2c, 0x2d, 0x2e, 0x2f, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35:
+	case 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35:
 		l.liftMemLoad(ins)
 
-	case 0x36, 0x37, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e:
+	case 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e:
 		l.liftMemStore(ins)
 
 	case 0x3f: // memory.size
@@ -794,9 +802,9 @@ func (l *wasmLifter) liftMemLoad(ins wasmInst) {
 	var loadBits, outBits uint16
 	signed := false
 	switch ins.opcode {
-	case 0x28:
+	case 0x28, 0x2a:
 		loadBits, outBits = 32, 32
-	case 0x29:
+	case 0x29, 0x2b:
 		loadBits, outBits = 64, 64
 	case 0x2c:
 		loadBits, outBits, signed = 8, 32, true
@@ -835,9 +843,9 @@ func (l *wasmLifter) liftMemStore(ins wasmInst) {
 	addr := l.linearAddr(ins.immU32B)
 	var storeBits uint16
 	switch ins.opcode {
-	case 0x36, 0x3e:
+	case 0x36, 0x38, 0x3e:
 		storeBits = 32
-	case 0x37:
+	case 0x37, 0x39:
 		storeBits = 64
 	case 0x3a, 0x3c:
 		storeBits = 8
@@ -1101,6 +1109,100 @@ func (l *wasmLifter) liftNumeric(ins wasmInst) {
 		res := l.newVal(64)
 		l.emit(core.OpIntrinsic, []core.Operand{symOp("wasm." + ins.text), valOp(a)}, []core.Value{res}, nil, core.EffectNone)
 		l.push(res)
+
+	// IEEE-754 floating-point comparisons, arithmetic, unary ops, and conversions
+	case 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60:
+		b, a := l.pop32(), l.pop32()
+		fa := l.newFloatVal(32)
+		l.emit(core.OpIntrinsic, []core.Operand{symOp("fp.from_bits"), valOp(a)}, []core.Value{fa}, nil, core.EffectNone)
+		fb := l.newFloatVal(32)
+		l.emit(core.OpIntrinsic, []core.Operand{symOp("fp.from_bits"), valOp(b)}, []core.Value{fb}, nil, core.EffectNone)
+		pred := map[byte]string{0x5b: "eq", 0x5c: "neq", 0x5d: "lt", 0x5e: "nle", 0x5f: "le", 0x60: "nlt"}[ins.opcode]
+		res := l.newVal(1)
+		l.emit(core.OpIntrinsic, []core.Operand{symOp("fp.cmp." + pred), valOp(fa), valOp(fb)}, []core.Value{res}, nil, core.EffectNone)
+		pushBool(res)
+	case 0x61, 0x62, 0x63, 0x64, 0x65, 0x66:
+		b, a := l.pop64(), l.pop64()
+		fa := l.newFloatVal(64)
+		l.emit(core.OpIntrinsic, []core.Operand{symOp("fp.from_bits"), valOp(a)}, []core.Value{fa}, nil, core.EffectNone)
+		fb := l.newFloatVal(64)
+		l.emit(core.OpIntrinsic, []core.Operand{symOp("fp.from_bits"), valOp(b)}, []core.Value{fb}, nil, core.EffectNone)
+		pred := map[byte]string{0x61: "eq", 0x62: "neq", 0x63: "lt", 0x64: "nle", 0x65: "le", 0x66: "nlt"}[ins.opcode]
+		res := l.newVal(1)
+		l.emit(core.OpIntrinsic, []core.Operand{symOp("fp.cmp." + pred), valOp(fa), valOp(fb)}, []core.Value{res}, nil, core.EffectNone)
+		pushBool(res)
+	case 0x8b, 0x8c, 0x8d, 0x8e, 0x8f, 0x90, 0x91:
+		a := l.pop32()
+		res := l.newVal(32)
+		l.emit(core.OpIntrinsic, []core.Operand{symOp("wasm." + ins.text), valOp(a)}, []core.Value{res}, nil, core.EffectNone)
+		l.push(res)
+	case 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98:
+		b, a := l.pop32(), l.pop32()
+		switch ins.opcode {
+		case 0x92, 0x93, 0x94, 0x95:
+			op := map[byte]core.Opcode{0x92: core.OpAdd, 0x93: core.OpSub, 0x94: core.OpMul, 0x95: core.OpSDiv}[ins.opcode]
+			fa := l.newFloatVal(32)
+			l.emit(core.OpIntrinsic, []core.Operand{symOp("fp.from_bits"), valOp(a)}, []core.Value{fa}, nil, core.EffectNone)
+			fb := l.newFloatVal(32)
+			l.emit(core.OpIntrinsic, []core.Operand{symOp("fp.from_bits"), valOp(b)}, []core.Value{fb}, nil, core.EffectNone)
+			fr := l.newFloatVal(32)
+			l.emit(op, []core.Operand{valOp(fa), valOp(fb)}, []core.Value{fr}, nil, core.EffectNone)
+			out := l.newVal(32)
+			l.emit(core.OpIntrinsic, []core.Operand{symOp("fp.to_bits"), valOp(fr)}, []core.Value{out}, nil, core.EffectNone)
+			l.push(out)
+		default:
+			res := l.newVal(32)
+			l.emit(core.OpIntrinsic, []core.Operand{symOp("wasm." + ins.text), valOp(a), valOp(b)}, []core.Value{res}, nil, core.EffectNone)
+			l.push(res)
+		}
+	case 0x99, 0x9a, 0x9b, 0x9c, 0x9d, 0x9e, 0x9f:
+		a := l.pop64()
+		res := l.newVal(64)
+		l.emit(core.OpIntrinsic, []core.Operand{symOp("wasm." + ins.text), valOp(a)}, []core.Value{res}, nil, core.EffectNone)
+		l.push(res)
+	case 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6:
+		b, a := l.pop64(), l.pop64()
+		switch ins.opcode {
+		case 0xa0, 0xa1, 0xa2, 0xa3:
+			op := map[byte]core.Opcode{0xa0: core.OpAdd, 0xa1: core.OpSub, 0xa2: core.OpMul, 0xa3: core.OpSDiv}[ins.opcode]
+			fa := l.newFloatVal(64)
+			l.emit(core.OpIntrinsic, []core.Operand{symOp("fp.from_bits"), valOp(a)}, []core.Value{fa}, nil, core.EffectNone)
+			fb := l.newFloatVal(64)
+			l.emit(core.OpIntrinsic, []core.Operand{symOp("fp.from_bits"), valOp(b)}, []core.Value{fb}, nil, core.EffectNone)
+			fr := l.newFloatVal(64)
+			l.emit(op, []core.Operand{valOp(fa), valOp(fb)}, []core.Value{fr}, nil, core.EffectNone)
+			out := l.newVal(64)
+			l.emit(core.OpIntrinsic, []core.Operand{symOp("fp.to_bits"), valOp(fr)}, []core.Value{out}, nil, core.EffectNone)
+			l.push(out)
+		default:
+			res := l.newVal(64)
+			l.emit(core.OpIntrinsic, []core.Operand{symOp("wasm." + ins.text), valOp(a), valOp(b)}, []core.Value{res}, nil, core.EffectNone)
+			l.push(res)
+		}
+	case 0xa8, 0xa9, 0xb2, 0xb3:
+		a := l.pop32()
+		res := l.newVal(32)
+		l.emit(core.OpIntrinsic, []core.Operand{symOp("wasm." + ins.text), valOp(a)}, []core.Value{res}, nil, core.EffectNone)
+		l.push(res)
+	case 0xaa, 0xab, 0xb4, 0xb5, 0xb6:
+		a := l.pop64()
+		res := l.newVal(32)
+		l.emit(core.OpIntrinsic, []core.Operand{symOp("wasm." + ins.text), valOp(a)}, []core.Value{res}, nil, core.EffectNone)
+		l.push(res)
+	case 0xae, 0xaf, 0xb7, 0xb8, 0xbb:
+		a := l.pop32()
+		res := l.newVal(64)
+		l.emit(core.OpIntrinsic, []core.Operand{symOp("wasm." + ins.text), valOp(a)}, []core.Value{res}, nil, core.EffectNone)
+		l.push(res)
+	case 0xb0, 0xb1, 0xb9, 0xba:
+		a := l.pop64()
+		res := l.newVal(64)
+		l.emit(core.OpIntrinsic, []core.Operand{symOp("wasm." + ins.text), valOp(a)}, []core.Value{res}, nil, core.EffectNone)
+		l.push(res)
+	case 0xbc, 0xbe:
+		l.push(l.pop32())
+	case 0xbd, 0xbf:
+		l.push(l.pop64())
 
 	default:
 		l.diags.add("wasm-unsupported-opcode", fmt.Sprintf("unsupported wasm numeric opcode 0x%02x (%s) at 0x%x", ins.opcode, ins.text, l.curAddr))

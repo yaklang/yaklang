@@ -706,8 +706,22 @@ func discover(ctx context.Context, artifact *core.Artifact, config Config) ([]co
 	if ctx != nil {
 		hints.Context = ctx
 	}
-	if config.Budgeted || config.MaxFunctions > 0 || config.MaxBytes > 0 {
+	if config.Budgeted {
 		hints.Budgeted = true
+	} else if artifact.Image != nil && (artifact.Image.ObjectType == "ET_REL" || artifact.Image.ObjectType == "Obj" || artifact.Image.ObjectType == "COFF") {
+		// Relocatable objects already declare all functions in their symbol table,
+		// while raw direct-call displacements are unresolved relocation placeholders.
+		hints.Budgeted = true
+	} else if config.MaxBytes > 0 {
+		var totalExecBytes uint64
+		if artifact.Hints != nil {
+			for _, sec := range artifact.Hints.ExecSections {
+				totalExecBytes += sec.Size
+			}
+		}
+		if totalExecBytes > config.MaxBytes {
+			hints.Budgeted = true
+		}
 	}
 	if config.Function != "" {
 		explicitSize := uint64(0)
@@ -833,7 +847,7 @@ func artifactMemoryReader(artifact *core.Artifact) func(address uint64, size int
 			return nil, false
 		}
 		section, ok := artifact.Image.SectionAt(address)
-		if !ok || section.VirtualAddress == 0 || section.FileSize == 0 {
+		if !ok || section.FileSize == 0 {
 			return nil, false
 		}
 		delta := address - section.VirtualAddress

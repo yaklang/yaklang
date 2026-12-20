@@ -277,3 +277,115 @@ func TestStructuredCEmitterCascadeSwitchAndElseIf(t *testing.T) {
 		t.Fatalf("expected structured `} else if (` chain:\n%s", codeEI)
 	}
 }
+
+func TestSwitchNestedIfDoesNotEmitBreak(t *testing.T) {
+	i64 := core.ValueType{Kind: core.TypeInteger, Bits: 64}
+	b1 := core.ValueType{Kind: core.TypeInteger, Bits: 1}
+	ir := &core.LowIR{
+		Target:    core.Target{OS: core.OSLinux, Architecture: core.ArchAMD64, Bits: 64, ByteOrder: core.LittleEndian},
+		Frame:     core.FrameModel{StackPointer: "rsp", FramePointer: "rbp"},
+		Registers: core.RegisterModel{Width: 64, Naming: core.RegisterNamingX86, Arguments: []string{"rdi", "rsi"}, Return: "rax"},
+		Functions: []core.Function{{
+			Name:    "switch_inner_if",
+			Address: 0x5000,
+			Blocks: []core.Block{
+				{
+					ID:      1,
+					Address: 0x5000,
+					Instructions: []core.Instruction{
+						{Kind: core.OpReadRegister, Operands: []core.Operand{{Kind: core.OperandRegister, Name: "rdi", Type: i64}}, Results: []core.Value{{ID: 1, Type: i64}}, Address: 0x5000},
+						{Kind: core.OpReadRegister, Operands: []core.Operand{{Kind: core.OperandRegister, Name: "rsi", Type: i64}}, Results: []core.Value{{ID: 2, Type: i64}}, Address: 0x5002},
+						{Kind: core.OpSwitch, Operands: []core.Operand{
+							{Kind: core.OperandValue, Value: 1, Type: i64},
+							{Kind: core.OperandConstant, Literal: i64Lit(0), Type: i64},
+							{Kind: core.OperandConstant, Literal: i64Lit(1), Type: i64},
+						}, Targets: []core.BlockID{30, 10, 20}, Address: 0x5004},
+					},
+				},
+				{
+					ID:      10,
+					Address: 0x5010,
+					Instructions: []core.Instruction{
+						{Kind: core.OpConstant, Operands: []core.Operand{{Kind: core.OperandConstant, Literal: i64Lit(10), Type: i64}}, Results: []core.Value{{ID: 3, Type: i64}}, Address: 0x5010},
+						{Kind: core.OpSLess, Operands: []core.Operand{{Kind: core.OperandValue, Value: 2, Type: i64}, {Kind: core.OperandValue, Value: 3, Type: i64}}, Results: []core.Value{{ID: 4, Type: b1}}, Address: 0x5014},
+						{Kind: core.OpBranch, Operands: []core.Operand{{Kind: core.OperandValue, Value: 4, Type: b1}}, Targets: []core.BlockID{11, 12}, Address: 0x5018},
+					},
+				},
+				{
+					ID:      11,
+					Address: 0x5020,
+					Instructions: []core.Instruction{
+						{Kind: core.OpConstant, Operands: []core.Operand{{Kind: core.OperandConstant, Literal: i64Lit(7), Type: i64}}, Results: []core.Value{{ID: 5, Type: i64}}, Address: 0x5020},
+						{Kind: core.OpAdd, Operands: []core.Operand{{Kind: core.OperandValue, Value: 2, Type: i64}, {Kind: core.OperandValue, Value: 5, Type: i64}}, Results: []core.Value{{ID: 6, Type: i64}}, Address: 0x5024},
+						{Kind: core.OpWriteRegister, Operands: []core.Operand{{Kind: core.OperandRegister, Name: "rax", Type: i64}, {Kind: core.OperandValue, Value: 6, Type: i64}}, Address: 0x5028},
+						{Kind: core.OpJump, Targets: []core.BlockID{13}, Address: 0x502c},
+					},
+				},
+				{
+					ID:      12,
+					Address: 0x5030,
+					Instructions: []core.Instruction{
+						{Kind: core.OpConstant, Operands: []core.Operand{{Kind: core.OperandConstant, Literal: i64Lit(3), Type: i64}}, Results: []core.Value{{ID: 7, Type: i64}}, Address: 0x5030},
+						{Kind: core.OpSub, Operands: []core.Operand{{Kind: core.OperandValue, Value: 2, Type: i64}, {Kind: core.OperandValue, Value: 7, Type: i64}}, Results: []core.Value{{ID: 8, Type: i64}}, Address: 0x5034},
+						{Kind: core.OpWriteRegister, Operands: []core.Operand{{Kind: core.OperandRegister, Name: "rax", Type: i64}, {Kind: core.OperandValue, Value: 8, Type: i64}}, Address: 0x5038},
+						{Kind: core.OpJump, Targets: []core.BlockID{13}, Address: 0x503c},
+					},
+				},
+				{
+					ID:      13,
+					Address: 0x5040,
+					Instructions: []core.Instruction{
+						{Kind: core.OpReadRegister, Operands: []core.Operand{{Kind: core.OperandRegister, Name: "rax", Type: i64}}, Results: []core.Value{{ID: 9, Type: i64}}, Address: 0x5040},
+						{Kind: core.OpConstant, Operands: []core.Operand{{Kind: core.OperandConstant, Literal: i64Lit(0x1234), Type: i64}}, Results: []core.Value{{ID: 10, Type: i64}}, Address: 0x5044},
+						{Kind: core.OpXor, Operands: []core.Operand{{Kind: core.OperandValue, Value: 9, Type: i64}, {Kind: core.OperandValue, Value: 10, Type: i64}}, Results: []core.Value{{ID: 11, Type: i64}}, Address: 0x5048},
+						{Kind: core.OpWriteRegister, Operands: []core.Operand{{Kind: core.OperandRegister, Name: "rax", Type: i64}, {Kind: core.OperandValue, Value: 11, Type: i64}}, Address: 0x504c},
+						{Kind: core.OpJump, Targets: []core.BlockID{40}, Address: 0x5050},
+					},
+				},
+				{
+					ID:      20,
+					Address: 0x5060,
+					Instructions: []core.Instruction{
+						{Kind: core.OpConstant, Operands: []core.Operand{{Kind: core.OperandConstant, Literal: i64Lit(42), Type: i64}}, Results: []core.Value{{ID: 12, Type: i64}}, Address: 0x5060},
+						{Kind: core.OpWriteRegister, Operands: []core.Operand{{Kind: core.OperandRegister, Name: "rax", Type: i64}, {Kind: core.OperandValue, Value: 12, Type: i64}}, Address: 0x5064},
+						{Kind: core.OpJump, Targets: []core.BlockID{40}, Address: 0x5068},
+					},
+				},
+				{
+					ID:      30,
+					Address: 0x5070,
+					Instructions: []core.Instruction{
+						{Kind: core.OpConstant, Operands: []core.Operand{{Kind: core.OperandConstant, Literal: i64Lit(99), Type: i64}}, Results: []core.Value{{ID: 13, Type: i64}}, Address: 0x5070},
+						{Kind: core.OpWriteRegister, Operands: []core.Operand{{Kind: core.OperandRegister, Name: "rax", Type: i64}, {Kind: core.OperandValue, Value: 13, Type: i64}}, Address: 0x5074},
+						{Kind: core.OpJump, Targets: []core.BlockID{40}, Address: 0x5078},
+					},
+				},
+				{
+					ID:      40,
+					Address: 0x5080,
+					Instructions: []core.Instruction{
+						{Kind: core.OpReadRegister, Operands: []core.Operand{{Kind: core.OperandRegister, Name: "rax", Type: i64}}, Results: []core.Value{{ID: 14, Type: i64}}, Address: 0x5080},
+						{Kind: core.OpReturn, Operands: []core.Operand{{Kind: core.OperandValue, Value: 14, Type: i64}}, Address: 0x5084},
+					},
+				},
+			},
+		}},
+	}
+	res, err := lowir2ssa.Convert(context.Background(), ir, lowir2ssa.WithMachineModel(), lowir2ssa.WithLivenessPrune(true), lowir2ssa.WithSimplifyPhis(true))
+	if err != nil {
+		t.Fatalf("Convert switch_inner_if: %v", err)
+	}
+	code, err := RenderSSA(context.Background(), res.Program, &core.Artifact{Target: ir.Target}, res.Machine)
+	if err != nil {
+		t.Fatalf("RenderSSA switch_inner_if: %v", err)
+	}
+	if !strings.Contains(code, "0x1234") {
+		t.Fatalf("missing post-if XOR inside switch case:\n%s", code)
+	}
+	// Ensure the inner if/else arm does not emit a premature break; before 0x1234.
+	ifIdx := strings.Index(code, "if (")
+	xorIdx := strings.Index(code, "0x1234")
+	if ifIdx >= 0 && xorIdx > ifIdx && strings.Contains(code[ifIdx:xorIdx], "break;") {
+		t.Fatalf("inner if/else inside switch case emitted premature break; before post-if code:\n%s", code)
+	}
+}

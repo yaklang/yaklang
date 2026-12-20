@@ -242,6 +242,28 @@ func (c *converter) extractSubword(val ssa.Value, storeBytes, readBytes, byteOff
 	return cast, transform, true
 }
 
+func (c *converter) hasOverlappingStackArgWrite(desc addrDesc, key string) bool {
+	if c.memWritten[key] || c.memoryInvalidatedAt(key) {
+		return true
+	}
+	if !desc.Known || desc.Bytes <= 0 {
+		return false
+	}
+	if c.memDF != nil {
+		for _, effs := range c.memDF.BlockEffects {
+			for _, eff := range effs {
+				switch eff.Kind {
+				case memEffStore, memEffVecStore:
+					if eff.Desc.Space == addrSpaceFrame && eff.Desc.Known && addrIntervalsAlias(eff.Desc, desc) != aliasNo {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
 // decideLoadForward centralizes every load-forwarding decision into a single
 // proof-carrying verdict: Forward(value, proof), Reload(reason), or Unsupported.
 func (c *converter) decideLoadForward(instruction core.Instruction, address core.Operand, key string, width int64) loadDecision {
@@ -262,10 +284,12 @@ func (c *converter) decideLoadForward(instruction core.Instruction, address core
 	}
 	readDesc := c.resolveAddrDesc(address, width)
 
-	// 1. Entry stack argument shortcut: valid ONLY when the entry version of
-	// this stack slot has never been written or invalidated (D5).
+	// 1. Entry stack argument shortcut: valid when the entry version of this
+	// stack slot has not been explicitly overwritten or invalidated along the
+	// current path. Do not let unrelated local-frame buffer writes or later
+	// calls prevent recovering incoming caller stack arguments.
 	if index, ok := c.stackArgumentIndex(address, width); ok {
-		if !c.hasOverlappingWrite(readDesc, key) {
+		if !c.hasOverlappingStackArgWrite(readDesc, key) {
 			parameter := c.stackArgumentParam(index, resType)
 			if parameter != nil {
 				return loadDecision{

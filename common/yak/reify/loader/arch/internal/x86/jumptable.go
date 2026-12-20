@@ -282,7 +282,7 @@ func matchPICJumpTable(decoded []instruction, jmpIdx int, jmpCanon string, profi
 				if okD && okM && canonicalX86Reg(dst) == baseCanon {
 					if mem.Base == x86asm.RIP && mem.Index == 0 {
 						nextPC := ins.address + uint64(ins.size)
-						relBase = uint64(int64(nextPC) + mem.Disp + addDelta)
+						relBase = uint64(int64(nextPC) + int64(int32(mem.Disp)) + addDelta)
 						leaIdx = i
 						break
 					}
@@ -416,7 +416,7 @@ func matchIndirectLoadJumpTable(decoded []instruction, jmpIdx int, jmpCanon stri
 						if ok1 && ok2 && canonicalX86Reg(ldst) == baseCanon && lmem.Index == 0 && (lmem.Base == x86asm.RIP || (lmem.Base == 0 && lmem.Disp > 0)) {
 							var tableAddr uint64
 							if lmem.Base == x86asm.RIP {
-								tableAddr = uint64(int64(leaIns.address+uint64(leaIns.size)) + lmem.Disp + mem.Disp)
+								tableAddr = uint64(int64(leaIns.address+uint64(leaIns.size)) + int64(int32(lmem.Disp)) + int64(int32(mem.Disp)))
 							} else {
 								tableAddr = uint64(lmem.Disp + mem.Disp)
 							}

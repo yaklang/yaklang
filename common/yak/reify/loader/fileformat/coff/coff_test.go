@@ -317,3 +317,31 @@ func TestLoadDataBeforeTextKeepsTextAtZero(t *testing.T) {
 		t.Fatalf("SymbolAt(0) = (%+v, %v), want entry_fn", got, ok)
 	}
 }
+
+func TestLoadRISCVMachines(t *testing.T) {
+	cases := []struct {
+		name     string
+		machine  uint16
+		wantArch core.Architecture
+		wantBits int
+	}{
+		{"riscv32", machineRISCV32, core.ArchRISCV32, 32},
+		{"riscv64", machineRISCV64, core.ArchRISCV64, 64},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := object()
+			binary.LittleEndian.PutUint16(raw[0:], tc.machine)
+			if !(Loader{}).Match(raw) {
+				t.Fatalf("%s COFF object not accepted by Match", tc.name)
+			}
+			artifact, err := Loader{}.Load(context.Background(), readerFor(t, raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if artifact.Target.Architecture != tc.wantArch || artifact.Target.Bits != tc.wantBits {
+				t.Fatalf("target = %+v, want arch=%s bits=%d", artifact.Target, tc.wantArch, tc.wantBits)
+			}
+		})
+	}
+}

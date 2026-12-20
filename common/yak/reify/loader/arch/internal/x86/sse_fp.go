@@ -452,8 +452,12 @@ func (l *lifter) scalarFPConvert(ins instruction, srcKind core.TypeKind, srcBits
 		if !ok {
 			return false
 		}
+		intrin := "fp.cvt"
+		if srcKind == core.TypeInteger {
+			intrin = "fp.cvt.from_si"
+		}
 		res := l.newValue(core.TypeFloat, dstBits)
-		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("fp.cvt"), l.value(srcVal)}, []core.Value{res}, nil, core.EffectNone, ins.address)
+		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand(intrin), l.value(srcVal)}, []core.Value{res}, nil, core.EffectNone, ins.address)
 		l.writeFloatRegister(ins.address, dstName, dstBits, res.ID)
 		return true
 	}

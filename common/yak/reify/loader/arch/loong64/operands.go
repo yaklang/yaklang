@@ -1,6 +1,8 @@
 package loong64
 
 import (
+	"strings"
+
 	"golang.org/x/arch/loong64/loong64asm"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -305,6 +307,70 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 		result := l.operation(ins, core.OpAdd, []core.Operand{l.value(left), l.value(right)}, bits, core.EffectNone)
 		l.writeRegister(ins.address, destination, bits, result)
 		return result, true
+	case "bstrpick.w", "bstrpick.d", "bstrins.w", "bstrins.d":
+		if len(operands) != 4 {
+			return 0, false
+		}
+		destination, dstBits, ok := argRegister(operands[0])
+		if !ok {
+			return 0, false
+		}
+		opBits := uint16(64)
+		if strings.HasSuffix(name, ".w") {
+			opBits = 32
+		}
+		src, ok := l.source(ins, operands[1], opBits)
+		if !ok {
+			return 0, false
+		}
+		msb, ok1 := signedImmediate(operands[2])
+		lsb, ok2 := signedImmediate(operands[3])
+		if !ok1 || !ok2 || lsb < 0 || msb < lsb || msb >= int64(opBits) {
+			return 0, false
+		}
+		width := uint64(msb - lsb + 1)
+		var mask uint64
+		if width == 64 {
+			mask = ^uint64(0)
+		} else {
+			mask = (uint64(1) << width) - 1
+		}
+		var result core.ValueID
+		if strings.HasPrefix(name, "bstrpick.") {
+			cur := src
+			if lsb > 0 {
+				cur = l.operation(ins, core.OpLShr, []core.Operand{
+					l.value(cur), l.value(l.constant(ins.address, uint64(lsb), opBits)),
+				}, opBits, core.EffectNone)
+			}
+			result = l.operation(ins, core.OpAnd, []core.Operand{
+				l.value(cur), l.value(l.constant(ins.address, mask, opBits)),
+			}, opBits, core.EffectNone)
+		} else {
+			oldDst := l.readRegister(ins.address, destination, opBits)
+			fieldMask := mask << uint64(lsb)
+			insVal := l.operation(ins, core.OpAnd, []core.Operand{
+				l.value(src), l.value(l.constant(ins.address, mask, opBits)),
+			}, opBits, core.EffectNone)
+			if lsb > 0 {
+				insVal = l.operation(ins, core.OpShl, []core.Operand{
+					l.value(insVal), l.value(l.constant(ins.address, uint64(lsb), opBits)),
+				}, opBits, core.EffectNone)
+			}
+			cleared := l.operation(ins, core.OpAnd, []core.Operand{
+				l.value(oldDst), l.value(l.constant(ins.address, ^fieldMask, opBits)),
+			}, opBits, core.EffectNone)
+			result = l.operation(ins, core.OpOr, []core.Operand{
+				l.value(cleared), l.value(insVal),
+			}, opBits, core.EffectNone)
+		}
+		if dstBits > opBits {
+			ext := l.newValue(core.TypeInteger, dstBits)
+			l.emit(core.OpZeroExtend, []core.Operand{l.value(result)}, []core.Value{ext}, nil, core.EffectNone, ins.address)
+			result = ext.ID
+		}
+		l.writeRegister(ins.address, destination, dstBits, result)
+		return result, true
 	case "slti", "sltui":
 		if len(operands) != 3 {
 			return 0, false
@@ -405,7 +471,6 @@ func isUnary(name string) bool {
 	switch name {
 	case "clz.w", "clz.d", "ctz.w", "ctz.d", "cto.w", "cto.d",
 		"revb.2h", "revb.4h", "revb.2w", "revb.d", "ext.w.b", "ext.w.h",
-		"bstrpick.w", "bstrpick.d", "bstrins.w", "bstrins.d",
 		"movfcsr2gr", "movfr2gr.s", "movfr2gr.d", "movgr2fr.w", "movgr2fr.d",
 		"movgr2frh.w", "movgr2cf", "movcf2gr", "movgr2fcsr", "move":
 		return true

@@ -30,10 +30,11 @@ type cLoopInfo struct {
 }
 
 type cLoopScope struct {
-	headerID    int64
-	followID    int64
-	body        []bool
-	switchDepth int
+	headerID       int64
+	followID       int64
+	body           []bool
+	switchDepth    int
+	switchFollowID int64
 }
 
 type labelSlot struct {
@@ -841,11 +842,11 @@ func (s *cStructurer) emitEdgeJumpOrContinue(from, to *ssa.BasicBlock, indent st
 		}
 	}
 	if stop != 0 && tid == stop {
-		if loopCtx == nil || loopCtx.switchDepth == 0 {
-			return false
+		if loopCtx != nil && loopCtx.switchDepth > 0 && loopCtx.switchFollowID != 0 && tid == loopCtx.switchFollowID {
+			fmt.Fprintf(&s.e.out, "    %sbreak;\n", indent)
+			return true
 		}
-		fmt.Fprintf(&s.e.out, "    %sbreak;\n", indent)
-		return true
+		return false
 	}
 	ti, ok := s.rpoIdx[tid]
 	if ok && !s.emitted[ti] && !s.inProgress[ti] {
@@ -941,7 +942,7 @@ func (s *cStructurer) emitRegion(block *ssa.BasicBlock, stop int64, loopCtx *cLo
 		if lp := s.loops[cid]; lp != nil && (loopCtx == nil || loopCtx.headerID != cid) {
 			next, loopTerm := s.emitLoop(lp, stop, loopCtx, indent)
 			if loopTerm || next == nil {
-				return true
+				return loopTerm
 			}
 			cur = next
 			continue
@@ -984,6 +985,10 @@ func (s *cStructurer) emitRegion(block *ssa.BasicBlock, stop int64, loopCtx *cLo
 				}
 			}
 			if stop != 0 && tid == stop {
+				if loopCtx != nil && loopCtx.switchDepth > 0 && loopCtx.switchFollowID != 0 && tid == loopCtx.switchFollowID {
+					fmt.Fprintf(&s.e.out, "    %sbreak;\n", indent)
+					return true
+				}
 				return false
 			}
 			ti, okT := s.rpoIdx[tid]
@@ -1007,14 +1012,14 @@ func (s *cStructurer) emitRegion(block *ssa.BasicBlock, stop int64, loopCtx *cLo
 		case *ssa.If:
 			next, ifTerm := s.emitIfStructured(cur, inst, stop, loopCtx, indent)
 			if ifTerm || next == nil {
-				return true
+				return ifTerm
 			}
 			cur = next
 			continue
 		case *ssa.Switch:
 			next, swTerm := s.emitSwitchStructured(cur, inst, stop, loopCtx, indent)
 			if swTerm || next == nil {
-				return true
+				return swTerm
 			}
 			cur = next
 			continue
@@ -1034,7 +1039,7 @@ func (s *cStructurer) emitRegion(block *ssa.BasicBlock, stop int64, loopCtx *cLo
 }
 
 func (s *cStructurer) isCleanHeaderBlock(block *ssa.BasicBlock) (*ssa.If, string, bool) {
-	if s.megaCFG || block == nil || len(block.Insts) == 0 || len(block.Insts) > 12 {
+	if s.megaCFG || block == nil || len(block.Insts) == 0 || len(block.Insts) > 9 {
 		return nil, "", false
 	}
 	if !s.e.startEmitted && len(s.e.startEffect) > 0 {
@@ -1125,8 +1130,18 @@ func (s *cStructurer) emitLoop(lp *cLoopInfo, stop int64, outerCtx *cLoopScope, 
 	if ifInst, condExpr, clean := s.isCleanHeaderBlock(header); clean {
 		tBlk, _ := s.e.getBlock(ifInst.True)
 		fBlk, _ := s.e.getBlock(ifInst.False)
-		tIn := tBlk != nil && s.rpoIdx[tBlk.GetId()] < s.n && lp.body[s.rpoIdx[tBlk.GetId()]]
-		fIn := fBlk != nil && s.rpoIdx[fBlk.GetId()] < s.n && lp.body[s.rpoIdx[fBlk.GetId()]]
+		tIn := false
+		if tBlk != nil {
+			if ti, okT := s.rpoIdx[tBlk.GetId()]; okT && ti >= 0 && ti < s.n {
+				tIn = lp.body[ti]
+			}
+		}
+		fIn := false
+		if fBlk != nil {
+			if fi, okF := s.rpoIdx[fBlk.GetId()]; okF && fi >= 0 && fi < s.n {
+				fIn = lp.body[fi]
+			}
+		}
 		if tIn != fIn {
 			var bodyStart, exitTarget *ssa.BasicBlock
 			loopCond := condExpr
@@ -1190,6 +1205,7 @@ func (s *cStructurer) emitLoop(lp *cLoopInfo, stop int64, outerCtx *cLoopScope, 
 							})
 							fmt.Fprintf(&s.e.out, "    %sdo {\n", indent)
 							bodyIndent := indent + "    "
+							s.e.stmtValues[ifInst.Cond] = true
 							_, _ = s.emitBlockBodyStmts(header, bodyIndent)
 							s.writePhiCopies(bodyIndent, copies)
 							s.inProgress[hi] = false
@@ -1298,12 +1314,19 @@ func (s *cStructurer) canEmitDoWhileBackCopiesSafely(header *ssa.BasicBlock, lp 
 }
 
 func (s *cStructurer) afterLoop(lp *cLoopInfo, exitBlk, followBlk *ssa.BasicBlock, stop int64, outerCtx *cLoopScope, indent string) (*ssa.BasicBlock, bool) {
+	if len(lp.exitTargets) == 0 {
+		return nil, true
+	}
 	next := followBlk
 	if next == nil {
 		next = exitBlk
 	}
 	if next == nil || (stop != 0 && next.GetId() == stop) {
 		return nil, false
+	}
+	if outerCtx != nil && outerCtx.headerID != 0 && next.GetId() == outerCtx.headerID {
+		fmt.Fprintf(&s.e.out, "    %scontinue;\n", indent)
+		return nil, true
 	}
 	ni, ok := s.rpoIdx[next.GetId()]
 	if ok && !s.emitted[ni] && !s.inProgress[ni] && inLoopScope(outerCtx, ni) {
@@ -1386,7 +1409,10 @@ func (s *cStructurer) emitIfStructured(block *ssa.BasicBlock, instruction *ssa.I
 		if tb != nil && fb != nil {
 			tbi, okT := s.rpoIdx[tb.GetId()]
 			fbi, okF := s.rpoIdx[fb.GetId()]
-			if okT && !s.emitted[tbi] && len(s.predsIdx[tbi]) == 1 &&
+			if okT && !s.emitted[tbi] && !s.inProgress[tbi] && inLoopScope(loopCtx, tbi) &&
+				(stop == 0 || tb.GetId() != stop) &&
+				(loopCtx == nil || (tb.GetId() != loopCtx.followID && tb.GetId() != loopCtx.headerID)) &&
+				!s.usedLabels[tb.GetId()] && len(s.predsIdx[tbi]) == 1 &&
 				s.loops[tb.GetId()] == nil && !s.hasEdgeCopies(curBlock, tb) {
 				if rhsIf, rhsExpr, clean := s.isCleanHeaderBlock(tb); clean {
 					if rhsIf.False == fb.GetId() && !s.hasEdgeCopies(curBlock, fb) && !s.hasEdgeCopies(tb, fb) {
@@ -1405,7 +1431,10 @@ func (s *cStructurer) emitIfStructured(block *ssa.BasicBlock, instruction *ssa.I
 				}
 			}
 			// A || B: cur.False -> B (clean single-pred), cur.True == B.True (or B.False), no phi copies to shared True
-			if !folded && okF && !s.emitted[fbi] && len(s.predsIdx[fbi]) == 1 &&
+			if !folded && okF && !s.emitted[fbi] && !s.inProgress[fbi] && inLoopScope(loopCtx, fbi) &&
+				(stop == 0 || fb.GetId() != stop) &&
+				(loopCtx == nil || (fb.GetId() != loopCtx.followID && fb.GetId() != loopCtx.headerID)) &&
+				!s.usedLabels[fb.GetId()] && len(s.predsIdx[fbi]) == 1 &&
 				s.loops[fb.GetId()] == nil && !s.hasEdgeCopies(curBlock, fb) {
 				if rhsIf, rhsExpr, clean := s.isCleanHeaderBlock(fb); clean {
 					if rhsIf.True == tb.GetId() && !s.hasEdgeCopies(curBlock, tb) && !s.hasEdgeCopies(fb, tb) {
@@ -1487,7 +1516,11 @@ func (s *cStructurer) emitIfStructured(block *ssa.BasicBlock, instruction *ssa.I
 	for elseBlk != nil && elseChainCount < 64 &&
 		(armStop == 0 || elseBlk.GetId() != armStop) {
 		ebi, okE := s.rpoIdx[elseBlk.GetId()]
-		if !okE || s.emitted[ebi] || len(s.predsIdx[ebi]) != 1 || s.loops[elseBlk.GetId()] != nil || s.hasEdgeCopies(elsePred, elseBlk) {
+		if !okE || s.emitted[ebi] || s.inProgress[ebi] || !inLoopScope(loopCtx, ebi) ||
+			(stop != 0 && elseBlk.GetId() == stop) ||
+			(loopCtx != nil && (elseBlk.GetId() == loopCtx.followID || elseBlk.GetId() == loopCtx.headerID)) ||
+			s.usedLabels[elseBlk.GetId()] ||
+			len(s.predsIdx[ebi]) != 1 || s.loops[elseBlk.GetId()] != nil || s.hasEdgeCopies(elsePred, elseBlk) {
 			break
 		}
 		if nextIf, nextCond, clean := s.isCleanHeaderBlock(elseBlk); clean {
@@ -1625,9 +1658,10 @@ func (s *cStructurer) emitSwitchStructured(block *ssa.BasicBlock, instruction *s
 	if loopCtx != nil {
 		c := *loopCtx
 		c.switchDepth++
+		c.switchFollowID = armStop
 		innerCtx = &c
 	} else {
-		innerCtx = &cLoopScope{switchDepth: 1}
+		innerCtx = &cLoopScope{switchDepth: 1, switchFollowID: armStop}
 	}
 	var numBuf [24]byte
 	for _, g := range groups {
@@ -1706,7 +1740,11 @@ func (s *cStructurer) tryEmitEqualityCascadeSwitch(block *ssa.BasicBlock, firstI
 	cur := fallBlk
 	for armCount := 1; armCount < 256 && cur != nil; armCount++ {
 		ci, okIdx := s.rpoIdx[cur.GetId()]
-		if !okIdx || s.emitted[ci] || s.loops[cur.GetId()] != nil || len(s.predsIdx[ci]) != 1 || s.hasEdgeCopies(curPred, cur) {
+		if !okIdx || s.emitted[ci] || s.inProgress[ci] || !inLoopScope(loopCtx, ci) ||
+			(stop != 0 && cur.GetId() == stop) ||
+			(loopCtx != nil && (cur.GetId() == loopCtx.followID || cur.GetId() == loopCtx.headerID)) ||
+			s.usedLabels[cur.GetId()] ||
+			s.loops[cur.GetId()] != nil || len(s.predsIdx[ci]) != 1 || s.hasEdgeCopies(curPred, cur) {
 			break
 		}
 		if len(cur.Insts) == 0 || len(cur.Insts) > 12 {
@@ -1805,9 +1843,10 @@ func (s *cStructurer) tryEmitEqualityCascadeSwitch(block *ssa.BasicBlock, firstI
 	if loopCtx != nil {
 		c := *loopCtx
 		c.switchDepth++
+		c.switchFollowID = armStop
 		innerCtx = &c
 	} else {
-		innerCtx = &cLoopScope{switchDepth: 1}
+		innerCtx = &cLoopScope{switchDepth: 1, switchFollowID: armStop}
 	}
 	fmt.Fprintf(&s.e.out, "    %sswitch ((uint64_t)(%s)) {\n", indent, scrutineeExpr)
 	var numBuf [24]byte

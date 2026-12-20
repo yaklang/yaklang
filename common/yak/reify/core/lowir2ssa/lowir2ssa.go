@@ -282,6 +282,7 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 		machine:                    machine,
 		skipInstructionSource:      settings.SkipInstructionSource,
 		pointer:                    pointer,
+		arch:                       ir.Target.Architecture,
 		byteOrder:                  ir.Target.ByteOrder,
 		disableMemoryForwarding:    settings.DisableMemoryForwarding,
 		directIDF:                  settings.DirectIDF,
@@ -805,6 +806,7 @@ type converter struct {
 	memWritten                 map[string]bool
 	frameAddressEscapes        bool
 	spRedefined                bool
+	arch                       core.Architecture
 	byteOrder                  core.ByteOrder
 	disableMemoryForwarding    bool
 	memDF                      *memoryDataflow
@@ -3476,25 +3478,48 @@ func (c *converter) conditionFromFlagInfoDepth(cc string, info flagInfo, depth i
 				if lhs != nil && rhs != nil && sum != nil {
 					if !cond.Signed && (cond.Op == core.CompareLT || cond.Op == core.CompareGE || cond.Op == core.CompareLE || cond.Op == core.CompareGT) {
 						cf := c.orderedCompareSource(ssa.OpLt, sum, lhs, false)
-						switch cond.Op {
+						ncf := c.orderedCompareSource(ssa.OpGtEq, sum, lhs, false)
+						// ARM/AArch64 ADDS sets C=1 on unsigned carry-out (wrap), opposite
+						// of SUBS borrow polarity: CS/HS (CompareGE) tests C==1, CC/LO
+						// (CompareLT) tests C==0, HI tests C==1 && Z==0, LS tests C==0 || Z==1.
+						flagsReg := strings.ToLower(c.facts.Registers.Flags)
+						isArmCarry := flagsReg == "nzcv" || flagsReg == "cpsr" || flagsReg == "apsr" ||
+							c.arch == core.ArchARM || c.arch == core.ArchARM64
+						op := cond.Op
+						if isArmCarry {
+							switch op {
+							case core.CompareLT:
+								op = core.CompareGE
+							case core.CompareGE:
+								op = core.CompareLT
+							}
+						}
+						switch op {
 						case core.CompareLT:
 							return cf
 						case core.CompareGE:
-							return c.orderedCompareSource(ssa.OpGtEq, sum, lhs, false)
+							return ncf
 						case core.CompareLE:
 							zf := c.zeroCondition("e", sum)
-							if cf != nil && zf != nil {
-								res := c.builder.EmitBinOp(ssa.OpOr, cf, zf)
+							cBit := cf
+							if isArmCarry {
+								cBit = ncf
+							}
+							if cBit != nil && zf != nil {
+								res := c.builder.EmitBinOp(ssa.OpOr, cBit, zf)
 								if res != nil {
 									res.SetType(c.typeFor(integerType(1)))
 								}
 								return res
 							}
 						case core.CompareGT:
-							ncf := c.orderedCompareSource(ssa.OpGtEq, sum, lhs, false)
 							nzf := c.zeroCondition("ne", sum)
-							if ncf != nil && nzf != nil {
-								res := c.builder.EmitBinOp(ssa.OpAnd, ncf, nzf)
+							ncBit := ncf
+							if isArmCarry {
+								ncBit = cf
+							}
+							if ncBit != nil && nzf != nil {
+								res := c.builder.EmitBinOp(ssa.OpAnd, ncBit, nzf)
 								if res != nil {
 									res.SetType(c.typeFor(integerType(1)))
 								}
@@ -6913,13 +6938,27 @@ func (c *converter) emitFPIntrinsic(name string, instruction core.Instruction) b
 			return true
 		}
 		return false
-	case "fp.cvt", "fp.cvt.si":
+	case "fp.cvt", "fp.cvt.si", "fp.cvt.from_si":
 		if len(instruction.Operands) < 2 || len(instruction.Results) == 0 {
 			return false
 		}
 		src := c.operandValue(instruction.Operands[1])
 		if src == nil {
 			return false
+		}
+		if name == "fp.cvt.from_si" {
+			srcBits := instruction.Operands[1].Type.Bits
+			if srcBits == 0 {
+				if w, _ := c.valueWidth(src); w > 0 && w <= 64 {
+					srcBits = w
+				} else {
+					srcBits = 32
+				}
+			}
+			src = c.castType(src, c.signedTypeFor(srcBits))
+			if src == nil {
+				return false
+			}
 		}
 		resType := instruction.Results[0].Type
 		var typ ssa.Type

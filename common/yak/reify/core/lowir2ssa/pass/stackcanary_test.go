@@ -189,3 +189,58 @@ func TestRemoveStackCanaryWithoutModel(t *testing.T) {
 		t.Fatalf("removed %d instructions without a canary model", removed)
 	}
 }
+
+const globalCanaryLowIR = `target: linux/riscv64 (64-bit, little-endian)
+function f1 @ 0x1000
+block b1 @ 0x1000
+  0x1000  v1:ptr64 = constant 0x404000
+  0x1000  v2:i64 = load v1 [read_memory]
+  0x1004  v3:i64 = read_register %sp [read_register]
+  0x1004  v4:ptr64 = copy v3
+  0x1004  v5:i64 = constant 0x18
+  0x1004  v6:ptr64 = add v4, v5
+  0x1004  store v6, v2 [write_memory]
+  0x1008  v7:i64 = read_register %sp [read_register]
+  0x1008  v8:ptr64 = copy v7
+  0x1008  v9:i64 = constant 0x18
+  0x1008  v10:ptr64 = add v8, v9
+  0x1008  v11:i64 = load v10 [read_memory]
+  0x100c  v12:ptr64 = constant 0x404000
+  0x100c  v13:i64 = load v12 [read_memory]
+  0x1010  v14:i1 = eq v11, v13
+  0x1010  v15:i1 = not v14
+  0x1010  branch v15 -> b2, b3
+block b2 @ 0x1014
+  0x1014  v16:ptr64 = constant 0x2000
+  0x1014  call v16 [call, may_trap, unknown]
+  0x1018  trap [may_trap]
+block b3 @ 0x101c
+  0x101c  return [may_trap, unknown]
+`
+
+// TestRemoveStackCanaryGlobalGuard verifies the stripped global-data
+// __stack_chk_guard fallback (e.g. ARM64/RISC-V without CanaryTLS).
+func TestRemoveStackCanaryGlobalGuard(t *testing.T) {
+	ir, err := lowirtext.Parse(globalCanaryLowIR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := core.FrameModel{
+		StackPointer: "sp", FramePointer: "s0", ReturnAddress: "ra",
+		CalleeSaved: []string{"s0"}, StackGrowth: -1,
+	}
+	fn := ir.Functions[0]
+	if removed := RemoveStackCanary(&fn, core.ArchFacts{Frame: frame}); removed == 0 {
+		t.Fatal("global canary pass removed nothing")
+	}
+	if len(fn.Blocks) != 2 {
+		t.Fatalf("failure block survived: %d blocks", len(fn.Blocks))
+	}
+	for _, b := range fn.Blocks {
+		for _, ins := range b.Instructions {
+			if ins.Kind == core.OpCall || ins.Kind == core.OpTrap {
+				t.Fatalf("canary failure instruction survived: %s", ins.Kind)
+			}
+		}
+	}
+}

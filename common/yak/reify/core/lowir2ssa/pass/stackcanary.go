@@ -18,14 +18,18 @@ func RemoveStackCanary(function *core.Function, facts core.ArchFacts) int {
 	if function == nil || len(function.Blocks) == 0 {
 		return 0
 	}
-	if facts.Canary.Kind == "" || facts.Canary.Offset == 0 || !hasTLSBaseIntrinsic(function) {
-		return 0
-	}
 	state := newCanaryState(function, facts)
-	if !state.scan() {
-		return 0
+	if facts.Canary.Kind != "" && facts.Canary.Offset != 0 && hasTLSBaseIntrinsic(function) {
+		if state.scan() {
+			return state.apply()
+		}
+		// Reset state before attempting global-data guard fallback.
+		state = newCanaryState(function, facts)
 	}
-	return state.apply()
+	if state.scanGlobal() {
+		return state.apply()
+	}
+	return 0
 }
 
 func hasTLSBaseIntrinsic(function *core.Function) bool {
@@ -175,6 +179,233 @@ func (s *canaryState) scanCanary() bool {
 	return found
 }
 
+func (s *canaryState) scanGlobal() bool {
+	for blockIndex := range s.function.Blocks {
+		for _, instruction := range s.function.Blocks[blockIndex].Instructions {
+			for _, result := range instruction.Results {
+				s.defs[result.ID] = instruction
+			}
+		}
+	}
+	s.scanRegisters()
+	// Collect constant addresses that are written anywhere; a real stack-guard
+	// symbol is read-only from the perspective of ordinary functions.
+	writtenAddrs := make(map[uint64]bool)
+	for blockIndex := range s.function.Blocks {
+		for _, inst := range s.function.Blocks[blockIndex].Instructions {
+			if inst.Kind == core.OpStore && len(inst.Operands) >= 1 && inst.Operands[0].Kind == core.OperandValue {
+				if addr, ok := s.constAddress(inst.Operands[0].Value); ok && addr != 0 {
+					writtenAddrs[addr] = true
+				}
+			}
+		}
+	}
+	// Group OpLoad results by constant global address, noting prologue loads.
+	type guardLoad struct {
+		id    core.ValueID
+		block int
+	}
+	loadsByAddr := make(map[uint64][]guardLoad)
+	for blockIndex := range s.function.Blocks {
+		for _, inst := range s.function.Blocks[blockIndex].Instructions {
+			if inst.Kind != core.OpLoad || len(inst.Operands) == 0 || len(inst.Results) == 0 {
+				continue
+			}
+			if inst.Operands[0].Kind != core.OperandValue {
+				continue
+			}
+			addr, ok := s.constAddress(inst.Operands[0].Value)
+			if !ok || addr == 0 || writtenAddrs[addr] {
+				continue
+			}
+			loadsByAddr[addr] = append(loadsByAddr[addr], guardLoad{id: inst.Results[0].ID, block: blockIndex})
+		}
+	}
+	for addr, loads := range loadsByAddr {
+		if len(loads) < 2 {
+			continue
+		}
+		hasPrologue := false
+		for _, gl := range loads {
+			if gl.block == 0 {
+				hasPrologue = true
+				break
+			}
+		}
+		if !hasPrologue {
+			continue
+		}
+		cand := newCanaryState(s.function, s.facts)
+		cand.defs = s.defs
+		cand.aliases = s.aliases
+		cand.registers = s.registers
+		for _, gl := range loads {
+			cand.tlsLoads[gl.id] = true
+			cand.canary[gl.id] = true
+		}
+		// Require at least one spill of a block-0 load into a stack slot.
+		spilled := false
+		for _, inst := range s.function.Blocks[0].Instructions {
+			if inst.Kind != core.OpStore || len(inst.Operands) < 2 || inst.Operands[0].Kind != core.OperandValue {
+				continue
+			}
+			if !cand.isCanary(inst.Operands[1].Value) {
+				continue
+			}
+			key := cand.addressKey(inst.Operands[0].Value)
+			if key == "" {
+				continue
+			}
+			cand.slots[key] = true
+			spilled = true
+		}
+		if !spilled {
+			continue
+		}
+		// Mark all spills to those guard slots and all reloads from them.
+		for bi := range s.function.Blocks {
+			for ii, inst := range s.function.Blocks[bi].Instructions {
+				if inst.Kind == core.OpStore && len(inst.Operands) >= 2 && inst.Operands[0].Kind == core.OperandValue {
+					if cand.isCanary(inst.Operands[1].Value) && cand.slots[cand.addressKey(inst.Operands[0].Value)] {
+						cand.markRemoved(bi, ii)
+					}
+				} else if inst.Kind == core.OpLoad && len(inst.Operands) >= 1 && len(inst.Results) >= 1 && inst.Operands[0].Kind == core.OperandValue {
+					if cand.slots[cand.addressKey(inst.Operands[0].Value)] {
+						cand.reloads[inst.Results[0].ID] = true
+						cand.canary[inst.Results[0].ID] = true
+					}
+				}
+			}
+		}
+		if len(cand.reloads) == 0 {
+			continue
+		}
+		checked := cand.scanChecks()
+		flagged := cand.scanFlagChecks()
+		direct := cand.scanDirectChecks()
+		if !checked && !flagged && !direct {
+			continue
+		}
+		// Verify every matched check branch targets a high-confidence failure block (score >= 2).
+		strong := true
+		for ref, okBlock := range cand.rewrites {
+			br := s.function.Blocks[ref.block].Instructions[ref.index]
+			if len(br.Targets) != 2 {
+				strong = false
+				break
+			}
+			failTarget := br.Targets[0]
+			if failTarget == okBlock {
+				failTarget = br.Targets[1]
+			}
+			fb := cand.blockIndex(failTarget)
+			score, _ := cand.classifyFailureBlock(fb)
+			if score < 2 {
+				strong = false
+				break
+			}
+		}
+		if !strong || len(cand.rewrites) == 0 {
+			continue
+		}
+		_ = addr
+		*s = *cand
+		return true
+	}
+	return false
+}
+
+func (s *canaryState) constAddress(id core.ValueID) (uint64, bool) {
+	return s.constAddressDepth(id, 0)
+}
+
+func (s *canaryState) constAddressDepth(id core.ValueID, depth int) (uint64, bool) {
+	if depth > 16 {
+		return 0, false
+	}
+	id = s.resolve(id)
+	inst, ok := s.defs[id]
+	if !ok {
+		return 0, false
+	}
+	switch inst.Kind {
+	case core.OpConstant:
+		if len(inst.Operands) == 0 {
+			return 0, false
+		}
+		return literalUint64(inst.Operands[0].Literal), true
+	case core.OpCopy, core.OpSignExtend, core.OpZeroExtend:
+		if len(inst.Operands) == 0 || inst.Operands[0].Kind != core.OperandValue {
+			return 0, false
+		}
+		return s.constAddressDepth(inst.Operands[0].Value, depth+1)
+	case core.OpAdd, core.OpSub:
+		if len(inst.Operands) < 2 || inst.Operands[0].Kind != core.OperandValue || inst.Operands[1].Kind != core.OperandValue {
+			return 0, false
+		}
+		l, okL := s.constAddressDepth(inst.Operands[0].Value, depth+1)
+		r, okR := s.constAddressDepth(inst.Operands[1].Value, depth+1)
+		if !okL || !okR {
+			return 0, false
+		}
+		if inst.Kind == core.OpAdd {
+			return l + r, true
+		}
+		return l - r, true
+	}
+	return 0, false
+}
+
+func (s *canaryState) scanDirectChecks() bool {
+	found := false
+	for bi := range s.function.Blocks {
+		block := &s.function.Blocks[bi]
+		for ii := range block.Instructions {
+			inst := &block.Instructions[ii]
+			if (inst.Kind != core.OpEqual && inst.Kind != core.OpSub && inst.Kind != core.OpXor) || len(inst.Results) == 0 || len(inst.Operands) < 2 {
+				continue
+			}
+			if !s.isCanaryCompare(*inst) {
+				continue
+			}
+			cmpID := inst.Results[0].ID
+			condID := cmpID
+			var toRemove []instructionRef
+			toRemove = append(toRemove, instructionRef{block: bi, index: ii})
+			// Optional `not` between eq/ne and branch (e.g. RISC-V bne).
+			startIdx := ii
+			for j := ii + 1; j < len(block.Instructions); j++ {
+				next := block.Instructions[j]
+				if next.Kind == core.OpNot && len(next.Operands) == 1 && next.Operands[0].Kind == core.OperandValue &&
+					s.trace(next.Operands[0].Value) == condID && len(next.Results) == 1 {
+					condID = next.Results[0].ID
+					toRemove = append(toRemove, instructionRef{block: bi, index: j})
+					startIdx = j
+					break
+				}
+			}
+			brRef, br, ok := s.branchOn(bi, startIdx, condID)
+			if !ok {
+				continue
+			}
+			okBlock, failBlocks, ok := s.checkTargets(br)
+			if !ok {
+				continue
+			}
+			for _, r := range toRemove {
+				s.markRemoved(r.block, r.index)
+			}
+			s.markRemoved(brRef.block, brRef.index)
+			s.rewrites[brRef] = okBlock
+			for _, fail := range failBlocks {
+				s.fail[fail] = true
+			}
+			found = true
+		}
+	}
+	return found
+}
+
 // resolve follows the alias chain of one value so a scan matches the value a
 // register read or a copy stands for, not only the instruction that produced it.
 // A register read is linked by scanRegisters; a copy links through its operand.
@@ -185,7 +416,7 @@ func (s *canaryState) resolve(id core.ValueID) core.ValueID {
 			continue
 		}
 		definition, ok := s.defs[id]
-		if !ok || definition.Kind != core.OpCopy || len(definition.Operands) == 0 {
+		if !ok || (definition.Kind != core.OpCopy && definition.Kind != core.OpSignExtend && definition.Kind != core.OpZeroExtend) || len(definition.Operands) == 0 {
 			return id
 		}
 		next := definition.Operands[0].Value
@@ -364,7 +595,7 @@ func (s *canaryState) flagCheckOperands(instruction core.Instruction) bool {
 		if operand.Kind != core.OperandValue {
 			continue
 		}
-		value := s.trace(operand.Value)
+		value := s.resolve(operand.Value)
 		if s.isCanary(value) {
 			hasCanary = true
 		}
@@ -384,8 +615,8 @@ func (s *canaryState) isCanaryCompare(instruction core.Instruction) bool {
 	if len(instruction.Operands) < 2 {
 		return false
 	}
-	left := s.trace(instruction.Operands[0].Value)
-	right := s.trace(instruction.Operands[1].Value)
+	left := s.resolve(instruction.Operands[0].Value)
+	right := s.resolve(instruction.Operands[1].Value)
 	leftCanary := s.isCanary(left)
 	rightCanary := s.isCanary(right)
 	if !leftCanary && !rightCanary {
@@ -394,7 +625,7 @@ func (s *canaryState) isCanaryCompare(instruction core.Instruction) bool {
 	if leftCanary && rightCanary {
 		return true
 	}
-	// One side is the TLS canary. The other side is the reloaded stack value;
+	// One side is the canary. The other side is the reloaded stack value;
 	// accept any load so a different addressing form for the same slot does not
 	// hide the check.
 	other := left
@@ -405,7 +636,7 @@ func (s *canaryState) isCanaryCompare(instruction core.Instruction) bool {
 }
 
 func (s *canaryState) isLoadResult(id core.ValueID) bool {
-	instruction, ok := s.defs[id]
+	instruction, ok := s.defs[s.resolve(id)]
 	return ok && instruction.Kind == core.OpLoad
 }
 
@@ -773,7 +1004,7 @@ func (s *canaryState) markRemoved(block, index int) {
 }
 
 func (s *canaryState) isCanary(id core.ValueID) bool {
-	resolved := s.trace(id)
+	resolved := s.resolve(id)
 	return s.canary[resolved] || s.tlsLoads[resolved] || s.reloads[resolved]
 }
 

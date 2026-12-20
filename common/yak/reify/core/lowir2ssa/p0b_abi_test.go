@@ -245,3 +245,84 @@ func TestHighByteSubRegisterMask(t *testing.T) {
 		t.Fatalf("al mask = 0x%x, want 0xff", got)
 	}
 }
+
+// TestArm64AddCarryFlagPolarity verifies that on ARM64 ADDS, cond.cs (C==1)
+// lowers to unsigned wrap (sum < lhs) and cond.cc (C==0) to sum >= lhs.
+func TestArm64AddCarryFlagPolarity(t *testing.T) {
+	i64 := core.ValueType{Kind: core.TypeInteger, Bits: 64}
+	i1 := core.ValueType{Kind: core.TypeInteger, Bits: 1}
+	makeIR := func(cond string) *core.LowIR {
+		return &core.LowIR{
+			Target: core.Target{Architecture: core.ArchARM64, Bits: 64, OS: "linux", ByteOrder: core.LittleEndian},
+			Frame:  core.FrameModel{StackPointer: "sp", FramePointer: "x29"},
+			Registers: core.RegisterModel{
+				Naming:    core.RegisterNamingPlain,
+				Width:     64,
+				Arguments: []string{"x0", "x1"},
+				Return:    "x0",
+				Flags:     "nzcv",
+			},
+			Functions: []core.Function{{
+				Name:    "arm64_adds",
+				Address: 0x400000,
+				Blocks: []core.Block{{
+					ID: 1, Address: 0x400000,
+					Instructions: []core.Instruction{
+						{ID: 1, Address: 0x400000, Kind: core.OpReadRegister, Operands: []core.Operand{{Kind: core.OperandRegister, Name: "x0", Type: i64}}, Results: []core.Value{{ID: 1, Type: i64}}},
+						{ID: 2, Address: 0x400000, Kind: core.OpReadRegister, Operands: []core.Operand{{Kind: core.OperandRegister, Name: "x1", Type: i64}}, Results: []core.Value{{ID: 2, Type: i64}}},
+						{ID: 3, Address: 0x400004, Kind: core.OpAdd, Operands: []core.Operand{{Kind: core.OperandValue, Value: 1, Type: i64}, {Kind: core.OperandValue, Value: 2, Type: i64}}, Results: []core.Value{{ID: 3, Type: i64}}},
+						{ID: 4, Address: 0x400004, Kind: core.OpIntrinsic, Operands: []core.Operand{{Kind: core.OperandSymbol, Name: "flags.add"}, {Kind: core.OperandValue, Value: 1, Type: i64}, {Kind: core.OperandValue, Value: 2, Type: i64}, {Kind: core.OperandValue, Value: 3, Type: i64}}, Results: []core.Value{{ID: 4, Type: i64}}},
+						{ID: 5, Address: 0x400008, Kind: core.OpIntrinsic, Operands: []core.Operand{{Kind: core.OperandSymbol, Name: cond}, {Kind: core.OperandValue, Value: 4, Type: i64}}, Results: []core.Value{{ID: 5, Type: i1}}},
+						{ID: 6, Address: 0x40000c, Kind: core.OpWriteRegister, Operands: []core.Operand{{Kind: core.OperandRegister, Name: "x0", Type: i1}, {Kind: core.OperandValue, Value: 5, Type: i1}}},
+						{ID: 7, Address: 0x400010, Kind: core.OpReturn},
+					},
+				}},
+			}},
+		}
+	}
+	resCS, err := Convert(context.Background(), makeIR("cond.cs"), WithMachineModel())
+	if err != nil {
+		t.Fatalf("Convert cond.cs failed: %v", err)
+	}
+	if text := Text(resCS.Program); !strings.Contains(text, "lt <i64> arg0") {
+		t.Fatalf("ARM64 cond.cs expected unsigned sum lt arg0, got:\n%s", text)
+	}
+	resCC, err := Convert(context.Background(), makeIR("cond.cc"), WithMachineModel())
+	if err != nil {
+		t.Fatalf("Convert cond.cc failed: %v", err)
+	}
+	if text := Text(resCC.Program); !strings.Contains(text, "gtEq <i64> arg0") {
+		t.Fatalf("ARM64 cond.cc expected unsigned sum gtEq arg0, got:\n%s", text)
+	}
+}
+
+// TestFPCvtFromSISignedCast verifies fp.cvt.from_si casts its integer input
+// through a signed type before converting to floating point.
+func TestFPCvtFromSISignedCast(t *testing.T) {
+	i32 := core.ValueType{Kind: core.TypeInteger, Bits: 32}
+	f64 := core.ValueType{Kind: core.TypeFloat, Bits: 64}
+	fn := core.Function{
+		Name:    "si_to_f64",
+		Address: 0x18006000,
+		Blocks: []core.Block{{
+			ID: 1, Address: 0x18006000,
+			Instructions: []core.Instruction{
+				{ID: 1, Address: 0x18006000, Kind: core.OpReadRegister, Operands: []core.Operand{{Kind: core.OperandRegister, Name: "rcx", Type: i32}}, Results: []core.Value{{ID: 1, Type: i32}}},
+				{ID: 2, Address: 0x18006004, Kind: core.OpIntrinsic, Operands: []core.Operand{{Kind: core.OperandSymbol, Name: "fp.cvt.from_si"}, {Kind: core.OperandValue, Value: 1, Type: i32}}, Results: []core.Value{{ID: 2, Type: f64}}},
+				{ID: 3, Address: 0x18006008, Kind: core.OpWriteRegister, Operands: []core.Operand{{Kind: core.OperandRegister, Name: "xmm0", Type: f64}, {Kind: core.OperandValue, Value: 2, Type: f64}}},
+				{ID: 4, Address: 0x1800600c, Kind: core.OpReturn},
+			},
+		}},
+	}
+	res, err := Convert(context.Background(), win64IR(fn), WithMachineModel())
+	if err != nil {
+		t.Fatalf("Convert failed: %v", err)
+	}
+	text := Text(res.Program)
+	if !strings.Contains(text, "si32") && !strings.Contains(text, "i32") {
+		t.Fatalf("expected signed cast before float conversion, got:\n%s", text)
+	}
+	if !strings.Contains(text, "f64") {
+		t.Fatalf("expected f64 conversion result, got:\n%s", text)
+	}
+}

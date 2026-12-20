@@ -593,3 +593,126 @@ func TestMIPS32NegativeFrameOffsetStaysBounded(t *testing.T) {
 		t.Fatalf("expected bounded __reify_frame_1:\n%s", out.Text)
 	}
 }
+
+func TestRV64Unsigned32ParamSignExtendAndLibcShimAndVecBinop(t *testing.T) {
+	// 1. RV64 uint32_t DWARF param sign-extends when SSA param is 64-bit.
+	rvLowIR := strings.Join([]string{
+		"target: linux/riscv64 (64-bit, little-endian)",
+		"frame: sp=sp fp=s0 link=ra saved=s0,ra growth=-1",
+		"registers: naming=plain width=64 args=a0,a1 return=a0",
+		"function f @ 0x10000",
+		"block b1 @ 0x10000",
+		"  0x10000  v1:i64 = read_register %a0 [read_register]",
+		"  0x10004  return v1",
+	}, "\n")
+	ir, err := lowirtext.Parse(rvLowIR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := lowir2ssa.Convert(context.Background(), ir, lowir2ssa.WithMachineModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fn, _ := res.Program.Funcs.Get("f")
+	if fn == nil || len(fn.Params) == 0 {
+		t.Fatal("expected converted function f with a0 param")
+	}
+	pVal, _ := fn.GetValueById(fn.Params[0])
+	param, ok := pVal.(*ssa.Parameter)
+	if !ok {
+		t.Fatalf("expected *ssa.Parameter, got %T", pVal)
+	}
+	e := &ssaEmitter{
+		program:    res.Program,
+		fn:         fn,
+		p:          &platform{arch: core.ArchRISCV64, pointerSize: 8},
+		model:      &Model{HasDWARF: true},
+		params:     []*Local{{Name: "op", Type: &CType{Kind: TypeUInt, Bits: 32, Size: 4}}},
+		paramNames: map[int64]string{param.GetId(): "op"},
+	}
+	if !e.needsSignExtend32Param("op", param) {
+		t.Fatal("expected needsSignExtend32Param=true for RV64 uint32_t DWARF param with i64 SSA param")
+	}
+	if got := e.operandExpression(param, 0); got != "((uint64_t)(int64_t)(int32_t)(op))" {
+		t.Fatalf("RV64 param expr = %q, want sign-extended 64-bit rvalue", got)
+	}
+
+	// 2. __libc_start_main keeps unprototyped K&R declaration even when callParams has args.
+	libcLowIR := strings.Join([]string{
+		"target: linux/amd64 (64-bit, little-endian)",
+		"frame: sp=rsp fp=rbp growth=-1",
+		"registers: naming=x86 width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+		"function caller @ 0x1000",
+		"block b1 @ 0x1000",
+		"  0x1000  v1:i64 = constant 0x0",
+		"  0x1000  call @__libc_start_main, v1 [call]",
+		"  0x1005  return",
+	}, "\n")
+	lIR, err := lowirtext.Parse(libcLowIR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lRes, err := lowir2ssa.Convert(context.Background(), lIR, lowir2ssa.WithMachineModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	eExt := &ssaEmitter{
+		program:    lRes.Program,
+		p:          &platform{arch: core.ArchAMD64, pointerSize: 8},
+		model:      &Model{},
+		selected:   map[string]bool{"caller": true},
+		callParams: map[string][]*Local{"__libc_start_main": {{Name: "p0", Type: unsignedType(8)}}},
+	}
+	eExt.externPrototypes()
+	if got := eExt.out.String(); !strings.Contains(got, "uint64_t __libc_start_main();") {
+		t.Fatalf("expected unprototyped __libc_start_main declaration, got:\n%s", got)
+	}
+
+	// 3. v128 compared with double extracts .f64[0] (not .u64[0]).
+	vecLowIR := strings.Join([]string{
+		"target: linux/amd64 (64-bit, little-endian)",
+		"frame: sp=rsp fp=rbp growth=-1",
+		"registers: naming=x86 width=64 args=rdi,rsi return=rax",
+		"function vcmp @ 0x1000",
+		"block b1 @ 0x1000",
+		"  0x1000  v1:f64 = read_register %xmm0 [read_register]",
+		"  0x1000  v2:i64 = read_register %rdi [read_register]",
+		"  0x1004  v3:f64 = intrinsic @fp.from_bits, v2",
+		"  0x1008  v4:i1 = intrinsic @fp.cmp.lt, v1, v3",
+		"  0x100c  return v4",
+	}, "\n")
+	vIR, err := lowirtext.Parse(vecLowIR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vRes, err := lowir2ssa.Convert(context.Background(), vIR, lowir2ssa.WithMachineModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	vFn, _ := vRes.Program.Funcs.Get("vcmp")
+	var cmpVal ssa.Value
+	for _, bid := range vFn.Blocks {
+		blk, _ := vFn.GetBasicBlockByID(bid)
+		for _, iid := range blk.Insts {
+			val, _ := vFn.GetValueById(iid)
+			if b, ok := ssa.ToBinOp(val); ok && b.Op == ssa.OpLt {
+				cmpVal = val
+			}
+		}
+	}
+	if cmpVal == nil {
+		t.Fatal("expected OpLt comparison in vcmp")
+	}
+	rhsVal, _ := vFn.GetValueById(cmpVal.(*ssa.BinOp).Y)
+	ev := &ssaEmitter{
+		program:    vRes.Program,
+		fn:         vFn,
+		p:          &platform{arch: core.ArchAMD64, pointerSize: 8},
+		model:      &Model{},
+		paramNames: map[int64]string{},
+	}
+	ev.setCachedType(rhsVal.GetId(), &CType{Kind: TypeVec128, Bits: 128, Size: 16})
+	if got := ev.operandExpression(cmpVal, 0); !strings.Contains(got, ".f64[0]") || strings.Contains(got, ".u64[0]") {
+		t.Fatalf("expected v128 vs double comparison to extract .f64[0], got %q", got)
+	}
+}
