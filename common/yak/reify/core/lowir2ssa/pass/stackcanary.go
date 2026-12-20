@@ -50,6 +50,12 @@ type instructionRef struct {
 	index int
 }
 
+type constAddrResult struct {
+	addr     uint64
+	ok       bool
+	visiting bool
+}
+
 type canaryState struct {
 	function *core.Function
 	facts    core.ArchFacts
@@ -59,27 +65,29 @@ type canaryState struct {
 	rewrites map[instructionRef]core.BlockID
 	fail     map[int]bool
 
-	tlsLoads  map[core.ValueID]bool
-	slots     map[string]bool
-	reloads   map[core.ValueID]bool
-	canary    map[core.ValueID]bool
-	registers map[string]core.ValueID
+	tlsLoads      map[core.ValueID]bool
+	slots         map[string]bool
+	reloads       map[core.ValueID]bool
+	canary        map[core.ValueID]bool
+	registers     map[string]core.ValueID
+	constAddrMemo map[core.ValueID]constAddrResult
 }
 
 func newCanaryState(function *core.Function, facts core.ArchFacts) *canaryState {
 	return &canaryState{
-		function:  function,
-		facts:     facts,
-		defs:      make(map[core.ValueID]core.Instruction),
-		aliases:   make(map[core.ValueID]core.ValueID),
-		removed:   make(map[instructionRef]bool),
-		rewrites:  make(map[instructionRef]core.BlockID),
-		fail:      make(map[int]bool),
-		tlsLoads:  make(map[core.ValueID]bool),
-		slots:     make(map[string]bool),
-		reloads:   make(map[core.ValueID]bool),
-		canary:    make(map[core.ValueID]bool),
-		registers: make(map[string]core.ValueID),
+		function:      function,
+		facts:         facts,
+		defs:          make(map[core.ValueID]core.Instruction),
+		aliases:       make(map[core.ValueID]core.ValueID),
+		removed:       make(map[instructionRef]bool),
+		rewrites:      make(map[instructionRef]core.BlockID),
+		fail:          make(map[int]bool),
+		tlsLoads:      make(map[core.ValueID]bool),
+		slots:         make(map[string]bool),
+		reloads:       make(map[core.ValueID]bool),
+		canary:        make(map[core.ValueID]bool),
+		registers:     make(map[string]core.ValueID),
+		constAddrMemo: make(map[core.ValueID]constAddrResult),
 	}
 }
 
@@ -239,6 +247,7 @@ func (s *canaryState) scanGlobal() bool {
 		cand.defs = s.defs
 		cand.aliases = s.aliases
 		cand.registers = s.registers
+		cand.constAddrMemo = s.constAddrMemo
 		for _, gl := range loads {
 			cand.tlsLoads[gl.id] = true
 			cand.canary[gl.id] = true
@@ -320,40 +329,56 @@ func (s *canaryState) constAddress(id core.ValueID) (uint64, bool) {
 }
 
 func (s *canaryState) constAddressDepth(id core.ValueID, depth int) (uint64, bool) {
+	id = s.resolve(id)
+	if s.constAddrMemo != nil {
+		if entry, found := s.constAddrMemo[id]; found {
+			if entry.visiting {
+				return 0, false
+			}
+			return entry.addr, entry.ok
+		}
+	}
 	if depth > 16 {
 		return 0, false
 	}
-	id = s.resolve(id)
 	inst, ok := s.defs[id]
 	if !ok {
+		if s.constAddrMemo != nil {
+			s.constAddrMemo[id] = constAddrResult{}
+		}
 		return 0, false
 	}
+	if s.constAddrMemo != nil {
+		s.constAddrMemo[id] = constAddrResult{visiting: true}
+	}
+	var addr uint64
+	var valid bool
 	switch inst.Kind {
 	case core.OpConstant:
-		if len(inst.Operands) == 0 {
-			return 0, false
+		if len(inst.Operands) > 0 {
+			addr, valid = literalUint64(inst.Operands[0].Literal), true
 		}
-		return literalUint64(inst.Operands[0].Literal), true
 	case core.OpCopy, core.OpSignExtend, core.OpZeroExtend:
-		if len(inst.Operands) == 0 || inst.Operands[0].Kind != core.OperandValue {
-			return 0, false
+		if len(inst.Operands) > 0 && inst.Operands[0].Kind == core.OperandValue {
+			addr, valid = s.constAddressDepth(inst.Operands[0].Value, depth+1)
 		}
-		return s.constAddressDepth(inst.Operands[0].Value, depth+1)
 	case core.OpAdd, core.OpSub:
-		if len(inst.Operands) < 2 || inst.Operands[0].Kind != core.OperandValue || inst.Operands[1].Kind != core.OperandValue {
-			return 0, false
+		if len(inst.Operands) >= 2 && inst.Operands[0].Kind == core.OperandValue && inst.Operands[1].Kind == core.OperandValue {
+			l, okL := s.constAddressDepth(inst.Operands[0].Value, depth+1)
+			r, okR := s.constAddressDepth(inst.Operands[1].Value, depth+1)
+			if okL && okR {
+				if inst.Kind == core.OpAdd {
+					addr, valid = l+r, true
+				} else {
+					addr, valid = l-r, true
+				}
+			}
 		}
-		l, okL := s.constAddressDepth(inst.Operands[0].Value, depth+1)
-		r, okR := s.constAddressDepth(inst.Operands[1].Value, depth+1)
-		if !okL || !okR {
-			return 0, false
-		}
-		if inst.Kind == core.OpAdd {
-			return l + r, true
-		}
-		return l - r, true
 	}
-	return 0, false
+	if s.constAddrMemo != nil {
+		s.constAddrMemo[id] = constAddrResult{addr: addr, ok: valid}
+	}
+	return addr, valid
 }
 
 func (s *canaryState) scanDirectChecks() bool {
