@@ -87,6 +87,47 @@ func canUseSelectPredicate(ins instruction) bool {
 	return ok && dst != "" && dst != "pc"
 }
 
+func modifiesPredicateFlags(ins instruction) bool {
+	if setsFlags(ins) {
+		return true
+	}
+	switch baseOp(ins.inst.Op) {
+	case armasm.CMP, armasm.CMN, armasm.TST, armasm.TEQ, armasm.BL, armasm.BLX, armasm.BX:
+		return true
+	}
+	return false
+}
+
+func isPredicateRunTerminator(ins instruction) bool {
+	base := baseOp(ins.inst.Op)
+	switch base {
+	case armasm.B, armasm.BL, armasm.BLX, armasm.BX, armasm.SVC, armasm.BKPT, armasm.UNDEF:
+		return true
+	case armasm.POP:
+		if a := args(ins); len(a) > 0 {
+			if list, ok := a[0].(armasm.RegList); ok && list&(1<<15) != 0 {
+				return true
+			}
+		}
+	case armasm.LDM, armasm.LDMDA, armasm.LDMDB, armasm.LDMIB:
+		if a := args(ins); len(a) >= 2 {
+			if list, ok := a[1].(armasm.RegList); ok && list&(1<<15) != 0 {
+				return true
+			}
+		}
+	}
+	if a := args(ins); len(a) > 0 {
+		if dst, _, ok := argRegister(a[0]); ok && dst == "pc" {
+			return true
+		}
+	}
+	return false
+}
+
+func isThumbIT(ins instruction) bool {
+	return ins.thumb && baseOp(ins.inst.Op) == armasm.NOP && strings.HasPrefix(ins.text, "it")
+}
+
 func liftFunction(body function, id core.FunctionID, blockIDs map[uint64]core.BlockID, diagnostics *diagnostics) core.Function {
 	result := core.Function{
 		ID:      id,
@@ -114,14 +155,25 @@ func liftFunction(body function, id core.FunctionID, blockIDs map[uint64]core.Bl
 				// into the fallthrough path.
 				runEnd := pos
 				hasNonSelect := !canUseSelectPredicate(ins)
-				if !hasNonSelect {
+				if !isPredicateRunTerminator(ins) {
+					prevNonIT := ins
 					for nextPos := pos + 1; nextPos < len(current.instructions); nextPos++ {
-						if insPredicate(current.instructions[nextPos]) != code {
+						nextIns := current.instructions[nextPos]
+						if isThumbIT(nextIns) {
+							continue
+						}
+						if insPredicate(nextIns) != code {
+							break
+						}
+						if modifiesPredicateFlags(prevNonIT) {
 							break
 						}
 						runEnd = nextPos
-						if !canUseSelectPredicate(current.instructions[nextPos]) {
+						prevNonIT = nextIns
+						if !canUseSelectPredicate(nextIns) {
 							hasNonSelect = true
+						}
+						if isPredicateRunTerminator(nextIns) {
 							break
 						}
 					}
@@ -246,7 +298,7 @@ func (l *lifter) lift(ins instruction) {
 		armasm.SMLAWB, armasm.SMLAWT, armasm.SMLALBB, armasm.SMLALBT,
 		armasm.SMLALTB, armasm.SMLALTT, armasm.SMLAD, armasm.SMLAD_X,
 		armasm.SMLSD, armasm.SMLSD_X, armasm.SMLALD, armasm.SMLALD_X,
-		armasm.SMLSLD, armasm.SMLSLD_X, armasm.SMMLA, armasm.SMMLS, armasm.SMMUL,
+		armasm.SMLSLD, armasm.SMLSLD_X, armasm.SMMLA, armasm.SMMLA_R, armasm.SMMLS, armasm.SMMLS_R, armasm.SMMUL, armasm.SMMUL_R,
 		armasm.SMULBB, armasm.SMULBT, armasm.SMULTB, armasm.SMULTT,
 		armasm.SMULWB, armasm.SMULWT, armasm.SMUAD, armasm.SMUAD_X,
 		armasm.SMUSD, armasm.SMUSD_X:
@@ -508,8 +560,8 @@ func (l *lifter) pointerConstant(address, value uint64) core.ValueID {
 	return result.ID
 }
 
-// pcValue returns the address a read of the program counter delivers. A Thumb
-// instruction is two or four bytes wide and the base is word aligned.
+// pcValue returns the word-aligned address a PC-relative load or ADR reads.
+// A Thumb instruction is two or four bytes wide and the base is word aligned.
 func (l *lifter) pcValue(address uint64) uint64 {
 	if l.pcThumb {
 		return (l.pcAddress + 4) &^ 3
@@ -517,9 +569,18 @@ func (l *lifter) pcValue(address uint64) uint64 {
 	return l.pcAddress + 8
 }
 
+// pcUnalignedValue returns the unaligned architectural PC read by non-literal
+// Thumb instructions such as ADD Rd, PC, ADD Rd, Rn, PC, and MOV Rd, PC.
+func (l *lifter) pcUnalignedValue() uint64 {
+	if l.pcThumb {
+		return l.pcAddress + 4
+	}
+	return l.pcAddress + 8
+}
+
 func (l *lifter) readRegister(address uint64, name string, bits uint16) core.ValueID {
 	if name == "pc" {
-		return l.pointerConstant(address, l.pcValue(address))
+		return l.pointerConstant(address, l.pcUnalignedValue())
 	}
 	result := l.newValue(core.TypeInteger, bits)
 	l.emit(core.OpReadRegister, []core.Operand{registerOperand(name, bits)}, []core.Value{result}, nil, core.EffectReadRegister, address)
@@ -589,7 +650,13 @@ func (l *lifter) addAddress(ins instruction, left, right core.ValueID) core.Valu
 }
 
 func (l *lifter) addressFromBase(ins instruction, base string, displacement int64) core.ValueID {
-	address := l.pointerFrom(ins.address, l.readRegister(ins.address, base, 32))
+	var address core.ValueID
+	if base == "pc" {
+		// PC-relative memory base (e.g. LDR [pc, #imm]) is word-aligned in Thumb.
+		address = l.pointerConstant(ins.address, l.pcValue(ins.address))
+	} else {
+		address = l.pointerFrom(ins.address, l.readRegister(ins.address, base, 32))
+	}
 	if displacement == 0 {
 		return address
 	}

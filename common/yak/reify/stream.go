@@ -1271,6 +1271,7 @@ func buildBaseConvertOptions(artifact *core.Artifact, settings Config, mode Mode
 	opts = append(opts,
 		lowir2ssa.WithConsumeIR(),
 		lowir2ssa.WithPointerReader(pointerReader(artifact)),
+		lowir2ssa.WithReadOnlyChecker(readOnlyChecker(artifact)),
 		lowir2ssa.WithLanguage(ssaconfig.C),
 	)
 	if mode == ModeSource {

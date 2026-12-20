@@ -39,7 +39,7 @@ type lifter struct {
 }
 
 func liftFunctions(profile Profile, target core.Target, functions []function, blockIDs map[uint64]core.BlockID, diagnostics *diagnostics) *core.LowIR {
-	ir := &core.LowIR{Target: target, Frame: profile.Frame(), Registers: profile.Registers()}
+	ir := &core.LowIR{Target: target, Frame: profile.Frame(), Registers: profile.Registers(), Canary: profile.Canary}
 	for index, body := range functions {
 		ir.Functions = append(ir.Functions, liftFunction(profile, body, core.FunctionID(index+1), blockIDs, diagnostics))
 	}
@@ -107,9 +107,10 @@ func (l *lifter) lift(ins instruction) {
 	// Position-independent code finds its own address with a branch to the next
 	// instruction and a read of the link register. The branch pushes the address;
 	// it is not a call.
-	if (name == "bcl" || name == "bcl+" || name == "bcla") && l.isPCIdiom(ins) {
+	if (name == "bcl" || name == "bcl+" || name == "bcla" || name == "bl") && l.isPCIdiom(ins) {
 		l.pushedPC = ins.address + 4
 		l.hasPushedPC = true
+		l.writeRegister(ins.address, "lr", l.profile.Bits, l.pointerConstant(ins.address, ins.address+4))
 		// The instruction is a block terminator even though it is not a branch to
 		// another function, so the block still needs its fallthrough edge.
 		if next, ok := l.blockIDs[ins.address+4]; ok {

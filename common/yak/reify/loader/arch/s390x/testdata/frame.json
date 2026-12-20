@@ -10,7 +10,7 @@
       "eb be f0 08 00 04 // lmg %r11, %r14, 8(%r15)",
       "07 fe // br %r14"
     ],
-    "frame_removed": 40,
+    "frame_removed": 38,
     "params": 5
   }
 ]

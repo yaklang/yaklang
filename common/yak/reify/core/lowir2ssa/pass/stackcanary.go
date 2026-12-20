@@ -1,6 +1,7 @@
 package pass
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -56,6 +57,13 @@ type constAddrResult struct {
 	visiting bool
 }
 
+type symLinearResult struct {
+	base     string
+	offset   int64
+	ok       bool
+	visiting bool
+}
+
 type canaryState struct {
 	function *core.Function
 	facts    core.ArchFacts
@@ -71,6 +79,7 @@ type canaryState struct {
 	canary        map[core.ValueID]bool
 	registers     map[string]core.ValueID
 	constAddrMemo map[core.ValueID]constAddrResult
+	symMemo       map[core.ValueID]symLinearResult
 }
 
 func newCanaryState(function *core.Function, facts core.ArchFacts) *canaryState {
@@ -88,6 +97,7 @@ func newCanaryState(function *core.Function, facts core.ArchFacts) *canaryState 
 		canary:        make(map[core.ValueID]bool),
 		registers:     make(map[string]core.ValueID),
 		constAddrMemo: make(map[core.ValueID]constAddrResult),
+		symMemo:       make(map[core.ValueID]symLinearResult),
 	}
 }
 
@@ -196,24 +206,62 @@ func (s *canaryState) scanGlobal() bool {
 		}
 	}
 	s.scanRegisters()
-	// Collect constant addresses that are written anywhere; a real stack-guard
-	// symbol is read-only from the perspective of ordinary functions.
-	writtenAddrs := make(map[uint64]bool)
+	// Collect single-writer block-0 stack slots so GOT-indirect guards (e.g.
+	// MIPS64 -O0 spilling gp to 16(fp) in the prologue and reloading in the
+	// epilogue) resolve back to the same symbolic non-frame address.
+	slotWriteCount := make(map[string]int)
+	block0SlotVal := make(map[string]core.ValueID)
+	for blockIndex := range s.function.Blocks {
+		for _, inst := range s.function.Blocks[blockIndex].Instructions {
+			if inst.Kind != core.OpStore || len(inst.Operands) < 2 || inst.Operands[0].Kind != core.OperandValue || inst.Operands[1].Kind != core.OperandValue {
+				continue
+			}
+			key := s.addressKey(inst.Operands[0].Value)
+			if key == "" {
+				continue
+			}
+			slotWriteCount[key]++
+			if blockIndex == 0 {
+				block0SlotVal[key] = inst.Operands[1].Value
+			}
+		}
+	}
+	singleBlock0Slots := make(map[string]core.ValueID, len(block0SlotVal))
+	for key, val := range block0SlotVal {
+		if slotWriteCount[key] == 1 {
+			singleBlock0Slots[key] = val
+		}
+	}
+	// Collect constant and symbolic addresses that are written anywhere; a real
+	// stack-guard symbol is read-only from the perspective of ordinary functions.
+	writtenKeys := make(map[string]bool)
+	loadKey := func(ptr core.ValueID) string {
+		if addr, ok := s.constAddress(ptr); ok {
+			if addr == 0 {
+				return ""
+			}
+			return fmt.Sprintf("const:0x%x", addr)
+		}
+		if symKey := s.symbolicGlobalKey(ptr, singleBlock0Slots); symKey != "" {
+			return "sym:" + symKey
+		}
+		return ""
+	}
 	for blockIndex := range s.function.Blocks {
 		for _, inst := range s.function.Blocks[blockIndex].Instructions {
 			if inst.Kind == core.OpStore && len(inst.Operands) >= 1 && inst.Operands[0].Kind == core.OperandValue {
-				if addr, ok := s.constAddress(inst.Operands[0].Value); ok && addr != 0 {
-					writtenAddrs[addr] = true
+				if key := loadKey(inst.Operands[0].Value); key != "" {
+					writtenKeys[key] = true
 				}
 			}
 		}
 	}
-	// Group OpLoad results by constant global address, noting prologue loads.
+	// Group OpLoad results by constant or symbolic global address, noting prologue loads.
 	type guardLoad struct {
 		id    core.ValueID
 		block int
 	}
-	loadsByAddr := make(map[uint64][]guardLoad)
+	loadsByKey := make(map[string][]guardLoad)
 	for blockIndex := range s.function.Blocks {
 		for _, inst := range s.function.Blocks[blockIndex].Instructions {
 			if inst.Kind != core.OpLoad || len(inst.Operands) == 0 || len(inst.Results) == 0 {
@@ -222,14 +270,14 @@ func (s *canaryState) scanGlobal() bool {
 			if inst.Operands[0].Kind != core.OperandValue {
 				continue
 			}
-			addr, ok := s.constAddress(inst.Operands[0].Value)
-			if !ok || addr == 0 || writtenAddrs[addr] {
+			key := loadKey(inst.Operands[0].Value)
+			if key == "" || writtenKeys[key] {
 				continue
 			}
-			loadsByAddr[addr] = append(loadsByAddr[addr], guardLoad{id: inst.Results[0].ID, block: blockIndex})
+			loadsByKey[key] = append(loadsByKey[key], guardLoad{id: inst.Results[0].ID, block: blockIndex})
 		}
 	}
-	for addr, loads := range loadsByAddr {
+	for key, loads := range loadsByKey {
 		if len(loads) < 2 {
 			continue
 		}
@@ -248,6 +296,7 @@ func (s *canaryState) scanGlobal() bool {
 		cand.aliases = s.aliases
 		cand.registers = s.registers
 		cand.constAddrMemo = s.constAddrMemo
+		cand.symMemo = s.symMemo
 		for _, gl := range loads {
 			cand.tlsLoads[gl.id] = true
 			cand.canary[gl.id] = true
@@ -317,11 +366,157 @@ func (s *canaryState) scanGlobal() bool {
 		if !strong || len(cand.rewrites) == 0 {
 			continue
 		}
-		_ = addr
+		_ = key
 		*s = *cand
 		return true
 	}
 	return false
+}
+
+func (s *canaryState) isFrameBaseRegister(name string) bool {
+	canon := registerViewFor(s.facts, name, 0).canonical
+	if canon == "" {
+		return true
+	}
+	if sp := registerViewFor(s.facts, s.facts.Frame.StackPointer, 0).canonical; sp != "" && canon == sp {
+		return true
+	}
+	if fp := registerViewFor(s.facts, s.facts.Frame.FramePointer, 0).canonical; fp != "" && canon == fp {
+		return true
+	}
+	switch canon {
+	case "sp", "fp", "rsp", "rbp", "esp", "ebp":
+		return true
+	}
+	return false
+}
+
+func (s *canaryState) symbolicGlobalKey(id core.ValueID, singleBlock0Slots map[string]core.ValueID) string {
+	base, offset, ok := s.symbolicLinearKey(id, 0, singleBlock0Slots)
+	if !ok || base == "" {
+		return ""
+	}
+	if offset == 0 {
+		return base
+	}
+	if offset < 0 {
+		return fmt.Sprintf("%s-0x%x", base, uint64(-offset))
+	}
+	return fmt.Sprintf("%s+0x%x", base, uint64(offset))
+}
+
+func (s *canaryState) symbolicLinearKey(id core.ValueID, depth int, singleBlock0Slots map[string]core.ValueID) (base string, off int64, valid bool) {
+	id = s.resolve(id)
+	if id == 0 {
+		return "", 0, false
+	}
+	if s.symMemo != nil {
+		if entry, found := s.symMemo[id]; found {
+			if entry.visiting {
+				return "", 0, false
+			}
+			return entry.base, entry.offset, entry.ok
+		}
+	}
+	if depth > 20 {
+		return "", 0, false
+	}
+	inst, ok := s.defs[id]
+	if !ok {
+		if s.symMemo != nil {
+			s.symMemo[id] = symLinearResult{}
+		}
+		return "", 0, false
+	}
+	if s.symMemo != nil {
+		s.symMemo[id] = symLinearResult{visiting: true}
+		defer func() {
+			s.symMemo[id] = symLinearResult{base: base, offset: off, ok: valid}
+		}()
+	}
+	switch inst.Kind {
+	case core.OpConstant:
+		if len(inst.Operands) == 0 {
+			return "", 0, false
+		}
+		return "", int64(literalUint64(inst.Operands[0].Literal)), true
+	case core.OpCopy, core.OpZeroExtend, core.OpTruncate:
+		if len(inst.Operands) == 0 || inst.Operands[0].Kind != core.OperandValue {
+			return "", 0, false
+		}
+		return s.symbolicLinearKey(inst.Operands[0].Value, depth+1, singleBlock0Slots)
+	case core.OpSignExtend:
+		if len(inst.Operands) == 0 || inst.Operands[0].Kind != core.OperandValue {
+			return "", 0, false
+		}
+		b, o, ok := s.symbolicLinearKey(inst.Operands[0].Value, depth+1, singleBlock0Slots)
+		if !ok {
+			return "", 0, false
+		}
+		if b == "" {
+			if srcBits := inst.Operands[0].Type.Bits; srcBits > 0 && srcBits < 64 {
+				shift := 64 - srcBits
+				o = (o << shift) >> shift
+			}
+		}
+		return b, o, true
+	case core.OpAdd, core.OpSub:
+		if len(inst.Operands) < 2 || inst.Operands[0].Kind != core.OperandValue || inst.Operands[1].Kind != core.OperandValue {
+			return "", 0, false
+		}
+		lb, lo, okL := s.symbolicLinearKey(inst.Operands[0].Value, depth+1, singleBlock0Slots)
+		rb, ro, okR := s.symbolicLinearKey(inst.Operands[1].Value, depth+1, singleBlock0Slots)
+		if !okL || !okR {
+			return "", 0, false
+		}
+		if inst.Kind == core.OpAdd {
+			if lb == "" {
+				return rb, lo + ro, true
+			}
+			if rb == "" {
+				return lb, lo + ro, true
+			}
+			return "", 0, false
+		}
+		if rb == "" {
+			return lb, lo - ro, true
+		}
+		return "", 0, false
+	case core.OpReadRegister:
+		if len(inst.Operands) == 0 || inst.Operands[0].Kind != core.OperandRegister {
+			return "", 0, false
+		}
+		if s.isFrameBaseRegister(inst.Operands[0].Name) {
+			return "", 0, false
+		}
+		canon := registerViewFor(s.facts, inst.Operands[0].Name, 0).canonical
+		if canon == "" {
+			return "", 0, false
+		}
+		return "reg:" + canon, 0, true
+	case core.OpLoad:
+		if len(inst.Operands) == 0 || inst.Operands[0].Kind != core.OperandValue {
+			return "", 0, false
+		}
+		if slotKey := s.addressKey(inst.Operands[0].Value); slotKey != "" {
+			if spilled, found := singleBlock0Slots[slotKey]; found {
+				return s.symbolicLinearKey(spilled, depth+1, singleBlock0Slots)
+			}
+		}
+		innerBase, innerOff, innerOK := s.symbolicLinearKey(inst.Operands[0].Value, depth+1, singleBlock0Slots)
+		if !innerOK || innerBase == "" {
+			return "", 0, false
+		}
+		inner := innerBase
+		if innerOff < 0 {
+			inner = fmt.Sprintf("%s-0x%x", innerBase, uint64(-innerOff))
+		} else if innerOff > 0 {
+			inner = fmt.Sprintf("%s+0x%x", innerBase, uint64(innerOff))
+		}
+		return "load(" + inner + ")", 0, true
+	default:
+		return "", 0, false
+	}
 }
 
 func (s *canaryState) constAddress(id core.ValueID) (uint64, bool) {
@@ -362,15 +557,35 @@ func (s *canaryState) constAddressDepth(id core.ValueID, depth int) (uint64, boo
 		if len(inst.Operands) > 0 && inst.Operands[0].Kind == core.OperandValue {
 			addr, valid = s.constAddressDepth(inst.Operands[0].Value, depth+1)
 		}
-	case core.OpAdd, core.OpSub:
+	case core.OpAdd, core.OpSub, core.OpAnd, core.OpOr, core.OpShl, core.OpLShr, core.OpXor:
 		if len(inst.Operands) >= 2 && inst.Operands[0].Kind == core.OperandValue && inst.Operands[1].Kind == core.OperandValue {
 			l, okL := s.constAddressDepth(inst.Operands[0].Value, depth+1)
 			r, okR := s.constAddressDepth(inst.Operands[1].Value, depth+1)
 			if okL && okR {
-				if inst.Kind == core.OpAdd {
+				switch inst.Kind {
+				case core.OpAdd:
 					addr, valid = l+r, true
-				} else {
+				case core.OpSub:
 					addr, valid = l-r, true
+				case core.OpAnd:
+					addr, valid = l&r, true
+				case core.OpOr:
+					addr, valid = l|r, true
+				case core.OpXor:
+					addr, valid = l^r, true
+				case core.OpShl:
+					if r < 64 {
+						addr, valid = l<<r, true
+					}
+				case core.OpLShr:
+					if r < 64 {
+						addr, valid = l>>r, true
+					}
+				}
+				if valid && len(inst.Results) > 0 {
+					if bits := inst.Results[0].Type.Bits; bits > 0 && bits < 64 {
+						addr &= (uint64(1) << bits) - 1
+					}
 				}
 			}
 		}

@@ -2,6 +2,7 @@ package lowir2ssa
 
 import (
 	"math"
+	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/ssa"
@@ -76,12 +77,37 @@ func (c *converter) hasOverlappingWrite(desc addrDesc, key string) bool {
 // or a provably covering wider interval on the same base object/version.
 func (c *converter) findCoveringValidSlot(key string, readDesc addrDesc, readBytes int64) (string, ssa.Value, int64, int64, bool) {
 	if c.memoryValidAt(key) {
-		if val := c.memorySlotValue(key, c.memory[c.memoryNames[key]]); val != nil {
-			sw := c.getMemorySlotWidth(key)
-			if sw <= 0 {
-				sw = ssa.ComputeTypeByteWidth(val.GetType())
+		var iv slotInterval
+		if c.indexedMemory {
+			if e, ok := c.curMemSnap.lookup(key); ok && e.valid {
+				iv = e.interval
 			}
-			return key, val, sw, 0, true
+		} else {
+			iv = c.memorySlotInterval[key]
+		}
+		exactMatch := false
+		if iv.known || readDesc.Known {
+			if iv.known && readDesc.Known &&
+				iv.space == readDesc.Space &&
+				iv.base == readDesc.ObjectID &&
+				iv.baseVersion == readDesc.BaseVersion {
+				if readDesc.Space == addrSpaceConstant {
+					exactMatch = iv.ustart == readDesc.UOffset
+				} else {
+					exactMatch = iv.start == readDesc.Offset
+				}
+			}
+		} else if !strings.Contains(key, "reg:") {
+			exactMatch = true
+		}
+		if exactMatch {
+			if val := c.memorySlotValue(key, c.memory[c.memoryNames[key]]); val != nil {
+				sw := c.getMemorySlotWidth(key)
+				if sw <= 0 {
+					sw = ssa.ComputeTypeByteWidth(val.GetType())
+				}
+				return key, val, sw, 0, true
+			}
 		}
 	}
 	if !readDesc.Known || readBytes <= 0 {
@@ -254,7 +280,7 @@ func (c *converter) hasOverlappingStackArgWrite(desc addrDesc, key string) bool 
 			for _, eff := range effs {
 				switch eff.Kind {
 				case memEffStore, memEffVecStore:
-					if eff.Desc.Space == addrSpaceFrame && eff.Desc.Known && addrIntervalsAlias(eff.Desc, desc) != aliasNo {
+					if eff.Desc.Space == addrSpaceFrame && eff.Desc.Known && eff.Desc.ObjectID == desc.ObjectID && eff.Desc.BaseVersion == desc.BaseVersion && addrIntervalsAlias(eff.Desc, desc) != aliasNo {
 						return true
 					}
 				}
@@ -333,7 +359,8 @@ func (c *converter) decideLoadForward(instruction core.Instruction, address core
 	// overwritten the addressed entry (D5).
 	if c.pointerAt != nil && len(instruction.Results) == 1 {
 		if addr, ok := c.constantAddress(address.Value); ok {
-			if !c.hasOverlappingWrite(readDesc, key) {
+			isRO := c.readOnlyAt != nil && c.readOnlyAt(addr)
+			if isRO || !c.hasOverlappingWrite(readDesc, key) {
 				bits := resType.Bits
 				if bits == 0 {
 					bits = c.facts.Registers.Width

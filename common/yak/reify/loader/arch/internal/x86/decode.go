@@ -39,6 +39,7 @@ type decodedProgram struct {
 	decodeErrors    map[uint64]string
 	decodeConflicts map[uint64]string
 	jumpOverThunks  map[uint64]pcThunkInfo
+	constRegJumps   map[uint64]uint64
 	jumpTables      map[uint64]resolvedJumpTable
 	regionBytes     []byte
 	regionStart     uint64
@@ -371,6 +372,7 @@ func decodeReachable(ctx context.Context, profile Profile, request core.ParseReq
 	decodeErrors := make(map[uint64]string)
 	decodeConflicts := make(map[uint64]string)
 	jumpOverThunks := make(map[uint64]pcThunkInfo)
+	constRegJumps := make(map[uint64]uint64)
 
 	isVisited := func(addr uint64) bool {
 		if useDense {
@@ -464,11 +466,20 @@ func decodeReachable(ctx context.Context, profile Profile, request core.ParseReq
 	}
 	var decoded []instruction
 	var jumpTables map[uint64]resolvedJumpTable
+	canDecodeAt := func(addr uint64) bool {
+		code := readSlice(addr, 15)
+		if len(code) == 0 {
+			return false
+		}
+		_, _, err := decodeInstruction(profile, code, addr)
+		return err == nil
+	}
 
 	steps := 0
 	for round := 0; round < 16; round++ {
 		for head := 0; head < len(worklist); head++ {
 			pc := worklist[head]
+			var recent []instruction
 			for cur := pc; cur >= start && cur < end; {
 				if steps&1023 == 0 && ctx != nil {
 					if err := ctx.Err(); err != nil {
@@ -533,6 +544,9 @@ func decodeReachable(ctx context.Context, profile Profile, request core.ParseReq
 						} else {
 							enqueue(t, true)
 						}
+					} else if t, ok := resolveConstRegJump(ins, recent, request.Relocations, start, end, canDecodeAt); ok {
+						constRegJumps[ins.address] = t
+						enqueue(t, true)
 					}
 					break
 				}
@@ -550,6 +564,10 @@ func decodeReachable(ctx context.Context, profile Profile, request core.ParseReq
 				}
 				if isTerminator(ins) {
 					break
+				}
+				recent = append(recent, ins)
+				if len(recent) > 16 {
+					recent = recent[len(recent)-16:]
 				}
 				cur = next
 			}
@@ -570,15 +588,7 @@ func decodeReachable(ctx context.Context, profile Profile, request core.ParseReq
 		if request.RawIndirectJumps {
 			break
 		}
-		canDecodeAt := func(addr uint64) bool {
-			code := readSlice(addr, 15)
-			if len(code) == 0 {
-				return false
-			}
-			_, _, err := decodeInstruction(profile, code, addr)
-			return err == nil
-		}
-		jumpTables = resolveJumpTables(decoded, profile, request.ReadMemory, start, end, canDecodeAt)
+		jumpTables = resolveJumpTables(decoded, profile, request.ReadMemory, request.Relocations, request.LookupRelocations, start, end, canDecodeAt)
 		added := 0
 		for _, jt := range jumpTables {
 			for _, t := range jt.targets {
@@ -622,6 +632,7 @@ func decodeReachable(ctx context.Context, profile Profile, request core.ParseReq
 		decodeErrors:    decodeErrors,
 		decodeConflicts: decodeConflicts,
 		jumpOverThunks:  jumpOverThunks,
+		constRegJumps:   constRegJumps,
 		jumpTables:      jumpTables,
 		regionBytes:     regionBytes,
 		regionStart:     start,
@@ -759,6 +770,8 @@ func buildFunctions(ctx context.Context, profile Profile, prog *decodedProgram, 
 		}
 		if ins.inst.Op == x86asm.JMP {
 			if target, ok := directTarget(ins); ok {
+				checkTarget(target, ins.address)
+			} else if target, ok := prog.constRegJumps[ins.address]; ok {
 				checkTarget(target, ins.address)
 			} else if jt, ok := prog.jumpTables[ins.address]; ok {
 				for _, target := range jt.targets {

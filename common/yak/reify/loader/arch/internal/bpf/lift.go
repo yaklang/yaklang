@@ -144,11 +144,19 @@ func Parse(ctx context.Context, dialect Dialect, req core.ParseRequest) (*core.P
 	blocks, blockIDs := buildBlocks(decoded, req.Address, regionEnd)
 	facts := Facts(dialect)
 
+	var relocs map[uint64]core.Relocation
+	if len(req.Relocations) > 0 {
+		relocs = make(map[uint64]core.Relocation, len(req.Relocations))
+		for _, r := range req.Relocations {
+			relocs[r.Address] = r
+		}
+	}
 	l := &lifter{
 		dialect:     dialect,
 		regionStart: req.Address,
 		regionEnd:   regionEnd,
 		blockIDs:    blockIDs,
+		relocs:      relocs,
 		diags:       diags,
 	}
 
@@ -212,6 +220,7 @@ type lifter struct {
 	regionStart uint64
 	regionEnd   uint64
 	blockIDs    map[uint64]core.BlockID
+	relocs      map[uint64]core.Relocation
 	diags       *diagCollector
 	nextVal     core.ValueID
 	curAddr     uint64
@@ -372,7 +381,11 @@ func (l *lifter) lift(ins instruction) {
 	switch cls {
 	case classLD:
 		if op == (classLD | sizeDW | modeIMM) {
-			v := l.constVal(ins.imm64, 64)
+			imm := ins.imm64
+			if rel, ok := l.relocs[ins.address]; ok && rel.IsResolved() {
+				imm = rel.Value
+			}
+			v := l.constVal(imm, 64)
 			l.writeReg(ins.dst, v)
 			return
 		}
@@ -608,6 +621,16 @@ func (l *lifter) liftJMP(ins instruction, is32 bool) {
 	// CALL / CALLX
 	if code == jmpCALL {
 		if !useReg {
+			if rel, ok := l.relocs[ins.address]; ok {
+				if rel.IsResolved() {
+					l.emit(core.OpCall, []core.Operand{addrOp(rel.Value)}, nil, nil, core.EffectCall, l.curAddr)
+					return
+				}
+				if rel.Symbol != "" {
+					l.emit(core.OpCall, []core.Operand{symOp(rel.Symbol)}, nil, nil, core.EffectCall, l.curAddr)
+					return
+				}
+			}
 			if target, ok := internalCallTarget(l.dialect, ins, l.regionStart, l.regionEnd); ok {
 				l.emit(core.OpCall, []core.Operand{addrOp(target)}, nil, nil, core.EffectCall, l.curAddr)
 				return

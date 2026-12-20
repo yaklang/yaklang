@@ -468,6 +468,12 @@ func (s *boundaryScanner) walkFunction(region *core.Region, start, limit uint64)
 		switch inst.Op {
 		case x86asm.CALL:
 			if target, ok := directX86Target(inst, address); ok {
+				if target > end && target-end <= 16 && target < limit && s.isIntraFuncPCThunkTarget(region, target) {
+					if existing := s.entries[target]; existing == nil || existing.priority > priorityCall {
+						work = append(work, target)
+						continue
+					}
+				}
 				if target < address || target > end {
 					s.calls = append(s.calls, target)
 				}
@@ -528,6 +534,28 @@ func directX86Target(inst x86asm.Inst, address uint64) (uint64, bool) {
 	default:
 		return 0, false
 	}
+}
+
+func (s *boundaryScanner) isIntraFuncPCThunkTarget(region *core.Region, target uint64) bool {
+	tIns, ok := s.decodeInRegion(region, target)
+	if !ok {
+		return false
+	}
+	if tIns.Op == x86asm.POP {
+		if _, okReg := tIns.Args[0].(x86asm.Reg); okReg {
+			return true
+		}
+	}
+	if tIns.Op == x86asm.MOV {
+		if _, okReg := tIns.Args[0].(x86asm.Reg); okReg && isStackTopMem(s.profile, tIns.Args[1]) {
+			if tIns2, ok2 := s.decodeInRegion(region, target+uint64(tIns.Len)); ok2 {
+				if isStackPopAdjust(s.profile, instruction{inst: tIns2}) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func (s *boundaryScanner) indirectGOTTarget(inst x86asm.Inst, address uint64) (uint64, bool) {

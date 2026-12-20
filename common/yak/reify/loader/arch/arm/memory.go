@@ -189,9 +189,28 @@ func (l *lifter) loadMultiple(ins instruction) {
 		return
 	}
 	pointer := l.addressFromBase(ins, base, displacement)
+	names := registerList(list)
 	cursor := pointer
+	baseOpCode := baseOp(ins.inst.Op)
+	writebackSub := false
+	switch baseOpCode {
+	case armasm.LDMIB:
+		cursor = l.addAddress(ins, pointer, l.constant(ins.address, 4, 32))
+	case armasm.LDMDA:
+		if len(names) > 1 {
+			off := l.constant(ins.address, uint64(4*(len(names)-1)), 32)
+			cursor = l.operation(ins, core.OpSub, []core.Operand{l.value(pointer), l.value(off)}, 32, core.EffectNone)
+		}
+		writebackSub = true
+	case armasm.LDMDB:
+		if len(names) > 0 {
+			off := l.constant(ins.address, uint64(4*len(names)), 32)
+			cursor = l.operation(ins, core.OpSub, []core.Operand{l.value(pointer), l.value(off)}, 32, core.EffectNone)
+		}
+		writebackSub = true
+	}
 	returns := false
-	for index, name := range registerList(list) {
+	for index, name := range names {
 		if index > 0 {
 			offset := l.constant(ins.address, 4, 32)
 			cursor = l.addAddress(ins, cursor, offset)
@@ -207,9 +226,9 @@ func (l *lifter) loadMultiple(ins instruction) {
 		l.writeRegister(ins.address, name, 32, value)
 	}
 	if memory.Mode == armasm.AddrLDM_WB {
-		count := l.constant(ins.address, uint64(4*len(registerList(list))), 32)
+		count := l.constant(ins.address, uint64(4*len(names)), 32)
 		kind := core.OpAdd
-		if baseOp(ins.inst.Op) == armasm.LDMDB {
+		if writebackSub {
 			kind = core.OpSub
 		}
 		updated := l.operation(ins, kind, []core.Operand{l.value(pointer), l.value(count)}, 32, core.EffectNone)
@@ -240,6 +259,24 @@ func (l *lifter) storeMultiple(ins instruction) {
 	pointer := l.addressFromBase(ins, base, displacement)
 	cursor := pointer
 	names := registerList(list)
+	baseOpCode := baseOp(ins.inst.Op)
+	writebackSub := false
+	switch baseOpCode {
+	case armasm.STMIB:
+		cursor = l.addAddress(ins, pointer, l.constant(ins.address, 4, 32))
+	case armasm.STMDA:
+		if len(names) > 1 {
+			off := l.constant(ins.address, uint64(4*(len(names)-1)), 32)
+			cursor = l.operation(ins, core.OpSub, []core.Operand{l.value(pointer), l.value(off)}, 32, core.EffectNone)
+		}
+		writebackSub = true
+	case armasm.STMDB:
+		if len(names) > 0 {
+			off := l.constant(ins.address, uint64(4*len(names)), 32)
+			cursor = l.operation(ins, core.OpSub, []core.Operand{l.value(pointer), l.value(off)}, 32, core.EffectNone)
+		}
+		writebackSub = true
+	}
 	for index, name := range names {
 		if index > 0 {
 			offset := l.constant(ins.address, 4, 32)
@@ -251,7 +288,7 @@ func (l *lifter) storeMultiple(ins instruction) {
 	if memory.Mode == armasm.AddrLDM_WB {
 		count := l.constant(ins.address, uint64(4*len(names)), 32)
 		kind := core.OpAdd
-		if baseOp(ins.inst.Op) == armasm.STMDB {
+		if writebackSub {
 			kind = core.OpSub
 		}
 		updated := l.operation(ins, kind, []core.Operand{l.value(pointer), l.value(count)}, 32, core.EffectNone)

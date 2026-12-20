@@ -21,13 +21,15 @@ const (
 type resolvedJumpTable struct {
 	jmpAddr       uint64
 	captureAddr   uint64
+	loadAddr      uint64
+	loadDst       x86asm.Reg
 	indexReg      x86asm.Reg
 	indexBits     uint16
 	targets       []uint64
 	defaultTarget uint64
 }
 
-func resolveJumpTables(decoded []instruction, profile Profile, readMem func(uint64, int) ([]byte, bool), regionStart, regionEnd uint64, canDecodeAt func(uint64) bool) map[uint64]resolvedJumpTable {
+func resolveJumpTables(decoded []instruction, profile Profile, readMem func(uint64, int) ([]byte, bool), relocs []core.Relocation, lookupRelocs func(uint64) []core.Relocation, regionStart, regionEnd uint64, canDecodeAt func(uint64) bool) map[uint64]resolvedJumpTable {
 	if readMem == nil || len(decoded) == 0 {
 		return nil
 	}
@@ -59,7 +61,7 @@ func resolveJumpTables(decoded []instruction, profile Profile, readMem func(uint
 		if _, direct := directTarget(ins); direct {
 			continue
 		}
-		jt, ok := matchJumpTableAt(decoded, i, profile, readMem, isCodeTarget)
+		jt, ok := matchJumpTableAt(decoded, i, profile, readMem, relocs, lookupRelocs, isCodeTarget)
 		if !ok {
 			continue
 		}
@@ -71,7 +73,7 @@ func resolveJumpTables(decoded []instruction, profile Profile, readMem func(uint
 	return tables
 }
 
-func matchJumpTableAt(decoded []instruction, jmpIdx int, profile Profile, readMem func(uint64, int) ([]byte, bool), isCodeTarget func(uint64) bool) (resolvedJumpTable, bool) {
+func matchJumpTableAt(decoded []instruction, jmpIdx int, profile Profile, readMem func(uint64, int) ([]byte, bool), relocs []core.Relocation, lookupRelocs func(uint64) []core.Relocation, isCodeTarget func(uint64) bool) (resolvedJumpTable, bool) {
 	jmpIns := decoded[jmpIdx]
 	jmpArgs := args(jmpIns)
 	if len(jmpArgs) != 1 {
@@ -80,7 +82,7 @@ func matchJumpTableAt(decoded []instruction, jmpIdx int, profile Profile, readMe
 
 	// Pattern 1: jmp [index*4 + tableAddr] (32-bit absolute) or jmp [index*8 + tableAddr] (64-bit absolute).
 	if mem, ok := jmpArgs[0].(x86asm.Mem); ok {
-		return matchDirectMemJumpTable(decoded, jmpIdx, jmpIns.address, mem, profile, readMem, isCodeTarget)
+		return matchDirectMemJumpTable(decoded, jmpIdx, jmpIns.address, mem, profile, readMem, relocs, lookupRelocs, isCodeTarget)
 	}
 
 	jmpReg, ok := jmpArgs[0].(x86asm.Reg)
@@ -93,19 +95,54 @@ func matchJumpTableAt(decoded []instruction, jmpIdx int, profile Profile, readMe
 	}
 
 	// Pattern 2 (x64 PIC): lea base, [rip+disp]; movsxd/mov off, [base+idx*4]; add jmpReg, other; jmp jmpReg
-	if jt, ok := matchPICJumpTable(decoded, jmpIdx, jmpCanon, profile, readMem, isCodeTarget); ok {
+	if jt, ok := matchPICJumpTable(decoded, jmpIdx, jmpCanon, profile, readMem, relocs, lookupRelocs, isCodeTarget); ok {
 		return jt, true
 	}
 
 	// Pattern 3 (indirect load): mov jmpReg, [idx*4 + tableAddr] / [base + idx*8]; jmp jmpReg
-	if jt, ok := matchIndirectLoadJumpTable(decoded, jmpIdx, jmpCanon, profile, readMem, isCodeTarget); ok {
+	if jt, ok := matchIndirectLoadJumpTable(decoded, jmpIdx, jmpCanon, profile, readMem, relocs, lookupRelocs, isCodeTarget); ok {
 		return jt, true
 	}
 
 	return resolvedJumpTable{}, false
 }
 
-func matchDirectMemJumpTable(decoded []instruction, jmpIdx int, captureAddr uint64, mem x86asm.Mem, profile Profile, readMem func(uint64, int) ([]byte, bool), isCodeTarget func(uint64) bool) (resolvedJumpTable, bool) {
+func relocAtAddr(relocs []core.Relocation, lookupRelocs func(uint64) []core.Relocation, addr uint64) (core.Relocation, bool) {
+	for i := len(relocs) - 1; i >= 0; i-- {
+		r := relocs[i]
+		if r.Address == addr && r.IsResolved() {
+			return r, true
+		}
+	}
+	if lookupRelocs != nil {
+		found := lookupRelocs(addr)
+		for i := len(found) - 1; i >= 0; i-- {
+			r := found[i]
+			if r.Address == addr && r.IsResolved() {
+				return r, true
+			}
+		}
+	}
+	return core.Relocation{}, false
+}
+
+func leaRIPTarget(ins instruction, mem x86asm.Mem, relocs []core.Relocation) uint64 {
+	nextPC := ins.address + uint64(ins.size)
+	for i := len(relocs) - 1; i >= 0; i-- {
+		r := relocs[i]
+		if r.Address >= ins.address && r.Address < nextPC && r.IsResolved() && r.Value != 0 {
+			switch r.Type {
+			case "R_X86_64_PC32", "R_X86_64_PC64", "R_X86_64_PLT32", "R_386_PC32":
+				return uint64(int64(r.Value) + int64(nextPC-r.Address))
+			default:
+				return r.Value
+			}
+		}
+	}
+	return uint64(int64(nextPC) + int64(int32(mem.Disp)))
+}
+
+func matchDirectMemJumpTable(decoded []instruction, jmpIdx int, captureAddr uint64, mem x86asm.Mem, profile Profile, readMem func(uint64, int) ([]byte, bool), relocs []core.Relocation, lookupRelocs func(uint64) []core.Relocation, isCodeTarget func(uint64) bool) (resolvedJumpTable, bool) {
 	if mem.Index == 0 {
 		return resolvedJumpTable{}, false
 	}
@@ -139,7 +176,7 @@ func matchDirectMemJumpTable(decoded []instruction, jmpIdx int, captureAddr uint
 					lmem, ok2 := la[1].(x86asm.Mem)
 					if ok1 && ok2 && canonicalX86Reg(ldst) == baseCanon && lmem.Index == 0 {
 						if lmem.Base == x86asm.RIP {
-							tableAddr = uint64(int64(leaIns.address+uint64(leaIns.size)) + lmem.Disp + mem.Disp)
+							tableAddr = uint64(int64(leaRIPTarget(leaIns, lmem, relocs)) + mem.Disp)
 							break
 						}
 						if lmem.Base == 0 && lmem.Disp > 0 {
@@ -158,7 +195,7 @@ func matchDirectMemJumpTable(decoded []instruction, jmpIdx int, captureAddr uint
 		}
 	}
 	bound, defTarget := findSwitchBound(decoded, jmpIdx, isCodeTarget)
-	targets := readAbsoluteTargets(tableAddr, elemSize, bound, readMem, isCodeTarget)
+	targets := readAbsoluteTargetsReloc(tableAddr, elemSize, bound, relocs, lookupRelocs, readMem, isCodeTarget)
 	if len(targets) < 2 {
 		return resolvedJumpTable{}, false
 	}
@@ -173,16 +210,19 @@ func matchDirectMemJumpTable(decoded []instruction, jmpIdx int, captureAddr uint
 	}, true
 }
 
-func matchPICJumpTable(decoded []instruction, jmpIdx int, jmpCanon string, profile Profile, readMem func(uint64, int) ([]byte, bool), isCodeTarget func(uint64) bool) (resolvedJumpTable, bool) {
+func matchPICJumpTable(decoded []instruction, jmpIdx int, jmpCanon string, profile Profile, readMem func(uint64, int) ([]byte, bool), relocs []core.Relocation, lookupRelocs func(uint64) []core.Relocation, isCodeTarget func(uint64) bool) (resolvedJumpTable, bool) {
 	if profile.Mode != 64 && profile.Mode != 32 {
 		return resolvedJumpTable{}, false
 	}
 	// Step 1: find `add dst, src` or fused 32-bit PIC `add dst, [base + idx*4 (+ disp)]` writing jmpCanon.
 	addIdx := -1
 	loadIdx := -1
+	var loadDst x86asm.Reg
 	var regA, regB string
 	var baseCanon string
+	var relRegCanon string
 	var indexReg x86asm.Reg
+	var captureAddr uint64
 	var loadScale int
 	var loadDisp int64
 	start := jmpIdx - 1
@@ -209,6 +249,7 @@ func matchPICJumpTable(decoded []instruction, jmpIdx int, jmpCanon string, profi
 							addIdx = i
 							loadIdx = i
 							baseCanon = baseC
+							relRegCanon = baseC
 							indexReg = mem.Index
 							loadScale = int(mem.Scale)
 							loadDisp = mem.Disp
@@ -226,7 +267,8 @@ func matchPICJumpTable(decoded []instruction, jmpIdx int, jmpCanon string, profi
 		return resolvedJumpTable{}, false
 	}
 
-	// Step 2: if ADD was reg-reg, find `movsxd`/`mov` loading 32-bit offset `[base + idx*4 (+ disp)]` into regA or regB.
+	// Step 2: if ADD was reg-reg, find `movsxd`/`mov` loading 32-bit offset `[base + idx*4 (+ disp)]`
+	// or GCC -O0 pre-scaled `[idxReg + baseReg*1]` where one operand came from `lea [orig*4]`/`shl 2`.
 	if loadIdx < 0 {
 		limit = addIdx - 8
 		if limit < 0 {
@@ -244,11 +286,38 @@ func matchPICJumpTable(decoded []instruction, jmpIdx int, jmpCanon string, profi
 						baseC := canonicalX86Reg(mem.Base)
 						if (dstC == regA && baseC == regB) || (dstC == regB && baseC == regA) {
 							loadIdx = i
+							loadDst = dst
 							baseCanon = baseC
+							relRegCanon = baseC
 							indexReg = mem.Index
 							loadScale = int(mem.Scale)
 							loadDisp = mem.Disp
 							break
+						}
+					}
+					// GCC -O0 pre-scaled form:
+					//   lea rdx, [rax*4]; lea rax, [rip+tab]; mov eax, [rdx+rax*1]; cdqe; lea rdx, [rip+base]; add rax, rdx; jmp rax
+					if okD && okM && profile.Mode == 64 && mem.Base != 0 && mem.Index != 0 && mem.Scale == 1 {
+						dstC := canonicalX86Reg(dst)
+						if dstC == regA || dstC == regB {
+							otherReg := regB
+							if dstC == regB {
+								otherReg = regA
+							}
+							mBaseC := canonicalX86Reg(mem.Base)
+							mIdxC := canonicalX86Reg(mem.Index)
+							if scaledReg, tblBase, origIdx, capAddr, okPre := findPreScaled4(decoded, i, mBaseC, mIdxC); okPre {
+								_ = scaledReg
+								loadIdx = i
+								loadDst = dst
+								baseCanon = tblBase
+								relRegCanon = otherReg
+								indexReg = origIdx
+								captureAddr = capAddr
+								loadScale = 4
+								loadDisp = mem.Disp
+								break
+							}
 						}
 					}
 				}
@@ -262,98 +331,138 @@ func matchPICJumpTable(decoded []instruction, jmpIdx int, jmpCanon string, profi
 		return resolvedJumpTable{}, false
 	}
 
-	// Step 3: find `lea base, [rip + disp]`, absolute `lea`/`mov`, or 32-bit PIC
-	// `call +5; pop base; add base, imm` or `call __x86.get_pc_thunk.<reg>; add base, imm`.
-	// Compilers frequently hoist the base load before a loop header, so scan up to 128 instructions backwards.
-	leaIdx := -1
-	var relBase uint64
-	limit = loadIdx - 128
-	if limit < 0 {
-		limit = 0
-	}
-	var addDelta int64
-	for i := loadIdx - 1; i >= limit; i-- {
-		ins := decoded[i]
-		if ins.inst.Op == x86asm.LEA {
-			a := args(ins)
-			if len(a) == 2 {
-				dst, okD := a[0].(x86asm.Reg)
-				mem, okM := a[1].(x86asm.Mem)
-				if okD && okM && canonicalX86Reg(dst) == baseCanon {
-					if mem.Base == x86asm.RIP && mem.Index == 0 {
-						nextPC := ins.address + uint64(ins.size)
-						relBase = uint64(int64(nextPC) + int64(int32(mem.Disp)) + addDelta)
-						leaIdx = i
-						break
-					}
-					if mem.Base == 0 && mem.Index == 0 && mem.Disp > 0 {
-						relBase = uint64(mem.Disp + addDelta)
-						leaIdx = i
-						break
+	// Step 3: find table base via `lea base, [rip + disp]`, absolute `lea`/`mov`,
+	// or 32-bit PIC `call +5; pop base; add base, imm` / `call get_pc_thunk; add base, imm`
+	// (including -O0 stack-spilled GOT base).
+	findBase := func(startIdx int, targetCanon string, allowSpill bool) (uint64, int) {
+		lim := startIdx - 128
+		if lim < 0 {
+			lim = 0
+		}
+		var addDelta int64
+		var spillBase x86asm.Reg
+		var spillDisp int64
+		for i := startIdx - 1; i >= lim; i-- {
+			ins := decoded[i]
+			if spillBase != 0 {
+				if ins.inst.Op == x86asm.MOV {
+					a := args(ins)
+					if len(a) == 2 {
+						if dmem, okM := a[0].(x86asm.Mem); okM && dmem.Base == spillBase && dmem.Index == 0 && dmem.Disp == spillDisp {
+							if sreg, okR := a[1].(x86asm.Reg); okR {
+								targetCanon = canonicalX86Reg(sreg)
+								spillBase = 0
+								continue
+							}
+						}
 					}
 				}
+				continue
 			}
-		}
-		if profile.Mode == 32 && ins.inst.Op == x86asm.ADD {
-			a := args(ins)
-			if len(a) == 2 {
-				if dst, okD := a[0].(x86asm.Reg); okD && canonicalX86Reg(dst) == baseCanon {
-					if imm, okI := a[1].(x86asm.Imm); okI {
-						addDelta += int64(imm)
-						continue
-					}
-				}
-			}
-		}
-		if profile.Mode == 32 && ins.inst.Op == x86asm.POP {
-			a := args(ins)
-			if len(a) == 1 {
-				if dst, okD := a[0].(x86asm.Reg); okD && canonicalX86Reg(dst) == baseCanon && i > 0 {
-					prev := decoded[i-1]
-					if prev.inst.Op == x86asm.CALL {
-						if tgt, ok := directTarget(prev); ok && tgt == ins.address {
-							relBase = uint64(int64(ins.address) + addDelta)
-							leaIdx = i
-							break
+			if ins.inst.Op == x86asm.LEA {
+				a := args(ins)
+				if len(a) == 2 {
+					dst, okD := a[0].(x86asm.Reg)
+					mem, okM := a[1].(x86asm.Mem)
+					if okD && okM && canonicalX86Reg(dst) == targetCanon {
+						if mem.Base == x86asm.RIP && mem.Index == 0 {
+							return uint64(int64(leaRIPTarget(ins, mem, relocs)) + addDelta), i
+						}
+						if mem.Base == 0 && mem.Index == 0 && mem.Disp > 0 {
+							return uint64(mem.Disp + addDelta), i
 						}
 					}
 				}
 			}
-		}
-		if profile.Mode == 32 && ins.inst.Op == x86asm.CALL {
-			if tgt, ok := directTarget(ins); ok {
-				if thunkReg := getPCThunkTargetReg(tgt, readMem); thunkReg == baseCanon {
-					nextPC := ins.address + uint64(ins.size)
-					relBase = uint64(int64(nextPC) + addDelta)
-					leaIdx = i
-					break
+			if allowSpill && profile.Mode == 32 && ins.inst.Op == x86asm.MOV {
+				a := args(ins)
+				if len(a) == 2 {
+					dst, okD := a[0].(x86asm.Reg)
+					smem, okM := a[1].(x86asm.Mem)
+					if okD && okM && canonicalX86Reg(dst) == targetCanon && smem.Index == 0 &&
+						(smem.Base == x86asm.EBP || smem.Base == x86asm.ESP) {
+						spillBase = smem.Base
+						spillDisp = smem.Disp
+						continue
+					}
 				}
 			}
+			if profile.Mode == 32 && ins.inst.Op == x86asm.ADD {
+				a := args(ins)
+				if len(a) == 2 {
+					if dst, okD := a[0].(x86asm.Reg); okD && canonicalX86Reg(dst) == targetCanon {
+						if imm, okI := a[1].(x86asm.Imm); okI {
+							addDelta += int64(imm)
+							continue
+						}
+					}
+				}
+			}
+			if profile.Mode == 32 && ins.inst.Op == x86asm.POP {
+				a := args(ins)
+				if len(a) == 1 {
+					if dst, okD := a[0].(x86asm.Reg); okD && canonicalX86Reg(dst) == targetCanon && i > 0 {
+						prev := decoded[i-1]
+						if prev.inst.Op == x86asm.CALL {
+							if tgt, ok := directTarget(prev); ok && tgt == ins.address {
+								return uint64(int64(ins.address) + addDelta), i
+							}
+						}
+					}
+				}
+			}
+			if profile.Mode == 32 && ins.inst.Op == x86asm.CALL {
+				if tgt, ok := directTarget(ins); ok {
+					if thunkReg := getPCThunkTargetReg(tgt, readMem); thunkReg == targetCanon {
+						nextPC := ins.address + uint64(ins.size)
+						return uint64(int64(nextPC) + addDelta), i
+					}
+				}
+			}
+			if insClobbersReg(ins, targetCanon) {
+				break
+			}
 		}
-		if insClobbersReg(ins, baseCanon) {
-			break
-		}
+		return 0, -1
 	}
-	if leaIdx < 0 || relBase == 0 {
+
+	tableBase, leaIdx := findBase(loadIdx, baseCanon, true)
+	if leaIdx < 0 || tableBase == 0 {
 		return resolvedJumpTable{}, false
 	}
+	relBase := tableBase
+	if relRegCanon != "" && relRegCanon != baseCanon {
+		if rb, rbIdx := findBase(addIdx, relRegCanon, false); rbIdx >= 0 && rb != 0 {
+			relBase = rb
+		}
+	}
 	if profile.Mode == 32 {
+		tableBase = uint64(uint32(tableBase))
 		relBase = uint64(uint32(relBase))
 	}
-	tableAddr := uint64(int64(relBase) + loadDisp)
+	tableAddr := uint64(int64(tableBase) + loadDisp)
 	if profile.Mode == 32 {
 		tableAddr = uint64(uint32(tableAddr))
 	}
 
 	bound, defTarget := findSwitchBound(decoded, loadIdx, isCodeTarget)
-	targets := readRelative32TargetsWithBase(tableAddr, relBase, bound, readMem, isCodeTarget)
+	targets := readRelative32TargetsReloc(tableAddr, relBase, bound, relocs, lookupRelocs, readMem, isCodeTarget)
 	if len(targets) < 2 {
 		return resolvedJumpTable{}, false
+	}
+	if captureAddr == 0 {
+		captureAddr = decoded[loadIdx].address
+	}
+	var loadAddr uint64
+	if loadIdx != addIdx {
+		loadAddr = decoded[loadIdx].address
 	}
 
 	return resolvedJumpTable{
 		jmpAddr:       decoded[jmpIdx].address,
-		captureAddr:   decoded[loadIdx].address,
+		captureAddr:   captureAddr,
+		loadAddr:      loadAddr,
+		loadDst:       loadDst,
 		indexReg:      indexReg,
 		indexBits:     regBitWidth(profile, indexReg),
 		targets:       targets,
@@ -361,7 +470,47 @@ func matchPICJumpTable(decoded []instruction, jmpIdx int, jmpCanon string, profi
 	}, true
 }
 
-func matchIndirectLoadJumpTable(decoded []instruction, jmpIdx int, jmpCanon string, profile Profile, readMem func(uint64, int) ([]byte, bool), isCodeTarget func(uint64) bool) (resolvedJumpTable, bool) {
+func findPreScaled4(decoded []instruction, loadIdx int, mBaseC, mIdxC string) (scaledReg string, tblBase string, origIdx x86asm.Reg, capAddr uint64, ok bool) {
+	lim := loadIdx - 8
+	if lim < 0 {
+		lim = 0
+	}
+	for i := loadIdx - 1; i >= lim; i-- {
+		ins := decoded[i]
+		if isControlBoundary(ins.inst.Op) {
+			break
+		}
+		a := args(ins)
+		if len(a) != 2 {
+			continue
+		}
+		dst, okD := a[0].(x86asm.Reg)
+		if !okD {
+			continue
+		}
+		dstC := canonicalX86Reg(dst)
+		if dstC != mBaseC && dstC != mIdxC {
+			continue
+		}
+		other := mIdxC
+		if dstC == mIdxC {
+			other = mBaseC
+		}
+		if ins.inst.Op == x86asm.LEA {
+			if mem, okM := a[1].(x86asm.Mem); okM && mem.Base == 0 && mem.Disp == 0 && mem.Index != 0 && mem.Scale == 4 {
+				return dstC, other, mem.Index, ins.address, true
+			}
+		}
+		if ins.inst.Op == x86asm.SHL {
+			if imm, okI := a[1].(x86asm.Imm); okI && imm == 2 {
+				return dstC, other, dst, ins.address, true
+			}
+		}
+	}
+	return "", "", 0, 0, false
+}
+
+func matchIndirectLoadJumpTable(decoded []instruction, jmpIdx int, jmpCanon string, profile Profile, readMem func(uint64, int) ([]byte, bool), relocs []core.Relocation, lookupRelocs func(uint64) []core.Relocation, isCodeTarget func(uint64) bool) (resolvedJumpTable, bool) {
 	limit := jmpIdx - 6
 	if limit < 0 {
 		limit = 0
@@ -390,11 +539,13 @@ func matchIndirectLoadJumpTable(decoded []instruction, jmpIdx int, jmpCanon stri
 			elemSize := int(mem.Scale)
 			if (profile.Mode == 32 && elemSize == 4) || (profile.Mode == 64 && elemSize == 8) {
 				bound, defTarget := findSwitchBound(decoded, i, isCodeTarget)
-				targets := readAbsoluteTargets(uint64(mem.Disp), elemSize, bound, readMem, isCodeTarget)
+				targets := readAbsoluteTargetsReloc(uint64(mem.Disp), elemSize, bound, relocs, lookupRelocs, readMem, isCodeTarget)
 				if len(targets) >= 2 {
 					return resolvedJumpTable{
 						jmpAddr:       decoded[jmpIdx].address,
 						captureAddr:   ins.address,
+						loadAddr:      ins.address,
+						loadDst:       dst,
 						indexReg:      mem.Index,
 						indexBits:     regBitWidth(profile, mem.Index),
 						targets:       targets,
@@ -416,16 +567,18 @@ func matchIndirectLoadJumpTable(decoded []instruction, jmpIdx int, jmpCanon stri
 						if ok1 && ok2 && canonicalX86Reg(ldst) == baseCanon && lmem.Index == 0 && (lmem.Base == x86asm.RIP || (lmem.Base == 0 && lmem.Disp > 0)) {
 							var tableAddr uint64
 							if lmem.Base == x86asm.RIP {
-								tableAddr = uint64(int64(leaIns.address+uint64(leaIns.size)) + int64(int32(lmem.Disp)) + int64(int32(mem.Disp)))
+								tableAddr = uint64(int64(leaRIPTarget(leaIns, lmem, relocs)) + int64(int32(mem.Disp)))
 							} else {
 								tableAddr = uint64(lmem.Disp + mem.Disp)
 							}
 							bound, defTarget := findSwitchBound(decoded, i, isCodeTarget)
-							targets := readAbsoluteTargets(tableAddr, int(mem.Scale), bound, readMem, isCodeTarget)
+							targets := readAbsoluteTargetsReloc(tableAddr, int(mem.Scale), bound, relocs, lookupRelocs, readMem, isCodeTarget)
 							if len(targets) >= 2 {
 								return resolvedJumpTable{
 									jmpAddr:       decoded[jmpIdx].address,
 									captureAddr:   ins.address,
+									loadAddr:      ins.address,
+									loadDst:       dst,
 									indexReg:      mem.Index,
 									indexBits:     regBitWidth(profile, mem.Index),
 									targets:       targets,
@@ -515,35 +668,54 @@ func readRelative32Targets(tableAddr uint64, bound int, readMem func(uint64, int
 }
 
 func readRelative32TargetsWithBase(tableAddr, relBase uint64, bound int, readMem func(uint64, int) ([]byte, bool), isCodeTarget func(uint64) bool) []uint64 {
+	return readRelative32TargetsReloc(tableAddr, relBase, bound, nil, nil, readMem, isCodeTarget)
+}
+
+func readRelative32TargetsReloc(tableAddr, relBase uint64, bound int, relocs []core.Relocation, lookupRelocs func(uint64) []core.Relocation, readMem func(uint64, int) ([]byte, bool), isCodeTarget func(uint64) bool) []uint64 {
 	limit := bound
 	if limit <= 0 || limit > maxJumpTableBound {
 		limit = maxJumpTableScan
 	}
-	raw, ok := readMem(tableAddr, limit*4)
-	if !ok {
-		// Fall back to incremental probing if bound wasn't known or exceeded section tail.
-		var targets []uint64
-		for idx := 0; idx < limit; idx++ {
-			entry, ok := readMem(tableAddr+uint64(idx*4), 4)
-			if !ok {
-				break
+	readEntryTarget := func(idx int) (uint64, bool) {
+		addr := tableAddr + uint64(idx*4)
+		if rel, ok := relocAtAddr(relocs, lookupRelocs, addr); ok && rel.Value != 0 {
+			tgt := rel.Value
+			if rel.Type == "R_X86_64_PC32" || rel.Type == "R_X86_64_PC64" || rel.Type == "R_386_PC32" {
+				tgt = uint64(int64(rel.Value) - int64(addr-relBase))
 			}
-			rel := int32(binary.LittleEndian.Uint32(entry))
-			target := uint64(int64(relBase) + int64(rel))
-			if !isCodeTarget(target) {
-				break
-			}
-			targets = append(targets, target)
+			return tgt, true
 		}
-		if bound > 0 && len(targets) != bound {
-			return nil
+		entry, ok := readMem(addr, 4)
+		if !ok {
+			return 0, false
 		}
-		return targets
+		rel := int32(binary.LittleEndian.Uint32(entry))
+		return uint64(int64(relBase) + int64(rel)), true
 	}
-	targets := make([]uint64, 0, limit)
+	if len(relocs) == 0 && lookupRelocs == nil {
+		raw, ok := readMem(tableAddr, limit*4)
+		if ok {
+			targets := make([]uint64, 0, limit)
+			for idx := 0; idx < limit; idx++ {
+				rel := int32(binary.LittleEndian.Uint32(raw[idx*4 : idx*4+4]))
+				target := uint64(int64(relBase) + int64(rel))
+				if !isCodeTarget(target) {
+					if bound > 0 {
+						return nil
+					}
+					break
+				}
+				targets = append(targets, target)
+			}
+			return targets
+		}
+	}
+	var targets []uint64
 	for idx := 0; idx < limit; idx++ {
-		rel := int32(binary.LittleEndian.Uint32(raw[idx*4 : idx*4+4]))
-		target := uint64(int64(relBase) + int64(rel))
+		target, ok := readEntryTarget(idx)
+		if !ok {
+			break
+		}
 		if !isCodeTarget(target) {
 			if bound > 0 {
 				return nil
@@ -552,10 +724,17 @@ func readRelative32TargetsWithBase(tableAddr, relBase uint64, bound int, readMem
 		}
 		targets = append(targets, target)
 	}
+	if bound > 0 && len(targets) != bound {
+		return nil
+	}
 	return targets
 }
 
 func readAbsoluteTargets(tableAddr uint64, elemSize int, bound int, readMem func(uint64, int) ([]byte, bool), isCodeTarget func(uint64) bool) []uint64 {
+	return readAbsoluteTargetsReloc(tableAddr, elemSize, bound, nil, nil, readMem, isCodeTarget)
+}
+
+func readAbsoluteTargetsReloc(tableAddr uint64, elemSize int, bound int, relocs []core.Relocation, lookupRelocs func(uint64) []core.Relocation, readMem func(uint64, int) ([]byte, bool), isCodeTarget func(uint64) bool) []uint64 {
 	if elemSize != 4 && elemSize != 8 {
 		return nil
 	}
@@ -565,18 +744,23 @@ func readAbsoluteTargets(tableAddr uint64, elemSize int, bound int, readMem func
 	}
 	targets := make([]uint64, 0, limit)
 	for idx := 0; idx < limit; idx++ {
-		entry, ok := readMem(tableAddr+uint64(idx*elemSize), elemSize)
-		if !ok {
-			if bound > 0 {
-				return nil
-			}
-			break
-		}
+		addr := tableAddr + uint64(idx*elemSize)
 		var target uint64
-		if elemSize == 4 {
-			target = uint64(binary.LittleEndian.Uint32(entry))
+		if rel, ok := relocAtAddr(relocs, lookupRelocs, addr); ok && rel.Value != 0 {
+			target = rel.Value
 		} else {
-			target = binary.LittleEndian.Uint64(entry)
+			entry, ok := readMem(addr, elemSize)
+			if !ok {
+				if bound > 0 {
+					return nil
+				}
+				break
+			}
+			if elemSize == 4 {
+				target = uint64(binary.LittleEndian.Uint32(entry))
+			} else {
+				target = binary.LittleEndian.Uint64(entry)
+			}
 		}
 		if !isCodeTarget(target) {
 			if bound > 0 {
@@ -786,6 +970,142 @@ func insClobbersReg(ins instruction, canon string) bool {
 	}
 	if dst, ok := a[0].(x86asm.Reg); ok && canonicalX86Reg(dst) == canon {
 		return true
+	}
+	return false
+}
+
+func resolveConstRegJump(ins instruction, recent []instruction, relocs []core.Relocation, start, end uint64, canDecodeAt func(uint64) bool) (uint64, bool) {
+	if ins.inst.Op != x86asm.JMP {
+		return 0, false
+	}
+	ja := args(ins)
+	if len(ja) != 1 {
+		return 0, false
+	}
+	jmpReg, ok := ja[0].(x86asm.Reg)
+	if !ok {
+		return 0, false
+	}
+	canon := canonicalX86Reg(jmpReg)
+	if canon == "" {
+		return 0, false
+	}
+	for i := len(recent) - 1; i >= 0; i-- {
+		prev := recent[i]
+		if prev.inst.Op == x86asm.LEA {
+			a := args(prev)
+			if len(a) == 2 {
+				dst, okD := a[0].(x86asm.Reg)
+				mem, okM := a[1].(x86asm.Mem)
+				if okD && okM && canonicalX86Reg(dst) == canon && mem.Index == 0 {
+					var target uint64
+					if mem.Base == x86asm.RIP {
+						target = leaRIPTarget(prev, mem, relocs)
+					} else if mem.Base == 0 && mem.Disp > 0 {
+						target = uint64(mem.Disp)
+					}
+					if target >= start && target < end && (canDecodeAt == nil || canDecodeAt(target)) {
+						return target, true
+					}
+					return 0, false
+				}
+			}
+		}
+		if prev.inst.Op == x86asm.MOV {
+			a := args(prev)
+			if len(a) == 2 {
+				dst, okD := a[0].(x86asm.Reg)
+				imm, okI := a[1].(x86asm.Imm)
+				if okD && okI && canonicalX86Reg(dst) == canon {
+					target := uint64(imm)
+					if target >= start && target < end && (canDecodeAt == nil || canDecodeAt(target)) {
+						return target, true
+					}
+					return 0, false
+				}
+			}
+		}
+		if insClobbersReg(prev, canon) {
+			return 0, false
+		}
+	}
+	return 0, false
+}
+
+// isX86RegLiveAtTargets conservatively reports whether canon may be read before
+// being overwritten along any path starting at targets or defaultTarget.
+func isX86RegLiveAtTargets(blocks []block, reg x86asm.Reg, targets []uint64, defaultTarget uint64) bool {
+	canon := canonicalX86Reg(reg)
+	if canon == "" {
+		return true
+	}
+	byStart := make(map[uint64]block, len(blocks))
+	for _, b := range blocks {
+		byStart[b.start] = b
+	}
+	seen := make(map[uint64]bool, len(targets)+4)
+	var work []uint64
+	push := func(addr uint64) {
+		if addr != 0 && !seen[addr] {
+			seen[addr] = true
+			work = append(work, addr)
+		}
+	}
+	for _, t := range targets {
+		push(t)
+	}
+	push(defaultTarget)
+	for len(work) > 0 {
+		addr := work[0]
+		work = work[1:]
+		b, ok := byStart[addr]
+		if !ok {
+			continue
+		}
+		killed := false
+		for _, ins := range b.instructions {
+			if ins.inst.Op == x86asm.RET && canon == "rax" {
+				return true
+			}
+			a := args(ins)
+			// Check reads before checking overwrite (except pure MOV dst, src where dst is overwritten).
+			for idx, arg := range a {
+				if idx == 0 && (ins.inst.Op == x86asm.MOV || ins.inst.Op == x86asm.MOVSX || ins.inst.Op == x86asm.MOVZX || ins.inst.Op == x86asm.MOVSXD || ins.inst.Op == x86asm.LEA) {
+					if _, isReg := arg.(x86asm.Reg); isReg {
+						continue
+					}
+				}
+				switch v := arg.(type) {
+				case x86asm.Reg:
+					if canonicalX86Reg(v) == canon {
+						return true
+					}
+				case x86asm.Mem:
+					if (v.Base != 0 && canonicalX86Reg(v.Base) == canon) || (v.Index != 0 && canonicalX86Reg(v.Index) == canon) {
+						return true
+					}
+				}
+			}
+			if insClobbersReg(ins, canon) {
+				killed = true
+				break
+			}
+		}
+		if !killed && len(b.instructions) > 0 {
+			last := b.instructions[len(b.instructions)-1]
+			if isConditionalJump(last.inst.Op) {
+				if t, ok := directTarget(last); ok {
+					push(t)
+				}
+				push(last.address + uint64(last.size))
+			} else if last.inst.Op == x86asm.JMP {
+				if t, ok := directTarget(last); ok {
+					push(t)
+				}
+			} else if !isTerminator(last) {
+				push(last.address + uint64(last.size))
+			}
+		}
 	}
 	return false
 }

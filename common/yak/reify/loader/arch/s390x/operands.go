@@ -1,6 +1,8 @@
 package s390x
 
 import (
+	"fmt"
+
 	"golang.org/x/arch/s390x/s390xasm"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -79,6 +81,9 @@ func (l *lifter) memory(ins instruction, base, index string, displacement int64)
 			}
 			r = (r + 1) & 15
 		}
+	case name == "la" || name == "lay":
+		// Load Address computes the effective address without reading memory.
+		l.writeRegister(ins.address, register, bits, pointer)
 	case isStore(name):
 		value, ok := l.storeSource(ins)
 		if !ok {
@@ -138,7 +143,11 @@ func (l *lifter) memory(ins instruction, base, index string, displacement int64)
 			w := memALUWidth(name, bits)
 			right := l.loadValue(ins.address, pointer, w)
 			if w < bits {
-				right = l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(right)}, bits, core.EffectNone)
+				ext := core.OpZeroExtend
+				if isSignedMemALU(name) {
+					ext = core.OpSignExtend
+				}
+				right = l.operation(ins, ext, []core.Operand{l.value(right)}, bits, core.EffectNone)
 			}
 			res := l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, bits, core.EffectNone)
 			l.writeRegister(ins.address, register, bits, res)
@@ -163,11 +172,63 @@ func (l *lifter) memory(ins instruction, base, index string, displacement int64)
 // MVI, MVHI, MVGHI and the moves.
 func isStoreImmediate(name string) bool {
 	switch name {
-	case "mvi", "mviy", "mvhi", "mvhhi", "mvghi", "mvc", "xc", "nc", "oc",
+	case "mvi", "mviy", "mvhi", "mvhhi", "mvghi", "xc", "nc", "oc",
 		"clc", "tr", "trt", "mvcle", "mvpg":
 		return true
 	}
 	return false
+}
+
+// moveCharacters lowers MVC D1(L,B1), D2(B2) (opcode 0xD2) into exact memory
+// loads and stores of L = I+1 bytes. Overlapping forward copies go byte-by-byte
+// per z/Architecture semantics.
+func (l *lifter) moveCharacters(ins instruction) bool {
+	if ins.size != 6 || ins.encoded[0] != 0xd2 {
+		return false
+	}
+	nBytes := int(ins.encoded[1]) + 1
+	b1 := ins.encoded[2] >> 4
+	d1 := int64(uint16(ins.encoded[2]&0x0f)<<8 | uint16(ins.encoded[3]))
+	b2 := ins.encoded[4] >> 4
+	d2 := int64(uint16(ins.encoded[4]&0x0f)<<8 | uint16(ins.encoded[5]))
+	baseName := func(b byte) string {
+		if b == 0 {
+			return ""
+		}
+		return fmt.Sprintf("r%d", b)
+	}
+	dstBase := baseName(b1)
+	srcBase := baseName(b2)
+	if dstBase == srcBase && d1 > d2 && d1 < d2+int64(nBytes) {
+		for off := int64(0); off < int64(nBytes); off++ {
+			srcPtr := l.addressFromBase(ins, srcBase, "", d2+off)
+			dstPtr := l.addressFromBase(ins, dstBase, "", d1+off)
+			val := l.loadValue(ins.address, srcPtr, 8)
+			l.storeValue(ins.address, dstPtr, val)
+		}
+		return true
+	}
+	off := int64(0)
+	for rem := nBytes; rem > 0; {
+		var chunk int64
+		switch {
+		case rem >= 8:
+			chunk = 8
+		case rem >= 4:
+			chunk = 4
+		case rem >= 2:
+			chunk = 2
+		default:
+			chunk = 1
+		}
+		srcPtr := l.addressFromBase(ins, srcBase, "", d2+off)
+		dstPtr := l.addressFromBase(ins, dstBase, "", d1+off)
+		val := l.loadValue(ins.address, srcPtr, uint16(chunk*8))
+		l.storeValue(ins.address, dstPtr, val)
+		off += chunk
+		rem -= int(chunk)
+	}
+	return true
 }
 
 // storeSource materializes the value one store writes: the register operand when
@@ -259,12 +320,23 @@ func loadWidth(name string) uint16 {
 
 func memALUWidth(name string, defaultBits uint16) uint16 {
 	switch name {
-	case "a", "ay", "al", "aly", "s", "sy", "sl", "sly", "n", "ny", "o", "oy", "x", "xy", "ms", "msy", "m":
+	case "ah", "ahy", "sh", "shy", "mh", "mhy":
+		return 16
+	case "a", "ay", "al", "aly", "agf", "algf", "s", "sy", "sl", "sly", "sgf", "slgf",
+		"n", "ny", "o", "oy", "x", "xy", "ms", "msy", "msgf", "m":
 		return 32
 	case "ag", "alg", "sg", "slg", "ng", "og", "xg", "msg":
 		return 64
 	}
 	return defaultBits
+}
+
+func isSignedMemALU(name string) bool {
+	switch name {
+	case "agf", "sgf", "msgf", "ah", "ahy", "sh", "shy", "mh", "mhy":
+		return true
+	}
+	return false
 }
 
 // signedLoad reports whether a load sign-extends.
@@ -599,7 +671,7 @@ func isUnaryForm(name string) bool {
 	switch name {
 	case "lnr", "lpr", "lcr", "lcgr", "lngr", "lpgr",
 		"sllg", "srlg", "srag", "sllk", "srlk", "srak", "rll", "rllg",
-		"risbg", "risbgn":
+		"risbg", "risbgn", "risblg", "risbhg", "rxsbg", "rosbg", "rnsbg":
 		return true
 	}
 	return false
@@ -625,13 +697,13 @@ func lastSource(arguments []s390xasm.Arg) s390xasm.Arg {
 // and the caller strips the suffix.
 func binaryOpcode(name string) (core.Opcode, bool) {
 	switch name {
-	case "agrk", "ark", "ar", "agr", "ag", "a", "ay", "al", "aly", "alg",
+	case "agrk", "ark", "ar", "agr", "ag", "agf", "algf", "ah", "ahy", "a", "ay", "al", "aly", "alg",
 		"alr", "algr", "alrk", "algrk", "alc", "alcr", "alcg", "alcgr":
 		return core.OpAdd, true
-	case "sgrk", "srk", "sr", "sgr", "sg", "s", "sy", "sl", "sly", "slg",
+	case "sgrk", "srk", "sr", "sgr", "sg", "sgf", "slgf", "sh", "shy", "s", "sy", "sl", "sly", "slg",
 		"slr", "slgr", "slrk", "slgrk":
 		return core.OpSub, true
-	case "msr", "msgr", "ms", "msy", "msg", "mr", "mgr", "m":
+	case "msr", "msgr", "ms", "msy", "msg", "msgf", "mh", "mhy", "mr", "mgr", "m":
 		return core.OpMul, true
 	case "dsr", "dsgr", "dr", "dgr", "dlr", "dlgr", "d":
 		return core.OpSDiv, true

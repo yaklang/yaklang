@@ -31,8 +31,11 @@ type JumpTable struct {
 	indexBits  uint16
 	blockID    core.BlockID
 	instPos    int
-	// unsignedEntries marks Thumb-2 TBB/TBH tables, whose relative entries
-	// are unsigned forward halfword counts.
+	loadBlock  core.BlockID
+	loadPos    int
+	loadVal    core.ValueID
+	// unsignedEntries marks Thumb-2 TBB/TBH tables and zero-extended byte/half
+	// jump tables whose relative entries are unsigned forward offsets.
 	unsignedEntries bool
 }
 
@@ -158,6 +161,10 @@ func functionJumpTables(artifact *core.Artifact, registers core.RegisterModel, f
 			if probe.entryBits == 0 {
 				continue
 			}
+			if artifact != nil && artifact.Target.Bits == 32 {
+				probe.base = uint64(uint32(probe.base))
+				probe.relBase = uint64(uint32(probe.relBase))
+			}
 			table := JumpTable{
 				Site:         instruction.Address,
 				Base:         probe.base,
@@ -171,12 +178,16 @@ func functionJumpTables(artifact *core.Artifact, registers core.RegisterModel, f
 				indexBits:    probe.indexBits,
 				blockID:      block.ID,
 				instPos:      position,
+				loadBlock:    probe.loadBlock,
+				loadPos:      probe.loadPos,
+				loadVal:      probe.loadVal,
 			}
 			if table.Base == 0 && table.RelBase != 0 {
 				table.Base = table.RelBase
 			}
-			if artifact != nil && artifact.Target.Architecture == core.ArchARM && table.Relative &&
-				(table.EntrySize == 1 || table.EntrySize == 2) && table.EntryShift == 1 {
+			if table.Relative && (table.EntrySize == 1 || table.EntrySize == 2) &&
+				(probe.loadExtKind == core.OpZeroExtend ||
+					(artifact != nil && artifact.Target.Architecture == core.ArchARM && table.EntryShift == 1)) {
 				table.unsignedEntries = true
 			}
 			if table.EntrySize <= 0 {
@@ -219,32 +230,27 @@ func readJumpEntries(artifact *core.Artifact, table JumpTable, limit int) ([]uin
 	if relBase == 0 {
 		relBase = table.Base
 	}
-	var relocByAddr map[uint64]core.Relocation
+	var relocByAddr map[uint64][]core.Relocation
 	if artifact.Image != nil && len(artifact.Image.Relocations) > 0 {
 		tableEnd := table.Base + uint64(limit*table.EntrySize)
 		for _, r := range artifact.Image.RelocationsInRange(table.Base, tableEnd) {
-			if r.Value != 0 {
+			if r.Value != 0 || r.HasValue {
 				if relocByAddr == nil {
-					relocByAddr = make(map[uint64]core.Relocation, 16)
+					relocByAddr = make(map[uint64][]core.Relocation, 16)
 				}
-				relocByAddr[r.Address] = r
+				relocByAddr[r.Address] = append(relocByAddr[r.Address], r)
 			}
 		}
 	}
 	entries := make([]uint64, 0, min(limit, 1024))
 	for position := 0; position < limit; position++ {
 		address := table.Base + uint64(position*table.EntrySize)
-		if rel, ok := relocByAddr[address]; ok {
-			relTarget := rel.Value
-			if table.Relative && isPCRelativeJumpReloc(rel.Type) {
-				// In an unlinked ET_REL table, a PC-relative relocation at
-				// address P = relBase + delta encodes S + A - P, so at runtime
-				// relBase + (S + A - P) == (S + A) - (P - relBase).
-				relTarget = uint64(int64(rel.Value) - int64(address-relBase))
-			}
-			if _, err := artifact.ExecutableRegionAt(relTarget, 1); err == nil {
-				entries = append(entries, relTarget)
-				continue
+		if rels := relocByAddr[address]; len(rels) > 0 {
+			if relTarget, ok := resolveJumpEntryRelocs(rels, address, relBase, table); ok {
+				if _, err := artifact.ExecutableRegionAt(relTarget, 1); err == nil {
+					entries = append(entries, relTarget)
+					continue
+				}
 			}
 		}
 		region, err := artifact.RegionAt(address, uint64(table.EntrySize))
@@ -297,6 +303,41 @@ func readJumpEntries(artifact *core.Artifact, table JumpTable, limit int) ([]uin
 		entries = append(entries, target)
 	}
 	return entries, false
+}
+
+func resolveJumpEntryRelocs(rels []core.Relocation, address, relBase uint64, table JumpTable) (uint64, bool) {
+	// RISC-V ET_REL switch tables pair ADD32/SUB32 (or R_35/R_39) and ADD64/SUB64 (or R_36/R_40).
+	if len(rels) >= 2 {
+		var addRel, subRel *core.Relocation
+		for i := range rels {
+			r := &rels[i]
+			switch r.Type {
+			case "R_RISCV_ADD32", "R_RISCV_ADD64", "R_35", "R_36":
+				addRel = r
+			case "R_RISCV_SUB32", "R_RISCV_SUB64", "R_39", "R_40":
+				subRel = r
+			}
+		}
+		if addRel != nil && subRel != nil {
+			diff := int64(addRel.Value) - int64(subRel.Value)
+			return uint64(int64(relBase) + (diff << table.EntryShift)), true
+		}
+	}
+	for i := len(rels) - 1; i >= 0; i-- {
+		rel := rels[i]
+		if rel.Value == 0 {
+			continue
+		}
+		relTarget := rel.Value
+		if table.Relative && isPCRelativeJumpReloc(rel.Type) {
+			// In an unlinked ET_REL table, a PC-relative relocation at
+			// address P = relBase + delta encodes S + A - P, so at runtime
+			// relBase + (S + A - P) == (S + A) - (P - relBase).
+			relTarget = uint64(int64(rel.Value) - int64(address-relBase))
+		}
+		return relTarget, true
+	}
+	return 0, false
 }
 
 func isPCRelativeJumpReloc(relType string) bool {
@@ -635,9 +676,29 @@ func (i *lowIRIndex) constant(value core.ValueID, depth int) (uint64, bool) {
 	switch instruction.Kind {
 	case core.OpConstant:
 		return literalValue(instruction)
-	case core.OpCopy, core.OpSignExtend, core.OpZeroExtend, core.OpTruncate:
+	case core.OpCopy, core.OpZeroExtend:
 		if operand, ok := valueOperand(instruction, 0); ok {
 			return i.constant(operand, depth+1)
+		}
+	case core.OpTruncate:
+		if operand, ok := valueOperand(instruction, 0); ok {
+			if value, ok := i.constant(operand, depth+1); ok {
+				return truncateToResult(instruction, value), true
+			}
+		}
+	case core.OpSignExtend:
+		if operand, ok := valueOperand(instruction, 0); ok {
+			if value, ok := i.constant(operand, depth+1); ok {
+				srcBits := instruction.Operands[0].Type.Bits
+				if srcBits == 0 {
+					srcBits = i.valueBits(operand)
+				}
+				if srcBits > 0 && srcBits < 64 {
+					shift := 64 - srcBits
+					value = uint64((int64(value) << shift) >> shift)
+				}
+				return truncateToResult(instruction, value), true
+			}
 		}
 	case core.OpAdd, core.OpSub:
 		left, leftOK := valueOperand(instruction, 0)
@@ -651,9 +712,9 @@ func (i *lowIRIndex) constant(value core.ValueID, depth int) (uint64, bool) {
 			return 0, false
 		}
 		if instruction.Kind == core.OpAdd {
-			return leftValue + rightValue, true
+			return truncateToResult(instruction, leftValue+rightValue), true
 		}
-		return leftValue - rightValue, true
+		return truncateToResult(instruction, leftValue-rightValue), true
 	case core.OpShl, core.OpLShr, core.OpOr, core.OpAnd, core.OpXor:
 		// RISC targets build addresses from immediate halves: lis/addis on
 		// PowerPC and lui on MIPS shift a constant into the high bits.
@@ -692,19 +753,25 @@ func (i *lowIRIndex) constant(value core.ValueID, depth int) (uint64, bool) {
 		if !ok {
 			return 0, false
 		}
-		pointer, ok := i.constant(address, depth+1)
-		if !ok {
-			return 0, false
+		if pointer, ok := i.constant(address, depth+1); ok {
+			return readConstantWord(i.artifact, pointer, instruction.Results[0].Type.Bits)
 		}
-		return readConstantWord(i.artifact, pointer, instruction.Results[0].Type.Bits)
+		if stored, ok := i.frameSpillConstant(position.block, position.position, address, depth+1); ok {
+			return stored, true
+		}
+		return 0, false
 	case core.OpReadRegister:
 		if name, ok := registerOperand(instruction); ok {
 			writer, ok := i.reachingWriter(position.block, position.position, name)
 			if !ok {
-				// SVR4 MIPS PIC code enters a function with t9 holding the
-				// function's own address and derives gp from it.
-				if i.isMIPSEntryT9(position, name) {
+				// Entry-address registers (MIPS t9, PPC64 r12) hold the function's
+				// own address; global-pointer registers (PPC64 r2 -> .TOC.) hold
+				// the resolved GP/TOC address when unmodified along reaching paths.
+				if i.isEntryAddressRegisterAt(position.block, position.position, name) {
 					return i.function.Address, true
+				}
+				if gp, okGP := i.globalPointerValueAt(position.block, position.position, name); okGP {
+					return gp, true
 				}
 				return 0, false
 			}
@@ -755,7 +822,16 @@ func readConstantWord(artifact *core.Artifact, address uint64, bits uint16) (uin
 		return 0, false
 	}
 	if _, err := artifact.ExecutableRegionAt(address, size); err == nil {
-		return 0, false
+		// RISC targets (PPC32/PPC64, ARM/ARM64, MIPS/MIPS64) routinely place
+		// literal pools inside .text; readJumpEntries still validates every
+		// resulting switch target against executable regions.
+		switch artifact.Target.Architecture {
+		case core.ArchPPC, core.ArchPPC64,
+			core.ArchARM, core.ArchARM64,
+			core.ArchMIPS, core.ArchMIPS64:
+		default:
+			return 0, false
+		}
 	}
 	if artifact.Image != nil {
 		for _, r := range artifact.Image.RelocationsInRange(address, address+size) {
@@ -782,20 +858,24 @@ func readConstantWord(artifact *core.Artifact, address uint64, bits uint16) (uin
 	return uint64(order.Uint32(raw)), true
 }
 
-// isMIPSEntryT9 reports whether a read of t9 sees the value the caller put
-// there: the address of the called function (SVR4 MIPS PIC convention). It
-// holds only when no write of t9 can reach the read.
-func (i *lowIRIndex) isMIPSEntryT9(position valuePosition, register string) bool {
+// isEntryAddressRegister reports whether register holds the called function's
+// own address at entry (MIPS t9, PPC64 ELFv2 r12) with no writes in the function.
+func (i *lowIRIndex) isEntryAddressRegister(register string) bool {
 	if i.artifact == nil || i.function.Address == 0 {
 		return false
 	}
-	switch i.artifact.Target.Architecture {
-	case core.ArchMIPS, core.ArchMIPS64:
-	default:
-		return false
-	}
 	name := i.canonical(register)
-	if name != "t9" && name != "r25" && name != "$25" {
+	matched := false
+	if i.registers.EntryAddress != "" && name == i.canonical(i.registers.EntryAddress) {
+		matched = true
+	}
+	if !matched {
+		switch i.artifact.Target.Architecture {
+		case core.ArchMIPS, core.ArchMIPS64:
+			matched = name == "t9" || name == "r25" || name == "$25"
+		}
+	}
+	if !matched {
 		return false
 	}
 	for _, block := range i.function.Blocks {
@@ -804,6 +884,197 @@ func (i *lowIRIndex) isMIPSEntryT9(position valuePosition, register string) bool
 		}
 	}
 	return true
+}
+
+func (i *lowIRIndex) isEntryAddressRegisterAt(block core.BlockID, position int, register string) bool {
+	if i.artifact == nil || i.function.Address == 0 {
+		return false
+	}
+	name := i.canonical(register)
+	matched := false
+	if i.registers.EntryAddress != "" && name == i.canonical(i.registers.EntryAddress) {
+		matched = true
+	}
+	if !matched {
+		switch i.artifact.Target.Architecture {
+		case core.ArchMIPS, core.ArchMIPS64:
+			matched = name == "t9" || name == "r25" || name == "$25"
+		}
+	}
+	if !matched {
+		return false
+	}
+	return !i.hasReachingWriter(block, position, name)
+}
+
+func (i *lowIRIndex) hasReachingWriter(block core.BlockID, position int, name string) bool {
+	for _, wpos := range i.writers[block][name] {
+		if wpos < position {
+			return true
+		}
+	}
+	visited := make(map[core.BlockID]bool, len(i.preds))
+	queue := append([]core.BlockID(nil), i.preds[block]...)
+	for len(queue) > 0 && len(visited) <= len(i.function.Blocks) {
+		cur := queue[0]
+		queue = queue[1:]
+		if visited[cur] {
+			continue
+		}
+		visited[cur] = true
+		if len(i.writers[cur][name]) > 0 {
+			return true
+		}
+		queue = append(queue, i.preds[cur]...)
+	}
+	return false
+}
+
+func (i *lowIRIndex) globalPointerValue(register string) (uint64, bool) {
+	if i.artifact == nil || i.registers.GlobalPointer == "" {
+		return 0, false
+	}
+	name := i.canonical(register)
+	if name != i.canonical(i.registers.GlobalPointer) {
+		return 0, false
+	}
+	for _, block := range i.function.Blocks {
+		if len(i.writers[block.ID][name]) > 0 {
+			return 0, false
+		}
+	}
+	return i.resolveGlobalPointerAddress()
+}
+
+func (i *lowIRIndex) globalPointerValueAt(block core.BlockID, position int, register string) (uint64, bool) {
+	if i.artifact == nil || i.registers.GlobalPointer == "" {
+		return 0, false
+	}
+	name := i.canonical(register)
+	if name != i.canonical(i.registers.GlobalPointer) {
+		return 0, false
+	}
+	if i.hasReachingWriter(block, position, name) {
+		return 0, false
+	}
+	return i.resolveGlobalPointerAddress()
+}
+
+func (i *lowIRIndex) resolveGlobalPointerAddress() (uint64, bool) {
+	if i.registers.GlobalPointerAddress != 0 {
+		return i.registers.GlobalPointerAddress, true
+	}
+	if i.registers.GlobalPointerSymbol != "" && i.artifact.Image != nil {
+		if sym, ok := i.artifact.Image.SymbolByName(i.registers.GlobalPointerSymbol); ok && sym.Address != 0 {
+			return sym.Address, true
+		}
+	}
+	return 0, false
+}
+
+func (i *lowIRIndex) decomposeFrameAddress(value core.ValueID, depth int) (string, int64, bool) {
+	if depth > 8 {
+		return "", 0, false
+	}
+	pos, ok := i.defs[value]
+	if !ok {
+		return "", 0, false
+	}
+	inst, ok := i.instruction(pos.block, pos.position)
+	if !ok {
+		return "", 0, false
+	}
+	switch inst.Kind {
+	case core.OpCopy, core.OpSignExtend, core.OpZeroExtend, core.OpTruncate:
+		if op, ok := valueOperand(inst, 0); ok {
+			return i.decomposeFrameAddress(op, depth+1)
+		}
+	case core.OpReadRegister:
+		if name, ok := registerOperand(inst); ok {
+			canon := i.canonical(name)
+			switch canon {
+			case "fp", "sp", "s8", "r31", "r1", "x29", "rbp", "rsp", "ebp", "esp", "r15", "r11":
+				return canon, 0, true
+			}
+		}
+	case core.OpAdd, core.OpSub:
+		left, leftOK := valueOperand(inst, 0)
+		right, rightOK := valueOperand(inst, 1)
+		if leftOK && rightOK {
+			if rc, ok := i.operandConstant(inst, 1); ok {
+				if base, off, okB := i.decomposeFrameAddress(left, depth+1); okB {
+					d := int64(rc)
+					if inst.Kind == core.OpSub {
+						d = -d
+					}
+					return base, off + d, true
+				}
+			}
+			if inst.Kind == core.OpAdd {
+				if lc, ok := i.operandConstant(inst, 0); ok {
+					if base, off, okB := i.decomposeFrameAddress(right, depth+1); okB {
+						return base, off + int64(lc), true
+					}
+				}
+			}
+		}
+	}
+	return "", 0, false
+}
+
+func (i *lowIRIndex) frameSpillConstant(block core.BlockID, position int, address core.ValueID, depth int) (uint64, bool) {
+	if depth > 32 {
+		return 0, false
+	}
+	baseReg, wantOff, ok := i.decomposeFrameAddress(address, 0)
+	if !ok {
+		return 0, false
+	}
+	curBlock, curPos := block, position
+	seen := map[core.BlockID]bool{}
+	for steps := 0; steps < 4; steps++ {
+		bp, ok := i.blockPos[curBlock]
+		if !ok {
+			return 0, false
+		}
+		insts := i.function.Blocks[bp].Instructions
+		if curPos > len(insts) {
+			curPos = len(insts)
+		}
+		for idx := curPos - 1; idx >= 0; idx-- {
+			ins := insts[idx]
+			if ins.Kind == core.OpCall {
+				return 0, false
+			}
+			if ins.Kind == core.OpWriteRegister {
+				if name, okR := registerOperand(ins); okR && i.canonical(name) == baseReg {
+					return 0, false
+				}
+			}
+			if ins.Kind == core.OpStore && len(ins.Operands) >= 2 {
+				if stAddr, okA := valueOperand(ins, 0); okA {
+					if sb, soff, okF := i.decomposeFrameAddress(stAddr, 0); okF && sb == baseReg && soff == wantOff {
+						if stVal, okV := valueOperand(ins, 1); okV {
+							return i.constant(stVal, depth+1)
+						}
+						return 0, false
+					}
+				}
+			}
+		}
+		seen[curBlock] = true
+		preds := i.preds[curBlock]
+		if len(preds) != 1 || seen[preds[0]] {
+			return 0, false
+		}
+		curBlock = preds[0]
+		np, ok := i.blockPos[curBlock]
+		if !ok {
+			return 0, false
+		}
+		curPos = len(i.function.Blocks[np].Instructions)
+	}
+	return 0, false
 }
 
 // numeric resolves a value to a number: either a constant or an address whose
@@ -821,15 +1092,19 @@ func (i *lowIRIndex) numeric(operand core.Operand) (uint64, bool) {
 
 // jumpTableProbe accumulates the facts one trace discovers.
 type jumpTableProbe struct {
-	base       uint64
-	relBase    uint64
-	stride     uint64
-	entryBits  uint16
-	entryShift uint
-	relative   bool
-	seenLoad   bool
-	indexValue core.ValueID
-	indexBits  uint16
+	base        uint64
+	relBase     uint64
+	stride      uint64
+	entryBits   uint16
+	entryShift  uint
+	relative    bool
+	seenLoad    bool
+	loadExtKind core.Opcode
+	loadBlock   core.BlockID
+	loadPos     int
+	loadVal     core.ValueID
+	indexValue  core.ValueID
+	indexBits   uint16
 	// baseRegister records the base when its value is a register that the
 	// trace cannot fold. The caller then tries every constant write to it and
 	// keeps the one that forms a valid dispatch table.
@@ -870,10 +1145,6 @@ func (i *lowIRIndex) trace(value core.ValueID, position int, probe *jumpTablePro
 	if depth > 48 {
 		return false
 	}
-	// Stop early only once base, entryBits, stride, AND unscaled indexValue are known.
-	if probe.base != 0 && probe.entryBits != 0 && probe.seenLoad && probe.stride != 0 && probe.indexValue != 0 {
-		return true
-	}
 	def, ok := i.defs[value]
 	if !ok {
 		return false
@@ -884,11 +1155,14 @@ func (i *lowIRIndex) trace(value core.ValueID, position int, probe *jumpTablePro
 	}
 	switch instruction.Kind {
 	case core.OpConstant:
-		if literal, ok := literalValue(instruction); ok && probe.base == 0 {
-			probe.base = literal
+		if literal, ok := literalValue(instruction); ok && probe.seenLoad {
+			probe.base += literal
 		}
 		return true
 	case core.OpCopy, core.OpSignExtend, core.OpZeroExtend, core.OpTruncate:
+		if !probe.seenLoad && (instruction.Kind == core.OpZeroExtend || instruction.Kind == core.OpSignExtend) {
+			probe.loadExtKind = instruction.Kind
+		}
 		if operand, ok := valueOperand(instruction, 0); ok {
 			return i.trace(operand, position, probe, depth+1)
 		}
@@ -896,6 +1170,12 @@ func (i *lowIRIndex) trace(value core.ValueID, position int, probe *jumpTablePro
 		if name, ok := registerOperand(instruction); ok {
 			writer, ok := i.reachingWriter(def.block, def.position, name)
 			if !ok {
+				if probe.seenLoad {
+					if c, okC := i.constant(value, 0); okC {
+						probe.base += c
+						return true
+					}
+				}
 				// The index is a parameter or a value from another block. The
 				// base and the entry width are already known, so the trace
 				// ends here instead of failing.
@@ -906,6 +1186,19 @@ func (i *lowIRIndex) trace(value core.ValueID, position int, probe *jumpTablePro
 			}
 		}
 	case core.OpLoad:
+		if probe.seenLoad {
+			if c, okC := i.constant(value, 0); okC {
+				probe.base += c
+				return true
+			}
+			// Do not recurse into a nested index load (e.g. -O0 stack spill reload
+			// like ldr x11, [sp,#16] or ld x10, -48(x8)): its stack offset must not
+			// be added to or subtracted from probe.base.
+			return probe.entryBits != 0 && (probe.base != 0 || probe.baseRegister != "")
+		}
+		probe.loadBlock = def.block
+		probe.loadPos = def.position
+		probe.loadVal = value
 		if len(instruction.Results) > 0 && probe.entryBits == 0 {
 			probe.entryBits = instruction.Results[0].Type.Bits
 		}
@@ -921,6 +1214,9 @@ func (i *lowIRIndex) trace(value core.ValueID, position int, probe *jumpTablePro
 				probe.stride = constant
 				if probe.seenLoad {
 					i.setIndex(probe, left)
+					if probe.base != 0 || probe.baseRegister != "" {
+						return true
+					}
 				}
 				return i.trace(left, position, probe, depth+1)
 			}
@@ -928,6 +1224,9 @@ func (i *lowIRIndex) trace(value core.ValueID, position int, probe *jumpTablePro
 				probe.stride = constant
 				if probe.seenLoad {
 					i.setIndex(probe, right)
+					if probe.base != 0 || probe.baseRegister != "" {
+						return true
+					}
 				}
 				return i.trace(right, position, probe, depth+1)
 			}
@@ -941,6 +1240,9 @@ func (i *lowIRIndex) trace(value core.ValueID, position int, probe *jumpTablePro
 				} else {
 					probe.stride = 1 << shift
 					i.setIndex(probe, left)
+					if probe.base != 0 || probe.baseRegister != "" {
+						return true
+					}
 				}
 				return i.trace(left, position, probe, depth+1)
 			}
@@ -975,7 +1277,9 @@ func (i *lowIRIndex) trace(value core.ValueID, position int, probe *jumpTablePro
 			}
 		}
 		if value, ok := i.numeric(left); ok {
-			if probe.base == 0 {
+			if probe.seenLoad {
+				probe.base += value
+			} else if probe.base == 0 {
 				probe.base = value
 			}
 			if rightOK {
@@ -988,7 +1292,9 @@ func (i *lowIRIndex) trace(value core.ValueID, position int, probe *jumpTablePro
 			return true
 		}
 		if value, ok := i.numeric(right); ok {
-			if probe.base == 0 {
+			if probe.seenLoad {
+				probe.base += value
+			} else if probe.base == 0 {
 				probe.base = value
 			}
 			if leftOK {
@@ -1010,6 +1316,19 @@ func (i *lowIRIndex) trace(value core.ValueID, position int, probe *jumpTablePro
 				return i.trace(rightValue, position, probe, depth+1)
 			}
 			return i.trace(leftValue, position, probe, depth+1)
+		}
+	case core.OpSub:
+		if probe.seenLoad && len(instruction.Operands) >= 2 {
+			left := instruction.Operands[0]
+			right := instruction.Operands[len(instruction.Operands)-1]
+			if value, ok := i.numeric(right); ok && left.Kind == core.OperandValue {
+				probe.base -= value
+				res := i.trace(left.Value, position, probe, depth+1)
+				if probe.indexValue == 0 {
+					i.recordIndex(probe, left.Value)
+				}
+				return res
+			}
 		}
 	}
 	return probe.entryBits != 0 && (probe.base != 0 || probe.baseRegister != "")
@@ -1196,6 +1515,28 @@ func (i *lowIRIndex) blockBound(block core.BlockID, position int) (int, bool) {
 	}
 	for index := position - 1; index >= 0; index-- {
 		instruction := instructions[index]
+		if instruction.Kind == core.OpEqual && len(instruction.Operands) == 2 {
+			checkMaskEq := func(constIdx, valIdx int) (int, bool) {
+				k, okK := i.operandConstant(instruction, constIdx)
+				if !okK || k < 3 || k > 65535 || (k&(k+1)) != 0 {
+					return 0, false
+				}
+				vID, okV := valueOperand(instruction, valIdx)
+				if !okV {
+					return 0, false
+				}
+				if i.isAndWithMask(vID, k, 0) {
+					return int(k), true
+				}
+				return 0, false
+			}
+			if bound, ok := checkMaskEq(1, 0); ok {
+				return bound, true
+			}
+			if bound, ok := checkMaskEq(0, 1); ok {
+				return bound, true
+			}
+		}
 		if instruction.Kind == core.OpULess || instruction.Kind == core.OpSLess {
 			for operand := 0; operand < len(instruction.Operands); operand++ {
 				value, ok := i.operandConstant(instruction, operand)
@@ -1212,6 +1553,25 @@ func (i *lowIRIndex) blockBound(block core.BlockID, position int) (int, bool) {
 			continue
 		}
 		if instruction.Kind != core.OpIntrinsic || len(instruction.Operands) < 2 {
+			continue
+		}
+		if instruction.Operands[0].Name == "flags.tst" && len(instruction.Operands) >= 3 {
+			hasCond1 := false
+			for j := index + 1; j < position; j++ {
+				later := instructions[j]
+				if later.Kind == core.OpIntrinsic && len(later.Operands) > 0 && later.Operands[0].Name == "cond.1" {
+					hasCond1 = true
+					break
+				}
+			}
+			if hasCond1 {
+				for operand := 1; operand < len(instruction.Operands); operand++ {
+					k, okK := i.operandConstant(instruction, operand)
+					if okK && k >= 3 && k <= 65535 && (k&(k+1)) == 0 {
+						return int(k), true
+					}
+				}
+			}
 			continue
 		}
 		if !strings.Contains(instruction.Operands[0].Name, "cmp") {
@@ -1236,6 +1596,42 @@ func (i *lowIRIndex) operandConstant(instruction core.Instruction, index int) (u
 		return 0, false
 	}
 	return i.numeric(instruction.Operands[index])
+}
+
+func (i *lowIRIndex) isAndWithMask(value core.ValueID, mask uint64, depth int) bool {
+	if depth > 8 {
+		return false
+	}
+	pos, ok := i.defs[value]
+	if !ok {
+		return false
+	}
+	inst, ok := i.instruction(pos.block, pos.position)
+	if !ok {
+		return false
+	}
+	switch inst.Kind {
+	case core.OpAnd:
+		if k, ok := i.operandConstant(inst, 1); ok && k == mask {
+			return true
+		}
+		if k, ok := i.operandConstant(inst, 0); ok && k == mask {
+			return true
+		}
+	case core.OpCopy, core.OpTruncate, core.OpZeroExtend, core.OpSignExtend:
+		if op, ok := valueOperand(inst, 0); ok {
+			return i.isAndWithMask(op, mask, depth+1)
+		}
+	case core.OpReadRegister:
+		if name, ok := registerOperand(inst); ok {
+			if w, okW := i.reachingWriter(pos.block, pos.position, name); okW {
+				if v, okV := valueOperand(w, 1); okV {
+					return i.isAndWithMask(v, mask, depth+1)
+				}
+			}
+		}
+	}
+	return false
 }
 
 func singleValueOperand(instruction core.Instruction) (core.ValueID, bool) {
@@ -1426,6 +1822,7 @@ func materializeLowIRJumpTables(artifact *core.Artifact, ir *core.LowIR) {
 					Targets: []core.BlockID{fallback},
 					Address: siteAddr,
 				}
+				removeDeadJumpTableLoad(fn, ir.Registers, tbl, targetBlocks, fallback)
 				continue
 			}
 			keyBits := tbl.indexBits
@@ -1571,6 +1968,7 @@ func materializeLowIRJumpTables(artifact *core.Artifact, ir *core.LowIR) {
 					curIdx = nextIdx
 				}
 			}
+			removeDeadJumpTableLoad(fn, ir.Registers, tbl, targetBlocks, fallback)
 		}
 		if maxBlockID > ir.MaxBlockID {
 			ir.MaxBlockID = maxBlockID
@@ -1578,6 +1976,256 @@ func materializeLowIRJumpTables(artifact *core.Artifact, ir *core.LowIR) {
 		if maxValueID > ir.MaxValueID {
 			ir.MaxValueID = maxValueID
 		}
+	}
+}
+
+func removeDeadJumpTableLoad(fn *core.Function, registers core.RegisterModel, tbl JumpTable, targetBlocks []core.BlockID, fallback core.BlockID) {
+	if fn == nil || tbl.loadVal == 0 {
+		return
+	}
+	canonReg := func(name string) string {
+		if alias, ok := registers.AliasOf(name); ok {
+			return alias.Name
+		}
+		return name
+	}
+	retCanon := ""
+	if registers.Return != "" {
+		retCanon = canonReg(registers.Return)
+	}
+	type instRef struct{ bi, ii int }
+	blkIdxByID := make(map[core.BlockID]int, len(fn.Blocks))
+	defByVal := make(map[core.ValueID]instRef)
+	usesByVal := make(map[core.ValueID][]instRef)
+	for bi := range fn.Blocks {
+		blk := &fn.Blocks[bi]
+		blkIdxByID[blk.ID] = bi
+		for ii, inst := range blk.Instructions {
+			for _, res := range inst.Results {
+				defByVal[res.ID] = instRef{bi: bi, ii: ii}
+			}
+			for _, op := range inst.Operands {
+				if op.Kind == core.OperandValue && op.Value != 0 {
+					usesByVal[op.Value] = append(usesByVal[op.Value], instRef{bi: bi, ii: ii})
+				}
+			}
+		}
+	}
+	loadRef, ok := defByVal[tbl.loadVal]
+	if !ok {
+		return
+	}
+	loadInst := fn.Blocks[loadRef.bi].Instructions[loadRef.ii]
+	if loadInst.Kind != core.OpLoad {
+		return
+	}
+	// Protect tbl.indexValue and its defining chain.
+	protected := make(map[instRef]bool)
+	if tbl.indexValue != 0 {
+		q := []core.ValueID{tbl.indexValue}
+		seenV := map[core.ValueID]bool{tbl.indexValue: true}
+		for len(q) > 0 {
+			v := q[0]
+			q = q[1:]
+			ref, has := defByVal[v]
+			if !has {
+				continue
+			}
+			protected[ref] = true
+			for _, op := range fn.Blocks[ref.bi].Instructions[ref.ii].Operands {
+				if op.Kind == core.OperandValue && op.Value != 0 && !seenV[op.Value] {
+					seenV[op.Value] = true
+					q = append(q, op.Value)
+				}
+			}
+		}
+	}
+	if protected[loadRef] {
+		return
+	}
+	isRegLiveAtTargets := func(canon string) bool {
+		if canon == "" {
+			return true
+		}
+		seen := make(map[core.BlockID]bool, len(targetBlocks)+4)
+		var work []core.BlockID
+		push := func(id core.BlockID) {
+			if id != 0 && !seen[id] {
+				seen[id] = true
+				work = append(work, id)
+			}
+		}
+		for _, id := range targetBlocks {
+			push(id)
+		}
+		push(fallback)
+		for len(work) > 0 {
+			id := work[0]
+			work = work[1:]
+			bi, ok := blkIdxByID[id]
+			if !ok {
+				continue
+			}
+			insts := fn.Blocks[bi].Instructions
+			killed := false
+			for _, inst := range insts {
+				switch inst.Kind {
+				case core.OpReadRegister:
+					if name, ok := registerOperand(inst); ok && canonReg(name) == canon {
+						return true
+					}
+				case core.OpWriteRegister:
+					if name, ok := registerOperand(inst); ok && canonReg(name) == canon {
+						killed = true
+					}
+				case core.OpReturn:
+					if retCanon != "" && canon == retCanon {
+						return true
+					}
+				case core.OpCall:
+					if len(inst.Operands) == 0 || inst.Operands[0].Kind != core.OperandSymbol {
+						// Conservative on indirect calls if register could be an arg.
+						for _, arg := range registers.Arguments {
+							if canonReg(arg) == canon {
+								return true
+							}
+						}
+					}
+				}
+				if killed {
+					break
+				}
+			}
+			if !killed && len(insts) > 0 {
+				for _, tgt := range insts[len(insts)-1].Targets {
+					push(tgt)
+				}
+			}
+		}
+		return false
+	}
+	isPureChainOp := func(kind core.Opcode) bool {
+		switch kind {
+		case core.OpCopy, core.OpSignExtend, core.OpZeroExtend, core.OpTruncate, core.OpShl, core.OpAdd, core.OpSub, core.OpReadRegister:
+			return true
+		}
+		return false
+	}
+	// Mark the load and walk forward to see if every consumer is dead (pure ops
+	// or a write to a dead scratch register not live-in at any switch target).
+	dead := map[instRef]bool{loadRef: true}
+	changed := true
+	for changed {
+		changed = false
+		// Snapshot current dead refs to explore their consumers.
+		var snapshot []instRef
+		for r := range dead {
+			snapshot = append(snapshot, r)
+		}
+		for _, r := range snapshot {
+			inst := fn.Blocks[r.bi].Instructions[r.ii]
+			for _, res := range inst.Results {
+				for _, u := range usesByVal[res.ID] {
+					if dead[u] || protected[u] {
+						continue
+					}
+					uInst := fn.Blocks[u.bi].Instructions[u.ii]
+					if isPureChainOp(uInst.Kind) && len(uInst.Results) == 1 {
+						dead[u] = true
+						changed = true
+					} else if uInst.Kind == core.OpWriteRegister && len(uInst.Operands) >= 2 && uInst.Operands[1].Kind == core.OperandValue && uInst.Operands[1].Value == res.ID {
+						name, ok := registerOperand(uInst)
+						if !ok {
+							return
+						}
+						canon := canonReg(name)
+						// Only remove the register write if the register is not live
+						// at switch targets and any same-block reads before overwrite
+						// are also dead (or part of our chain).
+						if isRegLiveAtTargets(canon) {
+							return
+						}
+						dead[u] = true
+						changed = true
+						// Check subsequent same-block reads of canon before overwrite.
+						blkInsts := fn.Blocks[u.bi].Instructions
+						overwritten := false
+						for k := u.ii + 1; k < len(blkInsts); k++ {
+							after := blkInsts[k]
+							if after.Kind == core.OpReadRegister {
+								if rn, okR := registerOperand(after); okR && canonReg(rn) == canon && len(after.Results) == 1 {
+									kr := instRef{bi: u.bi, ii: k}
+									if protected[kr] {
+										return
+									}
+									if !dead[kr] {
+										dead[kr] = true
+										changed = true
+									}
+								}
+							} else if after.Kind == core.OpWriteRegister {
+								if wn, okW := registerOperand(after); okW && canonReg(wn) == canon {
+									overwritten = true
+									break
+								}
+							} else if after.Kind == core.OpReturn && retCanon != "" && canon == retCanon {
+								return
+							} else if after.Kind == core.OpCall {
+								for _, arg := range registers.Arguments {
+									if canonReg(arg) == canon {
+										return
+									}
+								}
+							}
+						}
+						// If the write is in a block other than the dispatch block,
+						// ensure no non-switch successor reads it either.
+						if !overwritten && fn.Blocks[u.bi].ID != tbl.blockID {
+							last := blkInsts[len(blkInsts)-1]
+							if len(last.Targets) > 0 {
+								for _, tgt := range last.Targets {
+									if tgt != tbl.blockID {
+										return
+									}
+								}
+							}
+						}
+					} else {
+						// Non-removable consumer: abort cleanly without touching IR.
+						return
+					}
+				}
+			}
+		}
+	}
+	// Verify every result of every instruction in dead has no live external uses.
+	for r := range dead {
+		if protected[r] {
+			return
+		}
+		for _, res := range fn.Blocks[r.bi].Instructions[r.ii].Results {
+			for _, u := range usesByVal[res.ID] {
+				if !dead[u] {
+					return
+				}
+			}
+		}
+	}
+	// Delete dead instructions from each affected block.
+	affected := make(map[int]bool)
+	for r := range dead {
+		affected[r.bi] = true
+	}
+	for bi := range affected {
+		insts := fn.Blocks[bi].Instructions
+		kept := insts[:0]
+		for ii, inst := range insts {
+			if dead[instRef{bi: bi, ii: ii}] {
+				continue
+			}
+			kept = append(kept, inst)
+		}
+		fn.Blocks[bi].Instructions = kept
 	}
 }
 

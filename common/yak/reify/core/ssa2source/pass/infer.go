@@ -318,11 +318,21 @@ func inferValueCachedWithBits(value ssa.Value, valByID map[int64]ssa.Value, loca
 			}
 		}
 		if pointer {
-			if setPointerWithBits(typed, ptrBits) {
+			if setPointerSelfWithBits(typed, ptrBits) {
 				changed = true
 			}
 			for _, edgeID := range typed.Edge {
-				if item := lookupInferValue(valByID, typed, edgeID); item != nil && setPointerWithBits(item, ptrBits) {
+				item := lookupInferValue(valByID, typed, edgeID)
+				if item == nil {
+					continue
+				}
+				if _, isParam := item.(*ssa.Parameter); isParam {
+					continue
+				}
+				if valueHasScalarIntUser(item, ptrBits) {
+					continue
+				}
+				if setPointerSelfWithBits(item, ptrBits) {
 					changed = true
 				}
 			}
@@ -338,6 +348,37 @@ func inferValueCachedWithBits(value ssa.Value, valByID map[int64]ssa.Value, loca
 		}
 	}
 	return changed
+}
+
+func valueHasScalarIntUser(value ssa.Value, ptrBits int) bool {
+	if value == nil {
+		return false
+	}
+	id := value.GetId()
+	for _, user := range value.GetUsers() {
+		if user == nil {
+			continue
+		}
+		switch u := user.(type) {
+		case *ssa.BinOp:
+			switch u.Op {
+			case ssa.OpXor, ssa.OpAnd, ssa.OpOr, ssa.OpAndNot, ssa.OpShl, ssa.OpShr, ssa.OpMul, ssa.OpDiv, ssa.OpMod:
+				if u.X == id || u.Y == id {
+					return true
+				}
+			}
+		case *ssa.TypeCast:
+			if ptrBits == 64 && u.Value == id {
+				if t := u.GetType(); t != nil {
+					switch t.String() {
+					case "i1", "bool", "i8", "u8", "i16", "u16", "i32", "u32":
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }
 
 // valueByID resolves one operand of an instruction, or nil when it is gone.
@@ -414,7 +455,7 @@ func setPointer(value ssa.Value) bool {
 	return setPointerWithBits(value, 64)
 }
 
-func setPointerWithBits(value ssa.Value, ptrBits int) bool {
+func setPointerSelfWithBits(value ssa.Value, ptrBits int) bool {
 	if value == nil {
 		return false
 	}
@@ -436,9 +477,18 @@ func setPointerWithBits(value ssa.Value, ptrBits int) bool {
 		ptrName = "ptr32"
 	}
 	value.SetType(ssa.NewBasicType(ssa.NumberTypeKind, ptrName))
+	return true
+}
+
+func setPointerWithBits(value ssa.Value, ptrBits int) bool {
+	if !setPointerSelfWithBits(value, ptrBits) {
+		return false
+	}
 	if phi, ok := ssa.ToPhi(value); ok && phi != nil {
 		for _, item := range phi.GetValues() {
-			setPointerWithBits(item, ptrBits)
+			if !valueHasScalarIntUser(item, ptrBits) {
+				setPointerWithBits(item, ptrBits)
+			}
 		}
 	}
 	return true

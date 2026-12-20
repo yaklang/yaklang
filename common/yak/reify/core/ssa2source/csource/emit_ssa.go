@@ -734,15 +734,39 @@ func (e *ssaEmitter) header() {
 	// visible as an offset from a named base instead of an absolute address.
 	e.out.WriteString("static uint8_t __reify_tls[65536] __attribute__((unused));\n")
 	e.out.WriteString("static uint8_t __reify_gs[65536] __attribute__((unused));\n")
+	if e.p.bits == 32 && !e.noExterns {
+		e.out.WriteString("static uint8_t __reify_stack32[262144] __attribute__((aligned(16), unused));\n")
+		e.out.WriteString("static size_t __reify_sp32 __attribute__((unused)) = 0;\n")
+		e.out.WriteString("static inline void __reify_sp32_restore(size_t *saved) __attribute__((unused));\n")
+		e.out.WriteString("static inline void __reify_sp32_restore(size_t *saved) { __reify_sp32 = *saved; }\n")
+	}
 	e.out.WriteString("static __attribute__((constructor)) void __reify_init_tls(void) {\n")
 	e.out.WriteString("    uintptr_t self = (uintptr_t)(__reify_tls + 4096);\n")
 	e.out.WriteString("    uintptr_t loc = (uintptr_t)(__reify_tls + 8192);\n")
 	e.out.WriteString("    uint32_t tid = 1;\n")
-	e.out.WriteString("    memcpy(__reify_tls, &self, sizeof(self));\n")
-	e.out.WriteString("    memcpy((void *)(self + 0x30), &tid, sizeof(tid));\n")
-	e.out.WriteString("    memcpy((void *)(self + 0xa8), &loc, sizeof(loc));\n")
 	e.out.WriteString("    uintptr_t gself = (uintptr_t)(__reify_gs + 4096);\n")
-	e.out.WriteString("    memcpy(__reify_gs, &gself, sizeof(gself));\n")
+	if e.isBigEndian() {
+		if e.p.bits == 32 {
+			e.out.WriteString("    uint32_t self_w = __builtin_bswap32((uint32_t)self);\n")
+			e.out.WriteString("    uint32_t loc_w = __builtin_bswap32((uint32_t)loc);\n")
+			e.out.WriteString("    uint32_t tid_w = __builtin_bswap32(tid);\n")
+			e.out.WriteString("    uint32_t gself_w = __builtin_bswap32((uint32_t)gself);\n")
+		} else {
+			e.out.WriteString("    uint64_t self_w = __builtin_bswap64((uint64_t)self);\n")
+			e.out.WriteString("    uint64_t loc_w = __builtin_bswap64((uint64_t)loc);\n")
+			e.out.WriteString("    uint32_t tid_w = __builtin_bswap32(tid);\n")
+			e.out.WriteString("    uint64_t gself_w = __builtin_bswap64((uint64_t)gself);\n")
+		}
+		e.out.WriteString("    memcpy(__reify_tls, &self_w, sizeof(self_w));\n")
+		e.out.WriteString("    memcpy((void *)(self + 0x30), &tid_w, sizeof(tid_w));\n")
+		e.out.WriteString("    memcpy((void *)(self + 0xa8), &loc_w, sizeof(loc_w));\n")
+		e.out.WriteString("    memcpy(__reify_gs, &gself_w, sizeof(gself_w));\n")
+	} else {
+		e.out.WriteString("    memcpy(__reify_tls, &self, sizeof(self));\n")
+		e.out.WriteString("    memcpy((void *)(self + 0x30), &tid, sizeof(tid));\n")
+		e.out.WriteString("    memcpy((void *)(self + 0xa8), &loc, sizeof(loc));\n")
+		e.out.WriteString("    memcpy(__reify_gs, &gself, sizeof(gself));\n")
+	}
 	e.out.WriteString("}\n\n")
 	e.emitVecHeader()
 	e.emitMathHeader()
@@ -751,7 +775,31 @@ func (e *ssaEmitter) header() {
 	e.emitCppEHHeader()
 	e.emitBranchExitHeader()
 	e.emitDataDeclarations()
+	e.emitPtr32Helper()
 	e.writeCppEHRuntimeAfterData()
+}
+
+func (e *ssaEmitter) emitPtr32Helper() {
+	if e.p.bits != 32 || e.noExterns {
+		return
+	}
+	e.out.WriteString("static inline uintptr_t __reify_p32(uintptr_t v) __attribute__((unused));\n")
+	e.out.WriteString("static inline uintptr_t __reify_p32(uintptr_t v) {\n")
+	e.out.WriteString("    if (v == 0 || (v > 0xffffffffULL && v < 0xffffffff80000000ULL)) return v;\n")
+	e.out.WriteString("    uintptr_t base;\n")
+	e.out.WriteString("    uint32_t off;\n")
+	e.out.WriteString("    base = (uintptr_t)__reify_stack32; off = (uint32_t)v - (uint32_t)base; if (off < sizeof(__reify_stack32)) return base + off;\n")
+	e.out.WriteString("    base = (uintptr_t)__reify_tls; off = (uint32_t)v - (uint32_t)base; if (off < sizeof(__reify_tls)) return base + off;\n")
+	e.out.WriteString("    base = (uintptr_t)__reify_gs; off = (uint32_t)v - (uint32_t)base; if (off < sizeof(__reify_gs)) return base + off;\n")
+	if e.data != nil && !e.data.external && !e.data.codeOnly {
+		for _, blob := range e.data.blobs {
+			if blob.size > 0 {
+				fmt.Fprintf(&e.out, "    base = (uintptr_t)%s; off = (uint32_t)v - (uint32_t)base; if (off < sizeof(%s)) return base + off;\n", blob.name, blob.name)
+			}
+		}
+	}
+	e.out.WriteString("    return v;\n")
+	e.out.WriteString("}\n\n")
 }
 
 func (e *ssaEmitter) emitBranchExitHeader() {
@@ -944,12 +992,19 @@ func (e *ssaEmitter) emitDataRelocations() {
 		entries := dataRelocs[pair]
 		fmt.Fprintf(&e.out, "    for (size_t i = 0; i < %d; i++) {\n", len(entries))
 		fmt.Fprintf(&e.out, "        %s p = (%s)(uintptr_t)(%s + __reify_reloc_%d[i][1]);\n", slotType, slotType, dstName, idx)
+		if e.isBigEndian() {
+			fmt.Fprintf(&e.out, "        p = (%s)(%s);\n", slotType, wrapBSwap("p", int64(ptrSize)))
+		}
 		fmt.Fprintf(&e.out, "        memcpy(%s + __reify_reloc_%d[i][0], &p, sizeof(p));\n", srcName, idx)
 		e.out.WriteString("    }\n")
 	}
 	for _, fr := range fnRelocs {
 		srcName := e.data.blobs[fr.srcIdx].name
-		fmt.Fprintf(&e.out, "    { %s p = (%s)(uintptr_t)(&%s); memcpy(%s + %du, &p, sizeof(p)); }\n", slotType, slotType, fr.cName, srcName, fr.srcOff)
+		if e.isBigEndian() {
+			fmt.Fprintf(&e.out, "    { %s p = (%s)(uintptr_t)(&%s); p = (%s)(%s); memcpy(%s + %du, &p, sizeof(p)); }\n", slotType, slotType, fr.cName, slotType, wrapBSwap("p", int64(ptrSize)), srcName, fr.srcOff)
+		} else {
+			fmt.Fprintf(&e.out, "    { %s p = (%s)(uintptr_t)(&%s); memcpy(%s + %du, &p, sizeof(p)); }\n", slotType, slotType, fr.cName, srcName, fr.srcOff)
+		}
 	}
 	e.out.WriteString("}\n")
 }
@@ -972,9 +1027,15 @@ func (e *ssaEmitter) structDef(def *StructDef) {
 		if name == "" {
 			name = fmt.Sprintf("field_0x%x_%s", field.Offset, fieldTypeSuffix(field.Type))
 		}
-		fmt.Fprintf(&e.out, "    %s;\n", Declare(field.Type, name))
+		fieldType := field.Type
+		fieldSize := field.Size
+		if e.p != nil && e.p.bits == 32 && fieldType != nil && fieldType.Kind == TypePointer {
+			fieldType = unsignedType(4)
+			fieldSize = 4
+		}
+		fmt.Fprintf(&e.out, "    %s;\n", Declare(fieldType, name))
 		if field.Offset >= cursor {
-			cursor = field.Offset + field.Size
+			cursor = field.Offset + fieldSize
 		}
 	}
 	if def.Size > cursor {
@@ -1379,6 +1440,33 @@ func (e *ssaEmitter) assignCNames() {
 				}
 				if e.p.arch == core.ArchARM && fn.Address&1 == 0 {
 					e.funcByAddr[fn.Address|1] = cname
+				}
+			}
+		}
+		if e.p.arch == core.ArchPPC64 && e.artifact != nil && e.artifact.Target.ByteOrder == core.LittleEndian && e.artifact.Reader != nil {
+			for _, fn := range e.machine.Functions {
+				if fn.Address == 0 || e.funcByAddr[fn.Address+8] != "" {
+					continue
+				}
+				cname, ok := e.cNames[fn.Name]
+				if !ok {
+					continue
+				}
+				reg, err := e.artifact.RegionAt(fn.Address, 8)
+				if err != nil {
+					continue
+				}
+				raw, err := e.artifact.Reader.Bytes(reg.Offset, 8)
+				if err != nil || len(raw) < 8 {
+					continue
+				}
+				w0 := binary.LittleEndian.Uint32(raw[0:4])
+				w1 := binary.LittleEndian.Uint32(raw[4:8])
+				if w0&0xffff0000 == 0x3c4c0000 && w1&0xffff0000 == 0x38420000 {
+					e.funcByAddr[fn.Address+8] = cname
+					if ssaFn := e.functionByName[fn.Name]; ssaFn != nil {
+						e.funcValByAddr[fn.Address+8] = ssaFn
+					}
 				}
 			}
 		}
@@ -2667,8 +2755,19 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	if e.frameSize > 0 {
 		frameArrName := fmt.Sprintf("__reify_frame_%d", e.frameID)
 		if isUsedIdent("frame") || isUsedIdent(frameArrName) {
-			fmt.Fprintf(&e.out, "    uint8_t %s[%d] = {0};\n", frameArrName, e.frameSize+e.frameAbove)
-			fmt.Fprintf(&e.out, "    uint8_t *frame = %s + %d;\n", frameArrName, e.frameSize)
+			total := e.frameSize + e.frameAbove
+			if e.p.bits == 32 && !e.noExterns {
+				aligned := (total + 15) &^ 15
+				fmt.Fprintf(&e.out, "    __attribute__((cleanup(__reify_sp32_restore))) size_t __reify_sp_save_%d = __reify_sp32;\n", e.frameID)
+				fmt.Fprintf(&e.out, "    uint8_t %s_fb[%d];\n", frameArrName, total)
+				fmt.Fprintf(&e.out, "    uint8_t *%s = (__reify_sp32 + %d <= sizeof(__reify_stack32)) ? (__reify_stack32 + __reify_sp32) : %s_fb;\n", frameArrName, aligned, frameArrName)
+				fmt.Fprintf(&e.out, "    if (%s != %s_fb) __reify_sp32 += %d;\n", frameArrName, frameArrName, aligned)
+				fmt.Fprintf(&e.out, "    memset(%s, 0, %d);\n", frameArrName, total)
+				fmt.Fprintf(&e.out, "    uint8_t *frame = %s + %d;\n", frameArrName, e.frameSize)
+			} else {
+				fmt.Fprintf(&e.out, "    uint8_t %s[%d] = {0};\n", frameArrName, total)
+				fmt.Fprintf(&e.out, "    uint8_t *frame = %s + %d;\n", frameArrName, e.frameSize)
+			}
 			emittedDecl = true
 		}
 	}
@@ -2845,6 +2944,35 @@ func isAggregateCType(t *CType) bool {
 	return false
 }
 
+func (e *ssaEmitter) typeContainsPointer(t *CType) bool {
+	seen := make(map[*CType]bool)
+	var walk func(*CType) bool
+	walk = func(cur *CType) bool {
+		if cur == nil || seen[cur] {
+			return false
+		}
+		seen[cur] = true
+		switch cur.Kind {
+		case TypePointer:
+			return true
+		case TypeArray:
+			return walk(cur.Elem)
+		case TypeStruct:
+			if e.model != nil && cur.Name != "" {
+				if def := e.model.Structs[cur.Name]; def != nil {
+					for _, f := range def.Fields {
+						if walk(f.Type) {
+							return true
+						}
+					}
+				}
+			}
+		}
+		return false
+	}
+	return walk(t)
+}
+
 func declIdentName(declarator string) string {
 	s := strings.TrimSpace(declarator)
 	s = strings.TrimLeft(s, "*")
@@ -2935,6 +3063,11 @@ func (e *ssaEmitter) collectLocals() {
 	if e.hasAliasedFrameAccess(false) {
 		return
 	}
+	if e.isBigEndian() && e.hasAliasedFrameAccess(true) {
+		return
+	}
+	aliasedEscapesChecked := false
+	aliasedEscapes := false
 	seen := make(map[int64]bool)
 	add := func(local *Local, offset int64, alt int64, hasAlt bool) {
 		if local == nil || local.Param {
@@ -2954,8 +3087,33 @@ func (e *ssaEmitter) collectLocals() {
 		})
 	}
 	for _, local := range e.dfn.Locals {
+		if local == nil || local.Param {
+			continue
+		}
+		if e.isBigEndian() && isAggregateCType(local.Type) {
+			continue
+		}
+		if e.p.bits == 32 && isAggregateCType(local.Type) {
+			if e.typeContainsPointer(local.Type) {
+				continue
+			}
+			if !aliasedEscapesChecked {
+				aliasedEscapes = e.hasAliasedFrameAccess(true)
+				aliasedEscapesChecked = true
+			}
+			if aliasedEscapes {
+				continue
+			}
+		}
 		offset, ok := e.localOffset(local.Base, local.Offset)
 		if !ok {
+			continue
+		}
+		slotSize := local.Size
+		if slotSize <= 0 && local.Type != nil {
+			slotSize = local.Type.SizeBytes()
+		}
+		if e.frameSlotUnsafeToPromote(offset, slotSize) {
 			continue
 		}
 		alt, hasAlt := int64(0), false
@@ -4684,8 +4842,16 @@ func (e *ssaEmitter) valueExpression(value ssa.Value, depth int) string {
 				// null-pointer UB under -O1/-O2 whenever a void*-typed value
 				// holds an integer (e.g. LEA arithmetic like `len - 16` where
 				// len == 16 wraps through 0).
-				leftText = fmt.Sprintf("((uintptr_t)(%s))", leftText)
-				rightText = fmt.Sprintf("((uintptr_t)(%s))", rightText)
+				if e.p.bits == 32 && leftPtr && !rightPtr {
+					leftText = fmt.Sprintf("((uintptr_t)(%s))", leftText)
+					rightText = fmt.Sprintf("((uintptr_t)(intptr_t)(int32_t)(%s))", rightText)
+				} else if e.p.bits == 32 && rightPtr && !leftPtr {
+					leftText = fmt.Sprintf("((uintptr_t)(intptr_t)(int32_t)(%s))", leftText)
+					rightText = fmt.Sprintf("((uintptr_t)(%s))", rightText)
+				} else {
+					leftText = fmt.Sprintf("((uintptr_t)(%s))", leftText)
+					rightText = fmt.Sprintf("((uintptr_t)(%s))", rightText)
+				}
 			}
 			// Only interpret unsigned 32-bit values in [0x80000000, 0xffffffff]
 			// as negative displacements for 32-bit operations, never for 64-bit
@@ -6054,9 +6220,11 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		}
 		value := e.lvalue(info, typ)
 		targetType := e.lvalueType(info, typ)
+		isImportedSlot := false
 		if info.isAbsolute && (targetType == nil || (targetType.Kind != TypeStruct && targetType.Kind != TypeArray)) {
 			if imported, ok := e.importSlotValue(info.absolute); ok {
 				value = imported
+				isImportedSlot = true
 			}
 		}
 		resType := e.valueType(effect.Result.GetId())
@@ -6074,7 +6242,9 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 				localLimit = rem
 			}
 		}
-		swapBE := e.isBERodataScalarLoad(info, wantBytes, resType)
+		swapBE := e.isBigEndian() && info.local == nil && !isImportedSlot &&
+			(wantBytes == 2 || wantBytes == 4 || wantBytes == 8) &&
+			(resType == nil || (resType.Kind != TypeStruct && resType.Kind != TypeArray && resType.Kind != TypeVec128))
 		if e.overlappingFrameOps[effect] || e.maybeUnalignedAccess(info, wantBytes) {
 			if rawAddr, ok := e.rawAddressExpr(info); ok {
 				loadTyp := typ
@@ -6089,16 +6259,33 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 					copyBytes = loadTyp.SizeBytes()
 				}
 				if loadTyp != nil && loadTyp.Kind != TypeVoid && copyBytes > 0 {
+					if swapBE && resType != nil && resType.Kind == TypeFloat && (wantBytes == 4 || wantBytes == 8) && copyBytes == wantBytes {
+						uName := uintTypeName(wantBytes)
+						fmt.Fprintf(&e.out, "    { %s __reify_lvi = 0; memcpy((void *)&__reify_lvi, (const void *)(uintptr_t)(%s), %d); __reify_lvi = %s; %s __reify_lf = 0; memcpy((void *)&__reify_lf, (const void *)&__reify_lvi, %d); %s = (%s)(__reify_lf); }\n",
+							uName, rawAddr, copyBytes, wrapBSwap("__reify_lvi", wantBytes), CTypeName(resType), copyBytes, e.valueName(effect.Result.GetId()), CTypeName(resType))
+						return
+					}
+					if swapBE && copyBytes == wantBytes && !isAggregateCType(loadTyp) {
+						uName := uintTypeName(wantBytes)
+						expr := wrapBSwap("__reify_lv", wantBytes)
+						if resType != nil && resType.Kind == TypePointer {
+							fmt.Fprintf(&e.out, "    { %s __reify_lv = 0; memcpy((void *)&__reify_lv, (const void *)(uintptr_t)(%s), %d); %s = (%s)(uintptr_t)(%s); }\n",
+								uName, rawAddr, copyBytes, e.valueName(effect.Result.GetId()), CTypeName(resType), expr)
+							return
+						}
+						if typ != nil && typ.Kind == TypeInt {
+							expr = fmt.Sprintf("(%s)(%s)", CTypeName(typ), expr)
+						}
+						fmt.Fprintf(&e.out, "    { %s __reify_lv = 0; memcpy((void *)&__reify_lv, (const void *)(uintptr_t)(%s), %d); %s = (%s)(%s); }\n",
+							uName, rawAddr, copyBytes, e.valueName(effect.Result.GetId()), CTypeName(resType), expr)
+						return
+					}
 					zeroInit := "0"
 					if isAggregateCType(loadTyp) {
 						zeroInit = "{0}"
 					}
-					expr := "__reify_lv"
-					if swapBE {
-						expr = wrapBSwap(expr, wantBytes)
-					}
-					fmt.Fprintf(&e.out, "    { %s __reify_lv = %s; memcpy((void *)&__reify_lv, (const void *)(uintptr_t)(%s), %d); %s = (%s)(%s); }\n",
-						CTypeName(loadTyp), zeroInit, rawAddr, copyBytes, e.valueName(effect.Result.GetId()), CTypeName(resType), expr)
+					fmt.Fprintf(&e.out, "    { %s __reify_lv = %s; memcpy((void *)&__reify_lv, (const void *)(uintptr_t)(%s), %d); %s = (%s)(__reify_lv); }\n",
+						CTypeName(loadTyp), zeroInit, rawAddr, copyBytes, e.valueName(effect.Result.GetId()), CTypeName(resType))
 					return
 				}
 			}
@@ -6128,20 +6315,57 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 			if copyBytes <= 0 {
 				copyBytes = 8
 			}
+			if swapBE && resType != nil && resType.Kind == TypeFloat && (wantBytes == 4 || wantBytes == 8) && copyBytes == wantBytes {
+				uName := uintTypeName(wantBytes)
+				fmt.Fprintf(&e.out, "    { %s __reify_lvi = 0; memcpy((void *)&__reify_lvi, (const void *)&(%s), %d); __reify_lvi = %s; %s __reify_lf = 0; memcpy((void *)&__reify_lf, (const void *)&__reify_lvi, %d); %s = (%s)(__reify_lf); }\n",
+					uName, value, copyBytes, wrapBSwap("__reify_lvi", wantBytes), CTypeName(resType), copyBytes, e.valueName(effect.Result.GetId()), CTypeName(resType))
+				return
+			}
+			if swapBE && copyBytes == wantBytes && !isAggregateCType(loadTyp) {
+				uName := uintTypeName(wantBytes)
+				expr := wrapBSwap("__reify_lv", wantBytes)
+				if resType != nil && resType.Kind == TypePointer {
+					fmt.Fprintf(&e.out, "    { %s __reify_lv = 0; memcpy((void *)&__reify_lv, (const void *)&(%s), %d); %s = (%s)(uintptr_t)(%s); }\n",
+						uName, value, copyBytes, e.valueName(effect.Result.GetId()), CTypeName(resType), expr)
+					return
+				}
+				if typ != nil && typ.Kind == TypeInt {
+					expr = fmt.Sprintf("(%s)(%s)", CTypeName(typ), expr)
+				}
+				fmt.Fprintf(&e.out, "    { %s __reify_lv = 0; memcpy((void *)&__reify_lv, (const void *)&(%s), %d); %s = (%s)(%s); }\n",
+					uName, value, copyBytes, e.valueName(effect.Result.GetId()), CTypeName(resType), expr)
+				return
+			}
 			zeroInit := "0"
 			if isAggregateCType(loadTyp) {
 				zeroInit = "{0}"
 			}
-			expr := "__reify_lv"
-			if swapBE {
-				expr = wrapBSwap(expr, wantBytes)
-			}
-			fmt.Fprintf(&e.out, "    { %s __reify_lv = %s; memcpy((void *)&__reify_lv, (const void *)&(%s), %d); %s = (%s)(%s); }\n",
-				CTypeName(loadTyp), zeroInit, value, copyBytes, e.valueName(effect.Result.GetId()), CTypeName(resType), expr)
+			fmt.Fprintf(&e.out, "    { %s __reify_lv = %s; memcpy((void *)&__reify_lv, (const void *)&(%s), %d); %s = (%s)(__reify_lv); }\n",
+				CTypeName(loadTyp), zeroInit, value, copyBytes, e.valueName(effect.Result.GetId()), CTypeName(resType))
 			return
 		}
 		if swapBE {
-			value = wrapBSwap(value, wantBytes)
+			if resType != nil && resType.Kind == TypeFloat && (wantBytes == 4 || wantBytes == 8) {
+				uName := uintTypeName(wantBytes)
+				fmt.Fprintf(&e.out, "    { %s __reify_lvi = 0; memcpy((void *)&__reify_lvi, (const void *)&(%s), %d); __reify_lvi = %s; %s __reify_lf = 0; memcpy((void *)&__reify_lf, (const void *)&__reify_lvi, %d); %s = (%s)(__reify_lf); }\n",
+					uName, value, wantBytes, wrapBSwap("__reify_lvi", wantBytes), CTypeName(resType), wantBytes, e.valueName(effect.Result.GetId()), CTypeName(resType))
+				return
+			}
+			if resType != nil && resType.Kind == TypePointer {
+				fmt.Fprintf(&e.out, "    %s = (%s)(uintptr_t)(%s);\n", e.valueName(effect.Result.GetId()), CTypeName(resType), wrapBSwap("(uintptr_t)("+value+")", wantBytes))
+				return
+			}
+			expr := wrapBSwap("(uintptr_t)("+value+")", wantBytes)
+			if typ != nil && typ.Kind == TypeInt {
+				expr = fmt.Sprintf("(%s)(%s)", CTypeName(typ), expr)
+			}
+			fmt.Fprintf(&e.out, "    %s = (%s)(%s);\n", e.valueName(effect.Result.GetId()), CTypeName(resType), expr)
+			return
+		}
+		targetIs32StructPtr := e.p != nil && e.p.bits == 32 && targetType != nil && targetType.Kind == TypePointer && (strings.Contains(value, "->") || strings.Contains(value, "."))
+		if targetIs32StructPtr && resType != nil && resType.Kind == TypePointer {
+			fmt.Fprintf(&e.out, "    %s = (%s)(uintptr_t)(%s);\n", e.valueName(effect.Result.GetId()), CTypeName(resType), value)
+			return
 		}
 		fmt.Fprintf(&e.out, "    %s = (%s)(%s);\n", e.valueName(effect.Result.GetId()), CTypeName(resType), value)
 		return
@@ -6152,8 +6376,16 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 	value := e.expression(effect.Value)
 	target := e.lvalue(info, typ)
 	targetType := e.lvalueType(info, typ)
+	isImportedStore := false
+	if info.isAbsolute {
+		_, isImportedStore = e.importSlotValue(info.absolute)
+	}
 	aggregate := targetType != nil && (targetType.Kind == TypeStruct || targetType.Kind == TypeArray)
 	width := int(effect.Width / 8)
+	srcTyp := e.valueType(effect.Value.GetId())
+	swapBE := e.isBigEndian() && info.local == nil && !isImportedStore &&
+		(width == 2 || width == 4 || width == 8) &&
+		(srcTyp == nil || (srcTyp.Kind != TypeVec128 && srcTyp.Kind != TypeStruct && srcTyp.Kind != TypeArray))
 	targetSize := int64(0)
 	if targetType != nil {
 		targetSize = targetType.SizeBytes()
@@ -6167,6 +6399,12 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 	if !aggregate && typ != nil && typ.Kind == TypeFloat && targetType != nil && targetType.Kind != TypeFloat {
 		// Store IEEE-754 float bytes into a non-float recovered field/slot
 		// without truncating the floating-point value to an integer.
+		if swapBE && int64(width) == typ.SizeBytes() {
+			uName := uintTypeName(int64(width))
+			fmt.Fprintf(&e.out, "    { %s __reify_fv = (%s)(%s); %s __reify_fvi = 0; memcpy((void *)&__reify_fvi, (const void *)&__reify_fv, %d); __reify_fvi = %s; memcpy((void *)&(%s), (const void *)&__reify_fvi, %d); }\n",
+				CTypeName(typ), CTypeName(typ), value, uName, width, wrapBSwap("__reify_fvi", int64(width)), target, width)
+			return
+		}
 		fmt.Fprintf(&e.out, "    { %s __reify_fv = (%s)(%s); memcpy((void *)&(%s), (const void *)&__reify_fv, %d); }\n",
 			CTypeName(typ), CTypeName(typ), value, target, typ.SizeBytes())
 		return
@@ -6178,6 +6416,18 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 				storeTyp = targetType
 			}
 			if storeTyp != nil && storeTyp.Kind != TypeVoid && width > 0 {
+				if swapBE {
+					if typ != nil && typ.Kind == TypeFloat && int64(width) == typ.SizeBytes() {
+						uName := uintTypeName(int64(width))
+						fmt.Fprintf(&e.out, "    { %s __reify_fv = (%s)(%s); %s __reify_fvi = 0; memcpy((void *)&__reify_fvi, (const void *)&__reify_fv, %d); __reify_fvi = %s; memcpy((void *)(uintptr_t)(%s), (const void *)&__reify_fvi, %d); }\n",
+							CTypeName(typ), CTypeName(typ), value, uName, width, wrapBSwap("__reify_fvi", int64(width)), rawAddr, width)
+						return
+					}
+					uName := uintTypeName(int64(width))
+					fmt.Fprintf(&e.out, "    { %s __reify_sv = %s; memcpy((void *)(uintptr_t)(%s), (const void *)&__reify_sv, %d); }\n",
+						uName, wrapBSwap("(uintptr_t)("+value+")", int64(width)), rawAddr, width)
+					return
+				}
 				fmt.Fprintf(&e.out, "    { %s __reify_sv = (%s)(%s); memcpy((void *)(uintptr_t)(%s), (const void *)&__reify_sv, %d); }\n",
 					CTypeName(storeTyp), CTypeName(storeTyp), value, rawAddr, width)
 				return
@@ -6194,13 +6444,19 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		if info.local != nil && localLimit > 0 && width > int(localLimit) {
 			width = int(localLimit)
 		}
-		srcTyp := e.valueType(effect.Value.GetId())
-		if srcTyp == nil || (srcTyp.Kind != TypeVec128 && srcTyp.Kind != TypeStruct) {
-			srcTyp = typ
+		effSrcTyp := srcTyp
+		if effSrcTyp == nil || (effSrcTyp.Kind != TypeVec128 && effSrcTyp.Kind != TypeStruct) {
+			effSrcTyp = typ
 		}
-		if srcTyp != nil && (srcTyp.Kind == TypeVec128 || srcTyp.Kind == TypeStruct) {
+		if effSrcTyp != nil && (effSrcTyp.Kind == TypeVec128 || effSrcTyp.Kind == TypeStruct) {
 			fmt.Fprintf(&e.out, "    { %s __reify_sv = (%s); memcpy((void *)&(%s), (const void *)&__reify_sv, %d); }\n",
-				CTypeName(srcTyp), value, target, width)
+				CTypeName(effSrcTyp), value, target, width)
+			return
+		}
+		if swapBE && typ != nil && typ.Kind == TypeFloat && (width == 4 || width == 8) {
+			uName := uintTypeName(int64(width))
+			fmt.Fprintf(&e.out, "    { %s __reify_fv = (%s)(%s); %s __reify_fvi = 0; memcpy((void *)&__reify_fvi, (const void *)&__reify_fv, %d); __reify_fvi = %s; memcpy((void *)&(%s), (const void *)&__reify_fvi, %d); }\n",
+				CTypeName(typ), CTypeName(typ), value, uName, width, wrapBSwap("__reify_fvi", int64(width)), target, width)
 			return
 		}
 		// Always stage through a compound literal so we never take & of a
@@ -6216,11 +6472,23 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		} else if width == 1 {
 			source = fmt.Sprintf("(const void *)&((uint8_t){ (uint8_t)(uintptr_t)(%s) })", value)
 		} else if width == 2 {
-			source = fmt.Sprintf("(const void *)&((uint16_t){ (uint16_t)(uintptr_t)(%s) })", value)
+			vExpr := fmt.Sprintf("(uint16_t)(uintptr_t)(%s)", value)
+			if swapBE {
+				vExpr = wrapBSwap("(uintptr_t)("+value+")", 2)
+			}
+			source = fmt.Sprintf("(const void *)&((uint16_t){ %s })", vExpr)
 		} else if width == 4 {
-			source = fmt.Sprintf("(const void *)&((uint32_t){ (uint32_t)(uintptr_t)(%s) })", value)
+			vExpr := fmt.Sprintf("(uint32_t)(uintptr_t)(%s)", value)
+			if swapBE {
+				vExpr = wrapBSwap("(uintptr_t)("+value+")", 4)
+			}
+			source = fmt.Sprintf("(const void *)&((uint32_t){ %s })", vExpr)
 		} else if width <= 8 {
-			source = fmt.Sprintf("(const void *)&((uint64_t){ (uint64_t)(uintptr_t)(%s) })", value)
+			vExpr := fmt.Sprintf("(uint64_t)(uintptr_t)(%s)", value)
+			if swapBE && width == 8 {
+				vExpr = wrapBSwap("(uintptr_t)("+value+")", 8)
+			}
+			source = fmt.Sprintf("(const void *)&((uint64_t){ %s })", vExpr)
 		} else {
 			words := (width + 7) / 8
 			source = fmt.Sprintf("(const void *)&((uint64_t[%d]){ (uint64_t)(uintptr_t)(%s) })", words, value)
@@ -6231,10 +6499,33 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 	if targetType == nil || targetType.Kind == TypeVoid {
 		targetType = typ
 	}
-	valType := e.valueType(effect.Value.GetId())
-	valIsPtr := (valType != nil && valType.Kind == TypePointer) || e.isPointerOperand(effect.Value)
+	valIsPtr := (srcTyp != nil && srcTyp.Kind == TypePointer) || e.isPointerOperand(effect.Value)
 	dstIsPtr := targetType != nil && targetType.Kind == TypePointer
 	dstIsInt := targetType != nil && (targetType.Kind == TypeInt || targetType.Kind == TypeUInt || targetType.Kind == TypeBool || targetType.Kind == TypeChar)
+	dstIs32StructPtr := e.p != nil && e.p.bits == 32 && dstIsPtr && (strings.Contains(target, "->") || strings.Contains(target, "."))
+	if swapBE {
+		if targetType != nil && targetType.Kind == TypeFloat && (width == 4 || width == 8) {
+			uName := uintTypeName(int64(width))
+			fmt.Fprintf(&e.out, "    { %s __reify_fv = (%s)(%s); %s __reify_fvi = 0; memcpy((void *)&__reify_fvi, (const void *)&__reify_fv, %d); __reify_fvi = %s; memcpy((void *)&(%s), (const void *)&__reify_fvi, %d); }\n",
+				CTypeName(targetType), CTypeName(targetType), value, uName, width, wrapBSwap("__reify_fvi", int64(width)), target, width)
+			return
+		}
+		swapped := wrapBSwap("(uintptr_t)("+value+")", int64(width))
+		if dstIs32StructPtr {
+			fmt.Fprintf(&e.out, "    %s = (uint32_t)(%s);\n", target, swapped)
+			return
+		}
+		if dstIsPtr {
+			fmt.Fprintf(&e.out, "    %s = (%s)(uintptr_t)(%s);\n", target, CTypeName(targetType), swapped)
+			return
+		}
+		fmt.Fprintf(&e.out, "    %s = (%s)(%s);\n", target, CTypeName(targetType), swapped)
+		return
+	}
+	if dstIs32StructPtr {
+		fmt.Fprintf(&e.out, "    %s = (uint32_t)(uintptr_t)(%s);\n", target, value)
+		return
+	}
 	if (dstIsInt && valIsPtr) || (dstIsPtr && !valIsPtr) {
 		fmt.Fprintf(&e.out, "    %s = (%s)(uintptr_t)(%s);\n", target, CTypeName(targetType), value)
 		return
@@ -6320,6 +6611,10 @@ func (e *ssaEmitter) rawAddressExpr(info addressInfo) (string, bool) {
 	if base == "" {
 		return "", false
 	}
+	baseExpr := fmt.Sprintf("((uintptr_t)(%s))", base)
+	if e.p != nil && e.p.bits == 32 && !e.noExterns && base != "frame" && !strings.HasPrefix(base, "__reify_data_") {
+		baseExpr = fmt.Sprintf("__reify_p32((uintptr_t)(%s))", base)
+	}
 	if info.index != "" {
 		scaled := e.indexText(info.index)
 		if info.stride > 1 {
@@ -6328,12 +6623,12 @@ func (e *ssaEmitter) rawAddressExpr(info addressInfo) (string, bool) {
 		if addr, ok := e.dataBaseOffset(base, info.disp, fmt.Sprintf("((uint64_t)(uintptr_t)(%s) + (%s))", base, scaled)); ok {
 			return addr, true
 		}
-		return offsetExpression(fmt.Sprintf("(((uintptr_t)(%s)) + ((uintptr_t)(%s)))", base, scaled), info.disp), true
+		return offsetExpression(fmt.Sprintf("(%s + ((uintptr_t)(%s)))", baseExpr, scaled), info.disp), true
 	}
 	if addr, ok := e.dataBaseOffset(base, info.disp, base); ok {
 		return addr, true
 	}
-	return offsetExpression(fmt.Sprintf("((uintptr_t)(%s))", base), info.disp), true
+	return offsetExpression(baseExpr, info.disp), true
 }
 
 func (e *ssaEmitter) effectType(effect *ssamachine.Effect) *CType {
@@ -6448,7 +6743,7 @@ func (e *ssaEmitter) constantExpression(constant *ssa.ConstInst) string {
 		}
 		return "0"
 	case string:
-		if expr, ok := tlsBaseExpression(value); ok {
+		if expr, ok := e.tlsBaseExpr(value); ok {
 			return expr
 		}
 		if strings.HasPrefix(value, "load:") {
@@ -6583,6 +6878,16 @@ func fpArgBitsExpr(val ssa.Value, rendered string, is32 bool) string {
 		return fmt.Sprintf("((union { float f; uint32_t u; }){ .f = (float)(%s) }).u", rendered)
 	}
 	return fmt.Sprintf("((union { double d; uint64_t u; }){ .d = (double)(%s) }).u", rendered)
+}
+
+// tlsBaseExpr returns the C expression for a segment base intrinsic, shifting
+// PPC64's thread pointer into the middle of __reify_tls so negative offsets
+// such as -0x7010 stay in bounds when not eliminated by the canary pass.
+func (e *ssaEmitter) tlsBaseExpr(name string) (string, bool) {
+	if name == core.TLSBaseIntrinsic && e.artifact != nil && e.artifact.Target.Architecture == core.ArchPPC64 {
+		return "(uint64_t)(uintptr_t)(__reify_tls + 32768)", true
+	}
+	return tlsBaseExpression(name)
 }
 
 // tlsBaseExpression names a segment base the lifter recorded. The generated
@@ -7806,6 +8111,10 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 		}
 		return fmt.Sprintf("(*(%s *)(uintptr_t)0)", CTypeName(fallback))
 	}
+	basePtrExpr := fmt.Sprintf("((uintptr_t)(%s))", base)
+	if e.p != nil && e.p.bits == 32 && !e.noExterns && base != "frame" && !strings.HasPrefix(base, "__reify_data_") {
+		basePtrExpr = fmt.Sprintf("__reify_p32((uintptr_t)(%s))", base)
+	}
 	if info.index != "" {
 		elem := elemType(typ)
 		elemSize := int64(0)
@@ -7822,7 +8131,7 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 			}
 			address, ok := e.dataBaseOffset(base, info.disp, fmt.Sprintf("((uint64_t)(uintptr_t)(%s) + (%s))", base, scaled))
 			if !ok {
-				address = fmt.Sprintf("(((uintptr_t)(%s)) + ((uintptr_t)(%s)))", base, scaled)
+				address = fmt.Sprintf("(%s + ((uintptr_t)(%s)))", basePtrExpr, scaled)
 				address = offsetExpression(address, info.disp)
 			}
 			return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), address)
@@ -7831,12 +8140,12 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 		if base == "frame" && typ.Kind == TypePointer && typ.Elem != nil && typ.Elem.Kind == TypeStruct {
 			indexedBase = fmt.Sprintf("((%s)(uintptr_t)(%s))", CTypeName(typ), base)
 		}
-		if typ.Kind == TypePointer && (isVoidPtr || !e.namedPointer(base)) && indexedBase == base {
+		if typ.Kind == TypePointer && (isVoidPtr || !e.namedPointer(base) || (e.p != nil && e.p.bits == 32 && !e.noExterns)) && indexedBase == base {
 			cast := CTypeName(typ)
 			if isVoidPtr {
 				cast = CTypeName(fallback) + " *"
 			}
-			indexedBase = fmt.Sprintf("((%s)(uintptr_t)(%s))", cast, base)
+			indexedBase = fmt.Sprintf("((%s)%s)", cast, basePtrExpr)
 		}
 		if typ != nil && typ.Elem != nil {
 			if size := typ.Elem.SizeBytes(); size > 1 {
@@ -7859,7 +8168,7 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 			}
 			address, ok := e.dataBaseOffset(base, info.disp, fmt.Sprintf("((uint64_t)(uintptr_t)(%s) + (%s))", base, scaled))
 			if !ok {
-				address = offsetExpression(fmt.Sprintf("(((uintptr_t)(%s)) + ((uintptr_t)(%s)))", base, scaled), info.disp)
+				address = offsetExpression(fmt.Sprintf("(%s + ((uintptr_t)(%s)))", basePtrExpr, scaled), info.disp)
 			}
 			return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), address)
 		}
@@ -7874,7 +8183,7 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 				base = e.castScalarPointer(base, typ)
 			}
 			if suffix == "" {
-				return fmt.Sprintf("(*(%s *)(uintptr_t)(%s))", CTypeName(fallback), base)
+				return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), basePtrExpr)
 			}
 			if typ.Kind == TypePointer {
 				// The declaration of the base may be less specific than the type
@@ -7882,6 +8191,9 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 				// signature declares void * while the layout is a recovered
 				// struct. Cast only when the declaration differs, so named
 				// pointers keep their readable form.
+				if e.p != nil && e.p.bits == 32 && !e.noExterns && base != "frame" {
+					return fmt.Sprintf("((%s)%s)->%s", CTypeName(typ), basePtrExpr, strings.TrimPrefix(suffix, "."))
+				}
 				if declared := e.declaredType(base); declared == nil || CTypeName(declared) != CTypeName(typ) {
 					return fmt.Sprintf("((%s)(uintptr_t)(%s))->%s", CTypeName(typ), base, strings.TrimPrefix(suffix, "."))
 				}
@@ -7894,7 +8206,7 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 		}
 		address, ok := e.dataBaseOffset(base, info.disp, base)
 		if !ok {
-			address = offsetExpression(fmt.Sprintf("((uintptr_t)(%s))", base), info.disp)
+			address = offsetExpression(basePtrExpr, info.disp)
 		}
 		return fmt.Sprintf("(*(%s *)(uintptr_t)(%s))", CTypeName(fallback), address)
 	}
@@ -7904,12 +8216,12 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 		}
 	}
 	if info.disp == 0 {
-		return fmt.Sprintf("(*(%s *)(uintptr_t)(%s))", CTypeName(fallback), base)
+		return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), basePtrExpr)
 	}
 	if address, ok := e.dataBaseOffset(base, info.disp, base); ok {
 		return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), address)
 	}
-	return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), offsetExpression(fmt.Sprintf("((uintptr_t)(%s))", base), info.disp))
+	return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), offsetExpression(basePtrExpr, info.disp))
 }
 
 // dataBaseOffset relocates a constant image displacement in base+disp accesses
@@ -7960,12 +8272,31 @@ func (e *ssaEmitter) isBERodataScalarLoad(info addressInfo, wantBytes int64, res
 	return true
 }
 
+func (e *ssaEmitter) isBigEndian() bool {
+	return e.artifact != nil && e.artifact.Target.ByteOrder == core.BigEndian
+}
+
+func uintTypeName(bytes int64) string {
+	switch bytes {
+	case 2:
+		return "uint16_t"
+	case 4:
+		return "uint32_t"
+	case 8:
+		return "uint64_t"
+	default:
+		return "uint64_t"
+	}
+}
+
 func wrapBSwap(expr string, wantBytes int64) string {
 	switch wantBytes {
 	case 2:
 		return fmt.Sprintf("__builtin_bswap16((uint16_t)(%s))", expr)
 	case 4:
 		return fmt.Sprintf("__builtin_bswap32((uint32_t)(%s))", expr)
+	case 8:
+		return fmt.Sprintf("__builtin_bswap64((uint64_t)(%s))", expr)
 	default:
 		return expr
 	}
@@ -8652,8 +8983,9 @@ func (e *ssaEmitter) isPointerUsed32(function *ssa.Function, id int64) bool {
 
 func (e *ssaEmitter) computePointerUsed32(function *ssa.Function) map[int64]bool {
 	used := make(map[int64]bool, 16)
+	memUsed := make(map[int64]bool, 16)
 	var queue []int64
-	mark := func(v ssa.Value) {
+	markWith := func(v ssa.Value, fromMem bool) {
 		if v == nil {
 			return
 		}
@@ -8671,17 +9003,25 @@ func (e *ssaEmitter) computePointerUsed32(function *ssa.Function) map[int64]bool
 			}
 		}
 		id := v.GetId()
+		addedMem := fromMem && !memUsed[id]
+		if addedMem {
+			memUsed[id] = true
+		}
 		if !used[id] {
 			used[id] = true
 			queue = append(queue, id)
+		} else if addedMem {
+			queue = append(queue, id)
 		}
 	}
+	mark := func(v ssa.Value) { markWith(v, false) }
+	markMem := func(v ssa.Value) { markWith(v, true) }
 
 	// Seed from machine memory effect addresses and ptr-typed values.
 	if e.machine != nil {
 		for _, eff := range e.machine.Effects[function] {
 			if eff.Address != nil {
-				mark(eff.Address)
+				markMem(eff.Address)
 			}
 		}
 	}
@@ -8700,6 +9040,71 @@ func (e *ssaEmitter) computePointerUsed32(function *ssa.Function) map[int64]bool
 				mark(v)
 			}
 		}
+	}
+
+	isImageConstAddr := func(v ssa.Value) bool {
+		if v == nil || e.artifact == nil || e.artifact.Image == nil {
+			return false
+		}
+		c, ok := ssa.ToConstInst(v)
+		if !ok || c == nil {
+			return false
+		}
+		addr, ok := constAddress(c)
+		if !ok || addr < 0x1000 {
+			return false
+		}
+		sec, ok := e.artifact.Image.SectionAt(addr)
+		return ok && sec.VirtualAddress != 0
+	}
+	isFrameDerived := func(v ssa.Value) bool {
+		cur := v
+		for depth := 0; cur != nil && depth < 16; depth++ {
+			name := cur.GetName()
+			if name == "frame" || name == "entry_rsp" {
+				return true
+			}
+			if bin, ok := ssa.ToBinOp(cur); ok && (bin.Op == ssa.OpAdd || bin.Op == ssa.OpSub) {
+				lx, _ := function.GetValueById(bin.X)
+				ry, _ := function.GetValueById(bin.Y)
+				if lx != nil && (lx.GetName() == "frame" || lx.GetName() == "entry_rsp") {
+					return true
+				}
+				if bin.Op == ssa.OpSub {
+					cur = lx
+					continue
+				}
+				if _, rc := ssa.ToConstInst(ry); rc {
+					cur = lx
+					continue
+				}
+				if _, lc := ssa.ToConstInst(lx); lc {
+					cur = ry
+					continue
+				}
+			}
+			if cast, ok := cur.(*ssa.TypeCast); ok {
+				cur, _ = function.GetValueById(cast.Value)
+				continue
+			}
+			return false
+		}
+		return false
+	}
+	hasScalarIntUser := func(v ssa.Value) bool {
+		if v == nil {
+			return false
+		}
+		vid := v.GetId()
+		for _, u := range v.GetUsers() {
+			if bin, ok := u.(*ssa.BinOp); ok && (bin.X == vid || bin.Y == vid) {
+				switch bin.Op {
+				case ssa.OpXor, ssa.OpShl, ssa.OpShr, ssa.OpMul, ssa.OpDiv, ssa.OpMod:
+					return true
+				}
+			}
+		}
+		return false
 	}
 
 	isConstOrScaled := func(v ssa.Value) bool {
@@ -8727,6 +9132,8 @@ func (e *ssaEmitter) computePointerUsed32(function *ssa.Function) map[int64]bool
 	for len(queue) > 0 {
 		id := queue[0]
 		queue = queue[1:]
+		fromMem := memUsed[id]
+		propagate := func(v ssa.Value) { markWith(v, fromMem) }
 		v, ok := function.GetValueById(id)
 		if !ok || v == nil {
 			continue
@@ -8734,12 +9141,17 @@ func (e *ssaEmitter) computePointerUsed32(function *ssa.Function) map[int64]bool
 		switch node := v.(type) {
 		case *ssa.TypeCast:
 			if inner, ok := function.GetValueById(node.Value); ok && inner != nil {
-				mark(inner)
+				propagate(inner)
 			}
 		case *ssa.Phi:
 			for _, eid := range node.Edge {
 				if ev, ok := function.GetValueById(eid); ok && ev != nil {
-					mark(ev)
+					if _, isParam := ev.(*ssa.Parameter); isParam {
+						if !fromMem || hasScalarIntUser(ev) {
+							continue
+						}
+					}
+					propagate(ev)
 				}
 			}
 		case *ssa.BinOp:
@@ -8747,20 +9159,30 @@ func (e *ssaEmitter) computePointerUsed32(function *ssa.Function) map[int64]bool
 				lx, _ := function.GetValueById(node.X)
 				ry, _ := function.GetValueById(node.Y)
 				if node.Op == ssa.OpSub {
-					mark(lx)
+					propagate(lx)
 				} else {
-					lxIdx := isConstOrScaled(lx)
-					ryIdx := isConstOrScaled(ry)
-					if ryIdx && !lxIdx {
-						mark(lx)
-					} else if lxIdx && !ryIdx {
-						mark(ry)
-					} else if !lxIdx && !ryIdx {
-						// Prefer already-known pointer or parameter base.
-						if _, okP := lx.(*ssa.Parameter); okP {
-							mark(lx)
-						} else if _, okP := ry.(*ssa.Parameter); okP {
-							mark(ry)
+					lxKnownBase := lx != nil && (isImageConstAddr(lx) || isFrameDerived(lx) || used[lx.GetId()] || isPointerSSA(lx.GetType()))
+					ryKnownBase := ry != nil && (isImageConstAddr(ry) || isFrameDerived(ry) || used[ry.GetId()] || isPointerSSA(ry.GetType()))
+					if lxKnownBase && !ryKnownBase {
+						propagate(lx)
+					} else if ryKnownBase && !lxKnownBase {
+						propagate(ry)
+					} else if lxKnownBase && ryKnownBase {
+						// Both sides already marked or constant bases; do not promote the other.
+					} else {
+						lxIdx := isConstOrScaled(lx)
+						ryIdx := isConstOrScaled(ry)
+						if ryIdx && !lxIdx {
+							propagate(lx)
+						} else if lxIdx && !ryIdx {
+							propagate(ry)
+						} else if !lxIdx && !ryIdx {
+							// Prefer already-known pointer or parameter base.
+							if _, okP := lx.(*ssa.Parameter); okP {
+								propagate(lx)
+							} else if _, okP := ry.(*ssa.Parameter); okP {
+								propagate(ry)
+							}
 						}
 					}
 				}

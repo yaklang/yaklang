@@ -460,6 +460,121 @@ func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {
 		case armasm.SVC:
 			// Supervisor calls (Linux EABI syscalls) return to the following instruction.
 			work = append(work, end)
+		case armasm.LDR:
+			if dst, ok := inst.Args[0].(armasm.Reg); ok && dst == armasm.PC {
+				if mem, okM := inst.Args[1].(armasm.Mem); okM && mem.Base == armasm.PC && mem.Sign > 0 && mem.Shift == armasm.ShiftLeft && mem.Count == 2 {
+					if region := s.regionFor(address); region != nil {
+						data := s.regionData(region)
+						tableStart := address + 8
+						minTarget := limit
+						for i := uint64(0); i < 256; i++ {
+							entryAddr := tableStart + i*4
+							if entryAddr+4 > minTarget || entryAddr+4 > limit {
+								break
+							}
+							off := entryAddr - region.Address
+							if off+4 > uint64(len(data)) {
+								break
+							}
+							target := uint64(binary.LittleEndian.Uint32(data[off : off+4]))
+							if target < start || target >= limit || target&3 != 0 {
+								break
+							}
+							if target >= tableStart && target < minTarget {
+								minTarget = target
+							}
+							work = append(work, target)
+							if entryAddr+4 > maxEnd {
+								maxEnd = entryAddr + 4
+							}
+						}
+					}
+					if cond := condition(inst.Op); cond != "al" && cond != "nv" {
+						work = append(work, end)
+					}
+					continue
+				}
+			}
+			work = append(work, end)
+		case armasm.ADD:
+			if dst, ok := inst.Args[0].(armasm.Reg); ok && dst == armasm.PC {
+				if src, okS := inst.Args[1].(armasm.Reg); okS && src == armasm.PC {
+					if sh, okSh := inst.Args[2].(armasm.RegShift); okSh && sh.Shift == armasm.ShiftLeft && sh.Count == 2 {
+						tableStart := address + 8
+						minTarget := limit
+						for i := uint64(0); i < 256; i++ {
+							entryAddr := tableStart + i*4
+							if entryAddr+4 > minTarget || entryAddr+4 > limit {
+								break
+							}
+							ti, okT := s.decode(entryAddr)
+							if !okT || baseOp(ti.Op) != armasm.B {
+								break
+							}
+							target, okTarget := staticTarget(ti, entryAddr)
+							if !okTarget || target < start || target >= limit {
+								break
+							}
+							if target >= tableStart && target < minTarget {
+								minTarget = target
+							}
+							work = append(work, target)
+							if entryAddr+4 > maxEnd {
+								maxEnd = entryAddr + 4
+							}
+						}
+						if cond := condition(inst.Op); cond != "al" && cond != "nv" {
+							work = append(work, end)
+						}
+						continue
+					}
+				} else if src, okS := inst.Args[1].(armasm.Reg); okS && src != armasm.PC {
+					_, isRegOff := inst.Args[2].(armasm.Reg)
+					_, isShiftOff := inst.Args[2].(armasm.RegShift)
+					if isRegOff || isShiftOff {
+						if region := s.regionFor(address); region != nil {
+							data := s.regionData(region)
+							tableStart := address + 4
+							minTarget := limit
+							foundAny := false
+							for i := uint64(0); i < 256; i++ {
+								entryAddr := tableStart + i*4
+								if entryAddr+4 > minTarget || entryAddr+4 > limit {
+									break
+								}
+								off := entryAddr - region.Address
+								if off+4 > uint64(len(data)) {
+									break
+								}
+								rel := int64(int32(binary.LittleEndian.Uint32(data[off : off+4])))
+								targetI := int64(tableStart) + rel
+								if targetI < 0 {
+									break
+								}
+								target := uint64(targetI)
+								if target < start || target >= limit || target&3 != 0 {
+									break
+								}
+								if target >= tableStart && target < minTarget {
+									minTarget = target
+								}
+								work = append(work, target)
+								foundAny = true
+								if entryAddr+4 > maxEnd {
+									maxEnd = entryAddr + 4
+								}
+							}
+							if foundAny {
+								if cond := condition(inst.Op); cond != "al" && cond != "nv" {
+									work = append(work, end)
+								}
+								continue
+							}
+						}
+					}
+				}
+			}
+			work = append(work, end)
 		case armasm.BX, armasm.BKPT:
 			// Conditional BX also falls through.
 			if cond := condition(inst.Op); cond != "al" && cond != "nv" {

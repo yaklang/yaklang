@@ -804,6 +804,9 @@ func isX87Opcode(inst x86asm.Inst) bool {
 // file is separate, so the operation keeps its mnemonic and its memory operand
 // but no lane semantics.
 func (l *lifter) x87Operation(ins instruction) {
+	if l.liftX87(ins) {
+		return
+	}
 	operands := []core.Operand{symbolOperand("x86." + x86OpName(ins.inst.Op))}
 	effects := core.EffectReadRegister | core.EffectWriteRegister | core.EffectUnknown
 	var results []core.Value

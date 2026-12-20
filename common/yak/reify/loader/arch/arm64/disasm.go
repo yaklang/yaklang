@@ -34,7 +34,7 @@ func (Parser) Disassemble(ctx context.Context, request core.ParseRequest) (*core
 	functions, blockIDs := buildFunctions(decoded, request.Address, end, diagnostics)
 	// Assembly and LowIR are two views of the same pipeline. Lift anyway so a
 	// region cannot look clean only because the caller asked for text.
-	_ = liftFunctions(request.Target, functions, blockIDs, diagnostics)
+	_ = liftFunctions(request.Target, functions, blockIDs, request.Relocations, diagnostics)
 	text := renderAssembly(decoded)
 	return &core.Disassembly{
 		Text:         text,

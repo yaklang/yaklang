@@ -184,6 +184,14 @@ func (l *lifter) binary(ins instruction, kind core.Opcode, flag string) {
 		l.unsupported(ins)
 		return
 	}
+	if ins.inst.Op == arm64asm.ADD {
+		if rel, okRel := l.relocs[ins.address]; okRel && rel.IsResolved() {
+			switch rel.Type {
+			case "COFF_6", "IMAGE_REL_ARM64_PAGEOFFSET_12A", "R_AARCH64_ADD_ABS_LO12_NC":
+				right = l.constant(ins.address, rel.Value&0xfff, bits)
+			}
+		}
+	}
 	if len(args) == 4 {
 		// Shifted-register forms carry their shift in the fourth operand.
 		if _, shift, ok := immediateShift(args[3]); ok && shift != 0 {
@@ -657,6 +665,16 @@ func (l *lifter) memoryOperand(ins instruction, operand arm64asm.Arg) core.Value
 	}
 	if displacement != 0 && mode == arm64asm.AddrPostIndex {
 		displacement = 0
+	} else if mode != arm64asm.AddrPostIndex {
+		if rel, okRel := l.relocs[ins.address]; okRel && rel.IsResolved() {
+			switch rel.Type {
+			case "COFF_7", "IMAGE_REL_ARM64_PAGEOFFSET_12L",
+				"R_AARCH64_LDST8_ABS_LO12_NC", "R_AARCH64_LDST16_ABS_LO12_NC",
+				"R_AARCH64_LDST32_ABS_LO12_NC", "R_AARCH64_LDST64_ABS_LO12_NC",
+				"R_AARCH64_LDST128_ABS_LO12_NC":
+				displacement = int64(rel.Value & 0xfff)
+			}
+		}
 	}
 	return l.addressFromBase(ins, base, displacement)
 }
@@ -706,6 +724,12 @@ func (l *lifter) address(ins instruction) {
 	target := ins.address + uint64(offset)
 	if ins.inst.Op == arm64asm.ADRP {
 		target = (ins.address &^ 0xfff) + uint64(offset)
+		if rel, okRel := l.relocs[ins.address]; okRel && rel.IsResolved() {
+			switch rel.Type {
+			case "COFF_4", "IMAGE_REL_ARM64_PAGEBASE_REL21", "R_AARCH64_ADR_PREL_PG_HI21":
+				target = rel.Value &^ 0xfff
+			}
+		}
 	}
 	value := l.pointerConstant(ins.address, target)
 	l.writeRegister(ins.address, name, bits, value)

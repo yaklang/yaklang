@@ -1,6 +1,7 @@
 package arm
 
 import (
+	"encoding/binary"
 	"sort"
 
 	"golang.org/x/arch/arm/armasm"
@@ -161,6 +162,7 @@ func (s *boundaryScanner) walkThumbFunction(start, limit uint64) (uint64, []thum
 			if offset+4 > uint64(len(data)) {
 				avail = 2
 			}
+			prevState := item.state
 			decoded, decodedSize := decodeThumb(data[offset:offset+avail], &item.state)
 			if decoded.undefined {
 				continue
@@ -179,6 +181,47 @@ func (s *boundaryScanner) walkThumbFunction(start, limit uint64) (uint64, []thum
 					work = append(work, thumbWork{addr: target})
 				}
 				work = append(work, thumbWork{addr: end, state: item.state})
+				continue
+			}
+			if decoded.opaque == "tbb" || decoded.opaque == "tbh" {
+				if len(decoded.opaqueArgs) >= 1 && decoded.opaqueArgs[0] == armasm.PC {
+					tableStart := address + 4
+					entrySize := uint64(1)
+					if decoded.opaque == "tbh" {
+						entrySize = 2
+					}
+					minTarget := limit
+					for i := uint64(0); i < 256; i++ {
+						entryAddr := tableStart + i*entrySize
+						if entryAddr+entrySize > minTarget || entryAddr+entrySize > limit {
+							break
+						}
+						eoff := entryAddr - region.Address
+						if eoff+entrySize > uint64(len(data)) {
+							break
+						}
+						var val uint64
+						if entrySize == 1 {
+							val = uint64(data[eoff])
+						} else {
+							val = uint64(binary.LittleEndian.Uint16(data[eoff : eoff+2]))
+						}
+						target := tableStart + 2*val
+						if target < tableStart || target >= limit {
+							break
+						}
+						if target < minTarget {
+							minTarget = target
+						}
+						work = append(work, thumbWork{addr: target})
+						if entryAddr+entrySize > maxEnd {
+							maxEnd = entryAddr + entrySize
+						}
+					}
+				}
+				if prevState.length > 0 {
+					work = append(work, thumbWork{addr: end, state: item.state})
+				}
 				continue
 			}
 			inst = decoded.inst

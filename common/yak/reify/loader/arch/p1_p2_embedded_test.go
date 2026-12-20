@@ -819,8 +819,9 @@ func TestHexagonVLIWParallelSwapDotNewAndLoop0L2(t *testing.T) {
 	hexAdd := func(rd, rs, rt int, pp uint32) uint32 {
 		return withPP((0xf<<28)|(0x3<<24)|(0x0<<21)|(uint32(rs&31)<<16)|(uint32(rt&31)<<8)|uint32(rd&31), pp)
 	}
-	hexSub := func(rd, rs, rt int, pp uint32) uint32 {
-		return withPP((0xf<<28)|(0x3<<24)|(0x1<<21)|(uint32(rs&31)<<16)|(uint32(rt&31)<<8)|uint32(rd&31), pp)
+	hexSub := func(rd, lhs, rhs int, pp uint32) uint32 {
+		// Qualcomm Hexagon A2_sub computes Rd = sub(Rt, Rs) = Rt - Rs.
+		return withPP((0xf<<28)|(0x3<<24)|(0x1<<21)|(uint32(rhs&31)<<16)|(uint32(lhs&31)<<8)|uint32(rd&31), pp)
 	}
 	hexAddI := func(rd, rs int, imm16 int16, pp uint32) uint32 {
 		u := uint32(uint16(imm16))

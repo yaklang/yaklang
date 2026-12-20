@@ -45,6 +45,8 @@ type lifter struct {
 	regionEnd        uint64
 	// jumpTables holds resolved indirect switch jumps for this function.
 	jumpTables        map[uint64]resolvedJumpTable
+	constRegJumps     map[uint64]uint64
+	skipTableLoadAddr map[uint64]bool
 	captureIndex      map[uint64]uint64
 	capturedKeys      map[uint64]core.ValueID
 	nextBlockID       core.BlockID
@@ -59,6 +61,7 @@ type lifter struct {
 	relocIdx          *relocIndex
 	tracksDF          bool
 	entryPushAlignRAX bool
+	x87Depth          int
 }
 
 type place struct {
@@ -106,16 +109,27 @@ func liftFunction(ctx context.Context, profile Profile, target core.Target, func
 		valCap = 16
 	}
 	var jumpTables map[uint64]resolvedJumpTable
+	var constRegJumps map[uint64]uint64
 	if prog != nil {
 		jumpTables = prog.jumpTables
+		constRegJumps = prog.constRegJumps
 	}
 	var captureIndex map[uint64]uint64
 	var capturedKeys map[uint64]core.ValueID
+	var skipTableLoadAddr map[uint64]bool
 	if len(jumpTables) > 0 {
 		captureIndex = make(map[uint64]uint64, len(jumpTables))
 		capturedKeys = make(map[uint64]core.ValueID, len(jumpTables))
 		for jmpAddr, jt := range jumpTables {
 			captureIndex[jt.captureAddr] = jmpAddr
+			if jt.loadAddr != 0 && jt.loadAddr != jt.jmpAddr && jt.loadDst != 0 {
+				if !isX86RegLiveAtTargets(blocks, jt.loadDst, jt.targets, jt.defaultTarget) {
+					if skipTableLoadAddr == nil {
+						skipTableLoadAddr = make(map[uint64]bool, len(jumpTables))
+					}
+					skipTableLoadAddr[jt.loadAddr] = true
+				}
+			}
 		}
 	}
 	var decodeErrors map[uint64]string
@@ -173,6 +187,8 @@ func liftFunction(ctx context.Context, profile Profile, target core.Target, func
 		diagnostics:       diagnostics,
 		values:            make([]core.ValueType, 1, valCap),
 		jumpTables:        jumpTables,
+		constRegJumps:     constRegJumps,
+		skipTableLoadAddr: skipTableLoadAddr,
 		captureIndex:      captureIndex,
 		capturedKeys:      capturedKeys,
 		nextBlockID:       core.BlockID(len(blocks) + 1),
@@ -204,6 +220,7 @@ func liftFunction(ctx context.Context, profile Profile, target core.Target, func
 		lifter.extraBlocks = nil
 		lifter.pendingMain = nil
 		lifter.blockInsts = block.instructions
+		lifter.x87Depth = 0
 		if index == 0 && lifter.tracksDF {
 			// ABI entry guarantee: DF == 0 at function entry.
 			lifter.currentAddress, lifter.currentSize = block.start, 0
@@ -272,6 +289,10 @@ func (l *lifter) lift(ins instruction) {
 				l.capturedKeys[jmpAddr] = l.readRegister(ins.address, name, bits)
 			}
 		}
+	}
+	if l.skipTableLoadAddr[ins.address] {
+		l.emit(core.OpNop, nil, nil, nil, core.EffectNone, ins.address)
+		return
 	}
 	if variadicSetup(ins) {
 		l.variadic = true
@@ -1405,6 +1426,14 @@ func (l *lifter) jump(ins instruction) {
 		l.emit(core.OpJump, []core.Operand{l.pointerOperand(target)}, nil, nil, core.EffectUnknown, ins.address)
 		return
 	}
+	if target, ok := l.constRegJumps[ins.address]; ok {
+		if block, ok := l.blockIDs[target]; ok {
+			l.emit(core.OpJump, nil, nil, []core.BlockID{block}, core.EffectNone, ins.address)
+			return
+		}
+		l.emit(core.OpJump, []core.Operand{l.pointerOperand(target)}, nil, nil, core.EffectUnknown, ins.address)
+		return
+	}
 	if jt, ok := l.jumpTables[ins.address]; ok {
 		if l.emitJumpTableDispatch(ins, jt) {
 			return
@@ -1514,6 +1543,9 @@ func (l *lifter) call(ins instruction) {
 	l.emit(core.OpCall, []core.Operand{operand}, nil, nil, core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
 	l.instructions[len(l.instructions)-1].Variadic = l.variadic
 	l.variadic = false
+	if l.x87Depth < 1 {
+		l.x87Depth = 1
+	}
 }
 
 func (l *lifter) setCondition(ins instruction) {

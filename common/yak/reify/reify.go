@@ -737,7 +737,7 @@ func finishLiftFromParsed(ctx context.Context, artifact *core.Artifact, parsed *
 	}
 	// A load from a table of addresses names the object it points at, so the
 	// converter reads the table through the artifact.
-	convertOptions = append(convertOptions, lowir2ssa.WithPointerReader(pointerReader(artifact)))
+	convertOptions = append(convertOptions, lowir2ssa.WithPointerReader(pointerReader(artifact)), lowir2ssa.WithReadOnlyChecker(readOnlyChecker(artifact)))
 	if artifact.Image != nil && len(artifact.Image.GuardCFDispatches) > 0 {
 		convertOptions = append(convertOptions, lowir2ssa.WithGuardCFDispatch(artifact.Image.GuardCFDispatches...))
 	}
@@ -1183,6 +1183,19 @@ func countValues(ir *core.LowIR) int {
 // pointerReader reads a pointer-sized value stored at an image address. It accepts
 // a value only when it lands inside a mapped section, which keeps an ordinary
 // integer that happens to look like an address out of the result.
+func readOnlyChecker(artifact *core.Artifact) func(uint64) bool {
+	return func(address uint64) bool {
+		if artifact == nil || artifact.Image == nil {
+			return false
+		}
+		if artifact.Target.Bits == 32 {
+			address = uint64(uint32(address))
+		}
+		sec, ok := artifact.Image.SectionAt(address)
+		return ok && !sec.Writable
+	}
+}
+
 func pointerReader(artifact *core.Artifact) func(uint64, uint16) (uint64, bool) {
 	return func(address uint64, size uint16) (uint64, bool) {
 		if artifact == nil || artifact.Image == nil || artifact.Reader == nil {

@@ -38,6 +38,10 @@ type ParseRequest struct {
 	// only in a relocation; a parser that reads such a displacement must
 	// consult this list, or every branch resolves to the next word.
 	Relocations []Relocation
+	// LookupRelocations optionally returns relocations at any virtual address
+	// in the image (for example, .rodata jump-table entries in an unlinked
+	// ET_REL object whose region Relocations list covers only .text).
+	LookupRelocations func(address uint64) []Relocation
 	// ReadMemory optionally reads bytes from the containing image at a virtual
 	// address (for example, read-only jump tables in .rdata/.rodata). Parsers
 	// degrade gracefully when it is nil.

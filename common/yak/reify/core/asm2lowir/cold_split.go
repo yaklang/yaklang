@@ -78,13 +78,15 @@ func mergeColdFragments(
 	noReturnTargets map[uint64]bool,
 	extraHotEntries []uint64,
 	extraColdTargets []uint64,
-) (*core.ParseResult, []uint64, bool) {
+	ehIdx *artifactEHIndex,
+	ehRegions []core.ExceptionRegion,
+) (*core.ParseResult, []uint64, []core.ExceptionRegion, bool) {
 	if artifact == nil || artifact.Parser == nil || parsed == nil || parsed.IR == nil || len(parsed.IR.Functions) == 0 {
-		return parsed, extraHotEntries, false
+		return parsed, extraHotEntries, ehRegions, false
 	}
 	fn := &parsed.IR.Functions[0]
 	if len(fn.Blocks) == 0 {
-		return parsed, extraHotEntries, false
+		return parsed, extraHotEntries, ehRegions, false
 	}
 
 	hotStart := hotRegion.Address
@@ -190,6 +192,11 @@ func mergeColdFragments(
 		return false
 	}
 
+	type ehKey struct{ start, end, lp uint64 }
+	seenEH := make(map[ehKey]bool, len(ehRegions))
+	for _, er := range ehRegions {
+		seenEH[ehKey{er.Start, er.End, er.LandingPad}] = true
+	}
 	mergedTargets := make(map[uint64]bool)
 	extraHotSet := make(map[uint64]bool, len(extraHotEntries))
 	for _, e := range extraHotEntries {
@@ -217,20 +224,50 @@ func mergeColdFragments(
 		if !ok || coldRegion.Size == 0 {
 			continue
 		}
+		coldEH, _ := resolveFunctionExceptions(artifact, ehIdx, coldRegion.Address)
+		var coldExtraEntries []uint64
+		if len(coldEH) > 0 {
+			seenColdEntry := make(map[uint64]bool, len(coldEH))
+			for _, er := range coldEH {
+				k := ehKey{er.Start, er.End, er.LandingPad}
+				if !seenEH[k] {
+					seenEH[k] = true
+					ehRegions = append(ehRegions, er)
+				}
+				if er.LandingPad == 0 {
+					continue
+				}
+				if er.LandingPad >= coldRegion.Address && er.LandingPad < coldRegion.Address+coldRegion.Size {
+					if !seenColdEntry[er.LandingPad] {
+						seenColdEntry[er.LandingPad] = true
+						coldExtraEntries = append(coldExtraEntries, er.LandingPad)
+					}
+				} else if er.LandingPad >= hotStart && er.LandingPad < hotEnd {
+					if blockByAddr[er.LandingPad] == 0 && !extraHotSet[er.LandingPad] {
+						extraHotSet[er.LandingPad] = true
+						newHotEntries = append(newHotEntries, er.LandingPad)
+					}
+				} else {
+					queue = append(queue, outwardEdge{target: er.LandingPad, conditional: true})
+				}
+			}
+		}
 		coldReader, err := artifact.RegionReader(coldRegion)
 		if err != nil {
 			continue
 		}
 		coldParsed, err := parseFunctionSafely(ctx, artifact.Parser, core.ParseRequest{
-			Target:           targetForBoundary(artifact.Target, boundary),
-			Address:          coldRegion.Address,
-			Reader:           coldReader,
-			Syntax:           config.Syntax,
-			WithAssembly:     config.WithAssembly,
-			Relocations:      regionRelocations(artifact, coldRegion),
-			ReadMemory:       artifactMemoryReader(artifact),
-			RawIndirectJumps: config.RawIndirectJumps,
-			NoReturnTargets:  noReturnTargets,
+			Target:            targetForBoundary(artifact.Target, boundary),
+			Address:           coldRegion.Address,
+			Reader:            coldReader,
+			Syntax:            config.Syntax,
+			WithAssembly:      config.WithAssembly,
+			Relocations:       regionRelocations(artifact, coldRegion),
+			LookupRelocations: artifactRelocationLookup(artifact),
+			ReadMemory:        artifactMemoryReader(artifact),
+			RawIndirectJumps:  config.RawIndirectJumps,
+			ExtraEntries:      coldExtraEntries,
+			NoReturnTargets:   noReturnTargets,
 		})
 		if err != nil || coldParsed == nil || coldParsed.IR == nil || len(coldParsed.IR.Functions) == 0 {
 			continue
@@ -343,11 +380,11 @@ func mergeColdFragments(
 
 	if len(newHotEntries) > 0 {
 		// Caller should re-parse hot region with these extra block leaders and re-merge.
-		return parsed, append(extraHotEntries, newHotEntries...), true
+		return parsed, append(extraHotEntries, newHotEntries...), ehRegions, true
 	}
 
 	if mergedCount == 0 {
-		return parsed, extraHotEntries, false
+		return parsed, extraHotEntries, ehRegions, false
 	}
 
 	// Rewrite outward OpBranch and OpJump instructions whose targets are now in blockByAddr.
@@ -386,7 +423,7 @@ func mergeColdFragments(
 			}
 		}
 	}
-	return parsed, extraHotEntries, false
+	return parsed, extraHotEntries, ehRegions, false
 }
 
 type outwardEdge struct {

@@ -34,11 +34,7 @@ func (l *lifter) source(ins instruction, arg armasm.Arg, bits uint16) (core.Valu
 		return l.applyShift(ins, value, shift, count), true
 	}
 	if offset, ok := pcRelative(arg); ok {
-		pcBias := uint64(8)
-		if ins.thumb {
-			pcBias = 4
-		}
-		return l.pointerConstant(ins.address, ins.address+pcBias+uint64(offset)), true
+		return l.pointerConstant(ins.address, l.pcValue(ins.address)+uint64(offset)), true
 	}
 	if base, index, shift, displacement, memory, ok := memoryAddress(arg); ok {
 		pointer := l.addressFromBase(ins, base, displacement)
@@ -136,13 +132,25 @@ func (l *lifter) binary(ins instruction) {
 		l.unsupported(ins)
 		return
 	}
-	left, ok := l.source(ins, args[1], 32)
-	if !ok {
-		l.unsupported(ins)
-		return
+	base := baseOp(ins.inst.Op)
+	var left core.ValueID
+	if ins.thumb && len(args) == 3 && (base == armasm.ADD || base == armasm.SUB) {
+		if srcName, _, srcOK := argRegister(args[1]); srcOK && srcName == "pc" {
+			if _, isImm := immediateValue(args[2]); isImm {
+				// Thumb ADR encodes ADD/SUB Rd, PC, #imm and aligns PC to 4 bytes.
+				left = l.pointerConstant(ins.address, l.pcValue(ins.address))
+			}
+		}
+	}
+	if left == 0 {
+		var leftOK bool
+		left, leftOK = l.source(ins, args[1], 32)
+		if !leftOK {
+			l.unsupported(ins)
+			return
+		}
 	}
 	var right core.ValueID
-	base := baseOp(ins.inst.Op)
 	if len(args) == 3 {
 		// add rd, rn, #-1 is encoded as #0xffffffff. Keep the sign so pointer
 		// arithmetic stays correct when the C runs on a 64-bit host.
@@ -222,6 +230,15 @@ func binaryOpcode(op armasm.Op) core.Opcode {
 func setsFlags(ins instruction) bool {
 	if ins.thumb {
 		return strings.Contains(ins.inst.Op.String(), ".S")
+	}
+	switch baseOp(ins.inst.Op) {
+	case armasm.LDR, armasm.LDRB, armasm.LDRH, armasm.LDRSB, armasm.LDRSH, armasm.LDRD,
+		armasm.LDM, armasm.LDMDA, armasm.LDMDB, armasm.LDMIB, armasm.POP,
+		armasm.STR, armasm.STRB, armasm.STRH, armasm.STRD,
+		armasm.STM, armasm.STMDA, armasm.STMDB, armasm.STMIB, armasm.PUSH,
+		armasm.MOVW, armasm.MOVT,
+		armasm.B, armasm.BL, armasm.BLX, armasm.BX, armasm.NOP:
+		return false
 	}
 	return ins.inst.Enc&(1<<20) != 0
 }
@@ -658,7 +675,58 @@ func (l *lifter) multiplyLongSigned(ins instruction) {
 		l.unsupported(ins)
 		return
 	}
-	operation := []core.Operand{symbolOperand("arm." + lower(baseOp(ins.inst.Op).String()))}
+	op := baseOp(ins.inst.Op)
+	switch op {
+	case armasm.SMMUL, armasm.SMMUL_R, armasm.SMMLA, armasm.SMMLA_R, armasm.SMMLS, armasm.SMMLS_R:
+		dst, dstBits, ok := argRegister(arguments[0])
+		if !ok {
+			l.unsupported(ins)
+			return
+		}
+		rn, ok := l.source(ins, arguments[1], 32)
+		if !ok {
+			l.unsupported(ins)
+			return
+		}
+		rm, ok := l.source(ins, arguments[2], 32)
+		if !ok {
+			l.unsupported(ins)
+			return
+		}
+		rn64 := l.operation(ins, core.OpSignExtend, []core.Operand{l.value(rn)}, 64, core.EffectNone)
+		rm64 := l.operation(ins, core.OpSignExtend, []core.Operand{l.value(rm)}, 64, core.EffectNone)
+		prod := l.operation(ins, core.OpMul, []core.Operand{l.value(rn64), l.value(rm64)}, 64, core.EffectNone)
+		acc := prod
+		if op == armasm.SMMLA || op == armasm.SMMLA_R || op == armasm.SMMLS || op == armasm.SMMLS_R {
+			if len(arguments) != 4 {
+				l.unsupported(ins)
+				return
+			}
+			ra, ok := l.source(ins, arguments[3], 32)
+			if !ok {
+				l.unsupported(ins)
+				return
+			}
+			ra64 := l.operation(ins, core.OpSignExtend, []core.Operand{l.value(ra)}, 64, core.EffectNone)
+			raShifted := l.operation(ins, core.OpShl, []core.Operand{l.value(ra64), l.value(l.constant(ins.address, 32, 64))}, 64, core.EffectNone)
+			if op == armasm.SMMLA || op == armasm.SMMLA_R {
+				acc = l.operation(ins, core.OpAdd, []core.Operand{l.value(raShifted), l.value(prod)}, 64, core.EffectNone)
+			} else {
+				acc = l.operation(ins, core.OpSub, []core.Operand{l.value(raShifted), l.value(prod)}, 64, core.EffectNone)
+			}
+		}
+		if op == armasm.SMMUL_R || op == armasm.SMMLA_R || op == armasm.SMMLS_R {
+			acc = l.operation(ins, core.OpAdd, []core.Operand{l.value(acc), l.value(l.constant(ins.address, 0x80000000, 64))}, 64, core.EffectNone)
+		}
+		hi := l.operation(ins, core.OpLShr, []core.Operand{l.value(acc), l.value(l.constant(ins.address, 32, 64))}, 64, core.EffectNone)
+		res := l.operation(ins, core.OpTruncate, []core.Operand{l.value(hi)}, 32, core.EffectNone)
+		if dstBits == 0 {
+			dstBits = 32
+		}
+		l.writeRegister(ins.address, dst, dstBits, res)
+		return
+	}
+	operation := []core.Operand{symbolOperand("arm." + lower(op.String()))}
 	effects := core.EffectNone
 	for index, arg := range arguments {
 		if index == 0 {
