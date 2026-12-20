@@ -290,3 +290,156 @@ block b1 @ 0x401000
 		t.Fatalf("expected 2 cdecl stack args recovered despite aligned esp store, got %d (params=%d)", argCount, len(fn.Params))
 	}
 }
+
+func TestWave4GMIPSOrFPStaticFrameOffsets(t *testing.T) {
+	src := `target: linux/mips (32-bit, big-endian)
+function sum_points @ 0x1000
+block b1 @ 0x1000
+  0x1000  v1:i32 = read_register %sp [read_register]
+  0x1000  v2:i32 = constant 0x20
+  0x1000  v3:i32 = sub v1, v2
+  0x1000  write_register %sp, v3 [write_register]
+  0x1004  v4:i32 = constant 0x1c
+  0x1004  v5:ptr32 = add v3, v4
+  0x1004  v6:i32 = read_register %fp [read_register]
+  0x1004  store v5, v6 [write_memory]
+  0x1008  v7:i32 = constant 0x0
+  0x1008  v8:i32 = or v3, v7
+  0x1008  write_register %fp, v8 [write_register]
+  0x100c  v9:i32 = read_register %a0 [read_register]
+  0x100c  v10:i32 = constant 0x18
+  0x100c  v11:ptr32 = add v8, v10
+  0x100c  store v11, v9 [write_memory]
+  0x1010  v12:i32 = read_register %a1 [read_register]
+  0x1010  v13:i32 = constant 0x14
+  0x1010  v14:ptr32 = add v8, v13
+  0x1010  store v14, v12 [write_memory]
+  0x1014  v15:i32 = constant 0x10
+  0x1014  v16:ptr32 = add v8, v15
+  0x1014  store v16, v7 [write_memory]
+  0x1018  v17:i32 = constant 0xc
+  0x1018  v18:ptr32 = add v8, v17
+  0x1018  store v18, v7 [write_memory]
+  0x101c  jump -> b2
+block b2 @ 0x1020
+  0x1020  v19:i32 = read_register %fp [read_register]
+  0x1020  v20:i32 = constant 0xc
+  0x1020  v21:ptr32 = add v19, v20
+  0x1020  v22:i32 = load v21 [read_memory]
+  0x1024  v23:i32 = constant 0x14
+  0x1024  v24:ptr32 = add v19, v23
+  0x1024  v25:i32 = load v24 [read_memory]
+  0x1028  v26:i1 = slt v22, v25
+  0x1028  branch v26 -> b3, b4
+block b3 @ 0x102c
+  0x102c  v27:i32 = read_register %fp [read_register]
+  0x102c  v28:i32 = constant 0x18
+  0x102c  v29:ptr32 = add v27, v28
+  0x102c  v30:i32 = load v29 [read_memory]
+  0x1030  v31:i32 = constant 0xc
+  0x1030  v32:ptr32 = add v27, v31
+  0x1030  v33:i32 = load v32 [read_memory]
+  0x1034  v34:i32 = constant 0x3
+  0x1034  v35:i32 = shl v33, v34
+  0x1034  v36:ptr32 = add v30, v35
+  0x1034  v37:i32 = load v36 [read_memory]
+  0x1038  v38:i32 = constant 0x4
+  0x1038  v39:ptr32 = add v36, v38
+  0x1038  v40:i32 = load v39 [read_memory]
+  0x103c  v41:i32 = add v37, v40
+  0x1040  v42:i32 = constant 0x10
+  0x1040  v43:ptr32 = add v27, v42
+  0x1040  v44:i32 = load v43 [read_memory]
+  0x1044  v45:i32 = add v44, v41
+  0x1044  store v43, v45 [write_memory]
+  0x1048  v46:i32 = constant 0x1
+  0x1048  v47:i32 = add v33, v46
+  0x1048  store v32, v47 [write_memory]
+  0x104c  jump -> b2
+block b4 @ 0x1050
+  0x1050  v48:i32 = read_register %fp [read_register]
+  0x1050  v49:i32 = constant 0x10
+  0x1050  v50:ptr32 = add v48, v49
+  0x1050  v51:i32 = load v50 [read_memory]
+  0x1050  write_register %v0, v51 [write_register]
+  0x1054  return [may_trap, unknown]
+`
+	ir, err := lowirtext.Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ir.Registers = core.RegisterModel{
+		Naming:    core.RegisterNamingPlain,
+		Width:     32,
+		Arguments: []string{"a0", "a1"},
+		Return:    "v0",
+	}
+	ir.Frame = core.FrameModel{
+		StackPointer: "sp",
+		FramePointer: "fp",
+		StackGrowth:  -1,
+	}
+	res, err := Convert(context.Background(), ir, WithMachineModel())
+	if err != nil {
+		t.Fatalf("Convert failed: %v", err)
+	}
+	var fn *ssa.Function
+	res.Program.Funcs.ForEach(func(_ string, f *ssa.Function) bool {
+		if f != nil && !f.IsExtern() {
+			fn = f
+			return false
+		}
+		return true
+	})
+	if fn == nil {
+		t.Fatal("converted function not found")
+	}
+	// Verify staticFrameValOff resolved fp-relative address v29 (0x18(fp) = -0x20 + 0x18 = -8).
+	ctx := context.Background()
+	rawFn := ir.Functions[0]
+	conv := &converter{
+		ctx:       ctx,
+		facts:     ir.Facts(),
+		pointer:   4,
+		byteOrder: core.BigEndian,
+		defs:      make(map[core.ValueID]*core.Instruction),
+	}
+	for bi := range rawFn.Blocks {
+		for ii := range rawFn.Blocks[bi].Instructions {
+			inst := &rawFn.Blocks[bi].Instructions[ii]
+			for _, r := range inst.Results {
+				conv.defs[r.ID] = inst
+			}
+		}
+	}
+	cfg := buildFunctionCFG(ctx, rawFn)
+	conv.cfg = cfg
+	conv.predsOf = cfg.Preds
+	conv.computeStaticFrameOffsets(cfg.View)
+	if got, ok := conv.staticFrameValOff[29]; !ok || got != -8 {
+		t.Fatalf("staticFrameValOff[v29 (24(fp))] = (%d, %v), want (-8, true)", got, ok)
+	}
+	if got, ok := conv.staticFrameValOff[19]; !ok || got != -32 {
+		t.Fatalf("staticFrameValOff[v19 (fp)] = (%d, %v), want (-32, true)", got, ok)
+	}
+	// Verify that inside b3 (0x102c), loading 24(fp) forwarded directly to parameter p0 (a0)
+	// rather than leaving an unforwarded reload effect at 0x102c.
+	loadsAtPoints := 0
+	for _, eff := range res.Machine.Effects[fn] {
+		if eff.Address == nil || eff.Result == nil {
+			continue
+		}
+		if bin, ok := ssa.ToBinOp(eff.Address); ok && bin.Op == ssa.OpAdd {
+			if ry, ok := fn.GetValueById(bin.Y); ok {
+				if c, ok := ssa.ToConstInst(ry); ok {
+					if v, ok := constInteger(c); ok && (v == 0x18 || v == -8) {
+						loadsAtPoints++
+					}
+				}
+			}
+		}
+	}
+	if loadsAtPoints != 0 {
+		t.Fatalf("expected spilled points param at 24(fp) to forward in loop (0 reload effects), got %d", loadsAtPoints)
+	}
+}
