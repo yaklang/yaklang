@@ -541,6 +541,14 @@ func (l *lifter) branch(ins instruction) {
 		return
 	}
 	name := normalize(opName(ins.inst.Op))
+	if unconditionalBranch(ins, name) {
+		if block, ok := l.blockIDs[target]; ok {
+			l.emit(core.OpJump, nil, nil, []core.BlockID{block}, core.EffectNone, ins.address)
+			return
+		}
+		l.emit(core.OpJump, []core.Operand{pointerOperand(target, l.profile.Bits)}, nil, nil, core.EffectUnknown, ins.address)
+		return
+	}
 	targets := []core.BlockID{}
 	if block, ok := l.blockIDs[target]; ok {
 		targets = append(targets, block)
@@ -548,14 +556,6 @@ func (l *lifter) branch(ins instruction) {
 	next := ins.address + uint64(ins.size)
 	if block, ok := l.blockIDs[next]; ok && !containsBlock(targets, block) {
 		targets = append(targets, block)
-	}
-	if unconditionalBranch(ins, name) {
-		if len(targets) > 0 {
-			l.emit(core.OpJump, nil, nil, targets[:1], core.EffectNone, ins.address)
-			return
-		}
-		l.emit(core.OpJump, []core.Operand{pointerOperand(target, l.profile.Bits)}, nil, nil, core.EffectUnknown, ins.address)
-		return
 	}
 	// Check BO bits for CTR decrement (bdnz/bdz/bc with BO bit 2 == 0).
 	arguments := args(ins)
@@ -786,12 +786,6 @@ func (l *lifter) store(ins instruction) {
 		l.unsupported(ins)
 		return
 	}
-	if hasUpdate(ins.inst.Op) {
-		// A store-update form writes the computed address back into the base
-		// register. Without the write-back the frame cannot be seen at all,
-		// because the prologue allocates with stdu.
-		l.writeRegister(ins.address, base, l.profile.Bits, pointer)
-	}
 	if isFloatRegister(source) || isVectorRegister(source) {
 		value := l.newValue(core.TypeFloat, accessWidth(ins.inst.Op, l.profile))
 		l.emit(core.OpReadRegister, []core.Operand{{
@@ -799,6 +793,9 @@ func (l *lifter) store(ins instruction) {
 			Type: value.Type,
 			Name: source,
 		}}, []core.Value{value}, nil, core.EffectReadRegister, ins.address)
+		if hasUpdate(ins.inst.Op) {
+			l.writeRegister(ins.address, base, l.profile.Bits, pointer)
+		}
 		l.storeValue(ins.address, pointer, value.ID)
 		return
 	}
@@ -806,6 +803,11 @@ func (l *lifter) store(ins instruction) {
 	width := accessWidth(ins.inst.Op, l.profile)
 	if width > 0 && width < l.profile.Bits {
 		value = l.operation(ins, core.OpTruncate, []core.Operand{l.value(value)}, width, core.EffectNone)
+	}
+	if hasUpdate(ins.inst.Op) {
+		// A store-update form writes the computed address back into the base
+		// register. Reading source first preserves the old value when source == base.
+		l.writeRegister(ins.address, base, l.profile.Bits, pointer)
 	}
 	l.storeValue(ins.address, pointer, value)
 }
@@ -1401,7 +1403,7 @@ func (l *lifter) conditionValue(ins instruction, code ppc64asm.CondReg) core.Val
 // into its base register. PowerPC marks the immediate form with a trailing "u".
 func hasUpdate(op ppc64asm.Op) bool {
 	name := opName(op)
-	return len(name) > 2 && name[len(name)-1] == 'u' &&
+	return len(name) > 2 && (strings.HasSuffix(name, "u") || strings.HasSuffix(name, "ux")) &&
 		(strings.HasPrefix(name, "st") || strings.HasPrefix(name, "l"))
 }
 

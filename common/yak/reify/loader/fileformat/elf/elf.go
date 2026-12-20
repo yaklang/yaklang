@@ -324,20 +324,42 @@ func relocatableCodeRelocations(file *elf.File, bases map[elf.SectionIndex]uint6
 			addend := int64(entry.addend)
 			hasAddend := section.Type == elf.SHT_RELA
 			if section.Type == elf.SHT_REL && len(targetBytes) > 0 {
-				readWidth := uint64(width)
-				if readWidth == 0 {
-					if file.Class == elf.ELFCLASS64 {
-						readWidth = 8
-					} else {
-						readWidth = 4
+				if file.Machine == elf.EM_BPF {
+					switch entry.typeValue {
+					case 1: // R_BPF_64_64: 16-byte lddw stores lo32 at +4 and hi32 at +12.
+						if entry.offset+16 <= uint64(len(targetBytes)) {
+							lo := uint64(file.ByteOrder.Uint32(targetBytes[entry.offset+4 : entry.offset+8]))
+							hi := uint64(file.ByteOrder.Uint32(targetBytes[entry.offset+12 : entry.offset+16]))
+							addend = int64((hi << 32) | lo)
+							hasAddend = true
+						}
+					case 10: // R_BPF_64_32: call stores placeholder -1 (addend 0) at +4.
+						if entry.offset+8 <= uint64(len(targetBytes)) {
+							imm32 := int32(file.ByteOrder.Uint32(targetBytes[entry.offset+4 : entry.offset+8]))
+							if targetBytes[entry.offset] == 0x85 && imm32 == -1 {
+								addend = 0
+							} else {
+								addend = int64(imm32)
+							}
+							hasAddend = true
+						}
 					}
-				}
-				if readWidth == 8 && entry.offset+8 <= uint64(len(targetBytes)) {
-					addend = int64(file.ByteOrder.Uint64(targetBytes[entry.offset:]))
-					hasAddend = true
-				} else if readWidth == 4 && entry.offset+4 <= uint64(len(targetBytes)) {
-					addend = int64(int32(file.ByteOrder.Uint32(targetBytes[entry.offset:])))
-					hasAddend = true
+				} else {
+					readWidth := uint64(width)
+					if readWidth == 0 {
+						if file.Class == elf.ELFCLASS64 {
+							readWidth = 8
+						} else {
+							readWidth = 4
+						}
+					}
+					if readWidth == 8 && entry.offset+8 <= uint64(len(targetBytes)) {
+						addend = int64(file.ByteOrder.Uint64(targetBytes[entry.offset:]))
+						hasAddend = true
+					} else if readWidth == 4 && entry.offset+4 <= uint64(len(targetBytes)) {
+						addend = int64(int32(file.ByteOrder.Uint32(targetBytes[entry.offset:])))
+						hasAddend = true
+					}
 				}
 			}
 			// A defined symbol (or STT_SECTION symbol) names an address in this
@@ -1456,6 +1478,165 @@ func elfRelocationTypeName(machine elf.Machine, value uint32) string {
 		case 42:
 			return "R_X86_64_REX_GOTPCRELX"
 		}
+	case elf.EM_386:
+		switch value {
+		case 0:
+			return "R_386_NONE"
+		case 1:
+			return "R_386_32"
+		case 2:
+			return "R_386_PC32"
+		case 3:
+			return "R_386_GOT32"
+		case 4:
+			return "R_386_PLT32"
+		case 5:
+			return "R_386_COPY"
+		case 6:
+			return "R_386_GLOB_DAT"
+		case 7:
+			return "R_386_JMP_SLOT"
+		case 8:
+			return "R_386_RELATIVE"
+		case 9:
+			return "R_386_GOTOFF"
+		case 10:
+			return "R_386_GOTPC"
+		case 42:
+			return "R_386_IRELATIVE"
+		}
+	case elf.EM_ARM:
+		switch value {
+		case 0:
+			return "R_ARM_NONE"
+		case 2:
+			return "R_ARM_ABS32"
+		case 3:
+			return "R_ARM_REL32"
+		case 20:
+			return "R_ARM_COPY"
+		case 21:
+			return "R_ARM_GLOB_DAT"
+		case 22:
+			return "R_ARM_JUMP_SLOT"
+		case 23:
+			return "R_ARM_RELATIVE"
+		case 160:
+			return "R_ARM_IRELATIVE"
+		}
+	case elf.EM_PPC:
+		switch value {
+		case 0:
+			return "R_PPC_NONE"
+		case 1:
+			return "R_PPC_ADDR32"
+		case 19:
+			return "R_PPC_COPY"
+		case 20:
+			return "R_PPC_GLOB_DAT"
+		case 21:
+			return "R_PPC_JMP_SLOT"
+		case 22:
+			return "R_PPC_RELATIVE"
+		case 26:
+			return "R_PPC_REL32"
+		case 248:
+			return "R_PPC_IRELATIVE"
+		}
+	case elf.EM_PPC64:
+		switch value {
+		case 0:
+			return "R_PPC64_NONE"
+		case 1:
+			return "R_PPC64_ADDR32"
+		case 19:
+			return "R_PPC64_COPY"
+		case 20:
+			return "R_PPC64_GLOB_DAT"
+		case 21:
+			return "R_PPC64_JMP_SLOT"
+		case 22:
+			return "R_PPC64_RELATIVE"
+		case 26:
+			return "R_PPC64_REL32"
+		case 38:
+			return "R_PPC64_ADDR64"
+		case 44:
+			return "R_PPC64_REL64"
+		case 248:
+			return "R_PPC64_IRELATIVE"
+		}
+	case elf.EM_S390:
+		switch value {
+		case 0:
+			return "R_390_NONE"
+		case 4:
+			return "R_390_32"
+		case 5:
+			return "R_390_PC32"
+		case 9:
+			return "R_390_COPY"
+		case 10:
+			return "R_390_GLOB_DAT"
+		case 11:
+			return "R_390_JMP_SLOT"
+		case 12:
+			return "R_390_RELATIVE"
+		case 22:
+			return "R_390_64"
+		case 23:
+			return "R_390_PC64"
+		case 61:
+			return "R_390_IRELATIVE"
+		}
+	case elf.EM_RISCV:
+		switch value {
+		case 0:
+			return "R_RISCV_NONE"
+		case 1:
+			return "R_RISCV_32"
+		case 2:
+			return "R_RISCV_64"
+		case 3:
+			return "R_RISCV_RELATIVE"
+		case 4:
+			return "R_RISCV_COPY"
+		case 5:
+			return "R_RISCV_JUMP_SLOT"
+		case 35:
+			return "R_RISCV_ADD32"
+		case 36:
+			return "R_RISCV_ADD64"
+		case 39:
+			return "R_RISCV_SUB32"
+		case 40:
+			return "R_RISCV_SUB64"
+		case 57:
+			return "R_RISCV_32_PCREL"
+		case 58:
+			return "R_RISCV_IRELATIVE"
+		}
+	case elf.EM_LOONGARCH:
+		switch value {
+		case 0:
+			return "R_LARCH_NONE"
+		case 1:
+			return "R_LARCH_32"
+		case 2:
+			return "R_LARCH_64"
+		case 3:
+			return "R_LARCH_RELATIVE"
+		case 4:
+			return "R_LARCH_COPY"
+		case 5:
+			return "R_LARCH_JUMP_SLOT"
+		case 12:
+			return "R_LARCH_IRELATIVE"
+		case 99:
+			return "R_LARCH_32_PCREL"
+		case 109:
+			return "R_LARCH_64_PCREL"
+		}
 	case elf.EM_AARCH64:
 		switch value {
 		case 0:
@@ -1474,6 +1655,21 @@ func elfRelocationTypeName(machine elf.Machine, value uint32) string {
 			return "R_AARCH64_RELATIVE"
 		case 1032:
 			return "R_AARCH64_IRELATIVE"
+		}
+	case emHexagon:
+		switch value {
+		case 1:
+			return "R_HEX_B22_PCREL"
+		case 16:
+			return "R_HEX_B32_PCREL_X"
+		case 19:
+			return "R_HEX_B15_PCREL_X"
+		case 21:
+			return "R_HEX_B9_PCREL_X"
+		case 31:
+			return "R_HEX_32_PCREL"
+		case 65:
+			return "R_HEX_6_PCREL_X"
 		}
 	case emBPF, emSBPF:
 		switch value {

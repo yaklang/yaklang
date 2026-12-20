@@ -175,7 +175,7 @@ func TestArgumentRegistersPerArchitecture(t *testing.T) {
 		{core.ArchARM64, "x0", "x0", 8},
 		{core.ArchRISCV64, "x10", "x10", 8},
 		{core.ArchPPC64, "r3", "r3", 8},
-		{core.ArchMIPS64, "a0", "v0", 4},
+		{core.ArchMIPS64, "a0", "v0", 8},
 		{core.ArchS390X, "r2", "r2", 5},
 		{core.ArchLOONG64, "r4", "r4", 8},
 	}

@@ -80,7 +80,7 @@ func isCall(op ppc64asm.Op) bool {
 // must not start one there.
 func isPCIdiom(name string, address, target uint64) bool {
 	switch name {
-	case "bcl", "bcla", "bcl+":
+	case "bl", "bcl", "bcla", "bcl+":
 		return target == address+4
 	}
 	return false

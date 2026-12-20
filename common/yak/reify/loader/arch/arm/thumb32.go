@@ -93,20 +93,26 @@ func thumb32LoadStoreMultiple(first, second uint16) (thumbInstruction, bool) {
 		} else {
 			op = armasm.STRD
 		}
-		// The immediate is a word offset.
-		offset := int32(second&0xff) * 4
+		// The immediate is a word offset. Keep Sign == 0 so armasm.Mem encodes
+		// an immediate offset rather than a register-indexed access using R0.
+		offset := int16(second&0xff) * 4
+		if first&0x0080 == 0 {
+			// U clear means the offset subtracts from the base.
+			offset = -offset
+		}
+		pre := first&0x0100 != 0
+		wb := first&0x0020 != 0
+		mode := armasm.AddrOffset
+		switch {
+		case pre && wb:
+			mode = armasm.AddrPreIndex
+		case !pre && wb:
+			mode = armasm.AddrPostIndex
+		}
 		memory := armasm.Mem{
 			Base:   thumb2Reg(uint16(base)),
-			Mode:   armasm.AddrOffset,
-			Offset: int16(offset),
-			Sign:   1,
-		}
-		if first&0x0080 == 0 {
-			// U clear means the base decreases.
-			memory.Sign = -1
-		}
-		if first&0x0020 != 0 {
-			memory.Mode = armasm.AddrPreIndex
+			Mode:   mode,
+			Offset: offset,
 		}
 		firstRegister := thumb2Reg(second >> 12 & 0x0f)
 		secondRegister := thumb2Reg(second >> 8 & 0x0f)
@@ -361,11 +367,7 @@ func thumb32PlainImmediate(first, second uint16) (thumbInstruction, bool) {
 		// MOVT
 		return thumb32Set(14, armasm.MOVT, thumb2Reg(uint16(rd)), imm(imm16)), true
 	case 0x00:
-		// ADDW. Rn of pc (r15) turns this into ADR.
-		if rn == 0x0f {
-			// ADR: the immediate is the distance from the instruction address.
-			return thumb32Set(14, armasm.ADD, thumb2Reg(uint16(rd)), pcrel(int32(imm12)+1)), true
-		}
+		// ADDW (including ADR.W when rn == pc).
 		return thumb32Set(14, armasm.ADD, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), imm(imm12)), true
 	case 0x0a:
 		// SUBW
@@ -495,10 +497,16 @@ func thumb32LoadStoreSingle(first, second uint16) (thumbInstruction, bool) {
 		opcode = armasm.STRB
 	case 0x01:
 		opcode = armasm.LDRB
+		if signed {
+			opcode = armasm.LDRSB
+		}
 	case 0x02:
 		opcode = armasm.STRH
 	case 0x03:
 		opcode = armasm.LDRH
+		if signed {
+			opcode = armasm.LDRSH
+		}
 	default:
 		return thumbInstruction{}, false
 	}
@@ -533,9 +541,9 @@ func thumb32LoadStoreSingle(first, second uint16) (thumbInstruction, bool) {
 		}
 		return thumb32Set(14, opcode, thumb2Reg(uint16(rd)), memory), true
 	}
-	// Register offset form: Rt in bits 15..12, Rm in bits 3..0, shift in 5..4.
-	shift := armasm.Shift(second >> 4 & 0x03)
-	count := uint8(second >> 6 & 0x03)
+	// Register offset form: Rt in bits 15..12, Rm in bits 3..0, LSL imm2 in bits 5..4.
+	shift := armasm.ShiftLeft
+	count := uint8(second >> 4 & 0x03)
 	var index armasm.Arg = thumb2Reg(second & 0x0f)
 	if count != 0 {
 		index = armasm.RegShift{Reg: armasm.Reg(second & 0x0f), Shift: shift, Count: count}
@@ -588,6 +596,32 @@ func thumb32RegisterOp(first, second uint16) (thumbInstruction, bool) {
 		return thumb32Set(14, armasm.SDIV, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm))), true
 	case 0x3b:
 		return thumb32Set(14, armasm.UDIV, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm))), true
+	case 0x35:
+		// SMMUL / SMMULR (Ra=0xf) and SMMLA / SMMLAR (ARMv7-A/R A8.8.174 / A8.8.180).
+		if second&0x00e0 == 0 {
+			rounding := second&0x0010 != 0
+			if ra == 0x0f {
+				opcode := armasm.SMMUL
+				if rounding {
+					opcode = armasm.SMMUL_R
+				}
+				return thumb32Set(14, opcode, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm))), true
+			}
+			opcode := armasm.SMMLA
+			if rounding {
+				opcode = armasm.SMMLA_R
+			}
+			return thumb32Set(14, opcode, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm)), thumb2Reg(uint16(ra))), true
+		}
+	case 0x36:
+		// SMMLS / SMMLSR (ARMv7-A/R A8.8.175).
+		if second&0x00e0 == 0 {
+			opcode := armasm.SMMLS
+			if second&0x0010 != 0 {
+				opcode = armasm.SMMLS_R
+			}
+			return thumb32Set(14, opcode, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm)), thumb2Reg(uint16(ra))), true
+		}
 	}
 
 	// The register shift forms keep the shift amount in the low byte of Rn and

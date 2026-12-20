@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"golang.org/x/arch/arm/armasm"
 
@@ -46,7 +47,7 @@ func (s *thumbState) next() int {
 		return 14
 	}
 	cond := s.cond
-	if s.index > 0 && s.mask&(1<<uint(4-s.index)) != 0 {
+	if s.index > 0 && ((s.mask>>uint(4-s.index))&1) != (s.cond&1) {
 		cond ^= 1
 	}
 	s.index++
@@ -82,7 +83,7 @@ func itSuffix(cond, mask int) string {
 	length := 4 - trailingZeros(mask)
 	text := make([]byte, 0, 4)
 	for index := 0; index < length; index++ {
-		if index == 0 || mask&(1<<uint(4-index)) == 0 {
+		if index == 0 || ((mask>>uint(4-index))&1) == (cond&1) {
 			text = append(text, 't')
 			continue
 		}
@@ -123,8 +124,9 @@ type thumbInstruction struct {
 // decodeThumb decodes one Thumb instruction and reports its size in bytes.
 func decodeThumb(code []byte, state *thumbState) (thumbInstruction, int) {
 	first := binary.LittleEndian.Uint16(code)
-	// The three 32-bit prefixes leave the condition untouched: Thumb-2 wide
-	// instructions are unconditional.
+	cond := state.next()
+	// 32-bit Thumb-2 encodings inside an IT block consume the IT slot and inherit
+	// the block's condition predicate.
 	if first>>11 == 0x1d || first>>11 == 0x1e || first>>11 == 0x1f {
 		if len(code) < 4 {
 			return thumbInstruction{undefined: true}, 2
@@ -134,12 +136,22 @@ func decodeThumb(code []byte, state *thumbState) (thumbInstruction, int) {
 		if !ok {
 			return thumbInstruction{undefined: true}, 4
 		}
+		if cond != 14 && !decoded.undefined && decoded.inst.Op != 0 &&
+			decoded.opaque == "" && decoded.compare == nil &&
+			!isCoprocessor(decoded.inst.Op) &&
+			decoded.inst.Op != armasm.UNDEF && decoded.inst.Op != armasm.NOP &&
+			decoded.inst.Op&15 == 14 {
+			pred := applyCondition(decoded.inst.Op, cond)
+			suffix := "." + strings.ToUpper(conditionNames[cond&0x0f])
+			if strings.HasSuffix(pred.String(), suffix) {
+				decoded.inst.Op = pred
+			}
+		}
 		if decoded.size == 0 {
 			decoded.size = 4
 		}
 		return decoded, 4
 	}
-	cond := state.next()
 	if first>>8 == 0xbf && first&0x000f != 0 {
 		// IT opens a block. It has no operand of its own.
 		text := "it" + itSuffix(int(first>>4)&0x0f, int(first&0x0f))

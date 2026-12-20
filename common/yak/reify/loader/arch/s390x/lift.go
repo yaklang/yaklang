@@ -86,6 +86,12 @@ func (l *lifter) lift(ins instruction) {
 		// data: padding, a literal or a jump table entry.
 		l.emit(core.OpTrap, []core.Operand{symbolOperand("s390x.data")}, nil, nil, core.EffectMayTrap|core.EffectUnknown, ins.address)
 		return
+	case name == "mvc":
+		if l.moveCharacters(ins) {
+			return
+		}
+		l.unsupported(ins)
+		return
 	case isStoreImmediate(name):
 		// mvghi, mvi and the moves write a constant into memory. They must be
 		// routed before the memory dispatch, whose load and store tests look at
@@ -137,6 +143,10 @@ func (l *lifter) lift(ins instruction) {
 		_ = value
 		return
 	}
+	if ins.size == 6 && ins.encoded[0] == 0xec && (ins.encoded[5] == 0x42 || ins.encoded[5] == 0x46) {
+		l.loadHalfwordImmediateOnCondition(ins)
+		return
+	}
 	if value, ok := l.immediateForm(ins); ok {
 		_ = value
 		return
@@ -158,6 +168,46 @@ func (l *lifter) lift(ins instruction) {
 		return
 	}
 	l.unsupported(ins)
+}
+
+// loadHalfwordImmediateOnCondition lowers LOCHI (0xEC..42) and LOCGHI (0xEC..46),
+// including extended condition mnemonics such as lochih, lochie, and locghine.
+func (l *lifter) loadHalfwordImmediateOnCondition(ins instruction) {
+	r1 := ins.encoded[1] >> 4
+	m3 := ins.encoded[1] & 0x0f
+	imm16 := int64(int16(uint16(ins.encoded[2])<<8 | uint16(ins.encoded[3])))
+	is64 := ins.encoded[5] == 0x46
+	dst := fmt.Sprintf("r%d", r1)
+	cname := conditionName(fmt.Sprintf("%d", m3))
+	if is64 {
+		immVal := l.constant(ins.address, uint64(imm16), 64)
+		if cname == "" {
+			l.writeRegister(ins.address, dst, 64, immVal)
+			return
+		}
+		cur := l.readRegister(ins.address, dst, 64)
+		cond := l.operation(ins, core.OpIntrinsic, []core.Operand{
+			symbolOperand("cond." + cname), l.value(l.readRegister(ins.address, "cc", 2)),
+		}, 1, core.EffectReadRegister)
+		res := l.operation(ins, core.OpSelect, []core.Operand{l.value(cond), l.value(immVal), l.value(cur)}, 64, core.EffectNone)
+		l.writeRegister(ins.address, dst, 64, res)
+		return
+	}
+	cur := l.readRegister(ins.address, dst, 64)
+	imm32 := l.constant(ins.address, uint64(uint32(int32(imm16))), 32)
+	var low32 core.ValueID
+	if cname == "" {
+		low32 = imm32
+	} else {
+		cur32 := l.operation(ins, core.OpTruncate, []core.Operand{l.value(cur)}, 32, core.EffectNone)
+		cond := l.operation(ins, core.OpIntrinsic, []core.Operand{
+			symbolOperand("cond." + cname), l.value(l.readRegister(ins.address, "cc", 2)),
+		}, 1, core.EffectReadRegister)
+		low32 = l.operation(ins, core.OpSelect, []core.Operand{l.value(cond), l.value(imm32), l.value(cur32)}, 32, core.EffectNone)
+	}
+	kept := l.operation(ins, core.OpAnd, []core.Operand{l.value(cur), l.value(l.constant(ins.address, 0xffffffff00000000, 64))}, 64, core.EffectNone)
+	res := l.operation(ins, core.OpOr, []core.Operand{l.value(kept), l.value(l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(low32)}, 64, core.EffectNone))}, 64, core.EffectNone)
+	l.writeRegister(ins.address, dst, 64, res)
 }
 
 // --- emission helpers -------------------------------------------------------
@@ -964,6 +1014,12 @@ func (l *lifter) immediateForm(ins instruction) (core.ValueID, bool) {
 		l.writeRegister(ins.address, destination, bits, result)
 		if signedAdd {
 			l.writeAddFlags(ins, left32, right32, sum32)
+		} else if name == "alhsik" {
+			// ALHSIK sets CC=0/1 when no unsigned 32-bit carry occurs (left32 <=u sum32).
+			flags := l.operation(ins, core.OpIntrinsic, []core.Operand{
+				symbolOperand(core.FlagsIntrinsicPrefix + "cmpld"), l.value(left32), l.value(sum32),
+			}, 2, core.EffectNone)
+			l.writeRegister(ins.address, "cc", 2, flags)
 		}
 		return result, true
 	} else if width == 64 && signedAdd {
@@ -1020,6 +1076,12 @@ func (l *lifter) immediateValue(ins instruction, arguments []s390xasm.Arg, bits 
 		case s390xasm.Sign32:
 			return l.constant(ins.address, uint64(int64(int32(value))), bits), true
 		case s390xasm.Imm:
+			switch nameOf(ins.inst.Op) {
+			case "msgfi", "msfi", "agfi", "cgfi", "lgfi", "afi", "cfi":
+				return l.constant(ins.address, uint64(int64(int32(value))), bits), true
+			case "mhi", "mghi", "ahi", "aghi", "lhi", "lghi", "chi", "cghi", "ahik", "aghik":
+				return l.constant(ins.address, uint64(int64(int16(value))), bits), true
+			}
 			return l.constant(ins.address, uint64(uint32(value)), bits), true
 		case s390xasm.RegIm16:
 			return l.constant(ins.address, 2*uint64(int16(value)), bits), true

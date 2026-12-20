@@ -51,6 +51,10 @@ type Options struct {
 	// table has to become the address it holds; otherwise every access stays
 	// symbolic and the object it names cannot be recovered.
 	PointerAt func(address uint64, size uint16) (uint64, bool)
+	// ReadOnlyAt reports whether an image virtual address lies inside a
+	// non-writable section (such as .rodata or ARM literal pools in .text),
+	// so static constant-table loads remain valid across calls.
+	ReadOnlyAt func(address uint64) bool
 	// ConsumeIR clears each converted LowIR Function's Blocks and Facts in
 	// place right after converting it so multi-megabyte LowIR slices can be
 	// garbage-collected incrementally instead of coexisting with the full SSA.
@@ -154,6 +158,12 @@ func WithLanguage(language ssaconfig.Language) Option {
 // addresses into the address it holds.
 func WithPointerReader(read func(address uint64, size uint16) (uint64, bool)) Option {
 	return func(options *Options) { options.PointerAt = read }
+}
+
+// WithReadOnlyChecker identifies image virtual addresses inside read-only
+// sections so constant-pool loads can fold even across function calls.
+func WithReadOnlyChecker(check func(address uint64) bool) Option {
+	return func(options *Options) { options.ReadOnlyAt = check }
 }
 
 // Option customizes conversion.
@@ -292,6 +302,7 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 		indexedMemory:              settings.IndexedMemory,
 		facts:                      ir.Facts(),
 		pointerAt:                  settings.PointerAt,
+		readOnlyAt:                 settings.ReadOnlyAt,
 		guardCFDispatches:          guardSet,
 		guardCFValues:              make(map[int64]bool),
 		internalArity:              make(map[string]int, len(ir.Functions)*2),
@@ -302,9 +313,11 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 		internalSysVFloatOnly:      make(map[string]int, len(ir.Functions)*2),
 		internalSysVMixedFloatMask: make(map[string]uint8, len(ir.Functions)*2),
 		internalReturnsFP:          make(map[string]core.ValueType, len(ir.Functions)*2),
+		internalCdeclLayout:        make(map[string][]cdeclStackParam, len(ir.Functions)*2),
 		callerContiguousArgs:       make(map[string]int, len(ir.Functions)*2),
 		funcNameByAddr:             make(map[uint64]string, len(ir.Functions)),
 		win64StackArgs:             make(map[int64]ssa.Value),
+		cdeclSPArgs:                make(map[int64]cdeclSPStore),
 		types:                      make(map[core.ValueType]ssa.Type, 16),
 		signedTypes:                make(map[uint16]ssa.Type, 8),
 		blocks:                     make(map[core.BlockID]*ssa.BasicBlock),
@@ -340,6 +353,7 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 		memWritten:                 make(map[string]bool),
 		frameValues:                make(map[ssa.Value]bool),
 		stackArgParams:             make(map[int64]ssa.Value),
+		stackArgSpan:               make(map[int64]int64),
 		spDerived:                  make(map[ssa.Value]bool),
 		frameDerived:               make(map[ssa.Value]bool),
 		fpMasks:                    make(map[int64]ssa.Value),
@@ -361,6 +375,13 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 			names = pass.DefaultNames()
 		}
 	}
+	fnAddrs := make(map[uint64]bool, len(ir.Functions))
+	for _, fn := range ir.Functions {
+		if fn.Address != 0 {
+			fnAddrs[fn.Address] = true
+		}
+	}
+	isPPC64LE := ir.Target.Architecture == core.ArchPPC64 && ir.Target.ByteOrder == core.LittleEndian
 	frameCleanup := containsPass(names, "remove-stackframe")
 	for idx, fn := range ir.Functions {
 		if idx&63 == 0 {
@@ -380,6 +401,9 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 		name := functionName(fn)
 		if fn.Address != 0 && name != "" {
 			converter.funcNameByAddr[fn.Address] = name
+			if isPPC64LE && !fnAddrs[fn.Address+8] && converter.funcNameByAddr[fn.Address+8] == "" && hasPPC64ELFv2GEP(fn) {
+				converter.funcNameByAddr[fn.Address+8] = name
+			}
 		}
 		altName := ""
 		if fn.Address != 0 {
@@ -431,6 +455,14 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 			converter.internalReturnsFP[name] = fpRet
 			if altName != "" {
 				converter.internalReturnsFP[altName] = fpRet
+			}
+		}
+		if fnFacts.Registers.StackArguments && pointer == 4 {
+			if layout := analyzeCdeclStackLayout(fn, fnFacts); len(layout) > 0 {
+				converter.internalCdeclLayout[name] = layout
+				if altName != "" {
+					converter.internalCdeclLayout[altName] = layout
+				}
 			}
 		}
 	}
@@ -579,6 +611,40 @@ func writesPointer(program *ssa.Program, function *ssa.Function) bool {
 		return true
 	})
 	return found
+}
+
+// hasPPC64ELFv2GEP reports whether a PPC64LE function starts with the ELFv2
+// global entry point prologue (`addis r2, r12, hi; addi r2, r2, lo`), so calls
+// targeting the local entry point at fn.Address+8 alias to this function.
+func hasPPC64ELFv2GEP(fn core.Function) bool {
+	if fn.Address == 0 || len(fn.Blocks) == 0 {
+		return false
+	}
+	var wroteR2FromR12, wroteR2FromR2 bool
+	var readR12At0, readR2At4 bool
+	for _, blk := range fn.Blocks {
+		for _, ins := range blk.Instructions {
+			if ins.Address != fn.Address && ins.Address != fn.Address+4 {
+				continue
+			}
+			if ins.Address == fn.Address {
+				if ins.Kind == core.OpReadRegister && len(ins.Operands) > 0 && ins.Operands[0].Name == "r12" {
+					readR12At0 = true
+				}
+				if ins.Kind == core.OpWriteRegister && len(ins.Operands) > 0 && ins.Operands[0].Name == "r2" && readR12At0 {
+					wroteR2FromR12 = true
+				}
+			} else if ins.Address == fn.Address+4 {
+				if ins.Kind == core.OpReadRegister && len(ins.Operands) > 0 && ins.Operands[0].Name == "r2" {
+					readR2At4 = true
+				}
+				if ins.Kind == core.OpWriteRegister && len(ins.Operands) > 0 && ins.Operands[0].Name == "r2" && readR2At4 {
+					wroteR2FromR2 = true
+				}
+			}
+		}
+	}
+	return wroteR2FromR12 && wroteR2FromR2
 }
 
 func returnsVoid(function *ssa.Function) bool {
@@ -830,12 +896,14 @@ type converter struct {
 	internalSysVFloatOnly      map[string]int
 	internalSysVMixedFloatMask map[string]uint8
 	internalReturnsFP          map[string]core.ValueType
+	internalCdeclLayout        map[string][]cdeclStackParam
 	callerContiguousArgs       map[string]int
 	xmmArguments               uint8
 	blockXMMArgs               map[core.BlockID]uint8
 	calledInPath               bool
 	blockCalled                map[core.BlockID]bool
 	win64StackArgs             map[int64]ssa.Value
+	cdeclSPArgs                map[int64]cdeclSPStore
 	dynamicStackVals           map[int64]bool
 	// stackStores collects the values a cdecl caller stores for its arguments.
 	stackStores []ssa.Value
@@ -844,6 +912,7 @@ type converter struct {
 	frameParam ssa.Value
 	// stackArgParams maps a positive frame offset to its argument parameter.
 	stackArgParams map[int64]ssa.Value
+	stackArgSpan   map[int64]int64
 	// stackParamStart is the first parameter created for a stack argument.
 	stackParamStart int
 	// frameValues marks the values read from a frame register, which a prologue
@@ -851,6 +920,8 @@ type converter struct {
 	frameValues map[ssa.Value]bool
 	// pointerAt resolves the pointer stored at an image address.
 	pointerAt func(address uint64, size uint16) (uint64, bool)
+	// readOnlyAt reports whether an image address is inside a non-writable section.
+	readOnlyAt func(address uint64) bool
 	// spDerived marks the values computed from the stack pointer. A cdecl
 	// argument area is the only thing a caller stores through that chain.
 	spDerived map[ssa.Value]bool
@@ -1224,12 +1295,14 @@ func (c *converter) resetFunctionState() {
 	c.currentInstIdx = 0
 	c.guardCFValues = resetMap(c.guardCFValues)
 	c.win64StackArgs = resetMap(c.win64StackArgs)
+	c.cdeclSPArgs = resetMap(c.cdeclSPArgs)
 	c.frontier = resetMap(c.frontier)
 	c.idf = nil
 	c.regLive = nil
 	c.stackStores = c.stackStores[:0]
 	c.frameValues = resetMap(c.frameValues)
 	c.stackArgParams = resetMap(c.stackArgParams)
+	c.stackArgSpan = resetMap(c.stackArgSpan)
 	c.frameParam = nil
 	c.stackParamStart = 0
 	c.spDerived = resetMap(c.spDerived)
@@ -2096,11 +2169,13 @@ func (c *converter) convertInstruction(instruction core.Instruction) {
 		c.emitWidthCast(instruction)
 	case core.OpJump:
 		c.stackStores = c.stackStores[:0]
+		clear(c.cdeclSPArgs)
 		c.emitJump(instruction)
 	case core.OpBranch:
 		c.emitBranch(instruction)
 	case core.OpSwitch:
 		c.stackStores = c.stackStores[:0]
+		clear(c.cdeclSPArgs)
 		c.emitSwitch(instruction)
 	case core.OpReturn:
 		values := c.operandValues(instruction.Operands)
@@ -2476,6 +2551,9 @@ func (c *converter) emitRegisterWrite(instruction core.Instruction) {
 		c.recordRegisterValue(view.canonical, value)
 	}
 	c.markHeaderStore("reg:" + view.canonical)
+	if c.facts.Registers.StackArguments && c.facts.Frame.StackPointer != "" && view.canonical == c.registerView(c.facts.Frame.StackPointer, 0).canonical {
+		clear(c.cdeclSPArgs)
+	}
 	if c.isFlagsRegister(view.canonical) && len(c.joinFlagConds) > 0 {
 		if info, ok := c.flagInfoOf(value); ok {
 			for _, cc := range c.joinFlagConds {
@@ -2757,10 +2835,15 @@ func (c *converter) emitCall(instruction core.Instruction) {
 	args := c.operandValues(instruction.Operands[1:])
 	args = append(args, c.captureArguments(calleeName)...)
 	if c.facts.Registers.StackArguments {
-		// The arguments are the values the caller stored just before the call,
-		// last store first.
-		args = append(args, c.stackArguments()...)
+		// Prefer exact [esp+off] slot matching when the callee expects 64-bit
+		// or floating-point cdecl arguments; otherwise use recent store order.
+		if cdeclArgs, ok := c.captureCdeclLayoutArgs(calleeName); ok {
+			args = append(args, cdeclArgs...)
+		} else {
+			args = append(args, c.stackArguments()...)
+		}
 		c.stackStores = c.stackStores[:0]
+		clear(c.cdeclSPArgs)
 	} else if regCount, callerStackBase, _, slotSize, abiOK := outgoingStackABI(c.facts, c.pointer, c.byteOrder); abiOK && len(args) == regCount && len(c.win64StackArgs) > 0 {
 		spName := c.facts.Frame.StackPointer
 		var spOff int64
@@ -3496,6 +3579,14 @@ func (c *converter) conditionFromFlagInfoDepth(cc string, info flagInfo, depth i
 			} else if rt := right.GetType(); rt != nil && widthOfSSAType(rt) > 0 {
 				subject.SetType(rt)
 			}
+		}
+		// s390x TM/TMLL/TMLH/TMHL/TMHH condition masks: 1 = all mask bits set
+		// (CC=3), 14 = not all mask bits set.
+		if cc == "1" {
+			return c.builder.EmitBinOp(ssa.OpEq, subject, right)
+		}
+		if cc == "14" {
+			return c.builder.EmitBinOp(ssa.OpNotEq, subject, right)
 		}
 		return c.zeroCondition(cc, subject)
 	case "add":
@@ -4664,7 +4755,13 @@ func (c *converter) stackArgumentIndex(address core.Operand, width int64) (slot 
 		}
 		slot = rel / slotSize
 		subOff = rel % slotSize
-		if slot < 0 || slot >= 16 || subOff+width > slotSize {
+		if slot < 0 || slot >= 16 {
+			return 0, 0, 0, false
+		}
+		if subOff == 0 && width == 8 && slotSize == 4 {
+			return slot, 0, width, true
+		}
+		if subOff+width > slotSize {
 			return 0, 0, 0, false
 		}
 		return slot, subOff, slotSize, true
@@ -4820,12 +4917,28 @@ func constIntegerValue(value ssa.Value) (int64, bool) {
 // The caller of a later stack argument still names the earlier ones, so the
 // parameters are sorted by slot before the function is finished.
 func (c *converter) stackArgumentParam(index int64, resType core.ValueType) ssa.Value {
+	if c.pointer > 0 && resType.Bits > 0 {
+		if width := int64(resType.Bits / 8); width > c.pointer {
+			c.stackArgSpan[index] = width / c.pointer
+		}
+	}
 	// Every earlier slot is still passed by the caller, so fill the gap. A
 	// callee that reads only arg2 must not turn the first stack value into p0.
 	for slot := int64(0); slot < index; slot++ {
-		if _, ok := c.stackArgParams[slot]; !ok {
-			c.newStackArgParam(slot, core.ValueType{})
+		if _, ok := c.stackArgParams[slot]; ok {
+			continue
 		}
+		covered := false
+		for s, span := range c.stackArgSpan {
+			if s < slot && s+span > slot {
+				covered = true
+				break
+			}
+		}
+		if covered {
+			continue
+		}
+		c.newStackArgParam(slot, core.ValueType{})
 	}
 	if parameter, ok := c.stackArgParams[index]; ok {
 		if resType.Kind == core.TypeFloat {
@@ -5960,6 +6073,9 @@ func outgoingStackABI(facts core.ArchFacts, pointer int64, byteOrder core.ByteOr
 	case facts.Registers.Naming == core.RegisterNamingPlain && first == "r0" && len(argRegs) == 4 && pointer == 4:
 		// ARM32/Thumb2/Cortex-M AAPCS: LR in r14.
 		return 4, 0x00, 0x00, 4, true
+	case facts.Registers.Naming == core.RegisterNamingPlain && first == "r0" && len(argRegs) == 6 && pointer == 4:
+		// Hexagon EABI: r0..r5 arguments, LR in r31; stack args start at [r29+0].
+		return 6, 0x00, 0x00, 4, true
 	case len(argRegs) == 8 && (first == "x10" || first == "a0"):
 		// RISC-V 32/64 psABI (x10) and MIPS64 N64 (a0): ra in x1 / $ra.
 		return 8, 0x00, 0x00, pointer, true
@@ -6713,6 +6829,9 @@ func isFloatSSAType(typ ssa.Type) bool {
 func fpReturnRegName(model core.RegisterModel) string {
 	switch model.Naming {
 	case core.RegisterNamingX86:
+		if model.Width == 32 {
+			return "st0"
+		}
 		return "xmm0"
 	case core.RegisterNamingAArch64:
 		return "d0"
@@ -7482,6 +7601,8 @@ func x86RegisterView(model core.RegisterModel, lower string, bits uint16) regist
 			width = 128
 		}
 		return registerView{canonical: lower, width: width, canonicalBits: width}
+	case len(lower) == 3 && strings.HasPrefix(lower, "st") && lower[2] >= '0' && lower[2] <= '7':
+		return registerView{canonical: lower, width: 64, canonicalBits: 64}
 	case lower == "rflags", lower == "eflags", lower == "flags":
 		// The flags pseudo register is one opaque word regardless of the
 		// machine width, so a 32-bit write must not become a partial write.
@@ -7561,6 +7682,210 @@ func containsPass(names []string, want string) bool {
 // rememberStackStore records the value of one store so a following cdecl call can
 // pass it as an argument. Only the nearest run matters, so a branch or a jump
 // forgets it.
+type cdeclStackParam struct {
+	ByteOff int64
+	Width   int64
+	IsFloat bool
+}
+
+type cdeclSPStore struct {
+	val   ssa.Value
+	width int64
+}
+
+func analyzeCdeclStackLayout(fn core.Function, facts core.ArchFacts) []cdeclStackParam {
+	spName := facts.Frame.StackPointer
+	fpName := facts.Frame.FramePointer
+	if spName == "" || len(fn.Blocks) == 0 {
+		return nil
+	}
+	spCanon := registerViewFor(spName, 0, facts.Registers).canonical
+	fpCanon := ""
+	if fpName != "" {
+		fpCanon = registerViewFor(fpName, 0, facts.Registers).canonical
+	}
+	byOff := make(map[int64]cdeclStackParam)
+	regOff := map[string]int64{spCanon: 0}
+	for _, blk := range fn.Blocks {
+		valOff := make(map[core.ValueID]int64)
+		for _, ins := range blk.Instructions {
+			switch ins.Kind {
+			case core.OpReadRegister:
+				if len(ins.Operands) > 0 && len(ins.Results) > 0 {
+					canon := registerViewFor(ins.Operands[0].Name, 0, facts.Registers).canonical
+					if off, ok := regOff[canon]; ok {
+						valOff[ins.Results[0].ID] = off
+					}
+				}
+			case core.OpCopy:
+				if len(ins.Operands) > 0 && len(ins.Results) > 0 && ins.Operands[0].Kind == core.OperandValue {
+					if off, ok := valOff[ins.Operands[0].Value]; ok {
+						valOff[ins.Results[0].ID] = off
+					}
+				}
+			case core.OpAdd, core.OpSub:
+				if len(ins.Operands) >= 2 && len(ins.Results) > 0 {
+					if ins.Operands[0].Kind == core.OperandValue && ins.Operands[1].Kind == core.OperandValue {
+						if base, okB := valOff[ins.Operands[0].Value]; okB {
+							if delta, okC := constSignedFromBlock(blk.Instructions, ins.Operands[1].Value); okC {
+								if ins.Kind == core.OpSub {
+									delta = -delta
+								}
+								valOff[ins.Results[0].ID] = base + delta
+							}
+						}
+					}
+				}
+			case core.OpWriteRegister:
+				if len(ins.Operands) >= 2 {
+					canon := registerViewFor(ins.Operands[0].Name, 0, facts.Registers).canonical
+					if canon == spCanon || (fpCanon != "" && canon == fpCanon) {
+						if ins.Operands[1].Kind == core.OperandValue {
+							if off, ok := valOff[ins.Operands[1].Value]; ok {
+								regOff[canon] = off
+								continue
+							}
+						}
+						delete(regOff, canon)
+					}
+				}
+			case core.OpLoad:
+				if len(ins.Operands) > 0 && len(ins.Results) > 0 && ins.Operands[0].Kind == core.OperandValue {
+					if off, ok := valOff[ins.Operands[0].Value]; ok && off >= 4 && off < 68 {
+						byteOff := off - 4
+						w := int64(ins.Results[0].Type.Bits / 8)
+						if w <= 0 {
+							w = 4
+						}
+						isF := ins.Results[0].Type.Kind == core.TypeFloat
+						if prev, exists := byOff[byteOff]; !exists || w > prev.Width || (w == prev.Width && isF && !prev.IsFloat) {
+							byOff[byteOff] = cdeclStackParam{ByteOff: byteOff, Width: w, IsFloat: isF}
+						}
+					}
+				}
+			}
+		}
+	}
+	hasWideOrFloat := false
+	out := make([]cdeclStackParam, 0, len(byOff))
+	for _, p := range byOff {
+		if p.Width >= 8 || p.IsFloat {
+			hasWideOrFloat = true
+		}
+		out = append(out, p)
+	}
+	if !hasWideOrFloat {
+		return nil
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ByteOff < out[j].ByteOff })
+	return out
+}
+
+func constSignedFromBlock(insts []core.Instruction, id core.ValueID) (int64, bool) {
+	for _, ins := range insts {
+		if ins.Kind == core.OpConstant && len(ins.Results) > 0 && ins.Results[0].ID == id && len(ins.Operands) > 0 {
+			u, err := core.ReadLiteral(ins.Operands[0].Literal, ins.Operands[0].Type.Bits)
+			if err != nil {
+				return 0, false
+			}
+			if ins.Operands[0].Type.Bits == 32 {
+				return int64(int32(u)), true
+			}
+			return int64(u), true
+		}
+	}
+	return 0, false
+}
+
+func (c *converter) offsetFromSSAValue(addr, base ssa.Value, depth int) (int64, bool) {
+	if addr == nil || base == nil || depth > 8 {
+		return 0, false
+	}
+	if addr.GetId() == base.GetId() {
+		return 0, true
+	}
+	if cast, ok := ssa.ToTypeCast(addr); ok {
+		inner, _ := c.function.GetValueById(cast.Value)
+		return c.offsetFromSSAValue(inner, base, depth+1)
+	}
+	if bin, ok := ssa.ToBinOp(addr); ok && (bin.Op == ssa.OpAdd || bin.Op == ssa.OpSub) {
+		lx, _ := c.function.GetValueById(bin.X)
+		ry, _ := c.function.GetValueById(bin.Y)
+		if delta, okC := constIntegerValue(ry); okC {
+			if off, okB := c.offsetFromSSAValue(lx, base, depth+1); okB {
+				if bin.Op == ssa.OpSub {
+					delta = -delta
+				}
+				return off + delta, true
+			}
+		}
+		if bin.Op == ssa.OpAdd {
+			if delta, okC := constIntegerValue(lx); okC {
+				if off, okB := c.offsetFromSSAValue(ry, base, depth+1); okB {
+					return off + delta, true
+				}
+			}
+		}
+	}
+	return 0, false
+}
+
+func (c *converter) captureCdeclLayoutArgs(calleeName string) ([]ssa.Value, bool) {
+	if len(c.cdeclSPArgs) == 0 || calleeName == "" {
+		return nil, false
+	}
+	layout := c.internalCdeclLayout[calleeName]
+	if len(layout) == 0 {
+		return nil, false
+	}
+	args := make([]ssa.Value, 0, len(layout))
+	for _, p := range layout {
+		if st, ok := c.cdeclSPArgs[p.ByteOff]; ok && st.width == p.Width && st.val != nil {
+			v := st.val
+			if p.IsFloat && !isFloatSSAType(v.GetType()) && p.Width == 8 {
+				if call := c.builder.EmitCall(c.builder.NewCall(c.externFunction("__reify_fp_from_bits64"), []ssa.Value{v})); call != nil {
+					call.SetType(c.typeFor(core.ValueType{Kind: core.TypeFloat, Bits: 64}))
+					v = call
+				}
+			}
+			args = append(args, v)
+			continue
+		}
+		if p.Width == 8 {
+			lo, okLo := c.cdeclSPArgs[p.ByteOff]
+			hi, okHi := c.cdeclSPArgs[p.ByteOff+4]
+			if okLo && okHi && lo.width == 4 && hi.width == 4 && lo.val != nil && hi.val != nil {
+				loC, loIsC := constIntegerValue(lo.val)
+				hiC, hiIsC := constIntegerValue(hi.val)
+				if p.IsFloat && loIsC && hiIsC {
+					bits := uint64(uint32(loC)) | (uint64(uint32(hiC)) << 32)
+					if cst := c.newConstant(math.Float64frombits(bits), c.typeFor(core.ValueType{Kind: core.TypeFloat, Bits: 64})); cst != nil {
+						args = append(args, cst)
+						continue
+					}
+				}
+				lo64 := c.castType(lo.val, c.typeFor(integerType(64)))
+				hi64 := c.castType(hi.val, c.typeFor(integerType(64)))
+				hiShifted := c.typedBinOp(ssa.OpShl, hi64, c.emitConstTyped(32, c.typeFor(integerType(64))), integerType(64))
+				comb := c.typedBinOp(ssa.OpOr, lo64, hiShifted, integerType(64))
+				if p.IsFloat && comb != nil {
+					if call := c.builder.EmitCall(c.builder.NewCall(c.externFunction("__reify_fp_from_bits64"), []ssa.Value{comb})); call != nil {
+						call.SetType(c.typeFor(core.ValueType{Kind: core.TypeFloat, Bits: 64}))
+						args = append(args, call)
+						continue
+					}
+				}
+				if comb != nil {
+					args = append(args, comb)
+					continue
+				}
+			}
+		}
+		return nil, false
+	}
+	return args, true
+}
+
 func (c *converter) rememberStackStore(instruction core.Instruction) {
 	if !c.facts.Registers.StackArguments || len(instruction.Operands) < 2 {
 		return
@@ -7570,6 +7895,26 @@ func (c *converter) rememberStackStore(instruction core.Instruction) {
 		return
 	}
 	c.stackStores = append(c.stackStores, value)
+	if c.facts.Frame.StackPointer != "" {
+		addr := c.operandValue(instruction.Operands[0])
+		curSP := c.registerValue(c.registerView(c.facts.Frame.StackPointer, 0))
+		if off, ok := c.offsetFromSSAValue(addr, curSP, 0); ok && off >= 0 && off < 64 {
+			w := int64(instruction.Operands[1].Type.Bits / 8)
+			if w <= 0 {
+				w16, _ := c.valueWidth(value)
+				if w16 > 0 {
+					w = int64(w16 / 8)
+				}
+			}
+			if w <= 0 {
+				w = 4
+			}
+			if c.cdeclSPArgs == nil {
+				c.cdeclSPArgs = make(map[int64]cdeclSPStore)
+			}
+			c.cdeclSPArgs[off] = cdeclSPStore{val: value, width: w}
+		}
+	}
 }
 
 // isFrameRegister reports whether one register belongs to the call frame.

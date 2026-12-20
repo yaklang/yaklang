@@ -318,7 +318,11 @@ func (c *converter) resolveStaticFrameOffsetVersioned(id core.ValueID, depth int
 					fpCanon = c.registerView(fp, 0).canonical
 				}
 				if canon == spCanon || (fpCanon != "" && canon == fpCanon) {
-					return canon, int64(id), 0, true
+					bv := int64(id)
+					if v := c.val(id); v != nil {
+						bv = v.GetId()
+					}
+					return canon, bv, 0, true
 				}
 			}
 		}

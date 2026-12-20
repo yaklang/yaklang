@@ -296,9 +296,12 @@
       "target: linux/s390x (64-bit, big-endian)",
       "function sub_0x2100 @ 0x2100",
       "block b1 @ 0x2100",
-      "  0x2100  v1:ptr64 = constant 0x0",
-      "  0x2100  v2:i8 = intrinsic @s390x.mvc [unknown]",
-      "  0x2100  store v1, v2 [write_memory]",
+      "  0x2100  v1:i64 = read_register %r3 [read_register]",
+      "  0x2100  v2:ptr64 = copy v1",
+      "  0x2100  v3:i64 = read_register %r2 [read_register]",
+      "  0x2100  v4:ptr64 = copy v3",
+      "  0x2100  v5:i32 = load v2 [read_memory]",
+      "  0x2100  store v4, v5 [write_memory]",
       "  0x2106  trap @region-end [may_trap, unknown]"
     ]
   },

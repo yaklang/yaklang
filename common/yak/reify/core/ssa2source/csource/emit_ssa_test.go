@@ -589,7 +589,7 @@ func TestMIPS32NegativeFrameOffsetStaysBounded(t *testing.T) {
 	if strings.Contains(out.Text, "429496") {
 		t.Fatalf("MIPS32 frame overflowed to 4GiB:\n%s", out.Text)
 	}
-	if !strings.Contains(out.Text, "__reify_frame_1[") {
+	if !strings.Contains(out.Text, "__reify_frame_1[") && !strings.Contains(out.Text, "__reify_frame_1_fb[") {
 		t.Fatalf("expected bounded __reify_frame_1:\n%s", out.Text)
 	}
 }

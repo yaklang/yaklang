@@ -299,8 +299,8 @@ func thumb16Address(hw uint16, cond int) (thumbInstruction, bool) {
 	if hw&0x0800 != 0 {
 		return set(cond, armasm.ADD, destination, reg(uint32(armasm.SP)), imm(uint32(hw&0xff)*4)), true
 	}
-	// ADR adds an aligned PC value to the instruction address plus four.
-	return set(cond, armasm.ADD, destination, pcrel(int32(hw&0xff)*4)), true
+	// ADR adds an aligned PC value to the unsigned immediate offset.
+	return set(cond, armasm.ADD, destination, reg(uint32(armasm.PC)), imm(uint32(hw&0xff)*4)), true
 }
 
 // thumb16Misc decodes the 1011 group: stack adjustment, compare and branch on

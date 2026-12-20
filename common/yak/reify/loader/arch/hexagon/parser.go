@@ -1,6 +1,7 @@
 // Package hexagon parses Qualcomm Hexagon (QDSP6) 32-bit VLIW instruction
-// packets into LowIR with authentic parallel read-before-write commit
-// semantics, .new predicate/store forwarding, and hardware loop0/endloop0 lowering.
+// packets (including duplex containers and A4_ext constant extenders) into
+// LowIR with authentic parallel read-before-write commit semantics, .new
+// predicate/store forwarding, and hardware loop0/endloop0 lowering.
 package hexagon
 
 import (
@@ -62,24 +63,44 @@ type slotKind int
 
 const (
 	slotInvalid slotKind = iota
+	slotExt
 	slotNop
 	slotTfr
 	slotALU
 	slotALUI
+	slotSpecialALU
+	slotExtend
+	slotCombine
 	slotMovI
+	slotAddIPC
+	slotPredALU
+	slotPredALUI
+	slotPredMovI
 	slotCmp
+	slotCmpI
+	slotBitsClr
+	slotTstBitI
 	slotLoad
+	slotLoadRR
 	slotStore
+	slotStoreImm
+	slotStoreRR
+	slotAllocFrame
 	slotLoop0
 	slotJump
 	slotJumpCond
+	slotJumpSetR
+	slotCmpJump
 	slotCall
 	slotJumpr
+	slotJumprCond
+	slotDeallocReturn
 )
 
 type slotInsn struct {
 	addr     uint64
 	word     uint32
+	op       opID
 	kind     slotKind
 	mnemonic string
 	text     string
@@ -88,9 +109,14 @@ type slotInsn struct {
 	rt       int
 	pd       int
 	pu       int
+	nt       int
 	pSense   bool
 	pNew     bool
+	pairDst  bool
+	hasExt   bool
+	extAddr  uint64
 	imm      int64
+	imm2     int64
 	target   uint64
 	opcode   core.Opcode
 	cond     irbuild.CompareKind
@@ -108,174 +134,6 @@ type packet struct {
 
 func rName(r int) string { return fmt.Sprintf("r%d", r&31) }
 func pName(p int) string { return fmt.Sprintf("p%d", p&3) }
-
-func decodeSlot(w uint32, pktAddr, addr uint64) slotInsn {
-	iclass := (w >> 28) & 0xf
-	d := slotInsn{addr: addr, word: w, pu: -1}
-
-	if w == 0x7f000000 || (w&0xffff3fff) == 0x7f000000 {
-		d.kind, d.mnemonic, d.text = slotNop, "nop", "nop"
-		return d
-	}
-
-	switch iclass {
-	case 0x7:
-		sub := (w >> 24) & 0xf
-		switch sub {
-		case 0x8: // Rd = #s16
-			rd := int(w & 0x1f)
-			imm16 := irbuild.SignExtend(uint64(((w>>5)&0x1ff)|(((w>>16)&0x7f)<<9)), 16)
-			d.kind, d.mnemonic, d.rd, d.imm = slotMovI, "const", rd, imm16
-			d.text = fmt.Sprintf("%s = #%d", rName(rd), imm16)
-			return d
-		case 0x0: // Rd = Rs
-			rd := int(w & 0x1f)
-			rs := int((w >> 16) & 0x1f)
-			d.kind, d.mnemonic, d.rd, d.rs = slotTfr, "tfr", rd, rs
-			d.text = fmt.Sprintf("%s = %s", rName(rd), rName(rs))
-			return d
-		}
-	case 0xb: // Rd = add(Rs, #s16)
-		rd := int(w & 0x1f)
-		rs := int((w >> 16) & 0x1f)
-		imm := irbuild.SignExtend(uint64(((w>>5)&0x1ff)|(((w>>21)&0x7f)<<9)), 16)
-		d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.imm = slotALUI, "add", core.OpAdd, rd, rs, imm
-		d.text = fmt.Sprintf("%s = add(%s, #%d)", rName(rd), rName(rs), imm)
-		return d
-	case 0xf: // A-type 3-reg ALU & cmp
-		op := (w >> 24) & 0xf
-		min := (w >> 21) & 0x7
-		rs := int((w >> 16) & 0x1f)
-		rt := int((w >> 8) & 0x1f)
-		rd := int(w & 0x1f)
-		switch {
-		case op == 0x3 && min == 0x0:
-			d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.rt = slotALU, "add", core.OpAdd, rd, rs, rt
-			d.text = fmt.Sprintf("%s = add(%s, %s)", rName(rd), rName(rs), rName(rt))
-			return d
-		case op == 0x3 && min == 0x1:
-			d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.rt = slotALU, "sub", core.OpSub, rd, rs, rt
-			d.text = fmt.Sprintf("%s = sub(%s, %s)", rName(rd), rName(rs), rName(rt))
-			return d
-		case op == 0x1 && min == 0x0:
-			d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.rt = slotALU, "and", core.OpAnd, rd, rs, rt
-			d.text = fmt.Sprintf("%s = and(%s, %s)", rName(rd), rName(rs), rName(rt))
-			return d
-		case op == 0x1 && min == 0x1:
-			d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.rt = slotALU, "or", core.OpOr, rd, rs, rt
-			d.text = fmt.Sprintf("%s = or(%s, %s)", rName(rd), rName(rs), rName(rt))
-			return d
-		case op == 0x1 && min == 0x3:
-			d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.rt = slotALU, "xor", core.OpXor, rd, rs, rt
-			d.text = fmt.Sprintf("%s = xor(%s, %s)", rName(rd), rName(rs), rName(rt))
-			return d
-		case op == 0x2:
-			pd := rd & 3
-			switch min {
-			case 0x0:
-				d.kind, d.mnemonic, d.cond, d.pd, d.rs, d.rt = slotCmp, "cmp.eq", irbuild.CmpEQ, pd, rs, rt
-				d.text = fmt.Sprintf("%s = cmp.eq(%s, %s)", pName(pd), rName(rs), rName(rt))
-				return d
-			case 0x2:
-				d.kind, d.mnemonic, d.cond, d.pd, d.rs, d.rt = slotCmp, "cmp.gt", irbuild.CmpSGT, pd, rs, rt
-				d.text = fmt.Sprintf("%s = cmp.gt(%s, %s)", pName(pd), rName(rs), rName(rt))
-				return d
-			case 0x3:
-				d.kind, d.mnemonic, d.cond, d.pd, d.rs, d.rt = slotCmp, "cmp.gtu", irbuild.CmpUGT, pd, rs, rt
-				d.text = fmt.Sprintf("%s = cmp.gtu(%s, %s)", pName(pd), rName(rs), rName(rt))
-				return d
-			}
-		}
-	case 0xe: // Rd = mpyi(Rs, Rt)
-		if ((w >> 24) & 0xf) == 0xd {
-			rs := int((w >> 16) & 0x1f)
-			rt := int((w >> 8) & 0x1f)
-			rd := int(w & 0x1f)
-			d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.rt = slotALU, "mpyi", core.OpMul, rd, rs, rt
-			d.text = fmt.Sprintf("%s = mpyi(%s, %s)", rName(rd), rName(rs), rName(rt))
-			return d
-		}
-	case 0x9: // Rd = memw(Rs + #u11:2)
-		if ((w >> 21) & 0x7f) == 0x4c {
-			rs := int((w >> 16) & 0x1f)
-			rd := int(w & 0x1f)
-			imm := int64(((w >> 5) & 0x1ff) * 4)
-			d.kind, d.mnemonic, d.rd, d.rs, d.imm, d.width = slotLoad, "memw", rd, rs, imm, 32
-			d.text = fmt.Sprintf("%s = memw(%s + #%d)", rName(rd), rName(rs), imm)
-			return d
-		}
-	case 0xa: // memw(Rs + #u11:2) = Rt[.new]
-		if ((w >> 22) & 0x3f) == 0x26 {
-			rs := int((w >> 16) & 0x1f)
-			rt := int((w >> 8) & 0x1f)
-			imm := int64((w & 0x3f) * 4)
-			d.pNew = ((w >> 21) & 1) != 0
-			d.kind, d.mnemonic, d.rs, d.rt, d.imm, d.width = slotStore, "memw", rs, rt, imm, 32
-			suffix := ""
-			if d.pNew {
-				suffix = ".new"
-			}
-			d.text = fmt.Sprintf("memw(%s + #%d) = %s%s", rName(rs), imm, rName(rt), suffix)
-			return d
-		}
-	case 0x6: // loop0(start, Rs|#u8)
-		sub := (w >> 24) & 0xf
-		if sub == 0x0 || sub == 0x9 {
-			off := irbuild.SignExtend(uint64(((w>>3)&0x7f)<<2), 9)
-			d.target = uint64(int64(pktAddr) + off)
-			d.kind, d.mnemonic = slotLoop0, "loop0"
-			if sub == 0x0 {
-				d.rs = int((w >> 16) & 0x1f)
-				d.text = fmt.Sprintf("loop0(0x%x, %s)", d.target, rName(d.rs))
-			} else {
-				d.rs = -1
-				d.imm = int64((w >> 16) & 0xff)
-				d.text = fmt.Sprintf("loop0(0x%x, #%d)", d.target, d.imm)
-			}
-			return d
-		}
-	case 0x5:
-		sub := (w >> 24) & 0xf
-		switch sub {
-		case 0x8:
-			off := irbuild.SignExtend(uint64(((w>>16)&0x1ff)<<13|(w&0x1fff)), 22) << 2
-			d.target = uint64(int64(pktAddr) + off)
-			d.kind, d.mnemonic = slotJump, "jump"
-			d.text = fmt.Sprintf("jump 0x%x", d.target)
-			return d
-		case 0xa:
-			off := irbuild.SignExtend(uint64(((w>>16)&0x1ff)<<13|(w&0x1fff)), 22) << 2
-			d.target = uint64(int64(pktAddr) + off)
-			d.kind, d.mnemonic = slotCall, "call"
-			d.text = fmt.Sprintf("call 0x%x", d.target)
-			return d
-		case 0xc:
-			pu := int((w >> 8) & 3)
-			neg := ((w >> 21) & 1) != 0
-			isNew := ((w >> 11) & 1) != 0
-			off := irbuild.SignExtend(uint64(((w>>16)&0x1f)<<8|(w&0xff)), 13) << 2
-			d.target = uint64(int64(pktAddr) + off)
-			d.kind, d.mnemonic, d.pu, d.pSense, d.pNew = slotJumpCond, "jump", pu, !neg, isNew
-			bang, ns := "", ""
-			if neg {
-				bang = "!"
-			}
-			if isNew {
-				ns = ".new"
-			}
-			d.text = fmt.Sprintf("if (%s%s%s) jump 0x%x", bang, pName(pu), ns, d.target)
-			return d
-		case 0x2:
-			rs := int((w >> 16) & 0x1f)
-			d.kind, d.mnemonic, d.rs = slotJumpr, "jumpr", rs
-			d.text = fmt.Sprintf("jumpr %s", rName(rs))
-			return d
-		}
-	}
-
-	d.kind, d.mnemonic, d.text = slotInvalid, "unknown", fmt.Sprintf(".word 0x%08x", w)
-	return d
-}
 
 func decodePackets(ctx context.Context, request core.ParseRequest, b *irbuild.Builder) ([]packet, error) {
 	buf, err := irbuild.ReadAll(request.Reader)
@@ -301,7 +159,7 @@ func decodePackets(ctx context.Context, request core.ParseRequest, b *irbuild.Bu
 			pp := (w >> 14) & 3
 			idx := len(words)
 			words = append(words, w)
-			if pp == 3 {
+			if pp == 3 || pp == 0 {
 				terminated = true
 				break
 			}
@@ -316,12 +174,36 @@ func decodePackets(ctx context.Context, request core.ParseRequest, b *irbuild.Bu
 			break
 		}
 		if !terminated {
-			b.Diag("hexagon-packet-unterminated", fmt.Sprintf("hexagon packet at 0x%x exceeded 4 words or reached EOF without pp=11", pktAddr))
+			b.Diag("hexagon-packet-unterminated", fmt.Sprintf("hexagon packet at 0x%x exceeded 4 words or reached EOF without pp=11/00", pktAddr))
 		}
 		pktSize := len(words) * 4
-		slots := make([]slotInsn, 0, len(words))
+		slots := make([]slotInsn, 0, len(words)+1)
+		hasExt := false
+		var extVal uint32
+		var extAddr uint64
 		for i, w := range words {
-			s := decodeSlot(w, pktAddr, pktAddr+uint64(i*4))
+			sAddr := pktAddr + uint64(i*4)
+			pp := (w >> 14) & 3
+			if pp == 0 {
+				s1, s0 := decodeDuplex(w, pktAddr, sAddr, hasExt, extVal, extAddr)
+				hasExt = false
+				for _, s := range []slotInsn{s1, s0} {
+					if s.kind == slotInvalid {
+						b.Diag("hexagon-unsupported-opcode", fmt.Sprintf("unsupported hexagon duplex slot at 0x%x: %s", s.addr, s.text))
+					}
+					slots = append(slots, s)
+				}
+				continue
+			}
+			s := decodeSlot32(w, pktAddr, sAddr, hasExt, extVal, extAddr)
+			if s.kind == slotExt {
+				hasExt = true
+				extVal = uint32(s.imm) << 6
+				extAddr = sAddr
+				slots = append(slots, s)
+				continue
+			}
+			hasExt = false
 			if s.kind == slotInvalid {
 				b.Diag("hexagon-unsupported-opcode", fmt.Sprintf("unsupported hexagon word at 0x%x: %s", s.addr, s.text))
 			}
@@ -372,6 +254,104 @@ func (Parser) Disassemble(ctx context.Context, request core.ParseRequest) (*core
 	return irbuild.FormatDisassembly(lines, b.FinishDiags()), nil
 }
 
+func resolveNewStoreReg(slots []slotInsn, slotDest []int, storeIdx, nt int) (int, bool) {
+	offset := nt >> 1
+	if offset <= 0 {
+		return 0, false
+	}
+	seen := 0
+	for i := storeIdx - 1; i >= 0; i-- {
+		if slots[i].kind == slotExt {
+			continue
+		}
+		seen++
+		if seen == offset {
+			if slotDest[i] >= 0 {
+				return (slotDest[i] + (nt & 1)) & 31, true
+			}
+			return 0, false
+		}
+	}
+	return 0, false
+}
+
+func relocForSlot(relocs []core.Relocation, s slotInsn) (core.Relocation, bool) {
+	if s.hasExt {
+		if rel, ok := irbuild.RelocAt(relocs, s.extAddr, 4); ok {
+			return rel, true
+		}
+	}
+	return irbuild.RelocAt(relocs, s.addr, 4)
+}
+
+func makeSynthReturnBlock(b *irbuild.Builder, id core.BlockID, addr uint64) core.Block {
+	rv := b.NewVal(32)
+	return core.Block{
+		ID:      id,
+		Address: addr,
+		Instructions: []core.Instruction{
+			{
+				Kind:     core.OpReadRegister,
+				Operands: []core.Operand{irbuild.RegOp("r0", 32)},
+				Results:  []core.Value{rv},
+				Effects:  core.EffectReadRegister,
+				Address:  addr,
+			},
+			{
+				Kind:     core.OpReturn,
+				Operands: []core.Operand{irbuild.ValOp(rv)},
+				Address:  addr,
+			},
+		},
+	}
+}
+
+func makeSynthTailCallBlock(b *irbuild.Builder, id core.BlockID, addr uint64, sym string, target uint64) core.Block {
+	rv := b.NewVal(32)
+	var callOp core.Operand
+	if sym != "" {
+		callOp = irbuild.SymOp(sym)
+	} else {
+		callOp = irbuild.ConstOp(target, 32)
+	}
+	return core.Block{
+		ID:      id,
+		Address: addr,
+		Instructions: []core.Instruction{
+			{
+				Kind:     core.OpCall,
+				Operands: []core.Operand{callOp},
+				Effects:  core.EffectCall | core.EffectMayTrap | core.EffectUnknown,
+				Address:  addr,
+			},
+			{
+				Kind:     core.OpReadRegister,
+				Operands: []core.Operand{irbuild.RegOp("r0", 32)},
+				Results:  []core.Value{rv},
+				Effects:  core.EffectReadRegister,
+				Address:  addr,
+			},
+			{
+				Kind:     core.OpReturn,
+				Operands: []core.Operand{irbuild.ValOp(rv)},
+				Address:  addr,
+			},
+		},
+	}
+}
+
+func emitSxt7(b *irbuild.Builder, v core.Value) core.Value {
+	return b.Bin(core.OpAShr, b.Bin(core.OpShl, v, b.Const(25, 32)), b.Const(25, 32))
+}
+
+func emitRotl32(b *irbuild.Builder, v core.Value, imm uint64) core.Value {
+	k := imm & 31
+	if k == 0 {
+		return v
+	}
+	return b.Bin(core.OpOr, b.Bin(core.OpShl, v, b.Const(k, 32)), b.Bin(core.OpLShr, v, b.Const(32-k, 32)))
+}
+
 func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.ParseResult, error) {
 	if err := (Parser{}).Check(request.Target); err != nil {
 		return nil, err
@@ -398,10 +378,10 @@ func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.Parse
 			case slotLoop0:
 				lastLoop0Start = s.target
 				targets[i] = append(targets[i], s.target)
-			case slotJump, slotJumpCond:
+			case slotJump, slotJumpCond, slotJumpSetR, slotCmpJump:
 				targets[i] = append(targets[i], s.target)
 				terms[i] = true
-			case slotJumpr:
+			case slotJumpr, slotJumprCond, slotDeallocReturn:
 				terms[i] = true
 			}
 		}
@@ -414,10 +394,18 @@ func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.Parse
 		}
 	}
 	spans, blockIDs := irbuild.PartitionBlocks(addrs, targets, terms)
+	nextSynthID := core.BlockID(len(spans) + 1)
+	var synthBlocks []core.Block
 
 	type pendingCommit struct {
 		reg string
 		val core.Value
+	}
+	type pendingRawStore struct {
+		addr uint64
+		ea   core.Value
+		val  core.Value
+		bits uint16
 	}
 
 	facts := (Parser{}).Facts()
@@ -435,46 +423,275 @@ func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.Parse
 			nextAddr := pkt.addr + uint64(pkt.size)
 
 			// TRUE VLIW PARALLEL COMMIT:
-			// Phase 1: Evaluate all non-control slot expressions reading pre-packet
-			// register state into fresh LowIR SSA values.
+			// Phase 1a: Evaluate all unconditional non-control expressions reading pre-packet state.
 			var commits []pendingCommit
 			newRegVal := make(map[int]core.Value)
 			newPredVal := make(map[int]core.Value)
-			var stores []slotInsn
+			slotDest := make([]int, len(pkt.slots))
+			for si := range slotDest {
+				slotDest[si] = -1
+			}
+			var predSlots []int
+			var storeSlots []int
+			var rawStores []pendingRawStore
 			var ctrlSlots []slotInsn
 
-			for _, s := range pkt.slots {
+			for si, s := range pkt.slots {
 				b.SetLoc(s.addr, 4, pkt.raw)
 				switch s.kind {
-				case slotNop, slotInvalid:
+				case slotNop, slotExt, slotInvalid:
 				case slotMovI:
 					v := b.ConstInt(s.imm)
 					commits = append(commits, pendingCommit{reg: rName(s.rd), val: v})
 					newRegVal[s.rd] = v
+					slotDest[si] = s.rd
+				case slotAddIPC:
+					var v core.Value
+					if rel, ok := relocForSlot(request.Relocations, s); ok && rel.Value != 0 {
+						v = b.ConstInt(int64(rel.Value))
+					} else {
+						v = b.ConstInt(int64(pkt.addr) + s.imm)
+					}
+					commits = append(commits, pendingCommit{reg: rName(s.rd), val: v})
+					newRegVal[s.rd] = v
+					slotDest[si] = s.rd
 				case slotTfr:
 					v := b.ReadReg(rName(s.rs), 32)
 					commits = append(commits, pendingCommit{reg: rName(s.rd), val: v})
 					newRegVal[s.rd] = v
-				case slotALU:
-					v := b.Bin(s.opcode, b.ReadReg(rName(s.rs), 32), b.ReadReg(rName(s.rt), 32))
+					slotDest[si] = s.rd
+				case slotExtend:
+					src := b.ReadReg(rName(s.rs), 32)
+					var v core.Value
+					switch s.op {
+					case opSxtB:
+						v = b.SExt(b.Trunc(src, 8), 32)
+					case opSxtH:
+						v = b.SExt(b.Trunc(src, 16), 32)
+					case opZxtB:
+						v = b.ZExt(b.Trunc(src, 8), 32)
+					case opZxtH:
+						v = b.ZExt(b.Trunc(src, 16), 32)
+					}
 					commits = append(commits, pendingCommit{reg: rName(s.rd), val: v})
 					newRegVal[s.rd] = v
+					slotDest[si] = s.rd
+				case slotCombine:
+					lo := b.ReadReg(rName(s.rt), 32)
+					hi := b.ReadReg(rName(s.rs), 32)
+					commits = append(commits,
+						pendingCommit{reg: rName(s.rd), val: lo},
+						pendingCommit{reg: rName(s.rd + 1), val: hi},
+					)
+					newRegVal[s.rd] = lo
+					newRegVal[(s.rd+1)&31] = hi
+					slotDest[si] = s.rd
+				case slotALU:
+					var lhs, rhs core.Value
+					if s.op == opSub {
+						// True Qualcomm Hexagon ISA: Rd = sub(Rt, Rs) = Rt - Rs
+						lhs = b.ReadReg(rName(s.rt), 32)
+						rhs = b.ReadReg(rName(s.rs), 32)
+					} else {
+						lhs = b.ReadReg(rName(s.rs), 32)
+						rhs = b.ReadReg(rName(s.rt), 32)
+					}
+					v := b.Bin(s.opcode, lhs, rhs)
+					commits = append(commits, pendingCommit{reg: rName(s.rd), val: v})
+					newRegVal[s.rd] = v
+					slotDest[si] = s.rd
 				case slotALUI:
 					v := b.Bin(s.opcode, b.ReadReg(rName(s.rs), 32), b.ConstInt(s.imm))
 					commits = append(commits, pendingCommit{reg: rName(s.rd), val: v})
 					newRegVal[s.rd] = v
+					slotDest[si] = s.rd
+				case slotSpecialALU:
+					switch s.op {
+					case opMpySIP:
+						v := b.Bin(core.OpMul, b.ReadReg(rName(s.rs), 32), b.ConstInt(s.imm))
+						commits = append(commits, pendingCommit{reg: rName(s.rd), val: v})
+						newRegVal[s.rd] = v
+						slotDest[si] = s.rd
+					case opMacSIP:
+						prod := b.Bin(core.OpMul, b.ReadReg(rName(s.rs), 32), b.ConstInt(s.imm))
+						v := b.Bin(core.OpAdd, b.ReadReg(rName(s.rd), 32), prod)
+						commits = append(commits, pendingCommit{reg: rName(s.rd), val: v})
+						newRegVal[s.rd] = v
+						slotDest[si] = s.rd
+					case opAccI:
+						sum := b.Bin(core.OpAdd, b.ReadReg(rName(s.rs), 32), b.ReadReg(rName(s.rt), 32))
+						v := b.Bin(core.OpAdd, b.ReadReg(rName(s.rd), 32), sum)
+						commits = append(commits, pendingCommit{reg: rName(s.rd), val: v})
+						newRegVal[s.rd] = v
+						slotDest[si] = s.rd
+					case opXorXAcc:
+						xv := b.Bin(core.OpXor, b.ReadReg(rName(s.rs), 32), b.ReadReg(rName(s.rt), 32))
+						v := b.Bin(core.OpXor, b.ReadReg(rName(s.rd), 32), xv)
+						commits = append(commits, pendingCommit{reg: rName(s.rd), val: v})
+						newRegVal[s.rd] = v
+						slotDest[si] = s.rd
+					case opMpyRIAddI:
+						prod := b.Bin(core.OpMul, b.ReadReg(rName(s.rs), 32), b.ConstInt(s.imm2))
+						v := b.Bin(core.OpAdd, b.ConstInt(s.imm), prod)
+						commits = append(commits, pendingCommit{reg: rName(s.rd), val: v})
+						newRegVal[s.rd] = v
+						slotDest[si] = s.rd
+					case opAddAslRRRI:
+						sh := b.Bin(core.OpShl, b.ReadReg(rName(s.rs), 32), b.Const(uint64(s.imm)&31, 32))
+						v := b.Bin(core.OpAdd, b.ReadReg(rName(s.rt), 32), sh)
+						commits = append(commits, pendingCommit{reg: rName(s.rd), val: v})
+						newRegVal[s.rd] = v
+						slotDest[si] = s.rd
+					case opAsrIR:
+						v := b.Bin(core.OpAShr, b.ReadReg(rName(s.rs), 32), b.Const(uint64(s.imm)&31, 32))
+						commits = append(commits, pendingCommit{reg: rName(s.rd), val: v})
+						newRegVal[s.rd] = v
+						slotDest[si] = s.rd
+					case opLsrIRAcc:
+						sh := b.Bin(core.OpLShr, b.ReadReg(rName(s.rs), 32), b.Const(uint64(s.imm)&31, 32))
+						v := b.Bin(core.OpAdd, b.ReadReg(rName(s.rd), 32), sh)
+						commits = append(commits, pendingCommit{reg: rName(s.rd), val: v})
+						newRegVal[s.rd] = v
+						slotDest[si] = s.rd
+					case opLsrIRXAcc:
+						sh := b.Bin(core.OpLShr, b.ReadReg(rName(s.rs), 32), b.Const(uint64(s.imm)&31, 32))
+						v := b.Bin(core.OpXor, b.ReadReg(rName(s.rd), 32), sh)
+						commits = append(commits, pendingCommit{reg: rName(s.rd), val: v})
+						newRegVal[s.rd] = v
+						slotDest[si] = s.rd
+					case opAslIRXAcc:
+						sh := b.Bin(core.OpShl, b.ReadReg(rName(s.rs), 32), b.Const(uint64(s.imm)&31, 32))
+						v := b.Bin(core.OpXor, b.ReadReg(rName(s.rd), 32), sh)
+						commits = append(commits, pendingCommit{reg: rName(s.rd), val: v})
+						newRegVal[s.rd] = v
+						slotDest[si] = s.rd
+					case opRolIR:
+						v := emitRotl32(b, b.ReadReg(rName(s.rs), 32), uint64(s.imm))
+						commits = append(commits, pendingCommit{reg: rName(s.rd), val: v})
+						newRegVal[s.rd] = v
+						slotDest[si] = s.rd
+					case opRolIRXAcc:
+						rot := emitRotl32(b, b.ReadReg(rName(s.rs), 32), uint64(s.imm))
+						v := b.Bin(core.OpXor, b.ReadReg(rName(s.rd), 32), rot)
+						commits = append(commits, pendingCommit{reg: rName(s.rd), val: v})
+						newRegVal[s.rd] = v
+						slotDest[si] = s.rd
+					case opAslRP:
+						lo := b.ReadReg(rName(s.rs), 32)
+						hi := b.ReadReg(rName(s.rs+1), 32)
+						val64 := b.Bin(core.OpOr, b.ZExt(lo, 64), b.Bin(core.OpShl, b.ZExt(hi, 64), b.Const(32, 64)))
+						sh := emitSxt7(b, b.ReadReg(rName(s.rt), 32))
+						isNeg := b.Compare(irbuild.CmpSLT, sh, b.Const(0, 32))
+						negSh := b.Bin(core.OpSub, b.Const(0, 32), sh)
+						posSh64 := b.ZExt(b.Select(b.Compare(irbuild.CmpUGE, sh, b.Const(64, 32)), b.Const(0, 32), sh), 64)
+						negSh64 := b.ZExt(b.Select(b.Compare(irbuild.CmpUGE, negSh, b.Const(64, 32)), b.Const(63, 32), negSh), 64)
+						posRes := b.Select(b.Compare(irbuild.CmpUGE, sh, b.Const(64, 32)), b.Const(0, 64), b.Bin(core.OpShl, val64, posSh64))
+						negRes := b.Bin(core.OpAShr, val64, negSh64)
+						res64 := b.Select(isNeg, negRes, posRes)
+						rLo := b.Trunc(res64, 32)
+						rHi := b.Trunc(b.Bin(core.OpLShr, res64, b.Const(32, 64)), 32)
+						commits = append(commits,
+							pendingCommit{reg: rName(s.rd), val: rLo},
+							pendingCommit{reg: rName(s.rd + 1), val: rHi},
+						)
+						newRegVal[s.rd] = rLo
+						newRegVal[(s.rd+1)&31] = rHi
+						slotDest[si] = s.rd
+					case opLsrRRAnd:
+						rs := b.ReadReg(rName(s.rs), 32)
+						sh := emitSxt7(b, b.ReadReg(rName(s.rt), 32))
+						isNeg := b.Compare(irbuild.CmpSLT, sh, b.Const(0, 32))
+						negSh := b.Bin(core.OpSub, b.Const(0, 32), sh)
+						posAmt := b.Select(b.Compare(irbuild.CmpUGE, sh, b.Const(32, 32)), b.Const(0, 32), sh)
+						negAmt := b.Select(b.Compare(irbuild.CmpUGE, negSh, b.Const(32, 32)), b.Const(0, 32), negSh)
+						posRes := b.Select(b.Compare(irbuild.CmpUGE, sh, b.Const(32, 32)), b.Const(0, 32), b.Bin(core.OpLShr, rs, posAmt))
+						negRes := b.Select(b.Compare(irbuild.CmpUGE, negSh, b.Const(32, 32)), b.Const(0, 32), b.Bin(core.OpShl, rs, negAmt))
+						shifted := b.Select(isNeg, negRes, posRes)
+						v := b.Bin(core.OpAnd, b.ReadReg(rName(s.rd), 32), shifted)
+						commits = append(commits, pendingCommit{reg: rName(s.rd), val: v})
+						newRegVal[s.rd] = v
+						slotDest[si] = s.rd
+					case opAddIAslRI:
+						sh := b.Bin(core.OpShl, b.ReadReg(rName(s.rd), 32), b.Const(uint64(s.imm2)&31, 32))
+						v := b.Bin(core.OpAdd, b.ConstInt(s.imm), sh)
+						commits = append(commits, pendingCommit{reg: rName(s.rd), val: v})
+						newRegVal[s.rd] = v
+						slotDest[si] = s.rd
+					case opAddILsrRI:
+						sh := b.Bin(core.OpLShr, b.ReadReg(rName(s.rd), 32), b.Const(uint64(s.imm2)&31, 32))
+						v := b.Bin(core.OpAdd, b.ConstInt(s.imm), sh)
+						commits = append(commits, pendingCommit{reg: rName(s.rd), val: v})
+						newRegVal[s.rd] = v
+						slotDest[si] = s.rd
+					}
+				case slotPredALU, slotPredALUI, slotPredMovI:
+					predSlots = append(predSlots, si)
 				case slotCmp:
 					c := b.Compare(s.cond, b.ReadReg(rName(s.rs), 32), b.ReadReg(rName(s.rt), 32))
 					v := b.ZExt(c, 32)
 					commits = append(commits, pendingCommit{reg: pName(s.pd), val: v})
 					newPredVal[s.pd] = v
+				case slotCmpI:
+					c := b.Compare(s.cond, b.ReadReg(rName(s.rs), 32), b.ConstInt(s.imm))
+					v := b.ZExt(c, 32)
+					commits = append(commits, pendingCommit{reg: pName(s.pd), val: v})
+					newPredVal[s.pd] = v
+				case slotBitsClr:
+					m := b.Bin(core.OpAnd, b.ReadReg(rName(s.rs), 32), b.ReadReg(rName(s.rt), 32))
+					c := b.Compare(irbuild.CmpEQ, m, b.Const(0, 32))
+					v := b.ZExt(c, 32)
+					commits = append(commits, pendingCommit{reg: pName(s.pd), val: v})
+					newPredVal[s.pd] = v
+				case slotTstBitI:
+					m := b.Bin(core.OpAnd, b.ReadReg(rName(s.rs), 32), b.Const(uint64(1)<<(uint64(s.imm)&31), 32))
+					c := b.Compare(irbuild.CmpNE, m, b.Const(0, 32))
+					v := b.ZExt(c, 32)
+					commits = append(commits, pendingCommit{reg: pName(s.pd), val: v})
+					newPredVal[s.pd] = v
 				case slotLoad:
 					ea := b.Bin(core.OpAdd, b.ReadReg(rName(s.rs), 32), b.ConstInt(s.imm))
+					if s.width == 64 {
+						lo := b.Load(ea, 32)
+						eaHi := b.Bin(core.OpAdd, ea, b.Const(4, 32))
+						hi := b.Load(eaHi, 32)
+						commits = append(commits,
+							pendingCommit{reg: rName(s.rd), val: lo},
+							pendingCommit{reg: rName(s.rd + 1), val: hi},
+						)
+						newRegVal[s.rd] = lo
+						newRegVal[(s.rd+1)&31] = hi
+					} else {
+						v := b.Load(ea, s.width)
+						commits = append(commits, pendingCommit{reg: rName(s.rd), val: v})
+						newRegVal[s.rd] = v
+					}
+					slotDest[si] = s.rd
+				case slotLoadRR:
+					idxVal := b.Bin(core.OpShl, b.ReadReg(rName(s.rt), 32), b.Const(uint64(s.imm)&3, 32))
+					ea := b.Bin(core.OpAdd, b.ReadReg(rName(s.rs), 32), idxVal)
 					v := b.Load(ea, s.width)
 					commits = append(commits, pendingCommit{reg: rName(s.rd), val: v})
 					newRegVal[s.rd] = v
-				case slotStore:
-					stores = append(stores, s)
+					slotDest[si] = s.rd
+				case slotStore, slotStoreImm, slotStoreRR:
+					storeSlots = append(storeSlots, si)
+				case slotAllocFrame:
+					oldSP := b.ReadReg("r29", 32)
+					oldFP := b.ReadReg("r30", 32)
+					oldLR := b.ReadReg("r31", 32)
+					ea := b.Bin(core.OpSub, oldSP, b.Const(8, 32))
+					eaLR := b.Bin(core.OpAdd, ea, b.Const(4, 32))
+					rawStores = append(rawStores,
+						pendingRawStore{addr: s.addr, ea: ea, val: oldFP, bits: 32},
+						pendingRawStore{addr: s.addr, ea: eaLR, val: oldLR, bits: 32},
+					)
+					newSP := b.Bin(core.OpSub, ea, b.ConstInt(s.imm))
+					commits = append(commits,
+						pendingCommit{reg: "r30", val: ea},
+						pendingCommit{reg: "r29", val: newSP},
+					)
+					newRegVal[30] = ea
+					newRegVal[29] = newSP
 				case slotLoop0:
 					var cnt core.Value
 					if s.rs >= 0 {
@@ -483,32 +700,127 @@ func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.Parse
 						cnt = b.ConstInt(s.imm)
 					}
 					commits = append(commits, pendingCommit{reg: "lc0", val: cnt})
-				case slotJump, slotJumpCond, slotCall, slotJumpr:
+				case slotCmpJump:
+					var rhs core.Value
+					if s.op == opJ4CmpGtUJump {
+						rhs = b.ReadReg(rName(s.rt), 32)
+					} else {
+						rhs = b.ConstInt(s.imm2)
+					}
+					c := b.Compare(s.cond, b.ReadReg(rName(s.rs), 32), rhs)
+					pv := b.ZExt(c, 32)
+					commits = append(commits, pendingCommit{reg: "p0", val: pv})
+					newPredVal[0] = pv
+					ctrlSlots = append(ctrlSlots, s)
+				case slotJumpSetR:
+					v := b.ReadReg(rName(s.rs), 32)
+					commits = append(commits, pendingCommit{reg: rName(s.rd), val: v})
+					newRegVal[s.rd] = v
+					slotDest[si] = s.rd
+					ctrlSlots = append(ctrlSlots, s)
+				case slotJump, slotJumpCond, slotCall, slotJumpr, slotJumprCond, slotDeallocReturn:
 					ctrlSlots = append(ctrlSlots, s)
 				}
 			}
 
-			// Phase 2: Execute memory stores (supporting .new register forwarding from Phase 1).
-			for _, s := range stores {
+			// Phase 1b: Evaluate predicated register writes after all unconditional/predicate producers.
+			for _, si := range predSlots {
+				s := pkt.slots[si]
 				b.SetLoc(s.addr, 4, pkt.raw)
-				ea := b.Bin(core.OpAdd, b.ReadReg(rName(s.rs), 32), b.ConstInt(s.imm))
-				var val core.Value
+				var pSrc core.Value
 				if s.pNew {
-					if fwd, ok := newRegVal[s.rt]; ok {
-						val = fwd
+					if fwd, ok := newPredVal[s.pu]; ok {
+						pSrc = fwd
 					} else {
-						val = b.ReadReg(rName(s.rt), 32)
+						pSrc = b.ReadReg(pName(s.pu), 32)
 					}
 				} else {
-					val = b.ReadReg(rName(s.rt), 32)
+					pSrc = b.ReadReg(pName(s.pu), 32)
 				}
-				b.Store(ea, val, s.width)
+				cc := irbuild.CmpNE
+				if !s.pSense {
+					cc = irbuild.CmpEQ
+				}
+				cond := b.Compare(cc, pSrc, b.Const(0, 32))
+				var trueVal core.Value
+				switch s.kind {
+				case slotPredALU:
+					trueVal = b.Bin(s.opcode, b.ReadReg(rName(s.rs), 32), b.ReadReg(rName(s.rt), 32))
+				case slotPredALUI:
+					trueVal = b.Bin(s.opcode, b.ReadReg(rName(s.rs), 32), b.ConstInt(s.imm))
+				case slotPredMovI:
+					trueVal = b.ConstInt(s.imm)
+				}
+				v := b.Select(cond, trueVal, b.ReadReg(rName(s.rd), 32))
+				commits = append(commits, pendingCommit{reg: rName(s.rd), val: v})
+				newRegVal[s.rd] = v
+				slotDest[si] = s.rd
 			}
 
-			// Snapshot pre-commit condition for conditional jumps (forwarding .new predicates).
+			// Phase 2: Execute memory stores (using pre-packet base regs and .new value forwarding).
+			for _, rs := range rawStores {
+				b.SetLoc(rs.addr, 4, pkt.raw)
+				b.Store(rs.ea, rs.val, rs.bits)
+			}
+			for _, si := range storeSlots {
+				s := pkt.slots[si]
+				b.SetLoc(s.addr, 4, pkt.raw)
+				switch s.kind {
+				case slotStore:
+					ea := b.Bin(core.OpAdd, b.ReadReg(rName(s.rs), 32), b.ConstInt(s.imm))
+					if s.width == 64 {
+						lo := b.ReadReg(rName(s.rt), 32)
+						hi := b.ReadReg(rName(s.rt+1), 32)
+						b.Store(ea, lo, 32)
+						eaHi := b.Bin(core.OpAdd, ea, b.Const(4, 32))
+						b.Store(eaHi, hi, 32)
+					} else {
+						var val core.Value
+						if s.pNew {
+							if s.op == opStoreWNew {
+								if reg, ok := resolveNewStoreReg(pkt.slots, slotDest, si, s.nt); ok {
+									if fwd, okF := newRegVal[reg]; okF {
+										val = fwd
+									} else {
+										val = b.ReadReg(rName(reg), 32)
+									}
+								} else {
+									val = b.ReadReg(rName(s.rt), 32)
+								}
+							} else if fwd, ok := newRegVal[s.rt]; ok {
+								val = fwd
+							} else {
+								val = b.ReadReg(rName(s.rt), 32)
+							}
+						} else {
+							val = b.ReadReg(rName(s.rt), 32)
+						}
+						b.Store(ea, val, s.width)
+					}
+				case slotStoreImm:
+					ea := b.Bin(core.OpAdd, b.ReadReg(rName(s.rs), 32), b.ConstInt(s.imm))
+					b.Store(ea, b.ConstInt(s.imm2), s.width)
+				case slotStoreRR:
+					idxVal := b.Bin(core.OpShl, b.ReadReg(rName(s.rt), 32), b.Const(uint64(s.imm)&3, 32))
+					ea := b.Bin(core.OpAdd, b.ReadReg(rName(s.rs), 32), idxVal)
+					var val core.Value
+					if reg, ok := resolveNewStoreReg(pkt.slots, slotDest, si, s.nt); ok {
+						if fwd, okF := newRegVal[reg]; okF {
+							val = fwd
+						} else {
+							val = b.ReadReg(rName(reg), 32)
+						}
+					} else {
+						val = b.ReadReg("r0", 32)
+					}
+					b.Store(ea, val, s.width)
+				}
+			}
+
+			// Snapshot pre-commit condition for conditional jumps/returns (forwarding .new predicates).
 			condVals := make([]core.Value, len(ctrlSlots))
 			for ci, s := range ctrlSlots {
-				if s.kind == slotJumpCond {
+				if s.kind == slotJumpCond || s.kind == slotCmpJump || s.kind == slotJumprCond {
 					b.SetLoc(s.addr, 4, pkt.raw)
 					var pSrc core.Value
 					if s.pNew {
@@ -539,27 +851,84 @@ func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.Parse
 				b.SetLoc(s.addr, 4, pkt.raw)
 				switch s.kind {
 				case slotCall:
-					if rel, ok := irbuild.RelocAt(request.Relocations, s.addr, 4); ok && rel.Symbol != "" {
-						b.CallSym(rel.Symbol)
+					if rel, ok := relocForSlot(request.Relocations, s); ok && rel.Symbol != "" {
+						switch rel.Symbol {
+						case "__hexagon_divsi3":
+							v := b.Bin(core.OpSDiv, b.ReadReg("r0", 32), b.ReadReg("r1", 32))
+							b.WriteReg("r0", v)
+						case "__hexagon_udivsi3":
+							v := b.Bin(core.OpUDiv, b.ReadReg("r0", 32), b.ReadReg("r1", 32))
+							b.WriteReg("r0", v)
+						case "__hexagon_modsi3":
+							a := b.ReadReg("r0", 32)
+							d := b.ReadReg("r1", 32)
+							q := b.Bin(core.OpSDiv, a, d)
+							v := b.Bin(core.OpSub, a, b.Bin(core.OpMul, q, d))
+							b.WriteReg("r0", v)
+						case "__hexagon_umodsi3":
+							a := b.ReadReg("r0", 32)
+							d := b.ReadReg("r1", 32)
+							q := b.Bin(core.OpUDiv, a, d)
+							v := b.Bin(core.OpSub, a, b.Bin(core.OpMul, q, d))
+							b.WriteReg("r0", v)
+						default:
+							b.CallSym(rel.Symbol)
+						}
 					} else {
 						b.CallAddr(s.target)
 					}
+				case slotDeallocReturn:
+					fp := b.ReadReg(rName(s.rs), 32)
+					savedFP := b.Load(fp, 32)
+					savedLR := b.Load(b.Bin(core.OpAdd, fp, b.Const(4, 32)), 32)
+					b.WriteReg("r30", savedFP)
+					b.WriteReg("r31", savedLR)
+					b.WriteReg("r29", b.Bin(core.OpAdd, fp, b.Const(8, 32)))
+					b.Return("r0")
 				case slotJumpr:
 					if s.rs == 31 {
 						b.Return("r0")
 					} else {
-						b.Trap("hexagon.indirect-jump")
+						b.JumpIndirect(b.ReadReg(rName(s.rs), 32))
 					}
-				case slotJump:
-					if dstBID, ok := blockIDs[s.target]; ok {
+				case slotJumprCond:
+					falseID, hasFalse := blockIDs[nextAddr]
+					synthID := nextSynthID
+					nextSynthID++
+					synthBlocks = append(synthBlocks, makeSynthReturnBlock(b, synthID, s.addr))
+					if hasFalse {
+						b.Branch(condVals[ci], synthID, falseID)
+					} else {
+						b.Branch(condVals[ci], synthID, synthID)
+					}
+				case slotJump, slotJumpSetR:
+					if rel, ok := relocForSlot(request.Relocations, s); ok && rel.Symbol != "" {
+						if dstBID, okD := blockIDs[s.target]; okD && rel.Value == s.target {
+							b.Jump(dstBID)
+						} else {
+							b.CallSym(rel.Symbol)
+							b.Return("r0")
+						}
+					} else if dstBID, ok := blockIDs[s.target]; ok {
 						b.Jump(dstBID)
+					} else if s.target != 0 {
+						b.CallAddr(s.target)
+						b.Return("r0")
 					} else {
 						b.Diag("branch-target-outside-region", fmt.Sprintf("jump target 0x%x outside region", s.target))
 						b.Trap("hexagon.bad-jump")
 					}
-				case slotJumpCond:
+				case slotJumpCond, slotCmpJump:
 					trueID, hasTrue := blockIDs[s.target]
 					falseID, hasFalse := blockIDs[nextAddr]
+					if !hasTrue {
+						if rel, ok := relocForSlot(request.Relocations, s); ok && rel.Symbol != "" {
+							trueID = nextSynthID
+							nextSynthID++
+							synthBlocks = append(synthBlocks, makeSynthTailCallBlock(b, trueID, s.addr, rel.Symbol, s.target))
+							hasTrue = true
+						}
+					}
 					if hasTrue && hasFalse {
 						b.Branch(condVals[ci], trueID, falseID)
 					} else if hasFalse {
@@ -602,6 +971,7 @@ func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.Parse
 		}
 		fn.Blocks = append(fn.Blocks, b.FlushBlock(sp.ID, sp.Start, nextID, hasNext, endAddr))
 	}
+	fn.Blocks = append(fn.Blocks, synthBlocks...)
 
 	res := &core.ParseResult{
 		IR: &core.LowIR{
@@ -629,14 +999,30 @@ func (Parser) DiscoverBoundaries(reader *core.ByteReader, hints core.BoundaryHin
 			}
 			pktAddr := reg.Address + uint64(off)
 			nWords := 0
+			hasExt := false
+			var extVal uint32
+			var extAddr uint64
 			for nWords < 4 && off+nWords*4+4 <= len(data) {
+				sAddr := pktAddr + uint64(nWords*4)
 				w := binary.LittleEndian.Uint32(data[off+nWords*4 : off+nWords*4+4])
-				s := decodeSlot(w, pktAddr, pktAddr+uint64(nWords*4))
-				if s.kind == slotCall {
-					calls = append(calls, s.target)
+				pp := (w >> 14) & 3
+				if pp != 0 {
+					s := decodeSlot32(w, pktAddr, sAddr, hasExt, extVal, extAddr)
+					if s.kind == slotExt {
+						hasExt = true
+						extVal = uint32(s.imm) << 6
+						extAddr = sAddr
+					} else {
+						hasExt = false
+						if s.kind == slotCall {
+							calls = append(calls, s.target)
+						}
+					}
+				} else {
+					hasExt = false
 				}
 				nWords++
-				if ((w >> 14) & 3) == 3 {
+				if pp == 3 || pp == 0 {
 					break
 				}
 			}

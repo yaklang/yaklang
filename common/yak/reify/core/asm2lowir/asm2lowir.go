@@ -5,6 +5,7 @@ package asm2lowir
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"regexp"
@@ -302,16 +303,17 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 				return nil, err
 			}
 			parsed, err = parseFunctionSafely(ctx, artifact.Parser, core.ParseRequest{
-				Target:           targetForBoundary(artifact.Target, boundary),
-				Address:          region.Address,
-				Reader:           reader,
-				Syntax:           config.Syntax,
-				WithAssembly:     config.WithAssembly,
-				Relocations:      regionRelocations(artifact, region),
-				ReadMemory:       artifactMemoryReader(artifact),
-				RawIndirectJumps: config.RawIndirectJumps,
-				ExtraEntries:     extraHotEntries,
-				NoReturnTargets:  noReturnTargets,
+				Target:            targetForBoundary(artifact.Target, boundary),
+				Address:           region.Address,
+				Reader:            reader,
+				Syntax:            config.Syntax,
+				WithAssembly:      config.WithAssembly,
+				Relocations:       regionRelocations(artifact, region),
+				LookupRelocations: artifactRelocationLookup(artifact),
+				ReadMemory:        artifactMemoryReader(artifact),
+				RawIndirectJumps:  config.RawIndirectJumps,
+				ExtraEntries:      extraHotEntries,
+				NoReturnTargets:   noReturnTargets,
 			})
 			if err := ctx.Err(); err != nil {
 				return nil, err
@@ -322,8 +324,8 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 			// Merge cross-section cold branches (e.g. .text.unlikely / fn.cold)
 			// and off-region LSDA landing pads into the function CFG.
 			var needsReparse bool
-			parsed, extraHotEntries, needsReparse = mergeColdFragments(
-				ctx, artifact, config, boundaries, boundary, region, parsed, noReturnTargets, extraHotEntries, extraColdTargets,
+			parsed, extraHotEntries, ehRegions, needsReparse = mergeColdFragments(
+				ctx, artifact, config, boundaries, boundary, region, parsed, noReturnTargets, extraHotEntries, extraColdTargets, ehIdx, ehRegions,
 			)
 			if needsReparse && attempt < 2 {
 				continue
@@ -421,11 +423,57 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 	if name := result.IR.Registers.GlobalPointerSymbol; name != "" && artifact.Image != nil {
 		if symbol, ok := artifact.Image.SymbolByName(name); ok {
 			result.IR.Registers.GlobalPointerAddress = symbol.Address
+		} else if name == ".TOC." {
+			if toc, ok := fallbackPPCTOCAddress(artifact); ok {
+				result.IR.Registers.GlobalPointerAddress = toc
+			}
 		}
 	}
 	annotateSymbols(artifact, result.IR)
 	fillFunctionNames(result.IR)
 	return result, nil
+}
+
+// fallbackPPCTOCAddress recovers the PPC64 TOC base on stripped binaries where
+// the `.TOC.` symbol has been removed. Both ELFv1 and ELFv2 anchor `.TOC.` at
+// `.got` + 0x8000 (or `.toc` + 0x8000); `.opd` word +8 is only a fallback when
+// neither `.got` nor `.toc` is present.
+func fallbackPPCTOCAddress(artifact *core.Artifact) (uint64, bool) {
+	if artifact == nil || artifact.Image == nil {
+		return 0, false
+	}
+	for _, wanted := range []string{".got", ".toc"} {
+		for _, sec := range artifact.Image.Sections {
+			if sec.Name == wanted && sec.VirtualAddress != 0 {
+				return sec.VirtualAddress + 0x8000, true
+			}
+		}
+	}
+	var order binary.ByteOrder = binary.LittleEndian
+	if artifact.Target.ByteOrder == core.BigEndian {
+		order = binary.BigEndian
+	}
+	for _, sec := range artifact.Image.Sections {
+		if sec.Name != ".opd" || sec.VirtualAddress == 0 || (sec.MemorySize < 16 && sec.FileSize < 16) {
+			continue
+		}
+		tocSlot := sec.VirtualAddress + 8
+		for _, rel := range artifact.Image.RelocationsInRange(tocSlot, tocSlot+8) {
+			if rel.Address == tocSlot && rel.Value != 0 {
+				return rel.Value, true
+			}
+		}
+		if artifact.Reader != nil {
+			if reg, err := artifact.RegionAt(tocSlot, 8); err == nil {
+				if raw, err := artifact.Reader.Bytes(reg.Offset, 8); err == nil && len(raw) == 8 {
+					if v := order.Uint64(raw); v != 0 {
+						return v, true
+					}
+				}
+			}
+		}
+	}
+	return 0, false
 }
 
 // outwardBranchTarget returns the farthest branch target that a decode
@@ -506,6 +554,15 @@ func regionRelocations(artifact *core.Artifact, region core.Region) []core.Reloc
 		result = append(result, relocation)
 	}
 	return result
+}
+
+func artifactRelocationLookup(artifact *core.Artifact) func(uint64) []core.Relocation {
+	if artifact == nil || artifact.Image == nil || len(artifact.Image.Relocations) == 0 {
+		return nil
+	}
+	return func(addr uint64) []core.Relocation {
+		return artifact.Image.RelocationsInRange(addr, addr+1)
+	}
 }
 
 // languageFacts returns the per-function override a compiler layer supplies.

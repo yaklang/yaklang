@@ -482,15 +482,23 @@ func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {
 			}
 			work = append(work, end)
 		case arm64asm.B:
-			if target, ok := branchTarget(inst, address); ok && target >= start && target < limit {
-				work = append(work, target)
+			isCond := false
+			if len(inst.Args) > 0 {
+				_, isCond = inst.Args[0].(arm64asm.Cond)
+			}
+			if target, ok := branchTarget(inst, address); ok {
+				if target >= start && target < limit {
+					work = append(work, target)
+				} else if !isCond && target&3 == 0 && s.regionFor(target) != nil {
+					if _, _, covered := s.isInsideKnownFunction(target); !covered {
+						calls = append(calls, target)
+					}
+				}
 			}
 			// Conditional branch B.cond carries arm64asm.Cond in Args[0] and
 			// falls through to the next instruction when not taken.
-			if len(inst.Args) > 0 {
-				if _, isCond := inst.Args[0].(arm64asm.Cond); isCond {
-					work = append(work, end)
-				}
+			if isCond {
+				work = append(work, end)
 			}
 		case arm64asm.CBZ, arm64asm.CBNZ, arm64asm.TBZ, arm64asm.TBNZ:
 			if target, ok := branchTarget(inst, address); ok && target >= start && target < limit {

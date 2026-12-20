@@ -407,6 +407,11 @@ func (b *Builder) Jump(target core.BlockID) {
 	b.emit(core.OpJump, nil, nil, []core.BlockID{target}, core.EffectNone, b.curAddr)
 }
 
+// JumpIndirect emits an indirect CFG jump (resolved by jump-table recovery).
+func (b *Builder) JumpIndirect(target core.Value) {
+	b.emit(core.OpJump, []core.Operand{ValOp(target)}, nil, nil, core.EffectNone, b.curAddr)
+}
+
 // Branch emits a conditional CFG branch on cond (trueID if non-zero, else falseID).
 func (b *Builder) Branch(cond core.Value, trueID, falseID core.BlockID) {
 	c := b.ToBool(cond)

@@ -11,6 +11,7 @@ import (
 
 type lifter struct {
 	blockIDs       map[uint64]core.BlockID
+	relocs         map[uint64]core.Relocation
 	diagnostics    *diagnostics
 	nextValue      core.ValueID
 	values         map[core.ValueID]core.ValueType
@@ -21,21 +22,28 @@ type lifter struct {
 	instructions []core.Instruction
 }
 
-func liftFunctions(target core.Target, functions []function, blockIDs map[uint64]core.BlockID, diagnostics *diagnostics) *core.LowIR {
+func liftFunctions(target core.Target, functions []function, blockIDs map[uint64]core.BlockID, relocations []core.Relocation, diagnostics *diagnostics) *core.LowIR {
+	var relocs map[uint64]core.Relocation
+	if len(relocations) > 0 {
+		relocs = make(map[uint64]core.Relocation, len(relocations))
+		for _, r := range relocations {
+			relocs[r.Address] = r
+		}
+	}
 	ir := &core.LowIR{Target: target, Frame: frame(), Registers: registers(), Canary: core.CanaryModel{Kind: core.CanaryTLS, Register: "tpidr_el0", Offset: 0x28}}
 	for index, body := range functions {
-		ir.Functions = append(ir.Functions, liftFunction(body, core.FunctionID(index+1), blockIDs, diagnostics))
+		ir.Functions = append(ir.Functions, liftFunction(body, core.FunctionID(index+1), blockIDs, relocs, diagnostics))
 	}
 	return ir
 }
 
-func liftFunction(body function, id core.FunctionID, blockIDs map[uint64]core.BlockID, diagnostics *diagnostics) core.Function {
+func liftFunction(body function, id core.FunctionID, blockIDs map[uint64]core.BlockID, relocs map[uint64]core.Relocation, diagnostics *diagnostics) core.Function {
 	result := core.Function{
 		ID:      id,
 		Address: body.blocks[0].start,
 		Blocks:  make([]core.Block, 0, len(body.blocks)),
 	}
-	lifter := &lifter{blockIDs: blockIDs, diagnostics: diagnostics, values: make(map[core.ValueID]core.ValueType), hasNEON: functionHasNEON(body)}
+	lifter := &lifter{blockIDs: blockIDs, relocs: relocs, diagnostics: diagnostics, values: make(map[core.ValueID]core.ValueType), hasNEON: functionHasNEON(body)}
 	for index, current := range body.blocks {
 		result.MachineInstructions += len(current.instructions)
 		lifter.instructions = make([]core.Instruction, 0, len(current.instructions)*2)

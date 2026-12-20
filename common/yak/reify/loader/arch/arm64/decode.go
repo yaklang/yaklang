@@ -43,7 +43,7 @@ func parse(ctx context.Context, request core.ParseRequest) (*core.ParseResult, e
 		return nil, fmt.Errorf("arm64: no instruction decoded at 0x%x", request.Address)
 	}
 	functions, blockIDs := buildFunctions(decoded, request.Address, request.Address+uint64(request.Reader.Size()), diagnostics)
-	ir := liftFunctions(request.Target, functions, blockIDs, diagnostics)
+	ir := liftFunctions(request.Target, functions, blockIDs, request.Relocations, diagnostics)
 	result := &core.ParseResult{IR: ir, Diagnostics: diagnostics.finish()}
 	if request.WithAssembly {
 		result.Assembly = renderAssembly(decoded)
