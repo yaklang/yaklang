@@ -566,10 +566,6 @@ func setPhiPointerInput(phi *ssa.Phi, value ssa.Value, ptrBits int) bool {
 		if registerZeroExtension(v) && narrowRegisterInput(v) != nil {
 			return false
 		}
-	case *ssa.Phi:
-		if mergedZeroExtensions(v) && narrowRegisterInput(v) != nil {
-			return false
-		}
 		if setPointerWithBits(value, ptrBits) {
 			return true
 		}
@@ -580,6 +576,11 @@ func setPhiPointerInput(phi *ssa.Phi, value ssa.Value, ptrBits int) bool {
 			return true
 		}
 		return false
+	case *ssa.Phi:
+		if mergedZeroExtensions(v) && narrowRegisterInput(v) != nil {
+			return false
+		}
+		return setPointerWithBits(value, ptrBits)
 	}
 	return setPointerWithBits(value, ptrBits)
 }
@@ -747,7 +748,6 @@ func isZeroConstant(constant *ssa.ConstInst) bool {
 	}
 }
 
-
 func registerZeroExtension(value ssa.Value) bool {
 	cast, ok := value.(*ssa.TypeCast)
 	if !ok || cast.GetType() == nil || cast.GetType().String() != "i64" {
@@ -770,4 +770,3 @@ func mergedZeroExtensions(phi *ssa.Phi) bool {
 	}
 	return true
 }
-
