@@ -290,7 +290,92 @@ func vectorName(mapID int, opcode, pp int, w bool, evex bool) string {
 		}
 		return name
 	}
+	if mapID == 2 && pp == 1 {
+		if name, ok := fma3Name(byte(opcode), w); ok {
+			return name
+		}
+	}
 	return fmt.Sprintf("vex.%d.%02x", mapID, opcode)
+}
+
+func fma3Name(opcode byte, w bool) (string, bool) {
+	// Intel SDM Vol. 2: VEX.66.0F38 (map 2, pp 1), W=0 selects ps/ss and W=1 selects pd/sd.
+	var base string
+	var scalar bool
+	switch opcode {
+	case 0x96:
+		base = "vfmaddsub132"
+	case 0x97:
+		base = "vfmsubadd132"
+	case 0x98:
+		base = "vfmadd132"
+	case 0x99:
+		base, scalar = "vfmadd132", true
+	case 0x9a:
+		base = "vfmsub132"
+	case 0x9b:
+		base, scalar = "vfmsub132", true
+	case 0x9c:
+		base = "vfnmadd132"
+	case 0x9d:
+		base, scalar = "vfnmadd132", true
+	case 0x9e:
+		base = "vfnmsub132"
+	case 0x9f:
+		base, scalar = "vfnmsub132", true
+	case 0xa6:
+		base = "vfmaddsub213"
+	case 0xa7:
+		base = "vfmsubadd213"
+	case 0xa8:
+		base = "vfmadd213"
+	case 0xa9:
+		base, scalar = "vfmadd213", true
+	case 0xaa:
+		base = "vfmsub213"
+	case 0xab:
+		base, scalar = "vfmsub213", true
+	case 0xac:
+		base = "vfnmadd213"
+	case 0xad:
+		base, scalar = "vfnmadd213", true
+	case 0xae:
+		base = "vfnmsub213"
+	case 0xaf:
+		base, scalar = "vfnmsub213", true
+	case 0xb6:
+		base = "vfmaddsub231"
+	case 0xb7:
+		base = "vfmsubadd231"
+	case 0xb8:
+		base = "vfmadd231"
+	case 0xb9:
+		base, scalar = "vfmadd231", true
+	case 0xba:
+		base = "vfmsub231"
+	case 0xbb:
+		base, scalar = "vfmsub231", true
+	case 0xbc:
+		base = "vfnmadd231"
+	case 0xbd:
+		base, scalar = "vfnmadd231", true
+	case 0xbe:
+		base = "vfnmsub231"
+	case 0xbf:
+		base, scalar = "vfnmsub231", true
+	default:
+		return "", false
+	}
+	if scalar {
+		if w {
+			return base + "sd", true
+		}
+		return base + "ss", true
+	}
+	if w {
+		return base + "pd", true
+	}
+	return base + "ps", true
 }
 
 // bmiIntegerName recognizes VEX-encoded BMI1/BMI2 integer GPR instructions so

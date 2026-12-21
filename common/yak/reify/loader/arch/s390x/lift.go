@@ -1110,9 +1110,9 @@ func immediateOpcode(name string) (core.Opcode, bool) {
 	case "ngrk", "nrk", "ngr", "ng", "nr", "n", "nilf", "nilh", "nill",
 		"ni", "niy", "ngrl":
 		return core.OpAnd, true
-	case "ogrk", "ork", "ogr", "og", "o", "oill", "oilf", "oilh", "oi":
+	case "ogrk", "ork", "ogr", "og", "o", "oill", "oilf", "oilh", "oi", "oiy":
 		return core.OpOr, true
-	case "xgrk", "xrk", "xgr", "xg", "xr", "x", "xilf", "xilh", "xill", "xi":
+	case "xgrk", "xrk", "xgr", "xg", "xr", "x", "xilf", "xilh", "xill", "xi", "xiy":
 		return core.OpXor, true
 	case "msfi", "msgfi", "mhi", "mghi":
 		return core.OpMul, true

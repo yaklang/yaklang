@@ -97,11 +97,18 @@ func (Parser) DiscoverBoundaries(reader *core.ByteReader, hints core.BoundaryHin
 		scanner.addWithMode(*entry, 0, "", core.BoundaryEntry, priorityEntry, mode)
 	}
 	scanner.markThumbFromSymbols()
+	// Always run the call-graph walk to a fixpoint across ARM/Thumb transitions.
 	if !hints.Budgeted {
-		if err := scanner.walkDirectCalls(); err != nil {
-			return core.BoundaryResult{}, err
+		for pass := 0; pass < 8; pass++ {
+			prev := len(scanner.entries)
+			if err := scanner.walkDirectCalls(); err != nil {
+				return core.BoundaryResult{}, err
+			}
+			scanner.walkThumbCalls()
+			if len(scanner.entries) == prev {
+				break
+			}
 		}
-		scanner.walkThumbCalls()
 	}
 	if hints.Context != nil {
 		if err := hints.Context.Err(); err != nil {
@@ -112,10 +119,16 @@ func (Parser) DiscoverBoundaries(reader *core.ByteReader, hints core.BoundaryHin
 	beforeScan := len(scanner.entries)
 	scanner.addTailScan()
 	if !hints.Budgeted && len(scanner.entries) > beforeScan {
-		if err := scanner.walkDirectCalls(); err != nil {
-			return core.BoundaryResult{}, err
+		for pass := 0; pass < 8; pass++ {
+			prev := len(scanner.entries)
+			if err := scanner.walkDirectCalls(); err != nil {
+				return core.BoundaryResult{}, err
+			}
+			scanner.walkThumbCalls()
+			if len(scanner.entries) == prev {
+				break
+			}
 		}
-		scanner.walkThumbCalls()
 	}
 	scanner.finishRanges()
 
@@ -198,9 +211,6 @@ func (s *boundaryScanner) addCortexMVectorSeeds() {
 		return
 	}
 	for _, region := range s.hints.ExecSections {
-		if s.image.Entry != nil && *s.image.Entry != 0 && *s.image.Entry != region.Address {
-			continue
-		}
 		if region.Size < 16 {
 			continue
 		}
@@ -218,6 +228,12 @@ func (s *boundaryScanner) addCortexMVectorSeeds() {
 		}
 		resetAddr := uint64(reset &^ 1)
 		if resetAddr < region.Address+8 || resetAddr >= region.Address+region.Size {
+			continue
+		}
+		if s.image.Entry != nil && *s.image.Entry != 0 &&
+			*s.image.Entry != region.Address &&
+			*s.image.Entry != uint64(reset) &&
+			(*s.image.Entry&^1) != resetAddr {
 			continue
 		}
 		seeds := []uint64{resetAddr}
@@ -502,11 +518,18 @@ func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {
 			}
 			work = append(work, end)
 		case armasm.B:
-			if target, ok := staticTarget(inst, address); ok && target >= start && target < limit {
-				work = append(work, target)
+			cond := condition(inst.Op)
+			if target, ok := staticTarget(inst, address); ok {
+				if target >= start && target < limit {
+					work = append(work, target)
+				} else if target&3 == 0 && s.regionFor(target) != nil && !s.insideExisting(target) {
+					if cond == "al" || cond == "nv" || target < start {
+						calls = append(calls, target)
+					}
+				}
 			}
 			// Conditional branches (B.cond where cond != AL/NV) also fall through.
-			if cond := condition(inst.Op); cond != "al" && cond != "nv" {
+			if cond != "al" && cond != "nv" {
 				work = append(work, end)
 			}
 		case armasm.POP:
@@ -759,9 +782,90 @@ func (s *boundaryScanner) scanGap(start, end uint64) {
 			address += uint64(size)
 			continue
 		}
+		if padding && step == 2 {
+			if region := s.regionFor(address); region != nil && s.vectorTableEnd[region.Address] > 0 && s.isThumbLeafCandidate(address, end) {
+				s.addWithMode(address, 0, "", core.BoundaryScan, priorityScan, "thumb")
+				padding = false
+				address += uint64(size)
+				continue
+			}
+		}
 		padding = isARMUnconditionalTerminator(inst)
 		address += uint64(size)
 	}
+}
+
+func (s *boundaryScanner) isThumbLeafCandidate(address, end uint64) bool {
+	region := s.regionFor(address)
+	if region == nil {
+		return false
+	}
+	data := s.regionData(region)
+	cur := address
+	var state thumbState
+	nonNop := 0
+	for steps := 0; steps < 32 && cur+2 <= end; steps++ {
+		off := cur - region.Address
+		if off+2 > uint64(len(data)) {
+			return false
+		}
+		hw := binary.LittleEndian.Uint16(data[off : off+2])
+		if hw == 0 {
+			return false
+		}
+		avail := uint64(4)
+		if off+4 > uint64(len(data)) {
+			avail = 2
+		}
+		decoded, sz := decodeThumb(data[off:off+avail], &state)
+		if decoded.undefined || sz == 0 {
+			return false
+		}
+		if decoded.compare != nil {
+			nonNop++
+			cur += uint64(sz)
+			continue
+		}
+		if decoded.opaque != "" {
+			if decoded.opaque == "tbb" || decoded.opaque == "tbh" {
+				return nonNop > 0
+			}
+			nonNop++
+			cur += uint64(sz)
+			continue
+		}
+		base := baseOp(decoded.inst.Op)
+		if base == armasm.NOP {
+			cur += uint64(sz)
+			continue
+		}
+		if base == armasm.UNDEF || base == armasm.BKPT {
+			return false
+		}
+		cond := condition(decoded.inst.Op)
+		if cond == "al" || cond == "nv" {
+			if base == armasm.BX {
+				return nonNop > 0
+			}
+			if base == armasm.POP {
+				if len(decoded.inst.Args) > 0 {
+					if list, ok := decoded.inst.Args[0].(armasm.RegList); ok && list&(1<<15) != 0 {
+						return nonNop > 0
+					}
+				}
+			}
+			if base == armasm.B {
+				target, okT := thumbStaticTarget(decoded.inst, cur, sz)
+				if !okT || s.regionFor(target) == nil {
+					return false
+				}
+				return nonNop > 0
+			}
+		}
+		nonNop++
+		cur += uint64(sz)
+	}
+	return false
 }
 
 func isARMUnconditionalTerminator(inst armasm.Inst) bool {

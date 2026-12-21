@@ -558,18 +558,14 @@ func TestThumbThirtyTwoBitForms(t *testing.T) {
 	}
 }
 
-// TestThumbVectorFormsStayOpaque checks the coprocessor and Advanced SIMD space
-// decodes as a named intrinsic instead of reporting a decode error. vpush is the
-// prologue of most floating-point functions, so treating it as undecodable
-// breaks the basic block that the whole function hangs from.
+// TestThumbVectorFormsStayOpaque checks the Advanced SIMD structure load space
+// decodes as a named intrinsic instead of reporting a decode error.
 func TestThumbVectorFormsStayOpaque(t *testing.T) {
 	cases := []struct {
 		name string
 		code []uint16
 	}{
-		{"vpush {d8}", []uint16{0xed2d, 0x8b02}},
 		{"vld4.8 {d16, d17, d18, d19}, [r4], r1", []uint16{0xf964, 0x0001}},
-		{"vldr d0, [pc, #8]", []uint16{0xed9f, 0x0b02}},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {

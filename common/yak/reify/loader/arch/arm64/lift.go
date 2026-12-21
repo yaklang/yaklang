@@ -93,6 +93,10 @@ func (l *lifter) lift(ins instruction) {
 			core.EffectWriteRegister|core.EffectUnknown, ins.address)
 		return
 	}
+	if ins.cssc != nil {
+		l.liftCSSC(ins)
+		return
+	}
 	if ins.lse {
 		// Model LSE atomics as an atomic intrinsic that reads the memory base
 		// and operand register and writes the previous value to the destination

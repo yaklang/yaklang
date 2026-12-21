@@ -25,6 +25,48 @@ func (l *lifter) memory(ins instruction, base, index string, displacement int64)
 		l.storeValue(ins.address, pointer, value)
 		return
 	}
+	switch name {
+	case "ni", "niy", "oi", "oiy", "xi", "xiy":
+		if raw, ok := storeImmediateRaw(ins); ok {
+			oldVal := l.loadValue(ins.address, pointer, 8)
+			imm := l.constant(ins.address, uint64(byte(raw)), 8)
+			op := core.OpAnd
+			switch name {
+			case "oi", "oiy":
+				op = core.OpOr
+			case "xi", "xiy":
+				op = core.OpXor
+			}
+			res := l.operation(ins, op, []core.Operand{l.value(oldVal), l.value(imm)}, 8, core.EffectNone)
+			l.storeValue(ins.address, pointer, res)
+			flags := l.operation(ins, core.OpIntrinsic, []core.Operand{
+				symbolOperand(core.FlagsIntrinsicPrefix + "nz"), l.value(res),
+			}, 2, core.EffectNone)
+			l.writeRegister(ins.address, "cc", 2, flags)
+			return
+		}
+	case "cli", "cliy":
+		if raw, ok := storeImmediateRaw(ins); ok {
+			oldVal := l.loadValue(ins.address, pointer, 8)
+			lhs := l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(oldVal)}, 32, core.EffectNone)
+			rhs := l.constant(ins.address, uint64(byte(raw)), 32)
+			flags := l.operation(ins, core.OpIntrinsic, []core.Operand{
+				symbolOperand(core.FlagsIntrinsicPrefix + "cmplw"), l.value(lhs), l.value(rhs),
+			}, 2, core.EffectNone)
+			l.writeRegister(ins.address, "cc", 2, flags)
+			return
+		}
+	case "tm", "tmy":
+		if raw, ok := storeImmediateRaw(ins); ok {
+			oldVal := l.loadValue(ins.address, pointer, 8)
+			imm := l.constant(ins.address, uint64(byte(raw)), 8)
+			flags := l.operation(ins, core.OpIntrinsic, []core.Operand{
+				symbolOperand(core.FlagsIntrinsicPrefix + "tm"), l.value(oldVal), l.value(imm),
+			}, 2, core.EffectNone)
+			l.writeRegister(ins.address, "cc", 2, flags)
+			return
+		}
+	}
 	register, bits, ok := firstRegister(arguments)
 	if !ok {
 		l.unsupported(ins)

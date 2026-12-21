@@ -112,6 +112,8 @@ type thumbInstruction struct {
 	text string
 	// compare marks CBZ and CBNZ.
 	compare *compareBranch
+	// vfp marks a decoded Thumb-2 VFP instruction with full semantic operands.
+	vfp *thumbVFP
 	// opaque names an instruction the armasm opcode set cannot express. The
 	// lifter emits it as an intrinsic with the same name.
 	opaque string
@@ -137,7 +139,7 @@ func decodeThumb(code []byte, state *thumbState) (thumbInstruction, int) {
 			return thumbInstruction{undefined: true}, 4
 		}
 		if cond != 14 && !decoded.undefined && decoded.inst.Op != 0 &&
-			decoded.opaque == "" && decoded.compare == nil &&
+			decoded.opaque == "" && decoded.compare == nil && decoded.vfp == nil &&
 			!isCoprocessor(decoded.inst.Op) &&
 			decoded.inst.Op != armasm.UNDEF && decoded.inst.Op != armasm.NOP &&
 			decoded.inst.Op&15 == 14 {
@@ -146,6 +148,8 @@ func decodeThumb(code []byte, state *thumbState) (thumbInstruction, int) {
 			if strings.HasSuffix(pred.String(), suffix) {
 				decoded.inst.Op = pred
 			}
+		} else if cond != 14 && !decoded.undefined && decoded.vfp != nil {
+			decoded.vfp.cond = conditionNames[cond&0x0f]
 		}
 		if decoded.size == 0 {
 			decoded.size = 4
@@ -287,6 +291,7 @@ func decodeThumbRegion(ctx context.Context, request core.ParseRequest, diagnosti
 			thumb:      true,
 			text:       decoded.text,
 			compare:    decoded.compare,
+			vfp:        decoded.vfp,
 			opaque:     decoded.opaque,
 			opaqueArgs: decoded.opaqueArgs,
 		})

@@ -23,6 +23,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowir2ssa/pass"
 	"github.com/yaklang/yaklang/common/yak/reify/core/ssamachine"
+	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 	"github.com/yaklang/yaklang/common/yak/reify/core/symbol/funcdefs"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
@@ -774,6 +775,7 @@ type retLiveness struct {
 	xmm0Unread  bool
 	raxUnread   bool
 	lastIsFP    bool
+	fpReg       string
 }
 
 type denseBlockState struct {
@@ -954,6 +956,7 @@ type converter struct {
 	blockArgs           map[core.BlockID]uint32
 	retLive             retLiveness
 	hasFPArg0           bool
+	hasFPArg0Reg        string
 	hasVecOps           bool
 	branchExitSeq       int
 	cfg                 *functionCFG
@@ -1327,6 +1330,7 @@ func (c *converter) resetFunctionState() {
 	c.calledInPath = false
 	c.retLive = retLiveness{}
 	c.hasFPArg0 = false
+	c.hasFPArg0Reg = ""
 	c.hasVecOps = false
 	c.branchExitSeq = 0
 	c.cfg = nil
@@ -1591,12 +1595,28 @@ func (c *converter) bindParameters() {
 		}
 	}
 	if !isWin64 && len(entryFloatArgs) > 0 && fpReturnRegName(c.facts.Registers) != "" {
-		// On SysV AMD64 and AAPCS64, floating-point arguments arrive in
-		// xmm0..xmm7 / d0..d7 independently of the integer argument register file.
-		maxXMM := -1
-		for i := 0; i < 8; i++ {
-			if _, ok := entryFloatArgs[fpArgRegName(c.facts.Registers, i)]; ok {
-				maxXMM = i
+		// On SysV AMD64, AAPCS64, and ARM32 hard-float, floating-point arguments
+		// arrive in xmm0..xmm7 / d0..d7 / s0..s7 independently of the integer
+		// argument register file.
+		var fpSlots []string
+		if isARM32RegisterModel(c.facts.Registers) {
+			for i := 0; i < 8; i++ {
+				if dn := fmt.Sprintf("d%d", i); entryFloatArgs[dn].Kind != "" {
+					fpSlots = append(fpSlots, dn)
+				}
+				if sn := fmt.Sprintf("s%d", i); entryFloatArgs[sn].Kind != "" {
+					fpSlots = append(fpSlots, sn)
+				}
+			}
+		} else {
+			maxXMM := -1
+			for i := 0; i < 8; i++ {
+				if _, ok := entryFloatArgs[fpArgRegName(c.facts.Registers, i)]; ok {
+					maxXMM = i
+				}
+			}
+			for i := 0; i <= maxXMM; i++ {
+				fpSlots = append(fpSlots, fpArgRegName(c.facts.Registers, i))
 			}
 		}
 		anyIntUsed := false
@@ -1606,12 +1626,11 @@ func (c *converter) bindParameters() {
 				break
 			}
 		}
-		if maxXMM >= 0 && !anyIntUsed {
+		if len(fpSlots) > 0 && !anyIntUsed {
 			// Replace unused integer param list with float params so all-FP
 			// functions have exact positional arity.
 			c.function.Params = c.function.Params[:0]
-			for i := 0; i <= maxXMM; i++ {
-				fpName := fpArgRegName(c.facts.Registers, i)
+			for i, fpName := range fpSlots {
 				ft, ok := entryFloatArgs[fpName]
 				if !ok {
 					ft = core.ValueType{Kind: core.TypeFloat, Bits: 64}
@@ -1627,11 +1646,12 @@ func (c *converter) bindParameters() {
 				if canon := c.registerView(fpName, 0).canonical; canon != "" {
 					c.entryParamOfReg[canon] = parameter.GetId()
 				}
-				if i == 0 {
+				if fpName == "xmm0" || fpName == "s0" || (fpName == "d0" && !c.hasFPArg0) {
 					c.hasFPArg0 = true
+					c.hasFPArg0Reg = fpName
 				}
 			}
-		} else if maxXMM >= 0 {
+		} else if len(fpSlots) > 0 {
 			maxIntIdx := -1
 			for i, name := range argRegs {
 				if intUsed[c.registerView(name, 0).canonical] {
@@ -1646,8 +1666,7 @@ func (c *converter) bindParameters() {
 				}
 				c.function.Params = c.function.Params[:maxIntIdx+1]
 			}
-			for i := 0; i <= maxXMM; i++ {
-				fpName := fpArgRegName(c.facts.Registers, i)
+			for _, fpName := range fpSlots {
 				ft, ok := entryFloatArgs[fpName]
 				if !ok {
 					continue
@@ -1664,8 +1683,9 @@ func (c *converter) bindParameters() {
 				if canon := c.registerView(fpName, 0).canonical; canon != "" {
 					c.entryParamOfReg[canon] = parameter.GetId()
 				}
-				if i == 0 {
+				if fpName == "xmm0" || fpName == "s0" || (fpName == "d0" && !c.hasFPArg0) {
 					c.hasFPArg0 = true
+					c.hasFPArg0Reg = fpName
 				}
 			}
 		}
@@ -1717,12 +1737,15 @@ func (c *converter) detectEntryFloatArgs() map[string]core.ValueType {
 }
 
 func analyzeEntryFloatArgs(fn core.Function, facts core.ArchFacts) map[string]core.ValueType {
+	isARM32 := isARM32RegisterModel(facts.Registers)
 	fpPrefix := ""
-	switch facts.Registers.Naming {
-	case core.RegisterNamingX86:
+	switch {
+	case facts.Registers.Naming == core.RegisterNamingX86:
 		fpPrefix = "xmm"
-	case core.RegisterNamingAArch64:
+	case facts.Registers.Naming == core.RegisterNamingAArch64:
 		fpPrefix = "d"
+	case isARM32:
+		fpPrefix = ""
 	default:
 		return nil
 	}
@@ -1734,6 +1757,25 @@ func analyzeEntryFloatArgs(fn core.Function, facts core.ArchFacts) map[string]co
 	isFPArg := func(lower string) bool {
 		idx, ok := fpArgRegIndex(facts.Registers, lower)
 		return ok && idx <= maxReg
+	}
+	markWritten := func(written map[string]bool, lower string) {
+		if isARM32 {
+			if idx, ok := parseNumberedReg(lower, 's', 31); ok {
+				written[lower] = true
+				written[fmt.Sprintf("d%d", idx/2)] = true
+				return
+			}
+			if idx, ok := parseNumberedReg(lower, 'd', 15); ok {
+				written[lower] = true
+				written[fmt.Sprintf("s%d", idx*2)] = true
+				written[fmt.Sprintf("s%d", idx*2+1)] = true
+				return
+			}
+			return
+		}
+		if strings.HasPrefix(lower, fpPrefix) {
+			written[lower] = true
+		}
 	}
 	written := make(map[string]bool)
 	live := make(map[string]core.ValueType)
@@ -1764,9 +1806,7 @@ func analyzeEntryFloatArgs(fn core.Function, facts core.ArchFacts) map[string]co
 					continue
 				}
 				lower := strings.ToLower(inst.Operands[0].Name)
-				if strings.HasPrefix(lower, fpPrefix) {
-					written[lower] = true
-				}
+				markWritten(written, lower)
 			}
 		}
 	}
@@ -2206,7 +2246,11 @@ func (c *converter) convertInstruction(instruction core.Instruction) {
 		values := c.operandValues(instruction.Operands)
 		if len(values) == 0 {
 			if c.shouldReturnXMM0() {
-				if fpRet := fpReturnRegName(c.facts.Registers); fpRet != "" {
+				fpRet := c.retLive.fpReg
+				if fpRet == "" {
+					fpRet = fpReturnRegName(c.facts.Registers)
+				}
+				if fpRet != "" {
 					fpView := c.registerView(fpRet, 0)
 					if value := c.registerValue(fpView); value != nil && (!value.IsUndefined() || c.isMemoryRead(value)) {
 						values = append(values, value)
@@ -2414,7 +2458,7 @@ func (c *converter) emitRegisterRead(instruction core.Instruction) {
 		c.setResult(instruction, c.opaqueValue("read_register", instruction))
 		return
 	}
-	if fpRet := fpReturnRegName(c.facts.Registers); fpRet != "" && view.canonical == fpRet {
+	if isFPReturnReg(c.facts.Registers, view.canonical) {
 		c.retLive.xmm0Unread = false
 	} else if ret := c.returnRegister(); ret != "" && view.canonical == c.registerView(ret, 0).canonical {
 		c.retLive.raxUnread = false
@@ -2609,10 +2653,11 @@ func (c *converter) emitRegisterWrite(instruction core.Instruction) {
 			c.invalidateMemorySlot(k)
 		}
 	}
-	if fpRet := fpReturnRegName(c.facts.Registers); fpRet != "" && view.canonical == fpRet && isFloatSSAType(value.GetType()) {
+	if isFPReturnReg(c.facts.Registers, view.canonical) && isFloatSSAType(value.GetType()) {
 		c.retLive.xmm0IsFloat = true
 		c.retLive.xmm0Unread = true
 		c.retLive.lastIsFP = true
+		c.retLive.fpReg = view.canonical
 	} else if ret := c.returnRegister(); ret != "" && view.canonical == c.registerView(ret, 0).canonical {
 		c.retLive.raxUnread = true
 		c.retLive.lastIsFP = false
@@ -2919,12 +2964,13 @@ func (c *converter) emitCall(instruction core.Instruction) {
 		fpRetType, returnsFP = c.callResultConsumedAsFP(calleeName)
 	}
 	if returnsFP {
-		if fpRet := fpReturnRegName(c.facts.Registers); fpRet != "" {
+		if fpRet := fpReturnRegNameForType(c.facts.Registers, fpRetType); fpRet != "" {
 			call.SetType(c.typeFor(fpRetType))
 			c.assignRegister(fpRet, call)
 			c.retLive.xmm0IsFloat = true
 			c.retLive.xmm0Unread = true
 			c.retLive.lastIsFP = true
+			c.retLive.fpReg = fpRet
 			c.markHeaderStore("reg:" + fpRet)
 			return
 		}
@@ -3038,7 +3084,7 @@ func (c *converter) captureArguments(calleeName string) []ssa.Value {
 		}
 		args = append(args, c.registerValue(c.registerView(regName, 0)))
 	}
-	if !c.isWin64ABI() && !c.facts.Registers.StackArguments && c.xmmArguments != 0 && fpReturnRegName(c.facts.Registers) != "" &&
+	if !c.isWin64ABI() && !isARM32RegisterModel(c.facts.Registers) && !c.facts.Registers.StackArguments && c.xmmArguments != 0 && fpReturnRegName(c.facts.Registers) != "" &&
 		!c.knownInternal[calleeName] && c.calleeMayTakeFloatArgs(calleeName) {
 		maxFP := -1
 		for i := 0; i < 8; i++ {
@@ -3118,7 +3164,7 @@ func (c *converter) callResultConsumedAsFP(calleeName string) (core.ValueType, b
 				continue
 			}
 			canon := c.registerView(inst.Operands[0].Name, inst.Operands[0].Type.Bits).canonical
-			if canon == fpRet && inst.Operands[0].Type.Kind == core.TypeFloat {
+			if isFPReturnReg(c.facts.Registers, canon) && inst.Operands[0].Type.Kind == core.TypeFloat {
 				bits := inst.Operands[0].Type.Bits
 				if bits != 32 && bits != 64 {
 					bits = 64
@@ -3133,7 +3179,7 @@ func (c *converter) callResultConsumedAsFP(calleeName string) (core.ValueType, b
 				continue
 			}
 			canon := c.registerView(inst.Operands[0].Name, inst.Operands[0].Type.Bits).canonical
-			if canon == fpRet || (retCanon != "" && canon == retCanon) {
+			if isFPReturnReg(c.facts.Registers, canon) || (retCanon != "" && canon == retCanon) {
 				return core.ValueType{}, false
 			}
 		}
@@ -3176,6 +3222,16 @@ func knownCalleeMinArgs(name string) int {
 	}
 	if def, ok := lookupExternalDef(name); ok && len(def.Params) > 0 {
 		return len(def.Params)
+	}
+	if strings.HasPrefix(name, "_Z") || strings.HasPrefix(name, "__Z") {
+		if count, simpleABI, ok := symbol.ExplicitParameterCount(name); ok && simpleABI {
+			if symbol.IsConstOrRefQualifiedMethod(name) {
+				count++
+			}
+			if count > 0 {
+				return count
+			}
+		}
 	}
 	return 0
 }
@@ -6659,10 +6715,21 @@ func analyzeFunctionFloatABI(fn core.Function, facts core.ArchFacts, pointer int
 	}
 	maxXMM := -1
 	var mixedMask uint8
-	for i := 0; i < 8; i++ {
-		if _, ok := entryFloat[fpArgRegName(facts.Registers, i)]; ok {
-			maxXMM = i
-			mixedMask |= 1 << uint(i)
+	if isARM32RegisterModel(facts.Registers) {
+		for i := 0; i < 8; i++ {
+			_, hasS := entryFloat[fmt.Sprintf("s%d", i)]
+			_, hasD := entryFloat[fmt.Sprintf("d%d", i)]
+			if hasS || hasD {
+				maxXMM = i
+				mixedMask |= 1 << uint(i)
+			}
+		}
+	} else {
+		for i := 0; i < 8; i++ {
+			if _, ok := entryFloat[fpArgRegName(facts.Registers, i)]; ok {
+				maxXMM = i
+				mixedMask |= 1 << uint(i)
+			}
 		}
 	}
 	if maxXMM < 0 {
@@ -6708,7 +6775,7 @@ func analyzeFunctionReturnsFP(fn core.Function, facts core.ArchFacts) (core.Valu
 				continue
 			}
 			canon := registerViewFor(inst.Operands[0].Name, inst.Operands[0].Type.Bits, facts.Registers).canonical
-			if canon == fpRet && inst.Operands[0].Type.Kind == core.TypeFloat {
+			if isFPReturnReg(facts.Registers, canon) && inst.Operands[0].Type.Kind == core.TypeFloat {
 				sawFP = true
 				if fpType.Kind == "" {
 					fpType = inst.Operands[0].Type
@@ -7271,6 +7338,29 @@ func isFloatSSAType(typ ssa.Type) bool {
 	return typ.GetTypeKind() == ssa.NumberTypeKind && strings.HasPrefix(typ.String(), "f")
 }
 
+func isARM32RegisterModel(model core.RegisterModel) bool {
+	return model.Naming == core.RegisterNamingPlain && model.Width == 32 &&
+		model.Return == "r0" && len(model.Arguments) == 4 && model.Arguments[0] == "r0"
+}
+
+func parseNumberedReg(name string, prefix byte, maxIdx int) (int, bool) {
+	if len(name) < 2 || len(name) > 3 || name[0] != prefix {
+		return 0, false
+	}
+	idx := 0
+	for i := 1; i < len(name); i++ {
+		ch := name[i]
+		if ch < '0' || ch > '9' {
+			return 0, false
+		}
+		idx = idx*10 + int(ch-'0')
+	}
+	if idx > maxIdx || (len(name) == 3 && name[1] == '0') {
+		return 0, false
+	}
+	return idx, true
+}
+
 func fpReturnRegName(model core.RegisterModel) string {
 	switch model.Naming {
 	case core.RegisterNamingX86:
@@ -7281,13 +7371,40 @@ func fpReturnRegName(model core.RegisterModel) string {
 	case core.RegisterNamingAArch64:
 		return "d0"
 	default:
+		if isARM32RegisterModel(model) {
+			return "s0"
+		}
 		return ""
 	}
+}
+
+func isFPReturnReg(model core.RegisterModel, canonical string) bool {
+	if canonical == "" {
+		return false
+	}
+	if isARM32RegisterModel(model) {
+		return canonical == "s0" || canonical == "d0"
+	}
+	fpRet := fpReturnRegName(model)
+	return fpRet != "" && canonical == fpRet
+}
+
+func fpReturnRegNameForType(model core.RegisterModel, typ core.ValueType) string {
+	if isARM32RegisterModel(model) {
+		if typ.Bits == 64 {
+			return "d0"
+		}
+		return "s0"
+	}
+	return fpReturnRegName(model)
 }
 
 func fpArgRegName(model core.RegisterModel, idx int) string {
 	if model.Naming == core.RegisterNamingAArch64 {
 		return fmt.Sprintf("d%d", idx)
+	}
+	if isARM32RegisterModel(model) {
+		return fmt.Sprintf("s%d", idx)
 	}
 	return xmmRegName(idx)
 }
@@ -7301,6 +7418,15 @@ func fpArgRegIndex(model core.RegisterModel, canonical string) (int, bool) {
 	case core.RegisterNamingAArch64:
 		if len(canonical) == 2 && canonical[0] == 'd' && canonical[1] >= '0' && canonical[1] <= '7' {
 			return int(canonical[1] - '0'), true
+		}
+	default:
+		if isARM32RegisterModel(model) {
+			if idx, ok := parseNumberedReg(canonical, 's', 7); ok {
+				return idx, true
+			}
+			if idx, ok := parseNumberedReg(canonical, 'd', 7); ok {
+				return idx, true
+			}
 		}
 	}
 	return 0, false
@@ -7379,7 +7505,7 @@ func (c *converter) initialBlockRetLive(blockID core.BlockID) retLiveness {
 	preds := c.predsOf[blockID]
 	if len(preds) == 0 {
 		if c.hasFPArg0 {
-			return retLiveness{xmm0IsFloat: true, xmm0Unread: true, lastIsFP: true}
+			return retLiveness{xmm0IsFloat: true, xmm0Unread: true, lastIsFP: true, fpReg: c.hasFPArg0Reg}
 		}
 		return retLiveness{}
 	}
@@ -7400,6 +7526,9 @@ func (c *converter) initialBlockRetLive(blockID core.BlockID) retLiveness {
 		merged.xmm0IsFloat = merged.xmm0IsFloat || p.xmm0IsFloat
 		merged.xmm0Unread = merged.xmm0Unread || p.xmm0Unread
 		merged.raxUnread = merged.raxUnread || p.raxUnread
+		if merged.fpReg == "" && p.fpReg != "" {
+			merged.fpReg = p.fpReg
+		}
 		allLastFP = allLastFP && p.lastIsFP
 	}
 	if saw {

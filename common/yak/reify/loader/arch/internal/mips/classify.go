@@ -61,7 +61,8 @@ func isTerminator(name string) bool {
 func isSystemLike(name string) bool {
 	switch name {
 	case "sync", "eret", "di", "ei", "cache", "pref", "nop", "ssnop", "ehb",
-		"syscall", "break", "sdbbp", "teq", "tne", "tlt", "tltu", "tge", "tgeu":
+		"syscall", "break", "sdbbp", "teq", "tne", "tlt", "tltu", "tge", "tgeu",
+		"mfc0", "mtc0", "dmfc0", "dmtc0", "mfc2", "mtc2", "dmfc2", "dmtc2":
 		return true
 	}
 	return false

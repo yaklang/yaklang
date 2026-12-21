@@ -76,6 +76,10 @@ const (
 	kindAdd
 	kindAddI
 	kindSub
+	kindAddX
+	kindSubX
+	kindNeg
+	kindAbs
 	kindMul
 	kindAnd
 	kindOr
@@ -262,13 +266,36 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 				d.kind, d.mnemonic, d.rd, d.rs, d.rt = kindXor, "xor", r, s, t
 				d.text = fmt.Sprintf("xor %s, %s, %s", regName(r), regName(s), regName(t))
 				return d, nil
+			case 0x6:
+				if s == 0 {
+					d.kind, d.mnemonic, d.rd, d.rs = kindNeg, "neg", r, t
+					d.text = fmt.Sprintf("neg %s, %s", regName(r), regName(t))
+					return d, nil
+				}
+				if s == 1 {
+					d.kind, d.mnemonic, d.rd, d.rs = kindAbs, "abs", r, t
+					d.text = fmt.Sprintf("abs %s, %s", regName(r), regName(t))
+					return d, nil
+				}
 			case 0x8:
 				d.kind, d.mnemonic, d.rd, d.rs, d.rt = kindAdd, "add", r, s, t
 				d.text = fmt.Sprintf("add %s, %s, %s", regName(r), regName(s), regName(t))
 				return d, nil
+			case 0x9, 0xa, 0xb:
+				sh := int64(op2 - 0x8)
+				mn := fmt.Sprintf("addx%d", 1<<sh)
+				d.kind, d.mnemonic, d.rd, d.rs, d.rt, d.imm = kindAddX, mn, r, s, t, sh
+				d.text = fmt.Sprintf("%s %s, %s, %s", mn, regName(r), regName(s), regName(t))
+				return d, nil
 			case 0xc:
 				d.kind, d.mnemonic, d.rd, d.rs, d.rt = kindSub, "sub", r, s, t
 				d.text = fmt.Sprintf("sub %s, %s, %s", regName(r), regName(s), regName(t))
+				return d, nil
+			case 0xd, 0xe, 0xf:
+				sh := int64(op2 - 0xc)
+				mn := fmt.Sprintf("subx%d", 1<<sh)
+				d.kind, d.mnemonic, d.rd, d.rs, d.rt, d.imm = kindSubX, mn, r, s, t, sh
+				d.text = fmt.Sprintf("%s %s, %s, %s", mn, regName(r), regName(s), regName(t))
 				return d, nil
 			}
 		}
@@ -537,6 +564,19 @@ func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.Parse
 				b.WriteReg(regName(ins.rd), b.Bin(core.OpAdd, b.ReadReg(regName(ins.rs), 32), b.ConstInt(ins.imm)))
 			case kindSub:
 				b.WriteReg(regName(ins.rd), b.Bin(core.OpSub, b.ReadReg(regName(ins.rs), 32), b.ReadReg(regName(ins.rt), 32)))
+			case kindAddX:
+				scaled := b.Bin(core.OpShl, b.ReadReg(regName(ins.rs), 32), b.ConstInt(ins.imm))
+				b.WriteReg(regName(ins.rd), b.Bin(core.OpAdd, scaled, b.ReadReg(regName(ins.rt), 32)))
+			case kindSubX:
+				scaled := b.Bin(core.OpShl, b.ReadReg(regName(ins.rs), 32), b.ConstInt(ins.imm))
+				b.WriteReg(regName(ins.rd), b.Bin(core.OpSub, scaled, b.ReadReg(regName(ins.rt), 32)))
+			case kindNeg:
+				b.WriteReg(regName(ins.rd), b.Unary(core.OpNeg, b.ReadReg(regName(ins.rs), 32)))
+			case kindAbs:
+				v := b.ReadReg(regName(ins.rs), 32)
+				neg := b.Unary(core.OpNeg, v)
+				isNeg := b.Compare(irbuild.CmpSLT, v, b.Const(0, 32))
+				b.WriteReg(regName(ins.rd), b.Select(isNeg, neg, v))
 			case kindMul:
 				b.WriteReg(regName(ins.rd), b.Bin(core.OpMul, b.ReadReg(regName(ins.rs), 32), b.ReadReg(regName(ins.rt), 32)))
 			case kindAnd:

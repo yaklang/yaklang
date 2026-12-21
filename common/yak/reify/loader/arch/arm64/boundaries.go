@@ -642,9 +642,66 @@ func (s *boundaryScanner) scanGap(start, end uint64) {
 			address += 4
 			continue
 		}
+		if afterBoundary && hasRaw && raw != 0 && s.isARM64LeafCandidate(address, end) {
+			s.add(address, 0, "", core.BoundaryScan, priorityScan)
+			afterBoundary = false
+			address += 4
+			continue
+		}
 		afterBoundary = isARM64BoundaryTerminator(inst)
 		address += 4
 	}
+}
+
+func (s *boundaryScanner) isARM64LeafCandidate(address, end uint64) bool {
+	nonNop := 0
+	for i := uint64(0); i < 32; i++ {
+		cur := address + i*4
+		if cur+4 > end {
+			return false
+		}
+		raw, okRaw := s.rawWord(cur)
+		if !okRaw || raw == 0 {
+			return false
+		}
+		if raw>>16 == 0 {
+			return false
+		}
+		inst, ok := s.decode(cur)
+		if !ok {
+			return false
+		}
+		switch inst.Op {
+		case arm64asm.BRK, arm64asm.HLT:
+			return false
+		case arm64asm.NOP:
+			continue
+		case arm64asm.RET:
+			return nonNop > 0
+		case arm64asm.B:
+			isCond := false
+			if len(inst.Args) > 0 {
+				_, isCond = inst.Args[0].(arm64asm.Cond)
+			}
+			target, okT := branchTarget(inst, cur)
+			if !okT || s.regionFor(target) == nil {
+				return false
+			}
+			if !isCond {
+				return nonNop > 0 || target != cur
+			}
+			nonNop++
+		case arm64asm.CBZ, arm64asm.CBNZ, arm64asm.TBZ, arm64asm.TBNZ:
+			target, okT := branchTarget(inst, cur)
+			if !okT || s.regionFor(target) == nil {
+				return false
+			}
+			nonNop++
+		default:
+			nonNop++
+		}
+	}
+	return false
 }
 
 func isARM64BoundaryTerminator(inst arm64asm.Inst) bool {

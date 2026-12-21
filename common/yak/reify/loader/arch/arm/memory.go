@@ -380,16 +380,32 @@ func (l *lifter) branchOrCall(ins instruction) {
 	code := condition(ins.inst.Op)
 	if code != "al" && code != "nv" {
 		conditionValue := l.condition(ins, code)
-		targets := []core.BlockID{}
-		if block, ok := l.blockIDs[target]; ok {
-			targets = append(targets, block)
-		}
+		trueBlock, hasTrue := l.blockIDs[target]
 		next := ins.address + uint64(ins.size)
-		if block, ok := l.blockIDs[next]; ok && !containsBlock(targets, block) {
-			targets = append(targets, block)
-		}
+		falseBlock, hasFalse := l.blockIDs[next]
+		targets := []core.BlockID{}
 		effects := core.EffectNone
-		if len(targets) == 0 {
+		switch {
+		case hasTrue && hasFalse:
+			targets = []core.BlockID{trueBlock, falseBlock}
+		case !hasTrue && hasFalse:
+			tailID := l.allocBlockID()
+			l.extraBlocks = append(l.extraBlocks, core.Block{
+				ID:      tailID,
+				Address: ins.address,
+				Instructions: []core.Instruction{{
+					Kind:     core.OpJump,
+					Operands: []core.Operand{pointerOperand(target)},
+					Effects:  core.EffectUnknown,
+					Address:  ins.address,
+					Size:     uint32(ins.size),
+				}},
+			})
+			targets = []core.BlockID{tailID, falseBlock}
+		case hasTrue:
+			targets = []core.BlockID{trueBlock}
+			effects = core.EffectUnknown
+		default:
 			effects = core.EffectUnknown
 		}
 		l.emit(core.OpBranch, []core.Operand{l.value(conditionValue)}, nil, targets, effects, ins.address)

@@ -559,8 +559,24 @@ func (l *lifter) lift(ins instruction) {
 		l.jump(ins)
 	case x86asm.CALL:
 		l.call(ins)
-	case x86asm.RET:
+	case x86asm.LCALL:
+		operands := []core.Operand{symbolOperand("x86.lcall")}
+		for _, arg := range args(ins) {
+			if op, ok := l.rawOperand(ins, arg); ok {
+				operands = append(operands, op)
+			}
+		}
+		l.emit(core.OpIntrinsic, operands, nil, nil, core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
+	case x86asm.RET, x86asm.LRET:
 		l.emit(core.OpReturn, nil, nil, nil, core.EffectMayTrap|core.EffectUnknown, ins.address)
+	case x86asm.BOUND:
+		operands := []core.Operand{symbolOperand("x86.bound")}
+		for _, arg := range args(ins) {
+			if op, ok := l.rawOperand(ins, arg); ok {
+				operands = append(operands, op)
+			}
+		}
+		l.emit(core.OpIntrinsic, operands, nil, nil, core.EffectMayTrap, ins.address)
 	case x86asm.SYSCALL:
 		if l.profile.Bits == 64 {
 			nr := l.readRegister(ins.address, "rax", 64)
@@ -643,6 +659,25 @@ func (l *lifter) move(ins instruction) {
 	args := args(ins)
 	if len(args) == 2 && (isSegmentRegister(args[0]) || isSegmentRegister(args[1])) {
 		l.segmentMove(ins, args)
+		return
+	}
+	if len(args) == 2 && (isControlOrDebugRegister(args[0]) || isControlOrDebugRegister(args[1])) {
+		dstName, dstIsReg := specialRegName(args[0])
+		srcName, srcIsReg := specialRegName(args[1])
+		bits := l.profile.Bits
+		if dstIsReg {
+			if val, ok := l.readSource(ins, args[1], bits); ok {
+				l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("x86.mov." + dstName), l.value(val)}, nil, nil, core.EffectWriteRegister|core.EffectUnknown, ins.address)
+				return
+			}
+		} else if srcIsReg {
+			res := l.operation(ins, core.OpIntrinsic, []core.Operand{symbolOperand("x86.mov." + srcName)}, bits, core.EffectReadRegister|core.EffectUnknown)
+			if dst, ok := l.place(ins, args[0], bits); ok {
+				l.writePlace(ins, dst, res)
+				return
+			}
+		}
+		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("x86.mov.sys")}, nil, nil, core.EffectReadRegister|core.EffectWriteRegister|core.EffectUnknown, ins.address)
 		return
 	}
 	if len(args) != 2 || !isMovable(args[0]) || !isSource(args[1]) {

@@ -116,7 +116,8 @@ func isTerminatorInst(inst riscv64asm.Inst) bool {
 func isSystemLike(name string) bool {
 	switch name {
 	case "ecall", "ebreak", "mret", "sret", "uret", "wfi", "fence", "fence.i", "fence.tso",
-		"sfence.vma", "pause":
+		"sfence.vma", "pause",
+		"csrrw", "csrrs", "csrrc", "csrrwi", "csrrsi", "csrrci":
 		return true
 	}
 	return false
