@@ -133,6 +133,56 @@ jobs:
         run: |
           echo "::group::Finding latest Yak version"
           
+          echo "=== [TMP DEBUG] DNS ==="
+          (dig aliyun-oss.yaklang.com +noall +answer || true)
+          (getent hosts aliyun-oss.yaklang.com || true)
+          echo "=== [TMP DEBUG] RAW curl -sS -L ==="
+          (curl -sS -L -D /tmp/av_raw.hdr -o /tmp/av_raw.bin -w "http_code=%{http_code} remote_ip=%{remote_ip} size_download=%{size_download} content_type=%{content_type} http_version=%{http_version}\n" "https://aliyun-oss.yaklang.com/yak/version-info/active_versions.txt" || true)
+          (cat /tmp/av_raw.hdr || true)
+          (file /tmp/av_raw.bin || true)
+          (head -c 160 /tmp/av_raw.bin | od -Ax -tx1z || true)
+          python3 -c '
+          import gzip, pathlib
+          b = pathlib.Path("/tmp/av_raw.bin").read_bytes()
+          non_ascii = [(i, hex(x)) for i, x in enumerate(b) if x >= 128 or (x < 32 and x not in (9, 10, 13))]
+          print(f"len={len(b)} nul_count={b.count(0)} non_ascii_count={len(non_ascii)} magic={b[:4].hex()}")
+          print("first_10_non_ascii:", non_ascii[:10])
+          print("repr_300:", repr(b[:300]))
+          try:
+              d = gzip.decompress(b)
+              print(f"gzip_ok len={len(d)} head={repr(d[:200])}")
+          except Exception as e:
+              print(f"gzip_err: {e}")
+          idx = b.find(b"\n")
+          if idx != -1:
+              try:
+                  d2 = gzip.decompress(b[idx+1:])
+                  print(f"gzip_after_nl_ok len={len(d2)} head={repr(d2[:200])}")
+              except Exception as e:
+                  print(f"gzip_after_nl_err: {e}")
+          ' || true
+          echo "=== [TMP DEBUG] curl --compressed ==="
+          (curl -sS -L --compressed -D /tmp/av_comp.hdr -o /tmp/av_comp.bin -w "http_code=%{http_code} remote_ip=%{remote_ip} size_download=%{size_download} content_type=%{content_type} http_version=%{http_version}\n" "https://aliyun-oss.yaklang.com/yak/version-info/active_versions.txt" || true)
+          (cat /tmp/av_comp.hdr || true)
+          python3 -c '
+          import pathlib
+          b = pathlib.Path("/tmp/av_comp.bin").read_bytes()
+          print(f"comp len={len(b)} magic={b[:4].hex()} repr_200={repr(b[:200])}")
+          ' || true
+          echo "=== [TMP DEBUG] curl --http1.1 ==="
+          (curl -sS -L --http1.1 -D /tmp/av_h1.hdr -o /tmp/av_h1.bin -w "http_code=%{http_code} remote_ip=%{remote_ip} size_download=%{size_download} content_type=%{content_type} http_version=%{http_version}\n" "https://aliyun-oss.yaklang.com/yak/version-info/active_versions.txt" || true)
+          (cat /tmp/av_h1.hdr || true)
+          python3 -c '
+          import pathlib
+          b = pathlib.Path("/tmp/av_h1.bin").read_bytes()
+          print(f"h1 len={len(b)} magic={b[:4].hex()} repr_200={repr(b[:200])}")
+          ' || true
+          echo "=== [TMP DEBUG] history_versions.txt ==="
+          (curl -sS -L -D /tmp/hv_raw.hdr -o /tmp/hv_raw.bin -w "http_code=%{http_code} remote_ip=%{remote_ip} size_download=%{size_download} content_type=%{content_type} http_version=%{http_version}\n" "https://aliyun-oss.yaklang.com/yak/version-info/history_versions.txt" || true)
+          (cat /tmp/hv_raw.hdr || true)
+          (head -c 32 /tmp/hv_raw.bin | od -Ax -tx1z || true)
+          echo "=== [TMP DEBUG] END ==="
+          
           # 使用脚本获取合适的版本（匹配所有 alpha / beta 版本，排除 -yakit- 和 -irify-）
           SELECTED_VERSION=$(bash ./scripts/get-yak-version.sh --pattern 'alpha|beta')
           
