@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/yaklang/go-llvm"
 	"github.com/yaklang/yaklang/common/yak/ssa"
@@ -819,16 +820,35 @@ func (c *Compiler) capturedCellForPhi(phi *ssa.Phi) llvm.Value {
 	return llvm.Value{}
 }
 
+func isSSAMemberCellName(name string) bool {
+	if len(name) < 4 || name[0] != '#' {
+		return false
+	}
+	dot := strings.IndexByte(name, '.')
+	if dot <= 1 || dot+1 >= len(name) {
+		return false
+	}
+	for i := 1; i < dot; i++ {
+		if name[i] < '0' || name[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 func (c *Compiler) capturedCellPointer(val ssa.Value) llvm.Value {
 	if c == nil || val == nil {
 		return llvm.Value{}
 	}
-	// Side effects are observations of writes a closure or callee already
-	// performed. A side effect named like a captured member (`#94.program_name`)
-	// must be resolved through its container/closure slot; loading a capture
-	// cell created for the initial field value returns the stale pre-call word.
-	if _, isSideEffect := val.(*ssa.SideEffect); isSideEffect {
-		return llvm.Value{}
+	// A side effect named after a member cell (`#94.program_name`) must be
+	// resolved through its container/closure slot. Loading a capture cell that
+	// was created for the initial field value returns the stale pre-call word.
+	// Scalar side effects (e.g. `count` updated by an async closure) still live
+	// in their capture cell and must keep resolving through it.
+	if se, isSideEffect := val.(*ssa.SideEffect); isSideEffect {
+		if isSSAMemberCellName(val.GetName()) || isSSAMemberCellName(se.GetVerboseName()) {
+			return llvm.Value{}
+		}
 	}
 	// A nested literal can inherit its parent's display name (`params.info`
 	// is also named "params") without binding that variable. Only a real
