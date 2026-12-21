@@ -436,7 +436,7 @@ func (l *lifter) shift(ins instruction) {
 // whose result is a plain value, for example CLZ or REV.
 func (l *lifter) intrinsicValue(ins instruction, name string) {
 	a := args(ins)
-	if len(a) != 2 && len(a) != 3 {
+	if len(a) < 2 || len(a) > 4 {
 		l.unsupported(ins)
 		return
 	}
@@ -761,19 +761,37 @@ func (l *lifter) statusRegister(ins instruction) {
 		l.unsupported(ins)
 		return
 	}
-	destination, bits, destinationOK := argRegister(arguments[0])
-	source, sourceBits, sourceOK := argRegister(arguments[1])
-	if !destinationOK || !sourceOK {
-		l.unsupported(ins)
-		return
-	}
 	if baseOp(ins.inst.Op) == armasm.MRS {
-		value := l.readRegister(ins.address, source, sourceBits)
+		destination, bits, destinationOK := argRegister(arguments[0])
+		if !destinationOK {
+			l.unsupported(ins)
+			return
+		}
+		if source, sourceBits, sourceOK := argRegister(arguments[1]); sourceOK {
+			value := l.readRegister(ins.address, source, sourceBits)
+			l.writeRegister(ins.address, destination, bits, value)
+			return
+		}
+		value := l.operation(ins, core.OpIntrinsic, []core.Operand{symbolOperand("arm.mrs")}, bits, core.EffectReadRegister|core.EffectUnknown)
 		l.writeRegister(ins.address, destination, bits, value)
 		return
 	}
-	value := l.readRegister(ins.address, source, sourceBits)
-	l.writeRegister(ins.address, destination, bits, value)
+	// MSR accepts either a register or an immediate source, and its destination
+	// may be a masked PSR descriptor (e.g. APSR_nzcvq / CPSR_cxsf).
+	var src core.ValueID
+	if source, sourceBits, sourceOK := argRegister(arguments[1]); sourceOK {
+		src = l.readRegister(ins.address, source, sourceBits)
+	} else if immVal, immOK := immediateValue(arguments[1]); immOK {
+		src = l.constant(ins.address, immVal, 32)
+	} else {
+		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("arm.msr")}, nil, nil, core.EffectWriteRegister|core.EffectUnknown, ins.address)
+		return
+	}
+	if destination, bits, destinationOK := argRegister(arguments[0]); destinationOK {
+		l.writeRegister(ins.address, destination, bits, src)
+		return
+	}
+	l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("arm.msr"), l.value(src)}, nil, nil, core.EffectWriteRegister|core.EffectUnknown, ins.address)
 }
 
 // exclusiveStore lifts STREX, STREXB, STREXH and STREXD. The first operand

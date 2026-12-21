@@ -245,6 +245,10 @@ func decodeCoprocessorTransfer(raw uint32) (*systemRegisterTransfer, bool) {
 	if raw&0x10 == 0 {
 		return nil, false
 	}
+	// Unconditional space with coprocessor 8 encodes ARMv8.2 FP16 VFMAL/VFMSL indexed.
+	if raw>>28 == 0x0f && raw&0x00000f00 == 0x00000800 {
+		return nil, false
+	}
 	read := raw&0x00100000 != 0
 	transfer := &systemRegisterTransfer{
 		coprocessor: uint8(raw >> 8 & 0x0f),

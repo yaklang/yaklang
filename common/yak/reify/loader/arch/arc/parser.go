@@ -93,6 +93,7 @@ type decodedInsn struct {
 	opcode   core.Opcode
 	cond     irbuild.CompareKind
 	hasCond  bool
+	limmBase bool
 	width    uint16
 }
 
@@ -611,6 +612,19 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 		case 3:
 			mn += ".as"
 		}
+		if b == 62 {
+			if len(buf) < 8 {
+				return decodedInsn{}, fmt.Errorf("truncated arc LIMM load at 0x%x", addr)
+			}
+			lh0 := binary.LittleEndian.Uint16(buf[4:6])
+			lh1 := binary.LittleEndian.Uint16(buf[6:8])
+			limmVal := int64(int32((uint32(lh0) << 16) | uint32(lh1)))
+			d.size = 8
+			d.raw = append([]byte(nil), buf[:8]...)
+			d.kind, d.mnemonic, d.rd, d.imm, d.limmBase, d.width = kindLoad, mn, a&31, limmVal, true, width
+			d.text = fmt.Sprintf("%s %s, [%d]", mn, rName(d.rd), uint32(limmVal))
+			return d, nil
+		}
 		d.kind, d.mnemonic, d.rd, d.rs, d.imm, d.width = kindLoad, mn, a&31, b&31, s9, width
 		d.text = fmt.Sprintf("%s %s, [%s, %d]", mn, rName(d.rd), rName(d.rs), s9)
 		return d, nil
@@ -636,6 +650,19 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 		case 3:
 			mn += ".as"
 		}
+		if b == 62 {
+			if len(buf) < 8 {
+				return decodedInsn{}, fmt.Errorf("truncated arc LIMM store at 0x%x", addr)
+			}
+			lh0 := binary.LittleEndian.Uint16(buf[4:6])
+			lh1 := binary.LittleEndian.Uint16(buf[6:8])
+			limmVal := int64(int32((uint32(lh0) << 16) | uint32(lh1)))
+			d.size = 8
+			d.raw = append([]byte(nil), buf[:8]...)
+			d.kind, d.mnemonic, d.rt, d.imm, d.limmBase, d.width = kindStore, mn, c&31, limmVal, true, width
+			d.text = fmt.Sprintf("%s %s, [%d]", mn, rName(d.rt), uint32(limmVal))
+			return d, nil
+		}
 		d.kind, d.mnemonic, d.rt, d.rs, d.imm, d.width = kindStore, mn, c&31, b&31, s9, width
 		d.text = fmt.Sprintf("%s %s, [%s, %d]", mn, rName(d.rt), rName(d.rs), s9)
 		return d, nil
@@ -658,6 +685,11 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 			d.raw = append([]byte(nil), buf[:8]...)
 		}
 		if sub == 0x20 {
+			if hasLimm {
+				d.kind, d.mnemonic, d.imm, d.limmBase = kindJ, "j", limmVal, true
+				d.text = fmt.Sprintf("j %d", uint32(limmVal))
+				return d, nil
+			}
 			d.kind, d.mnemonic, d.rs = kindJ, "j", c&31
 			d.text = fmt.Sprintf("j [%s]", rName(d.rs))
 			return d, nil
@@ -803,6 +835,11 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 				mn = "fls"
 			case 0x12:
 				mn = "ffs"
+			case 0x13:
+				mn = "fls"
+			}
+			if (w & (1 << 15)) != 0 {
+				mn += ".f"
 			}
 			d.kind, d.mnemonic, d.rd, d.rs = kindIntrinsic, mn, b&31, c&31
 			d.text = fmt.Sprintf("%s %s, %s", mn, rName(d.rd), rName(d.rs))
@@ -881,6 +918,22 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 		case 0x03:
 			d.kind, d.mnemonic, d.rd, d.rs, d.rt = kindIntrinsic, "ror", a&31, b&31, c&31
 			d.text = fmt.Sprintf("ror %s, %s, %s", rName(d.rd), rName(d.rs), rName(d.rt))
+			return d, nil
+		case 0x2f: // ARCv2 extension single-operand ops (ffs / fls / fls.f)
+			sop := a & 0x3f
+			switch sop {
+			case 0x11, 0x13:
+				mn = "fls"
+			case 0x12:
+				mn = "ffs"
+			default:
+				mn = "ext_sop"
+			}
+			if (w & (1 << 15)) != 0 {
+				mn += ".f"
+			}
+			d.kind, d.mnemonic, d.rd, d.rs = kindIntrinsic, mn, b&31, c&31
+			d.text = fmt.Sprintf("%s %s, %s", mn, rName(d.rd), rName(d.rs))
 			return d, nil
 		}
 		if mn != "" {
@@ -1034,10 +1087,20 @@ func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.Parse
 				b.WriteReg("status_lhs", b.ReadReg(rName(ins.rs), 32))
 				b.WriteReg("status_rhs", b.ConstInt(ins.imm))
 			case kindLoad:
-				ea := b.Bin(core.OpAdd, b.ReadReg(rName(ins.rs), 32), b.ConstInt(ins.imm))
+				var ea core.Value
+				if ins.limmBase {
+					ea = b.Const(uint64(uint32(ins.imm)), 32)
+				} else {
+					ea = b.Bin(core.OpAdd, b.ReadReg(rName(ins.rs), 32), b.ConstInt(ins.imm))
+				}
 				b.WriteReg(rName(ins.rd), b.Load(ea, ins.width))
 			case kindStore:
-				ea := b.Bin(core.OpAdd, b.ReadReg(rName(ins.rs), 32), b.ConstInt(ins.imm))
+				var ea core.Value
+				if ins.limmBase {
+					ea = b.Const(uint64(uint32(ins.imm)), 32)
+				} else {
+					ea = b.Bin(core.OpAdd, b.ReadReg(rName(ins.rs), 32), b.ConstInt(ins.imm))
+				}
 				b.Store(ea, b.ReadReg(rName(ins.rt), 32), ins.width)
 			case kindBL:
 				if rel, ok := irbuild.RelocAt(request.Relocations, ins.addr, uint32(ins.size)); ok && rel.Symbol != "" {
@@ -1048,10 +1111,17 @@ func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.Parse
 			case kindJL:
 				b.CallVal(b.ReadReg(rName(ins.rs), 32))
 			case kindJ:
-				if ins.rs == 31 {
+				if ins.limmBase {
+					target := uint64(uint32(ins.imm))
+					if dstBID, ok := blockIDs[target]; ok {
+						b.Jump(dstBID)
+					} else {
+						b.JumpAddr(target)
+					}
+				} else if ins.rs == 31 {
 					b.Return("r0")
 				} else {
-					b.Trap("arc.indirect-jump")
+					b.JumpIndirect(b.ReadReg(rName(ins.rs), 32))
 				}
 			case kindB:
 				if dstBID, ok := blockIDs[ins.target]; ok {

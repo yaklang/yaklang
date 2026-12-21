@@ -292,6 +292,21 @@ func (l *lifter) scalarFPMove(ins instruction, bits uint16) bool {
 		return false
 	}
 	if dstName, _, ok := l.vectorRegisterOperand(a[0]); ok {
+		if srcName, _, okSrcReg := l.vectorRegisterOperand(a[1]); okSrcReg {
+			srcVal := l.readFloatRegister(ins.address, srcName, bits)
+			sym := "fp.mov_low64"
+			if bits == 32 {
+				sym = "fp.mov_low32"
+			}
+			res := l.newValue(core.TypeFloat, bits)
+			l.emit(core.OpIntrinsic, []core.Operand{
+				symbolOperand(sym),
+				{Kind: core.OperandRegister, Name: dstName, Type: core.ValueType{Kind: core.TypeFloat, Bits: bits}},
+				l.value(srcVal),
+			}, []core.Value{res}, nil, core.EffectNone, ins.address)
+			l.writeFloatRegister(ins.address, dstName, bits, res.ID)
+			return true
+		}
 		val, okSrc := l.readScalarFPSource(ins, a[1], bits)
 		if !okSrc {
 			return false

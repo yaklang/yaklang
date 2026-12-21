@@ -76,3 +76,41 @@ func TestAnalyzeRawDiamondPhiDAGLinearTime(t *testing.T) {
 		t.Fatalf("cyclic diamond phi DAG resolved to %+v, want non-failed fallback", cyclicInfo)
 	}
 }
+
+func TestEvalConstIntDeepXorChainLinearTime(t *testing.T) {
+	cfg, err := ssaconfig.New(ssaconfig.ModeSSACompile, ssaconfig.WithSetProgramName("const-xor-perf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prog := ssa.NewProgram(cfg, ssa.ProgramCacheMemory, ssa.Application, &filesys.LocalFs{}, "", 0)
+	defer prog.Cache.CloseWithoutSave()
+
+	fn := prog.NewFunction("xor_chain")
+	b := fn.GetOrCreateBuilder()
+	seed := ssa.NewParam("seed", false, b)
+	shiftAmt := b.EmitConstInst(int64(3))
+	cur := ssa.Value(seed)
+	for i := 0; i < 40; i++ {
+		sh := b.EmitBinOp(ssa.OpShl, cur, shiftAmt)
+		cur = b.EmitBinOp(ssa.OpXor, cur, sh)
+	}
+	b.EmitReturn([]ssa.Value{cur})
+	fn.Finish()
+
+	emitter := &ssaEmitter{
+		p:          &platform{bits: 32, pointerSize: 4},
+		fn:         fn,
+		paramNames: map[int64]string{seed.GetId(): "seed"},
+		valueNames: make(map[int64]string),
+		valueTypes: make(map[int64]*CType),
+	}
+	start := time.Now()
+	_, ok := emitter.evalConstInt(cur, 0)
+	elapsed := time.Since(start)
+	if ok {
+		t.Fatalf("expected non-constant xor chain to return ok=false")
+	}
+	if elapsed > 50*time.Millisecond {
+		t.Fatalf("evalConstInt took %v on 40-level xor chain (expected < 50ms)", elapsed)
+	}
+}

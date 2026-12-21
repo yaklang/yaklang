@@ -129,6 +129,53 @@ func decodeNEONData(raw uint32) (string, string, []armasm.Arg) {
 	}
 	elem := [4]string{"8", "16", "32", "64"}[size]
 
+	// ARMv8 Cryptography Extension (AES / SHA1 / SHA256) and VMULL.P64.
+	if raw&0xffbf0f20 == 0xf3b00300 {
+		ops := [4]string{"aese", "aesd", "aesmc", "aesimc"}
+		mn := ops[(raw>>6)&3]
+		qd := (((raw>>22)&1)<<4 | ((raw >> 12) & 0x0f)) >> 1
+		qm := (((raw>>5)&1)<<4 | (raw & 0x0f)) >> 1
+		return mn, fmt.Sprintf("%s.8 q%d, q%d", mn, qd, qm), nil
+	}
+	if raw&0xffbf0fd0 == 0xf3b902c0 {
+		qd := (((raw>>22)&1)<<4 | ((raw >> 12) & 0x0f)) >> 1
+		qm := (((raw>>5)&1)<<4 | (raw & 0x0f)) >> 1
+		return "sha1h", fmt.Sprintf("sha1h.32 q%d, q%d", qd, qm), nil
+	}
+	if raw&0xffbf0fd0 == 0xf3ba0380 {
+		qd := (((raw>>22)&1)<<4 | ((raw >> 12) & 0x0f)) >> 1
+		qm := (((raw>>5)&1)<<4 | (raw & 0x0f)) >> 1
+		return "sha1su1", fmt.Sprintf("sha1su1.32 q%d, q%d", qd, qm), nil
+	}
+	if raw&0xffbf0fd0 == 0xf3ba03c0 {
+		qd := (((raw>>22)&1)<<4 | ((raw >> 12) & 0x0f)) >> 1
+		qm := (((raw>>5)&1)<<4 | (raw & 0x0f)) >> 1
+		return "sha256su0", fmt.Sprintf("sha256su0.32 q%d, q%d", qd, qm), nil
+	}
+	if raw&0xff800f50 == 0xf2000c40 {
+		ops := [4]string{"sha1c", "sha1p", "sha1m", "sha1su0"}
+		mn := ops[(raw>>20)&3]
+		qd := (((raw>>22)&1)<<4 | ((raw >> 12) & 0x0f)) >> 1
+		qn := (((raw>>7)&1)<<4 | ((raw >> 16) & 0x0f)) >> 1
+		qm := (((raw>>5)&1)<<4 | (raw & 0x0f)) >> 1
+		return mn, fmt.Sprintf("%s.32 q%d, q%d, q%d", mn, qd, qn, qm), nil
+	}
+	if raw&0xff800f50 == 0xf3000c40 {
+		ops := [4]string{"sha256h", "sha256h2", "sha256su1", ""}
+		if mn := ops[(raw>>20)&3]; mn != "" {
+			qd := (((raw>>22)&1)<<4 | ((raw >> 12) & 0x0f)) >> 1
+			qn := (((raw>>7)&1)<<4 | ((raw >> 16) & 0x0f)) >> 1
+			qm := (((raw>>5)&1)<<4 | (raw & 0x0f)) >> 1
+			return mn, fmt.Sprintf("%s.32 q%d, q%d, q%d", mn, qd, qn, qm), nil
+		}
+	}
+	if raw&0xffb00f10 == 0xf2a00e00 {
+		qd := (((raw>>22)&1)<<4 | ((raw >> 12) & 0x0f)) >> 1
+		dn := ((raw>>7)&1)<<4 | ((raw >> 16) & 0x0f)
+		dm := ((raw>>5)&1)<<4 | (raw & 0x0f)
+		return "vmull", fmt.Sprintf("vmull.p64 q%d, d%d, d%d", qd, dn, dm), nil
+	}
+
 	// 1-reg modified immediate: 1111 001 i 1 D 000 imm3 Vd cmode 0 Q op 1 imm4
 	if raw&0x01b80090 == 0x00800010 {
 		cmode := (raw >> 8) & 0x0f
@@ -419,6 +466,68 @@ func decodeNEONData(raw uint32) (string, string, []armasm.Arg) {
 func decodeARMExt(raw uint32, address uint64) (instruction, bool) {
 	condIdx := raw >> 28
 	cond := armCondSuffix[condIdx]
+
+	// ARMv8.5-A Speculation Barrier (SB)
+	if raw == 0xf57ff070 {
+		return instruction{address: address, raw: raw, size: 4, text: "sb", opaque: "sb"}, true
+	}
+
+	// ARMv8 SEVL hint
+	if raw == 0xe320f005 {
+		return instruction{address: address, raw: raw, size: 4, text: "sevl", opaque: "sevl"}, true
+	}
+
+	// ARMv8 CRC32 / CRC32C ({B,H,W})
+	if raw&0x0f900df0 == 0x01000040 && ((raw>>21)&3) < 3 && condIdx != 0x0f {
+		sz := (raw >> 21) & 3
+		isC := (raw >> 9) & 1
+		mn := "crc32"
+		if isC != 0 {
+			mn += "c"
+		}
+		mn += [3]string{"b", "h", "w"}[sz]
+		rd := (raw >> 12) & 0x0f
+		rn := (raw >> 16) & 0x0f
+		rm := raw & 0x0f
+		return instruction{
+			address:    address,
+			raw:        raw,
+			size:       4,
+			text:       fmt.Sprintf("%s%s %s, %s, %s", mn, cond, armRegName(rd), armRegName(rn), armRegName(rm)),
+			opaque:     mn,
+			opaqueArgs: []armasm.Arg{armasm.Reg(rd), armasm.Reg(rn), armasm.Reg(rm)},
+		}, true
+	}
+
+	// ARMv8.2-A FP16 VFMAL / VFMSL (vector & indexed)
+	if raw&0xff600f00 == 0xfc200800 {
+		mn := "vfmal"
+		if raw&(1<<23) != 0 {
+			mn = "vfmsl"
+		}
+		qBit := (raw >> 6) & 1
+		vd := (((raw >> 22) & 1) << 4) | ((raw >> 12) & 0x0f)
+		vn := (raw >> 16) & 0x0f
+		vm := raw & 0x0f
+		if qBit != 0 {
+			return instruction{address: address, raw: raw, size: 4, text: fmt.Sprintf("%s.f16 q%d, d%d, d%d", mn, vd>>1, vn, vm), opaque: mn}, true
+		}
+		return instruction{address: address, raw: raw, size: 4, text: fmt.Sprintf("%s.f16 d%d, s%d, s%d", mn, vd, vn, vm), opaque: mn}, true
+	}
+	if raw&0xff600f10 == 0xfe000810 {
+		mn := "vfmal"
+		if raw&(1<<20) != 0 {
+			mn = "vfmsl"
+		}
+		qBit := (raw >> 6) & 1
+		vd := (((raw >> 22) & 1) << 4) | ((raw >> 12) & 0x0f)
+		vn := (raw >> 16) & 0x0f
+		vm := raw & 0x0f
+		if qBit != 0 {
+			return instruction{address: address, raw: raw, size: 4, text: fmt.Sprintf("%s.f16 q%d, d%d, d%d[0]", mn, vd>>1, vn, vm), opaque: mn}, true
+		}
+		return instruction{address: address, raw: raw, size: 4, text: fmt.Sprintf("%s.f16 d%d, s%d, s%d[0]", mn, vd, vn, vm), opaque: mn}, true
+	}
 
 	// MSR imm / HINT (A8.8.115 / A8.8.52)
 	if raw&0x0fb0f000 == 0x0320f000 && condIdx != 0x0f {
