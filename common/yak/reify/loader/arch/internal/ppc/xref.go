@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"golang.org/x/arch/ppc64/ppc64asm"
-
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 )
 
@@ -50,7 +48,7 @@ func ScanXrefs(ctx context.Context, profile Profile, request core.XrefRequest) (
 		return request.Targets[target]
 	}
 	formatBytes := func(rawBytes []byte) string {
-		inst, decodeErr := ppc64asm.Decode(rawBytes, order)
+		inst, decodeErr := safeDecode(rawBytes, order)
 		if decodeErr != nil || inst.Len <= 0 {
 			return fmt.Sprintf(".long 0x%08x", order.Uint32(rawBytes[:4]))
 		}

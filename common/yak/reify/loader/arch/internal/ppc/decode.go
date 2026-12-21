@@ -18,6 +18,7 @@ import (
 type instruction struct {
 	address uint64
 	raw     uint32
+	encoded [8]byte
 	size    int
 	inst    ppc64asm.Inst
 	// undefined marks a word the decoder rejected.
@@ -111,23 +112,51 @@ func decodeInstructions(ctx context.Context, profile Profile, request core.Parse
 			diagnostics.add("decode-error", fmt.Sprintf("short instruction at 0x%x", address))
 			break
 		}
-		inst, decodeErr := ppc64asm.Decode(window, order)
-		if decodeErr != nil || inst.Len <= 0 {
-			// A rejected word is data inside the code region: padding, a
-			// literal pool or a jump table.
-			raw := order.Uint32(window[:4])
-			result = append(result, instruction{address: address, raw: raw, size: 4, undefined: true})
+		raw := order.Uint32(window[:4])
+		if raw>>26 == 1 && len(window) < 8 {
+			var encoded [8]byte
+			copy(encoded[:], window[:4])
+			result = append(result, instruction{address: address, raw: raw, encoded: encoded, size: 4, undefined: true})
 			undecodable.Add(address, 4)
 			offset += 4
 			address += 4
 			continue
 		}
-		raw := order.Uint32(window[:4])
-		result = append(result, instruction{address: address, raw: raw, size: inst.Len, inst: inst})
+		inst, decodeErr := safeDecode(window, order)
+		if decodeErr != nil || inst.Len <= 0 || inst.Len > len(window) || inst.Len > 8 {
+			// A rejected word is data inside the code region: padding, a
+			// literal pool or a jump table.
+			var encoded [8]byte
+			copy(encoded[:], window[:4])
+			result = append(result, instruction{address: address, raw: raw, encoded: encoded, size: 4, undefined: true})
+			undecodable.Add(address, 4)
+			offset += 4
+			address += 4
+			continue
+		}
+		var encoded [8]byte
+		copy(encoded[:], window[:inst.Len])
+		result = append(result, instruction{address: address, raw: raw, encoded: encoded, size: inst.Len, inst: inst})
 		offset += int64(inst.Len)
 		address += uint64(inst.Len)
 	}
 	return result, nil
+}
+
+func safeDecode(window []byte, order binary.ByteOrder) (inst ppc64asm.Inst, err error) {
+	if len(window) < 4 {
+		return ppc64asm.Inst{}, fmt.Errorf("short ppc instruction: %d bytes", len(window))
+	}
+	if order.Uint32(window[:4])>>26 == 1 && len(window) < 8 {
+		return ppc64asm.Inst{}, fmt.Errorf("truncated prefixed ppc instruction: %d bytes", len(window))
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			inst = ppc64asm.Inst{}
+			err = fmt.Errorf("ppc decode panic: %v", r)
+		}
+	}()
+	return ppc64asm.Decode(window, order)
 }
 
 // byteOrder returns the byte order PowerPC code uses. Big-endian is the classic

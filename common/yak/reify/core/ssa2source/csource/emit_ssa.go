@@ -254,8 +254,10 @@ type ssaEmitter struct {
 	activePhi          map[int64]int
 	phiStack           []phiAnalyzeFrame
 	callParams         map[string][]*Local
+	callReturns        map[string]*CType
 	usedSyscallHelpers map[string]bool
 	usedMathHelpers    map[string]bool
+	usedRelocSymbols   map[string]bool
 	usedSetjmp         bool
 	usedCppEH          bool
 	usedBranchExits    bool
@@ -1571,6 +1573,12 @@ func (e *ssaEmitter) collectCallSignatures() {
 				} else {
 					e.callParams[name] = params
 				}
+				if rt := e.cType(call.GetType()); rt != nil && rt.Kind == TypeFloat {
+					if e.callReturns == nil {
+						e.callReturns = make(map[string]*CType)
+					}
+					e.callReturns[name] = rt
+				}
 			}
 		}
 		return true
@@ -1654,6 +1662,8 @@ func (e *ssaEmitter) externPrototypes() {
 				ret := "uint64_t"
 				if isVoidExtern(debugName(name)) {
 					ret = "void"
+				} else if rt := e.callReturns[name]; rt != nil {
+					ret = CTypeName(rt)
 				}
 				paramDecl := e.paramDecls(params)
 				fmt.Fprintf(&e.out, "%s %s(%s);\n", ret, name, paramDecl)
@@ -1666,8 +1676,12 @@ func (e *ssaEmitter) externPrototypes() {
 			decls[name] = "void|"
 			continue
 		}
-		fmt.Fprintf(&e.out, "uint64_t %s();\n", name)
-		decls[name] = "uint64_t|"
+		ret := "uint64_t"
+		if rt := e.callReturns[name]; rt != nil {
+			ret = CTypeName(rt)
+		}
+		fmt.Fprintf(&e.out, "%s %s();\n", ret, name)
+		decls[name] = ret + "|"
 	}
 	e.program.Funcs.ForEach(func(_ string, function *ssa.Function) bool {
 		if function == nil {
@@ -1711,19 +1725,23 @@ func (e *ssaEmitter) externPrototypes() {
 				if emitTypedExtern(name, callee.GetName()) {
 					continue
 				}
+				retType := "uint64_t"
+				if ct := e.cType(call.GetType()); ct != nil && ct.Kind == TypeFloat {
+					retType = CTypeName(ct)
+				}
 				if !isCppRuntimeNoopShim(callee.GetName()) && !isCppRuntimeNoopShim(name) {
 					if params, ok := e.callParams[callee.GetName()]; ok {
 						paramDecl := e.paramDecls(params)
 						if paramDecl == "" {
 							paramDecl = "void"
 						}
-						fmt.Fprintf(&e.out, "uint64_t %s(%s);\n", name, paramDecl)
-						decls[name] = "uint64_t|" + paramDecl
+						fmt.Fprintf(&e.out, "%s %s(%s);\n", retType, name, paramDecl)
+						decls[name] = retType + "|" + paramDecl
 						continue
 					}
 				}
-				fmt.Fprintf(&e.out, "uint64_t %s();\n", name)
-				decls[name] = "uint64_t|"
+				fmt.Fprintf(&e.out, "%s %s();\n", retType, name)
+				decls[name] = retType + "|"
 			}
 		}
 		return true
@@ -1905,7 +1923,7 @@ func (e *ssaEmitter) useMathHelper(name string) {
 }
 
 func (e *ssaEmitter) emitMathHeader() {
-	if e.noExterns || len(e.usedMathHelpers) == 0 {
+	if e.noExterns || (len(e.usedMathHelpers) == 0 && len(e.usedRelocSymbols) == 0) {
 		return
 	}
 	helpers := []struct {
@@ -1981,6 +1999,37 @@ func (e *ssaEmitter) emitMathHeader() {
 		{"__reify_arm_lshr32", `static inline uint32_t __reify_arm_lshr32(uint32_t x, uint32_t s) { s &= 255U; return s >= 32U ? 0U : (x >> s); }
 `},
 		{"__reify_arm_ashr32", `static inline int32_t __reify_arm_ashr32(int32_t x, uint32_t s) { s &= 255U; return s >= 32U ? (x < 0 ? -1 : 0) : (x >> s); }
+`},
+		{"__reify_fp_sqrt64", `static inline double __reify_fp_sqrt64(double x) {
+    if (x <= 0.0 || x != x) return x == 0.0 ? x : (x < 0.0 ? (0.0 / 0.0) : x);
+    if (x > 1.7976931348623157e+308) return x;
+    union { double d; uint64_t u; } v;
+    v.d = x;
+    v.u = (v.u >> 1) + (0x3ff0000000000000ULL >> 1);
+    double r = v.d;
+    r = 0.5 * (r + x / r);
+    r = 0.5 * (r + x / r);
+    r = 0.5 * (r + x / r);
+    r = 0.5 * (r + x / r);
+    r = 0.5 * (r + x / r);
+    r = 0.5 * (r + x / r);
+    return r;
+}
+`},
+		{"__reify_fp_sqrt32", `static inline float __reify_fp_sqrt32(float x) {
+    if (x <= 0.0f || x != x) return x == 0.0f ? x : (x < 0.0f ? (0.0f / 0.0f) : x);
+    if (x > 3.4028234663852886e+38f) return x;
+    union { float f; uint32_t u; } v;
+    v.f = x;
+    v.u = (v.u >> 1) + (0x3f800000U >> 1);
+    float r = v.f;
+    r = 0.5f * (r + x / r);
+    r = 0.5f * (r + x / r);
+    r = 0.5f * (r + x / r);
+    r = 0.5f * (r + x / r);
+    r = 0.5f * (r + x / r);
+    return r;
+}
 `},
 		{"__reify_intrinsic_barrier", `static inline void __reify_intrinsic_barrier(void) { __asm__ volatile("" ::: "memory"); }
 `},
@@ -2151,6 +2200,17 @@ static inline void __reify_trap_de(void) {
 		}
 	}
 	if emitted {
+		e.out.WriteString("\n")
+	}
+	if len(e.usedRelocSymbols) > 0 {
+		names := make([]string, 0, len(e.usedRelocSymbols))
+		for name := range e.usedRelocSymbols {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			fmt.Fprintf(&e.out, "extern uint8_t %s[];\n", name)
+		}
 		e.out.WriteString("\n")
 	}
 }
@@ -4425,6 +4485,7 @@ func (e *ssaEmitter) canInlinePureSingleUse(value ssa.Value, expression string) 
 		if callee, ok := e.getValue(v.Method); ok && callee != nil {
 			switch callee.GetName() {
 			case "__reify_select", "__reify_fp_select", "__reify_fp_min", "__reify_fp_max",
+				"__reify_fp_sqrt64", "__reify_fp_sqrt32",
 				"__reify_fp_to_bits64", "__reify_fp_to_bits32", "__reify_fp_from_bits64", "__reify_fp_from_bits32":
 				return sameBlockAfterDefinition(v.GetBlock(), id, users[0].GetId())
 			}
@@ -4469,6 +4530,7 @@ func pureDeadValue(value ssa.Value, expression string) bool {
 		if callee, ok := v.GetValueById(v.Method); ok && callee != nil {
 			switch callee.GetName() {
 			case "__reify_select", "__reify_fp_select", "__reify_fp_min", "__reify_fp_max",
+				"__reify_fp_sqrt64", "__reify_fp_sqrt32",
 				"__reify_fp_unordered", "__reify_fp_to_bits64", "__reify_fp_to_bits32",
 				"__reify_fp_from_bits64", "__reify_fp_from_bits32":
 				return true
@@ -5443,6 +5505,24 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 				return fmt.Sprintf("__reify_intrinsic_barrier() /* %s */", rawName)
 			}
 		}
+	case "__reify_fp_sqrt64":
+		if len(args) >= 1 {
+			a0 := args[0]
+			if len(argVals) > 0 && e.isVec128Value(argVals[0]) {
+				a0 = fmt.Sprintf("((%s).f64[0])", a0)
+			}
+			e.useMathHelper("__reify_fp_sqrt64")
+			return fmt.Sprintf("__reify_fp_sqrt64((double)(%s))", a0)
+		}
+	case "__reify_fp_sqrt32":
+		if len(args) >= 1 {
+			a0 := args[0]
+			if len(argVals) > 0 && e.isVec128Value(argVals[0]) {
+				a0 = fmt.Sprintf("((%s).f32[0])", a0)
+			}
+			e.useMathHelper("__reify_fp_sqrt32")
+			return fmt.Sprintf("__reify_fp_sqrt32((float)(%s))", a0)
+		}
 	case "__reify_fp_min":
 		if len(args) >= 2 {
 			a0, a1 := args[0], args[1]
@@ -5922,6 +6002,7 @@ func (e *ssaEmitter) renderFunctionsParallel(ctx context.Context) error {
 	vecHelpers := make([]map[string]bool, n)
 	mathHelpers := make([]map[string]bool, n)
 	syscallHelpers := make([]map[string]bool, n)
+	relocSymbols := make([]map[string]bool, n)
 
 	var nextIdx atomic.Int64
 	var wg sync.WaitGroup
@@ -5985,6 +6066,7 @@ func (e *ssaEmitter) renderFunctionsParallel(ctx context.Context) error {
 				worker.usedVecHelpers = nil
 				worker.usedMathHelpers = nil
 				worker.usedSyscallHelpers = nil
+				worker.usedRelocSymbols = nil
 				worker.hasVec128 = false
 				worker.usedSetjmp = false
 				worker.usedCppEH = false
@@ -6005,6 +6087,7 @@ func (e *ssaEmitter) renderFunctionsParallel(ctx context.Context) error {
 				vecHelpers[idx] = worker.usedVecHelpers
 				mathHelpers[idx] = worker.usedMathHelpers
 				syscallHelpers[idx] = worker.usedSyscallHelpers
+				relocSymbols[idx] = worker.usedRelocSymbols
 			}
 		}()
 	}
@@ -6067,6 +6150,14 @@ func (e *ssaEmitter) renderFunctionsParallel(ctx context.Context) error {
 			}
 			for k := range syscallHelpers[idx] {
 				e.usedSyscallHelpers[k] = true
+			}
+		}
+		if len(relocSymbols[idx]) > 0 {
+			if e.usedRelocSymbols == nil {
+				e.usedRelocSymbols = make(map[string]bool)
+			}
+			for k := range relocSymbols[idx] {
+				e.usedRelocSymbols[k] = true
 			}
 		}
 		for _, diag := range diagLists[idx] {
@@ -6849,6 +6940,14 @@ func (e *ssaEmitter) constantExpression(constant *ssa.ConstInst) string {
 	case string:
 		if expr, ok := e.tlsBaseExpr(value); ok {
 			return expr
+		}
+		if symName, ok := strings.CutPrefix(value, "x86.reloc."); ok && symName != "" {
+			ident := sanitizeCIdentifier(symName)
+			if e.usedRelocSymbols == nil {
+				e.usedRelocSymbols = make(map[string]bool)
+			}
+			e.usedRelocSymbols[ident] = true
+			return fmt.Sprintf("((uint64_t)(uintptr_t)&%s)", ident)
 		}
 		if strings.HasPrefix(value, "load:") {
 			if effect := e.loadResultByMarker(constant.GetId()); effect != nil && effect.Result != nil {

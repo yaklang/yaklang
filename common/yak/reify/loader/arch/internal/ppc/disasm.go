@@ -36,25 +36,28 @@ func disassemble(ctx context.Context, profile Profile, request core.ParseRequest
 // renderAssembly prints one instruction per line. PowerPC has a single assembly
 // syntax, so the requested dialect does not change the text.
 func renderAssembly(decoded []instruction, order core.ByteOrder) string {
+	_ = order
 	var text strings.Builder
-	var byteOrder binary.ByteOrder = binary.BigEndian
-	if order == core.LittleEndian {
-		byteOrder = binary.LittleEndian
-	}
 	for _, ins := range decoded {
 		mnemonic := mnemonicText(ins)
 		if ins.undefined {
 			mnemonic = fmt.Sprintf(".long 0x%08x", ins.raw)
 		}
-		fmt.Fprintf(&text, "0x%x  %-16s  %s\n", ins.address, formatInstruction(ins.raw, byteOrder), mnemonic)
+		fmt.Fprintf(&text, "0x%x  %-16s  %s\n", ins.address, formatInstruction(ins), mnemonic)
 	}
 	return text.String()
 }
 
-func formatInstruction(raw uint32, order binary.ByteOrder) string {
-	var buffer [4]byte
-	order.PutUint32(buffer[:], raw)
-	return fmt.Sprintf("%02x %02x %02x %02x", buffer[0], buffer[1], buffer[2], buffer[3])
+func formatInstruction(ins instruction) string {
+	n := ins.size
+	if n <= 0 || n > len(ins.encoded) {
+		n = 4
+	}
+	parts := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		parts = append(parts, fmt.Sprintf("%02x", ins.encoded[i]))
+	}
+	return strings.Join(parts, " ")
 }
 
 // mnemonicText renders one instruction. PowerPC prints the branch-register forms
@@ -133,15 +136,16 @@ func conditionalBranchText(ins instruction) (string, bool) {
 func disassemblyLines(text string, decoded []instruction, order core.ByteOrder) []core.DisassemblyLine {
 	lines := core.SplitTextLines(text)
 	out := make([]core.DisassemblyLine, 0, len(decoded))
-	var buffer [4]byte
-	byteOrder := coreByteOrder(order)
 	for index, ins := range decoded {
 		line := core.DisassemblyLine{Address: ins.address, Size: uint32(ins.size)}
 		if index < len(lines) {
 			line.Text = lines[index]
 		}
-		byteOrder.PutUint32(buffer[:], ins.raw)
-		line.Bytes = append([]byte(nil), buffer[:ins.size]...)
+		n := ins.size
+		if n <= 0 || n > len(ins.encoded) {
+			n = 4
+		}
+		line.Bytes = append([]byte(nil), ins.encoded[:n]...)
 		out = append(out, line)
 	}
 	return out

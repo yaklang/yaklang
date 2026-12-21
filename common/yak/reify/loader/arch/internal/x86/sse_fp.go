@@ -35,6 +35,10 @@ func (l *lifter) liftScalarFP(ins instruction) bool {
 		return l.scalarFPBinary(ins, core.OpSDiv, 32)
 	case x86asm.DIVSD:
 		return l.scalarFPBinary(ins, core.OpSDiv, 64)
+	case x86asm.SQRTSS:
+		return l.scalarFPUnaryIntrinsic(ins, "fp.sqrt", 32)
+	case x86asm.SQRTSD:
+		return l.scalarFPUnaryIntrinsic(ins, "fp.sqrt", 64)
 	case x86asm.MINSS:
 		return l.scalarFPIntrinsicBinary(ins, "fp.min", 32)
 	case x86asm.MINSD:
@@ -324,6 +328,25 @@ func (l *lifter) scalarFPBinary(ins instruction, kind core.Opcode, bits uint16) 
 	}
 	result := l.newValue(core.TypeFloat, bits)
 	l.emit(kind, []core.Operand{l.value(left), l.value(right)}, []core.Value{result}, nil, core.EffectNone, ins.address)
+	l.writeFloatRegister(ins.address, dstName, bits, result.ID)
+	return true
+}
+
+func (l *lifter) scalarFPUnaryIntrinsic(ins instruction, sym string, bits uint16) bool {
+	a := args(ins)
+	if len(a) != 2 {
+		return false
+	}
+	dstName, _, ok := l.vectorRegisterOperand(a[0])
+	if !ok {
+		return false
+	}
+	src, ok := l.readScalarFPSource(ins, a[1], bits)
+	if !ok {
+		return false
+	}
+	result := l.newValue(core.TypeFloat, bits)
+	l.emit(core.OpIntrinsic, []core.Operand{symbolOperand(sym), l.value(src)}, []core.Value{result}, nil, core.EffectNone, ins.address)
 	l.writeFloatRegister(ins.address, dstName, bits, result.ID)
 	return true
 }

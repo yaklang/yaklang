@@ -32,16 +32,17 @@ type armBoundary struct {
 }
 
 type boundaryScanner struct {
-	reader      *core.ByteReader
-	hints       core.BoundaryHints
-	image       *core.Image
-	entries     map[uint64]*armBoundary
-	index       boundindex.Index
-	sizedStarts []uint64
-	sizedMaxEnd []uint64
-	dirtySized  []uint64
-	data        map[uint64][]byte
-	stats       core.BoundaryStats
+	reader         *core.ByteReader
+	hints          core.BoundaryHints
+	image          *core.Image
+	entries        map[uint64]*armBoundary
+	index          boundindex.Index
+	sizedStarts    []uint64
+	sizedMaxEnd    []uint64
+	dirtySized     []uint64
+	data           map[uint64][]byte
+	vectorTableEnd map[uint64]uint64
+	stats          core.BoundaryStats
 	// defaultMode is the encoding of the image entry point. It decides the mode
 	// of every function that no symbol marks.
 	defaultMode string
@@ -65,11 +66,12 @@ func (Parser) DiscoverBoundaries(reader *core.ByteReader, hints core.BoundaryHin
 		}
 	}
 	scanner := &boundaryScanner{
-		reader:  reader,
-		hints:   hints,
-		image:   image,
-		entries: make(map[uint64]*armBoundary),
-		data:    make(map[uint64][]byte),
+		reader:         reader,
+		hints:          hints,
+		image:          image,
+		entries:        make(map[uint64]*armBoundary),
+		data:           make(map[uint64][]byte),
+		vectorTableEnd: make(map[uint64]uint64),
 	}
 	// The target default mode or entry point records the encoding of the code
 	// the compiler emitted most of: an odd address or Thumb-only target (e.g.
@@ -86,7 +88,8 @@ func (Parser) DiscoverBoundaries(reader *core.ByteReader, hints core.BoundaryHin
 	scanner.addFunctionStarts()
 	scanner.addInitArrays()
 	scanner.addPLT()
-	if entry := image.Entry; entry != nil {
+	scanner.addCortexMVectorSeeds()
+	if entry := image.Entry; entry != nil && scanner.vectorTableEnd[*entry] == 0 {
 		mode := scanner.modeFor(*entry &^ 1)
 		if *entry%2 == 1 {
 			mode = "thumb"
@@ -185,6 +188,67 @@ func (s *boundaryScanner) add(address, size uint64, name string, source core.Bou
 		s.dirtySized = append(s.dirtySized, address)
 	}
 	return true
+}
+
+// addCortexMVectorSeeds recognizes a Cortex-M exception vector table at the
+// start of an executable region when no symbols or entry point exist, seeding
+// Thumb handler boundaries so recursive BL descent recovers each function.
+func (s *boundaryScanner) addCortexMVectorSeeds() {
+	if s.image == nil || len(s.entries) > 0 {
+		return
+	}
+	for _, region := range s.hints.ExecSections {
+		if s.image.Entry != nil && *s.image.Entry != 0 && *s.image.Entry != region.Address {
+			continue
+		}
+		if region.Size < 16 {
+			continue
+		}
+		data := s.regionData(&region)
+		if len(data) < 16 {
+			continue
+		}
+		sp := binary.LittleEndian.Uint32(data[0:4])
+		if sp == 0 || sp&3 != 0 || sp < 0x10000000 || sp >= 0x40000000 {
+			continue
+		}
+		reset := binary.LittleEndian.Uint32(data[4:8])
+		if reset&1 == 0 {
+			continue
+		}
+		resetAddr := uint64(reset &^ 1)
+		if resetAddr < region.Address+8 || resetAddr >= region.Address+region.Size {
+			continue
+		}
+		seeds := []uint64{resetAddr}
+		seen := map[uint64]bool{resetAddr: true}
+		vecWords := 2
+		for i := 2; i < 64 && uint64((i+1)*4) <= uint64(len(data)) && region.Address+uint64(i*4) < resetAddr; i++ {
+			w := binary.LittleEndian.Uint32(data[i*4 : i*4+4])
+			if w == 0 {
+				vecWords = i + 1
+				continue
+			}
+			if w&1 == 1 {
+				addr := uint64(w &^ 1)
+				if addr >= region.Address+8 && addr < region.Address+region.Size {
+					if !seen[addr] {
+						seen[addr] = true
+						seeds = append(seeds, addr)
+					}
+					vecWords = i + 1
+					continue
+				}
+			}
+			break
+		}
+		s.defaultMode = "thumb"
+		s.vectorTableEnd[region.Address] = region.Address + uint64(vecWords*4)
+		for _, addr := range seeds {
+			s.addWithMode(addr, 0, "", core.BoundaryEntry, priorityEntry, "thumb")
+		}
+		return
+	}
 }
 
 func (s *boundaryScanner) addSymbols() {
@@ -637,6 +701,9 @@ func (s *boundaryScanner) addTailScan() {
 		start := region.Address
 		end := region.Address + region.Size
 		cursor := start
+		if vecEnd := s.vectorTableEnd[region.Address]; vecEnd > cursor && vecEnd <= end {
+			cursor = vecEnd
+		}
 		for _, function := range covered {
 			if function.Address < start || function.Address >= end {
 				continue

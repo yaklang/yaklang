@@ -60,7 +60,7 @@ func mnemonic(ins instruction) string {
 	if ins.undefined {
 		return fmt.Sprintf(".word 0x%02x%02x", ins.encoded[0], ins.encoded[1])
 	}
-	text := ins.inst.String(ins.address)
+	text := safeInstString(ins)
 	if strings.Count(text, "(") <= strings.Count(text, ")") {
 		return text
 	}
@@ -71,6 +71,20 @@ func mnemonic(ins instruction) string {
 	}
 	// The operand is an immediate: the parenthesis does not belong.
 	return strings.TrimSuffix(text, "(")
+}
+
+func safeInstString(ins instruction) (text string) {
+	defer func() {
+		if r := recover(); r != nil {
+			op := strings.ToLower(strings.TrimSpace(ins.inst.Op.String()))
+			if op != "" && !strings.Contains(op, "?") {
+				text = op
+			} else {
+				text = fmt.Sprintf(".word 0x%02x%02x", ins.encoded[0], ins.encoded[1])
+			}
+		}
+	}()
+	return ins.inst.String(ins.address)
 }
 
 // hasIndexOperand reports whether the instruction carries an index register.

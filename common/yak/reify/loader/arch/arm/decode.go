@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"golang.org/x/arch/arm/armasm"
 
@@ -160,6 +161,19 @@ func decode(ctx context.Context, request core.ParseRequest, diagnostics *diagnos
 				inst, err = decoded, nil
 			}
 		}
+		if err != nil && (raw&0x0e100000) == 0x08100000 && raw&0x00400000 != 0 {
+			// ARM LDM with S-bit (bit 22) sets user-bank registers or restores CPSR;
+			// armasm rejects bit 22, so retry with bit 22 cleared and mark " ^".
+			var patched [4]byte
+			binary.LittleEndian.PutUint32(patched[:], raw&^0x00400000)
+			if decoded, patchedErr := armasm.Decode(patched[:], armasm.ModeARM); patchedErr == nil {
+				text := strings.TrimSpace(armasm.GNUSyntax(decoded)) + " ^"
+				dataRegion = isUnconditionalTerminator(decoded)
+				result = append(result, instruction{address: address, raw: raw, inst: decoded, size: 4, text: text})
+				address += 4
+				continue
+			}
+		}
 		if err != nil {
 			// Keep the word as a trap so the address range is not lost. Literal
 			// pools, padding and fill patterns live inside .text and reach the
@@ -228,13 +242,17 @@ func decodeCoprocessorTransfer(raw uint32) (*systemRegisterTransfer, bool) {
 	if read {
 		transfer.mnemonic = "mrc"
 	}
+	condCodes := [16]string{"eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le", "", ""}
+	if cond := condCodes[raw>>28]; cond != "" {
+		transfer.mnemonic += cond
+	}
 	return transfer, true
 }
 
 // text renders one system register transfer in the GNU syntax.
 func (t *systemRegisterTransfer) text() string {
-	return fmt.Sprintf("p%d, #%d, r%d, c%d, c%d, #%d",
-		t.coprocessor, t.opcode1, t.register, t.crn, t.crm, t.opcode2)
+	return fmt.Sprintf("%s p%d, #%d, r%d, c%d, c%d, #%d",
+		t.mnemonic, t.coprocessor, t.opcode1, t.register, t.crn, t.crm, t.opcode2)
 }
 
 // indexRegisterBit reports whether the word is the register-offset store form

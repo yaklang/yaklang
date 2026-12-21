@@ -332,15 +332,55 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 		b := int(((w >> 24) & 7) | (((w >> 12) & 7) << 3))
 		a := int(w & 0x3f)
 		s9 := irbuild.SignExtend(uint64(((w>>16)&0xff)|(((w>>15)&1)<<8)), 9)
-		d.kind, d.mnemonic, d.rd, d.rs, d.imm, d.width = kindLoad, "ld", a&31, b&31, s9, 32
-		d.text = fmt.Sprintf("ld %s, [%s, %d]", rName(d.rd), rName(d.rs), s9)
+		zz := (w >> 7) & 3
+		signExt := (w>>6)&1 != 0
+		aa := (w >> 9) & 3
+		mn := "ld"
+		width := uint16(32)
+		switch zz {
+		case 1:
+			mn, width = "ldb", 8
+		case 2:
+			mn, width = "ldh", 16
+		}
+		if signExt && width < 32 {
+			mn += ".x"
+		}
+		switch aa {
+		case 1:
+			mn += ".aw"
+		case 2:
+			mn += ".ab"
+		case 3:
+			mn += ".as"
+		}
+		d.kind, d.mnemonic, d.rd, d.rs, d.imm, d.width = kindLoad, mn, a&31, b&31, s9, width
+		d.text = fmt.Sprintf("%s %s, [%s, %d]", mn, rName(d.rd), rName(d.rs), s9)
 		return d, nil
 	case 0x03:
 		b := int(((w >> 24) & 7) | (((w >> 12) & 7) << 3))
 		c := int((w >> 6) & 0x3f)
 		s9 := irbuild.SignExtend(uint64(((w>>16)&0xff)|(((w>>15)&1)<<8)), 9)
-		d.kind, d.mnemonic, d.rt, d.rs, d.imm, d.width = kindStore, "st", c&31, b&31, s9, 32
-		d.text = fmt.Sprintf("st %s, [%s, %d]", rName(d.rt), rName(d.rs), s9)
+		zz := (w >> 1) & 3
+		aa := (w >> 3) & 3
+		mn := "st"
+		width := uint16(32)
+		switch zz {
+		case 1:
+			mn, width = "stb", 8
+		case 2:
+			mn, width = "sth", 16
+		}
+		switch aa {
+		case 1:
+			mn += ".aw"
+		case 2:
+			mn += ".ab"
+		case 3:
+			mn += ".as"
+		}
+		d.kind, d.mnemonic, d.rt, d.rs, d.imm, d.width = kindStore, mn, c&31, b&31, s9, width
+		d.text = fmt.Sprintf("%s %s, [%s, %d]", mn, rName(d.rt), rName(d.rs), s9)
 		return d, nil
 	case 0x04:
 		p := (w >> 22) & 3

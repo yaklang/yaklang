@@ -284,6 +284,22 @@ func (l *lifter) liftScalarFP(ins instruction) bool {
 		l.writeFloatRegister(ins.address, dst, bits, res)
 		return true
 
+	case arm64asm.FSQRT:
+		if len(a) != 2 {
+			return false
+		}
+		dst, bits, okD := fpRegName(a[0])
+		if !okD {
+			return false
+		}
+		src, okS := l.readScalarFPSource(ins, a[1], bits)
+		if !okS {
+			return false
+		}
+		res := l.floatOp(ins, core.OpIntrinsic, []core.Operand{symbolOperand("fp.sqrt"), l.value(src)}, bits)
+		l.writeFloatRegister(ins.address, dst, bits, res)
+		return true
+
 	case arm64asm.FNEG, arm64asm.FABS:
 		if len(a) != 2 {
 			return false

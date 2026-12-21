@@ -212,7 +212,7 @@ func (s *boundaryScanner) decode(address uint64) (s390xasm.Inst, int, bool) {
 	if end > uint64(len(data)) {
 		end = uint64(len(data))
 	}
-	inst, err := s390xasm.Decode(data[offset:end])
+	inst, err := safeDecode(data[offset:end])
 	if err != nil || inst.Len <= 0 {
 		return s390xasm.Inst{}, 0, false
 	}

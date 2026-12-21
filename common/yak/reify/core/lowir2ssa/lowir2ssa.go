@@ -305,6 +305,7 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 		readOnlyAt:                 settings.ReadOnlyAt,
 		guardCFDispatches:          guardSet,
 		guardCFValues:              make(map[int64]bool),
+		knownInternal:              make(map[string]bool, len(ir.Functions)*2),
 		internalArity:              make(map[string]int, len(ir.Functions)*2),
 		internalTotalArity:         make(map[string]int, len(ir.Functions)*2),
 		internalWin64Vararg:        make(map[string]bool, len(ir.Functions)),
@@ -408,6 +409,12 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 		altName := ""
 		if fn.Address != 0 {
 			altName = fmt.Sprintf("sub_0x%x", fn.Address)
+		}
+		if name != "" {
+			converter.knownInternal[name] = true
+		}
+		if altName != "" {
+			converter.knownInternal[altName] = true
 		}
 		if isLeaf {
 			converter.internalClobbers[name] = clobberMask
@@ -887,8 +894,10 @@ type converter struct {
 	staticFrameValOff          map[core.ValueID]int64
 	memStoreValBySource        map[memSourceID]ssa.Value
 	currentInstIdx             int
+	currentLowIRBlock          *core.Block
 	guardCFDispatches          map[uint64]bool
 	guardCFValues              map[int64]bool
+	knownInternal              map[string]bool
 	internalArity              map[string]int
 	internalTotalArity         map[string]int
 	internalWin64Vararg        map[string]bool
@@ -1623,6 +1632,20 @@ func (c *converter) bindParameters() {
 				}
 			}
 		} else if maxXMM >= 0 {
+			maxIntIdx := -1
+			for i, name := range argRegs {
+				if intUsed[c.registerView(name, 0).canonical] {
+					maxIntIdx = i
+				}
+			}
+			if maxIntIdx+1 < len(c.function.Params) {
+				for i := maxIntIdx + 1; i < len(argRegs); i++ {
+					if canon := c.registerView(argRegs[i], 0).canonical; canon != "" {
+						delete(c.entryParamOfReg, canon)
+					}
+				}
+				c.function.Params = c.function.Params[:maxIntIdx+1]
+			}
 			for i := 0; i <= maxXMM; i++ {
 				fpName := fpArgRegName(c.facts.Registers, i)
 				ft, ok := entryFloatArgs[fpName]
@@ -2016,6 +2039,7 @@ func (c *converter) convertBlock(block *core.Block) error {
 		return fmt.Errorf("lowir2ssa: block b%d is missing", block.ID)
 	}
 	c.current = block.ID
+	c.currentLowIRBlock = block
 	c.builder.CurrentBlock = ssaBlock
 	c.anchor = nil
 	c.retLive = c.initialBlockRetLive(block.ID)
@@ -2890,7 +2914,11 @@ func (c *converter) emitCall(instruction core.Instruction) {
 	c.markCallMemory(target, call, args)
 	c.applyCallMemoryEffects(target, call, args)
 	// AMD64 returns in rax, 386 in eax, ARM64 in x0 and ARM in r0; FP callees return in xmm0 / d0.
-	if fpRetType, ok := c.internalReturnsFP[calleeName]; ok {
+	fpRetType, returnsFP := c.internalReturnsFP[calleeName]
+	if !returnsFP {
+		fpRetType, returnsFP = c.callResultConsumedAsFP(calleeName)
+	}
+	if returnsFP {
 		if fpRet := fpReturnRegName(c.facts.Registers); fpRet != "" {
 			call.SetType(c.typeFor(fpRetType))
 			c.assignRegister(fpRet, call)
@@ -2984,7 +3012,7 @@ func (c *converter) captureArguments(calleeName string) []ssa.Value {
 			count = minArgs
 		}
 	}
-	if count == 0 {
+	if count == 0 && (c.isWin64ABI() || c.facts.Registers.StackArguments || c.xmmArguments == 0) {
 		c.xmmArguments = 0
 		return nil
 	}
@@ -2996,7 +3024,7 @@ func (c *converter) captureArguments(calleeName string) []ssa.Value {
 			floatMask = c.currentFuncWin64FloatMask()
 		}
 	}
-	args := make([]ssa.Value, 0, count)
+	args := make([]ssa.Value, 0, count+8)
 	for index := 0; index < count; index++ {
 		name := names[index]
 		regName := name
@@ -3010,9 +3038,107 @@ func (c *converter) captureArguments(calleeName string) []ssa.Value {
 		}
 		args = append(args, c.registerValue(c.registerView(regName, 0)))
 	}
+	if !c.isWin64ABI() && !c.facts.Registers.StackArguments && c.xmmArguments != 0 && fpReturnRegName(c.facts.Registers) != "" &&
+		!c.knownInternal[calleeName] && c.calleeMayTakeFloatArgs(calleeName) {
+		maxFP := -1
+		for i := 0; i < 8; i++ {
+			if c.xmmArguments&(uint8(1)<<uint(i)) != 0 {
+				maxFP = i
+			}
+		}
+		for i := 0; i <= maxFP; i++ {
+			if c.xmmArguments&(uint8(1)<<uint(i)) == 0 && !(i == 0 && c.hasFPArg0 && !c.calledInPath) {
+				if i > 0 {
+					continue
+				}
+				break
+			}
+			reg := fpArgRegName(c.facts.Registers, i)
+			args = append(args, c.registerValue(c.registerView(reg, 0)))
+		}
+	}
 	c.clearUnconsumedAfterCall(calleeName, names, count)
 	c.xmmArguments = 0
 	return args
+}
+
+func (c *converter) calleeMayTakeFloatArgs(calleeName string) bool {
+	if calleeName == "" {
+		return true
+	}
+	def, ok := lookupExternalDef(calleeName)
+	if !ok {
+		return true
+	}
+	if def.Variadic {
+		return true
+	}
+	for _, p := range def.Params {
+		if p.Type.Kind == funcdefs.Float {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *converter) callResultConsumedAsFP(calleeName string) (core.ValueType, bool) {
+	fpRet := fpReturnRegName(c.facts.Registers)
+	if fpRet == "" {
+		return core.ValueType{}, false
+	}
+	if calleeName != "" {
+		if def, ok := lookupExternalDef(calleeName); ok {
+			if def.Return.Kind == funcdefs.Float {
+				bits := uint16(64)
+				if def.Return.Bits == 32 {
+					bits = 32
+				}
+				return core.ValueType{Kind: core.TypeFloat, Bits: bits}, true
+			}
+			return core.ValueType{}, false
+		}
+		if c.knownInternal[calleeName] {
+			return core.ValueType{}, false
+		}
+	}
+	if c.currentLowIRBlock == nil {
+		return core.ValueType{}, false
+	}
+	retCanon := ""
+	if ret := c.returnRegister(); ret != "" {
+		retCanon = c.registerView(ret, 0).canonical
+	}
+	for i := c.currentInstIdx + 1; i < len(c.currentLowIRBlock.Instructions); i++ {
+		inst := c.currentLowIRBlock.Instructions[i]
+		switch inst.Kind {
+		case core.OpCall, core.OpJump, core.OpBranch, core.OpSwitch, core.OpTrap, core.OpReturn:
+			return core.ValueType{}, false
+		case core.OpReadRegister:
+			if len(inst.Operands) == 0 || inst.Operands[0].Kind != core.OperandRegister {
+				continue
+			}
+			canon := c.registerView(inst.Operands[0].Name, inst.Operands[0].Type.Bits).canonical
+			if canon == fpRet && inst.Operands[0].Type.Kind == core.TypeFloat {
+				bits := inst.Operands[0].Type.Bits
+				if bits != 32 && bits != 64 {
+					bits = 64
+				}
+				return core.ValueType{Kind: core.TypeFloat, Bits: bits}, true
+			}
+			if retCanon != "" && canon == retCanon {
+				return core.ValueType{}, false
+			}
+		case core.OpWriteRegister:
+			if len(inst.Operands) == 0 || inst.Operands[0].Kind != core.OperandRegister {
+				continue
+			}
+			canon := c.registerView(inst.Operands[0].Name, inst.Operands[0].Type.Bits).canonical
+			if canon == fpRet || (retCanon != "" && canon == retCanon) {
+				return core.ValueType{}, false
+			}
+		}
+	}
+	return core.ValueType{}, false
 }
 
 func lookupExternalDef(name string) (funcdefs.Definition, bool) {
@@ -5557,7 +5683,7 @@ func (c *converter) emitJump(instruction core.Instruction) {
 		// callee, and filling it with the current parameters produces a call
 		// with the function's whole argument list. Keep the dispatch visible
 		// as a diagnostic until the switch can be reconstructed.
-		if c.jumpTableTarget(instruction.Operands[0]) {
+		if c.jumpTableTarget(instruction.Operands[0]) && !c.isFunctionTableTailCall(instruction.Operands[0]) {
 			c.addDiagnostic("lowir2ssa-jump-table", fmt.Sprintf("jump at 0x%x is an unresolved jump-table dispatch", instruction.Address))
 			c.builder.EmitReturn(nil)
 			return
@@ -5580,6 +5706,78 @@ func (c *converter) jumpTableTarget(operand core.Operand) bool {
 		return false
 	}
 	return c.isJumpTableValue(operand.Value, 0)
+}
+
+func (c *converter) isFunctionTableTailCall(operand core.Operand) bool {
+	if operand.Kind != core.OperandValue {
+		return false
+	}
+	return c.isFunctionTableLoad(operand.Value, 0)
+}
+
+func (c *converter) isFunctionTableLoad(id core.ValueID, depth int) bool {
+	if id == 0 || depth > 16 {
+		return false
+	}
+	instruction, ok := c.defOf(id)
+	if !ok {
+		return false
+	}
+	switch instruction.Kind {
+	case core.OpCopy, core.OpSignExtend, core.OpZeroExtend, core.OpTruncate:
+		for _, operand := range instruction.Operands {
+			if operand.Kind == core.OperandValue && c.isFunctionTableLoad(operand.Value, depth+1) {
+				return true
+			}
+		}
+	case core.OpReadRegister:
+		if register, ok := c.readRegisterName(*instruction); ok {
+			if write, ok := c.lastRegisterWrite(*instruction, register); ok {
+				return c.isFunctionTableLoad(write, depth+1)
+			}
+		}
+	case core.OpLoad:
+		if len(instruction.Operands) > 0 {
+			if c.hasRelocSymbolAddress(instruction.Operands[0], depth+1) {
+				return true
+			}
+			return c.arguments&1 != 0
+		}
+	}
+	return false
+}
+
+func (c *converter) hasRelocSymbolAddress(operand core.Operand, depth int) bool {
+	if depth > 16 {
+		return false
+	}
+	if operand.Kind == core.OperandSymbol {
+		return strings.HasPrefix(operand.Name, "x86.reloc.")
+	}
+	if operand.Kind != core.OperandValue {
+		return false
+	}
+	instruction, ok := c.defOf(operand.Value)
+	if !ok {
+		return false
+	}
+	switch instruction.Kind {
+	case core.OpIntrinsic:
+		return len(instruction.Operands) > 0 && instruction.Operands[0].Kind == core.OperandSymbol && strings.HasPrefix(instruction.Operands[0].Name, "x86.reloc.")
+	case core.OpCopy, core.OpSignExtend, core.OpZeroExtend, core.OpTruncate, core.OpAdd:
+		for _, item := range instruction.Operands {
+			if c.hasRelocSymbolAddress(item, depth+1) {
+				return true
+			}
+		}
+	case core.OpReadRegister:
+		if register, ok := c.readRegisterName(*instruction); ok {
+			if write, ok := c.lastRegisterWrite(*instruction, register); ok {
+				return c.hasRelocSymbolAddress(core.Operand{Kind: core.OperandValue, Value: write}, depth+1)
+			}
+		}
+	}
+	return false
 }
 
 func (c *converter) defOf(id core.ValueID) (*core.Instruction, bool) {
@@ -5928,8 +6126,13 @@ func (c *converter) captureSpecialABICall(calleeName string) ([]ssa.Value, bool)
 		return args, true
 	}
 	if mask := c.internalSysVMixedFloatMask[calleeName]; mask != 0 {
-		args := make([]ssa.Value, 0, len(names)+8)
-		for i, name := range names {
+		intCount := len(names)
+		if ia := c.internalArity[calleeName]; ia > 0 && ia < intCount {
+			intCount = ia
+		}
+		args := make([]ssa.Value, 0, intCount+8)
+		for i := 0; i < intCount; i++ {
+			name := names[i]
 			args = append(args, c.registerValue(c.registerView(name, 0)))
 			if i < 32 {
 				c.arguments &^= uint32(1) << uint(i)
@@ -5941,6 +6144,7 @@ func (c *converter) captureSpecialABICall(calleeName string) ([]ssa.Value, bool)
 				args = append(args, c.registerValue(c.registerView(reg, 0)))
 			}
 		}
+		c.clearUnconsumedAfterCall(calleeName, names, intCount)
 		c.xmmArguments = 0
 		return args, true
 	}
@@ -7412,6 +7616,24 @@ func (c *converter) floatCompareCondition(cc string, leftID, rightID core.ValueI
 
 func (c *converter) emitFPIntrinsic(name string, instruction core.Instruction) bool {
 	switch name {
+	case "fp.sqrt":
+		if len(instruction.Operands) < 2 || len(instruction.Results) == 0 {
+			return false
+		}
+		src := c.operandValue(instruction.Operands[1])
+		if src == nil {
+			return false
+		}
+		callee := "__reify_fp_sqrt64"
+		if instruction.Results[0].Type.Bits == 32 || (src.GetType() != nil && src.GetType().String() == "f32") {
+			callee = "__reify_fp_sqrt32"
+		}
+		call := c.builder.EmitCall(c.builder.NewCall(c.externFunction(callee), []ssa.Value{src}))
+		if call == nil {
+			return false
+		}
+		c.setResult(instruction, call)
+		return true
 	case "fp.min", "fp.max":
 		if len(instruction.Operands) < 3 {
 			return false
