@@ -14,7 +14,10 @@ func IsUnrecoverableInput(err error) bool {
 	if errors.Is(err, ErrRequestSizeLimit) || errors.Is(err, ErrPromptOverflow) {
 		return true
 	}
-	return IsUnsupportedImageInput(err)
+	if IsUnsupportedImageInput(err) {
+		return true
+	}
+	return IsUnsupportedThinkingEffortError(err)
 }
 
 func IsUnsupportedImageInput(err error) bool {
