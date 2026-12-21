@@ -70,3 +70,41 @@ func TestPointerLoop(t *testing.T) {
 		t.Fatalf("changed integer successor:\n%s", got)
 	}
 }
+
+func TestLinkCursor(t *testing.T) {
+	const source = `block b1 @ 0x1000
+  0x1000  v1:ptr64 = read_register %rdi
+  0x1001  v2:i64 = constant 0x20
+  0x1002  v3:ptr64 = add v1, v2
+  0x1003  v4:ptr64 = load v3 [read_memory]
+  0x1004  write_register %rbx, v4
+  0x1005  branch v4 -> b2, b4
+block b2 @ 0x1006
+  0x1006  v5:ptr64 = read_register %rbx
+  0x1007  v6:i64 = constant 0x8
+  0x1008  v7:ptr64 = add v5, v6
+  0x1009  v8:ptr64 = load v7 [read_memory]
+  0x100a  v9:i64 = constant 0x10
+  0x100b  v10:ptr64 = add v5, v9
+  0x100c  v11:i8 = load v10 [read_memory]
+  0x100d  branch v11 -> b3, b4
+block b3 @ 0x100e
+  0x100e  write_register %rbx, v8
+  0x100f  branch v8 -> b2, b4
+block b4 @ 0x1010
+  0x1010  return v1`
+	got := renderControlFlow(t, source)
+	if !strings.Contains(got, "void **v") || !strings.Contains(got, "[1];") || !strings.Contains(got, "))[16]") || strings.Contains(got, "void * * *") {
+		t.Fatal(got)
+	}
+	for _, other := range []string{
+		strings.Replace(source, "v10:ptr64 = add v5, v9", "v10:ptr64 = add v5, v1", 1),
+		strings.Replace(source, "branch v11 -> b3, b4", "branch v10 -> b3, b4", 1),
+		strings.Replace(source, "constant 0x8", "constant 0x7", 1),
+		strings.Replace(source, "v7:ptr64 = add v5, v6", "v7:ptr64 = add v5, v1", 1),
+	} {
+		if s := renderControlFlow(t, other); strings.Contains(s, "void **v") {
+			t.Fatal(s)
+		}
+	}
+}

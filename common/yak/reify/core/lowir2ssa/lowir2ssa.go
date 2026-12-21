@@ -3308,6 +3308,18 @@ func (c *converter) savedInput(names []string, index int) bool {
 	return false
 }
 
+func runtimeCallRequiresArgs(name string) bool {
+	switch strings.TrimPrefix(name, "__imp_") {
+	case "setjmp", "_setjmp", "sigsetjmp", "__sigsetjmp",
+		"longjmp", "_longjmp", "siglongjmp", "__longjmp_chk",
+		"__cxa_allocate_exception", "__cxa_free_exception", "__cxa_throw", "__cxa_rethrow",
+		"__cxa_begin_catch", "__cxa_end_catch", "_Unwind_Resume", "_Unwind_Resume_or_Rethrow",
+		"Unwind_Resume":
+		return true
+	}
+	return false
+}
+
 func (c *converter) captureArguments(calleeName string, directPrefix ...bool) []ssa.Value {
 	c.localArgs = 0
 	if args, ok := c.captureSpecialABICall(calleeName); ok {
@@ -3361,7 +3373,7 @@ func (c *converter) captureArguments(calleeName string, directPrefix ...bool) []
 	}
 	if !c.facts.Registers.StackArguments && calleeName != "" && !skipUnaryClobber {
 		minArgs := 0
-		if _, known := funcdefs.Lookup(calleeName); !known {
+		if _, known := funcdefs.Lookup(calleeName); !known || runtimeCallRequiresArgs(calleeName) {
 			minArgs = knownCalleeMinArgs(calleeName)
 		}
 		if ia := c.internalArity[calleeName]; ia > minArgs {

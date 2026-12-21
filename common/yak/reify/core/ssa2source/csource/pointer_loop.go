@@ -44,7 +44,11 @@ func (e *ssaEmitter) recoverPointerLoop(firstRange int) {
 	tail := assign - len(guard)
 	for _, name := range []string{cursor, next} {
 		t := e.declNameTypes[name]
-		if _, ok := parseValueName(name); !ok || t == nil || t.Kind != TypePointer || t.Alias != "" || e.isParamName(name) || !e.loopResultDeclared(name) {
+		if _, ok := parseValueName(name); !ok || t == nil || t.Kind != TypePointer || e.isParamName(name) || !e.loopResultDeclared(name) {
+			return
+		}
+		// A typed link cursor accepts the original void * successor.
+		if t.Alias != "" && !(name == cursor && t.Alias == "void * *" && isVoidPointerCType(e.declNameTypes[next])) {
 			return
 		}
 	}

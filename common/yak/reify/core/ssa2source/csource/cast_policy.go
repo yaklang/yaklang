@@ -328,6 +328,11 @@ func (e *ssaEmitter) callArgument(to, from *CType, text string) string {
 }
 
 func (e *ssaEmitter) callArgumentValue(to, from *CType, text string, value ssa.Value) string {
+	// A shorter call can inherit a vector slot from another call site.
+	// The padding zero must initialize the union, not cast an int to it.
+	if from == nil && to != nil && to.Kind == TypeVec128 && text == "0" {
+		return e.coerceExprToVec128(nil, text)
+	}
 	if to != nil && to.Kind == TypePointer && validIdentifier(text) {
 		if decl := e.declNameTypes[text]; decl != nil && decl.Kind == TypePointer && CTypeName(decl) == CTypeName(to) {
 			return text
@@ -643,6 +648,16 @@ func (e *ssaEmitter) pointerBits(text string) string {
 // states the bit pattern the arithmetic reads.
 func (e *ssaEmitter) integerOperandText(value ssa.Value, text string) string {
 	if !e.renderedPointer(value) {
+		// A coalesced/inline wrapper can carry an integer SSA type while its
+		// rendered text is still the pointer temporary's declaration.
+		if validIdentifier(text) {
+			if declared := e.declNameTypes[text]; declared != nil && (declared.Kind == TypePointer || declared.Kind == TypeArray) {
+				return "(uint64_t)(uintptr_t)(" + text + ")"
+			}
+		}
+		if e.pointerArithmeticText(text) {
+			return "(uint64_t)(uintptr_t)(" + text + ")"
+		}
 		return text
 	}
 	if e.p != nil && e.p.pointerSize == 8 {
@@ -828,19 +843,79 @@ func (e *ssaEmitter) bitwiseText(value ssa.Value, text string) string {
 	if folded, ok := e.zeroExtendedText(value, text); ok {
 		return folded
 	}
+	// A coalesced/inline wrapper can report an integer SSA type while its
+	// rendered text is still the pointer temporary's declaration. Check the
+	// spelling before accepting the integer wrapper type.
+	if validIdentifier(text) {
+		if declared := e.declNameTypes[text]; declared != nil && (declared.Kind == TypePointer || declared.Kind == TypeArray) {
+			return "(uint64_t)(uintptr_t)(" + text + ")"
+		}
+	}
+	// Pointer arithmetic hidden behind an inline integer cast must still be
+	// converted through uintptr_t before a bitwise operation.
+	if e.pointerArithmeticText(text) {
+		return "(uint64_t)(uintptr_t)(" + text + ")"
+	}
+	// A folded select can render pointer arms even when its wrapper reports an
+	// integer type; convert the pointer value to an unsigned word for bitwise
+	// integer arithmetic.
+	if value != nil && strings.Contains(text, " ? ") {
+		if vt := e.valueType(value.GetId()); vt != nil && (vt.Kind == TypePointer || vt.Kind == TypeArray) {
+			return "(uint64_t)(uintptr_t)(" + text + ")"
+		}
+	}
 	typ := e.exprCType(value)
+	if typ == nil && value != nil {
+		// A coalesced select can lose its SSA type while its declaration still
+		// carries the pointer type; keep the rendered bit pattern numeric.
+		typ = e.valueType(value.GetId())
+	}
 	if typ != nil {
 		if wideIntegerCType(typ) || typ.Kind == TypeBool {
 			return text
 		}
 		if typ.Kind == TypePointer || typ.Kind == TypeArray {
-			return "(uint64_t)(" + e.pointerBits(text) + ")"
+			return "(uint64_t)(uintptr_t)(" + e.pointerBits(text) + ")"
 		}
 	}
 	if _, isConstant := value.(*ssa.ConstInst); isConstant {
 		return text
 	}
 	return "(uint64_t)(" + text + ")"
+}
+
+func (e *ssaEmitter) pointerArithmeticText(text string) bool {
+	if isPointerExprText(text) {
+		return true
+	}
+	s := strings.TrimSpace(text)
+	opens := 0
+	for len(s) > 0 && s[0] == '(' {
+		opens++
+		s = strings.TrimSpace(s[1:])
+	}
+	if opens == 0 || s == "" {
+		return false
+	}
+	end := 0
+	for end < len(s) && (s[end] == '_' || s[end] >= 'a' && s[end] <= 'z' || s[end] >= 'A' && s[end] <= 'Z' || s[end] >= '0' && s[end] <= '9') {
+		end++
+	}
+	if end == 0 {
+		return false
+	}
+	root := s[:end]
+	if root == "frame" {
+		// A bare frame base is pointer arithmetic when the expression
+		// continues with an operator.
+		rest := strings.TrimSpace(s[end:])
+		return strings.HasPrefix(rest, "+") || strings.HasPrefix(rest, "-") || rest == ")" || rest == ""
+	}
+	if declared := e.declNameTypes[root]; declared != nil && (declared.Kind == TypePointer || declared.Kind == TypeArray) {
+		rest := strings.TrimSpace(s[end:])
+		return strings.HasPrefix(rest, "+") || strings.HasPrefix(rest, "-")
+	}
+	return false
 }
 
 // bytePointerType is C's byte pointer: pointer arithmetic on it is unscaled,
