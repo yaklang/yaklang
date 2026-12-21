@@ -576,8 +576,11 @@ func TestThumbVectorFormsStayOpaque(t *testing.T) {
 			if size != 4 {
 				t.Fatalf("size = %d, want 4", size)
 			}
-			if decoded.opaque != "vfp" {
-				t.Fatalf("opaque = %q, want vfp", decoded.opaque)
+			if decoded.opaque != "vld4" {
+				t.Fatalf("opaque = %q, want vld4", decoded.opaque)
+			}
+			if !strings.HasPrefix(decoded.text, "vld4.8") {
+				t.Fatalf("text = %q, want prefix vld4.8", decoded.text)
 			}
 		})
 	}

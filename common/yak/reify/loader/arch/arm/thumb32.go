@@ -31,6 +31,12 @@ func thumb32LoadStore(first, second uint16) (thumbInstruction, bool) {
 	case 0x75:
 		return thumb32ShiftedRegister(first, second)
 	}
+	// Thumb-2 Advanced SIMD data processing (0xef00..0xefff -> 0xf2000000..0xf2ffffff)
+	if first&0xff00 == 0xef00 {
+		raw := uint32(0xf2000000) | uint32(first&0x00ff)<<16 | uint32(second)
+		mn, text, args := decodeNEONData(raw)
+		return thumbInstruction{size: 4, text: text, opaque: mn, opaqueArgs: args}, true
+	}
 	// The rest of the group is the coprocessor and Advanced SIMD space:
 	// try decoding Thumb-2 VFPv3/VFPv4 instructions semantically first.
 	if vfp, ok := decodeThumbVFP(first, second); ok {
@@ -616,6 +622,11 @@ func thumb32Branch(first, second uint16) (thumbInstruction, bool) {
 // Advanced SIMD space (first halfword 0xFC00 and above) stays opaque: the
 // vector register file has no data-flow model.
 func thumb32RegisterData(first, second uint16) (thumbInstruction, bool) {
+	if first&0xff00 == 0xff00 {
+		raw := uint32(0xf3000000) | uint32(first&0x00ff)<<16 | uint32(second)
+		mn, text, args := decodeNEONData(raw)
+		return thumbInstruction{size: 4, text: text, opaque: mn, opaqueArgs: args}, true
+	}
 	if first >= 0xfc00 {
 		if vfp, ok := decodeThumbVFP(first, second); ok {
 			return vfp, true
@@ -633,7 +644,7 @@ func thumb32RegisterData(first, second uint16) (thumbInstruction, bool) {
 // the form: a value of eight or above is an immediate offset, a smaller value a
 // register offset.
 func thumb32LoadStoreSingle(first, second uint16) (thumbInstruction, bool) {
-	if first&0xff50 == 0xf900 {
+	if first&0xff10 == 0xf900 {
 		isLoad := first&0x0020 != 0
 		isSingle := first&0x0080 != 0
 		rn := uint32(first & 0x0f)

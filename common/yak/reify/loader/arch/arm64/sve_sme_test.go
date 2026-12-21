@@ -28,6 +28,17 @@ func TestSVESMEAndFP8DecodeLift(t *testing.T) {
 		0x4e5fc400, // ARMv9 fmlalltt v0.4s, v0.16b, v31.16b
 		0x4e801041, // ARMv9 luti2 v1.16b, {v2.16b}, v0[0]
 		0x4e402041, // ARMv9 luti4 v1.16b, {v2.16b}, v0[0]
+		0x4e9f729e, // ARMv9 luti2 v30.16b, {v20.16b}, v31[3]
+		0x4ec00041, // ARMv9 luti2 v1.8h, {v2.8h}, v0[0]
+		0x4e5f629e, // ARMv9 luti4 v30.16b, {v20.16b}, v31[1]
+		0x4e401041, // ARMv9 luti4 v1.8h, {v2.8h, v3.8h}, v0[0]
+		0x0fc0001f, // ARMv9 fmlalb v31.8h, v0.16b, v0.b[0]
+		0x4ff8081f, // ARMv9 fmlalt v31.8h, v0.16b, v0.b[15]
+		0x2f07801f, // ARMv9 fmlallbb v31.4s, v0.16b, v7.b[0]
+		0x6f47801f, // ARMv9 fmlalltt v31.4s, v0.16b, v7.b[0]
+		0x6f3f8be0, // ARMv9 fmlalltb v0.4s, v31.16b, v7.b[15]
+		0x2f788be0, // ARMv9 fmlallbt v0.4s, v31.16b, v0.b[15]
+		0xc09b03d3, // SME2 luti4 {z19.b, z23.b, z27.b, z31.b}, zt0, {z30, z31}
 		0x80a00008, // SME fmopa za0.h, p0/m, p0/m, z0.b, z0.b
 		0xd65f03c0, // ret
 	}
@@ -53,7 +64,7 @@ func TestSVESMEAndFP8DecodeLift(t *testing.T) {
 			t.Fatalf("unexpected diagnostic: %+v", d)
 		}
 	}
-	for _, want := range []string{"ld1w", "st1w", "zero", "psel", "fdot", "famax", "famin", "fscale", "fcvtn", "bf1cvtl", "fmlalltt", "luti2", "luti4", "fmopa"} {
+	for _, want := range []string{"ld1w", "st1w", "zero", "psel", "fdot", "famax", "famin", "fscale", "fcvtn", "bf1cvtl", "fmlalltt", "fmlalb", "fmlalt", "fmlallbb", "fmlallbt", "fmlalltb", "luti2", "luti4", "fmopa"} {
 		if !strings.Contains(res.Assembly, want) {
 			t.Errorf("missing %q in assembly:\n%s", want, res.Assembly)
 		}

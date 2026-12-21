@@ -475,6 +475,44 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 			d.text = fmt.Sprintf("addmi %s, %s, %d", regName(t), regName(s), simm)
 			return d, nil
 		}
+	case 0x4: // MAC16 (mul / mula / muls / ldinc / lddec)
+		opClass := (op1 >> 2) & 3
+		half := [4]string{"ll", "hl", "lh", "hh"}[op1&3]
+		var prefix, form, ldSfx string
+		switch opClass {
+		case 0:
+			prefix = "umul"
+		case 1:
+			prefix = "mul"
+		case 2:
+			prefix = "mula"
+		case 3:
+			prefix = "muls"
+		}
+		switch op2 {
+		case 2:
+			form = "dd"
+		case 3:
+			form = "ad"
+		case 4:
+			form, ldSfx = "da", ".ldinc"
+		case 5:
+			form, ldSfx = "da", ".lddec"
+		case 6:
+			form = "da"
+		case 7:
+			form = "aa"
+		case 8:
+			form, ldSfx = "dd", ".ldinc"
+		case 9:
+			form, ldSfx = "dd", ".lddec"
+		}
+		if form != "" {
+			mn := fmt.Sprintf("%s.%s.%s%s", prefix, form, half, ldSfx)
+			d.kind, d.mnemonic, d.rs, d.rt = kindIntrinsic, mn, s, t
+			d.text = fmt.Sprintf("%s %s, %s", mn, regName(s), regName(t))
+			return d, nil
+		}
 	case 0x5: // CALL0/4/8/12
 		n := (w >> 4) & 3
 		off := irbuild.SignExtend(uint64((w>>6)&0x3ffff), 18) << 2
@@ -787,7 +825,7 @@ func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.Parse
 					b.JumpAddr(ins.target)
 				}
 			case kindJX:
-				b.Trap("xtensa.indirect-jump")
+				b.JumpIndirect(b.ReadReg(regName(ins.rs), 32))
 			case kindBranch, kindBranchZ:
 				lhs := b.ReadReg(regName(ins.rs), 32)
 				rhs := b.ConstInt(ins.imm)

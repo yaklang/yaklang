@@ -221,6 +221,12 @@ func syntheticIR(machine *ssamachine.Machine) *core.LowIR {
 	return ir
 }
 
+type constIntCacheEntry struct {
+	val       int64
+	ok        bool
+	missDepth int
+}
+
 type ssaEmitter struct {
 	ctx             context.Context
 	program         *ssa.Program
@@ -300,6 +306,8 @@ type ssaEmitter struct {
 	analyzeMarks         []uint32
 	analyzeEntries       []cachedAnalyze
 	analyzeGen           uint32
+	constIntCache        map[int64]constIntCacheEntry
+	constIntActive       map[int64]bool
 	collectedIDs         []int64
 	declared             map[int64]bool
 	stmtValues           map[int64]bool
@@ -1212,10 +1220,10 @@ func (e *ssaEmitter) ssaParams(function *ssa.Function) []*Local {
 	// the body reads its stack slot, and only the unknown (any) tail is
 	// padding.
 	if !strings.Contains(function.GetVerboseName(), "boundary: plt") && !functionIsVariadic(function) {
-		effectUsed := e.functionEffectValues(function)
+		effectDemand := e.functionEffectDemand(function)
 		used := make([]int, len(kept))
 		for index := range kept {
-			if !parameterIsUnused(kept[index].value, effectUsed) {
+			if !e.parameterIsUnused(function, kept[index].value, effectDemand) {
 				used[index] = 1
 			}
 		}
@@ -1239,7 +1247,7 @@ func (e *ssaEmitter) ssaParams(function *ssa.Function) []*Local {
 	return params
 }
 
-func (e *ssaEmitter) functionEffectValues(function *ssa.Function) map[int64]bool {
+func (e *ssaEmitter) functionEffectDemand(function *ssa.Function) map[int64]uint64 {
 	if e.machine == nil || function == nil {
 		return nil
 	}
@@ -1247,50 +1255,132 @@ func (e *ssaEmitter) functionEffectValues(function *ssa.Function) map[int64]bool
 	if len(effects) == 0 {
 		return nil
 	}
-	used := make(map[int64]bool, len(effects)*2)
+	demand := make(map[int64]uint64, len(effects)*2)
 	for _, effect := range effects {
 		if effect.Address != nil {
-			used[effect.Address.GetId()] = true
+			demand[effect.Address.GetId()] = ^uint64(0)
 		}
 		if effect.Value != nil {
-			used[effect.Value.GetId()] = true
+			if effect.Width > 0 && effect.Width < 64 {
+				demand[effect.Value.GetId()] |= (uint64(1) << effect.Width) - 1
+			} else {
+				demand[effect.Value.GetId()] = ^uint64(0)
+			}
 		}
 	}
-	return used
+	return demand
 }
 
 // parameterIsUnused reports whether the parameter is an argument-register
-// placeholder. A user only counts when it is not a phi that feeds no real
-// instruction or machine memory effect: the register file creates phi chains
-// that read an otherwise dead tail argument.
-func parameterIsUnused(value ssa.Value, effectUsed map[int64]bool) bool {
+// placeholder. A user only counts when at least one entry bit propagates to a
+// live instruction or machine memory effect; masked subregister overwrites such
+// as `(r8 & ~0xff) | 1` followed only by 8-bit uses contribute zero bits of r8.
+func (e *ssaEmitter) parameterIsUnused(function *ssa.Function, value ssa.Value, effectDemand map[int64]uint64) bool {
 	if value == nil {
 		return true
 	}
-	return !valueHasLiveUse(value, effectUsed, map[int64]bool{}, 0)
+	return !e.valueHasLiveBits(function, value, ^uint64(0), effectDemand, map[int64]uint64{}, 0)
 }
 
-// valueHasLiveUse reports whether any real instruction or machine memory effect
-// outside a dead phi chain reads value. visited stops a phi cycle from being
-// followed forever; a cycle alone is not a use.
-func valueHasLiveUse(value ssa.Value, effectUsed map[int64]bool, visited map[int64]bool, depth int) bool {
-	if value == nil || depth > 64 {
+func (e *ssaEmitter) valueHasLiveBits(function *ssa.Function, value ssa.Value, contribMask uint64, effectDemand map[int64]uint64, seen map[int64]uint64, depth int) bool {
+	if value == nil || contribMask == 0 || depth > 64 {
 		return depth > 64
 	}
 	id := value.GetId()
-	if visited[id] {
+	if (contribMask &^ seen[id]) == 0 {
 		return false
 	}
-	visited[id] = true
-	if effectUsed[id] {
+	seen[id] |= contribMask
+	if (contribMask & effectDemand[id]) != 0 {
 		return true
 	}
 	for _, user := range value.GetUsers() {
 		if phi, ok := user.(*ssa.Phi); ok {
-			if valueHasLiveUse(phi, effectUsed, visited, depth+1) {
+			if e.valueHasLiveBits(function, phi, contribMask, effectDemand, seen, depth+1) {
 				return true
 			}
 			continue
+		}
+		if cast, ok := user.(*ssa.TypeCast); ok {
+			nextMask := contribMask
+			if typ := e.cType(cast.GetType()); typ != nil && (typ.Kind == TypeInt || typ.Kind == TypeUInt || typ.Kind == TypeBool || typ.Kind == TypeChar) && typ.Bits > 0 && typ.Bits < 64 {
+				nextMask &= (uint64(1) << typ.Bits) - 1
+			}
+			if e.valueHasLiveBits(function, cast, nextMask, effectDemand, seen, depth+1) {
+				return true
+			}
+			continue
+		}
+		if bo, ok := user.(*ssa.BinOp); ok {
+			otherID := bo.Y
+			if bo.Y == id && bo.X != id {
+				otherID = bo.X
+			}
+			var otherConst int64
+			var hasConst bool
+			if bo.X != bo.Y && function != nil {
+				if ov, okV := function.GetValueById(otherID); okV && ov != nil {
+					if c, okC := ssa.ToConstInst(ov); okC {
+						otherConst, hasConst = constInt(c)
+					}
+				}
+			}
+			var nextMask uint64
+			switch bo.Op {
+			case ssa.OpAnd:
+				nextMask = contribMask
+				if hasConst {
+					nextMask &= uint64(otherConst)
+				}
+			case ssa.OpAndNot:
+				nextMask = contribMask
+				if bo.X == id && hasConst {
+					nextMask &^= uint64(otherConst)
+				} else if bo.Y == id && hasConst {
+					nextMask &= uint64(otherConst)
+				}
+			case ssa.OpOr:
+				nextMask = contribMask
+				if hasConst {
+					nextMask &^= uint64(otherConst)
+				}
+			case ssa.OpXor:
+				nextMask = contribMask
+			case ssa.OpAdd, ssa.OpSub:
+				lowBit := contribMask & -contribMask
+				nextMask = ^(lowBit - 1)
+			case ssa.OpShl:
+				if bo.X == id && hasConst && otherConst >= 0 && otherConst < 64 {
+					nextMask = contribMask << uint(otherConst)
+				} else {
+					return true
+				}
+			case ssa.OpShr:
+				if bo.X == id && hasConst && otherConst >= 0 && otherConst < 64 {
+					nextMask = contribMask >> uint(otherConst)
+					if contribMask&(uint64(1)<<63) != 0 {
+						nextMask |= ^(^uint64(0) >> uint(otherConst))
+					}
+				} else {
+					return true
+				}
+			default:
+				return true
+			}
+			if e.valueHasLiveBits(function, bo, nextMask, effectDemand, seen, depth+1) {
+				return true
+			}
+			continue
+		}
+		if un, ok := user.(*ssa.UnOp); ok {
+			if un.Op == ssa.OpSub {
+				lowBit := contribMask & -contribMask
+				if e.valueHasLiveBits(function, un, ^(lowBit - 1), effectDemand, seen, depth+1) {
+					return true
+				}
+				continue
+			}
+			return true
 		}
 		return true
 	}
@@ -2736,6 +2826,8 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.valCache = reuseMap(e.valCache, 0)
 	e.instCache = reuseMap(e.instCache, 0)
 	e.valueTypes = reuseMap(e.valueTypes, 0)
+	e.constIntCache = reuseMap(e.constIntCache, 0)
+	e.constIntActive = reuseMap(e.constIntActive, 0)
 	e.collectedIDs = e.collectedIDs[:0]
 	e.initDenseCaches()
 	e.declared = reuseMap(e.declared, 0)
@@ -4648,12 +4740,6 @@ func (e *ssaEmitter) edge(from, to *ssa.BasicBlock) {
 	if from == nil || to == nil || len(to.Phis) == 0 {
 		return
 	}
-	type phiCopy struct {
-		lhs   string
-		typ   string
-		expr  string
-		isVec bool
-	}
 	var copies []phiCopy
 	index, ok := e.lookupPredIndex(to, from.GetId())
 	if !ok && len(to.Phis) > 0 {
@@ -4714,10 +4800,11 @@ func (e *ssaEmitter) edge(from, to *ssa.BasicBlock) {
 				expr = fmt.Sprintf("((%s).u64[0])", expr)
 			}
 			copies = append(copies, phiCopy{
-				lhs:   lhs,
-				typ:   CTypeName(phiType),
-				expr:  expr,
-				isVec: isVec,
+				lhs:          lhs,
+				typ:          CTypeName(phiType),
+				expr:         expr,
+				isVec:        isVec,
+				needsUintptr: !isVec && e.needsUintptrBridge(phiType, incoming),
 			})
 		}
 	}
@@ -4725,6 +4812,8 @@ func (e *ssaEmitter) edge(from, to *ssa.BasicBlock) {
 		c := copies[0]
 		if c.isVec {
 			fmt.Fprintf(&e.out, "        %s = %s;\n", c.lhs, c.expr)
+		} else if c.needsUintptr {
+			fmt.Fprintf(&e.out, "        %s = (%s)(uintptr_t)(%s);\n", c.lhs, c.typ, c.expr)
 		} else {
 			fmt.Fprintf(&e.out, "        %s = (%s)(%s);\n", c.lhs, c.typ, c.expr)
 		}
@@ -4736,6 +4825,8 @@ func (e *ssaEmitter) edge(from, to *ssa.BasicBlock) {
 		for i, c := range copies {
 			if c.isVec {
 				fmt.Fprintf(&e.out, "            %s __phi_%d = %s;\n", c.typ, i, c.expr)
+			} else if c.needsUintptr {
+				fmt.Fprintf(&e.out, "            %s __phi_%d = (%s)(uintptr_t)(%s);\n", c.typ, i, c.typ, c.expr)
 			} else {
 				fmt.Fprintf(&e.out, "            %s __phi_%d = (%s)(%s);\n", c.typ, i, c.typ, c.expr)
 			}
@@ -6555,6 +6646,12 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		}
 		targetIs32StructPtr := e.p != nil && e.p.bits == 32 && targetType != nil && targetType.Kind == TypePointer && (strings.Contains(value, "->") || strings.Contains(value, "."))
 		if targetIs32StructPtr && resType != nil && resType.Kind == TypePointer {
+			fmt.Fprintf(&e.out, "    %s = (%s)(uintptr_t)(%s);\n", e.valueName(effect.Result.GetId()), CTypeName(resType), value)
+			return
+		}
+		if resType != nil && targetType != nil &&
+			((resType.Kind == TypePointer && isScalarIntType(targetType)) ||
+				(isScalarIntType(resType) && targetType.Kind == TypePointer)) {
 			fmt.Fprintf(&e.out, "    %s = (%s)(uintptr_t)(%s);\n", e.valueName(effect.Result.GetId()), CTypeName(resType), value)
 			return
 		}

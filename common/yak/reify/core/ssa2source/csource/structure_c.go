@@ -13,10 +13,34 @@ import (
 )
 
 type phiCopy struct {
-	lhs   string
-	typ   string
-	expr  string
-	isVec bool
+	lhs          string
+	typ          string
+	expr         string
+	isVec        bool
+	needsUintptr bool
+}
+
+func isScalarIntType(t *CType) bool {
+	return t != nil && (t.Kind == TypeInt || t.Kind == TypeUInt || t.Kind == TypeBool || t.Kind == TypeChar)
+}
+
+func (e *ssaEmitter) needsUintptrBridge(dstType *CType, src ssa.Value) bool {
+	if dstType == nil || src == nil || dstType.Kind == TypeVec128 {
+		return false
+	}
+	srcType := e.valueType(src.GetId())
+	if srcType == nil {
+		srcType = e.cType(src.GetType())
+	}
+	srcIsPtr := (srcType != nil && srcType.Kind == TypePointer) || e.isPointerOperand(src)
+	dstIsPtr := dstType.Kind == TypePointer
+	if dstIsPtr && !srcIsPtr && (srcType == nil || isScalarIntType(srcType)) {
+		return true
+	}
+	if isScalarIntType(dstType) && srcIsPtr {
+		return true
+	}
+	return false
 }
 
 type cLoopInfo struct {
@@ -625,10 +649,11 @@ func (s *cStructurer) collectEdgeCopies(from, to *ssa.BasicBlock) ([]phiCopy, bo
 				expr = fmt.Sprintf("((%s).u64[0])", expr)
 			}
 			copies = append(copies, phiCopy{
-				lhs:   lhs,
-				typ:   CTypeName(phiType),
-				expr:  expr,
-				isVec: isVec,
+				lhs:          lhs,
+				typ:          CTypeName(phiType),
+				expr:         expr,
+				isVec:        isVec,
+				needsUintptr: !isVec && s.e.needsUintptrBridge(phiType, incoming),
 			})
 		}
 	}
@@ -644,6 +669,8 @@ func (s *cStructurer) writePhiCopies(indent string, copies []phiCopy) {
 		c := copies[0]
 		if c.isVec {
 			fmt.Fprintf(&s.e.out, "%s%s = %s;\n", baseIndent, c.lhs, c.expr)
+		} else if c.needsUintptr {
+			fmt.Fprintf(&s.e.out, "%s%s = (%s)(uintptr_t)(%s);\n", baseIndent, c.lhs, c.typ, c.expr)
 		} else {
 			fmt.Fprintf(&s.e.out, "%s%s = (%s)(%s);\n", baseIndent, c.lhs, c.typ, c.expr)
 		}
@@ -653,6 +680,8 @@ func (s *cStructurer) writePhiCopies(indent string, copies []phiCopy) {
 	for i, c := range copies {
 		if c.isVec {
 			fmt.Fprintf(&s.e.out, "%s    %s __phi_%d = %s;\n", baseIndent, c.typ, i, c.expr)
+		} else if c.needsUintptr {
+			fmt.Fprintf(&s.e.out, "%s    %s __phi_%d = (%s)(uintptr_t)(%s);\n", baseIndent, c.typ, i, c.typ, c.expr)
 		} else {
 			fmt.Fprintf(&s.e.out, "%s    %s __phi_%d = (%s)(%s);\n", baseIndent, c.typ, i, c.typ, c.expr)
 		}

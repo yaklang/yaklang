@@ -167,6 +167,8 @@ var vecIntrinsicSpecs = map[string]vecIntrinsicSpec{
 	"vec.sext_lo.16_64": {"__reify_v128_sext_lo_16_64", 1, 128},
 	"vec.movhlps":       {"__reify_v128_movhlps", 2, 128},
 	"vec.movlhps":       {"__reify_v128_movlhps", 2, 128},
+	"vec.movsd":         {"__reify_v128_movsd", 2, 128},
+	"vec.movss":         {"__reify_v128_movss", 2, 128},
 	"vec.shufps":        {"__reify_v128_shufps", 3, 128},
 	"vec.shufpd":        {"__reify_v128_shufpd", 3, 128},
 	"vec.addv.i8":       {"__reify_v128_addv_i8", 1, 32},

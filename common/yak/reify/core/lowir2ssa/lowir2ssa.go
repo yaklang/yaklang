@@ -1837,7 +1837,7 @@ func functionHasFloatOps(fn core.Function) bool {
 			case core.OpReadRegister, core.OpWriteRegister:
 				continue
 			case core.OpIntrinsic:
-				if len(inst.Operands) > 0 && (inst.Operands[0].Name == "fp.to_bits" || inst.Operands[0].Name == "fp.from_bits") {
+				if len(inst.Operands) > 0 && (inst.Operands[0].Name == "fp.to_bits" || inst.Operands[0].Name == "fp.from_bits" || inst.Operands[0].Name == "fp.mov_low64" || inst.Operands[0].Name == "fp.mov_low32") {
 					continue
 				}
 			}
@@ -5184,6 +5184,25 @@ func (c *converter) emitStore(instruction core.Instruction) {
 	}
 	value := c.operandValue(instruction.Operands[1])
 	storeWidth := int64((c.operandWidth(instruction.Operands[1], 0) + 7) / 8)
+	if value != nil && isVec128SSAType(value.GetType()) {
+		opBits := instruction.Operands[1].Type.Bits
+		if opBits == 0 && instruction.Operands[1].Kind == core.OperandValue {
+			if def, ok := c.defOf(instruction.Operands[1].Value); ok && len(def.Results) > 0 {
+				opBits = def.Results[0].Type.Bits
+			}
+		}
+		if opBits == 32 || opBits == 64 {
+			helper := "__reify_v128_to_u64"
+			if opBits == 32 {
+				helper = "__reify_v128_to_u32"
+			}
+			if extracted := c.builder.EmitCall(c.builder.NewCall(c.externFunction(helper), []ssa.Value{value})); extracted != nil {
+				extracted.SetType(c.typeFor(integerType(opBits)))
+				value = extracted
+				storeWidth = int64(opBits / 8)
+			}
+		}
+	}
 	if value != nil && storeWidth <= 0 {
 		storeWidth = ssa.ComputeTypeByteWidth(value.GetType())
 	}
@@ -7846,6 +7865,61 @@ func (c *converter) emitFPIntrinsic(name string, instruction core.Instruction) b
 			return false
 		}
 		c.setResult(instruction, call)
+		return true
+	case "fp.mov_low64", "fp.mov_low32":
+		if len(instruction.Operands) < 3 || len(instruction.Results) == 0 {
+			return false
+		}
+		dstOp := instruction.Operands[1]
+		src := c.operandValue(instruction.Operands[2])
+		if src == nil {
+			return false
+		}
+		dstView := c.registerView(dstOp.Name, dstOp.Type.Bits)
+		if c.hasVecOps && dstView.canonical != "" {
+			cur := c.outgoingRegisterValue(c.current, "reg:"+dstView.canonical)
+			if cur != nil && !cur.IsUndefined() {
+				if cur == src {
+					c.setVal(instruction.Results[0].ID, cur)
+					return true
+				}
+				curIsVec := isVec128SSAType(cur.GetType())
+				if !curIsVec {
+					if _, isPhi := ssa.ToPhi(cur); isPhi {
+						if isVec128SSAType(src.GetType()) {
+							curIsVec = true
+						} else {
+							for _, pred := range c.predsOf[c.current] {
+								if pred != c.current && c.isConverted(pred) {
+									if pv := c.outgoingRegisterValue(pred, "reg:"+dstView.canonical); pv != nil && isVec128SSAType(pv.GetType()) {
+										curIsVec = true
+										break
+									}
+								}
+							}
+						}
+					}
+				}
+				if curIsVec {
+					helper := "__reify_v128_movsd"
+					if name == "fp.mov_low32" {
+						helper = "__reify_v128_movss"
+					}
+					call := c.builder.EmitCall(c.builder.NewCall(c.externFunction(helper), []ssa.Value{cur, src}))
+					if call == nil {
+						return false
+					}
+					call.SetType(vec128SSAType())
+					c.setVal(instruction.Results[0].ID, call)
+					return true
+				}
+			}
+		}
+		if isVec128SSAType(src.GetType()) {
+			c.setVal(instruction.Results[0].ID, src)
+		} else {
+			c.setResult(instruction, src)
+		}
 		return true
 	case "fp.andn":
 		if len(instruction.Operands) < 3 {

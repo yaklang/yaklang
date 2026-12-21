@@ -279,8 +279,65 @@ func (l *lifter) lift(ins instruction) {
 	base := baseOp(ins.inst.Op)
 	switch base {
 	case armasm.NOP, armasm.YIELD, armasm.WFE, armasm.WFI, armasm.SEV, armasm.DMB, armasm.DSB, armasm.ISB,
-		armasm.PLD, armasm.PLD_W, armasm.PLI:
+		armasm.PLD, armasm.PLD_W, armasm.PLI, armasm.DBG, armasm.CLREX:
 		l.emit(core.OpNop, nil, nil, nil, core.EffectNone, ins.address)
+	case armasm.BXJ:
+		l.registerTransfer(ins)
+	case armasm.SWP, armasm.SWP_B:
+		a := args(ins)
+		if len(a) == 3 {
+			dstName, dstBits, okD := argRegister(a[0])
+			srcName, srcBits, okS := argRegister(a[1])
+			base, _, _, off, _, okM := memoryAddress(a[2])
+			if okD && okS && okM {
+				addr := l.addressFromBase(ins, base, off)
+				if baseOp(ins.inst.Op) == armasm.SWP_B {
+					oldByte := l.operation(ins, core.OpLoad, []core.Operand{l.value(addr)}, 8, core.EffectReadMemory)
+					old := l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(oldByte)}, dstBits, core.EffectNone)
+					srcVal := l.readRegister(ins.address, srcName, srcBits)
+					srcByte := l.operation(ins, core.OpTruncate, []core.Operand{l.value(srcVal)}, 8, core.EffectNone)
+					l.emit(core.OpStore, []core.Operand{l.value(addr), l.value(srcByte)}, nil, nil, core.EffectWriteMemory, ins.address)
+					l.writeRegister(ins.address, dstName, dstBits, old)
+					return
+				}
+				old := l.operation(ins, core.OpLoad, []core.Operand{l.value(addr)}, dstBits, core.EffectReadMemory)
+				srcVal := l.readRegister(ins.address, srcName, srcBits)
+				l.emit(core.OpStore, []core.Operand{l.value(addr), l.value(srcVal)}, nil, nil, core.EffectWriteMemory, ins.address)
+				l.writeRegister(ins.address, dstName, dstBits, old)
+				return
+			}
+		}
+		l.intrinsicValue(ins, "arm."+lower(base.String()))
+	case armasm.QADD, armasm.QSUB, armasm.QDADD, armasm.QDSUB, armasm.SEL, armasm.USAD8, armasm.USADA8,
+		armasm.SADD16, armasm.SADD8, armasm.SASX, armasm.SSAX, armasm.SSUB16, armasm.SSUB8,
+		armasm.QADD16, armasm.QADD8, armasm.QASX, armasm.QSAX, armasm.QSUB16, armasm.QSUB8,
+		armasm.SHADD16, armasm.SHADD8, armasm.SHASX, armasm.SHSAX, armasm.SHSUB16, armasm.SHSUB8,
+		armasm.UADD16, armasm.UADD8, armasm.UASX, armasm.USAX, armasm.USUB16, armasm.USUB8,
+		armasm.UQADD16, armasm.UQADD8, armasm.UQASX, armasm.UQSAX, armasm.UQSUB16, armasm.UQSUB8,
+		armasm.UHADD16, armasm.UHADD8, armasm.UHASX, armasm.UHSAX, armasm.UHSUB16, armasm.UHSUB8:
+		l.intrinsicValue(ins, "arm."+lower(base.String()))
+	case armasm.UMAAL:
+		a := args(ins)
+		if len(a) == 4 {
+			loName, _, ok0 := argRegister(a[0])
+			hiName, _, ok1 := argRegister(a[1])
+			rnVal, ok2 := l.source(ins, a[2], 32)
+			rmVal, ok3 := l.source(ins, a[3], 32)
+			if ok0 && ok1 && ok2 && ok3 {
+				loIn := l.readRegister(ins.address, loName, 32)
+				hiIn := l.readRegister(ins.address, hiName, 32)
+				wide := l.operation(ins, core.OpIntrinsic, []core.Operand{
+					symbolOperand("arm.umaal"), l.value(loIn), l.value(hiIn), l.value(rnVal), l.value(rmVal),
+				}, 64, core.EffectNone)
+				lo := l.operation(ins, core.OpTruncate, []core.Operand{l.value(wide)}, 32, core.EffectNone)
+				hi := l.operation(ins, core.OpLShr, []core.Operand{l.value(wide), l.value(l.constant(ins.address, 32, 64))}, 64, core.EffectNone)
+				hi32 := l.operation(ins, core.OpTruncate, []core.Operand{l.value(hi)}, 32, core.EffectNone)
+				l.writeRegister(ins.address, loName, 32, lo)
+				l.writeRegister(ins.address, hiName, 32, hi32)
+				return
+			}
+		}
+		l.unsupported(ins)
 	case armasm.SETEND:
 		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("arm.setend")}, nil, nil, core.EffectWriteRegister|core.EffectUnknown, ins.address)
 	case armasm.MOV, armasm.MVN:

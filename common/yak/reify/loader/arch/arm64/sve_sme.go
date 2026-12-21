@@ -54,6 +54,9 @@ func decodeSVESME(raw uint32, address uint64) (instruction, bool) {
 		case raw&0xfffff000 == 0xc0080000:
 			mn = "zero"
 			text = fmt.Sprintf("zero {za}")
+		case raw&0xffee0000 == 0xc08a0000, raw&0xfffe0000 == 0xc0ca0000:
+			mn = "luti4"
+			text = fmt.Sprintf("luti4 {z%d..}, zt0, z%d", rd, rn)
 		case raw&0xff000000 == 0xc0000000 && (raw&0x00c00000) == 0x00800000:
 			mn = "luti2"
 			text = fmt.Sprintf("luti2 {z%d..}, zt0, z%d", rd, rn)
@@ -367,6 +370,57 @@ func decodeSVESME(raw uint32, address uint64) (instruction, bool) {
 		dst := fmt.Sprintf("v%d", rd)
 		ev := &extVecInst{
 			text:   fmt.Sprintf("%s %s, v%d, v%d", mn, dst, rn, rm),
+			symbol: "arm64.simd." + mn,
+			rd:     dst,
+			rs:     []string{fmt.Sprintf("v%d", rn), fmt.Sprintf("v%d", rm)},
+			mem:    core.EffectReadRegister | core.EffectWriteRegister,
+			bits:   64,
+		}
+		return instruction{address: address, raw: raw, size: 4, text: ev.text, extVec: ev}, true
+	}
+
+	// ARMv9 FP8 FMLALB / FMLALT (by element): 0Q00_1111_11xx_mmmm_0000_H0nn_nnnd_dddd
+	if raw&0xbfc0f400 == 0x0fc00000 {
+		mn := "fmlalb"
+		if (raw & (1 << 30)) != 0 {
+			mn = "fmlalt"
+		}
+		dst := fmt.Sprintf("v%d", rd)
+		ev := &extVecInst{
+			text:   fmt.Sprintf("%s %s, v%d, v%d.b[0]", mn, dst, rn, rm&0x0f),
+			symbol: "arm64.simd." + mn,
+			rd:     dst,
+			rs:     []string{fmt.Sprintf("v%d", rn), fmt.Sprintf("v%d", rm&0x0f)},
+			mem:    core.EffectReadRegister | core.EffectWriteRegister,
+			bits:   64,
+		}
+		return instruction{address: address, raw: raw, size: 4, text: ev.text, extVec: ev}, true
+	}
+
+	// ARMv9 FP8 FMLALLBB/BT/TB/TT (by element): 0Q10_1111_0xxm_mmmm_1000_H0nn_nnnd_dddd
+	if raw&0xbf80f400 == 0x2f008000 {
+		mn := [4]string{"fmlallbb", "fmlallbt", "fmlalltb", "fmlalltt"}[((raw>>29)&2)|((raw>>22)&1)]
+		dst := fmt.Sprintf("v%d", rd)
+		ev := &extVecInst{
+			text:   fmt.Sprintf("%s %s, v%d, v%d.b[0]", mn, dst, rn, rm&0x07),
+			symbol: "arm64.simd." + mn,
+			rd:     dst,
+			rs:     []string{fmt.Sprintf("v%d", rn), fmt.Sprintf("v%d", rm&0x07)},
+			mem:    core.EffectReadRegister | core.EffectWriteRegister,
+			bits:   64,
+		}
+		return instruction{address: address, raw: raw, size: 4, text: ev.text, extVec: ev}, true
+	}
+
+	// ARMv9 LUTI2 / LUTI4 (Advanced SIMD, full vector/lane encodings)
+	if raw&0xffa08c00 == 0x4e800000 || raw&0xffe08c00 == 0x4e400000 {
+		mn := "luti2"
+		if raw&0xffe08c00 == 0x4e400000 {
+			mn = "luti4"
+		}
+		dst := fmt.Sprintf("v%d", rd)
+		ev := &extVecInst{
+			text:   fmt.Sprintf("%s %s, {v%d}, v%d", mn, dst, rn, rm),
 			symbol: "arm64.simd." + mn,
 			rd:     dst,
 			rs:     []string{fmt.Sprintf("v%d", rn), fmt.Sprintf("v%d", rm)},

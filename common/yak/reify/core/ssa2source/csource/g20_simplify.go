@@ -17,6 +17,35 @@ func (e *ssaEmitter) evalConstInt(value ssa.Value, depth int) (int64, bool) {
 	if value == nil || depth > 12 {
 		return 0, false
 	}
+	id := value.GetId()
+	if e.constIntCache != nil {
+		if entry, ok := e.constIntCache[id]; ok {
+			if entry.ok || entry.missDepth <= depth {
+				return entry.val, entry.ok
+			}
+		}
+	}
+	if e.constIntActive != nil && e.constIntActive[id] {
+		return 0, false
+	}
+	if e.constIntActive == nil {
+		e.constIntActive = make(map[int64]bool, 32)
+	}
+	if e.constIntCache == nil {
+		e.constIntCache = make(map[int64]constIntCacheEntry, 64)
+	}
+	e.constIntActive[id] = true
+	resVal, resOK := e.evalConstIntUncached(value, depth)
+	delete(e.constIntActive, id)
+	if resOK {
+		e.constIntCache[id] = constIntCacheEntry{val: resVal, ok: true}
+	} else if prev, exists := e.constIntCache[id]; !exists || depth < prev.missDepth {
+		e.constIntCache[id] = constIntCacheEntry{ok: false, missDepth: depth}
+	}
+	return resVal, resOK
+}
+
+func (e *ssaEmitter) evalConstIntUncached(value ssa.Value, depth int) (int64, bool) {
 	if constant, ok := ssa.ToConstInst(value); ok {
 		return constInt(constant)
 	}
@@ -86,14 +115,14 @@ func (e *ssaEmitter) evalConstInt(value ssa.Value, depth int) (int64, bool) {
 			if lok && lv == 1 && e.isProvablyEven(right, depth+1) {
 				return 0, true
 			}
-			if e.areBitwiseComplements(left, right) {
+			if e.areBitwiseComplements(left, right, depth+1) {
 				return 0, true
 			}
 		}
-		if binop.Op == ssa.OpOr && e.areBitwiseComplements(left, right) {
+		if binop.Op == ssa.OpOr && e.areBitwiseComplements(left, right, depth+1) {
 			return -1, true
 		}
-		if binop.Op == ssa.OpXor && e.areBitwiseComplements(left, right) {
+		if binop.Op == ssa.OpXor && e.areBitwiseComplements(left, right, depth+1) {
 			return -1, true
 		}
 		// Non-zero guaranteed OR: (x | nonZero) != 0 -> 1, (x | nonZero) == 0 -> 0.
@@ -146,17 +175,17 @@ func (e *ssaEmitter) unwrapCastValue(v ssa.Value) ssa.Value {
 	return v
 }
 
-func (e *ssaEmitter) areBitwiseComplements(a, b ssa.Value) bool {
-	if a == nil || b == nil {
+func (e *ssaEmitter) areBitwiseComplements(a, b ssa.Value, depth int) bool {
+	if a == nil || b == nil || depth > 12 {
 		return false
 	}
-	if bo, ok := ssa.ToBinOp(a); ok && bo.Op == ssa.OpXor {
-		if k, okK := e.evalConstInt(e.mustGetValue(bo.Y), 0); okK && k == -1 && bo.X == b.GetId() {
+	if bo, ok := ssa.ToBinOp(a); ok && bo.Op == ssa.OpXor && bo.X == b.GetId() {
+		if k, okK := e.evalConstInt(e.mustGetValue(bo.Y), depth+1); okK && k == -1 {
 			return true
 		}
 	}
-	if bo, ok := ssa.ToBinOp(b); ok && bo.Op == ssa.OpXor {
-		if k, okK := e.evalConstInt(e.mustGetValue(bo.Y), 0); okK && k == -1 && bo.X == a.GetId() {
+	if bo, ok := ssa.ToBinOp(b); ok && bo.Op == ssa.OpXor && bo.X == a.GetId() {
+		if k, okK := e.evalConstInt(e.mustGetValue(bo.Y), depth+1); okK && k == -1 {
 			return true
 		}
 	}
@@ -192,15 +221,15 @@ func (e *ssaEmitter) isProvablyEven(v ssa.Value, depth int) bool {
 			return true
 		}
 		// Consecutive integers: x * (x + 1) or x * (x - 1).
-		if e.isOffsetByOne(left, right) || e.isOffsetByOne(right, left) {
+		if e.isOffsetByOne(left, right, depth+1) || e.isOffsetByOne(right, left, depth+1) {
 			return true
 		}
 	}
 	return false
 }
 
-func (e *ssaEmitter) isOffsetByOne(base, shifted ssa.Value) bool {
-	if base == nil || shifted == nil {
+func (e *ssaEmitter) isOffsetByOne(base, shifted ssa.Value, depth int) bool {
+	if base == nil || shifted == nil || depth > 12 {
 		return false
 	}
 	base = e.unwrapCastValue(base)
@@ -218,12 +247,12 @@ func (e *ssaEmitter) isOffsetByOne(base, shifted ssa.Value) bool {
 		return false
 	}
 	if e.unwrapCastValue(x).GetId() == base.GetId() {
-		if k, okK := e.evalConstInt(y, 0); okK && (k == 1 || k == -1) {
+		if k, okK := e.evalConstInt(y, depth+1); okK && (k == 1 || k == -1) {
 			return true
 		}
 	}
 	if bo.Op == ssa.OpAdd && e.unwrapCastValue(y).GetId() == base.GetId() {
-		if k, okK := e.evalConstInt(x, 0); okK && (k == 1 || k == -1) {
+		if k, okK := e.evalConstInt(x, depth+1); okK && (k == 1 || k == -1) {
 			return true
 		}
 	}

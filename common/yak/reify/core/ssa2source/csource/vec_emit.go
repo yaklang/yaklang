@@ -296,6 +296,12 @@ var vec128HelperDefs = map[string]string{
 	"__reify_v128_movlhps": `static inline __reify_v128_t __reify_v128_movlhps(__reify_v128_t a, __reify_v128_t b) {
     __reify_v128_t r = a; r.u64[1] = b.u64[0]; return r;
 }`,
+	"__reify_v128_movsd": `static inline __reify_v128_t __reify_v128_movsd(__reify_v128_t a, __reify_v128_t b) {
+    __reify_v128_t r = a; r.u64[0] = b.u64[0]; return r;
+}`,
+	"__reify_v128_movss": `static inline __reify_v128_t __reify_v128_movss(__reify_v128_t a, __reify_v128_t b) {
+    __reify_v128_t r = a; r.u32[0] = b.u32[0]; return r;
+}`,
 	"__reify_v128_shufps": `static inline __reify_v128_t __reify_v128_shufps(__reify_v128_t a, __reify_v128_t b, uint32_t imm) {
     __reify_v128_t r;
     r.u32[0] = a.u32[imm & 3U];
