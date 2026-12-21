@@ -20,20 +20,6 @@ func buildArtifactEHIndex(artifact *core.Artifact) *artifactEHIndex {
 	if artifact == nil || artifact.Image == nil || artifact.Reader == nil {
 		return idx
 	}
-	var sec *core.Section
-	for i := range artifact.Image.Sections {
-		if artifact.Image.Sections[i].Name == ".eh_frame" {
-			sec = &artifact.Image.Sections[i]
-			break
-		}
-	}
-	if sec == nil || sec.FileSize == 0 {
-		return idx
-	}
-	data, err := artifact.Reader.Bytes(sec.FileOffset, sec.FileSize)
-	if err != nil || len(data) == 0 {
-		return idx
-	}
 	var order binary.ByteOrder = binary.LittleEndian
 	if artifact.Target.ByteOrder == core.BigEndian {
 		order = binary.BigEndian
@@ -42,17 +28,93 @@ func buildArtifactEHIndex(artifact *core.Artifact) *artifactEHIndex {
 	if ptrSize != 4 && ptrSize != 8 {
 		ptrSize = 8
 	}
-	entries := ehframe.EntriesWithOrder(data, sec.VirtualAddress, order, ptrSize)
-	if len(entries) == 0 {
-		return idx
+	var sec *core.Section
+	var unwindSec *core.Section
+	textBase := uint64(0)
+	hasTextBase := false
+	for i := range artifact.Image.Sections {
+		s := &artifact.Image.Sections[i]
+		if s.Name == ".eh_frame" || s.Name == "__TEXT,__eh_frame" {
+			sec = s
+		}
+		if s.Name == "__TEXT,__unwind_info" {
+			unwindSec = s
+		}
+		if strings.HasPrefix(s.Name, "__TEXT,") && s.FileSize > 0 && s.VirtualAddress >= s.FileOffset {
+			base := s.VirtualAddress - s.FileOffset
+			if !hasTextBase || base < textBase {
+				textBase = base
+				hasTextBase = true
+			}
+		}
 	}
-	idx.hasEHFrame = true
-	idx.allFDEs = entries
-	idx.fdesByStart = make(map[uint64]ehframe.Entry, len(entries))
-	for _, e := range entries {
-		idx.fdesByStart[e.Location] = e
+	if sec != nil && sec.FileSize > 0 {
+		data, err := artifact.Reader.Bytes(sec.FileOffset, sec.FileSize)
+		if err == nil && len(data) > 0 {
+			entries := ehframe.EntriesWithOrder(data, sec.VirtualAddress, order, ptrSize)
+			if len(entries) > 0 {
+				idx.hasEHFrame = true
+				idx.allFDEs = entries
+				idx.fdesByStart = make(map[uint64]ehframe.Entry, len(entries))
+				for _, e := range entries {
+					idx.fdesByStart[e.Location] = e
+				}
+				return idx
+			}
+		}
+	}
+	if unwindSec != nil && unwindSec.FileSize >= 28 && hasTextBase {
+		data, err := artifact.Reader.Bytes(unwindSec.FileOffset, unwindSec.FileSize)
+		if err == nil && len(data) >= 28 {
+			entries := parseMachOCompactUnwindLSDA(data, textBase, order)
+			if len(entries) > 0 {
+				idx.hasEHFrame = true
+				idx.allFDEs = entries
+				idx.fdesByStart = make(map[uint64]ehframe.Entry, len(entries))
+				for _, e := range entries {
+					idx.fdesByStart[e.Location] = e
+				}
+			}
+		}
 	}
 	return idx
+}
+
+func parseMachOCompactUnwindLSDA(data []byte, textBase uint64, order binary.ByteOrder) []ehframe.Entry {
+	if len(data) < 28 {
+		return nil
+	}
+	version := order.Uint32(data[0:4])
+	indexOff := uint64(order.Uint32(data[20:24]))
+	indexCount := uint64(order.Uint32(data[24:28]))
+	if version != 1 || indexCount < 2 || indexCount > 1<<20 {
+		return nil
+	}
+	if indexOff > uint64(len(data)) || indexCount*12 > uint64(len(data))-indexOff {
+		return nil
+	}
+	var out []ehframe.Entry
+	for i := uint64(0); i+1 < indexCount; i++ {
+		e0 := indexOff + i*12
+		e1 := indexOff + (i+1)*12
+		lsdaStart := uint64(order.Uint32(data[e0+8 : e0+12]))
+		lsdaEnd := uint64(order.Uint32(data[e1+8 : e1+12]))
+		if lsdaEnd <= lsdaStart || lsdaStart > uint64(len(data)) || lsdaEnd > uint64(len(data)) {
+			continue
+		}
+		for pos := lsdaStart; pos+8 <= lsdaEnd; pos += 8 {
+			funcOff := uint64(order.Uint32(data[pos : pos+4]))
+			lsdaOff := uint64(order.Uint32(data[pos+4 : pos+8]))
+			if lsdaOff == 0 {
+				continue
+			}
+			out = append(out, ehframe.Entry{
+				Location: textBase + funcOff,
+				LSDA:     textBase + lsdaOff,
+			})
+		}
+	}
+	return out
 }
 
 func (idx *artifactEHIndex) lookupFDE(address uint64) (ehframe.Entry, bool) {

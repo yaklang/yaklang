@@ -175,9 +175,13 @@ func thumb32ShiftedRegister(first, second uint16) (thumbInstruction, bool) {
 		op = armasm.EOR
 	case 0x6:
 		// PKHBT and PKHTB pack one halfword of Rn with one of Rm. Bit 5 of the
-		// second halfword selects the TB form; the shift amount is bits 14..10.
-		shift := uint8(second >> 10 & 0x1f)
+		// second halfword selects the TB form; the shift amount is imm3:imm2
+		// at second[14:12]:second[7:6], and zero on PKHTB encodes ASR #32.
+		shift := uint8(((second>>12)&0x7)<<2 | ((second >> 6) & 0x3))
 		if second&0x0020 != 0 {
+			if shift == 0 {
+				shift = 32
+			}
 			return thumb32Set(14, armasm.PKHTB, destination, thumb2Reg(uint16(rn)),
 				armasm.RegShift{Reg: armasm.Reg(rm), Shift: armasm.ShiftRightSigned, Count: shift}), true
 		}
@@ -251,14 +255,70 @@ func thumb32BranchOrSystem(first, second uint16) (thumbInstruction, bool) {
 		if second&0x1000 != 0 {
 			return thumb32Branch(first, second)
 		}
-		// A condition field of fifteen marks the system-control forms: the
-		// MRS and MSR transfers and the barriers. They have no data-flow
-		// model, so they stay opaque.
-		if first>>6&0x0f == 0x0f {
-			switch first >> 4 & 0x03 {
-			case 0x0:
+		// Condition fields 0xE and 0xF mark the 32-bit miscellaneous control,
+		// hint, barrier, CPS, MSR, and MRS encodings — never direct branches.
+		if cond := (first >> 6) & 0x0f; cond >= 0x0e {
+			switch first {
+			case 0xf3af:
+				if second&0xf800 == 0x8000 {
+					if second&0x0700 != 0 {
+						imod := (second >> 9) & 0x3
+						var mn string
+						switch imod {
+						case 2:
+							mn = "cpsie.w"
+						case 3:
+							mn = "cpsid.w"
+						default:
+							mn = "cps"
+						}
+						var flags string
+						if second&0x80 != 0 {
+							flags += "a"
+						}
+						if second&0x40 != 0 {
+							flags += "i"
+						}
+						if second&0x20 != 0 {
+							flags += "f"
+						}
+						text := mn
+						if flags != "" {
+							text += " " + flags
+						}
+						return thumbInstruction{text: text, opaque: mn, opaqueArgs: []armasm.Arg{imm(uint32(second))}}, true
+					}
+					switch second {
+					case 0x8000:
+						return set(14, armasm.NOP), true
+					case 0x8001:
+						return set(14, armasm.YIELD), true
+					case 0x8002:
+						return set(14, armasm.WFE), true
+					case 0x8003:
+						return set(14, armasm.WFI), true
+					case 0x8004:
+						return set(14, armasm.SEV), true
+					default:
+						return thumb32Opaque("hint", 0, 0, second), true
+					}
+				}
+			case 0xf3bf:
+				switch {
+				case second == 0x8f2f:
+					return thumbInstruction{text: "clrex", opaque: "clrex"}, true
+				case second&0xfff0 == 0x8f40:
+					return thumbInstruction{text: "dsb #" + itoa(int64(second&0xf)), opaque: "dsb", opaqueArgs: []armasm.Arg{imm(uint32(second & 0xf))}}, true
+				case second&0xfff0 == 0x8f50:
+					return thumbInstruction{text: "dmb #" + itoa(int64(second&0xf)), opaque: "dmb", opaqueArgs: []armasm.Arg{imm(uint32(second & 0xf))}}, true
+				case second&0xfff0 == 0x8f60:
+					return thumbInstruction{text: "isb #" + itoa(int64(second&0xf)), opaque: "isb", opaqueArgs: []armasm.Arg{imm(uint32(second & 0xf))}}, true
+				}
+			}
+			if first&0xffe0 == 0xf380 {
 				return thumb32Opaque("msr", 0, 0, second), true
-			case 0x1:
+			}
+			if first&0xffe0 == 0xf3e0 {
 				return thumb32Opaque("mrs", 0, 0, second), true
 			}
 			return set(14, armasm.NOP), true

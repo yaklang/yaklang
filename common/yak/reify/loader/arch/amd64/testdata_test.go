@@ -418,10 +418,10 @@ func TestAMD64IndexedMemoryStore(t *testing.T) {
 }
 
 func TestAMD64UnsupportedInstructionIsExplicit(t *testing.T) {
-	// CRC32 has no data-flow model yet, so it must stay visible and reported
+	// RSM has no data-flow model yet, so it must stay visible and reported
 	// rather than dropped. SSE arithmetic and x87 are covered elsewhere.
-	result := parseAMD64At(t, 0x4000, []byte{0xf2, 0x0f, 0x38, 0xf1, 0xc1, 0xc3})
-	if _, ok := findSymbol(result.IR, core.OpIntrinsic, "x86.crc32"); !ok {
+	result := parseAMD64At(t, 0x4000, []byte{0x0f, 0xaa, 0xc3})
+	if _, ok := findSymbol(result.IR, core.OpIntrinsic, "x86.rsm"); !ok {
 		t.Fatal("unsupported instruction was dropped")
 	}
 	if diagnosticCount(result, "unsupported-instruction") != 1 {
@@ -440,6 +440,8 @@ func TestAMD64NewlyLiftedInstructions(t *testing.T) {
 		{"div", []byte{0x48, 0xf7, 0xf1, 0xc3}, "x86.div.quot"},
 		{"idiv", []byte{0x48, 0xf7, 0xf9, 0xc3}, "x86.idiv.rem"},
 		{"punpcklqdq", []byte{0x66, 0x0f, 0x6c, 0xc1, 0xc3}, "vec.punpckl.i64"},
+		{"crc32", []byte{0xf2, 0x0f, 0x38, 0xf1, 0xc1, 0xc3}, "x86.crc32"},
+		{"movbe", []byte{0x0f, 0x38, 0xf0, 0x07, 0xc3}, "x86.bswap"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			result := parseAMD64At(t, 0xf000, tc.code)
@@ -454,7 +456,7 @@ func TestAMD64NewlyLiftedInstructions(t *testing.T) {
 }
 
 func TestAMD64DisassembleReportsLiftDiagnostics(t *testing.T) {
-	code := []byte{0xf2, 0x0f, 0x38, 0xf1, 0xc1, 0xc3}
+	code := []byte{0x0f, 0xaa, 0xc3}
 	parsed := parseAMD64At(t, 0x4000, code)
 	disassembly, err := (Parser{}).Disassemble(context.Background(), amd64Request(t, 0x4000, code))
 	if err != nil {

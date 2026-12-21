@@ -5,8 +5,6 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	"golang.org/x/arch/s390x/s390xasm"
-
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 )
 
@@ -42,7 +40,7 @@ func (Parser) ScanXrefs(ctx context.Context, request core.XrefRequest) ([]core.X
 		var encoded [6]byte
 		copy(encoded[:], rawBytes)
 		var text string
-		if inst, decodeErr := s390xasm.Decode(rawBytes); decodeErr == nil && inst.Len == size {
+		if inst, decodeErr := safeDecode(rawBytes); decodeErr == nil && inst.Len == size {
 			text = mnemonic(instruction{address: pc, encoded: encoded, size: size, inst: inst})
 		} else {
 			text = fmt.Sprintf(".half 0x%02x%02x", rawBytes[0], rawBytes[1])

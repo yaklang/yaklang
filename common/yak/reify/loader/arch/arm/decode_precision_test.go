@@ -1,0 +1,198 @@
+package arm
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"strings"
+	"testing"
+
+	"github.com/yaklang/yaklang/common/yak/reify/core"
+)
+
+func TestThumbSystemControlAndPKHTB(t *testing.T) {
+	cases := []struct {
+		name string
+		code []byte
+		want string
+		bad  string
+	}{
+		{"cpsie_f", []byte{0xaf, 0xf3, 0x20, 0x84}, "cpsie.w f", "b "},
+		{"dsb_sy", []byte{0xbf, 0xf3, 0x4f, 0x8f}, "dsb", "b "},
+		{"isb_sy", []byte{0xbf, 0xf3, 0x6f, 0x8f}, "isb", "b "},
+		{"pkhtb_asr32", []byte{0xca, 0xea, 0x21, 0x06}, "pkhtb", "#1"},
+	}
+	p := Parser{}
+	target := core.Target{OS: core.OSLinux, Architecture: core.ArchARM, Bits: 32, ByteOrder: core.LittleEndian, Mode: "thumb"}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rd, err := core.NewByteReader("test", bytes.NewReader(tc.code), int64(len(tc.code)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			rd, err = rd.WithOrder(core.LittleEndian)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dis, err := p.Disassemble(context.Background(), core.ParseRequest{Target: target, Address: 0x1000, Reader: rd, WithAssembly: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(dis.Lines) == 0 {
+				t.Fatal("empty disassembly")
+			}
+			got := strings.ToLower(dis.Lines[0].Text)
+			if !strings.Contains(got, tc.want) {
+				t.Fatalf("got %q, want substring %q", got, tc.want)
+			}
+			if tc.name == "pkhtb_asr32" && !strings.Contains(got, "#32") {
+				t.Fatalf("pkhtb missing #32 shift: %q", got)
+			}
+			if tc.name != "pkhtb_asr32" && strings.Contains(got, "  b ") {
+				t.Fatalf("system-control decoded as branch: %q", got)
+			}
+		})
+	}
+}
+
+func TestARMCoprocessorAndLDMUserBank(t *testing.T) {
+	p := Parser{}
+	target := core.Target{OS: core.OSLinux, Architecture: core.ArchARM, Bits: 32, ByteOrder: core.LittleEndian, Mode: "arm"}
+	for _, tc := range []struct {
+		name string
+		code []byte
+		want string
+	}{
+		{"mcreq", []byte{0xf1, 0x02, 0x03, 0x0e}, "mcreq p2, #0, r0, c3, c1, #7"},
+		{"ldm_caret", []byte{0x05, 0x40, 0xd0, 0xe8}, "^"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rd, _ := core.NewByteReader("test", bytes.NewReader(tc.code), int64(len(tc.code)))
+			rd, _ = rd.WithOrder(core.LittleEndian)
+			dis, err := p.Disassemble(context.Background(), core.ParseRequest{Target: target, Address: 0x1000, Reader: rd, WithAssembly: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := strings.ToLower(dis.Lines[0].Text)
+			if !strings.Contains(got, tc.want) {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCortexMVectorTableSeedsFunctions(t *testing.T) {
+	t.Run("vector_table_with_code_before_reset", func(t *testing.T) {
+		// 16-word vector table (0x40 bytes) at 0x08000000, helper Thumb code at 0x40..0x7f,
+		// Reset_Handler at 0x80 calling helper at 0x40, default handler at 0x90.
+		buf := make([]byte, 0xa0)
+		binary.LittleEndian.PutUint32(buf[0:4], 0x20004000)  // initial SP
+		binary.LittleEndian.PutUint32(buf[4:8], 0x08000081)  // Reset_Handler (Thumb)
+		binary.LittleEndian.PutUint32(buf[8:12], 0x08000091) // NMI_Handler (Thumb)
+		binary.LittleEndian.PutUint32(buf[0x3c:0x40], 0x08000091)
+		// Helper at 0x08000040: movs r0, #1; bx lr
+		binary.LittleEndian.PutUint16(buf[0x40:0x42], 0x2001)
+		binary.LittleEndian.PutUint16(buf[0x42:0x44], 0x4770)
+		// Reset at 0x08000080: bl -0x40 (to 0x08000040); b .
+		binary.LittleEndian.PutUint16(buf[0x80:0x82], 0xf7ff)
+		binary.LittleEndian.PutUint16(buf[0x82:0x84], 0xffde)
+		binary.LittleEndian.PutUint16(buf[0x84:0x86], 0xe7fe)
+		// Default handler at 0x08000090: b .
+		binary.LittleEndian.PutUint16(buf[0x90:0x92], 0xe7fe)
+
+		rd, _ := core.NewByteReader("flash", bytes.NewReader(buf), int64(len(buf)))
+		rd, _ = rd.WithOrder(core.LittleEndian)
+		hints := core.BoundaryHints{
+			ExecSections: []core.Region{{Address: 0x08000000, Offset: 0, Size: uint64(len(buf))}},
+		}
+		res, err := (Parser{}).DiscoverBoundaries(rd, hints, &core.Image{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Functions) < 2 {
+			t.Fatalf("expected >=2 Cortex-M Thumb functions, got %+v", res.Functions)
+		}
+		foundReset := false
+		for _, fn := range res.Functions {
+			if fn.Address == 0x08000000 {
+				t.Fatalf("vector table base was emitted as a function: %+v", res.Functions)
+			}
+			if fn.Address == 0x08000080 {
+				foundReset = true
+			}
+		}
+		if !foundReset {
+			t.Fatalf("Reset_Handler 0x08000080 was not seeded: %+v", res.Functions)
+		}
+	})
+
+	t.Run("minimal_two_word_vector_table", func(t *testing.T) {
+		// Minimal 2-entry vector table (SP + Reset_Handler) followed immediately by Thumb code at 0x08.
+		buf := make([]byte, 0x30)
+		binary.LittleEndian.PutUint32(buf[0:4], 0x20005000) // initial SP
+		binary.LittleEndian.PutUint32(buf[4:8], 0x08000021) // Reset_Handler (Thumb)
+		// Thumb code at 0x08000008: movs r0, #1; bx lr
+		binary.LittleEndian.PutUint16(buf[0x08:0x0a], 0x2001)
+		binary.LittleEndian.PutUint16(buf[0x0a:0x0c], 0x4770)
+		// Reset at 0x08000020: bl -0x18 (to 0x08000008); b .
+		binary.LittleEndian.PutUint16(buf[0x20:0x22], 0xf7ff)
+		binary.LittleEndian.PutUint16(buf[0x22:0x24], 0xfff2)
+		binary.LittleEndian.PutUint16(buf[0x24:0x26], 0xe7fe)
+
+		rd, _ := core.NewByteReader("flash", bytes.NewReader(buf), int64(len(buf)))
+		rd, _ = rd.WithOrder(core.LittleEndian)
+		hints := core.BoundaryHints{
+			ExecSections: []core.Region{{Address: 0x08000000, Offset: 0, Size: uint64(len(buf))}},
+		}
+		res, err := (Parser{}).DiscoverBoundaries(rd, hints, &core.Image{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		foundReset := false
+		for _, fn := range res.Functions {
+			if fn.Address == 0x08000000 {
+				t.Fatalf("vector table base was emitted as a function: %+v", res.Functions)
+			}
+			if fn.Address == 0x08000020 {
+				foundReset = true
+			}
+		}
+		if !foundReset || len(res.Functions) < 2 {
+			t.Fatalf("expected Reset_Handler and helper to be seeded, got %+v", res.Functions)
+		}
+	})
+
+	t.Run("entry_points_to_vector_table", func(t *testing.T) {
+		buf := make([]byte, 0x60)
+		binary.LittleEndian.PutUint32(buf[0:4], 0x20005000) // initial SP
+		binary.LittleEndian.PutUint32(buf[4:8], 0x08000041) // Reset_Handler (Thumb)
+		binary.LittleEndian.PutUint32(buf[8:12], 0x08000051)
+		// Reset at 0x08000040: b .
+		binary.LittleEndian.PutUint16(buf[0x40:0x42], 0xe7fe)
+		// NMI at 0x08000050: b .
+		binary.LittleEndian.PutUint16(buf[0x50:0x52], 0xe7fe)
+
+		entry := uint64(0x08000000)
+		rd, _ := core.NewByteReader("flash", bytes.NewReader(buf), int64(len(buf)))
+		rd, _ = rd.WithOrder(core.LittleEndian)
+		hints := core.BoundaryHints{
+			ExecSections: []core.Region{{Address: 0x08000000, Offset: 0, Size: uint64(len(buf))}},
+		}
+		res, err := (Parser{}).DiscoverBoundaries(rd, hints, &core.Image{Entry: &entry})
+		if err != nil {
+			t.Fatal(err)
+		}
+		foundReset := false
+		for _, fn := range res.Functions {
+			if fn.Address == 0x08000000 {
+				t.Fatalf("vector table base was emitted as ARM entry function: %+v", res.Functions)
+			}
+			if fn.Address == 0x08000040 && fn.Mode == "thumb" {
+				foundReset = true
+			}
+		}
+		if !foundReset {
+			t.Fatalf("expected Reset_Handler 0x08000040 in thumb mode, got %+v", res.Functions)
+		}
+	})
+}

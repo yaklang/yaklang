@@ -59,6 +59,34 @@ func parse(ctx context.Context, request core.ParseRequest) (*core.ParseResult, e
 	return result, nil
 }
 
+func encodedLen(firstByte byte) int {
+	switch firstByte >> 6 {
+	case 0:
+		return 2
+	case 1, 2:
+		return 4
+	default:
+		return 6
+	}
+}
+
+func safeDecode(window []byte) (inst s390xasm.Inst, err error) {
+	if len(window) < 2 {
+		return s390xasm.Inst{}, fmt.Errorf("short s390x instruction: %d bytes", len(window))
+	}
+	need := encodedLen(window[0])
+	if len(window) < need {
+		return s390xasm.Inst{}, fmt.Errorf("truncated s390x instruction: have %d, need %d", len(window), need)
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			inst = s390xasm.Inst{}
+			err = fmt.Errorf("s390x decode panic: %v", r)
+		}
+	}()
+	return s390xasm.Decode(window)
+}
+
 // decodeInstructions reads one parser request. asm2lowir calls it per function
 // boundary, so memory scales with the largest function, not the file.
 func decodeInstructions(ctx context.Context, request core.ParseRequest, diagnostics *diagnostics) ([]instruction, error) {
@@ -112,7 +140,7 @@ func decodeInstructions(ctx context.Context, request core.ParseRequest, diagnost
 			diagnostics.add("decode-error", fmt.Sprintf("short instruction at 0x%x", address))
 			break
 		}
-		inst, decodeErr := s390xasm.Decode(window)
+		inst, decodeErr := safeDecode(window)
 		if decodeErr != nil || inst.Len <= 0 || inst.Len > n {
 			var encoded [6]byte
 			copy(encoded[:], window[:2])

@@ -282,7 +282,7 @@ func (s *boundaryScanner) decode(address uint64) (ppc64asm.Inst, int, bool) {
 	if offset+4 > uint64(len(data)) {
 		return ppc64asm.Inst{}, 0, false
 	}
-	inst, err := ppc64asm.Decode(data[offset:], s.byteOrder())
+	inst, err := safeDecode(data[offset:], s.byteOrder())
 	if err != nil || inst.Len <= 0 {
 		return ppc64asm.Inst{}, 0, false
 	}

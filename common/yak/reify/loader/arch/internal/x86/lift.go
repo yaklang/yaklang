@@ -608,6 +608,12 @@ func (l *lifter) lift(ins instruction) {
 		l.trap(ins, trap)
 	case x86asm.UD2, x86asm.HLT:
 		l.trap(ins, strings.ToLower(ins.inst.Op.String()))
+	case x86asm.MOVBE:
+		l.liftMovbe(ins)
+		return
+	case x86asm.CRC32:
+		l.liftCRC32(ins)
+		return
 	case x86asm.IRET, x86asm.IRETD, x86asm.IRETQ:
 		l.emit(core.OpReturn, nil, nil, nil, core.EffectMayTrap|core.EffectUnknown, ins.address)
 	default:
@@ -1320,8 +1326,55 @@ func (l *lifter) takePushedPC(ins instruction, destination place) bool {
 	return true
 }
 
+func (l *lifter) liftMovbe(ins instruction) {
+	a := args(ins)
+	if len(a) != 2 {
+		l.unsupported(ins)
+		return
+	}
+	bits := l.argBits(ins, a[0], l.profile.Bits)
+	if bits != 16 && bits != 32 && bits != 64 {
+		bits = l.argBits(ins, a[1], l.profile.Bits)
+	}
+	src, okS := l.readSource(ins, a[1], bits)
+	dst, okD := l.place(ins, a[0], bits)
+	if !okS || !okD {
+		l.unsupported(ins)
+		return
+	}
+	swapped := l.operation(ins, core.OpIntrinsic, []core.Operand{symbolOperand("x86.bswap"), l.value(src)}, bits, core.EffectNone)
+	l.writePlace(ins, dst, swapped)
+}
+
+func (l *lifter) liftCRC32(ins instruction) {
+	a := args(ins)
+	if len(a) != 2 {
+		l.unsupported(ins)
+		return
+	}
+	dstBits := l.argBits(ins, a[0], 32)
+	srcBits := l.argBits(ins, a[1], 32)
+	dstVal, okL := l.readSource(ins, a[0], dstBits)
+	srcVal, okR := l.readSource(ins, a[1], srcBits)
+	dst, okD := l.place(ins, a[0], dstBits)
+	if !okL || !okR || !okD {
+		l.unsupported(ins)
+		return
+	}
+	res := l.operation(ins, core.OpIntrinsic, []core.Operand{symbolOperand("x86.crc32"), l.value(dstVal), l.value(srcVal)}, dstBits, core.EffectNone)
+	l.writePlace(ins, dst, res)
+}
+
 func (l *lifter) pop(ins instruction) {
 	args := args(ins)
+	if len(args) == 1 && isSegmentRegister(args[0]) {
+		pointerBits := l.profile.Bits
+		rsp := l.readRegister(ins.address, l.profile.StackPointer, pointerBits)
+		distance := l.constant(ins.address, l.profile.stackSlot(), pointerBits)
+		next := l.operation(ins, core.OpAdd, []core.Operand{l.value(rsp), l.value(distance)}, pointerBits, core.EffectNone)
+		l.writeRegister(ins.address, l.profile.StackPointer, pointerBits, next)
+		return
+	}
 	if len(args) != 1 || (!isGPRDestination(args[0]) && !isMemory(args[0])) {
 		l.unsupported(ins)
 		return

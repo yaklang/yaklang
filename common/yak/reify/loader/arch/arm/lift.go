@@ -274,6 +274,36 @@ func (l *lifter) lift(ins instruction) {
 	case armasm.ADD, armasm.ADC, armasm.SUB, armasm.SBC, armasm.RSB, armasm.RSC,
 		armasm.AND, armasm.ORR, armasm.EOR, armasm.BIC:
 		l.binary(ins)
+	case armasm.PKHBT, armasm.PKHTB:
+		a := args(ins)
+		if len(a) >= 3 {
+			dstReg, okD := a[0].(armasm.Reg)
+			rnReg, okN := a[1].(armasm.Reg)
+			var rmReg armasm.Reg
+			var okM bool
+			if r, ok := a[2].(armasm.Reg); ok {
+				rmReg, okM = r, true
+			} else if rs, ok := a[2].(armasm.RegShift); ok {
+				rmReg, okM = rs.Reg, true
+			}
+			if okD && okN && okM {
+				dstName, _, ok1 := registerName(dstReg)
+				rnName, _, ok2 := registerName(rnReg)
+				rmName, _, ok3 := registerName(rmReg)
+				if ok1 && ok2 && ok3 {
+					symName := "arm.pkhbt"
+					if base == armasm.PKHTB {
+						symName = "arm.pkhtb"
+					}
+					rn := l.readRegister(ins.address, rnName, 32)
+					rm := l.readRegister(ins.address, rmName, 32)
+					res := l.operation(ins, core.OpIntrinsic, []core.Operand{symbolOperand(symName), l.value(rn), l.value(rm)}, 32, core.EffectNone)
+					l.writeRegister(ins.address, dstName, 32, res)
+					return
+				}
+			}
+		}
+		l.opaqueInstruction(ins)
 	case armasm.MUL, armasm.MLA, armasm.MLS:
 		l.multiply(ins)
 	case armasm.CMP, armasm.CMN, armasm.TST, armasm.TEQ:

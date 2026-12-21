@@ -103,10 +103,18 @@ func (i instruction) text(profile Profile, syntax core.AsmSyntax) string {
 	if i.inst.Op == x86asm.NOP {
 		return "nop"
 	}
+	var out string
 	if syntax == core.AsmSyntaxATT {
-		return x86asm.GNUSyntax(i.inst, i.address, nil)
+		out = x86asm.GNUSyntax(i.inst, i.address, nil)
+	} else {
+		out = x86asm.IntelSyntax(i.inst, i.address, nil)
 	}
-	return x86asm.IntelSyntax(i.inst, i.address, nil)
+	if strings.HasPrefix(out, "cmpsd_xmm ") {
+		out = "cmpsd " + out[len("cmpsd_xmm "):]
+	} else if strings.HasPrefix(out, "movsd_xmm ") {
+		out = "movsd " + out[len("movsd_xmm "):]
+	}
+	return out
 }
 
 func formatInstructionBytes(raw []byte) string {
