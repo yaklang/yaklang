@@ -187,6 +187,11 @@ func decode(ctx context.Context, request core.ParseRequest, diagnostics *diagnos
 			}
 		}
 		if err != nil {
+			if ext, ok := decodeARMExt(raw, address); ok {
+				result = append(result, ext)
+				address += 4
+				continue
+			}
 			// Keep the word as a trap so the address range is not lost. Literal
 			// pools, padding and fill patterns live inside .text and reach the
 			// decoder as data. They stay silent; other failures are grouped into

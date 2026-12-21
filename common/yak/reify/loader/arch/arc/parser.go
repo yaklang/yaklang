@@ -172,9 +172,29 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 					d.text = fmt.Sprintf("j_s [%s]", rName(b))
 					return d, nil
 				}
+				if c == 1 {
+					d.kind, d.mnemonic, d.rs = kindJ, "j_s.d", b
+					d.text = fmt.Sprintf("j_s.d [%s]", rName(b))
+					return d, nil
+				}
 				if c == 2 {
 					d.kind, d.mnemonic, d.rs = kindJL, "jl_s", b
 					d.text = fmt.Sprintf("jl_s [%s]", rName(b))
+					return d, nil
+				}
+				if c == 6 {
+					d.kind, d.mnemonic, d.rs = kindIntrinsic, "jne_s", 31
+					d.text = fmt.Sprintf("jne_s [%s]", rName(31))
+					return d, nil
+				}
+				if c == 7 && b == 7 {
+					d.kind, d.mnemonic = kindIntrinsic, "unimp_s"
+					d.text = "unimp_s"
+					return d, nil
+				}
+				if (h0 & 0x00ff) == 0x00ff {
+					d.kind, d.mnemonic = kindIntrinsic, "brk_s"
+					d.text = "brk_s"
 					return d, nil
 				}
 			case sub == 0x02:
@@ -258,6 +278,22 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 				d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.rt = kindALU, "lsr_s", core.OpLShr, b, b, c
 				d.text = fmt.Sprintf("lsr_s %s, %s", rName(b), rName(c))
 				return d, nil
+			case h0 == 0x79e0:
+				d.kind, d.mnemonic = kindIntrinsic, "unimp_s"
+				d.text = "unimp_s"
+				return d, nil
+			case h0 == 0x7fff:
+				d.kind, d.mnemonic = kindIntrinsic, "brk_s"
+				d.text = "brk_s"
+				return d, nil
+			case (h0 & 0xf8ff) == 0x7820:
+				d.kind, d.mnemonic, d.rs = kindJ, "j_s.d", b
+				d.text = fmt.Sprintf("j_s.d [%s]", rName(b))
+				return d, nil
+			case h0 == 0x7de0:
+				d.kind, d.mnemonic, d.rs = kindIntrinsic, "jne_s", 31
+				d.text = "jne_s [%blink]"
+				return d, nil
 			}
 		case 0x17:
 			b := compactReg(int((h0 >> 8) & 7))
@@ -295,19 +331,58 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 				d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.rt = kindALU, "sub_s", core.OpSub, a, b, c
 				d.text = fmt.Sprintf("sub_s %s, %s, %s", rName(a), rName(b), rName(c))
 				return d, nil
+			case 2:
+				d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.rt = kindALU, "asl_s", core.OpShl, a, b, c
+				d.text = fmt.Sprintf("asl_s %s, %s, %s", rName(a), rName(b), rName(c))
+				return d, nil
+			case 3:
+				d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.rt = kindALU, "asr_s", core.OpAShr, a, b, c
+				d.text = fmt.Sprintf("asr_s %s, %s, %s", rName(a), rName(b), rName(c))
+				return d, nil
+			}
+		case 0x0d:
+			b := compactReg(int((h0 >> 8) & 7))
+			c := compactReg(int((h0 >> 5) & 7))
+			u3 := int64(h0 & 7)
+			sub := (h0 >> 3) & 3
+			switch sub {
+			case 0:
+				d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.imm = kindALUI, "add_s", core.OpAdd, c, b, u3
+				d.text = fmt.Sprintf("add_s %s, %s, %d", rName(c), rName(b), u3)
+				return d, nil
+			case 1:
+				d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.imm = kindALUI, "sub_s", core.OpSub, c, b, u3
+				d.text = fmt.Sprintf("sub_s %s, %s, %d", rName(c), rName(b), u3)
+				return d, nil
+			case 2:
+				d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.imm = kindALUI, "asl_s", core.OpShl, c, b, u3
+				d.text = fmt.Sprintf("asl_s %s, %s, %d", rName(c), rName(b), u3)
+				return d, nil
+			case 3:
+				d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.imm = kindALUI, "asr_s", core.OpAShr, c, b, u3
+				d.text = fmt.Sprintf("asr_s %s, %s, %d", rName(c), rName(b), u3)
+				return d, nil
 			}
 		case 0x0e:
 			b := compactReg(int((h0 >> 8) & 7))
 			h := int(((h0 & 7) << 3) | ((h0 >> 5) & 7))
 			sub := (h0 >> 3) & 3
-			if sub == 1 {
+			switch sub {
+			case 0:
+				d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.rt = kindALU, "add_s", core.OpAdd, b, b, h&31
+				d.text = fmt.Sprintf("add_s %s, %s, %s", rName(b), rName(b), rName(h&31))
+				return d, nil
+			case 1:
 				d.kind, d.mnemonic, d.rd, d.rs = kindMov, "mov_s", b, h&31
 				d.text = fmt.Sprintf("mov_s %s, %s", rName(b), rName(h&31))
 				return d, nil
-			}
-			if sub == 0 {
-				d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.rt = kindALU, "add_s", core.OpAdd, b, b, h&31
-				d.text = fmt.Sprintf("add_s %s, %s, %s", rName(b), rName(b), rName(h&31))
+			case 2:
+				d.kind, d.mnemonic, d.rs, d.rt = kindCmp, "cmp_s", b, h&31
+				d.text = fmt.Sprintf("cmp_s %s, %s", rName(b), rName(h&31))
+				return d, nil
+			case 3:
+				d.kind, d.mnemonic, d.rd, d.rs = kindMov, "mov_s.ne", b, h&31
+				d.text = fmt.Sprintf("mov_s.ne %s, %s", rName(b), rName(h&31))
 				return d, nil
 			}
 		case 0x1b:
@@ -335,6 +410,14 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 			case 0:
 				d.kind, d.mnemonic, d.rd, d.rs, d.imm, d.width = kindLoad, "ld_s", b, 28, u7, 32
 				d.text = fmt.Sprintf("ld_s %s, [r28, %d]", rName(b), u7)
+				return d, nil
+			case 1:
+				d.kind, d.mnemonic, d.rd, d.rs, d.imm, d.width = kindLoad, "ldb_s", b, 28, int64(h0&0x1f), 8
+				d.text = fmt.Sprintf("ldb_s %s, [r28, %d]", rName(b), h0&0x1f)
+				return d, nil
+			case 2:
+				d.kind, d.mnemonic, d.rt, d.rs, d.imm, d.width = kindStore, "stb_s", b, 28, int64(h0&0x1f), 8
+				d.text = fmt.Sprintf("stb_s %s, [r28, %d]", rName(b), h0&0x1f)
 				return d, nil
 			case 4:
 				d.kind, d.mnemonic, d.rt, d.rs, d.imm, d.width = kindStore, "st_s", b, 28, u7, 32
@@ -372,6 +455,31 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 			d.kind, d.mnemonic, d.rt, d.rs, d.imm, d.width = kindStore, "st_s", c, b, u7, 32
 			d.text = fmt.Sprintf("st_s %s, [%s, %d]", rName(c), rName(b), u7)
 			return d, nil
+		case 0x16:
+			b := compactReg(int((h0 >> 8) & 7))
+			c := compactReg(int((h0 >> 5) & 7))
+			u6 := int64((h0 & 0x1f) * 2)
+			d.kind, d.mnemonic, d.rt, d.rs, d.imm, d.width = kindStore, "sth_s", c, b, u6, 16
+			d.text = fmt.Sprintf("sth_s %s, [%s, %d]", rName(c), rName(b), u6)
+			return d, nil
+		case 0x1a:
+			b := compactReg(int((h0 >> 8) & 7))
+			u10 := int64((h0 & 0xff) * 4)
+			d.kind, d.mnemonic, d.rd, d.imm, d.width = kindLoad, "ld_s", b, u10, 32
+			d.text = fmt.Sprintf("ld_s %s, [pcl, %d]", rName(b), u10)
+			return d, nil
+		case 0x1d:
+			b := compactReg(int((h0 >> 8) & 7))
+			off := irbuild.SignExtend(uint64(h0&0x7f), 7) * 2
+			d.target = uint64(int64(addr&^uint64(3)) + off)
+			d.rs, d.imm = b, 0
+			if (h0 & 0x80) == 0 {
+				d.kind, d.mnemonic, d.cond = kindBRccI, "breq_s", irbuild.CmpEQ
+			} else {
+				d.kind, d.mnemonic, d.cond = kindBRccI, "brne_s", irbuild.CmpNE
+			}
+			d.text = fmt.Sprintf("%s %s, 0, 0x%x", d.mnemonic, rName(b), d.target)
+			return d, nil
 		case 0x1e:
 			sub := (h0 >> 9) & 3
 			off := irbuild.SignExtend(uint64(h0&0x1ff), 9) * 2
@@ -388,6 +496,14 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 			case 2:
 				d.kind, d.mnemonic, d.cond = kindBcond, "bne_s", irbuild.CmpNE
 				d.text = fmt.Sprintf("bne_s 0x%x", d.target)
+				return d, nil
+			case 3:
+				off6 := irbuild.SignExtend(uint64(h0&0x3f), 6) * 2
+				d.target = uint64(int64(addr&^uint64(3)) + off6)
+				sub3 := (h0 >> 6) & 7
+				bcc := [8]string{"bgt_s", "bge_s", "blt_s", "ble_s", "bhi_s", "bhs_s", "blo_s", "bls_s"}[sub3]
+				d.kind, d.mnemonic, d.cond = kindBcond, bcc, irbuild.CmpNE
+				d.text = fmt.Sprintf("%s 0x%x", bcc, d.target)
 				return d, nil
 			}
 		case 0x1f:
@@ -647,6 +763,8 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 			d.kind, d.mnemonic, d.rd, d.rs, d.rt = kindIntrinsic, "min", a&31, b&31, c&31
 			d.text = fmt.Sprintf("min %s, %s, %s", rName(d.rd), rName(d.rs), rName(d.rt))
 			return d, nil
+		case 0x0e:
+			op, mn = core.OpSub, "rsub"
 		case 0x14, 0x15, 0x16:
 			d.kind, d.mnemonic, d.rd, d.rs, d.rt = kindIntrinsic, fmt.Sprintf("add%d", sub-0x13), a&31, b&31, c&31
 			d.text = fmt.Sprintf("%s %s, %s, %s", d.mnemonic, rName(d.rd), rName(d.rs), rName(d.rt))
@@ -679,6 +797,12 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 				mn = "abs"
 			case 0x07:
 				mn = "not"
+			case 0x08:
+				mn = "normh"
+			case 0x11:
+				mn = "fls"
+			case 0x12:
+				mn = "ffs"
 			}
 			d.kind, d.mnemonic, d.rd, d.rs = kindIntrinsic, mn, b&31, c&31
 			d.text = fmt.Sprintf("%s %s, %s", mn, rName(d.rd), rName(d.rs))
@@ -934,7 +1058,7 @@ func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.Parse
 					b.Jump(dstBID)
 				} else {
 					b.Diag("branch-target-outside-region", fmt.Sprintf("branch target 0x%x outside region", ins.target))
-					b.Trap("arc.bad-jump")
+					b.JumpAddr(ins.target)
 				}
 			case kindBcond:
 				c := b.Compare(ins.cond, b.ReadReg("status_lhs", 32), b.ReadReg("status_rhs", 32))
@@ -946,7 +1070,7 @@ func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.Parse
 					b.Diag("branch-target-outside-region", fmt.Sprintf("branch target 0x%x outside region", ins.target))
 					b.Jump(falseID)
 				} else {
-					b.Trap("arc.bad-branch")
+					b.BranchExternal(c, ins.target)
 				}
 			case kindBRcc, kindBRccI:
 				lhs := b.ReadReg(rName(ins.rs), 32)
@@ -963,7 +1087,7 @@ func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.Parse
 					b.Diag("branch-target-outside-region", fmt.Sprintf("branch target 0x%x outside region", ins.target))
 					b.Jump(falseID)
 				} else {
-					b.Trap("arc.bad-branch")
+					b.BranchExternal(c, ins.target)
 				}
 			case kindIntrinsic:
 				var args []core.Value

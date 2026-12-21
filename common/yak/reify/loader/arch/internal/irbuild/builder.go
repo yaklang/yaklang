@@ -407,6 +407,11 @@ func (b *Builder) Jump(target core.BlockID) {
 	b.emit(core.OpJump, nil, nil, []core.BlockID{target}, core.EffectNone, b.curAddr)
 }
 
+// JumpAddr emits an unconditional jump to an address outside the current region.
+func (b *Builder) JumpAddr(target uint64) {
+	b.emit(core.OpJump, []core.Operand{AddrOp(target, b.Bits)}, nil, nil, core.EffectUnknown, b.curAddr)
+}
+
 // JumpIndirect emits an indirect CFG jump (resolved by jump-table recovery).
 func (b *Builder) JumpIndirect(target core.Value) {
 	b.emit(core.OpJump, []core.Operand{ValOp(target)}, nil, nil, core.EffectNone, b.curAddr)
@@ -416,6 +421,12 @@ func (b *Builder) JumpIndirect(target core.Value) {
 func (b *Builder) Branch(cond core.Value, trueID, falseID core.BlockID) {
 	c := b.ToBool(cond)
 	b.emit(core.OpBranch, []core.Operand{ValOp(c)}, nil, []core.BlockID{trueID, falseID}, core.EffectNone, b.curAddr)
+}
+
+// BranchExternal emits a conditional branch whose target lies outside the current region.
+func (b *Builder) BranchExternal(cond core.Value, target uint64) {
+	c := b.ToBool(cond)
+	b.emit(core.OpBranch, []core.Operand{ValOp(c), AddrOp(target, b.Bits)}, nil, nil, core.EffectUnknown, b.curAddr)
 }
 
 // Return emits OpReturn, optionally returning the current value of retReg.

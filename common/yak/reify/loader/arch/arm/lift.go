@@ -494,6 +494,27 @@ func (l *lifter) opaqueInstruction(ins instruction) {
 	case "cps", "cpsie", "cpsid", "cpsie.w", "cpsid.w":
 		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("arm." + ins.opaque)}, nil, nil, core.EffectWriteRegister|core.EffectUnknown, ins.address)
 		return
+	case "vld1", "vld2", "vld3", "vld4", "ldc", "fldmiax", "fldmdbx", "vldmia", "vldmdb", "vpop":
+		ops := []core.Operand{symbolOperand("arm." + ins.opaque)}
+		for _, arg := range ins.opaqueArgs {
+			if name, _, ok := argRegister(arg); ok {
+				ops = append(ops, l.value(l.readRegister(ins.address, name, 32)))
+			}
+		}
+		l.emit(core.OpIntrinsic, ops, nil, nil, core.EffectReadMemory|core.EffectReadRegister|core.EffectWriteRegister, ins.address)
+		return
+	case "vst1", "vst2", "vst3", "vst4", "stc", "fstmiax", "fstmdbx", "vstmia", "vstmdb", "vpush", "srsda", "srsia", "srsdb", "srsib":
+		ops := []core.Operand{symbolOperand("arm." + ins.opaque)}
+		for _, arg := range ins.opaqueArgs {
+			if name, _, ok := argRegister(arg); ok {
+				ops = append(ops, l.value(l.readRegister(ins.address, name, 32)))
+			}
+		}
+		l.emit(core.OpIntrinsic, ops, nil, nil, core.EffectWriteMemory|core.EffectReadRegister, ins.address)
+		return
+	case "rfeda", "rfeia", "rfedb", "rfeib":
+		l.emit(core.OpReturn, nil, nil, nil, core.EffectReadMemory|core.EffectMayTrap|core.EffectUnknown, ins.address)
+		return
 	}
 	if strings.HasPrefix(ins.opaque, "msr.") {
 		operands := []core.Operand{symbolOperand("arm." + ins.opaque)}

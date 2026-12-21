@@ -189,10 +189,145 @@ func decodeSVESME(raw uint32, address uint64) (instruction, bool) {
 		return instruction{address: address, raw: raw, size: 4, text: ev.text, extVec: ev}, true
 	}
 
+	// SME outer-product (fmopa/fmops/smopa/umopa/bmopa): 1000_000x_... (0x80/0x81)
+	if raw&0xfe000000 == 0x80000000 {
+		mn := "fmopa"
+		if (raw & (1 << 2)) != 0 {
+			mn = "fmops"
+		}
+		if (raw & (1 << 24)) != 0 {
+			mn = "smopa"
+			if (raw & (1 << 21)) != 0 {
+				mn = "umopa"
+			}
+		}
+		ev := &extVecInst{
+			text:   fmt.Sprintf("%s za%d, p%d/m, p%d/m, z%d, z%d", mn, raw&7, (raw>>10)&7, (raw>>13)&7, rn, rm),
+			symbol: "arm64.sme." + mn,
+			rs:     []string{fmt.Sprintf("z%d", rn), fmt.Sprintf("z%d", rm)},
+			mem:    core.EffectReadRegister | core.EffectWriteRegister,
+			bits:   64,
+		}
+		return instruction{address: address, raw: raw, size: 4, text: ev.text, extVec: ev}, true
+	}
+
+	// ARMv9 LUTI2 / LUTI4 (Advanced SIMD):
+	// luti2: 0100_1110_100m_mmmm_0001_00nn_nnnd_dddd (0x4e801000)
+	// luti4: 0100_1110_010m_mmmm_0010_00nn_nnnd_dddd (0x4e402000)
+	if raw&0xffe0fc00 == 0x4e801000 || raw&0xffe0fc00 == 0x4e402000 {
+		mn := "luti2"
+		if raw&0xffe0fc00 == 0x4e402000 {
+			mn = "luti4"
+		}
+		dst := fmt.Sprintf("v%d", rd)
+		ev := &extVecInst{
+			text:   fmt.Sprintf("%s %s, {v%d}, v%d", mn, dst, rn, rm),
+			symbol: "arm64.simd." + mn,
+			rd:     dst,
+			rs:     []string{fmt.Sprintf("v%d", rn), fmt.Sprintf("v%d", rm)},
+			mem:    core.EffectReadRegister | core.EffectWriteRegister,
+			bits:   64,
+		}
+		return instruction{address: address, raw: raw, size: 4, text: ev.text, extVec: ev}, true
+	}
+
+	// ARMv9 FP8/BF16 F1CVTL/F2CVTL/BF1CVTL/BF2CVTL (+2 forms):
+	if raw&0xbf3ffc00 == 0x2e217800 {
+		isBF := (raw & (1 << 23)) != 0
+		is2 := (raw & (1 << 22)) != 0
+		mn := "f1cvtl"
+		if isBF {
+			mn = "bf1cvtl"
+			if is2 {
+				mn = "bf2cvtl"
+			}
+		} else if is2 {
+			mn = "f2cvtl"
+		}
+		if (raw & (1 << 30)) != 0 {
+			mn += "2"
+		}
+		dst := fmt.Sprintf("v%d", rd)
+		ev := &extVecInst{
+			text:   fmt.Sprintf("%s %s, v%d", mn, dst, rn),
+			symbol: "arm64.simd." + mn,
+			rd:     dst,
+			rs:     []string{fmt.Sprintf("v%d", rn)},
+			mem:    core.EffectReadRegister | core.EffectWriteRegister,
+			bits:   64,
+		}
+		return instruction{address: address, raw: raw, size: 4, text: ev.text, extVec: ev}, true
+	}
+
+	// ARMv9 FP8 FCVTN / FCVTN2 (vector): 0Q00_1110_0xxm_mmmm_1111_01nn_nnnd_dddd
+	if raw&0xbf80fc00 == 0x0e00f400 {
+		mn := "fcvtn"
+		if (raw & (1 << 30)) != 0 {
+			mn = "fcvtn2"
+		}
+		dst := fmt.Sprintf("v%d", rd)
+		ev := &extVecInst{
+			text:   fmt.Sprintf("%s %s, v%d, v%d", mn, dst, rn, rm),
+			symbol: "arm64.simd." + mn,
+			rd:     dst,
+			rs:     []string{fmt.Sprintf("v%d", rn), fmt.Sprintf("v%d", rm)},
+			mem:    core.EffectReadRegister | core.EffectWriteRegister,
+			bits:   64,
+		}
+		return instruction{address: address, raw: raw, size: 4, text: ev.text, extVec: ev}, true
+	}
+
+	// ARMv9 FSCALE (vector): 0Q10_1110_xx1m_mmmm_0011_11nn_nnnd_dddd
+	if raw&0xbf00fc00 == 0x2e003c00 {
+		dst := fmt.Sprintf("v%d", rd)
+		ev := &extVecInst{
+			text:   fmt.Sprintf("fscale %s, v%d, v%d", dst, rn, rm),
+			symbol: "arm64.simd.fscale",
+			rd:     dst,
+			rs:     []string{fmt.Sprintf("v%d", rn), fmt.Sprintf("v%d", rm)},
+			mem:    core.EffectReadRegister | core.EffectWriteRegister,
+			bits:   64,
+		}
+		return instruction{address: address, raw: raw, size: 4, text: ev.text, extVec: ev}, true
+	}
+
+	// ARMv9 FP8 FMLALB / FMLALT: 0Q00_1110_1x0m_mmmm_1111_11nn_nnnd_dddd
+	if raw&0xbfa0fc00 == 0x0e80fc00 || raw&0xbfa0fc00 == 0x0ec0fc00 {
+		mn := "fmlalb"
+		if (raw & (1 << 30)) != 0 {
+			mn = "fmlalt"
+		}
+		dst := fmt.Sprintf("v%d", rd)
+		ev := &extVecInst{
+			text:   fmt.Sprintf("%s %s, v%d, v%d", mn, dst, rn, rm),
+			symbol: "arm64.simd." + mn,
+			rd:     dst,
+			rs:     []string{fmt.Sprintf("v%d", rn), fmt.Sprintf("v%d", rm)},
+			mem:    core.EffectReadRegister | core.EffectWriteRegister,
+			bits:   64,
+		}
+		return instruction{address: address, raw: raw, size: 4, text: ev.text, extVec: ev}, true
+	}
+
+	// ARMv9 FP8 FMLALLBB/BT/TB/TT: 0Q00_1110_0x0m_mmmm_1100_01nn_nnnd_dddd
+	if raw&0xbf80fc00 == 0x0e00c400 {
+		mn := [4]string{"fmlallbb", "fmlallbt", "fmlalltb", "fmlalltt"}[((raw>>29)&2)|((raw>>22)&1)]
+		dst := fmt.Sprintf("v%d", rd)
+		ev := &extVecInst{
+			text:   fmt.Sprintf("%s %s, v%d, v%d", mn, dst, rn, rm),
+			symbol: "arm64.simd." + mn,
+			rd:     dst,
+			rs:     []string{fmt.Sprintf("v%d", rn), fmt.Sprintf("v%d", rm)},
+			mem:    core.EffectReadRegister | core.EffectWriteRegister,
+			bits:   64,
+		}
+		return instruction{address: address, raw: raw, size: 4, text: ev.text, extVec: ev}, true
+	}
+
 	// ARMv9 Advanced SIMD FP8 FDOT (vector & indexed):
-	// Vector:  0Q00_1110_0x1m_mmmm_1111_11nn_nnnd_dddd (0x0e00fc00 / 0x0e40fc00 / 0x4e00fc00 / 0x4e40fc00)
-	// Indexed: 0Q00_1111_0xxm_mmmm_0000_xHnn_nnnd_dddd (0x0f000000 / 0x4f000000 family)
-	if raw&0xbfbffc00 == 0x0e00fc00 || raw&0xbf80f400 == 0x0f000000 || raw&0xbf80fc00 == 0x0f000800 {
+	// Vector:  0Q00_1110_0x1m_mmmm_1111_11nn_nnnd_dddd (bit 20 is rm[4], must NOT be masked!)
+	// Indexed: 0Q00_1111_0xxm_mmmm_0000_xHnn_nnnd_dddd
+	if raw&0xbfa0fc00 == 0x0e00fc00 || raw&0xbfa0fc00 == 0x0e40fc00 || raw&0xbf80f400 == 0x0f000000 || raw&0xbf80fc00 == 0x0f000800 {
 		dst := fmt.Sprintf("v%d", rd)
 		ev := &extVecInst{
 			text:   fmt.Sprintf("fdot %s, v%d, v%d", dst, rn, rm),
@@ -205,8 +340,8 @@ func decodeSVESME(raw uint32, address uint64) (instruction, bool) {
 		return instruction{address: address, raw: raw, size: 4, text: ev.text, extVec: ev}, true
 	}
 
-	// ARMv9 FAMAX / FAMIN (vector): 0Q00_1110_xx1m_mmmm_0001_11nn_nnnd_dddd (e.g. 0x0ec01c00 f16, 0x0ea01c00 f32, 0x0ee01c00 f64).
-	if raw&0x9f20fc00 == 0x0e201c00 || raw&0x9f20fc00 == 0x0e001c00 && (raw&0x00c00000) == 0x00c00000 {
+	// ARMv9 FAMAX / FAMIN (vector): f32/f64 (0x0ea0dc00 / 0x0ee0dc00 / 0x2ea0dc00 / 0x2ee0dc00) & f16 (0x0ec01c00 / 0x2ec01c00).
+	if raw&0x9f20fc00 == 0x0e20dc00 || raw&0x9fe0fc00 == 0x0ec01c00 {
 		mn := "famax"
 		if (raw & (1 << 29)) != 0 {
 			mn = "famin"
