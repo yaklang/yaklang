@@ -154,6 +154,19 @@ func (c *Compiler) loadSSAValue(id int64) llvm.Value {
 			id = alias
 		}
 	}
+	if c != nil && c.function != nil && c.function.current != nil {
+		if valObj, ok := c.function.current.GetValueById(id); ok && valObj != nil {
+			var ptr llvm.Value
+			if phi, isPhi := valObj.(*ssa.Phi); isPhi {
+				ptr = c.capturedCellForPhi(phi)
+			} else {
+				ptr = c.capturedCellPointer(valObj)
+			}
+			if !ptr.IsNil() {
+				return c.Builder.CreateLoad(c.LLVMCtx.Int64Type(), ptr, fmt.Sprintf("yak_cell_%d", id))
+			}
+		}
+	}
 	if c != nil && c.function != nil && c.function.redirectedSlots != nil {
 		if src, ok := c.function.redirectedSlots[id]; ok {
 			if ptr, ok := c.redirectedSlotPtr(id, src); ok && !ptr.IsNil() {

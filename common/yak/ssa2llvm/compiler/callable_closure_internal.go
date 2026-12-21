@@ -823,6 +823,13 @@ func (c *Compiler) capturedCellPointer(val ssa.Value) llvm.Value {
 	if c == nil || val == nil {
 		return llvm.Value{}
 	}
+	// Side effects are observations of writes a closure or callee already
+	// performed. A side effect named like a captured member (`#94.program_name`)
+	// must be resolved through its container/closure slot; loading a capture
+	// cell created for the initial field value returns the stale pre-call word.
+	if _, isSideEffect := val.(*ssa.SideEffect); isSideEffect {
+		return llvm.Value{}
+	}
 	// A nested literal can inherit its parent's display name (`params.info`
 	// is also named "params") without binding that variable. Only a real
 	// binding may resolve through the parent's capture cell.

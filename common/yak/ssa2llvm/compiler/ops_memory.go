@@ -1877,7 +1877,18 @@ func (c *Compiler) valueForMemberSet(contextInst ssa.Instruction, source ssa.Val
 		if _, isConst := source.(*ssa.ConstInst); isConst {
 			return c.finishGetValue(contextInst, resultID)
 		}
-		if _, ok := source.(*ssa.Phi); ok && c.hasValueSlot(resultID) {
+		if phi, ok := source.(*ssa.Phi); ok && c.hasValueSlot(resultID) {
+			// A member phi assigned to another object reads its field from the
+			// original container (e.g. `result["file_count"] = params.file_count`).
+			// resolvePhi skips its predecessor stores, so this path must use the
+			// same use-site container read as getValue instead of loading an
+			// uninitialised phi slot.
+			if sameFunctionAsContext(contextInst, phi) && c.memberPhiReadsContainer(phi) {
+				if val, err := c.dynamicMemberReadValue(contextInst, phi, resultID); err == nil && !val.IsNil() {
+					c.storeSSAValue(resultID, val)
+					return val, nil
+				}
+			}
 			return c.loadSSAValue(resultID), nil
 		}
 		// A closure value stored as a field is a function pointer, not a field

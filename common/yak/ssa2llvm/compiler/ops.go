@@ -569,12 +569,33 @@ func (c *Compiler) memberPhiSkipsResolution(inst *ssa.Phi) bool {
 	if !c.memberPhiReadsContainer(inst) {
 		return false
 	}
-	if obj := inst.GetObject(); obj != nil {
+	// GetObject() is the latest owner pair. When the member value is later
+	// stored into another object (`result["file_count"] = params.file_count`),
+	// that owner is the destination call result while the phi still reads the
+	// original container (`#94.file_count`). Resolve the real container first.
+	obj := c.memberPhiContainerObject(inst)
+	if obj != nil {
 		if _, isCall := obj.(*ssa.Call); isCall {
 			return false
 		}
 	}
 	return true
+}
+
+// memberPhiContainerObject returns the container a member phi originally
+// projects from: the object encoded in its `#<id>.<field>` name, then its first
+// owner pair, and only then the latest owner.
+func (c *Compiler) memberPhiContainerObject(inst *ssa.Phi) ssa.Value {
+	if inst == nil {
+		return nil
+	}
+	if obj := c.memberObjectFromValueName(inst); obj != nil {
+		return obj
+	}
+	if obj, _ := c.firstOwnerObjectKey(inst); obj != nil {
+		return obj
+	}
+	return inst.GetObject()
 }
 
 // sameFunctionAsContext keeps the use-site member re-reads inside the function
