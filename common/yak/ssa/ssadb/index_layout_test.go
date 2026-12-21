@@ -2,6 +2,7 @@ package ssadb
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -116,10 +117,10 @@ func TestLegacyMemFactDuplicatesAreCollapsed(t *testing.T) {
 		require.NoError(t, db.Create(&IrMemObject{ProgramName: "p", ObjectID: 7, FuncID: int64(i)}).Error)
 	}
 	for i := 0; i < 2; i++ {
-		require.NoError(t, db.Create(&IrMemOp{ProgramName: "p", SiteID: 9, OpKind: 1, ArgOrdinal: 1}).Error)
+		require.NoError(t, db.Create(&IrMemOp{ProgramName: "p", SiteID: 9, OpKind: 1, ArgOrdinal: 1, FuncID: int64(i)}).Error)
 	}
 	for i := 0; i < 4; i++ {
-		require.NoError(t, db.Create(&IrAliasEdge{ProgramName: "p", DstID: 1, SrcID: 2, EdgeKind: 1}).Error)
+		require.NoError(t, db.Create(&IrAliasEdge{ProgramName: "p", DstID: 1, SrcID: 2, EdgeKind: 1, FuncID: int64(i)}).Error)
 	}
 
 	require.NoError(t, dedupeIRMemFacts(db))
@@ -141,4 +142,35 @@ func TestLegacyMemFactDuplicatesAreCollapsed(t *testing.T) {
 	require.True(t, hasNamedIndex(db, TableIrMemObjects, uxIrMemObjectsProgObj))
 	require.True(t, hasNamedIndex(db, TableIrMemOps, uxIrMemOpsProgSiteOrd))
 	require.True(t, hasNamedIndex(db, TableIrAliasEdges, uxIrAliasEdgesProgEdge))
+
+	var object IrMemObject
+	require.NoError(t, db.Where("program_name = ? AND object_id = ?", "p", 7).First(&object).Error)
+	require.Equal(t, int64(2), object.FuncID, "the highest-id row must survive")
+	var op IrMemOp
+	require.NoError(t, db.Where("program_name = ? AND site_id = ? AND op_kind = ? AND arg_ordinal = ?", "p", 9, 1, 1).First(&op).Error)
+	require.Equal(t, int64(1), op.FuncID, "the highest-id row must survive")
+	var edge IrAliasEdge
+	require.NoError(t, db.Where("program_name = ? AND dst_id = ? AND src_id = ? AND edge_kind = ? AND const_offset = ?", "p", 1, 2, 1, 0).First(&edge).Error)
+	require.Equal(t, int64(3), edge.FuncID, "the highest-id row must survive")
+}
+
+// A store already carrying the required unique key cannot contain duplicate
+// keys. Running the dedupe statement anyway is pure full-table work; the
+// migration must recognize the key and skip the table.
+func TestLegacyMemFactDedupeSkipsTablesWithRequiredUniqueIndex(t *testing.T) {
+	db := setupA2LoaderDB(t)
+	require.NoError(t, db.AutoMigrate(&IrMemObject{}, &IrMemOp{}, &IrAliasEdge{}).Error)
+	ensureIRIndexesForTest(t, db)
+	require.NoError(t, db.Create(&IrMemObject{ProgramName: "p", ObjectID: 7, FuncID: 1}).Error)
+
+	recorder := installRecorder(db)
+	require.NoError(t, dedupeIRMemFacts(db))
+
+	for _, statement := range recorder.statements() {
+		require.NotContains(t, strings.ToUpper(statement), "DELETE FROM",
+			"a table with its required unique key must not be deduplicated: %s", statement)
+	}
+	var count int64
+	require.NoError(t, db.Model(&IrMemObject{}).Count(&count).Error)
+	require.EqualValues(t, 1, count)
 }

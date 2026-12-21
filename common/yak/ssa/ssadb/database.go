@@ -1,6 +1,7 @@
 package ssadb
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
@@ -197,12 +198,15 @@ func ensureMySQLLongTextColumns(db *gorm.DB) error {
 // path, not user data.
 var irMemFactUniqueKeys = []struct {
 	table string
+	index string
 	keys  []string
 }{
-	{TableIrMemObjects, []string{"program_name", "object_id"}},
-	{TableIrMemOps, []string{"program_name", "site_id", "op_kind", "arg_ordinal"}},
-	{TableIrAliasEdges, []string{"program_name", "dst_id", "src_id", "edge_kind", "const_offset"}},
+	{TableIrMemObjects, uxIrMemObjectsProgObj, []string{"program_name", "object_id"}},
+	{TableIrMemOps, uxIrMemOpsProgSiteOrd, []string{"program_name", "site_id", "op_kind", "arg_ordinal"}},
+	{TableIrAliasEdges, uxIrAliasEdgesProgEdge, []string{"program_name", "dst_id", "src_id", "edge_kind", "const_offset"}},
 }
+
+const irMemFactDedupeTimeout = 10 * time.Minute
 
 // dedupeIRMemFacts collapses duplicate rows in the derived memory-fact tables.
 //
@@ -226,27 +230,75 @@ func dedupeIRMemFacts(db *gorm.DB) error {
 		if !db.HasTable(target.table) {
 			continue
 		}
-		groupBy := make([]string, 0, len(target.keys))
-		for _, key := range target.keys {
-			groupBy = append(groupBy, QuoteIdent(db, key))
-		}
-		// The derived table wraps the aggregate because MySQL refuses to delete
-		// from a table the subquery reads; SQLite and PostgreSQL accept it too.
-		query := "DELETE FROM " + QuoteIdent(db, target.table) +
-			" WHERE " + QuoteIdent(db, "id") + " NOT IN (" +
-			"SELECT keep_id FROM (SELECT MAX(" + QuoteIdent(db, "id") + ") AS keep_id" +
-			" FROM " + QuoteIdent(db, target.table) +
-			" GROUP BY " + strings.Join(groupBy, ", ") + ") AS keepers)"
-		result := db.Exec(query)
-		if result.Error != nil {
-			failures = append(failures, fmt.Errorf("collapse duplicate %s rows: %w", target.table, result.Error))
+		// The required unique key already proves the key is duplicate-free;
+		// skipping avoids rewriting a store that an older build (or a
+		// concurrent open) has already migrated.
+		if hasNamedIndex(db, target.table, target.index) {
 			continue
 		}
-		if result.RowsAffected > 0 {
-			log.Infof("SSA database: collapsed %d duplicate rows in %s before installing its unique key", result.RowsAffected, target.table)
+		query, err := dedupeIRMemFactsDeleteSQL(db, target.table, target.keys)
+		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), irMemFactDedupeTimeout)
+		result, err := nativeExecContextDB(db, ctx, query)
+		cancel()
+		if err != nil {
+			failures = append(failures, fmt.Errorf("collapse duplicate %s rows: %w", target.table, err))
+			continue
+		}
+		if result != nil {
+			if affected, err := result.RowsAffected(); err == nil && affected > 0 {
+				log.Infof("SSA database: collapsed %d duplicate rows in %s before installing its unique key", affected, target.table)
+			}
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// dedupeIRMemFactsDeleteSQL deletes every row except the highest id per key.
+// It must stay a single set-based statement: the legacy NOT IN (SELECT MAX(id)
+// ... GROUP BY ...) form is planned as a per-row SubPlan on PostgreSQL when
+// the subquery exceeds work_mem, turning a 4M-row dedupe into O(N^2).
+func dedupeIRMemFactsDeleteSQL(db *gorm.DB, table string, keys []string) (string, error) {
+	quotedTable := QuoteIdent(db, table)
+	id := QuoteIdent(db, "id")
+	partition := make([]string, 0, len(keys))
+	for _, key := range keys {
+		partition = append(partition, QuoteIdent(db, key))
+	}
+	ranked := "SELECT " + id + ", ROW_NUMBER() OVER (PARTITION BY " +
+		strings.Join(partition, ", ") + " ORDER BY " + id + " DESC) AS " +
+		QuoteIdent(db, "rn") + " FROM " + quotedTable
+	switch dialectOf(db) {
+	case sqlDialectPostgres:
+		// DELETE ... USING joins the ranked rows by id, so PostgreSQL plans a
+		// hash/merge join instead of evaluating a SubPlan for every target row.
+		victim := QuoteIdent(db, "victim")
+		rankedAlias := QuoteIdent(db, "ranked")
+		return "DELETE FROM " + quotedTable + " AS " + victim +
+			" USING (" + ranked + ") AS " + rankedAlias +
+			" WHERE " + victim + "." + id + " = " + rankedAlias + "." + id +
+			" AND " + rankedAlias + "." + QuoteIdent(db, "rn") + " > 1", nil
+	case sqlDialectMySQL:
+		// MySQL refuses to delete from a table referenced by a plain subquery;
+		// the window-function derived table is materialized and joined by the
+		// primary key instead.
+		victim := QuoteIdent(db, "victim")
+		duplicates := QuoteIdent(db, "duplicates")
+		return "DELETE " + victim +
+			" FROM " + quotedTable + " AS " + victim +
+			" JOIN (SELECT " + id + " FROM (" + ranked + ") AS " + QuoteIdent(db, "ranked") +
+			" WHERE " + QuoteIdent(db, "rn") + " > 1) AS " + duplicates +
+			" ON " + victim + "." + id + " = " + duplicates + "." + id, nil
+	case sqlDialectSQLite, sqlDialectDM:
+		return "DELETE FROM " + quotedTable +
+			" WHERE " + id + " IN (SELECT " + id + " FROM (" + ranked + ") AS " +
+			QuoteIdent(db, "ranked") + " WHERE " + QuoteIdent(db, "rn") + " > 1)", nil
+	default:
+		return "", fmt.Errorf("collapse duplicate %s rows: unsupported SSA IR dialect %q", table, db.Dialect().GetName())
+	}
 }
 
 // irCodeConstLookupIndex is the legacy covering lookup for ConstType searches.

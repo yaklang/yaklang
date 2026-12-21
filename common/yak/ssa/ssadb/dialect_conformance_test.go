@@ -143,6 +143,7 @@ func runSSAConformance(t *testing.T, db *gorm.DB, backend string) {
 	// maintenance is idempotent on every dialect.
 	ensureIRIndexesForTest(t, db)
 	require.NoError(t, db.Error)
+	exerciseMemFactDedupeSQL(t, db, backend)
 	indexSpecs := []IndexSpec{
 		{Name: irCodesProgramOpcodeIndex, Table: TableIrCodes},
 		{Name: irIndicesProgramValueIndex, Table: TableIrIndices},
@@ -433,6 +434,56 @@ func runSSAConformance(t *testing.T, db *gorm.DB, backend string) {
 	var remaining int64
 	require.NoError(t, db.Model(&IrCode{}).Where("program_name = ?", program).Count(&remaining).Error)
 	require.Zero(t, remaining)
+}
+
+type memFactDedupeConformanceProbe struct {
+	ID          int64  `gorm:"primary_key;auto_increment"`
+	ProgramName string `gorm:"not null"`
+	ObjectID    int64  `gorm:"not null"`
+	Marker      int64  `gorm:"not null"`
+}
+
+// exerciseMemFactDedupeSQL runs the generated dedupe statement on every
+// backend. The migration's legacy NOT IN query degenerated to O(N^2) on
+// PostgreSQL; each dialect must keep a set-based plan and keep only the
+// highest-id row for every duplicate key.
+func exerciseMemFactDedupeSQL(t *testing.T, db *gorm.DB, backend string) {
+	t.Helper()
+	suffix := strings.ReplaceAll(uuid.NewString(), "-", "")
+	table := "dedupe_probe_" + suffix[:12]
+	t.Cleanup(func() {
+		_ = db.Exec("DROP TABLE IF EXISTS " + QuoteIdent(db, table)).Error
+	})
+	require.NoError(t, db.Table(table).AutoMigrate(&memFactDedupeConformanceProbe{}).Error,
+		"%s: migrate dedupe probe table", backend)
+	for i := int64(1); i <= 3; i++ {
+		require.NoError(t, db.Table(table).Create(&memFactDedupeConformanceProbe{
+			ProgramName: "dedupe-probe",
+			ObjectID:    7,
+			Marker:      i,
+		}).Error, "%s: insert dedupe probe row", backend)
+	}
+	require.NoError(t, db.Table(table).Create(&memFactDedupeConformanceProbe{
+		ProgramName: "dedupe-probe",
+		ObjectID:    8,
+		Marker:      1,
+	}).Error, "%s: insert clean dedupe probe row", backend)
+
+	query, err := dedupeIRMemFactsDeleteSQL(db, table, []string{"program_name", "object_id"})
+	require.NoError(t, err, "%s: build dedupe SQL", backend)
+	_, err = nativeExecContextDB(db, context.Background(), query)
+	require.NoError(t, err, "%s: execute dedupe SQL", backend)
+
+	var rows []memFactDedupeConformanceProbe
+	require.NoError(t, db.Table(table).Where("program_name = ? AND object_id = ?", "dedupe-probe", 7).
+		Order("id").Find(&rows).Error, "%s: read deduplicated rows", backend)
+	require.Len(t, rows, 1, "%s: duplicate key must keep one row", backend)
+	require.Equal(t, int64(3), rows[0].Marker, "%s: highest-id row must survive", backend)
+
+	var clean int64
+	require.NoError(t, db.Table(table).Where("program_name = ? AND object_id = ?", "dedupe-probe", 8).
+		Count(&clean).Error, "%s: read clean row", backend)
+	require.Equal(t, int64(1), clean, "%s: a clean key must keep its row", backend)
 }
 
 // exercisePublicReadAPIs runs the exported read surface, not only the native
