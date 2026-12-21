@@ -20,26 +20,12 @@ type phiCopy struct {
 }
 
 func isScalarIntType(t *CType) bool {
-	return t != nil && (t.Kind == TypeInt || t.Kind == TypeUInt || t.Kind == TypeBool || t.Kind == TypeChar)
+	return integerCType(t)
 }
 
-func (e *ssaEmitter) needsUintptrBridge(dstType *CType, src ssa.Value) bool {
-	if dstType == nil || src == nil || dstType.Kind == TypeVec128 {
-		return false
-	}
-	srcType := e.valueType(src.GetId())
-	if srcType == nil {
-		srcType = e.cType(src.GetType())
-	}
-	srcIsPtr := (srcType != nil && srcType.Kind == TypePointer) || e.isPointerOperand(src)
-	dstIsPtr := dstType.Kind == TypePointer
-	if dstIsPtr && !srcIsPtr && (srcType == nil || isScalarIntType(srcType)) {
-		return true
-	}
-	if isScalarIntType(dstType) && srcIsPtr {
-		return true
-	}
-	return false
+func (e *ssaEmitter) needsUintptrBridge(to, from *CType) bool {
+	return to != nil && from != nil && ((to.Kind == TypePointer && isScalarIntType(from)) ||
+		(isScalarIntType(to) && from.Kind == TypePointer))
 }
 
 type cLoopInfo struct {

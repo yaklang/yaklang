@@ -67,6 +67,15 @@ func TestFitArgumentsDropsArgumentsForZeroParameterExtern(t *testing.T) {
 	}
 }
 
+func TestMissingVectorArgumentUsesTypedZero(t *testing.T) {
+	e := &ssaEmitter{}
+	params := []*Local{{Type: cTypeVec128}}
+	args := e.callArguments(nil, nil, "consume", params, false, nil, nil)
+	if len(args) != 1 || args[0] != "__reify_v128_zero()" || !e.usedVecHelpers["__reify_v128_zero"] {
+		t.Fatalf("missing vector argument = %v, want a declared vector zero", args)
+	}
+}
+
 func TestTLSBaseExpression(t *testing.T) {
 	cases := []struct {
 		name string

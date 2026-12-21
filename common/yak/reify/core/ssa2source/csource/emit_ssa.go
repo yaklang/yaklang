@@ -3349,6 +3349,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.absoluteUses = nil
 	e.written = make(map[int64]string)
 	e.body.Reset()
+	e.copySites = e.copySites[:0]
 	e.phiEdgeNames = make(map[int64]int64)
 	e.bareCalls = make(map[int64]bool)
 	e.deadLoads = make(map[int64]bool)
@@ -3459,20 +3460,25 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 		e.dedupPairs = plannedPairs
 		bodyText = renderBody()
 	}
-	bodyText = foldDirectJoinReturns(bodyText)
-	bodyText = foldTailReturnLabels(bodyText)
 	// Run the same final branch/label cleanup on the local body buffer so
-	// source ranges keep pointing at the emitted text.
+	// source ranges keep pointing at the emitted text. Keep copy-site offsets
+	// relative to this pre-fold buffer until dead copies are removed.
 	e.body.Reset()
 	e.body.WriteString(bodyText)
 	e.collectBodyCopySites()
 	frameOrigins := e.stripDeadPhiCopies(rangeStart)
+	bodyText = foldDirectJoinReturns(e.body.String())
+	bodyText = foldTailReturnLabels(bodyText)
+	e.body.Reset()
+	e.body.WriteString(bodyText)
 	e.stripUnusedLabels(rangeStart)
 	e.mergeGotoArms(rangeStart)
 	e.directPhiWrites(rangeStart)
 	e.selectAssignments(rangeStart)
 	e.mergeCopyNames(rangeStart)
-	e.recoverWordCopies(rangeStart)
+	if e.data == nil || !e.data.codeOnly {
+		e.recoverWordCopies(rangeStart)
+	}
 	e.joinConditions(rangeStart)
 	e.flattenElse(rangeStart)
 	e.shareJoin(rangeStart)
@@ -3490,6 +3496,8 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.defaultParameters(rangeStart)
 	if charPointerType(ret) || (isVoidPointerCType(ret) && ret.Alias == "") {
 		e.recoverStringBuffer(rangeStart)
+	} else if integerCType(ret) {
+		e.recoverCellPointers(rangeStart)
 	}
 	e.initializedTemps = e.initializeTemps(rangeStart, object != "")
 	e.inlineFrameAddress(rangeStart)
@@ -3530,8 +3538,10 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 		return usedNames[name]
 	}
 	isUsedTempID := func(id int64, ident string) bool {
-		if len(ident) >= 2 && ident[0] == 'v' && isAllASCIIDigits(ident[1:]) {
-			if off := id - e.denseBase; uint64(off) < uint64(e.denseLen) {
+		// dense indexes follow the spelled temporary name, not the ID that
+		// aliases it; a coalesced name can differ from "v<id>".
+		if spelled, ok := parseValueName(ident); ok {
+			if off := spelled - e.denseBase; uint64(off) < uint64(e.denseLen) {
 				return usedDense[off]
 			}
 		}
@@ -3612,6 +3622,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	}
 	declOrder := make([]string, 0, 16)
 	declGroups := make(map[string][]tempDecl, 16)
+	declaredTemps := make(map[string]bool)
 	for _, id := range valOrder {
 		if isDecl(id) {
 			continue
@@ -3695,10 +3706,11 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 			ident = declIdentName(strings.TrimPrefix(decl, prefix))
 			td = tempDecl{id: id, custom: strings.TrimPrefix(decl, prefix), initZero: initZero}
 		}
-		if !isUsedTempID(id, ident) {
+		if ident == "" || declaredTemps[ident] || !isUsedTempID(id, ident) {
 			markDecl(id)
 			continue
 		}
+		declaredTemps[ident] = true
 		if _, ok := declGroups[prefix]; !ok {
 			declOrder = append(declOrder, prefix)
 		}
@@ -4906,7 +4918,7 @@ func (e *ssaEmitter) valueType(id int64) *CType {
 		return e.valueType(canonical)
 	}
 	if pointee, ok := e.derefViews[id]; ok {
-		return &CType{Kind: TypePointer, Bits: 64, Size: 8, Alias: pointee + " *"}
+		return derefViewType(pointee)
 	}
 	if e.paramViews[id] {
 		return integerViewType()
@@ -5052,10 +5064,23 @@ func (e *ssaEmitter) edgeCopyText(phiID int64, incoming ssa.Value) string {
 	} else {
 		text = e.assignmentText(incoming, destination)
 	}
-	if e.needsUintptrBridge(destination, incoming) {
-		return fmt.Sprintf("(%s)(uintptr_t)(%s)", CTypeName(destination), text)
+	from := e.exprCType(incoming)
+	// Address arithmetic can render as an integer despite a pointer SSA
+	// result. Let assignText apply the width-aware cast for that expression.
+	if pointerCType(destination) && integerCType(from) && e.isPointerOperand(incoming) {
+		return assignText(destination, from, text)
 	}
-	return assignText(destination, e.exprCType(incoming), text)
+	return e.copyText(destination, from, text)
+}
+
+// A register can render as a string literal, an integer or a pointer.
+// Only bridge actual pointer/integer crossings in the generated C.
+func (e *ssaEmitter) copyText(to, from *CType, text string) string {
+	if e.needsUintptrBridge(to, from) && to.Alias != "uintptr_t" && from.Alias != "uintptr_t" &&
+		!isNullPointerLiteral(text) && text != "(void *)(0)" && !alreadyCasted(to, text) {
+		return fmt.Sprintf("(%s)(uintptr_t)(%s)", CTypeName(to), text)
+	}
+	return assignText(to, from, text)
 }
 
 func (e *ssaEmitter) valueOrder() []int64 {
@@ -5913,7 +5938,17 @@ func (e *ssaEmitter) emitValue(value ssa.Value) bool {
 			e.pendingSource = append(e.pendingSource, jump)
 		}
 	} else {
-		expression = assignText(e.valueType(id), e.definitionCType(value), e.definitionText(value, e.valueType(id)))
+		dstType, fromType := e.valueType(id), e.definitionCType(value)
+		expression = e.definitionText(value, dstType)
+		if _, isBinOp := value.(*ssa.BinOp); isBinOp && dstType != nil && dstType.Kind == TypePointer &&
+			fromType != nil && fromType.Kind == TypePointer && expression != "" &&
+			!isPointerExprText(expression) && !strings.Contains(expression, " ? ") && !e.pointerArithmeticText(expression) {
+			// The recovery path typed this arithmetic as a pointer while the
+			// operands rendered as integers; add the conversion the C
+			// assignment needs.
+			fromType = unsignedType(8)
+		}
+		expression = assignText(dstType, fromType, expression)
 	}
 	if expression == "" {
 		return false
@@ -6576,7 +6611,9 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 		if width := e.wrapWidth(binop); width != 0 {
 			// Widen before multiplication and left shift to avoid signed
 			// overflow when C promotes two small unsigned integers to int.
-			if binop.Op == ssa.OpShl || !strings.HasSuffix(rightText, "ULL") || e.renderedPointer(left) {
+			if e.pointerArithmeticText(leftText) {
+				leftText = "(uint64_t)(uintptr_t)(" + leftText + ")"
+			} else if binop.Op == ssa.OpShl || !strings.HasSuffix(rightText, "ULL") || e.renderedPointer(left) {
 				leftText = e.uint64Text(left, leftText)
 			}
 			rightText = e.integerOperandText(right, rightText)
@@ -6950,13 +6987,10 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 				}
 			}
 		case ssa.OpAnd, ssa.OpOr, ssa.OpXor:
-			// An unsigned word literal already widens the other operand.
-			if !strings.HasSuffix(rightText, "ULL") || !integerCType(e.exprCType(left)) {
-				leftText = e.bitwiseText(left, leftText)
-			}
-			if !strings.HasSuffix(leftText, "ULL") || !integerCType(e.exprCType(right)) {
-				rightText = e.bitwiseText(right, rightText)
-			}
+			// An unsigned word literal already widens integer operands, but a
+			// pointer temporary still needs its integer conversion.
+			leftText = e.bitwiseText(left, leftText)
+			rightText = e.bitwiseText(right, rightText)
 		case ssa.OpAndNot:
 			leftText = e.bitwiseText(left, leftText)
 			rightText = "(~" + e.uint64Text(right, rightText) + ")"
@@ -7070,6 +7104,12 @@ func (e *ssaEmitter) directCallSignature(f *ssa.Function) (params []*Local, know
 func (e *ssaEmitter) renderedArgs(call *ssa.Call) []int64 {
 	if callee, ok := call.GetValueById(call.Method); ok {
 		if f, direct := callee.(*ssa.Function); direct {
+			name := f.GetName()
+			// These runtimes are rewritten by the emitter and take the call's
+			// explicit register arguments; they are not prototypes to trim by.
+			if isSetjmpName(name) || isLongjmpName(name) || isCppEHRuntimeName(name) {
+				return call.Args
+			}
 			p, known, variadic, _, _ := e.directCallSignature(f)
 			if known && !variadic && len(p) < len(call.Args) {
 				return call.Args[:len(p)]
@@ -7388,10 +7428,11 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 				if pt != nil && pt.Kind == TypePointer {
 					args[index] = fmt.Sprintf("(%s)%s", CTypeName(pt), e.wrapPtr32(args[index]))
 				} else {
-					args[index] = e.callArgText(pt, from, args[index], val)
+					args[index] = e.callArgumentValue(pt, from, args[index], val)
 				}
 			}
 		}
+		args = e.codeOnlyCallArgs(args)
 		callText := fmt.Sprintf("%s(%s)", e.cFunctionNameFor(function), strings.Join(args, ", "))
 		if ret.Kind == TypeVoid {
 			return fmt.Sprintf("((void)(%s), 0)", callText)
@@ -7399,6 +7440,20 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 		return callText
 	}
 	return e.emitExternalCall(rawName, args, argTypes, argVals, call.GetId())
+}
+
+// codeOnlyCallArgs keeps constant arguments from looking like data rows in
+// the code-only form. Parentheses preserve the literal type and value.
+func (e *ssaEmitter) codeOnlyCallArgs(args []string) []string {
+	if e.data == nil || !e.data.codeOnly {
+		return args
+	}
+	for i, arg := range args {
+		if strings.HasPrefix(arg, "0x") {
+			args[i] = "(" + arg + ")"
+		}
+	}
+	return args
 }
 
 func (e *ssaEmitter) emitExternalCall(rawName string, args []string, argTypes []*CType, argVals []ssa.Value, callID int64) string {
@@ -7448,6 +7503,7 @@ func (e *ssaEmitter) emitExternalCall(rawName string, args []string, argTypes []
 	} else if variadic && len(args) > 0 {
 		args[0] = fmt.Sprintf("(char *)(uintptr_t)(%s)", args[0])
 	}
+	args = e.codeOnlyCallArgs(args)
 	callText := fmt.Sprintf("%s(%s)", name, strings.Join(args, ", "))
 	if (isVoidExtern(base) || isVoidExtern(name) || (description != nil && description.Return != nil && description.Return.Kind == TypeVoid)) && !(callID != 0 && e.bareCalls[callID]) {
 		return fmt.Sprintf("((void)(%s), 0)", callText)
@@ -8229,8 +8285,13 @@ func (e *ssaEmitter) loadText(info addressInfo, typ *CType, effect *ssamachine.E
 	if targetType != nil && (targetType.Kind == TypeStruct || targetType.Kind == TypeArray) {
 		value = fmt.Sprintf("(*(%s *)(&(%s)))", CTypeName(typ), value)
 		from = typ
+	} else if targetType != nil && effect.Width > 0 && targetType.SizeBytes() > 0 &&
+		int64((effect.Width+7)/8) > targetType.SizeBytes() {
+		// A load wider than the scalar member it starts at spans adjacent
+		// fields; keep the statement form so its width-safe memcpy renders.
+		return "", false
 	}
-	return assignText(declared, from, value), true
+	return e.copyText(declared, from, value), true
 }
 
 func (e *ssaEmitter) resetAddrCache() {
@@ -8283,6 +8344,13 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		}
 		if _, isParam := effect.Result.(*ssa.Parameter); isParam {
 			return
+		}
+		if info.local == nil && e.p != nil {
+			declared := e.valueType(effect.Result.GetId())
+			if declared != nil && pointerCType(declared) && integerCType(typ) &&
+				typ.Bits == e.p.pointerSize*8 && effect.Width == uint16(e.p.pointerSize*8) {
+				typ = declared
+			}
 		}
 		value := e.memoryLvalue(info, typ)
 		if strings.HasPrefix(value, "(*(") && !strings.HasPrefix(value, "(*((") && strings.HasSuffix(value, "))") {
@@ -8453,13 +8521,7 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 			fmt.Fprintf(&e.out, "    %s = (%s)(uintptr_t)(%s);\n", e.valueName(effect.Result.GetId()), CTypeName(resType), value)
 			return
 		}
-		if resType != nil && from != nil &&
-			((resType.Kind == TypePointer && isScalarIntType(from)) ||
-				(isScalarIntType(resType) && from.Kind == TypePointer)) {
-			fmt.Fprintf(&e.out, "    %s = (%s)(uintptr_t)(%s);\n", e.assignmentName(effect.Result.GetId()), CTypeName(resType), value)
-			return
-		}
-		e.writeStatement(fmt.Sprintf("    %s = %s;", e.assignmentName(effect.Result.GetId()), assignText(resType, from, value)))
+		e.writeStatement(fmt.Sprintf("    %s = %s;", e.assignmentName(effect.Result.GetId()), e.copyText(resType, from, value)))
 		return
 	}
 	if effect.Value == nil {
@@ -12269,7 +12331,7 @@ func (e *ssaEmitter) bytePointerBase(base string, baseType *CType) string {
 	if integerCType(baseType) {
 		return base
 	}
-	if isVoidPointerCType(baseType) {
+	if isVoidPointerCType(baseType) && baseType.Alias == "" {
 		return base
 	}
 	if baseType != nil && (baseType.Kind == TypePointer || baseType.Kind == TypeArray) {

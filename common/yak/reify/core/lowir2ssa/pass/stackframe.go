@@ -209,6 +209,16 @@ func spillAddress(group frameGroup, index int) string {
 }
 
 func reloadsSpill(groups []frameGroup, sp, name, slot string) bool {
+	return reloadsSpillMatching(groups, sp, name, slot, true)
+}
+
+// A multi-register save can pair with a differently displaced multi-register
+// restore; accepting the register restore through SP covers that ABI pairing.
+func reloadsSpillRegister(groups []frameGroup, sp, name string) bool {
+	return reloadsSpillMatching(groups, sp, name, "", false)
+}
+
+func reloadsSpillMatching(groups []frameGroup, sp, name, slot string, requireSlot bool) bool {
 	for _, group := range groups {
 		if !frameHasLoad(group) || !frameReads(group, sp) || !frameWrites(group, name) {
 			continue
@@ -224,7 +234,8 @@ func reloadsSpill(groups []frameGroup, sp, name, slot string) bool {
 				len(next.Operands) == 1 && len(load.Results) == 1 && next.Operands[0].Value == load.Results[0].ID {
 				load, next = next, group.instructions[i+2]
 			}
-			if frameRegisterDestination(load, next) == name && slot != "" && spillAddress(group, i) == slot {
+			if frameRegisterDestination(load, next) == name &&
+				(!requireSlot || slot != "" && spillAddress(group, i) == slot) {
 				return true
 			}
 		}
@@ -240,14 +251,31 @@ func savedRegisterSpill(group frameGroup, frame core.FrameModel, scratch string,
 		return false
 	}
 	saved := frame.SavedRegisters()
+	stores := 0
+	for i := range group.instructions {
+		if group.instructions[i].Kind == core.OpStore {
+			stores++
+		}
+	}
+	multiStore := stores > 1
 	for i := range group.instructions {
 		inst := group.instructions[i]
 		switch inst.Kind {
 		case core.OpReadRegister, core.OpCopy, core.OpConstant, core.OpAdd, core.OpSub:
 		case core.OpStore:
 			name := storedRegister(group, i)
-			if name == "" || (scratch != "" && name != scratch) || (scratch == "" && !slices.Contains(saved, name)) ||
-				!reloadsSpill(tail, frame.StackPointer, name, spillAddress(group, i)) {
+			if name == "" || (scratch != "" && name != scratch) ||
+				(scratch == "" && name != frame.StackPointer && !slices.Contains(saved, name)) {
+				return false
+			}
+			// A multi-register save may include the incoming stack pointer;
+			// it is restored by the stack adjustment rather than a load.
+			if scratch == "" && name == frame.StackPointer {
+				continue
+			}
+			slot := spillAddress(group, i)
+			if !reloadsSpill(tail, frame.StackPointer, name, slot) &&
+				!(multiStore && reloadsSpillRegister(tail, frame.StackPointer, name)) {
 				return false
 			}
 		default:
@@ -399,9 +427,9 @@ func blockUsesFrameBase(groups []frameGroup, frame core.FrameModel, checkSP bool
 			adjusted = adjusted || frameWrites(group, frame.StackPointer)
 			continue
 		}
-		// Only the prologue's separate register spills follow an adjustment.
-		// An access through the incoming stack pointer still uses the base.
-		if adjusted && savedRegisterSpill(group, frame, "", groups[i+1:]) {
+		// Callee-saved register spills and their matching reloads are ABI
+		// frame traffic, not function-body stack accesses.
+		if savedRegisterSpill(group, frame, "", groups[i+1:]) {
 			continue
 		}
 		adjusted = false

@@ -259,6 +259,7 @@ func (e *ssaEmitter) writeCppEHRuntimeAfterData() {
 		return
 	}
 	e.out.WriteString(e.cppEHDescCode)
+	e.out.WriteString("void *calloc(size_t, size_t);\nvoid free(void *);\n")
 	e.out.WriteString(`typedef struct {
     uintptr_t tinfo;
     void (*dtor)(void *);

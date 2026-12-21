@@ -125,6 +125,23 @@ func (e *ssaEmitter) planIntegerViews(body string) {
 	e.planPointerViews(counts, shared)
 	for id, name := range e.valueNames {
 		if pointee, ok := e.derefPointees[name]; ok {
+			// A link cursor can reuse the name of its initial load.
+			// Keep the load itself a void * read. Widening its pointee
+			// would read the slot through a different aliasing type.
+			if pointee == "void *" && e.loadResultIDs[id] && e.elementUses[name].count == 0 {
+				continue
+			}
+			e.derefViews[id] = pointee
+		}
+	}
+	for id, name := range e.written {
+		if _, ok := e.derefViews[id]; ok {
+			continue
+		}
+		if pointee, ok := e.derefPointees[name]; ok {
+			if pointee == "void *" && e.loadResultIDs[id] && e.elementUses[name].count == 0 {
+				continue
+			}
 			e.derefViews[id] = pointee
 		}
 	}
@@ -141,6 +158,10 @@ func (e *ssaEmitter) planDerefPointees(counts map[string]*valueNameUse, shared m
 			continue
 		}
 		use := e.elementUses[name]
+		if e.phiValues[id] && (use.pointee == "uint8_t" || use.anyPointee == "uint8_t" || use.anyPointee == "!conflict") && e.planLinkCursor(id, shared) {
+			e.derefPointees[name] = "void *"
+			continue
+		}
 		if e.phiValues[id] && use.anyPointee != "" && use.anyPointee != "!conflict" && use.count >= 1 {
 			e.planByteCursor(id, shared, use.anyPointee)
 			continue
@@ -222,7 +243,9 @@ func (e *ssaEmitter) planPointerViews(counts map[string]*valueNameUse, shared ma
 		if count == nil || count.pointer < 1 {
 			continue
 		}
-		if other := count.all - count.pointer - count.writes; other > 0 && count.pointer < other {
+		// On a tie keep the original integer declaration. A pointer view
+		// would trade the conversions at its readers for conversions at writes.
+		if other := count.all - count.pointer - count.writes; count.pointer <= other {
 			continue
 		}
 		if typ := e.valueType(id); typ == nil || !integerCType(typ) {
@@ -284,6 +307,14 @@ func integerViewType() *CType {
 	return &CType{Kind: TypeUInt, Bits: 64, Size: 8, Alias: "uintptr_t"}
 }
 
+// derefViewType builds the declaration for a recovered pointee spelling.
+func derefViewType(pointee string) *CType {
+	if pointee == "void *" {
+		return &CType{Kind: TypePointer, Bits: 64, Size: 8, Elem: voidPointerCType()}
+	}
+	return &CType{Kind: TypePointer, Bits: 64, Size: 8, Alias: pointee + " *"}
+}
+
 func parseValueID(name string) (int64, bool) {
 	if len(name) < 2 || name[0] != 'v' {
 		return 0, false
@@ -328,6 +359,7 @@ func (e *ssaEmitter) emitBodyWithIntegerViews() {
 // function, not for one pass.
 func (e *ssaEmitter) resetEmissionPass(sourceRanges int) {
 	e.body.Reset()
+	e.copySites = e.copySites[:0]
 	// Cached names refer to assignments in the discarded body. Reusing
 	// one at its own definition would turn the assignment into x = x.
 	clear(e.cseValues)
@@ -413,7 +445,7 @@ func (e *ssaEmitter) planDeclNameTypes() {
 		if e.integerNames[name] || (integerCType(typ) && typ.Alias != "size_t" && e.p.pointerSize == 8 && callResultInt(e.fn, id)) {
 			typ = integerViewType()
 		} else if pointee, ok := e.derefPointees[name]; ok {
-			typ = &CType{Kind: TypePointer, Bits: 64, Size: 8, Alias: pointee + " *"}
+			typ = derefViewType(pointee)
 		}
 		e.declNameTypes[name] = typ
 	}
@@ -619,4 +651,108 @@ func (e *ssaEmitter) planNarrowIntegerRead(id int64) {
 		}
 		src = use.at
 	}
+}
+
+// A cursor receives an initial pointer and the link loaded from
+// the current node. Its other memory accesses are byte offsets.
+// Require a fixed, aligned link and private, untyped pointers.
+func (e *ssaEmitter) planLinkCursor(id int64, shared map[string]bool) bool {
+	if e.model == nil || e.model.HasDWARF || e.p.pointerSize != 8 || !e.untypedPointer(id) {
+		return false
+	}
+	phi, ok := ssa.ToPhi(e.instructionValue(id))
+	if !ok || len(phi.Edge) != 2 {
+		return false
+	}
+	for _, read := range e.live[id] {
+		if !e.linkCursorUse(id, read) {
+			return false
+		}
+	}
+	entry := ""
+	next := false
+	for _, edge := range phi.Edge {
+		if !e.untypedPointer(edge) || shared[e.valueName(edge)] || e.aliasIDs[edge] != 0 {
+			return false
+		}
+		fx := e.loadResults[edge]
+		if fx == nil || fx.Address == nil || fx.Width != 64 {
+			return false
+		}
+		info := e.analyze(fx.Address, 0)
+		base := info.base
+		if base == "" {
+			base = info.raw
+		}
+		if info.failed || info.index != "" || info.local != nil || info.isAbsolute {
+			return false
+		}
+		if base == e.valueName(id) {
+			if info.disp < 0 || info.disp%e.p.pointerSize != 0 {
+				return false
+			}
+			next = true
+		} else {
+			// An entry pointer may be tested for null before the merge.
+			for _, read := range e.live[edge] {
+				if read.edge && read.at == id {
+					continue
+				}
+				if read.effect || read.edge {
+					return false
+				}
+				inst, _ := e.fn.GetInstructionById(read.at)
+				if _, branch := inst.(*ssa.If); branch {
+					continue
+				}
+				op, ok := inst.(*ssa.BinOp)
+				if !ok || op.Op != ssa.OpAnd || op.X != edge || op.Y != edge {
+					return false
+				}
+			}
+			entry = e.valueName(edge)
+		}
+	}
+	if !next || entry == "" || e.elementUses[entry].count != 0 {
+		return false
+	}
+	e.derefPointees[entry] = "void *"
+	return true
+}
+
+// Changing void * to void ** changes the stride of pointer arithmetic.
+// Only a memory read with an explicit displacement may consume the sum.
+func (e *ssaEmitter) linkCursorUse(id int64, read liveUse) bool {
+	if read.effect || read.edge {
+		return false
+	}
+	user, _ := e.fn.GetInstructionById(read.at)
+	if call, ok := user.(*ssa.Call); ok {
+		return call.Method != id
+	}
+	if cast, ok := user.(*ssa.TypeCast); ok {
+		refs := e.live[read.at]
+		if cast.Value != id || !isPointerSSA(cast.GetType()) || len(refs) != 1 || refs[0].edge || refs[0].effect {
+			return false
+		}
+		id, read = read.at, refs[0]
+		user, _ = e.fn.GetInstructionById(read.at)
+	}
+	add, ok := user.(*ssa.BinOp)
+	if !ok || add.Op != ssa.OpAdd || add.X != id {
+		return false
+	}
+	if _, ok := constInt(e.instructionValue(add.Y)); !ok {
+		return false
+	}
+	refs := e.live[read.at]
+	if len(refs) != 1 || !refs[0].effect {
+		return false
+	}
+	for _, fx := range e.effects[refs[0].at] {
+		if fx.Address != nil && fx.Address.GetId() == read.at && fx.Result != nil && e.loadResults[fx.Result.GetId()] == fx {
+			return true
+		}
+	}
+	return false
 }
