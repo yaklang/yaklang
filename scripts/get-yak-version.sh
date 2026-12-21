@@ -47,6 +47,7 @@
 #   - 所有模式都会自动排除包含 -yakit- 或 -irify- 的版本
 #   - 版本列表按从新到旧的顺序遍历
 #   - 返回第一个匹配的版本
+#   - URL 模式会解码 Content-Encoding，并兼容被直接存储为 gzip 字节的版本列表
 #
 
 set -euo pipefail
@@ -139,6 +140,50 @@ EOF
   esac
 done
 
+TMP_DIR=""
+cleanup() {
+  if [ -n "$TMP_DIR" ] && [ -d "$TMP_DIR" ]; then
+    rm -rf "$TMP_DIR"
+  fi
+}
+trap cleanup EXIT
+
+read_file_magic() {
+  head -c 2 "$1" | od -An -tx1 | tr -d ' \n'
+}
+
+# 版本列表可能因 CDN/OSS 返回 Content-Encoding，或对象本身被存成原始
+# gzip 字节（甚至是"首行明文 + gzip 正文"的混合格式）而变成二进制响应。
+# 统一归一化成纯文本后再交给后续逻辑解析。
+normalize_version_file() {
+  local src="$1" dst="$2"
+  local magic first_line_bytes rest_start rest_magic
+
+  if [ ! -s "$src" ]; then
+    : > "$dst"
+    return 0
+  fi
+
+  magic="$(read_file_magic "$src")"
+  if [ "$magic" = "1f8b" ]; then
+    gzip -dc "$src" > "$dst" 2>/dev/null || return 1
+    return 0
+  fi
+
+  first_line_bytes="$(head -n 1 "$src" | wc -c | tr -d ' ')"
+  rest_start=$((first_line_bytes + 1))
+  if [ "$first_line_bytes" -gt 0 ]; then
+    rest_magic="$(tail -c +"${rest_start}" "$src" | head -c 2 | od -An -tx1 | tr -d ' \n')"
+    if [ "$rest_magic" = "1f8b" ]; then
+      head -n 1 "$src" > "$dst" || return 1
+      tail -c +"${rest_start}" "$src" | gzip -dc >> "$dst" 2>/dev/null || return 1
+      return 0
+    fi
+  fi
+
+  cp "$src" "$dst"
+}
+
 # 获取版本列表
 if [ -n "$VERSIONS_FILE" ]; then
   # 从本地文件读取
@@ -148,14 +193,42 @@ if [ -n "$VERSIONS_FILE" ]; then
     fi
     exit 1
   fi
-  VERSIONS=$(cat "$VERSIONS_FILE" | grep -v '^$' || true)
+  VERSIONS=$(cat "$VERSIONS_FILE" | grep -a -v '^$' || true)
 else
   # 从 URL 获取
   if [ "$QUIET" = false ]; then
     echo "正在从 $VERSIONS_URL 获取版本列表..." >&2
   fi
-  
-  VERSIONS=$(curl -sS -L "$VERSIONS_URL" 2>/dev/null | grep -v '^$' || true)
+
+  TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/get-yak-version.XXXXXX")"
+  RAW_FILE="$TMP_DIR/versions.raw"
+  NORMALIZED_FILE="$TMP_DIR/versions.txt"
+
+  CURL_ERR=""
+  if ! CURL_ERR="$(curl -fsSL --compressed --retry 3 --retry-delay 2 --connect-timeout 20 "$VERSIONS_URL" -o "$RAW_FILE" 2>&1)"; then
+    if [ "$QUIET" = false ]; then
+      echo "错误: 无法下载版本列表: $VERSIONS_URL${CURL_ERR:+ ($CURL_ERR)}" >&2
+    fi
+    exit 1
+  fi
+
+  if ! normalize_version_file "$RAW_FILE" "$NORMALIZED_FILE"; then
+    if [ "$QUIET" = false ]; then
+      echo "错误: 无法解码版本列表响应（gzip 解压失败）: $VERSIONS_URL" >&2
+    fi
+    exit 1
+  fi
+
+  if LC_ALL=C grep -aq '[^[:print:][:space:]]' "$NORMALIZED_FILE"; then
+    if [ "$QUIET" = false ]; then
+      echo "错误: 版本列表响应不是纯文本（可能是损坏的响应或未识别的压缩格式）: $VERSIONS_URL" >&2
+      echo "响应大小: $(wc -c < "$RAW_FILE" | tr -d ' ') 字节" >&2
+      echo "响应前 32 字节: $(head -c 32 "$RAW_FILE" | od -An -tx1 | tr -s ' ' | sed 's/^ //')" >&2
+    fi
+    exit 1
+  fi
+
+  VERSIONS=$(grep -a -v '^$' "$NORMALIZED_FILE" || true)
 
   if [ -z "$VERSIONS" ]; then
     if [ "$QUIET" = false ]; then
