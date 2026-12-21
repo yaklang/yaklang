@@ -232,8 +232,26 @@ func dedupeIRMemFacts(db *gorm.DB) error {
 		}
 		// The required unique key already proves the key is duplicate-free;
 		// skipping avoids rewriting a store that an older build (or a
-		// concurrent open) has already migrated.
-		if hasNamedIndex(db, target.table, target.index) {
+		// concurrent open) has already migrated. Verify its definition, not
+		// only its name: a same-named non-unique, partial or wrong-column
+		// index must fail explicitly instead of being mistaken for the key.
+		spec := IndexSpec{
+			Name:     target.index,
+			Table:    target.table,
+			Columns:  target.keys,
+			Unique:   true,
+			Required: true,
+		}
+		state, detail, err := checkIndexDefinition(db, spec)
+		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		switch state {
+		case indexMatches:
+			continue
+		case indexMismatch:
+			failures = append(failures, fmt.Errorf("collapse duplicate %s rows: required unique index %s exists with a different definition (%s)", target.table, target.index, detail))
 			continue
 		}
 		query, err := dedupeIRMemFactsDeleteSQL(db, target.table, target.keys)
