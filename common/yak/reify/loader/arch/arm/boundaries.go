@@ -723,6 +723,9 @@ func (s *boundaryScanner) addTailScan() {
 	for _, region := range s.hints.ExecSections {
 		start := region.Address
 		end := region.Address + region.Size
+		if end < start {
+			end = ^uint64(0)
+		}
 		cursor := start
 		if vecEnd := s.vectorTableEnd[region.Address]; vecEnd > cursor && vecEnd <= end {
 			cursor = vecEnd
@@ -735,7 +738,7 @@ func (s *boundaryScanner) addTailScan() {
 				s.scanGap(cursor, function.Address)
 			}
 			funcEnd := function.Address + function.Size
-			if funcEnd > end {
+			if funcEnd < function.Address || funcEnd > end {
 				funcEnd = end
 			}
 			if funcEnd > cursor {
@@ -760,7 +763,7 @@ func (s *boundaryScanner) scanGap(start, end uint64) {
 	}
 	padding := true
 	steps := 0
-	for address := start; address+step <= end; {
+	for address := start; end >= step && address <= end-step; {
 		steps++
 		if steps&255 == 0 && s.hints.Context != nil && s.hints.Context.Err() != nil {
 			return

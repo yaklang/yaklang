@@ -118,6 +118,25 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 		return result, true
 	case "seqz", "snez", "sltz", "sgtz", "neg", "not", "negw", "sext.w":
 		return l.unaryPseudo(ins, arguments, name)
+	case "ror", "rori", "rorw", "roriw", "rol", "rolw", "clz", "ctz", "cpop", "sext.b", "sext.h", "zext.h", "orc.b", "rev8",
+		"sh1add", "sh2add", "sh3add", "sh1add.uw", "sh2add.uw", "sh3add.uw", "andn", "orn", "xnor", "max", "maxu", "min", "minu",
+		"bclr", "bclri", "bext", "bexti", "binv", "binvi", "bset", "bseti", "clmul", "clmulh", "clmulr":
+		if len(arguments) < 2 {
+			return 0, false
+		}
+		destination, _, ok := registerName(argRegister(arguments[0]))
+		if !ok {
+			return 0, false
+		}
+		ops := []core.Operand{symbolOperand("riscv." + name)}
+		for _, a := range arguments[1:] {
+			if op, ok := l.readOperand(ins, a); ok {
+				ops = append(ops, l.value(op))
+			}
+		}
+		res := l.operation(ins, core.OpIntrinsic, ops, bits, core.EffectNone)
+		l.writeRegister(ins.address, destination, bits, res)
+		return res, true
 	}
 
 	kind, ok := binaryOpcode(name)

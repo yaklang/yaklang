@@ -20,6 +20,7 @@ type instruction struct {
 	raw     uint32
 	size    int
 	inst    riscv64asm.Inst
+	ext     *extInst
 	// target is the link-time destination of a PC-relative control transfer. A
 	// relocatable object leaves the encoded displacement zero and records the
 	// real target only in a relocation.
@@ -126,6 +127,12 @@ func decodeInstructions(ctx context.Context, profile Profile, request core.Parse
 			inst, decodeErr = decodeRISCVInst(window)
 		}
 		if decodeErr != nil || inst.Len <= 0 {
+			if rawExt, ext, ok := decodeRISCVExt(window); ok {
+				result = append(result, instruction{address: address, raw: rawExt, size: 4, ext: ext})
+				offset += 4
+				address += 4
+				continue
+			}
 			// A rejected word is data inside the code region: padding, a literal
 			// pool or an unsupported extension. Its length still follows the
 			// encoding: the low two bits are 11 only for a four-byte instruction.
@@ -181,6 +188,9 @@ func buildFunctions(profile Profile, decoded []instruction, start, end uint64, d
 	for _, ins := range decoded {
 		if ins.undefined {
 			starts[ins.address] = true
+			continue
+		}
+		if ins.ext != nil {
 			continue
 		}
 		next := ins.address + uint64(ins.size)

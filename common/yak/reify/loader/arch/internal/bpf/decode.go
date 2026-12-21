@@ -335,7 +335,34 @@ func formatInstructionText(dialect Dialect, ins instruction, regionStart, region
 		case modeMEM:
 			return fmt.Sprintf("stx%s [%s%s], %s", suf, regName(ins.dst), formatSignedOff(ins.off), regName(ins.src))
 		case modeATOMIC:
-			return fmt.Sprintf("atomic%s [%s%s], %s (op=0x%x)", suf, regName(ins.dst), formatSignedOff(ins.off), regName(ins.src), uint32(ins.imm))
+			width := "32"
+			if (op & 0x18) == sizeDW {
+				width = "64"
+			}
+			mn := fmt.Sprintf("atomic%s", suf)
+			switch uint32(ins.imm) {
+			case 0x00:
+				mn = "aadd" + width
+			case 0x01:
+				mn = "aaddfetch" + width
+			case 0x40:
+				mn = "aor" + width
+			case 0x41:
+				mn = "aorfetch" + width
+			case 0x50:
+				mn = "aand" + width
+			case 0x51:
+				mn = "aandfetch" + width
+			case 0xa0:
+				mn = "axor" + width
+			case 0xa1:
+				mn = "axorfetch" + width
+			case 0xe1:
+				mn = "axchg" + width
+			case 0xf1:
+				mn = "acmpxchg" + width
+			}
+			return fmt.Sprintf("%s [%s%s], %s", mn, regName(ins.dst), formatSignedOff(ins.off), regName(ins.src))
 		}
 		return fmt.Sprintf(".stx 0x%02x", op)
 

@@ -20,6 +20,7 @@ type instruction struct {
 	raw     uint32
 	size    int
 	inst    loong64asm.Inst
+	ext     *extInst
 	// undefined marks a word the decoder rejected.
 	undefined bool
 }
@@ -109,6 +110,11 @@ func decodeInstructions(ctx context.Context, request core.ParseRequest, diagnost
 		raw := binary.LittleEndian.Uint32(window)
 		inst, decodeErr := loong64asm.Decode(window)
 		if decodeErr != nil {
+			if ex, ok := decodeVectorOrExt(raw, address); ok {
+				result = append(result, ex)
+				address += 4
+				continue
+			}
 			result = append(result, instruction{address: address, raw: raw, size: 4, undefined: true})
 			if !dataRegion {
 				undecodable.Add(address, 4)
@@ -129,6 +135,9 @@ func buildFunctions(decoded []instruction, start, end uint64, diagnostics *diagn
 	for _, ins := range decoded {
 		if ins.undefined {
 			starts[ins.address] = true
+			continue
+		}
+		if ins.ext != nil {
 			continue
 		}
 		name := nameOf(ins.inst.Op)

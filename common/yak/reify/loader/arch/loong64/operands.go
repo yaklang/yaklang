@@ -41,7 +41,7 @@ func (l *lifter) load(ins instruction) {
 
 func isSignExtendingLoad(name string) bool {
 	switch name {
-	case "ld.b", "ld.h", "ld.w", "ldx.b", "ldx.h", "ldx.w":
+	case "ld.b", "ld.h", "ld.w", "ldx.b", "ldx.h", "ldx.w", "ldptr.w":
 		return true
 	}
 	return false
@@ -71,9 +71,9 @@ func (l *lifter) store(ins instruction) {
 // memoryPointer builds the effective address of one load or store. LoongArch
 // supports base + simm (ld.*/st.*) and base + index register (ldx.*/stx.*).
 func (l *lifter) memoryPointer(ins instruction, operands []loong64asm.Arg) (core.ValueID, bool) {
-	// First try immediate displacement form: [..., base, simm16].
+	// First try immediate displacement form: [..., base, simm].
 	for index := len(operands) - 1; index >= 1; index-- {
-		displacement, ok := operands[index].(loong64asm.Simm16)
+		displacement, ok := signedImmediate(operands[index])
 		if !ok {
 			continue
 		}
@@ -85,7 +85,7 @@ func (l *lifter) memoryPointer(ins instruction, operands []loong64asm.Arg) (core
 		if !ok {
 			continue
 		}
-		return l.addressFromBase(ins, baseName, int64(displacement.Imm)), true
+		return l.addressFromBase(ins, baseName, displacement), true
 	}
 	// Register-indexed form (ldx.*/stx.*): operands[1] = rj (base), operands[2] = rk (index).
 	if len(operands) >= 3 {
@@ -108,7 +108,7 @@ func (l *lifter) memoryPointer(ins instruction, operands []loong64asm.Arg) (core
 // store. The base is the register immediately before the signed immediate.
 func memoryOperand(operands []loong64asm.Arg) (string, int64, bool) {
 	for index := len(operands) - 1; index >= 1; index-- {
-		displacement, ok := operands[index].(loong64asm.Simm16)
+		displacement, ok := signedImmediate(operands[index])
 		if !ok {
 			continue
 		}
@@ -120,7 +120,7 @@ func memoryOperand(operands []loong64asm.Arg) (string, int64, bool) {
 		if !ok {
 			continue
 		}
-		return name, int64(displacement.Imm), true
+		return name, displacement, true
 	}
 	// A register-offset form keeps the index in the last register.
 	if len(operands) >= 3 {
@@ -143,9 +143,9 @@ func widthOf(name string, fallback uint16) uint16 {
 		return 8
 	case "ld.h", "ld.hu", "ldx.h", "ldx.hu", "st.h", "stx.h":
 		return 16
-	case "ld.w", "ld.wu", "ldx.w", "ldx.wu", "st.w", "stx.w":
+	case "ld.w", "ld.wu", "ldx.w", "ldx.wu", "ldptr.w", "st.w", "stx.w", "stptr.w":
 		return 32
-	case "ld.d", "ldx.d", "st.d", "stx.d":
+	case "ld.d", "ldx.d", "ldptr.d", "st.d", "stx.d", "stptr.d":
 		return 64
 	}
 	return fallback

@@ -81,6 +81,67 @@ func TestARMCoprocessorAndLDMUserBank(t *testing.T) {
 	}
 }
 
+func TestARMSMCAndCPSAndThumb2Extend(t *testing.T) {
+	p := Parser{}
+	armTarget := core.Target{OS: core.OSLinux, Architecture: core.ArchARM, Bits: 32, ByteOrder: core.LittleEndian, Mode: "arm"}
+	for _, tc := range []struct {
+		name string
+		code []byte
+		want string
+	}{
+		{"smc_15", []byte{0x7f, 0x00, 0x60, 0xe1}, "smc #15"},
+		{"smceq_0", []byte{0x70, 0x00, 0x60, 0x01}, "smceq #0"},
+		{"cpsie_none", []byte{0x00, 0x00, 0x0a, 0xf1}, "cpsie none, #0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rd, _ := core.NewByteReader("test", bytes.NewReader(tc.code), int64(len(tc.code)))
+			rd, _ = rd.WithOrder(core.LittleEndian)
+			res, err := p.Parse(context.Background(), core.ParseRequest{Target: armTarget, Address: 0x1000, Reader: rd, WithAssembly: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range res.Diagnostics {
+				if d.Code == "decode-error" || d.Code == "unsupported-instruction" {
+					t.Fatalf("unexpected diag: %+v", d)
+				}
+			}
+			got := strings.ToLower(res.Assembly)
+			if !strings.Contains(got, tc.want) {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+	thumbTarget := core.Target{OS: core.OSLinux, Architecture: core.ArchARM, Bits: 32, ByteOrder: core.LittleEndian, Mode: "thumb"}
+	for _, tc := range []struct {
+		name string
+		code []byte
+		want string
+	}{
+		{"uxtb16_ror24", []byte{0x3f, 0xfa, 0xb3, 0xf2}, "uxtb16"},
+		{"sxtb16", []byte{0x2f, 0xfa, 0x84, 0xf1}, "sxtb16"},
+		{"uxtab16", []byte{0x31, 0xfa, 0x84, 0xf0}, "uxtab16"},
+		{"sxtab", []byte{0x41, 0xfa, 0x84, 0xf0}, "sxtab"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rd, _ := core.NewByteReader("test", bytes.NewReader(tc.code), int64(len(tc.code)))
+			rd, _ = rd.WithOrder(core.LittleEndian)
+			res, err := p.Parse(context.Background(), core.ParseRequest{Target: thumbTarget, Address: 0x1000, Reader: rd, WithAssembly: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range res.Diagnostics {
+				if d.Code == "decode-error" || d.Code == "unsupported-instruction" {
+					t.Fatalf("unexpected diag: %+v", d)
+				}
+			}
+			got := strings.ToLower(res.Assembly)
+			if !strings.Contains(got, tc.want) {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestCortexMVectorTableSeedsFunctions(t *testing.T) {
 	t.Run("vector_table_with_code_before_reset", func(t *testing.T) {
 		// 16-word vector table (0x40 bytes) at 0x08000000, helper Thumb code at 0x40..0x7f,

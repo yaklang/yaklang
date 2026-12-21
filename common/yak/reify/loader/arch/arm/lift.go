@@ -332,6 +332,8 @@ func (l *lifter) lift(ins instruction) {
 		l.binary(ins)
 	case armasm.UXTB, armasm.UXTH, armasm.SXTB, armasm.SXTH:
 		l.extend(ins)
+	case armasm.SXTB16, armasm.UXTB16, armasm.SXTAB, armasm.UXTAB, armasm.SXTAH, armasm.UXTAH, armasm.SXTAB16, armasm.UXTAB16:
+		l.intrinsicValue(ins, "arm."+lower(base.String()))
 	case armasm.UMULL, armasm.UMLAL, armasm.SMULL, armasm.SMLAL:
 		l.longMultiply(ins)
 	case armasm.UBFX, armasm.SBFX, armasm.BFC, armasm.BFI:
@@ -488,6 +490,9 @@ func (l *lifter) opaqueInstruction(ins instruction) {
 			}
 		}
 		l.emit(core.OpIntrinsic, operands, nil, nil, core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
+		return
+	case "cps", "cpsie", "cpsid", "cpsie.w", "cpsid.w":
+		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("arm." + ins.opaque)}, nil, nil, core.EffectWriteRegister|core.EffectUnknown, ins.address)
 		return
 	}
 	if strings.HasPrefix(ins.opaque, "msr.") {

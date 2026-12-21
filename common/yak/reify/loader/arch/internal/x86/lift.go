@@ -306,7 +306,8 @@ func (l *lifter) lift(ins instruction) {
 		return
 	}
 	if hasPrefix(ins, x86asm.PrefixLOCK) {
-		l.diagnostics.add("atomic-prefix-unmodeled", fmt.Sprintf("LOCK prefix at 0x%x is not modeled as an atomic effect", ins.address))
+		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("x86.lock.barrier")}, nil, nil,
+			core.EffectReadMemory|core.EffectWriteMemory|core.EffectAtomic, ins.address)
 	}
 	if ins.inst.Op == x86asm.MOV && len(l.pushedPCByTarget) > 0 {
 		if pc, ok := l.pushedPCByTarget[ins.address]; ok && isStackTopMem(l.profile, ins.inst.Args[1]) {
@@ -555,6 +556,17 @@ func (l *lifter) lift(ins instruction) {
 		l.extendFixed(ins, "eax", 32, l.profile.Accumulator, 64, core.OpSignExtend)
 	case x86asm.CWDE:
 		l.extendFixed(ins, "ax", 16, "eax", 32, core.OpSignExtend)
+	case x86asm.CBW:
+		l.extendFixed(ins, "al", 8, "ax", 16, core.OpSignExtend)
+	case x86asm.ENTER:
+		operands := []core.Operand{symbolOperand("x86.enter")}
+		for _, arg := range args(ins) {
+			if op, ok := l.rawOperand(ins, arg); ok {
+				operands = append(operands, op)
+			}
+		}
+		l.emit(core.OpIntrinsic, operands, nil, nil,
+			core.EffectReadRegister|core.EffectWriteRegister|core.EffectWriteMemory, ins.address)
 	case x86asm.JMP:
 		l.jump(ins)
 	case x86asm.CALL:
@@ -622,7 +634,7 @@ func (l *lifter) lift(ins instruction) {
 			trap = fmt.Sprintf("int %#x", uint64(immediate))
 		}
 		l.trap(ins, trap)
-	case x86asm.UD2, x86asm.HLT:
+	case x86asm.UD0, x86asm.UD1, x86asm.UD2, x86asm.HLT, x86asm.INTO, x86asm.ICEBP:
 		l.trap(ins, strings.ToLower(ins.inst.Op.String()))
 	case x86asm.MOVBE:
 		l.liftMovbe(ins)

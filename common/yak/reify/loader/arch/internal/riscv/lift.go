@@ -76,6 +76,10 @@ func (l *lifter) lift(ins instruction) {
 		l.emit(core.OpTrap, []core.Operand{symbolOperand("riscv.data")}, nil, nil, core.EffectMayTrap|core.EffectUnknown, ins.address)
 		return
 	}
+	if ins.ext != nil {
+		l.liftExt(ins)
+		return
+	}
 	name := opName(ins.inst.Op)
 	switch {
 	case isAtomic(name):

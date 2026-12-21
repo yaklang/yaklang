@@ -564,6 +564,9 @@ func (s *boundaryScanner) addTailScan() {
 	for _, region := range s.hints.ExecSections {
 		start := region.Address
 		end := region.Address + region.Size
+		if end < start {
+			end = ^uint64(0)
+		}
 		cursor := start
 		for _, function := range covered {
 			if function.Address < start || function.Address >= end {
@@ -573,7 +576,7 @@ func (s *boundaryScanner) addTailScan() {
 				s.scanGap(cursor, function.Address)
 			}
 			funcEnd := function.Address + function.Size
-			if funcEnd > end {
+			if funcEnd < function.Address || funcEnd > end {
 				funcEnd = end
 			}
 			if funcEnd > cursor {
@@ -607,7 +610,7 @@ func isARM64PrologueHint(raw uint32) bool {
 func (s *boundaryScanner) scanGap(start, end uint64) {
 	afterBoundary := true
 	steps := 0
-	for address := start; address+4 <= end; {
+	for address := start; end >= 4 && address <= end-4; {
 		steps++
 		if steps&255 == 0 && s.hints.Context != nil && s.hints.Context.Err() != nil {
 			return

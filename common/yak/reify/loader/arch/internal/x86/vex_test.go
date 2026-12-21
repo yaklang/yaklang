@@ -92,3 +92,24 @@ func TestVectorLiftStaysOpaque(t *testing.T) {
 		t.Fatal("destination register was not written")
 	}
 }
+
+func TestVectorNamesWaveD(t *testing.T) {
+	cases := []struct {
+		code []byte
+		want string
+	}{
+		{[]byte{0xc5, 0xf8, 0x11, 0x28}, "vmovups"},
+		{[]byte{0x62, 0xd1, 0x56, 0x08, 0xc2, 0xca, 0x03}, "vcmpss"},
+		{[]byte{0xc4, 0xe1, 0xf8, 0x90, 0xc0}, "kmovq"},
+		{[]byte{0xc4, 0xe2, 0x7d, 0x30, 0xc1}, "vpmovzxbw"},
+	}
+	for _, tc := range cases {
+		enc, err := parseVector(64, tc.code)
+		if err != nil {
+			t.Fatalf("%x: %v", tc.code, err)
+		}
+		if enc.name != tc.want {
+			t.Fatalf("%x: got %q, want %q", tc.code, enc.name, tc.want)
+		}
+	}
+}

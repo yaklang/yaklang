@@ -53,7 +53,7 @@ func renderAssembly(decoded []instruction) string {
 		switch {
 		case ins.undefined:
 			mnemonic = fmt.Sprintf("udf #%#x", ins.immediate)
-		case ins.pstate, ins.lse, ins.cssc != nil:
+		case ins.pstate, ins.lse, ins.cssc != nil, ins.extVec != nil:
 			// Already rendered by the local decoder.
 		case mnemonic == "":
 			mnemonic = strings.TrimSpace(arm64asm.GNUSyntax(ins.inst))

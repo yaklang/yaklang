@@ -269,6 +269,50 @@ func decodeWord(w uint32, pktAddr, addr uint64) slotInsn {
 		return d
 	}
 
+	// .D unit ADD (add.D1/D2): bits [6:2] == 0x00, bits [11:7] == 0x10 or 0x18.
+	if ((w>>2)&0x1f) == 0x00 && (((w>>7)&0x1f) == 0x10 || ((w>>7)&0x1f) == 0x18) {
+		unit := fmt.Sprintf(".D%d", side+1)
+		d.kind, d.mnemonic, d.opcode, d.dst, d.src1, d.src2 = slotALU, "ADD"+unit, core.OpAdd, dst, src2, src1
+		d.text = fmt.Sprintf("%sADD%s %s, %s, %s", pfx, unit, dst, src2, src1)
+		return d
+	}
+
+	// .D unit loads/stores (ldbu/ldhu/ldw/lddw/ldndw/stb/sth/stw) across D1T1/D1T2/D2T1/D2T2.
+	if op5 := (w >> 2) & 0x1f; op5 == 0x00 || op5 == 0x01 || op5 == 0x02 {
+		baseSide := int((w >> 7) & 1)
+		base := sideReg(baseSide, int((w>>18)&0x1f))
+		reg := sideReg(side, int((w>>23)&0x1f))
+		off := int64((w >> 13) & 0x1f)
+		mn := "LDBU"
+		width := uint16(8)
+		switch op5 {
+		case 0x00:
+			mn, width = "LDBU", 8
+		case 0x01:
+			mn, width = "LDDW", 64
+		case 0x02:
+			mn, width = "LDNDW", 64
+		}
+		if width > 32 {
+			width = 32
+		}
+		d.kind, d.mnemonic, d.dst, d.src1, d.imm, d.width = slotLoad, mn, reg, base, off, width
+		d.text = fmt.Sprintf("%s%s *+%s[%d], %s", pfx, mn, base, off, reg)
+		return d
+	}
+
+	// .L unit CMPEQ (cmpeq.L1/L2/L1X/L2X).
+	if ((w>>2)&0x7) == 0x06 && ((w>>5)&0x3f) == 0x2a {
+		unit := fmt.Sprintf(".L%d", side+1)
+		if xbit != 0 {
+			unit += "X"
+		}
+		d.kind, d.mnemonic, d.dst, d.src1, d.src2 = slotALU, "CMPEQ"+unit, dst, src1, src2
+		d.opcode = core.OpEqual
+		d.text = fmt.Sprintf("%sCMPEQ%s %s, %s, %s", pfx, unit, src1, src2, dst)
+		return d
+	}
+
 	d.kind, d.mnemonic, d.text = slotInvalid, "unknown", fmt.Sprintf(".word 0x%08x", w)
 	return d
 }
@@ -292,7 +336,12 @@ func decodePackets(ctx context.Context, request core.ParseRequest, b *irbuild.Bu
 		var slots []slotInsn
 		terminated := false
 		for len(slots) < 8 && off+len(slots)*4+4 <= len(buf) {
-			w := binary.LittleEndian.Uint32(buf[off+len(slots)*4 : off+len(slots)*4+4])
+			var w uint32
+			if request.Target.ByteOrder == core.BigEndian {
+				w = binary.BigEndian.Uint32(buf[off+len(slots)*4 : off+len(slots)*4+4])
+			} else {
+				w = binary.LittleEndian.Uint32(buf[off+len(slots)*4 : off+len(slots)*4+4])
+			}
 			s := decodeWord(w, pktAddr, pktAddr+uint64(len(slots)*4))
 			if s.kind == slotInvalid {
 				b.Diag("c6x-unsupported-opcode", fmt.Sprintf("unsupported tms320c6x word at 0x%x: %s", s.addr, s.text))
@@ -445,14 +494,19 @@ func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.Parse
 					v := b.ReadReg(s.src1, 32)
 					commits = append(commits, pendingWrite{reg: s.dst, val: applyPred(s, v)})
 				case slotALU:
-					v := b.Bin(s.opcode, b.ReadReg(s.src1, 32), b.ReadReg(s.src2, 32))
+					var v core.Value
+					if s.opcode == core.OpEqual {
+						v = b.ZExt(b.Compare(irbuild.CmpEQ, b.ReadReg(s.src1, 32), b.ReadReg(s.src2, 32)), 32)
+					} else {
+						v = b.Bin(s.opcode, b.ReadReg(s.src1, 32), b.ReadReg(s.src2, 32))
+					}
 					commits = append(commits, pendingWrite{reg: s.dst, val: applyPred(s, v)})
 				case slotALUI:
 					v := b.Bin(s.opcode, b.ReadReg(s.src1, 32), b.ConstInt(s.imm))
 					commits = append(commits, pendingWrite{reg: s.dst, val: applyPred(s, v)})
 				case slotLoad:
 					ea := b.Bin(core.OpAdd, b.ReadReg(s.src1, 32), b.ConstInt(s.imm))
-					v := b.Load(ea, s.width)
+					v := b.LoadExt(ea, s.width, 32, false)
 					commits = append(commits, pendingWrite{reg: s.dst, val: applyPred(s, v)})
 				case slotStore:
 					stores = append(stores, s)

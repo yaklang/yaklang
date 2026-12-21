@@ -6,6 +6,7 @@ import (
 	"debug/elf"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -191,12 +192,75 @@ func inspectELFContext(ctx context.Context, reader *core.ByteReader, options cor
 		image.Relocations = append(image.Relocations, relocatableCodeRelocations(file, sectionBases)...)
 	}
 	// Debug information is optional. A stripped image or one built without -g
-	// has no .debug_info, so the error is not a load failure.
+	// has no .debug_info, so the error is not a load failure. Guard compressed
+	// sections before calling stdlib file.DWARF() so a bogus uncompressed size
+	// cannot trigger an OOM allocation.
+	var diagnostics []core.Diagnostic
 	var debug *dwarf.Data
 	if !options.SkipDebug {
-		debug, _ = file.DWARF()
+		debug = safeELFDWARF(file, &diagnostics)
 	}
-	return image, target, hints, nil, debug, nil
+	return image, target, hints, diagnostics, debug, nil
+}
+
+const (
+	maxELFDebugSectionSize = 128 << 20
+	maxELFDebugRatioCheck  = 16 << 20
+	maxELFDebugRatio       = 256
+)
+
+func safeELFDWARF(file *elf.File, diagnostics *[]core.Diagnostic) *dwarf.Data {
+	if file == nil {
+		return nil
+	}
+	for _, s := range file.Sections {
+		if s == nil {
+			continue
+		}
+		isDebug := strings.HasPrefix(s.Name, ".debug_")
+		isZDebug := strings.HasPrefix(s.Name, ".zdebug_")
+		if !isDebug && !isZDebug {
+			continue
+		}
+		if s.Flags&elf.SHF_COMPRESSED != 0 {
+			if s.Size > maxELFDebugSectionSize || s.FileSize == 0 || (s.Size > maxELFDebugRatioCheck && s.Size/maxELFDebugRatio > s.FileSize) {
+				*diagnostics = append(*diagnostics, core.Diagnostic{
+					Code:    "elf-dwarf-compressed-oversized",
+					Message: fmt.Sprintf("skipped DWARF: compressed section %q claims %d bytes from %d bytes on disk", s.Name, s.Size, s.FileSize),
+				})
+				return nil
+			}
+			continue
+		}
+		if isZDebug {
+			if s.FileSize < 12 {
+				continue
+			}
+			var hdr [12]byte
+			if s.ReaderAt != nil {
+				if n, err := s.ReaderAt.ReadAt(hdr[:], 0); (err == nil || err == io.EOF) && n == 12 && string(hdr[:4]) == "ZLIB" {
+					uncompressed := binary.BigEndian.Uint64(hdr[4:12])
+					if uncompressed > maxELFDebugSectionSize || (uncompressed > maxELFDebugRatioCheck && uncompressed/maxELFDebugRatio > s.FileSize) {
+						*diagnostics = append(*diagnostics, core.Diagnostic{
+							Code:    "elf-dwarf-compressed-oversized",
+							Message: fmt.Sprintf("skipped DWARF: zdebug section %q claims %d bytes from %d bytes on disk", s.Name, uncompressed, s.FileSize),
+						})
+						return nil
+					}
+				}
+			}
+			continue
+		}
+		if s.Size > maxELFDebugSectionSize {
+			*diagnostics = append(*diagnostics, core.Diagnostic{
+				Code:    "elf-dwarf-compressed-oversized",
+				Message: fmt.Sprintf("skipped DWARF: debug section %q size %d exceeds limit", s.Name, s.Size),
+			})
+			return nil
+		}
+	}
+	debug, _ := file.DWARF()
+	return debug
 }
 
 type elfRelocation struct {

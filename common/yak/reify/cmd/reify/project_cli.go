@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/yaklang/yaklang/common/yak/reify/project"
@@ -572,7 +571,7 @@ func runWorkerLoop(storeDir, projectID string, once bool, poll time.Duration) er
 	defer releaseWorkerLock(lock)
 	writeWorkerPID(storeDir, os.Getpid())
 	defer removeWorkerPID(storeDir)
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), workerStopSignals()...)
 	defer stop()
 	runner := func(id string) error {
 		handle, err := store.OpenID(ctx, id)
@@ -632,52 +631,12 @@ func runWorkerLoop(storeDir, projectID string, once bool, poll time.Duration) er
 const workerLockName = "worker.lock"
 const workerPIDName = "worker.pid"
 
-func acquireWorkerLock(storeDir string) (*os.File, error) {
-	if err := os.MkdirAll(storeDir, 0o700); err != nil {
-		return nil, err
-	}
-	file, err := os.OpenFile(filepath.Join(storeDir, workerLockName), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		file.Close()
-		return nil, err
-	}
-	return file, nil
-}
-
-func releaseWorkerLock(file *os.File) {
-	if file == nil {
-		return
-	}
-	_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
-	_ = file.Close()
-}
-
 func writeWorkerPID(storeDir string, pid int) {
 	_ = os.WriteFile(filepath.Join(storeDir, workerPIDName), []byte(strconv.Itoa(pid)), 0o600)
 }
 
 func removeWorkerPID(storeDir string) {
 	_ = os.Remove(filepath.Join(storeDir, workerPIDName))
-}
-
-func workerRunning(storeDir string) (bool, int) {
-	file, err := os.OpenFile(filepath.Join(storeDir, workerLockName), os.O_RDWR, 0o600)
-	if err != nil {
-		return false, 0
-	}
-	defer file.Close()
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
-		_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
-		return false, 0
-	}
-	pid := 0
-	if data, err := os.ReadFile(filepath.Join(storeDir, workerPIDName)); err == nil {
-		pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
-	}
-	return true, pid
 }
 
 func ensureWorker(storeDir, projectID string) error {
@@ -697,7 +656,7 @@ func ensureWorker(storeDir, projectID string) error {
 	cmd := exec.Command(executable, "worker", "run", "--store", storeDir, "--project", projectID)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	detachWorkerCmd(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -713,10 +672,10 @@ func stopWorker(storeDir string) error {
 	if err != nil {
 		return err
 	}
-	if err := process.Signal(syscall.SIGTERM); err != nil {
+	if err := terminateWorkerProcess(process); err != nil {
 		return err
 	}
-	fmt.Printf("stop: sent SIGTERM to %d\n", pid)
+	fmt.Printf("stop: sent terminate signal to %d\n", pid)
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		if running, _ := workerRunning(storeDir); !running {

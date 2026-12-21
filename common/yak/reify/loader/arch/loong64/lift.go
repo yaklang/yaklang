@@ -71,6 +71,10 @@ func (l *lifter) lift(ins instruction) {
 		l.emit(core.OpTrap, []core.Operand{symbolOperand("loong64.data")}, nil, nil, core.EffectMayTrap|core.EffectUnknown, ins.address)
 		return
 	}
+	if ins.ext != nil {
+		l.liftExt(ins)
+		return
+	}
 	name := nameOf(ins.inst.Op)
 	switch {
 	case isUnknownOpcode(name):

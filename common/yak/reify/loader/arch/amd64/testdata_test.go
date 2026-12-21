@@ -742,11 +742,46 @@ func TestAMD64BranchTargetDiagnostics(t *testing.T) {
 
 func TestAMD64LockPrefixIsReported(t *testing.T) {
 	result := parseAMD64At(t, 0x10000, []byte{0xf0, 0x48, 0x01, 0x07, 0xc3})
-	if diagnosticCount(result, "atomic-prefix-unmodeled") != 1 {
-		t.Fatalf("lock prefix not reported: %+v", result.Diagnostics)
+	if diagnosticCount(result, "atomic-prefix-unmodeled") != 0 {
+		t.Fatalf("unexpected unmodeled lock diagnostic: %+v", result.Diagnostics)
+	}
+	foundBarrier := false
+	for _, fn := range result.IR.Functions {
+		for _, blk := range fn.Blocks {
+			for _, ins := range blk.Instructions {
+				if ins.Kind == core.OpIntrinsic && len(ins.Operands) > 0 && ins.Operands[0].Name == "x86.lock.barrier" && ins.Effects&core.EffectAtomic != 0 {
+					foundBarrier = true
+				}
+			}
+		}
+	}
+	if !foundBarrier {
+		t.Fatal("missing x86.lock.barrier atomic intrinsic")
 	}
 	if _, ok := findInstruction(result.IR, core.OpAdd, nil); !ok {
 		t.Fatal("locked add was dropped")
+	}
+}
+
+func TestAMD64CBWEnterAndUD0(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		code []byte
+		kind core.Opcode
+	}{
+		{"cbw", []byte{0x66, 0x98, 0xc3}, core.OpSignExtend},
+		{"enter", []byte{0xc8, 0x10, 0x00, 0x00, 0xc3}, core.OpIntrinsic},
+		{"ud0", []byte{0x0f, 0xff, 0xc0}, core.OpTrap},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := parseAMD64At(t, 0x10500, tc.code)
+			if diagnosticCount(res, "unsupported-instruction") != 0 {
+				t.Fatalf("unexpected unsupported-instruction diagnostic: %+v", res.Diagnostics)
+			}
+			if _, ok := findInstruction(res.IR, tc.kind, nil); !ok {
+				t.Fatalf("%s was not lifted to %s", tc.name, tc.kind)
+			}
+		})
 	}
 }
 
