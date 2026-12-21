@@ -263,6 +263,11 @@ func (s *boundaryScanner) walkThumbFunction(start, limit uint64) (uint64, []thum
 			if target, ok := thumbStaticTarget(inst, address, size); ok {
 				if target >= start && target < limit {
 					work = append(work, thumbWork{addr: target})
+				} else if target&1 == 0 && s.regionFor(target) != nil && !s.insideExisting(target) {
+					cond := condition(inst.Op)
+					if cond == "al" || cond == "nv" || target < start {
+						calls = append(calls, thumbCallTarget{address: target, mode: "thumb"})
+					}
 				}
 			}
 			// Conditional Thumb branches (B.EQ, B.NE, ...) fall through when not taken.

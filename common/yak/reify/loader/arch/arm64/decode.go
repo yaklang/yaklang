@@ -26,7 +26,9 @@ type instruction struct {
 	// lse marks an ARMv8.1 LSE atomic decoded locally.
 	lse bool
 	// pstate marks an MSR-immediate form decoded locally.
-	pstate    bool
+	pstate bool
+	// cssc marks an ARMv8.9 FEAT_CSSC scalar instruction decoded locally.
+	cssc      *csscInst
 	immediate uint32
 }
 
@@ -102,6 +104,11 @@ func decode(ctx context.Context, request core.ParseRequest, diagnostics *diagnos
 			continue
 		}
 		if decoded, ok := pstateInstruction(raw, address); ok {
+			result = append(result, decoded)
+			address += 4
+			continue
+		}
+		if decoded, ok := decodeCSSC(raw, address); ok {
 			result = append(result, decoded)
 			address += 4
 			continue

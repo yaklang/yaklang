@@ -70,6 +70,9 @@ const (
 	kindSubI
 	kindMul
 	kindAnd
+	kindAndI
+	kindCMov
+	kindCMovI
 	kindOr
 	kindXor
 	kindShift
@@ -173,6 +176,26 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 		case 0x26:
 			d.kind, d.mnemonic, d.dst, d.src1, d.src2 = kindAnd, "and", dReg(lo), dReg(lo), dReg(hi)
 			d.text = fmt.Sprintf("and %s, %s", d.dst, d.src2)
+			return d, nil
+		case 0x16:
+			d.kind, d.mnemonic, d.dst, d.src1, d.imm = kindAndI, "and", "d15", "d15", int64(b1)
+			d.text = fmt.Sprintf("and d15, %d", d.imm)
+			return d, nil
+		case 0x12:
+			d.kind, d.mnemonic, d.dst, d.src1, d.src2 = kindAdd, "add", dReg(lo), "d15", dReg(hi)
+			d.text = fmt.Sprintf("add %s, d15, %s", d.dst, d.src2)
+			return d, nil
+		case 0x1a:
+			d.kind, d.mnemonic, d.dst, d.src1, d.src2 = kindAdd, "add", "d15", dReg(lo), dReg(hi)
+			d.text = fmt.Sprintf("add d15, %s, %s", d.src1, d.src2)
+			return d, nil
+		case 0x2a:
+			d.kind, d.mnemonic, d.dst, d.src1, d.src2 = kindCMov, "cmov", dReg(lo), "d15", dReg(hi)
+			d.text = fmt.Sprintf("cmov %s, d15, %s", d.dst, d.src2)
+			return d, nil
+		case 0xaa:
+			d.kind, d.mnemonic, d.dst, d.src1, d.imm = kindCMovI, "cmov", dReg(lo), "d15", irbuild.SignExtend(uint64(hi), 4)
+			d.text = fmt.Sprintf("cmov %s, d15, %d", d.dst, d.imm)
 			return d, nil
 		case 0xa6:
 			d.kind, d.mnemonic, d.dst, d.src1, d.src2 = kindOr, "or", dReg(lo), dReg(lo), dReg(hi)
@@ -526,6 +549,14 @@ func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.Parse
 				b.WriteReg(ins.dst, b.Bin(core.OpMul, b.ReadReg(ins.src1, 32), b.ReadReg(ins.src2, 32)))
 			case kindAnd:
 				b.WriteReg(ins.dst, b.Bin(core.OpAnd, b.ReadReg(ins.src1, 32), b.ReadReg(ins.src2, 32)))
+			case kindAndI:
+				b.WriteReg(ins.dst, b.Bin(core.OpAnd, b.ReadReg(ins.src1, 32), b.ConstInt(ins.imm)))
+			case kindCMov:
+				cond := b.Compare(irbuild.CmpNE, b.ReadReg(ins.src1, 32), b.Const(0, 32))
+				b.WriteReg(ins.dst, b.Select(cond, b.ReadReg(ins.src2, 32), b.ReadReg(ins.dst, 32)))
+			case kindCMovI:
+				cond := b.Compare(irbuild.CmpNE, b.ReadReg(ins.src1, 32), b.Const(0, 32))
+				b.WriteReg(ins.dst, b.Select(cond, b.ConstInt(ins.imm), b.ReadReg(ins.dst, 32)))
 			case kindOr:
 				b.WriteReg(ins.dst, b.Bin(core.OpOr, b.ReadReg(ins.src1, 32), b.ReadReg(ins.src2, 32)))
 			case kindXor:

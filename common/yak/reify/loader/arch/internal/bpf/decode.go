@@ -103,6 +103,8 @@ const (
 	sizeDW = 0x18 // 64-bit
 
 	modeIMM    = 0x00
+	modeABS    = 0x20
+	modeIND    = 0x40
 	modeMEM    = 0x60
 	modeMEMSX  = 0x80
 	modeATOMIC = 0xc0
@@ -286,6 +288,20 @@ func formatInstructionText(dialect Dialect, ins instruction, regionStart, region
 	case classLD:
 		if op == (classLD | sizeDW | modeIMM) {
 			return fmt.Sprintf("lddw %s, 0x%x", regName(ins.dst), ins.imm64)
+		}
+		if suf, _, ok := memSizeSuffix(op); ok {
+			switch op & 0xe0 {
+			case modeABS:
+				if ins.imm < 0 {
+					return fmt.Sprintf("ldabs%s [skb-0x%x]", suf, uint32(-ins.imm))
+				}
+				return fmt.Sprintf("ldabs%s [skb+0x%x]", suf, uint32(ins.imm))
+			case modeIND:
+				if ins.imm < 0 {
+					return fmt.Sprintf("ldind%s [skb+%s-0x%x]", suf, regName(ins.src), uint32(-ins.imm))
+				}
+				return fmt.Sprintf("ldind%s [skb+%s+0x%x]", suf, regName(ins.src), uint32(ins.imm))
+			}
 		}
 		return fmt.Sprintf(".ld 0x%02x", op)
 

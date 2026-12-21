@@ -389,6 +389,25 @@ func (l *lifter) lift(ins instruction) {
 			l.writeReg(ins.dst, v)
 			return
 		}
+		if suf, bits, ok := memSizeSuffix(op); ok {
+			switch op & 0xe0 {
+			case modeABS:
+				ctx := l.readReg(6)
+				off := l.constVal(uint64(int64(ins.imm)), 64)
+				res := l.newVal(bits)
+				l.emit(core.OpIntrinsic, []core.Operand{symOp("bpf.ldabs." + suf), valOp(ctx), valOp(off)}, []core.Value{res}, nil, core.EffectReadMemory, l.curAddr)
+				l.writeReg(0, l.zextTo(res, 64))
+				return
+			case modeIND:
+				ctx := l.readReg(6)
+				src := l.readReg(ins.src)
+				off := l.constVal(uint64(int64(ins.imm)), 64)
+				res := l.newVal(bits)
+				l.emit(core.OpIntrinsic, []core.Operand{symOp("bpf.ldind." + suf), valOp(ctx), valOp(src), valOp(off)}, []core.Value{res}, nil, core.EffectReadMemory, l.curAddr)
+				l.writeReg(0, l.zextTo(res, 64))
+				return
+			}
+		}
 		l.unsupported(ins)
 
 	case classLDX:

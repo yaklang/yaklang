@@ -802,6 +802,30 @@ func (l *lifter) system(ins instruction) {
 		effects |= core.EffectCall | core.EffectMayTrap
 	case "fence", "fence.i", "fence.tso", "sfence.vma":
 		effects |= core.EffectReadMemory | core.EffectWriteMemory
+	case "csrrw", "csrrs", "csrrc", "csrrwi", "csrrsi", "csrrci":
+		bits := l.profile.Bits
+		operands := []core.Operand{symbolOperand("riscv." + name)}
+		arguments := args(ins)
+		var dst string
+		if len(arguments) > 0 {
+			if name, _, ok := registerName(argRegister(arguments[0])); ok {
+				dst = name
+			}
+		}
+		for _, arg := range arguments[min(1, len(arguments)):] {
+			if op, ok := l.readOperand(ins, arg); ok {
+				operands = append(operands, l.value(op))
+			} else if csr, ok := arg.(riscv64asm.CSR); ok {
+				operands = append(operands, l.value(l.constant(ins.address, uint64(csr), bits)))
+			}
+		}
+		if dst != "" && !isZeroRegister(dst) {
+			res := l.operation(ins, core.OpIntrinsic, operands, bits, core.EffectReadRegister|core.EffectWriteRegister|core.EffectUnknown)
+			l.writeRegister(ins.address, dst, bits, res)
+			return
+		}
+		l.emit(core.OpIntrinsic, operands, nil, nil, core.EffectReadRegister|core.EffectWriteRegister|core.EffectUnknown, ins.address)
+		return
 	}
 	l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("riscv." + name)}, nil, nil, effects, ins.address)
 	if name == "ebreak" {

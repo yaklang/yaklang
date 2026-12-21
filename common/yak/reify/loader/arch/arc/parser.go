@@ -72,6 +72,8 @@ const (
 	kindB
 	kindBL
 	kindBcond
+	kindBRcc
+	kindBRccI
 	kindJ
 	kindJL
 )
@@ -89,6 +91,7 @@ type decodedInsn struct {
 	target   uint64
 	opcode   core.Opcode
 	cond     irbuild.CompareKind
+	hasCond  bool
 	width    uint16
 }
 
@@ -107,6 +110,18 @@ func arcCond(q uint32) (string, irbuild.CompareKind) {
 		return "eq", irbuild.CmpEQ
 	case 0x02:
 		return "ne", irbuild.CmpNE
+	case 0x03:
+		return "p", irbuild.CmpSGE
+	case 0x04:
+		return "n", irbuild.CmpSLT
+	case 0x05:
+		return "lo", irbuild.CmpULT
+	case 0x06:
+		return "hs", irbuild.CmpUGE
+	case 0x07:
+		return "vs", irbuild.CmpNE
+	case 0x08:
+		return "vc", irbuild.CmpEQ
 	case 0x09:
 		return "gt", irbuild.CmpSGT
 	case 0x0a:
@@ -115,10 +130,12 @@ func arcCond(q uint32) (string, irbuild.CompareKind) {
 		return "lt", irbuild.CmpSLT
 	case 0x0c:
 		return "le", irbuild.CmpSLE
-	case 0x05:
-		return "lo", irbuild.CmpULT
-	case 0x06:
-		return "hs", irbuild.CmpUGE
+	case 0x0d:
+		return "hi", irbuild.CmpUGT
+	case 0x0e:
+		return "ls", irbuild.CmpULE
+	case 0x0f:
+		return "pnz", irbuild.CmpSGT
 	}
 	return "ne", irbuild.CmpNE
 }
@@ -321,6 +338,42 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 		}
 		return d, nil
 	case 0x01:
+		if (w & (1 << 16)) != 0 {
+			b := int(((w >> 24) & 7) | (((w >> 12) & 7) << 3))
+			c := int((w >> 6) & 0x3f)
+			useImm := (w & (1 << 4)) != 0
+			s8 := (((w >> 15) & 1) << 7) | ((w >> 17) & 0x7f)
+			off := irbuild.SignExtend(uint64(s8), 8) * 2
+			d.target = uint64(int64(addr&^uint64(3)) + off)
+			d.rs = b & 31
+			var mn string
+			var cc irbuild.CompareKind
+			switch w & 7 {
+			case 0:
+				mn, cc = "breq", irbuild.CmpEQ
+			case 1:
+				mn, cc = "brne", irbuild.CmpNE
+			case 2:
+				mn, cc = "brlt", irbuild.CmpSLT
+			case 3:
+				mn, cc = "brge", irbuild.CmpSGE
+			case 4:
+				mn, cc = "brlo", irbuild.CmpULT
+			case 5:
+				mn, cc = "brhs", irbuild.CmpUGE
+			}
+			if mn != "" {
+				d.mnemonic, d.cond = mn, cc
+				if useImm {
+					d.kind, d.imm = kindBRccI, int64(c)
+					d.text = fmt.Sprintf("%s %s, %d, 0x%x", mn, rName(d.rs), d.imm, d.target)
+				} else {
+					d.kind, d.rt = kindBRcc, c&31
+					d.text = fmt.Sprintf("%s %s, %s, 0x%x", mn, rName(d.rs), rName(d.rt), d.target)
+				}
+				return d, nil
+			}
+		}
 		s10 := (w >> 6) & 0x3ff
 		s10hi := (w >> 17) & 0x3ff
 		off := irbuild.SignExtend(uint64((s10hi<<10)|s10), 20) * 4
@@ -411,24 +464,48 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 			return d, nil
 		}
 		if sub == 0x0a {
+			flagSfx := ""
+			if (w & (1 << 15)) != 0 {
+				flagSfx = ".f"
+			}
 			d.rd = b & 31
 			if p == 1 {
-				d.kind, d.mnemonic, d.imm = kindMovI, "mov", int64(c)
-				d.text = fmt.Sprintf("mov %s, %d", rName(d.rd), d.imm)
+				d.kind, d.mnemonic, d.imm = kindMovI, "mov"+flagSfx, int64(c)
+				d.text = fmt.Sprintf("%s %s, %d", d.mnemonic, rName(d.rd), d.imm)
 				return d, nil
 			}
 			if p == 2 {
-				d.kind, d.mnemonic, d.imm = kindMovI, "mov", irbuild.SignExtend(uint64((uint32(a&0x3f)<<6)|uint32(c)), 12)
-				d.text = fmt.Sprintf("mov %s, %d", rName(d.rd), d.imm)
+				d.kind, d.mnemonic, d.imm = kindMovI, "mov"+flagSfx, irbuild.SignExtend(uint64((uint32(a&0x3f)<<6)|uint32(c)), 12)
+				d.text = fmt.Sprintf("%s %s, %d", d.mnemonic, rName(d.rd), d.imm)
+				return d, nil
+			}
+			if p == 3 {
+				q := w & 0x1f
+				useU6 := (w & (1 << 5)) != 0
+				mn := "mov"
+				if q != 0 {
+					cn, cc := arcCond(q)
+					mn += "." + cn
+					d.cond, d.hasCond = cc, true
+				}
+				mn += flagSfx
+				d.mnemonic = mn
+				if useU6 {
+					d.kind, d.imm = kindMovI, int64(c)
+					d.text = fmt.Sprintf("%s %s, %d", mn, rName(d.rd), d.imm)
+				} else {
+					d.kind, d.rs = kindMov, c&31
+					d.text = fmt.Sprintf("%s %s, %s", mn, rName(d.rd), rName(d.rs))
+				}
 				return d, nil
 			}
 			if hasLimm {
-				d.kind, d.mnemonic, d.imm = kindMovI, "mov", limmVal
-				d.text = fmt.Sprintf("mov %s, 0x%x", rName(d.rd), uint32(limmVal))
+				d.kind, d.mnemonic, d.imm = kindMovI, "mov"+flagSfx, limmVal
+				d.text = fmt.Sprintf("%s %s, 0x%x", d.mnemonic, rName(d.rd), uint32(limmVal))
 				return d, nil
 			}
-			d.kind, d.mnemonic, d.rs = kindMov, "mov", c&31
-			d.text = fmt.Sprintf("mov %s, %s", rName(d.rd), rName(d.rs))
+			d.kind, d.mnemonic, d.rs = kindMov, "mov"+flagSfx, c&31
+			d.text = fmt.Sprintf("%s %s, %s", d.mnemonic, rName(d.rd), rName(d.rs))
 			return d, nil
 		}
 		if sub == 0x0c {
@@ -464,27 +541,52 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 			op, mn = core.OpMul, "mpy"
 		}
 		if mn != "" {
+			flagSfx := ""
+			if (w & (1 << 15)) != 0 {
+				flagSfx = ".f"
+			}
 			d.rs = b & 31
 			d.rd = a & 31
-			d.opcode, d.mnemonic = op, mn
+			d.opcode, d.mnemonic = op, mn+flagSfx
 			if p == 1 {
 				d.kind, d.imm = kindALUI, int64(c)
-				d.text = fmt.Sprintf("%s %s, %s, %d", mn, rName(d.rd), rName(d.rs), d.imm)
+				d.text = fmt.Sprintf("%s %s, %s, %d", d.mnemonic, rName(d.rd), rName(d.rs), d.imm)
 				return d, nil
 			}
 			if p == 2 {
 				d.rd = b & 31
 				d.kind, d.imm = kindALUI, irbuild.SignExtend(uint64((uint32(a&0x3f)<<6)|uint32(c)), 12)
-				d.text = fmt.Sprintf("%s %s, %s, %d", mn, rName(d.rd), rName(d.rs), d.imm)
+				d.text = fmt.Sprintf("%s %s, %s, %d", d.mnemonic, rName(d.rd), rName(d.rs), d.imm)
+				return d, nil
+			}
+			if p == 3 {
+				q := w & 0x1f
+				useU6 := (w & (1 << 5)) != 0
+				d.rd = b & 31
+				full := mn
+				if q != 0 {
+					cn, cc := arcCond(q)
+					full += "." + cn
+					d.cond, d.hasCond = cc, true
+				}
+				full += flagSfx
+				d.mnemonic = full
+				if useU6 {
+					d.kind, d.imm = kindALUI, int64(c)
+					d.text = fmt.Sprintf("%s %s, %s, %d", full, rName(d.rd), rName(d.rs), d.imm)
+				} else {
+					d.kind, d.rt = kindALU, c&31
+					d.text = fmt.Sprintf("%s %s, %s, %s", full, rName(d.rd), rName(d.rs), rName(d.rt))
+				}
 				return d, nil
 			}
 			if hasLimm {
 				d.kind, d.imm = kindALUI, limmVal
-				d.text = fmt.Sprintf("%s %s, %s, 0x%x", mn, rName(d.rd), rName(d.rs), uint32(limmVal))
+				d.text = fmt.Sprintf("%s %s, %s, 0x%x", d.mnemonic, rName(d.rd), rName(d.rs), uint32(limmVal))
 				return d, nil
 			}
 			d.kind, d.rt = kindALU, c&31
-			d.text = fmt.Sprintf("%s %s, %s, %s", mn, rName(d.rd), rName(d.rs), rName(d.rt))
+			d.text = fmt.Sprintf("%s %s, %s, %s", d.mnemonic, rName(d.rd), rName(d.rs), rName(d.rt))
 			return d, nil
 		}
 	}
@@ -561,7 +663,7 @@ func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.Parse
 	for i, ins := range insns {
 		addrs[i] = ins.addr
 		switch ins.kind {
-		case kindB, kindBcond:
+		case kindB, kindBcond, kindBRcc, kindBRccI:
 			targets[i] = []uint64{ins.target}
 			terms[i] = true
 		case kindJ:
@@ -589,13 +691,33 @@ func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.Parse
 			case kindNop:
 				b.Nop()
 			case kindMov:
-				b.WriteReg(rName(ins.rd), b.ReadReg(rName(ins.rs), 32))
+				val := b.ReadReg(rName(ins.rs), 32)
+				if ins.hasCond {
+					c := b.Compare(ins.cond, b.ReadReg("status_lhs", 32), b.ReadReg("status_rhs", 32))
+					val = b.Select(c, val, b.ReadReg(rName(ins.rd), 32))
+				}
+				b.WriteReg(rName(ins.rd), val)
 			case kindMovI:
-				b.WriteReg(rName(ins.rd), b.ConstInt(ins.imm))
+				val := b.ConstInt(ins.imm)
+				if ins.hasCond {
+					c := b.Compare(ins.cond, b.ReadReg("status_lhs", 32), b.ReadReg("status_rhs", 32))
+					val = b.Select(c, val, b.ReadReg(rName(ins.rd), 32))
+				}
+				b.WriteReg(rName(ins.rd), val)
 			case kindALU:
-				b.WriteReg(rName(ins.rd), b.Bin(ins.opcode, b.ReadReg(rName(ins.rs), 32), b.ReadReg(rName(ins.rt), 32)))
+				val := b.Bin(ins.opcode, b.ReadReg(rName(ins.rs), 32), b.ReadReg(rName(ins.rt), 32))
+				if ins.hasCond {
+					c := b.Compare(ins.cond, b.ReadReg("status_lhs", 32), b.ReadReg("status_rhs", 32))
+					val = b.Select(c, val, b.ReadReg(rName(ins.rd), 32))
+				}
+				b.WriteReg(rName(ins.rd), val)
 			case kindALUI:
-				b.WriteReg(rName(ins.rd), b.Bin(ins.opcode, b.ReadReg(rName(ins.rs), 32), b.ConstInt(ins.imm)))
+				val := b.Bin(ins.opcode, b.ReadReg(rName(ins.rs), 32), b.ConstInt(ins.imm))
+				if ins.hasCond {
+					c := b.Compare(ins.cond, b.ReadReg("status_lhs", 32), b.ReadReg("status_rhs", 32))
+					val = b.Select(c, val, b.ReadReg(rName(ins.rd), 32))
+				}
+				b.WriteReg(rName(ins.rd), val)
 			case kindCmp:
 				b.WriteReg("status_lhs", b.ReadReg(rName(ins.rs), 32))
 				b.WriteReg("status_rhs", b.ReadReg(rName(ins.rt), 32))
@@ -631,6 +753,23 @@ func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.Parse
 				}
 			case kindBcond:
 				c := b.Compare(ins.cond, b.ReadReg("status_lhs", 32), b.ReadReg("status_rhs", 32))
+				trueID, hasTrue := blockIDs[ins.target]
+				falseID, hasFalse := blockIDs[nextAddr]
+				if hasTrue && hasFalse {
+					b.Branch(c, trueID, falseID)
+				} else if hasFalse {
+					b.Diag("branch-target-outside-region", fmt.Sprintf("branch target 0x%x outside region", ins.target))
+					b.Jump(falseID)
+				} else {
+					b.Trap("arc.bad-branch")
+				}
+			case kindBRcc, kindBRccI:
+				lhs := b.ReadReg(rName(ins.rs), 32)
+				rhs := b.ConstInt(ins.imm)
+				if ins.kind == kindBRcc {
+					rhs = b.ReadReg(rName(ins.rt), 32)
+				}
+				c := b.Compare(ins.cond, lhs, rhs)
 				trueID, hasTrue := blockIDs[ins.target]
 				falseID, hasFalse := blockIDs[nextAddr]
 				if hasTrue && hasFalse {

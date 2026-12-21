@@ -32,8 +32,10 @@ func thumb32LoadStore(first, second uint16) (thumbInstruction, bool) {
 		return thumb32ShiftedRegister(first, second)
 	}
 	// The rest of the group is the coprocessor and Advanced SIMD space:
-	// vpush, vpop, vldr, vstr and the vector loads. The vector register file has
-	// no data-flow model, so the form stays opaque instead of undecodable.
+	// try decoding Thumb-2 VFPv3/VFPv4 instructions semantically first.
+	if vfp, ok := decodeThumbVFP(first, second); ok {
+		return vfp, true
+	}
 	return thumb32Opaque("vfp", 0, 0, second), true
 }
 
@@ -64,6 +66,21 @@ func thumb32LoadStoreMultiple(first, second uint16) (thumbInstruction, bool) {
 			memory.Mode = armasm.AddrLDM_WB
 		}
 		return thumb32Set(14, op, memory, armasm.RegList(list)), true
+	case first&0xfff0 == 0xe840:
+		// STREX: e84<Rn> <Rt><Rd><imm8>
+		rn := uint32(first & 0x0f)
+		rt := uint32(second >> 12 & 0x0f)
+		rd := uint32(second >> 8 & 0x0f)
+		offset := int16(second&0xff) * 4
+		memory := armasm.Mem{Base: thumb2Reg(uint16(rn)), Mode: armasm.AddrOffset, Offset: offset}
+		return thumb32Set(14, armasm.STREX, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rt)), memory), true
+	case first&0xfff0 == 0xe850:
+		// LDREX: e85<Rn> <Rt>1111<imm8>
+		rn := uint32(first & 0x0f)
+		rt := uint32(second >> 12 & 0x0f)
+		offset := int16(second&0xff) * 4
+		memory := armasm.Mem{Base: thumb2Reg(uint16(rn)), Mode: armasm.AddrOffset, Offset: offset}
+		return thumb32Set(14, armasm.LDREX, thumb2Reg(uint16(rt)), memory), true
 	case first&0xfff0 == 0xe8d0 && (second&0xffe0 == 0xf000):
 		// Table Branch Byte / Halfword (A6.3.5):
 		//   e8d<Rn> f00<Rm> -> tbb [Rn, Rm]
@@ -255,6 +272,14 @@ func thumb32BranchOrSystem(first, second uint16) (thumbInstruction, bool) {
 		if second&0x1000 != 0 {
 			return thumb32Branch(first, second)
 		}
+		// SMC #imm4: 1111 0111 1111 <imm4> 1000 0000 0000 0000
+		if first&0xfff0 == 0xf7f0 && second&0xf000 == 0x8000 {
+			return thumbInstruction{
+				text:       "smc #" + itoa(int64(first&0x0f)),
+				opaque:     "smc",
+				opaqueArgs: []armasm.Arg{imm(uint32(first & 0x0f))},
+			}, true
+		}
 		// Condition fields 0xE and 0xF mark the 32-bit miscellaneous control,
 		// hint, barrier, CPS, MSR, and MRS encodings — never direct branches.
 		if cond := (first >> 6) & 0x0f; cond >= 0x0e {
@@ -308,18 +333,38 @@ func thumb32BranchOrSystem(first, second uint16) (thumbInstruction, bool) {
 				case second == 0x8f2f:
 					return thumbInstruction{text: "clrex", opaque: "clrex"}, true
 				case second&0xfff0 == 0x8f40:
-					return thumbInstruction{text: "dsb #" + itoa(int64(second&0xf)), opaque: "dsb", opaqueArgs: []armasm.Arg{imm(uint32(second & 0xf))}}, true
+					opt := formatARMBarrierOption(second & 0xf)
+					return thumbInstruction{text: "dsb " + opt, opaque: "dsb", opaqueArgs: []armasm.Arg{imm(uint32(second & 0xf))}}, true
 				case second&0xfff0 == 0x8f50:
-					return thumbInstruction{text: "dmb #" + itoa(int64(second&0xf)), opaque: "dmb", opaqueArgs: []armasm.Arg{imm(uint32(second & 0xf))}}, true
+					opt := formatARMBarrierOption(second & 0xf)
+					return thumbInstruction{text: "dmb " + opt, opaque: "dmb", opaqueArgs: []armasm.Arg{imm(uint32(second & 0xf))}}, true
 				case second&0xfff0 == 0x8f60:
-					return thumbInstruction{text: "isb #" + itoa(int64(second&0xf)), opaque: "isb", opaqueArgs: []armasm.Arg{imm(uint32(second & 0xf))}}, true
+					opt := formatARMBarrierOption(second & 0xf)
+					return thumbInstruction{text: "isb " + opt, opaque: "isb", opaqueArgs: []armasm.Arg{imm(uint32(second & 0xf))}}, true
 				}
 			}
 			if first&0xffe0 == 0xf380 {
-				return thumb32Opaque("msr", 0, 0, second), true
+				rn := uint32(first & 0x0f)
+				rBit := (first >> 4) & 1
+				mask := (second >> 8) & 0x0f
+				sysm := second & 0xff
+				sysName := thumbSystemRegName(sysm, mask, rBit)
+				return thumbInstruction{
+					text:       "msr " + sysName + ", " + registerText(rn),
+					opaque:     "msr." + sysName,
+					opaqueArgs: []armasm.Arg{armasm.Reg(rn)},
+				}, true
 			}
 			if first&0xffe0 == 0xf3e0 {
-				return thumb32Opaque("mrs", 0, 0, second), true
+				rd := uint32((second >> 8) & 0x0f)
+				rBit := (first >> 4) & 1
+				sysm := second & 0xff
+				sysName := thumbSystemRegName(sysm, 0, rBit)
+				return thumbInstruction{
+					text:       "mrs " + registerText(rd) + ", " + sysName,
+					opaque:     "mrs." + sysName,
+					opaqueArgs: []armasm.Arg{armasm.Reg(rd)},
+				}, true
 			}
 			return set(14, armasm.NOP), true
 		}
@@ -506,6 +551,9 @@ func thumb32Branch(first, second uint16) (thumbInstruction, bool) {
 // vector register file has no data-flow model.
 func thumb32RegisterData(first, second uint16) (thumbInstruction, bool) {
 	if first >= 0xfc00 {
+		if vfp, ok := decodeThumbVFP(first, second); ok {
+			return vfp, true
+		}
 		return thumb32Opaque("vfp", 0, 0, second), true
 	}
 	if first>>8 == 0xf8 || first>>8 == 0xf9 {
@@ -529,6 +577,36 @@ func thumb32LoadStoreSingle(first, second uint16) (thumbInstruction, bool) {
 		// the vector register file, which has no data-flow model.
 		return thumb32Opaque("vfp", 0, 0, second), true
 	}
+	if rd == 0x0f && (op == 0x01 || op == 0x03 || op == 0x09 || op == 0x0b) {
+		mn := "pld"
+		if signed {
+			mn = "pli"
+		} else if op == 0x03 || op == 0x0b {
+			mn = "pldw"
+		}
+		if op >= 0x08 {
+			offset := int16(second & 0x0fff)
+			return thumbInstruction{
+				text:   mn + " [" + registerText(rn) + ", #" + itoa(int64(offset)) + "]",
+				opaque: mn,
+			}, true
+		}
+		if second&0x0800 != 0 && rn != 0x0f {
+			offset := int16(second & 0xff)
+			if second&0x0200 == 0 {
+				offset = -offset
+			}
+			return thumbInstruction{
+				text:   mn + " [" + registerText(rn) + ", #" + itoa(int64(offset)) + "]",
+				opaque: mn,
+			}, true
+		}
+		return thumbInstruction{
+			text:   mn + " [" + registerText(rn) + ", " + registerText(uint32(second&0x0f)) + "]",
+			opaque: mn,
+		}, true
+	}
+	unprivT := op < 0x08 && rn != 0x0f && second&0x0f00 == 0x0e00
 	var opcode armasm.Op
 	switch op {
 	case 0x08:
@@ -551,21 +629,43 @@ func thumb32LoadStoreSingle(first, second uint16) (thumbInstruction, bool) {
 		opcode = armasm.LDR
 	case 0x04:
 		opcode = armasm.STR
+		if unprivT {
+			opcode = armasm.STRT
+		}
 	case 0x05:
 		opcode = armasm.LDR
+		if unprivT {
+			opcode = armasm.LDRT
+		}
 	case 0x00:
 		opcode = armasm.STRB
+		if unprivT {
+			opcode = armasm.STRBT
+		}
 	case 0x01:
 		opcode = armasm.LDRB
 		if signed {
 			opcode = armasm.LDRSB
+			if unprivT {
+				opcode = armasm.LDRSBT
+			}
+		} else if unprivT {
+			opcode = armasm.LDRBT
 		}
 	case 0x02:
 		opcode = armasm.STRH
+		if unprivT {
+			opcode = armasm.STRHT
+		}
 	case 0x03:
 		opcode = armasm.LDRH
 		if signed {
 			opcode = armasm.LDRSH
+			if unprivT {
+				opcode = armasm.LDRSHT
+			}
+		} else if unprivT {
+			opcode = armasm.LDRHT
 		}
 	default:
 		return thumbInstruction{}, false

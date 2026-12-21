@@ -25,6 +25,8 @@ type instruction struct {
 	systemRegister *systemRegisterTransfer
 	// compare marks CBZ and CBNZ.
 	compare *compareBranch
+	// vfp marks a decoded Thumb-2 VFP instruction with full semantic operands.
+	vfp *thumbVFP
 	// opaque names an instruction the armasm opcode set cannot express.
 	opaque     string
 	opaqueArgs []armasm.Arg

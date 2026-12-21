@@ -376,7 +376,43 @@ func thumb16Misc(hw uint16, cond int) (thumbInstruction, bool) {
 		// BKPT. The operand is the eight-bit immediate in the low byte.
 		return set(14, armasm.BKPT, imm(uint32(hw&0xff))), true
 	case 0x6, 0x7:
-		// CPS and SETEND change processor state; the effect stays opaque.
+		// CPS and SETEND change processor state.
+		if hw&0xffe8 == 0xb660 {
+			mn := "cpsie"
+			if hw&0x0010 != 0 {
+				mn = "cpsid"
+			}
+			var flags string
+			if hw&0x0004 != 0 {
+				flags += "a"
+			}
+			if hw&0x0002 != 0 {
+				flags += "i"
+			}
+			if hw&0x0001 != 0 {
+				flags += "f"
+			}
+			text := mn
+			if flags != "" {
+				text += " " + flags
+			}
+			return thumbInstruction{
+				text:       text,
+				opaque:     mn,
+				opaqueArgs: []armasm.Arg{imm(uint32(hw & 0x1f))},
+			}, true
+		}
+		if hw&0xfff7 == 0xb650 {
+			text := "setend le"
+			if hw&0x0008 != 0 {
+				text = "setend be"
+			}
+			return thumbInstruction{
+				text:       text,
+				opaque:     "setend",
+				opaqueArgs: []armasm.Arg{imm(uint32((hw >> 3) & 1))},
+			}, true
+		}
 		return set(cond, armasm.NOP), true
 	case 0xf:
 		return thumb16Hint(hw, cond)

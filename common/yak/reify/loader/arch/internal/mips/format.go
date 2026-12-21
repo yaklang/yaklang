@@ -17,6 +17,7 @@ const (
 	opcodeRegimm   = 0x01
 	opcodeCop0     = 0x10
 	opcodeCop1     = 0x11
+	opcodeCop2     = 0x12
 )
 
 // decodeWord decodes one 32-bit word into a mnemonic and its operands.
@@ -68,6 +69,21 @@ func decodeWord(raw uint32, profile Profile) (instruction, bool) {
 		return instruction{op: name, operands: []operand{
 			{kind: operandRegister, register: rs},
 			{kind: operandImmediate, immediat: target},
+		}}, true
+	case opcodeCop0, opcodeCop2:
+		name, _, ok := coprocessorName(opcode, uint32(rs), uint32(rt), funct)
+		if !ok {
+			return instruction{}, false
+		}
+		if name == "di" || name == "ei" {
+			return instruction{op: name, operands: []operand{
+				{kind: operandRegister, register: rt},
+			}}, true
+		}
+		return instruction{op: name, operands: []operand{
+			{kind: operandRegister, register: rt},
+			{kind: operandRegister, register: rd},
+			{kind: operandImmediate, immediat: int64(raw & 7)},
 		}}, true
 	case opcodeCop1:
 		if rs >= 0x10 {
@@ -482,12 +498,28 @@ func coprocessorName(opcode, rs, rt uint32, funct uint32) (string, bool, bool) {
 		switch rs {
 		case 0x00:
 			return "mfc0", false, true
+		case 0x01:
+			return "dmfc0", false, true
 		case 0x04:
 			return "mtc0", false, true
+		case 0x05:
+			return "dmtc0", false, true
 		case 0x0b:
 			return "di", false, true
 		case 0x0c:
 			return "ei", false, true
+		}
+		return "", false, false
+	case opcodeCop2:
+		switch rs {
+		case 0x00:
+			return "mfc2", false, true
+		case 0x01:
+			return "dmfc2", false, true
+		case 0x04:
+			return "mtc2", false, true
+		case 0x05:
+			return "dmtc2", false, true
 		}
 		return "", false, false
 	case opcodeCop1:
@@ -604,7 +636,7 @@ func coprocessor1Format(format uint32) string {
 
 // coprocessor1Branch maps the CP1 branch conditions.
 func coprocessor1Branch(rt uint32) (string, bool) {
-	switch rt {
+	switch rt & 3 {
 	case 0x00:
 		return "bc1f", true
 	case 0x01:

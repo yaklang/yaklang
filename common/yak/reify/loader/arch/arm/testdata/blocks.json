@@ -14,7 +14,7 @@
       "block b1 @ 0x8050000",
       "  0x8050000  v1:i32 = read_register %cpsr [read_register]",
       "  0x8050000  v2:i1 = intrinsic @cond.ne, v1 [read_register]",
-      "  0x8050000  branch v2 -> b2",
+      "  0x8050000  branch v2 -> b3, b2",
       "block b2 @ 0x8050004",
       "  0x8050004  v3:i32 = read_register %r0 [read_register]",
       "  0x8050004  write_register %r0, v3 [write_register]",
@@ -22,7 +22,9 @@
       "  0x8050008  write_register %r0, v4 [write_register]",
       "  0x805000c  v5:i32 = read_register %lr [read_register]",
       "  0x805000c  v6:ptr32 = copy v5",
-      "  0x805000c  return [may_trap, unknown]"
+      "  0x805000c  return [may_trap, unknown]",
+      "block b3 @ 0x8050000",
+      "  0x8050000  jump 0x8050010 [unknown]"
     ]
   },
   {

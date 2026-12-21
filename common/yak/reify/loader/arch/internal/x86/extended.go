@@ -2,6 +2,7 @@ package x86
 
 import (
 	"fmt"
+	"strings"
 
 	"golang.org/x/arch/x86/x86asm"
 
@@ -983,6 +984,22 @@ func isSegmentRegister(arg x86asm.Arg) bool {
 		return false
 	}
 	return reg >= x86asm.ES && reg <= x86asm.GS
+}
+
+func isControlOrDebugRegister(arg x86asm.Arg) bool {
+	reg, ok := arg.(x86asm.Reg)
+	if !ok {
+		return false
+	}
+	return (reg >= x86asm.CR0 && reg <= x86asm.TR7)
+}
+
+func specialRegName(arg x86asm.Arg) (string, bool) {
+	reg, ok := arg.(x86asm.Reg)
+	if !ok || reg < x86asm.CR0 || reg > x86asm.TR7 {
+		return "", false
+	}
+	return strings.ToLower(reg.String()), true
 }
 
 // segmentMove lifts MOV to or from a segment register. The selector value is

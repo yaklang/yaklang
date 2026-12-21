@@ -51,6 +51,12 @@ func insPredicate(ins instruction) string {
 	if ins.undefined || ins.compare != nil || ins.opaque != "" || ins.systemRegister != nil {
 		return ""
 	}
+	if ins.vfp != nil {
+		if ins.vfp.cond == "al" || ins.vfp.cond == "nv" {
+			return ""
+		}
+		return ins.vfp.cond
+	}
 	if baseOp(ins.inst.Op) == armasm.B {
 		return ""
 	}
@@ -88,6 +94,9 @@ func canUseSelectPredicate(ins instruction) bool {
 }
 
 func modifiesPredicateFlags(ins instruction) bool {
+	if ins.vfp != nil {
+		return ins.vfp.op == vfpVMRS && ins.vfp.rt == 15
+	}
 	if setsFlags(ins) {
 		return true
 	}
@@ -248,6 +257,10 @@ func (l *lifter) lift(ins instruction) {
 		l.emit(core.OpTrap, []core.Operand{symbolOperand("arm.data")}, nil, nil, core.EffectMayTrap|core.EffectUnknown, ins.address)
 		return
 	}
+	if ins.vfp != nil {
+		l.liftVFP(ins)
+		return
+	}
 	if ins.compare != nil {
 		l.compareAndBranch(ins)
 		return
@@ -265,8 +278,11 @@ func (l *lifter) lift(ins instruction) {
 	}
 	base := baseOp(ins.inst.Op)
 	switch base {
-	case armasm.NOP, armasm.YIELD, armasm.WFE, armasm.WFI, armasm.SEV, armasm.DMB, armasm.DSB, armasm.ISB:
+	case armasm.NOP, armasm.YIELD, armasm.WFE, armasm.WFI, armasm.SEV, armasm.DMB, armasm.DSB, armasm.ISB,
+		armasm.PLD, armasm.PLD_W, armasm.PLI:
 		l.emit(core.OpNop, nil, nil, nil, core.EffectNone, ins.address)
+	case armasm.SETEND:
+		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("arm.setend")}, nil, nil, core.EffectWriteRegister|core.EffectUnknown, ins.address)
 	case armasm.MOV, armasm.MVN:
 		l.move(ins)
 	case armasm.MOVW, armasm.MOVT:
@@ -413,19 +429,39 @@ func (l *lifter) compareAndBranch(ins instruction) {
 		conditionValue = l.operation(ins, core.OpNot, []core.Operand{l.value(conditionValue)}, 1, core.EffectNone)
 	}
 	targets := make([]core.BlockID, 0, 2)
+	var target uint64
+	var hasTarget bool
 	if ins.compare.target >= 0 {
-		target := ins.address + 4 + uint64(ins.compare.target)
+		target = ins.address + 4 + uint64(ins.compare.target)
 		if block, ok := l.blockIDs[target]; ok {
 			targets = append(targets, block)
+			hasTarget = true
 		}
 	}
 	next := ins.address + uint64(ins.size)
-	if block, ok := l.blockIDs[next]; ok && !containsBlock(targets, block) {
-		targets = append(targets, block)
-	}
+	falseBlock, hasFalse := l.blockIDs[next]
 	effects := core.EffectNone
-	if len(targets) == 0 {
-		effects = core.EffectUnknown
+	if !hasTarget && hasFalse && ins.compare.target >= 0 {
+		tailID := l.allocBlockID()
+		l.extraBlocks = append(l.extraBlocks, core.Block{
+			ID:      tailID,
+			Address: ins.address,
+			Instructions: []core.Instruction{{
+				Kind:     core.OpJump,
+				Operands: []core.Operand{pointerOperand(target)},
+				Effects:  core.EffectUnknown,
+				Address:  ins.address,
+				Size:     uint32(ins.size),
+			}},
+		})
+		targets = []core.BlockID{tailID, falseBlock}
+	} else {
+		if hasFalse && !containsBlock(targets, falseBlock) {
+			targets = append(targets, falseBlock)
+		}
+		if len(targets) == 0 {
+			effects = core.EffectUnknown
+		}
 	}
 	l.emit(core.OpBranch, []core.Operand{l.value(conditionValue)}, nil, targets, effects, ins.address)
 }
@@ -441,6 +477,40 @@ func (l *lifter) opaqueInstruction(ins instruction) {
 		if l.liftTableBranch(ins) {
 			return
 		}
+	case "pld", "pldw", "pli":
+		l.emit(core.OpNop, nil, nil, nil, core.EffectNone, ins.address)
+		return
+	case "smc":
+		operands := []core.Operand{symbolOperand("arm.smc")}
+		if len(ins.opaqueArgs) > 0 {
+			if v, ok := ins.opaqueArgs[0].(armasm.Imm); ok {
+				operands = append(operands, l.value(l.constant(ins.address, uint64(v), 32)))
+			}
+		}
+		l.emit(core.OpIntrinsic, operands, nil, nil, core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
+		return
+	}
+	if strings.HasPrefix(ins.opaque, "msr.") {
+		operands := []core.Operand{symbolOperand("arm." + ins.opaque)}
+		if len(ins.opaqueArgs) > 0 {
+			if name, _, ok := argRegister(ins.opaqueArgs[0]); ok {
+				operands = append(operands, l.value(l.readRegister(ins.address, name, 32)))
+			}
+		}
+		l.emit(core.OpIntrinsic, operands, nil, nil, core.EffectReadRegister|core.EffectWriteRegister|core.EffectUnknown, ins.address)
+		return
+	}
+	if strings.HasPrefix(ins.opaque, "mrs.") {
+		operands := []core.Operand{symbolOperand("arm." + ins.opaque)}
+		if len(ins.opaqueArgs) > 0 {
+			if name, _, ok := argRegister(ins.opaqueArgs[0]); ok {
+				val := l.operation(ins, core.OpIntrinsic, operands, 32, core.EffectReadRegister|core.EffectUnknown)
+				l.writeRegister(ins.address, name, 32, val)
+				return
+			}
+		}
+		l.emit(core.OpIntrinsic, operands, nil, nil, core.EffectReadRegister|core.EffectUnknown, ins.address)
+		return
 	}
 	operands := []core.Operand{symbolOperand("arm." + ins.opaque)}
 	effects := core.EffectReadRegister
