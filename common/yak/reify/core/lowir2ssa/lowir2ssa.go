@@ -7264,8 +7264,8 @@ func (c *converter) emitTailCall(instruction core.Instruction, target ssa.Value)
 		c.stackStores = c.stackStores[:0]
 	}
 	clear(c.win64StackArgs)
-	if len(args) == 0 {
-		args = c.functionArguments()
+	if fa := c.functionArguments(); len(args) == 0 || len(fa) > len(args) {
+		args = fa
 	}
 	call := c.builder.EmitCall(c.builder.NewCall(target, args))
 	if call == nil {
