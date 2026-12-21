@@ -114,6 +114,23 @@ func TestCodingWorktreeRecoversInterruptedCreation(t *testing.T) {
 	}
 }
 
+func dirtyCodingTestTree(t *testing.T, tree *schema.AICodingWorktree) func() {
+	t.Helper()
+	files := map[string]string{"app/source.txt": "edited tracked file", "uncommitted.txt": "untracked work"}
+	for path, content := range files {
+		require.NoError(t, os.WriteFile(filepath.Join(tree.Path, path), []byte(content), 0600))
+	}
+	return func() {
+		t.Helper()
+		for path, content := range files {
+			got, err := os.ReadFile(filepath.Join(tree.Path, path))
+			require.NoError(t, err)
+			require.Equal(t, content, string(got))
+		}
+		require.Contains(t, codingTestGit(t, tree.RepositoryRoot, "worktree", "list", "--porcelain"), tree.Path)
+	}
+}
+
 func TestCodingWorktreeCleanupPreservesSharedCheckout(t *testing.T) {
 	db, tree := managedCodingTestTree(t)
 	ctx := context.Background()
@@ -123,30 +140,64 @@ func TestCodingWorktreeCleanupPreservesSharedCheckout(t *testing.T) {
 	require.NoError(t, ResolveCodingSessionBinding(ctx, db, db, "other-project-session", params))
 	// Existing profile databases can have NULL in a later-added tombstone field.
 	require.NoError(t, db.Model(&schema.AICodingSession{}).Where("session_id = ?", "other-project-session").Update("session_deleted_at", nil).Error)
-	marker := filepath.Join(tree.Path, "uncommitted.txt")
-	require.NoError(t, os.WriteFile(marker, []byte("work"), 0600))
+	checkFiles := dirtyCodingTestTree(t, tree)
 	deleteHistory := func() error { return nil }
 	first, err := DeleteCodingSessions(ctx, db, []string{"owner"}, deleteHistory)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, first.DeletedSessions)
 	require.EqualValues(t, 0, first.DeletedWorktrees)
 	require.EqualValues(t, 1, first.RetainedWorktrees)
-	require.FileExists(t, marker)
+	checkFiles()
 	retained, err := GetAICodingWorktree(db, tree.WorkspaceID, tree.WorktreeID, "")
 	require.NoError(t, err)
 	require.Equal(t, "other-project-session", retained.OwnerSessionID)
 	second, err := DeleteCodingSessions(ctx, db, []string{"other-project-session"}, deleteHistory)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, second.DeletedWorktrees)
-	require.NoDirExists(t, tree.Path)
-	require.NotContains(t, codingTestGit(t, tree.RepositoryRoot, "worktree", "list", "--porcelain"), tree.Path)
+	require.Zero(t, second.DeletedWorktrees)
+	require.EqualValues(t, 1, second.RetainedWorktrees)
+	checkFiles()
+	retained, err = GetAICodingWorktree(db, tree.WorkspaceID, tree.WorktreeID, "")
+	require.NoError(t, err)
+	require.Empty(t, retained.OwnerSessionID)
+	require.Equal(t, "ready", retained.State)
+	reuse := &ypb.AIStartParams{AgentMode: ypb.AgentModeCoding, WorkSpaceId: id, CodingWorktreeID: tree.WorktreeID}
+	require.NoError(t, ResolveCodingSessionBinding(ctx, db, db, "reopened", reuse))
+	retained, err = GetAICodingWorktree(db, tree.WorkspaceID, tree.WorktreeID, "")
+	require.NoError(t, err)
+	require.Equal(t, "reopened", retained.OwnerSessionID)
+	checkFiles()
+}
+
+func TestCodingWorktreeBatchDeletionRetainsMultipleUnownedCheckouts(t *testing.T) {
+	db, tree := managedCodingTestTree(t)
+	ctx := context.Background()
+	id, err := strconv.ParseInt(tree.WorkspaceID, 10, 64)
+	require.NoError(t, err)
+	params := &ypb.AIStartParams{AgentMode: ypb.AgentModeCoding, WorkSpaceId: id, CodingCreateWorktree: true}
+	require.NoError(t, ResolveCodingSessionBinding(ctx, db, db, "second", params))
+	require.NoError(t, db.Exec("CREATE UNIQUE INDEX uix_ai_coding_worktrees_owner_session_id ON ai_coding_worktrees(owner_session_id)").Error)
+	require.NoError(t, migrateCodingWorktreeOwners(db))
+	require.NoError(t, migrateCodingWorktreeOwners(db))
+	require.ErrorContains(t, db.Model(tree).Update("owner_session_id", "second").Error, "UNIQUE")
+	result, err := DeleteCodingSessions(ctx, db, []string{"owner", "second"}, func() error { return nil })
+	require.NoError(t, err)
+	require.EqualValues(t, 2, result.RetainedWorktrees)
+	trees, err := ListAICodingWorktrees(db, tree.WorkspaceID)
+	require.NoError(t, err)
+	require.Len(t, trees, 2)
+	for _, retained := range trees {
+		require.Empty(t, retained.OwnerSessionID)
+		require.DirExists(t, retained.Path)
+		require.NoError(t, DeleteAICodingWorktree(ctx, db, &ypb.DeleteAICodingWorktreeRequest{WorkspaceID: tree.WorkspaceID, WorktreeID: retained.WorktreeID}))
+		require.NoDirExists(t, retained.Path)
+	}
 }
 
 func TestCodingWorktreeExplicitCleanup(t *testing.T) {
 	ctx := context.Background()
 	t.Run("live session is protected", func(t *testing.T) {
 		db, tree := managedCodingTestTree(t)
-		require.ErrorContains(t, DeleteAICodingWorktree(ctx, db, tree.WorkspaceID, tree.WorktreeID), "associated sessions first")
+		require.ErrorContains(t, DeleteAICodingWorktree(ctx, db, &ypb.DeleteAICodingWorktreeRequest{WorkspaceID: tree.WorkspaceID, WorktreeID: tree.WorktreeID}), "associated sessions first")
 		require.DirExists(t, tree.Path)
 	})
 	t.Run("failed reservation without session history", func(t *testing.T) {
@@ -155,27 +206,52 @@ func TestCodingWorktreeExplicitCleanup(t *testing.T) {
 		require.NoError(t, os.Mkdir(tree.Path, 0700))
 		require.NoError(t, os.WriteFile(filepath.Join(tree.Path, "partial"), []byte("incomplete"), 0600))
 		require.NoError(t, db.Model(tree).Update("state", "failed").Error)
-		require.NoError(t, DeleteAICodingWorktree(ctx, db, tree.WorkspaceID, tree.WorktreeID))
+		require.NoError(t, DeleteAICodingWorktree(ctx, db, &ypb.DeleteAICodingWorktreeRequest{WorkspaceID: tree.WorkspaceID, WorktreeID: tree.WorktreeID, DiscardChanges: true}))
 		require.NoDirExists(t, tree.Path)
 		_, err := GetAICodingSession(db, "owner")
 		require.True(t, gorm.IsRecordNotFoundError(err))
-		require.NoError(t, DeleteAICodingWorktree(ctx, db, tree.WorkspaceID, tree.WorktreeID))
+		require.NoError(t, DeleteAICodingWorktree(ctx, db, &ypb.DeleteAICodingWorktreeRequest{WorkspaceID: tree.WorkspaceID, WorktreeID: tree.WorktreeID}))
 	})
 	t.Run("orphaned ready checkout", func(t *testing.T) {
 		db, tree := managedCodingTestTree(t)
 		require.NoError(t, db.Unscoped().Where("session_id = ?", "owner").Delete(&schema.AICodingSession{}).Error)
 		codingTestGit(t, tree.RepositoryRoot, "worktree", "lock", tree.Path)
-		require.NoError(t, os.WriteFile(filepath.Join(tree.Path, "untracked"), []byte("delete explicitly"), 0600))
-		require.NoError(t, DeleteAICodingWorktree(ctx, db, "other-workspace", tree.WorktreeID))
-		require.DirExists(t, tree.Path)
-		require.NoError(t, DeleteAICodingWorktree(ctx, db, tree.WorkspaceID, tree.WorktreeID))
+		checkFiles := dirtyCodingTestTree(t, tree)
+		require.NoError(t, DeleteAICodingWorktree(ctx, db, &ypb.DeleteAICodingWorktreeRequest{WorkspaceID: "other-workspace", WorktreeID: tree.WorktreeID}))
+		req := &ypb.DeleteAICodingWorktreeRequest{WorkspaceID: tree.WorkspaceID, WorktreeID: tree.WorktreeID, DiscardChanges: true}
+		require.ErrorContains(t, DeleteAICodingWorktree(ctx, db, req), "locked")
+		checkFiles()
+		codingTestGit(t, tree.RepositoryRoot, "worktree", "unlock", tree.Path)
+		req.DiscardChanges = false
+		require.ErrorContains(t, DeleteAICodingWorktree(ctx, db, req), "local changes")
+		checkFiles()
+		current, err := GetAICodingWorktree(db, tree.WorkspaceID, tree.WorktreeID, "")
+		require.NoError(t, err)
+		require.Equal(t, "ready", current.State)
+		req.DiscardChanges = true
+		require.NoError(t, DeleteAICodingWorktree(ctx, db, req))
 		require.NoDirExists(t, tree.Path)
+		require.DirExists(t, tree.RepositoryRoot)
+		require.NotContains(t, codingTestGit(t, tree.RepositoryRoot, "worktree", "list", "--porcelain"), tree.Path)
+		require.NoError(t, DeleteAICodingWorktree(ctx, db, req))
+	})
+	t.Run("ignored files require confirmation", func(t *testing.T) {
+		db, tree := managedCodingTestTree(t)
+		_, err := DeleteCodingSessions(ctx, db, []string{"owner"}, func() error { return nil })
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(tree.GitCommonDir, "info", "exclude"), []byte("ignored.txt\n"), 0600))
+		ignored := filepath.Join(tree.Path, "ignored.txt")
+		require.NoError(t, os.WriteFile(ignored, []byte("local settings"), 0600))
+		require.Empty(t, codingTestGit(t, tree.Path, "status", "--porcelain"))
+		req := &ypb.DeleteAICodingWorktreeRequest{WorkspaceID: tree.WorkspaceID, WorktreeID: tree.WorktreeID}
+		require.ErrorContains(t, DeleteAICodingWorktree(ctx, db, req), "local changes")
+		require.FileExists(t, ignored)
 	})
 	t.Run("finish interrupted deletion", func(t *testing.T) {
 		db, tree := managedCodingTestTree(t)
 		require.NoError(t, db.Model(tree).Update("state", "deleting").Error)
 		require.NoError(t, os.RemoveAll(tree.Path))
-		require.NoError(t, DeleteAICodingWorktree(ctx, db, tree.WorkspaceID, tree.WorktreeID))
+		require.NoError(t, DeleteAICodingWorktree(ctx, db, &ypb.DeleteAICodingWorktreeRequest{WorkspaceID: tree.WorkspaceID, WorktreeID: tree.WorktreeID}))
 		_, err := GetAICodingSession(db, "owner")
 		require.True(t, gorm.IsRecordNotFoundError(err))
 		require.NotContains(t, codingTestGit(t, tree.RepositoryRoot, "worktree", "list", "--porcelain"), tree.Path)
@@ -198,13 +274,20 @@ func TestCodingSourceSessionDeletionNeverRemovesSource(t *testing.T) {
 func TestCodingWorktreeDeleteRetryAfterHistoryFailure(t *testing.T) {
 	db, tree := managedCodingTestTree(t)
 	ctx := context.Background()
+	checkFiles := dirtyCodingTestTree(t, tree)
 	_, err := DeleteCodingSessions(ctx, db, []string{"owner"}, func() error { return errors.New("history failure") })
 	require.ErrorContains(t, err, "history failure")
-	require.NoDirExists(t, tree.Path)
-	require.ErrorContains(t, ResolveCodingSessionBinding(ctx, db, db, "owner", &ypb.AIStartParams{}), "deletion is in progress")
+	checkFiles()
+	current, err := GetAICodingWorktree(db, tree.WorkspaceID, tree.WorktreeID, "")
+	require.NoError(t, err)
+	require.Equal(t, "owner", current.OwnerSessionID)
+	require.Equal(t, "ready", current.State)
+	require.NoError(t, ResolveCodingSessionBinding(ctx, db, db, "owner", &ypb.AIStartParams{}))
 	result, err := DeleteCodingSessions(ctx, db, []string{"owner"}, func() error { return nil })
 	require.NoError(t, err)
-	require.EqualValues(t, 1, result.DeletedWorktrees)
+	require.Zero(t, result.DeletedWorktrees)
+	require.EqualValues(t, 1, result.RetainedWorktrees)
+	checkFiles()
 	_, err = GetAICodingSession(db, "owner")
 	require.True(t, gorm.IsRecordNotFoundError(err))
 }
@@ -239,13 +322,10 @@ func TestCodingWorktreeCleanupRejectsReplacedPaths(t *testing.T) {
 				require.NoError(t, os.Remove(filepath.Dir(tree.Path)))
 				require.NoError(t, os.Symlink(filepath.Dir(foreign), filepath.Dir(tree.Path)))
 			}
-			called := false
-			_, err := DeleteCodingSessions(context.Background(), db, []string{"owner"}, func() error { called = true; return nil })
-			require.Error(t, err)
-			require.False(t, called)
-			require.FileExists(t, filepath.Join(foreign, "app", "source.txt"))
-			_, err = GetAICodingSession(db, "owner")
+			_, err := DeleteCodingSessions(context.Background(), db, []string{"owner"}, func() error { return nil })
 			require.NoError(t, err)
+			require.Error(t, DeleteAICodingWorktree(context.Background(), db, &ypb.DeleteAICodingWorktreeRequest{WorkspaceID: tree.WorkspaceID, WorktreeID: tree.WorktreeID}))
+			require.FileExists(t, filepath.Join(foreign, "app", "source.txt"))
 		})
 	}
 }

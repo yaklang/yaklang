@@ -84862,6 +84862,7 @@ type AICodingWorktree struct {
 	State            string                 `protobuf:"bytes,17,opt,name=State,proto3" json:"State,omitempty"` // creating, ready, failed, deleting; query may report unavailable.
 	LastError        string                 `protobuf:"bytes,18,opt,name=LastError,proto3" json:"LastError,omitempty"`
 	SessionIDs       []string               `protobuf:"bytes,19,rep,name=SessionIDs,proto3" json:"SessionIDs,omitempty"`
+	ChangeState      string                 `protobuf:"bytes,20,opt,name=ChangeState,proto3" json:"ChangeState,omitempty"` // GetAICodingWorktree only: clean, dirty, or empty if not inspected.
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -85027,6 +85028,13 @@ func (x *AICodingWorktree) GetSessionIDs() []string {
 		return x.SessionIDs
 	}
 	return nil
+}
+
+func (x *AICodingWorktree) GetChangeState() string {
+	if x != nil {
+		return x.ChangeState
+	}
+	return ""
 }
 
 type ListAICodingWorktreesResponse struct {
@@ -85422,11 +85430,12 @@ func (x *ListAICodingBranchesResponse) GetHasLocalChanges() bool {
 }
 
 type DeleteAICodingWorktreeRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	WorkspaceID   string                 `protobuf:"bytes,1,opt,name=WorkspaceID,proto3" json:"WorkspaceID,omitempty"`
-	WorktreeID    string                 `protobuf:"bytes,2,opt,name=WorktreeID,proto3" json:"WorktreeID,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	WorkspaceID    string                 `protobuf:"bytes,1,opt,name=WorkspaceID,proto3" json:"WorkspaceID,omitempty"`
+	WorktreeID     string                 `protobuf:"bytes,2,opt,name=WorktreeID,proto3" json:"WorktreeID,omitempty"`
+	DiscardChanges bool                   `protobuf:"varint,3,opt,name=DiscardChanges,proto3" json:"DiscardChanges,omitempty"` // Explicitly confirmed disposal of local changes. Never overrides a Git lock.
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *DeleteAICodingWorktreeRequest) Reset() {
@@ -85471,6 +85480,13 @@ func (x *DeleteAICodingWorktreeRequest) GetWorktreeID() string {
 		return x.WorktreeID
 	}
 	return ""
+}
+
+func (x *DeleteAICodingWorktreeRequest) GetDiscardChanges() bool {
+	if x != nil {
+		return x.DiscardChanges
+	}
+	return false
 }
 
 type AICodingReviewRequest struct {
@@ -93671,7 +93687,7 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\rMinAttackTier\x18\x03 \x01(\tR\rMinAttackTier\x12*\n" +
 	"\x10IncludeColorTags\x18\x04 \x01(\bR\x10IncludeColorTags\"<\n" +
 	"\x18AICodingWorkspaceRequest\x12 \n" +
-	"\vWorkspaceID\x18\x01 \x01(\tR\vWorkspaceID\"\xc0\x04\n" +
+	"\vWorkspaceID\x18\x01 \x01(\tR\vWorkspaceID\"\xe2\x04\n" +
 	"\x10AICodingWorktree\x12\x12\n" +
 	"\x04Path\x18\x01 \x01(\tR\x04Path\x12\x12\n" +
 	"\x04Head\x18\x02 \x01(\tR\x04Head\x12\x16\n" +
@@ -93696,7 +93712,8 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\tLastError\x18\x12 \x01(\tR\tLastError\x12\x1e\n" +
 	"\n" +
 	"SessionIDs\x18\x13 \x03(\tR\n" +
-	"SessionIDs\"J\n" +
+	"SessionIDs\x12 \n" +
+	"\vChangeState\x18\x14 \x01(\tR\vChangeState\"J\n" +
 	"\x1dListAICodingWorktreesResponse\x12)\n" +
 	"\x04Data\x18\x01 \x03(\v2\x15.ypb.AICodingWorktreeR\x04Data\"r\n" +
 	"\x1aGetAICodingWorktreeRequest\x12\x1e\n" +
@@ -93730,12 +93747,13 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\n" +
 	"DefaultRef\x18\x04 \x01(\tR\n" +
 	"DefaultRef\x12(\n" +
-	"\x0fHasLocalChanges\x18\x05 \x01(\bR\x0fHasLocalChanges\"a\n" +
+	"\x0fHasLocalChanges\x18\x05 \x01(\bR\x0fHasLocalChanges\"\x89\x01\n" +
 	"\x1dDeleteAICodingWorktreeRequest\x12 \n" +
 	"\vWorkspaceID\x18\x01 \x01(\tR\vWorkspaceID\x12\x1e\n" +
 	"\n" +
 	"WorktreeID\x18\x02 \x01(\tR\n" +
-	"WorktreeID\"\x87\x01\n" +
+	"WorktreeID\x12&\n" +
+	"\x0eDiscardChanges\x18\x03 \x01(\bR\x0eDiscardChanges\"\x87\x01\n" +
 	"\x15AICodingReviewRequest\x12\x1c\n" +
 	"\tSessionID\x18\x01 \x01(\tR\tSessionID\x12\"\n" +
 	"\fProjectIndex\x18\x02 \x01(\x05R\fProjectIndex\x12\x14\n" +

@@ -23,7 +23,7 @@ type AICodingWorktree struct {
 	gorm.Model
 	WorktreeID       string `gorm:"unique_index;not null"`
 	WorkspaceID      string `gorm:"index;index:idx_ai_coding_worktree_workspace_path;not null"`
-	OwnerSessionID   string `gorm:"unique_index;not null"`
+	OwnerSessionID   string `gorm:"not null"` // Empty when the checkout has no remaining sessions.
 	SourceDirectory  string
 	RepositoryRoot   string
 	GitCommonDir     string

@@ -365,6 +365,13 @@ func ResolveCodingSessionBinding(ctx context.Context, profileDB, projectDB *gorm
 		if err := tx.Create(reserved).Error; err != nil {
 			return err
 		}
+	} else if binding.WorktreeID != "" {
+		// The first new session to reuse an unbound checkout becomes its owner.
+		if err := tx.Model(&schema.AICodingWorktree{}).
+			Where("worktree_id = ? AND owner_session_id = ''", binding.WorktreeID).
+			Update("owner_session_id", sessionID).Error; err != nil {
+			return err
+		}
 	}
 	if err := tx.Create(binding).Error; err != nil {
 		return err

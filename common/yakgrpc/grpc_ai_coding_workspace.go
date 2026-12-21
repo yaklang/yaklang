@@ -15,7 +15,7 @@ func (s *Server) codingWorktreeProto(ctx context.Context, item *schema.AICodingW
 		Path: item.Path, SourceDirectory: item.SourceDirectory, RepositoryRoot: item.RepositoryRoot, GitCommonDir: item.GitCommonDir,
 		WorkingDirectory: item.WorkingDirectory, BaseRef: item.BaseRef, BaseCommit: item.BaseCommit, State: item.State, LastError: item.LastError}
 	var sessions []*schema.AICodingSession
-	if err := s.GetProfileDatabase().Where("worktree_id = ?", item.WorktreeID).Order("id asc").Find(&sessions).Error; err != nil {
+	if err := s.GetProfileDatabase().Where("worktree_id = ? AND (session_deleted_at IS NULL OR session_deleted_at = 0)", item.WorktreeID).Order("id asc").Find(&sessions).Error; err != nil {
 		return nil, err
 	}
 	for _, session := range sessions {
@@ -57,7 +57,16 @@ func (s *Server) GetAICodingWorktree(ctx context.Context, req *ypb.GetAICodingWo
 	if err != nil {
 		return nil, err
 	}
-	return s.codingWorktreeProto(ctx, item)
+	result, err := s.codingWorktreeProto(ctx, item)
+	if err != nil || result.State != "ready" {
+		return result, err
+	}
+	// Only inspect changes on demand, not for every entry on each list refresh.
+	result.ChangeState, err = coding.WorktreeChangeState(ctx, item.Path)
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 func (s *Server) ListAICodingSessions(ctx context.Context, req *ypb.AICodingWorkspaceRequest) (*ypb.ListAICodingSessionsResponse, error) {
@@ -98,9 +107,9 @@ func (s *Server) ListAICodingBranches(ctx context.Context, req *ypb.AICodingWork
 	return result, nil
 }
 
-// Ready worktrees still used by sessions are removed via DeleteAISession.
+// DeleteAISession only unbinds sessions. Removing the checkout is explicit.
 func (s *Server) DeleteAICodingWorktree(ctx context.Context, req *ypb.DeleteAICodingWorktreeRequest) (*ypb.Empty, error) {
-	if err := yakit.DeleteAICodingWorktree(ctx, s.GetProfileDatabase(), req.GetWorkspaceID(), req.GetWorktreeID()); err != nil {
+	if err := yakit.DeleteAICodingWorktree(ctx, s.GetProfileDatabase(), req); err != nil {
 		return nil, err
 	}
 	return &ypb.Empty{}, nil

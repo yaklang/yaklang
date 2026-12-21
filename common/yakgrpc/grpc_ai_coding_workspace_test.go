@@ -119,6 +119,7 @@ func TestCodingManagedWorktreeRPCOwnershipAndAvailability(t *testing.T) {
 	require.NotEmpty(t, tree.Head)
 	lookup, err := server.GetAICodingWorktree(ctx, &ypb.GetAICodingWorktreeRequest{Path: filepath.Join(tree.Path, "file-not-yet-created")})
 	require.NoError(t, err)
+	require.Equal(t, "clean", lookup.ChangeState)
 	require.Equal(t, tree.ID, lookup.ID)
 	_, err = server.GetAICodingWorktree(ctx, &ypb.GetAICodingWorktreeRequest{WorkspaceID: "another-workspace", WorktreeID: tree.ID})
 	require.Error(t, err)
@@ -153,7 +154,7 @@ func TestCodingManagedWorktreeRPCOwnershipAndAvailability(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestCodingSessionDeletionRemovesExclusiveWorktrees(t *testing.T) {
+func TestCodingSessionDeletionRetainsExclusiveWorktrees(t *testing.T) {
 	for _, deleteAll := range []bool{false, true} {
 		t.Run(fmt.Sprint(deleteAll), func(t *testing.T) {
 			t.Setenv("YAKIT_HOME", t.TempDir())
@@ -188,16 +189,46 @@ func TestCodingSessionDeletionRemovesExclusiveWorktrees(t *testing.T) {
 			require.Equal(t, "other-project-chat", sessions.Data[0].SessionID)
 			trees, err := server.ListAICodingWorktrees(context.Background(), &ypb.AICodingWorkspaceRequest{WorkspaceID: fmt.Sprint(workspace.CreateID)})
 			require.NoError(t, err)
-			require.Empty(t, trees.Data)
-			require.NoDirExists(t, params.CodingWorkingDirectory)
+			require.Len(t, trees.Data, 1)
+			require.Empty(t, trees.Data[0].SessionIDs)
+			require.Empty(t, trees.Data[0].OwnerSessionID)
+			require.Equal(t, "ready", trees.Data[0].State)
+			content, err := os.ReadFile(marker)
+			require.NoError(t, err)
+			require.Equal(t, "keep this work", string(content))
 			require.DirExists(t, root)
 			require.Contains(t, deleted.ExtraMessage, "deleted_coding_sessions=1")
-			require.Contains(t, deleted.ExtraMessage, "deleted_coding_worktrees=1")
+			require.Contains(t, deleted.ExtraMessage, "deleted_coding_worktrees=0")
+			require.Contains(t, deleted.ExtraMessage, "retained_coding_worktrees=1")
 			var count int
 			require.NoError(t, profile.Unscoped().Model(&schema.AICodingSession{}).Where("session_id = ?", "deleted-chat").Count(&count).Error)
 			require.Zero(t, count, "hard delete must not leave a soft-deleted binding")
 			require.NoError(t, profile.Unscoped().Model(&schema.AICodingWorktree{}).Count(&count).Error)
-			require.Zero(t, count)
+			require.Equal(t, 1, count)
+
+			ctx := context.Background()
+			lookup := &ypb.GetAICodingWorktreeRequest{WorkspaceID: trees.Data[0].WorkspaceID, WorktreeID: trees.Data[0].ID}
+			info, err := server.GetAICodingWorktree(ctx, lookup)
+			require.NoError(t, err)
+			require.Equal(t, "dirty", info.ChangeState)
+			require.False(t, info.Locked)
+			req := &ypb.DeleteAICodingWorktreeRequest{WorkspaceID: info.WorkspaceID, WorktreeID: info.ID}
+			_, err = server.DeleteAICodingWorktree(ctx, req)
+			require.ErrorContains(t, err, "local changes")
+			require.FileExists(t, marker)
+			req.DiscardChanges = true
+			require.NoError(t, exec.Command("git", "-C", root, "worktree", "lock", info.Path).Run())
+			locked, err := server.GetAICodingWorktree(ctx, lookup)
+			require.NoError(t, err)
+			require.True(t, locked.Locked)
+			_, err = server.DeleteAICodingWorktree(ctx, req)
+			require.ErrorContains(t, err, "locked")
+			require.FileExists(t, marker)
+			require.NoError(t, exec.Command("git", "-C", root, "worktree", "unlock", info.Path).Run())
+			_, err = server.DeleteAICodingWorktree(ctx, req)
+			require.NoError(t, err)
+			require.NoDirExists(t, info.Path)
+			require.DirExists(t, root)
 		})
 	}
 }
