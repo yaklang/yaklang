@@ -23,7 +23,7 @@ func RecoverWorktree(ctx context.Context, root, destination, commonDir, cwd, com
 			return err
 		}
 	}
-	if err := RemoveWorktree(ctx, root, destination, commonDir); err != nil {
+	if err := RemoveWorktree(ctx, root, destination, commonDir, true); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(destination), 0700); err != nil {
@@ -32,10 +32,23 @@ func RecoverWorktree(ctx context.Context, root, destination, commonDir, cwd, com
 	return CreateWorktree(ctx, root, destination, commit)
 }
 
+// WorktreeChangeState includes untracked and ignored files because removing
+// the checkout would discard those files too.
+func WorktreeChangeState(ctx context.Context, path string) (string, error) {
+	status, err := git(ctx, path, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignored=matching", "--ignore-submodules=none")
+	if err != nil {
+		return "", err
+	}
+	if len(status) > 0 {
+		return "dirty", nil
+	}
+	return "clean", nil
+}
+
 // RemoveWorktree must only receive an owned managed path, checked by the caller.
 // Git unregisters complete checkouts; interrupted creations can leave just a
 // directory or a stale registration, which require targeted cleanup.
-func RemoveWorktree(ctx context.Context, root, destination, commonDir string) error {
+func RemoveWorktree(ctx context.Context, root, destination, commonDir string, discardChanges bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -89,12 +102,18 @@ func RemoveWorktree(ctx context.Context, root, destination, commonDir string) er
 		if tree.Bare || tree.Path == repo.Root {
 			return fmt.Errorf("refusing to remove a source checkout")
 		}
-		// Explicit deletion includes dirty and locked managed checkouts.
-		if _, err := git(ctx, repo.Root, "worktree", "remove", "--force", "--force", "--", destination); err == nil {
+		if tree.Locked {
+			return fmt.Errorf("managed worktree is locked")
+		}
+		args := []string{"worktree", "remove"}
+		if discardChanges {
+			args = append(args, "--force")
+		}
+		if _, err := git(ctx, repo.Root, append(args, "--", destination)...); err == nil {
 			return nil
 		} else if ctx.Err() != nil {
 			return ctx.Err()
-		} else if linkedGitFile {
+		} else if linkedGitFile || !discardChanges {
 			return err
 		}
 		// A crash can leave a registration without its .git backlink. Remove
@@ -102,8 +121,17 @@ func RemoveWorktree(ctx context.Context, root, destination, commonDir string) er
 		if err := os.RemoveAll(destination); err != nil {
 			return err
 		}
-		_, err := git(ctx, repo.Root, "worktree", "remove", "--force", "--force", "--", destination)
+		_, err := git(ctx, repo.Root, "worktree", "remove", "--force", "--", destination)
 		return err
+	}
+	if linkedGitFile {
+		return fmt.Errorf("managed worktree is no longer registered with Git")
+	}
+	if !discardChanges {
+		if err := os.Remove(destination); !os.IsNotExist(err) {
+			return err
+		}
+		return nil
 	}
 	return os.RemoveAll(destination)
 }

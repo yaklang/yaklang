@@ -9,8 +9,26 @@ import (
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/ai/aid/coding"
 	"github.com/yaklang/yaklang/common/consts"
+	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/schema"
+	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
+
+func init() {
+	RegisterPostInitDatabaseFunction(func() error {
+		return migrateCodingWorktreeOwners(consts.GetGormProfileDatabase())
+	}, "migrate-coding-worktree-owners")
+}
+
+// AutoMigrate does not drop the legacy unique index. Multiple retained
+// worktrees must be able to have an empty owner at the same time.
+func migrateCodingWorktreeOwners(db *gorm.DB) error {
+	if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS uix_ai_coding_worktrees_bound_owner
+		ON ai_coding_worktrees(owner_session_id) WHERE owner_session_id <> ''`).Error; err != nil {
+		return err
+	}
+	return db.Exec("DROP INDEX IF EXISTS uix_ai_coding_worktrees_owner_session_id").Error
+}
 
 // Validate the allocation layout and each existing parent before destructive
 // operations. A symlink replacing a bucket must not redirect cleanup elsewhere.
@@ -49,18 +67,48 @@ type CodingCleanupResult struct {
 	RetainedWorktrees int64
 }
 
-func removeCodingWorktreeFiles(ctx context.Context, db *gorm.DB, item *schema.AICodingWorktree) error {
+func removeCodingWorktreeFiles(ctx context.Context, db *gorm.DB, item *schema.AICodingWorktree, discardChanges bool) error {
 	if err := validateManagedWorktreePath(item); err != nil {
 		return err
 	}
+	// Recheck on deletion: the user may have edited or locked the checkout
+	// since opening the confirmation dialog.
+	if _, err := os.Lstat(item.Path); err == nil {
+		live, err := coding.InspectWorktree(ctx, item.Path, item.GitCommonDir, item.Path)
+		if err != nil {
+			if item.State != "failed" && item.State != "creating" {
+				return err
+			}
+		} else if live.Locked {
+			return fmt.Errorf("managed worktree is locked")
+		} else if !discardChanges {
+			state, err := coding.WorktreeChangeState(ctx, item.Path)
+			if err != nil {
+				return err
+			}
+			if state != "clean" {
+				return fmt.Errorf("worktree has local changes; confirm before discarding them")
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
 	// A retry after interruption must finish deletion, never recreate the checkout.
-	if item.State == "ready" {
+	wasReady := item.State == "ready"
+	if wasReady {
 		if err := db.Model(item).Update("state", "deleting").Error; err != nil {
 			return err
 		}
 	}
-	if err := coding.RemoveWorktree(ctx, item.RepositoryRoot, item.Path, item.GitCommonDir); err != nil {
-		if saveErr := db.Model(item).Update("last_error", err.Error()).Error; saveErr != nil {
+	if err := coding.RemoveWorktree(ctx, item.RepositoryRoot, item.Path, item.GitCommonDir, discardChanges); err != nil {
+		updates := map[string]interface{}{"last_error": err.Error()}
+		// Git can refuse removal if files or locks changed after the preflight.
+		if wasReady {
+			if _, inspectErr := coding.InspectWorktree(ctx, item.Path, item.GitCommonDir, item.WorkingDirectory); inspectErr == nil {
+				updates["state"] = "ready"
+			}
+		}
+		if saveErr := db.Model(item).Updates(updates).Error; saveErr != nil {
 			return fmt.Errorf("remove worktree: %v; persist failure: %w", err, saveErr)
 		}
 		return err
@@ -70,11 +118,10 @@ func removeCodingWorktreeFiles(ctx context.Context, db *gorm.DB, item *schema.AI
 	return nil
 }
 
-// DeleteAICodingWorktree cleans up an orphan, a never-started reservation, or an
-// interrupted deletion whose sessions were already quiesced by DeleteAISession.
-// Ready checkouts with live session bindings must be deleted through those
-// sessions, so their runtime and history are stopped/removed together.
-func DeleteAICodingWorktree(ctx context.Context, db *gorm.DB, workspaceID, id string) error {
+// DeleteAICodingWorktree explicitly removes an unbound checkout, a never-started
+// reservation or the remains of an interrupted cleanup.
+func DeleteAICodingWorktree(ctx context.Context, db *gorm.DB, req *ypb.DeleteAICodingWorktreeRequest) error {
+	workspaceID, id := req.GetWorkspaceID(), req.GetWorktreeID()
 	if workspaceID == "" || id == "" {
 		return fmt.Errorf("workspace ID and worktree ID are required")
 	}
@@ -101,7 +148,7 @@ func DeleteAICodingWorktree(ctx context.Context, db *gorm.DB, workspaceID, id st
 	if err := releaseCodingReviewBaselines(ctx, bindings); err != nil {
 		return err
 	}
-	if err := removeCodingWorktreeFiles(ctx, db, item); err != nil {
+	if err := removeCodingWorktreeFiles(ctx, db, item, req.GetDiscardChanges()); err != nil {
 		return err
 	}
 	tx := db.Begin()
@@ -125,9 +172,8 @@ func DeleteAICodingWorktree(ctx context.Context, db *gorm.DB, workspaceID, id st
 	return tx.Commit().Error
 }
 
-// DeleteCodingSessions wraps project-history deletion. Disk failures leave the
-// history and profile bindings available for retry. Callers must first quiesce
-// the selected sessions. Bindings in other project DBs count as live references.
+// DeleteCodingSessions unbinds sessions only after their history was deleted.
+// A managed checkout outlives its last session, including when clearing all history.
 func DeleteCodingSessions(ctx context.Context, db *gorm.DB, sessionIDs []string, deleteHistory func() error) (CodingCleanupResult, error) {
 	result := CodingCleanupResult{}
 	codingLifecycleMu.Lock()
@@ -138,42 +184,6 @@ func DeleteCodingSessions(ctx context.Context, db *gorm.DB, sessionIDs []string,
 	var bindings []*schema.AICodingSession
 	if err := db.Where("session_id IN (?)", sessionIDs).Find(&bindings).Error; err != nil {
 		return result, err
-	}
-	worktrees := make(map[string]bool)
-	var removed []*schema.AICodingWorktree
-	retained := make(map[string]string)
-	for _, binding := range bindings {
-		if binding.WorktreeID == "" || worktrees[binding.WorktreeID] {
-			continue
-		}
-		worktrees[binding.WorktreeID] = true
-		var remaining int
-		if err := db.Model(&schema.AICodingSession{}).
-			Where("worktree_id = ? AND session_id NOT IN (?) AND (session_deleted_at IS NULL OR session_deleted_at = 0)", binding.WorktreeID, sessionIDs).
-			Count(&remaining).Error; err != nil {
-			return result, err
-		}
-		if remaining > 0 {
-			var next schema.AICodingSession
-			if err := db.Where("worktree_id = ? AND session_id NOT IN (?) AND (session_deleted_at IS NULL OR session_deleted_at = 0)", binding.WorktreeID, sessionIDs).
-				Order("id asc").First(&next).Error; err != nil {
-				return result, err
-			}
-			retained[binding.WorktreeID] = next.SessionID
-			result.RetainedWorktrees++
-			continue
-		}
-		item, err := GetAICodingWorktree(db, binding.WorkspaceID, binding.WorktreeID, "")
-		if gorm.IsRecordNotFoundError(err) {
-			continue
-		}
-		if err != nil {
-			return result, err
-		}
-		if err := removeCodingWorktreeFiles(ctx, db, item); err != nil {
-			return result, err
-		}
-		removed = append(removed, item)
 	}
 	if err := deleteHistory(); err != nil {
 		return result, err
@@ -191,21 +201,32 @@ func DeleteCodingSessions(ctx context.Context, db *gorm.DB, sessionIDs []string,
 		return result, deleted.Error
 	}
 	result.DeletedSessions = deleted.RowsAffected
-	for id, owner := range retained {
+	retained := make(map[string]bool)
+	for _, binding := range bindings {
+		id := binding.WorktreeID
+		if id == "" || retained[id] {
+			continue
+		}
+		retained[id] = true
+		// Profile bindings include surviving sessions from other project databases.
+		var next schema.AICodingSession
+		err := tx.Select("session_id").Where("worktree_id = ? AND (session_deleted_at IS NULL OR session_deleted_at = 0)", id).
+			Order("id asc").First(&next).Error
+		if err != nil && !gorm.IsRecordNotFoundError(err) {
+			return result, err
+		}
 		if err := tx.Model(&schema.AICodingWorktree{}).Where("worktree_id = ? AND owner_session_id IN (?)", id, sessionIDs).
-			Update("owner_session_id", owner).Error; err != nil {
+			Update("owner_session_id", next.SessionID).Error; err != nil {
 			return result, err
 		}
 	}
-	for _, item := range removed {
-		// Also discard any legacy tombstones referring to the deleted checkout.
-		if err := tx.Unscoped().Where("worktree_id = ?", item.WorktreeID).Delete(&schema.AICodingSession{}).Error; err != nil {
-			return result, err
-		}
-		if err := tx.Unscoped().Delete(item).Error; err != nil {
-			return result, err
-		}
-		result.DeletedWorktrees++
+	if err := tx.Commit().Error; err != nil {
+		return CodingCleanupResult{}, err
 	}
-	return result, tx.Commit().Error
+	result.RetainedWorktrees = int64(len(retained))
+	// Only session-private review refs can be released. Never clean the checkout.
+	if err := releaseCodingReviewBaselines(ctx, bindings); err != nil {
+		log.Warnf("release deleted sessions' coding review refs: %v", err)
+	}
+	return result, nil
 }

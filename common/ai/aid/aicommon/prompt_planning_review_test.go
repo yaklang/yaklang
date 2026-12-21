@@ -85,10 +85,23 @@ func TestPlanningReviewPromptCacheBoundaries(t *testing.T) {
 				cfg := &Config{AgentMode: mode, Workdir: "/artifacts", Language: "zh",
 					Coding: CodingConfig{PrimaryProjectDir: "/checkout"}}
 				sections := func(summary string) map[string][]*aiprojection.Chunk {
+					t.Helper()
 					prompt, err := build(cfg, aitool.InvokeParams{"short_summary": summary})
 					require.NoError(t, err)
 					chunks := promptBuilderChunksBySection(t, prompt)
 					require.Empty(t, chunks[aiprojection.SectionRaw])
+					require.Len(t, chunks[aiprojection.SectionDynamic], 1)
+					require.Contains(t, chunks[aiprojection.SectionDynamic][0].Content, summary)
+					if mode == ypb.AgentModeCoding {
+						require.Len(t, chunks[aiprojection.SectionSemiDynamic1], 1)
+						environment := chunks[aiprojection.SectionSemiDynamic1][0].Content
+						require.Contains(t, environment, cfg.Coding.PrimaryProjectDir)
+						require.Contains(t, environment, cfg.Workdir)
+					} else {
+						// Security reviews do not inject either path from this config.
+						require.NotContains(t, prompt, cfg.Coding.PrimaryProjectDir)
+						require.NotContains(t, prompt, cfg.Workdir)
+					}
 					return chunks
 				}
 				first, second := sections("first result"), sections("second result")
@@ -102,7 +115,11 @@ func TestPlanningReviewPromptCacheBoundaries(t *testing.T) {
 				third := sections("second result")
 				require.Equal(t, second[aiprojection.SectionHighStatic], third[aiprojection.SectionHighStatic])
 				require.Equal(t, second[aiprojection.SectionSemiDynamic2], third[aiprojection.SectionSemiDynamic2])
-				require.NotEqual(t, second[aiprojection.SectionSemiDynamic1], third[aiprojection.SectionSemiDynamic1])
+				if mode == ypb.AgentModeCoding {
+					require.NotEqual(t, second[aiprojection.SectionSemiDynamic1], third[aiprojection.SectionSemiDynamic1])
+				} else {
+					require.Equal(t, second[aiprojection.SectionSemiDynamic1], third[aiprojection.SectionSemiDynamic1])
+				}
 			})
 		}
 	}
