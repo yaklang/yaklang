@@ -28,7 +28,9 @@ type instruction struct {
 	// pstate marks an MSR-immediate form decoded locally.
 	pstate bool
 	// cssc marks an ARMv8.9 FEAT_CSSC scalar instruction decoded locally.
-	cssc      *csscInst
+	cssc *csscInst
+	// extVec marks an ARMv8/v9 SVE/SVE2, SME, or newer SIMD instruction decoded locally.
+	extVec    *extVecInst
 	immediate uint32
 }
 
@@ -115,6 +117,11 @@ func decode(ctx context.Context, request core.ParseRequest, diagnostics *diagnos
 		}
 		inst, err := arm64asm.Decode(code)
 		if err != nil {
+			if ev, ok := decodeSVESME(raw, address); ok {
+				result = append(result, ev)
+				address += 4
+				continue
+			}
 			// UDF #imm16, padding and jump tables reach the decoder as this
 			// shape. They are data inside __text, not code, so they stay silent.
 			result = append(result, instruction{address: address, raw: raw, size: 4, undefined: true, immediate: raw & 0xffff})

@@ -295,6 +295,168 @@ func vectorName(mapID int, opcode, pp int, w bool, evex bool) string {
 			return name
 		}
 	}
+	ppSuffix := func(ps, pd, ss, sd string) string {
+		switch pp {
+		case 0:
+			return ps
+		case 1:
+			return pd
+		case 2:
+			return ss
+		default:
+			return sd
+		}
+	}
+	switch mapID {
+	case 1:
+		switch opcode {
+		case 0x10, 0x11:
+			return ppSuffix("vmovups", "vmovupd", "vmovss", "vmovsd")
+		case 0x28, 0x29:
+			return ppSuffix("vmovaps", "vmovapd", "vmovaps", "vmovapd")
+		case 0x2a:
+			return ppSuffix("vcvtpi2ps", "vcvtpi2pd", "vcvtsi2ss", "vcvtsi2sd")
+		case 0x2c:
+			return ppSuffix("vcvttps2pi", "vcvttpd2pi", "vcvttss2si", "vcvttsd2si")
+		case 0x2d:
+			return ppSuffix("vcvtps2pi", "vcvtpd2pi", "vcvtss2si", "vcvtsd2si")
+		case 0x54:
+			return ppSuffix("vandps", "vandpd", "vandps", "vandpd")
+		case 0x55:
+			return ppSuffix("vandnps", "vandnpd", "vandnps", "vandnpd")
+		case 0x56:
+			return ppSuffix("vorps", "vorpd", "vorps", "vorpd")
+		case 0x57:
+			return ppSuffix("vxorps", "vxorpd", "vxorps", "vxorpd")
+		case 0x58:
+			return ppSuffix("vaddps", "vaddpd", "vaddss", "vaddsd")
+		case 0x59:
+			return ppSuffix("vmulps", "vmulpd", "vmulss", "vmulsd")
+		case 0x5a:
+			return ppSuffix("vcvtps2pd", "vcvtpd2ps", "vcvtss2sd", "vcvtsd2ss")
+		case 0x5b:
+			return ppSuffix("vcvtdq2ps", "vcvtps2dq", "vcvttps2dq", "vcvtdq2ps")
+		case 0x5c:
+			return ppSuffix("vsubps", "vsubpd", "vsubss", "vsubsd")
+		case 0x5e:
+			return ppSuffix("vdivps", "vdivpd", "vdivss", "vdivsd")
+		case 0x70:
+			switch pp {
+			case 1:
+				return "vpshufd"
+			case 2:
+				return "vpshufhw"
+			case 3:
+				return "vpshuflw"
+			}
+		case 0x74:
+			return "vpcmpeqb"
+		case 0x75:
+			return "vpcmpeqw"
+		case 0x76:
+			return "vpcmpeqd"
+		case 0x90, 0x91, 0x92, 0x93, 0x98, 0x99:
+			switch pp {
+			case 0:
+				if w {
+					return "kmovq"
+				}
+				return "kmovw"
+			case 1:
+				if w {
+					return "kmovd"
+				}
+				return "kmovb"
+			case 2:
+				if w {
+					return "kmovd"
+				}
+				return "kmovb"
+			case 3:
+				if w {
+					return "kmovq"
+				}
+				return "kmovd"
+			}
+		case 0xc2:
+			return ppSuffix("vcmpps", "vcmppd", "vcmpss", "vcmpsd")
+		case 0xc6:
+			return ppSuffix("vshufps", "vshufpd", "vshufps", "vshufpd")
+		case 0xd4:
+			return "vpaddq"
+		case 0xd5:
+			return "vpmullw"
+		case 0xdb:
+			return "vpand"
+		case 0xe6:
+			return ppSuffix("vcvtdq2pd", "vcvttpd2dq", "vcvtdq2pd", "vcvtpd2dq")
+		case 0xeb:
+			return "vpor"
+		case 0xef:
+			return "vpxor"
+		case 0xf4:
+			return "vpmuludq"
+		case 0xf8:
+			return "vpsubb"
+		case 0xf9:
+			return "vpsubw"
+		case 0xfa:
+			return "vpsubd"
+		case 0xfb:
+			return "vpsubq"
+		case 0xfc:
+			return "vpaddb"
+		case 0xfd:
+			return "vpaddw"
+		case 0xfe:
+			return "vpaddd"
+		}
+	case 2:
+		if pp == 1 {
+			switch opcode {
+			case 0x00:
+				return "vpshufb"
+			case 0x18:
+				return "vbroadcastss"
+			case 0x19:
+				return "vbroadcastsd"
+			case 0x20:
+				return "vpmovsxbw"
+			case 0x21:
+				return "vpmovsxbd"
+			case 0x22:
+				return "vpmovsxbq"
+			case 0x23:
+				return "vpmovsxwd"
+			case 0x24:
+				return "vpmovsxwq"
+			case 0x25:
+				return "vpmovsxdq"
+			case 0x30:
+				return "vpmovzxbw"
+			case 0x31:
+				return "vpmovzxbd"
+			case 0x32:
+				return "vpmovzxbq"
+			case 0x33:
+				return "vpmovzxwd"
+			case 0x34:
+				return "vpmovzxwq"
+			case 0x35:
+				return "vpmovzxdq"
+			case 0x40:
+				return "vpmulld"
+			case 0x58:
+				return "vpbroadcastd"
+			case 0x59:
+				return "vpbroadcastq"
+			case 0x78:
+				return "vpbroadcastb"
+			case 0x79:
+				return "vpbroadcastw"
+			}
+		}
+	}
 	return fmt.Sprintf("vex.%d.%02x", mapID, opcode)
 }
 

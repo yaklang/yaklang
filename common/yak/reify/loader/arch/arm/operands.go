@@ -435,22 +435,26 @@ func (l *lifter) shift(ins instruction) {
 // intrinsicValue lifts an operation whose exact data layout is not modeled but
 // whose result is a plain value, for example CLZ or REV.
 func (l *lifter) intrinsicValue(ins instruction, name string) {
-	args := args(ins)
-	if len(args) != 2 {
+	a := args(ins)
+	if len(a) != 2 && len(a) != 3 {
 		l.unsupported(ins)
 		return
 	}
-	destination, _, ok := argRegister(args[0])
+	destination, _, ok := argRegister(a[0])
 	if !ok {
 		l.unsupported(ins)
 		return
 	}
-	value, ok := l.source(ins, args[1], 32)
-	if !ok {
-		l.unsupported(ins)
-		return
+	operands := []core.Operand{symbolOperand(name)}
+	for _, arg := range a[1:] {
+		value, ok := l.source(ins, arg, 32)
+		if !ok {
+			l.unsupported(ins)
+			return
+		}
+		operands = append(operands, l.value(value))
 	}
-	result := l.operation(ins, core.OpIntrinsic, []core.Operand{symbolOperand(name), l.value(value)}, 32, core.EffectNone)
+	result := l.operation(ins, core.OpIntrinsic, operands, 32, core.EffectNone)
 	l.writeRegister(ins.address, destination, 32, result)
 }
 

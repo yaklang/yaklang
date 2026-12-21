@@ -84,6 +84,7 @@ const (
 	kindCall
 	kindCallI
 	kindBranch
+	kindIntrinsic
 )
 
 type decodedInsn struct {
@@ -246,15 +247,62 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 			d.kind, d.mnemonic, d.src1 = kindJI, "ji", aReg(lo)
 			d.text = fmt.Sprintf("ji %s", d.src1)
 			return d, nil
-		case 0x6e:
-			target := addr + uint64(hi)*2
-			d.kind, d.mnemonic, d.src1, d.cond, d.target = kindBranch, "jz", dReg(lo), irbuild.CmpEQ, target
+		case 0x10: // addsc.a a[lo], a[hi], d15, #0
+			d.kind, d.mnemonic, d.dst, d.src1, d.src2 = kindIntrinsic, "addsc.a", aReg(lo), aReg(hi), "d15"
+			d.text = fmt.Sprintf("addsc.a %s, %s, d15, 0", d.dst, d.src1)
+			return d, nil
+		case 0x90: // addsc.a a[lo], a[hi], d15, #2
+			d.kind, d.mnemonic, d.dst, d.src1, d.src2 = kindIntrinsic, "addsc.a", aReg(lo), aReg(hi), "d15"
+			d.text = fmt.Sprintf("addsc.a %s, %s, d15, 2", d.dst, d.src1)
+			return d, nil
+		case 0x96: // or d15, #u8
+			d.kind, d.mnemonic, d.dst, d.src1, d.imm = kindIntrinsic, "or", "d15", "d15", int64(b1)
+			d.text = fmt.Sprintf("or d15, %d", d.imm)
+			return d, nil
+		case 0xa0: // mov.a a[lo], #hi
+			d.kind, d.mnemonic, d.dst, d.imm = kindMovI, "mov.a", aReg(lo), int64(hi)
+			d.text = fmt.Sprintf("mov.a %s, %d", d.dst, d.imm)
+			return d, nil
+		case 0x3e: // jeq d15, d[hi], lo*2
+			target := addr + uint64(lo)*2
+			d.kind, d.mnemonic, d.src1, d.src2, d.cond, d.target = kindBranch, "jeq", "d15", dReg(hi), irbuild.CmpEQ, target
+			d.text = fmt.Sprintf("jeq d15, %s, 0x%x", d.src2, target)
+			return d, nil
+		case 0x5e: // jne d15, #hi, lo*2
+			target := addr + uint64(lo)*2
+			d.kind, d.mnemonic, d.src1, d.imm, d.cond, d.target = kindBranch, "jne", "d15", int64(hi), irbuild.CmpNE, target
+			d.text = fmt.Sprintf("jne d15, %d, 0x%x", hi, target)
+			return d, nil
+		case 0x7e: // jne d15, d[hi], lo*2
+			target := addr + uint64(lo)*2
+			d.kind, d.mnemonic, d.src1, d.src2, d.cond, d.target = kindBranch, "jne", "d15", dReg(hi), irbuild.CmpNE, target
+			d.text = fmt.Sprintf("jne d15, %s, 0x%x", d.src2, target)
+			return d, nil
+		case 0x76: // jz d[hi], lo*2
+			target := addr + uint64(lo)*2
+			d.kind, d.mnemonic, d.src1, d.cond, d.target = kindBranch, "jz", dReg(hi), irbuild.CmpEQ, target
 			d.text = fmt.Sprintf("jz %s, 0x%x", d.src1, target)
 			return d, nil
-		case 0xee:
-			target := addr + uint64(hi)*2
-			d.kind, d.mnemonic, d.src1, d.cond, d.target = kindBranch, "jnz", dReg(lo), irbuild.CmpNE, target
+		case 0xf6: // jnz d[hi], lo*2
+			target := addr + uint64(lo)*2
+			d.kind, d.mnemonic, d.src1, d.cond, d.target = kindBranch, "jnz", dReg(hi), irbuild.CmpNE, target
 			d.text = fmt.Sprintf("jnz %s, 0x%x", d.src1, target)
+			return d, nil
+		case 0xfc: // loop a[hi], disp4n
+			off := int64(lo-16) * 2
+			target := uint64(int64(addr) + off)
+			d.kind, d.mnemonic, d.src1, d.cond, d.target = kindBranch, "loop", aReg(hi), irbuild.CmpNE, target
+			d.text = fmt.Sprintf("loop %s, 0x%x", d.src1, target)
+			return d, nil
+		case 0x6e: // jz d15, disp8 (SB)
+			target := uint64(int64(addr) + irbuild.SignExtend(uint64(b1), 8)*2)
+			d.kind, d.mnemonic, d.src1, d.cond, d.target = kindBranch, "jz", "d15", irbuild.CmpEQ, target
+			d.text = fmt.Sprintf("jz d15, 0x%x", target)
+			return d, nil
+		case 0xee: // jnz d15, disp8 (SB)
+			target := uint64(int64(addr) + irbuild.SignExtend(uint64(b1), 8)*2)
+			d.kind, d.mnemonic, d.src1, d.cond, d.target = kindBranch, "jnz", "d15", irbuild.CmpNE, target
+			d.text = fmt.Sprintf("jnz d15, 0x%x", target)
 			return d, nil
 		}
 		return decodedInsn{addr: addr, size: 2, raw: raw, kind: kindInvalid, mnemonic: "unknown16", text: fmt.Sprintf(".short 0x%04x", binary.LittleEndian.Uint16(raw))}, nil
@@ -302,6 +350,14 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 	case 0x0f:
 		op2 := (w >> 20) & 0xff
 		switch op2 {
+		case 0x00:
+			d.kind, d.mnemonic, d.dst, d.src1, d.src2 = kindIntrinsic, "sh", dReg(dst), dReg(s1), dReg(s2)
+			d.text = fmt.Sprintf("sh %s, %s, %s", d.dst, d.src1, d.src2)
+			return d, nil
+		case 0x01:
+			d.kind, d.mnemonic, d.dst, d.src1, d.src2 = kindIntrinsic, "sha", dReg(dst), dReg(s1), dReg(s2)
+			d.text = fmt.Sprintf("sha %s, %s, %s", d.dst, d.src1, d.src2)
+			return d, nil
 		case 0x08:
 			d.kind, d.mnemonic, d.dst, d.src1, d.src2 = kindAnd, "and", dReg(dst), dReg(s1), dReg(s2)
 			d.text = fmt.Sprintf("and %s, %s, %s", d.dst, d.src1, d.src2)
@@ -315,6 +371,65 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 			d.text = fmt.Sprintf("xor %s, %s, %s", d.dst, d.src1, d.src2)
 			return d, nil
 		}
+	case 0x8f: // RC format: sh/sha/and/or/xor dC, dA, const9
+		op2 := (w >> 21) & 0x7f
+		const9 := int64((w >> 12) & 0x1ff)
+		var mn string
+		switch op2 {
+		case 0x00:
+			mn, const9 = "sh", irbuild.SignExtend(uint64(const9), 9)
+		case 0x01:
+			mn, const9 = "sha", irbuild.SignExtend(uint64(const9), 9)
+		case 0x08:
+			mn = "and"
+		case 0x0a:
+			mn = "or"
+		case 0x0c:
+			mn = "xor"
+		}
+		if mn != "" {
+			d.kind, d.mnemonic, d.dst, d.src1, d.imm = kindIntrinsic, mn, dReg(dst), dReg(s1), const9
+			d.text = fmt.Sprintf("%s %s, %s, %d", mn, d.dst, d.src1, const9)
+			return d, nil
+		}
+	case 0x53: // RC format: mul dC, dA, const9
+		const9 := irbuild.SignExtend(uint64((w>>12)&0x1ff), 9)
+		d.kind, d.mnemonic, d.dst, d.src1, d.imm = kindIntrinsic, "mul", dReg(dst), dReg(s1), const9
+		d.text = fmt.Sprintf("mul %s, %s, %d", d.dst, d.src1, const9)
+		return d, nil
+	case 0x37, 0xb7: // extr / extr.u / insert
+		op2 := (w >> 21) & 0x3
+		mn := "insert"
+		if op1 == 0x37 {
+			switch op2 {
+			case 0x1:
+				mn = "extr.u"
+			case 0x2:
+				mn = "extr"
+			}
+		}
+		d.kind, d.mnemonic, d.dst, d.src1, d.src2 = kindIntrinsic, mn, dReg(dst), dReg(s1), dReg(s2)
+		d.text = fmt.Sprintf("%s %s, %s, %s", mn, d.dst, d.src1, d.src2)
+		return d, nil
+	case 0x4b: // FPU conversions/arith (itof/ftoi/etc.)
+		op2 := (w >> 20) & 0xff
+		mn := "itof"
+		switch op2 {
+		case 0x10:
+			mn = "ftoi"
+		case 0x14:
+			mn = "itof"
+		case 0x16:
+			mn = "utof"
+		}
+		d.kind, d.mnemonic, d.dst, d.src1 = kindIntrinsic, mn, dReg(dst), dReg(s1)
+		d.text = fmt.Sprintf("%s %s, %s", mn, d.dst, d.src1)
+		return d, nil
+	case 0x9b: // addih dC, dA, const16
+		imm16 := int64(((w >> 12) & 0xffff) << 16)
+		d.kind, d.mnemonic, d.dst, d.src1, d.imm = kindAddI, "addih", dReg(dst), dReg(s1), imm16
+		d.text = fmt.Sprintf("addih %s, %s, 0x%x", d.dst, d.src1, (w>>12)&0xffff)
+		return d, nil
 	case 0x73:
 		if ((w >> 20) & 0xff) == 0x0a {
 			d.kind, d.mnemonic, d.dst, d.src1, d.src2 = kindMul, "mul", dReg(dst), dReg(s1), dReg(s2)
@@ -348,10 +463,76 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 		d.kind, d.mnemonic, d.dst, d.imm = kindMovI, "movh.a", aReg(dst), imm16
 		d.text = fmt.Sprintf("movh.a %s, 0x%x", d.dst, (w>>12)&0xffff)
 		return d, nil
-	case 0xc5: // lea aC, [aB]off16
-		off16 := irbuild.SignExtend(uint64((w>>12)&0xffff), 16)
-		d.kind, d.mnemonic, d.dst, d.src1, d.imm = kindLea, "lea", aReg(dst), aReg(s1), off16
+	case 0xc5, 0xd9: // lea aC, [aB]off16 (ABS/BOL)
+		off16 := decodeBOLOff16(w)
+		if op1 == 0xc5 {
+			off16 = irbuild.SignExtend(uint64((w>>12)&0xffff), 16)
+		}
+		d.kind, d.mnemonic, d.dst, d.src1, d.imm = kindLea, "lea", aReg(s1), aReg(s2), off16
+		if op1 == 0xc5 {
+			d.dst, d.src1 = aReg(dst), aReg(s1)
+		}
 		d.text = fmt.Sprintf("lea %s, [%s]%d", d.dst, d.src1, off16)
+		return d, nil
+	case 0x49: // lea BO
+		off10 := irbuild.SignExtend(uint64(((w>>16)&0x3f)|(((w>>28)&0xf)<<6)), 10)
+		d.kind, d.mnemonic, d.dst, d.src1, d.imm = kindLea, "lea", aReg(s1), aReg(s2), off10
+		d.text = fmt.Sprintf("lea %s, [%s]%d", d.dst, d.src1, off10)
+		return d, nil
+	case 0x09: // BO loads: ld.b/bu/h/hu/w/a
+		off10 := irbuild.SignExtend(uint64(((w>>16)&0x3f)|(((w>>28)&0xf)<<6)), 10)
+		op2 := (w >> 22) & 0x3f
+		mn, width := "ld.w", uint16(32)
+		regDst := dReg(s1)
+		switch op2 {
+		case 0x00:
+			mn, width = "ld.b", 8
+		case 0x01:
+			mn, width = "ld.bu", 8
+		case 0x02:
+			mn, width = "ld.h", 16
+		case 0x03:
+			mn, width = "ld.hu", 16
+		case 0x04:
+			mn, width = "ld.w", 32
+		case 0x06:
+			mn, width, regDst = "ld.a", 32, aReg(s1)
+		}
+		d.kind, d.mnemonic, d.dst, d.src1, d.imm, d.width = kindLoad, mn, regDst, aReg(s2), off10, width
+		d.text = fmt.Sprintf("%s %s, [%s]%d", mn, d.dst, d.src1, off10)
+		return d, nil
+	case 0x89: // BO stores: st.b/h/w/a
+		off10 := irbuild.SignExtend(uint64(((w>>16)&0x3f)|(((w>>28)&0xf)<<6)), 10)
+		op2 := (w >> 22) & 0x3f
+		mn, width := "st.w", uint16(32)
+		regSrc := dReg(s1)
+		switch op2 {
+		case 0x00:
+			mn, width = "st.b", 8
+		case 0x02:
+			mn, width = "st.h", 16
+		case 0x04:
+			mn, width = "st.w", 32
+		case 0x06:
+			mn, width, regSrc = "st.a", 32, aReg(s1)
+		}
+		d.kind, d.mnemonic, d.src1, d.src2, d.imm, d.width = kindStore, mn, aReg(s2), regSrc, off10, width
+		d.text = fmt.Sprintf("%s [%s]%d, %s", mn, d.src1, off10, d.src2)
+		return d, nil
+	case 0x39: // ld.bu BOL
+		off16 := decodeBOLOff16(w)
+		d.kind, d.mnemonic, d.dst, d.src1, d.imm, d.width = kindLoad, "ld.bu", dReg(s1), aReg(s2), off16, 8
+		d.text = fmt.Sprintf("ld.bu %s, [%s]%d", d.dst, d.src1, off16)
+		return d, nil
+	case 0x85: // ABS load ld.a/ld.w
+		addr18 := uint64(((w >> 16) & 0x3f) | (((w >> 28) & 0xf) << 6) | (((w >> 22) & 0x3) << 10) | (((w >> 12) & 0xf) << 14))
+		op2 := (w >> 26) & 3
+		mn, regDst := "ld.w", dReg(s1)
+		if op2 == 0 && ((w>>24)&3) == 0 {
+			mn, regDst = "ld.a", aReg(s1)
+		}
+		d.kind, d.mnemonic, d.dst, d.imm, d.width = kindIntrinsic, mn, regDst, int64(addr18), 32
+		d.text = fmt.Sprintf("%s %s, 0x%x", mn, regDst, addr18)
 		return d, nil
 	case 0x19: // ld.w dA, [aB]off16 (BOL)
 		off16 := decodeBOLOff16(w)
@@ -400,16 +581,67 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 		}
 		d.text = fmt.Sprintf("%s %s, %s, 0x%x", d.mnemonic, d.src1, d.src2, target)
 		return d, nil
-	case 0x3f: // jlt / jge dA, dB, disp15
+	case 0x3f: // jlt / jlt.u dA, dB, disp15
 		disp := irbuild.SignExtend(uint64((w>>16)&0x7fff), 15)
 		target := uint64(int64(addr) + disp*2)
 		d.kind, d.src1, d.src2, d.target = kindBranch, dReg(s1), dReg(s2), target
 		if (w >> 31) == 0 {
 			d.mnemonic, d.cond = "jlt", irbuild.CmpSLT
 		} else {
-			d.mnemonic, d.cond = "jge", irbuild.CmpSGE
+			d.mnemonic, d.cond = "jlt.u", irbuild.CmpULT
 		}
 		d.text = fmt.Sprintf("%s %s, %s, 0x%x", d.mnemonic, d.src1, d.src2, target)
+		return d, nil
+	case 0x7f: // jge / jge.u dA, dB, disp15
+		disp := irbuild.SignExtend(uint64((w>>16)&0x7fff), 15)
+		target := uint64(int64(addr) + disp*2)
+		d.kind, d.src1, d.src2, d.target = kindBranch, dReg(s1), dReg(s2), target
+		if (w >> 31) == 0 {
+			d.mnemonic, d.cond = "jge", irbuild.CmpSGE
+		} else {
+			d.mnemonic, d.cond = "jge.u", irbuild.CmpUGE
+		}
+		d.text = fmt.Sprintf("%s %s, %s, 0x%x", d.mnemonic, d.src1, d.src2, target)
+		return d, nil
+	case 0xdf: // jeq / jne dA, const4, disp15
+		disp := irbuild.SignExtend(uint64((w>>16)&0x7fff), 15)
+		target := uint64(int64(addr) + disp*2)
+		d.kind, d.src1, d.imm, d.target = kindBranch, dReg(s1), irbuild.SignExtend(uint64(s2), 4), target
+		if (w >> 31) == 0 {
+			d.mnemonic, d.cond = "jeq", irbuild.CmpEQ
+		} else {
+			d.mnemonic, d.cond = "jne", irbuild.CmpNE
+		}
+		d.text = fmt.Sprintf("%s %s, %d, 0x%x", d.mnemonic, d.src1, d.imm, target)
+		return d, nil
+	case 0xbf: // jlt.u / jge.u dA, const4, disp15
+		disp := irbuild.SignExtend(uint64((w>>16)&0x7fff), 15)
+		target := uint64(int64(addr) + disp*2)
+		d.kind, d.src1, d.imm, d.target = kindBranch, dReg(s1), int64(s2), target
+		if (w >> 31) == 0 {
+			d.mnemonic, d.cond = "jlt.u", irbuild.CmpULT
+		} else {
+			d.mnemonic, d.cond = "jge.u", irbuild.CmpUGE
+		}
+		d.text = fmt.Sprintf("%s %s, %d, 0x%x", d.mnemonic, d.src1, d.imm, target)
+		return d, nil
+	case 0x6f: // jz.t / jnz.t dA, bit, disp15
+		disp := irbuild.SignExtend(uint64((w>>16)&0x7fff), 15)
+		target := uint64(int64(addr) + disp*2)
+		bit := ((w >> 11) & 1) | ((w >> 12) & 0x1e)
+		d.kind, d.src1, d.imm, d.target = kindBranch, dReg(s1), int64(bit), target
+		if (w >> 31) == 0 {
+			d.mnemonic, d.cond = "jz.t", irbuild.CmpEQ
+		} else {
+			d.mnemonic, d.cond = "jnz.t", irbuild.CmpNE
+		}
+		d.text = fmt.Sprintf("%s %s, %d, 0x%x", d.mnemonic, d.src1, bit, target)
+		return d, nil
+	case 0xfd: // loop aB, disp15
+		disp := irbuild.SignExtend(uint64((w>>16)&0x7fff), 15)
+		target := uint64(int64(addr) + disp*2)
+		d.kind, d.mnemonic, d.src1, d.cond, d.target = kindBranch, "loop", aReg(s2), irbuild.CmpNE, target
+		d.text = fmt.Sprintf("loop %s, 0x%x", d.src1, target)
 		return d, nil
 	}
 	return decodedInsn{addr: addr, size: 4, raw: raw, kind: kindInvalid, mnemonic: "unknown32", text: fmt.Sprintf(".word 0x%08x", w)}, nil
@@ -590,9 +822,13 @@ func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.Parse
 				}
 			case kindBranch:
 				lhs := b.ReadReg(ins.src1, 32)
-				rhs := b.Const(0, 32)
+				rhs := b.ConstInt(ins.imm)
 				if ins.src2 != "" {
 					rhs = b.ReadReg(ins.src2, 32)
+				}
+				if ins.mnemonic == "jz.t" || ins.mnemonic == "jnz.t" {
+					lhs = b.Bin(core.OpAnd, b.Bin(core.OpLShr, lhs, b.ConstInt(ins.imm&31)), b.Const(1, 32))
+					rhs = b.Const(0, 32)
 				}
 				cond := b.Compare(ins.cond, lhs, rhs)
 				trueID, hasTrue := blockIDs[ins.target]
@@ -604,6 +840,25 @@ func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.Parse
 					b.Jump(falseID)
 				} else {
 					b.Trap("tricore.bad-branch")
+				}
+			case kindIntrinsic:
+				var args []core.Value
+				if ins.src1 != "" {
+					args = append(args, b.ReadReg(ins.src1, 32))
+				}
+				if ins.src2 != "" {
+					args = append(args, b.ReadReg(ins.src2, 32))
+				} else if ins.imm != 0 {
+					args = append(args, b.ConstInt(ins.imm))
+				}
+				eff := core.EffectNone
+				if ins.src1 == "" && (ins.mnemonic == "ld.a" || ins.mnemonic == "ld.w") {
+					eff = core.EffectReadMemory
+				}
+				if ins.dst != "" {
+					b.WriteReg(ins.dst, b.Intrinsic("tricore."+ins.mnemonic, args, 32, eff))
+				} else {
+					_ = b.Intrinsic("tricore."+ins.mnemonic, args, 0, eff)
 				}
 			default:
 				b.Trap("tricore.unsupported")

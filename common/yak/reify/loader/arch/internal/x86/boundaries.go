@@ -640,14 +640,14 @@ func (s *boundaryScanner) addTailScan() error {
 				}
 			}
 			funcEnd := function.Address + function.Size
+			if funcEnd < function.Address || funcEnd > end {
+				funcEnd = end
+			}
 			if next := index + 1; next < len(covered) {
 				nextAddress := covered[next].Address
 				if nextAddress > function.Address && nextAddress < end && nextAddress < funcEnd {
 					funcEnd = nextAddress
 				}
-			}
-			if funcEnd > end {
-				funcEnd = end
 			}
 			if funcEnd > cursor {
 				cursor = funcEnd
@@ -655,7 +655,7 @@ func (s *boundaryScanner) addTailScan() error {
 			// A scan-discovered function at the end of a region may have
 			// a following prologue but no next known boundary. Rescan from
 			// its start so the prologue fallback can see that neighbor.
-			if function.Source == core.BoundaryScan && function.Address+function.Size >= end {
+			if function.Source == core.BoundaryScan && funcEnd >= end {
 				if err := s.scanGap(&region, function.Address, end); err != nil {
 					return err
 				}

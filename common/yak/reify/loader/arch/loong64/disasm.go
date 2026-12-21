@@ -55,6 +55,9 @@ func mnemonic(ins instruction) string {
 	if ins.undefined {
 		return fmt.Sprintf(".word 0x%08x", ins.raw)
 	}
+	if ins.ext != nil {
+		return ins.ext.text
+	}
 	return strings.TrimSpace(ins.inst.String())
 }
 

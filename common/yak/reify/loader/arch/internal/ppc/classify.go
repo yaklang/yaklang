@@ -112,8 +112,12 @@ func isTerminator(op ppc64asm.Op) bool {
 func isSystemLike(name string) bool {
 	name = normalize(name)
 	switch name {
-	case "sync", "lwsync", "isync", "eieio", "sc", "nop", "dcbf", "dcbst",
-		"dcbt", "dcbtst", "icbi", "dcbz", "tw", "td", "twi", "tdi",
+	case "sync", "lwsync", "ptesync", "isync", "eieio", "sc", "nop", "dcbf", "dcbst",
+		"dcbt", "dcbtst", "icbi", "dcbz", "dcbz_l", "tw", "td", "twi", "tdi",
+		"hrfid", "rfid", "rfi", "rfci", "rfmci", "rfdi",
+		"tbegin", "tend", "tabort", "tabortwc", "tabortwci", "tabortdc", "tabortdci", "tsr", "tcheck", "treclaim", "trechkpt",
+		"paddi", "pld", "plwa", "plwz", "plhz", "plha", "plbz", "plfd", "plfs", "plxv", "plxvp",
+		"pstd", "pstw", "psth", "pstb", "pstfd", "pstfs", "pstxv", "pstxvp",
 		"crand", "cror", "crxor", "crnor", "creqv", "crandc", "crorc",
 		"cmpb", "popcntb", "popcntw", "popcntd":
 		return true

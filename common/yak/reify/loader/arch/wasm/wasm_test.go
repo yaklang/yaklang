@@ -14,6 +14,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify"
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/loader"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/arch/wasm"
 )
 
 func uleb(v uint32) []byte {
@@ -494,5 +495,26 @@ func TestWasmTenArgFunction(t *testing.T) {
 	}
 	if !sawP9 {
 		t.Fatal("expected p9 register read in 10-argument wasm function LowIR")
+	}
+}
+
+func TestWasmRawInstructionStream(t *testing.T) {
+	// Raw instructions without a local-declaration count prefix:
+	// local.get 0; local.get 1; i32.const 32; call 201; i32.eqz; end
+	raw := []byte{0x20, 0x00, 0x20, 0x01, 0x41, 0x20, 0x10, 0xc9, 0x01, 0x45, 0x0b}
+	rd, err := core.NewByteReader("wasm-raw", bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dis, err := (wasm.Parser{}).Disassemble(context.Background(), core.ParseRequest{
+		Target:  core.Target{Architecture: core.ArchWASM, Bits: 32, ByteOrder: core.LittleEndian},
+		Address: 0x1000,
+		Reader:  rd,
+	})
+	if err != nil {
+		t.Fatalf("raw wasm disassemble failed: %v", err)
+	}
+	if len(dis.Lines) != 6 {
+		t.Fatalf("expected 6 lines, got %d:\n%s", len(dis.Lines), dis.Text)
 	}
 }

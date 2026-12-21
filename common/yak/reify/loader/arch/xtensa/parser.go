@@ -90,6 +90,7 @@ const (
 	kindLoad
 	kindStore
 	kindL32R
+	kindIntrinsic
 )
 
 type decodedInsn struct {
@@ -248,9 +249,31 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 				return d, nil
 			}
 		}
-		if op2 == 0x0 && op1 == 0x2 && r == 0x0 && s == 0x0 && t == 0xf {
-			d.kind, d.mnemonic, d.text = kindNop, "nop", "nop"
-			return d, nil
+		if op2 == 0x0 {
+			if op1 == 0x2 && r == 0x0 && s == 0x0 {
+				var mn string
+				switch t {
+				case 0x0:
+					mn = "isync"
+				case 0x1:
+					mn = "rsync"
+				case 0x2:
+					mn = "esync"
+				case 0x3:
+					mn = "dsync"
+				case 0xc:
+					mn = "memw"
+				case 0xd:
+					mn = "extw"
+				case 0xf:
+					d.kind, d.mnemonic, d.text = kindNop, "nop", "nop"
+					return d, nil
+				}
+				if mn != "" {
+					d.kind, d.mnemonic, d.text = kindIntrinsic, mn, mn
+					return d, nil
+				}
+			}
 		}
 		if op1 == 0x0 {
 			switch op2 {
@@ -305,6 +328,29 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 			return d, nil
 		}
 		if op1 == 0x1 {
+			switch op2 {
+			case 0x6: // xsr aT, sr
+				sr := (r << 4) | s
+				d.kind, d.mnemonic, d.rd, d.imm = kindIntrinsic, "xsr", t, int64(sr)
+				d.text = fmt.Sprintf("xsr %s, %d", regName(t), sr)
+				return d, nil
+			case 0x8: // src aR, aS, aT
+				d.kind, d.mnemonic, d.rd, d.rs, d.rt = kindIntrinsic, "src", r, s, t
+				d.text = fmt.Sprintf("src %s, %s, %s", regName(r), regName(s), regName(t))
+				return d, nil
+			case 0x9: // srl aR, aT
+				d.kind, d.mnemonic, d.rd, d.rs = kindIntrinsic, "srl", r, t
+				d.text = fmt.Sprintf("srl %s, %s", regName(r), regName(t))
+				return d, nil
+			case 0xa: // sll aR, aS
+				d.kind, d.mnemonic, d.rd, d.rs = kindIntrinsic, "sll", r, s
+				d.text = fmt.Sprintf("sll %s, %s", regName(r), regName(s))
+				return d, nil
+			case 0xb: // sra aR, aT
+				d.kind, d.mnemonic, d.rd, d.rs = kindIntrinsic, "sra", r, t
+				d.text = fmt.Sprintf("sra %s, %s", regName(r), regName(t))
+				return d, nil
+			}
 			switch op2 & 0xe {
 			case 0x0: // slli aR, aS, sa
 				sa := int64(32 - (((op2 & 1) << 4) | t))
@@ -323,6 +369,56 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 					return d, nil
 				}
 			}
+		}
+		if op1 == 0x3 {
+			switch op2 {
+			case 0x0: // rsr aT, sr
+				sr := (r << 4) | s
+				d.kind, d.mnemonic, d.rd, d.imm = kindIntrinsic, "rsr", t, int64(sr)
+				d.text = fmt.Sprintf("rsr %s, %d", regName(t), sr)
+				return d, nil
+			case 0x1: // wsr aT, sr
+				sr := (r << 4) | s
+				d.kind, d.mnemonic, d.rs, d.imm = kindIntrinsic, "wsr", t, int64(sr)
+				d.text = fmt.Sprintf("wsr %s, %d", regName(t), sr)
+				return d, nil
+			case 0x8, 0x9, 0xa, 0xb:
+				names := [4]string{"moveqz", "movnez", "movltz", "movgez"}
+				mn := names[op2-0x8]
+				d.kind, d.mnemonic, d.rd, d.rs, d.rt = kindIntrinsic, mn, r, s, t
+				d.text = fmt.Sprintf("%s %s, %s, %s", mn, regName(r), regName(s), regName(t))
+				return d, nil
+			}
+		}
+		if op1 == 0x4 || op1 == 0x5 {
+			if op1 == 0x4 && r == 0x0 && op2 <= 0x4 {
+				// Shift-amount setup: ssr, ssl, ssa8l, ssai
+				switch op2 {
+				case 0x0:
+					d.kind, d.mnemonic, d.rs = kindIntrinsic, "ssr", s
+					d.text = fmt.Sprintf("ssr %s", regName(s))
+					return d, nil
+				case 0x1:
+					d.kind, d.mnemonic, d.rs = kindIntrinsic, "ssl", s
+					d.text = fmt.Sprintf("ssl %s", regName(s))
+					return d, nil
+				case 0x2:
+					d.kind, d.mnemonic, d.rs = kindIntrinsic, "ssa8l", s
+					d.text = fmt.Sprintf("ssa8l %s", regName(s))
+					return d, nil
+				case 0x4:
+					sa := ((t & 1) << 4) | s
+					d.kind, d.mnemonic, d.imm = kindIntrinsic, "ssai", int64(sa)
+					d.text = fmt.Sprintf("ssai %d", sa)
+					return d, nil
+				}
+			}
+			// extui aR, aT, shiftimm, maskimm
+			sh := ((op1 & 1) << 4) | s
+			mask := op2 + 1
+			d.kind, d.mnemonic, d.rd, d.rs, d.imm = kindIntrinsic, "extui", r, t, int64(sh|(mask<<8))
+			d.text = fmt.Sprintf("extui %s, %s, %d, %d", regName(r), regName(t), sh, mask)
+			return d, nil
 		}
 	case 0x1: // l32r aT, literal_addr
 		imm16 := (w >> 8) & 0xffff
@@ -413,11 +509,41 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 			}
 			d.text = fmt.Sprintf("%s %s, 0x%x", d.mnemonic, regName(s), target)
 			return d, nil
+		case 2: // beqi/bnei/blti/bgei (B4CONST)
+			b4const := [16]int64{-1, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 32, 64, 128, 256}
+			off := irbuild.SignExtend(uint64((w>>16)&0xff), 8)
+			target := uint64(int64(addr+4) + off)
+			d.kind, d.rs, d.imm, d.target = kindBranchZ, s, b4const[r], target
+			switch m {
+			case 0:
+				d.mnemonic, d.cond = "beqi", irbuild.CmpEQ
+			case 1:
+				d.mnemonic, d.cond = "bnei", irbuild.CmpNE
+			case 2:
+				d.mnemonic, d.cond = "blti", irbuild.CmpSLT
+			case 3:
+				d.mnemonic, d.cond = "bgei", irbuild.CmpSGE
+			}
+			d.text = fmt.Sprintf("%s %s, %d, 0x%x", d.mnemonic, regName(s), d.imm, target)
+			return d, nil
 		case 3:
 			if m == 0 { // entry aS, imm12*8
 				frame := int64((w>>12)&0xfff) * 8
 				d.kind, d.mnemonic, d.rs, d.imm = kindEntry, "entry", s, frame
 				d.text = fmt.Sprintf("entry %s, %d", regName(s), frame)
+				return d, nil
+			}
+			if m == 2 || m == 3 { // bltui/bgeui (B4CONSTU)
+				b4constu := [16]int64{32768, 65536, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 32, 64, 128, 256}
+				off := irbuild.SignExtend(uint64((w>>16)&0xff), 8)
+				target := uint64(int64(addr+4) + off)
+				d.kind, d.rs, d.imm, d.target = kindBranchZ, s, b4constu[r], target
+				if m == 2 {
+					d.mnemonic, d.cond = "bltui", irbuild.CmpULT
+				} else {
+					d.mnemonic, d.cond = "bgeui", irbuild.CmpUGE
+				}
+				d.text = fmt.Sprintf("%s %s, %d, 0x%x", d.mnemonic, regName(s), d.imm, target)
 				return d, nil
 			}
 		}
@@ -427,18 +553,40 @@ func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
 		var cond irbuild.CompareKind
 		var name string
 		switch r {
+		case 0:
+			name, cond = "bnone", irbuild.CmpEQ
 		case 1:
 			name, cond = "beq", irbuild.CmpEQ
-		case 9:
-			name, cond = "bne", irbuild.CmpNE
 		case 2:
 			name, cond = "blt", irbuild.CmpSLT
-		case 10:
-			name, cond = "bge", irbuild.CmpSGE
 		case 3:
 			name, cond = "bltu", irbuild.CmpULT
+		case 4:
+			name, cond = "ball", irbuild.CmpEQ
+		case 5:
+			name, cond = "bbc", irbuild.CmpEQ
+		case 6, 7:
+			bit := ((r & 1) << 4) | t
+			d.kind, d.mnemonic, d.rs, d.imm, d.cond, d.target = kindBranchZ, "bbci", s, int64(bit), irbuild.CmpEQ, target
+			d.text = fmt.Sprintf("bbci %s, %d, 0x%x", regName(s), bit, target)
+			return d, nil
+		case 8:
+			name, cond = "bany", irbuild.CmpNE
+		case 9:
+			name, cond = "bne", irbuild.CmpNE
+		case 10:
+			name, cond = "bge", irbuild.CmpSGE
 		case 11:
 			name, cond = "bgeu", irbuild.CmpUGE
+		case 12:
+			name, cond = "bnall", irbuild.CmpNE
+		case 13:
+			name, cond = "bbs", irbuild.CmpNE
+		case 14, 15:
+			bit := ((r & 1) << 4) | t
+			d.kind, d.mnemonic, d.rs, d.imm, d.cond, d.target = kindBranchZ, "bbsi", s, int64(bit), irbuild.CmpNE, target
+			d.text = fmt.Sprintf("bbsi %s, %d, 0x%x", regName(s), bit, target)
+			return d, nil
 		}
 		if name != "" {
 			d.kind, d.mnemonic, d.rs, d.rt, d.cond, d.target = kindBranch, name, s, t, cond, target
@@ -642,9 +790,24 @@ func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.Parse
 				b.Trap("xtensa.indirect-jump")
 			case kindBranch, kindBranchZ:
 				lhs := b.ReadReg(regName(ins.rs), 32)
-				rhs := b.Const(0, 32)
+				rhs := b.ConstInt(ins.imm)
 				if ins.kind == kindBranch {
 					rhs = b.ReadReg(regName(ins.rt), 32)
+				}
+				switch ins.mnemonic {
+				case "bnone", "bany":
+					lhs = b.Bin(core.OpAnd, lhs, rhs)
+					rhs = b.Const(0, 32)
+				case "ball", "bnall":
+					masked := b.Bin(core.OpAnd, lhs, rhs)
+					lhs = masked
+				case "bbc", "bbs":
+					sh := b.Bin(core.OpAnd, rhs, b.Const(31, 32))
+					lhs = b.Bin(core.OpAnd, b.Bin(core.OpLShr, lhs, sh), b.Const(1, 32))
+					rhs = b.Const(0, 32)
+				case "bbci", "bbsi":
+					lhs = b.Bin(core.OpAnd, b.Bin(core.OpLShr, lhs, b.ConstInt(ins.imm&31)), b.Const(1, 32))
+					rhs = b.Const(0, 32)
 				}
 				cond := b.Compare(ins.cond, lhs, rhs)
 				trueID, hasTrue := blockIDs[ins.target]
@@ -656,6 +819,26 @@ func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.Parse
 					b.Jump(falseID)
 				} else {
 					b.Trap("xtensa.bad-branch")
+				}
+			case kindIntrinsic:
+				var args []core.Value
+				if ins.rs != 0 || ins.mnemonic == "wsr" {
+					args = append(args, b.ReadReg(regName(ins.rs), 32))
+				}
+				if ins.rt != 0 {
+					args = append(args, b.ReadReg(regName(ins.rt), 32))
+				}
+				eff := core.EffectNone
+				switch ins.mnemonic {
+				case "memw", "extw", "isync", "dsync", "esync", "rsync":
+					eff = core.EffectReadMemory | core.EffectWriteMemory
+				case "rsr", "wsr", "xsr", "ssr", "ssl", "ssa8l", "ssai":
+					eff = core.EffectReadRegister | core.EffectWriteRegister
+				}
+				if ins.rd != 0 || ins.mnemonic == "rsr" || ins.mnemonic == "xsr" {
+					b.WriteReg(regName(ins.rd), b.Intrinsic("xtensa."+ins.mnemonic, args, 32, eff))
+				} else {
+					_ = b.Intrinsic("xtensa."+ins.mnemonic, args, 0, eff)
 				}
 			default:
 				b.Trap("xtensa.unsupported")

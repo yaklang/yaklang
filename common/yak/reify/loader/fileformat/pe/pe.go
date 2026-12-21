@@ -7,6 +7,7 @@ import (
 	"debug/pe"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"math"
 	"sort"
 	"strings"
@@ -107,7 +108,7 @@ func (Loader) LoadProfile(ctx context.Context, r *core.ByteReader, options core.
 }
 
 func inspectPE(reader *core.ByteReader, options core.LoadOptions) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, *dwarf.Data, error) {
-	file, err := pe.NewFile(reader)
+	file, diagnostics, err := openPESafe(reader)
 	if err != nil {
 		return nil, core.Target{}, nil, nil, nil, err
 	}
@@ -148,6 +149,27 @@ func inspectPE(reader *core.ByteReader, options core.LoadOptions) (*core.Image, 
 		// garbage, so the loader refuses instead of guessing.
 		return nil, core.Target{}, nil, nil, nil, fmt.Errorf(
 			"PE image is a .NET assembly: the CLI header at RVA 0x%x holds IL bytecode, not machine code", managed)
+	}
+	baseOverflow := false
+	if entryRVA != 0 {
+		if _, err := Address(image.Base, entryRVA); err != nil {
+			baseOverflow = true
+		}
+	}
+	if !baseOverflow {
+		for _, section := range file.Sections {
+			if _, err := Address(image.Base, section.VirtualAddress); err != nil {
+				baseOverflow = true
+				break
+			}
+		}
+	}
+	if baseOverflow {
+		diagnostics = append(diagnostics, core.Diagnostic{
+			Code:    "pe-address-overflow",
+			Message: fmt.Sprintf("PE image base 0x%x overflows section/entry RVA; falling back to base 0x0", image.Base),
+		})
+		image.Base = 0
 	}
 	if entryRVA != 0 {
 		entry, err := Address(image.Base, entryRVA)
@@ -202,6 +224,7 @@ func inspectPE(reader *core.ByteReader, options core.LoadOptions) (*core.Image, 
 		parsePEExports(reader, file, image, directories, image.Base)
 	}
 	parsePEExceptionTable(reader, file, &target, image, directories, hints)
+	parsePEMSVCRTTI(reader, file, &target, image, hints)
 	if len(image.Symbols) > 0 {
 		seen := make(map[uint64]bool, len(image.Symbols))
 		for _, item := range image.Symbols {
@@ -222,9 +245,102 @@ func inspectPE(reader *core.ByteReader, options core.LoadOptions) (*core.Image, 
 	}
 	if !options.SkipDebug {
 		parsePEDebug(reader, file, image, directories)
-		return image, target, hints, nil, dwarfSections(file), nil
+		return image, target, hints, diagnostics, dwarfSections(file), nil
 	}
-	return image, target, hints, nil, nil, nil
+	return image, target, hints, diagnostics, nil, nil
+}
+
+const maxPEDebugSectionSize = 128 << 20
+
+type overlayReaderAt struct {
+	hdr  []byte
+	base io.ReaderAt
+}
+
+func (o overlayReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	if off < 0 {
+		return 0, fmt.Errorf("negative offset %d", off)
+	}
+	if off >= int64(len(o.hdr)) {
+		return o.base.ReadAt(p, off)
+	}
+	n := copy(p, o.hdr[int(off):])
+	if n < len(p) {
+		m, err := o.base.ReadAt(p[n:], off+int64(n))
+		return n + m, err
+	}
+	return n, nil
+}
+
+func openPESafe(reader *core.ByteReader) (*pe.File, []core.Diagnostic, error) {
+	file, err := pe.NewFile(reader)
+	if err == nil {
+		return file, nil, nil
+	}
+	total := uint64(reader.Size())
+	if total < 0x40 {
+		return nil, nil, err
+	}
+	var dos [0x40]byte
+	if n, rerr := reader.ReadAt(dos[:], 0); (rerr != nil && rerr != io.EOF) || n < 0x40 {
+		return nil, nil, err
+	}
+	if dos[0] != 'M' || dos[1] != 'Z' {
+		return nil, nil, err
+	}
+	peOff := uint64(binary.LittleEndian.Uint32(dos[0x3c:]))
+	if peOff < 0x40 || peOff > total-24 {
+		return nil, nil, err
+	}
+	var peHdr [24]byte
+	if n, rerr := reader.ReadAt(peHdr[:], int64(peOff)); (rerr != nil && rerr != io.EOF) || n < 24 {
+		return nil, nil, err
+	}
+	if string(peHdr[:4]) != "PE\x00\x00" {
+		return nil, nil, err
+	}
+	nsec := uint64(binary.LittleEndian.Uint16(peHdr[6:]))
+	optSz := uint64(binary.LittleEndian.Uint16(peHdr[20:]))
+	if optSz == 0 || nsec > 4096 || peOff+24+optSz > total || nsec*40 > total-(peOff+24+optSz) {
+		return nil, nil, err
+	}
+	hdrEnd := peOff + 24 + optSz + nsec*40
+	if hdrEnd > 2<<20 {
+		return nil, nil, err
+	}
+	hdr := make([]byte, int(hdrEnd))
+	if n, rerr := reader.ReadAt(hdr, 0); (rerr != nil && rerr != io.EOF) || n < len(hdr) {
+		return nil, nil, err
+	}
+	modified := false
+	ptrSym := uint64(binary.LittleEndian.Uint32(hdr[peOff+12:]))
+	nSym := uint64(binary.LittleEndian.Uint32(hdr[peOff+16:]))
+	if nSym > 0 && (ptrSym == 0 || ptrSym > total || nSym > (total-ptrSym)/18) {
+		clear(hdr[peOff+12 : peOff+20])
+		modified = true
+	}
+	secTable := peOff + 24 + optSz
+	for i := uint64(0); i < nsec; i++ {
+		off := secTable + i*40
+		relPtr := uint64(binary.LittleEndian.Uint32(hdr[off+24:]))
+		nRel := uint64(binary.LittleEndian.Uint16(hdr[off+32:]))
+		if nRel > 0 && (relPtr == 0 || relPtr > total || nRel > (total-relPtr)/10) {
+			clear(hdr[off+24 : off+28])
+			clear(hdr[off+32 : off+34])
+			modified = true
+		}
+	}
+	if !modified {
+		return nil, nil, err
+	}
+	recovered, recErr := pe.NewFile(overlayReaderAt{hdr: hdr, base: reader})
+	if recErr != nil {
+		return nil, nil, err
+	}
+	return recovered, []core.Diagnostic{{
+		Code:    "pe-malformed-header-recovered",
+		Message: fmt.Sprintf("recovered PE headers after sanitizing invalid table offsets: %v", err),
+	}}, nil
 }
 
 // dwarfSections collects the debug sections a PE image carries. Go's debug/pe
@@ -234,7 +350,7 @@ func dwarfSections(file *pe.File) *dwarf.Data {
 	sections := make(map[string][]byte)
 	for _, section := range file.Sections {
 		name := strings.TrimPrefix(section.Name, ".")
-		if !strings.HasPrefix(name, "debug_") {
+		if !strings.HasPrefix(name, "debug_") || uint64(section.Size) > maxPEDebugSectionSize {
 			continue
 		}
 		data, err := section.Data()
@@ -291,6 +407,9 @@ func parsePECOFFSymbols(file *pe.File, image *core.Image) {
 		// A COFF value is an offset inside its section, and a linked image adds
 		// the image base to the section address. Requiring a non-zero value would
 		// drop the first function of every section.
+		if uint64(section.VirtualAddress) > math.MaxUint64-image.Base || uint64(item.Value) > math.MaxUint64-image.Base-uint64(section.VirtualAddress) {
+			continue
+		}
 		address := image.Base + uint64(section.VirtualAddress) + uint64(item.Value)
 		if address == 0 || seen[address] {
 			continue
@@ -440,6 +559,215 @@ func parsePEExceptionTable(reader *core.ByteReader, file *pe.File, target *core.
 	}
 }
 
+// parsePEMSVCRTTI discovers virtual method entry points from MSVC-style RTTI
+// structures (TypeDescriptor in .data/.rdata -> RTTICompleteObjectLocator ->
+// vtable slots) when PDB debug symbols are absent.
+func parsePEMSVCRTTI(reader *core.ByteReader, file *pe.File, target *core.Target, image *core.Image, hints *core.BoundaryHints) {
+	if reader == nil || file == nil || image == nil || hints == nil || len(hints.ExecSections) == 0 {
+		return
+	}
+	if target.Bits != 32 && target.Bits != 64 {
+		return
+	}
+	is64 := target.Bits == 64
+	if !is64 && image.Base > math.MaxUint32 {
+		return
+	}
+	const (
+		maxRTTIScanBytes   = 16 << 20
+		maxMethodsPerTable = 256
+		maxTotalMethods    = 4096
+		maxRTTINameLen     = 256
+	)
+	type secBlob struct {
+		rva  uint32
+		data []byte
+		ro   bool
+	}
+	var blobs []secBlob
+	var scanned uint64
+	for _, sec := range file.Sections {
+		if sec.Size == 0 || sec.Offset == 0 || sec.Characteristics&(peSectionCode|peSectionExecute|0x00000080) != 0 {
+			continue
+		}
+		if scanned >= maxRTTIScanBytes {
+			break
+		}
+		limit := uint64(sec.Size)
+		if limit > maxRTTIScanBytes-scanned {
+			limit = maxRTTIScanBytes - scanned
+		}
+		if reader.Size() <= 0 || uint64(sec.Offset) >= uint64(reader.Size()) {
+			continue
+		}
+		if avail := uint64(reader.Size()) - uint64(sec.Offset); limit > avail {
+			limit = avail
+		}
+		data, err := reader.Bytes(uint64(sec.Offset), limit)
+		if err != nil || len(data) == 0 {
+			continue
+		}
+		scanned += uint64(len(data))
+		ro := sec.Characteristics&pe.IMAGE_SCN_MEM_WRITE == 0
+		blobs = append(blobs, secBlob{rva: sec.VirtualAddress, data: data, ro: ro})
+	}
+	if len(blobs) == 0 {
+		return
+	}
+
+	isValidRTTIChar := func(b byte) bool {
+		return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_' || b == '@' || b == '?'
+	}
+	tdRefs := make(map[uint32]bool)
+	for _, b := range blobs {
+		data := b.data
+		for i := 0; i+8 <= len(data); i++ {
+			if data[i] != '.' || data[i+1] != '?' || data[i+2] != 'A' || (data[i+3] != 'V' && data[i+3] != 'U') {
+				continue
+			}
+			end := i + 4
+			limit := i + maxRTTINameLen
+			if limit > len(data) {
+				limit = len(data)
+			}
+			for end < limit && data[end] != 0 && isValidRTTIChar(data[end]) {
+				end++
+			}
+			if end >= len(data) || data[end] != 0 || end-i < 7 || data[end-2] != '@' || data[end-1] != '@' {
+				continue
+			}
+			if uint64(b.rva) > math.MaxUint64-uint64(i) {
+				continue
+			}
+			strRVA := uint64(b.rva) + uint64(i)
+			if is64 {
+				if strRVA < 16 || strRVA-16 > math.MaxUint32 {
+					continue
+				}
+				tdRefs[uint32(strRVA-16)] = true
+			} else {
+				if strRVA < 8 || strRVA-8 > math.MaxUint32-image.Base {
+					continue
+				}
+				tdRefs[uint32(image.Base+(strRVA-8))] = true
+			}
+			i = end
+		}
+	}
+	if len(tdRefs) == 0 {
+		return
+	}
+
+	inAnyRVA := func(rva uint32) bool {
+		for _, sec := range file.Sections {
+			size := max(sec.VirtualSize, sec.Size)
+			if rva >= sec.VirtualAddress && rva-sec.VirtualAddress < size {
+				return true
+			}
+		}
+		return false
+	}
+	order := binary.LittleEndian
+	colVAs := make(map[uint64]bool)
+	colSize := 20
+	if is64 {
+		colSize = 24
+	}
+	for _, b := range blobs {
+		if !b.ro || len(b.data) < colSize {
+			continue
+		}
+		data := b.data
+		for i := 0; i+colSize <= len(data); i += 4 {
+			sig := order.Uint32(data[i:])
+			off := order.Uint32(data[i+4:])
+			cdOff := order.Uint32(data[i+8:])
+			tdRef := order.Uint32(data[i+12:])
+			if !tdRefs[tdRef] || off >= 0x100000 || cdOff >= 0x100000 {
+				continue
+			}
+			if uint64(b.rva) > math.MaxUint32-uint64(i) {
+				continue
+			}
+			colRVA := b.rva + uint32(i)
+			if is64 {
+				if sig != 1 || order.Uint32(data[i+20:]) != colRVA {
+					continue
+				}
+			} else {
+				classDesc := order.Uint32(data[i+16:])
+				if sig != 0 || uint64(classDesc) < image.Base || !inAnyRVA(classDesc-uint32(image.Base)) {
+					continue
+				}
+			}
+			if uint64(colRVA) <= math.MaxUint64-image.Base {
+				colVAs[image.Base+uint64(colRVA)] = true
+			}
+		}
+	}
+	if len(colVAs) == 0 {
+		return
+	}
+
+	isExecVA := func(va uint64) bool {
+		for _, reg := range hints.ExecSections {
+			if va >= reg.Address && va-reg.Address < reg.Size {
+				return true
+			}
+		}
+		return false
+	}
+	existing := make(map[uint64]bool, len(image.Symbols))
+	for _, item := range image.Symbols {
+		if !item.Imported && item.Address != 0 {
+			existing[item.Address] = true
+		}
+	}
+	step := 4
+	if is64 {
+		step = 8
+	}
+	added := 0
+	for _, b := range blobs {
+		if !b.ro || len(b.data) < step*2 {
+			continue
+		}
+		data := b.data
+		for i := 0; i+step*2 <= len(data) && added < maxTotalMethods; i += step {
+			var ptr uint64
+			if is64 {
+				ptr = order.Uint64(data[i:])
+			} else {
+				ptr = uint64(order.Uint32(data[i:]))
+			}
+			if !colVAs[ptr] {
+				continue
+			}
+			for k := 1; k <= maxMethodsPerTable && i+(k+1)*step <= len(data) && added < maxTotalMethods; k++ {
+				var fnVA uint64
+				if is64 {
+					fnVA = order.Uint64(data[i+k*step:])
+				} else {
+					fnVA = uint64(order.Uint32(data[i+k*step:]))
+				}
+				if colVAs[fnVA] || !isExecVA(fnVA) {
+					break
+				}
+				hints.FunctionStarts = append(hints.FunctionStarts, fnVA)
+				if !existing[fnVA] {
+					existing[fnVA] = true
+					image.Symbols = append(image.Symbols, sym.Symbol{
+						Name:    fmt.Sprintf("sub_0x%x", fnVA),
+						Address: fnVA,
+						Kind:    sym.SymbolFunction,
+					})
+				}
+				added++
+			}
+		}
+	}
+}
+
 // parsePELoadConfig reads GuardCFDispatchFunctionPointer from the PE Load
 // Config directory (entry 10) when present so indirect calls routed through
 // MSVC Control Flow Guard (`call [__guard_dispatch_icall_fptr]`) can be lifted
@@ -528,6 +856,9 @@ func parsePERelocations(reader *core.ByteReader, file *pe.File, image *core.Imag
 			value := order.Uint16(data[entry:])
 			kind := value >> 12
 			if kind == 0 { // IMAGE_REL_BASED_ABSOLUTE is padding.
+				continue
+			}
+			if uint64(pageRVA) > math.MaxUint64-image.Base || uint64(value&0xfff) > math.MaxUint64-image.Base-uint64(pageRVA) {
 				continue
 			}
 			address := image.Base + uint64(pageRVA) + uint64(value&0xfff)
@@ -748,7 +1079,7 @@ func parsePEImports(reader *core.ByteReader, file *pe.File, image *core.Image, d
 				if err != nil || fn == "" {
 					continue
 				}
-				if firstThunk != 0 {
+				if firstThunk != 0 && uint64(iatSlot) <= math.MaxUint64-image.Base {
 					if image.IATSlots == nil {
 						image.IATSlots = make(map[uint64]string)
 					}
@@ -768,7 +1099,7 @@ func parsePEImports(reader *core.ByteReader, file *pe.File, image *core.Image, d
 			curRVA += uint32(usable)
 		}
 	}
-	if total > 0 && iatMin != 0 && iatMax > iatMin {
+	if total > 0 && iatMin != 0 && iatMax > iatMin && uint64(iatMin) <= math.MaxUint64-image.Base {
 		image.IAT = &core.IATInfo{Address: image.Base + uint64(iatMin), Size: uint64(iatMax - iatMin), Source: "import_descriptor"}
 	}
 }
@@ -907,7 +1238,7 @@ func deriveIAT(image *core.Image, directories []pe.DataDirectory, isPE64 bool) {
 	const iatDirectory = 12
 	if len(directories) > iatDirectory {
 		directory := directories[iatDirectory]
-		if directory.VirtualAddress != 0 && directory.Size != 0 {
+		if directory.VirtualAddress != 0 && directory.Size != 0 && uint64(directory.VirtualAddress) <= math.MaxUint64-image.Base {
 			image.IAT = &core.IATInfo{Address: image.Base + uint64(directory.VirtualAddress), Size: uint64(directory.Size), Source: "data_directory"}
 			return
 		}

@@ -19,6 +19,7 @@ func isLoad(name string) bool {
 	switch name {
 	case "ld.b", "ld.h", "ld.w", "ld.d", "ld.bu", "ld.hu", "ld.wu",
 		"ldx.b", "ldx.h", "ldx.w", "ldx.d", "ldx.bu", "ldx.hu", "ldx.wu",
+		"ldptr.w", "ldptr.d",
 		"fld.s", "fld.d", "fldx.s", "fldx.d", "ll.w", "ll.d":
 		return true
 	}
@@ -29,6 +30,7 @@ func isLoad(name string) bool {
 func isStore(name string) bool {
 	switch name {
 	case "st.b", "st.h", "st.w", "st.d", "stx.b", "stx.h", "stx.w", "stx.d",
+		"stptr.w", "stptr.d",
 		"fst.s", "fst.d", "fstx.s", "fstx.d":
 		return true
 	}

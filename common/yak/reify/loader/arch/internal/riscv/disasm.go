@@ -39,7 +39,9 @@ func renderAssembly(decoded []instruction) string {
 	var text strings.Builder
 	for _, ins := range decoded {
 		mnemonic := ins.inst.String()
-		if ins.undefined {
+		if ins.ext != nil {
+			mnemonic = ins.ext.text
+		} else if ins.undefined {
 			mnemonic = fmt.Sprintf(".word 0x%08x", ins.raw)
 		}
 		fmt.Fprintf(&text, "0x%x  %-16s  %s\n", ins.address, formatInstruction(ins.raw, ins.size), mnemonic)

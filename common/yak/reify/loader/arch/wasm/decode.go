@@ -167,6 +167,49 @@ func valTypeName(vt byte) string {
 	}
 }
 
+func isValidLocalValType(vt byte) bool {
+	switch vt {
+	case 0x7f, 0x7e, 0x7d, 0x7c, 0x7b, 0x70, 0x6f:
+		return true
+	}
+	return false
+}
+
+func tryParseLocalDecls(raw []byte) ([]byte, int, bool) {
+	if len(raw) == 0 {
+		return nil, 0, false
+	}
+	c := byteCursor{data: raw}
+	declCount, err := c.u32()
+	if err != nil {
+		return nil, 0, false
+	}
+	if declCount == 0 {
+		return nil, c.pos, true
+	}
+	if declCount > 4096 {
+		return nil, 0, false
+	}
+	var locals []byte
+	for i := uint32(0); i < declCount; i++ {
+		cnt, err := c.u32()
+		if err != nil {
+			return nil, 0, false
+		}
+		vt, err := c.u8()
+		if err != nil || !isValidLocalValType(vt) {
+			return nil, 0, false
+		}
+		if len(locals)+int(cnt) > 65536 {
+			return nil, 0, false
+		}
+		for j := uint32(0); j < cnt; j++ {
+			locals = append(locals, vt)
+		}
+	}
+	return locals, c.pos, true
+}
+
 func decodeFunctionBody(ctx context.Context, req core.ParseRequest, diags *diagCollector) (*decodedBody, error) {
 	if req.Reader == nil || req.Reader.Size() == 0 {
 		return nil, fmt.Errorf("wasm: empty function body")
@@ -177,27 +220,14 @@ func decodeFunctionBody(ctx context.Context, req core.ParseRequest, diags *diagC
 	}
 	c := &byteCursor{data: raw}
 
-	// Parse local variable declarations.
-	declCount, err := c.u32()
-	if err != nil {
-		return nil, fmt.Errorf("wasm: locals count: %w", err)
-	}
+	// Parse local variable declarations. If the input is a raw instruction
+	// stream (no local-declaration count prefix), fall back cleanly to pos 0.
 	var locals []byte
-	for i := uint32(0); i < declCount; i++ {
-		cnt, err := c.u32()
-		if err != nil {
-			return nil, fmt.Errorf("wasm: local[%d] count: %w", i, err)
-		}
-		vt, err := c.u8()
-		if err != nil {
-			return nil, fmt.Errorf("wasm: local[%d] type: %w", i, err)
-		}
-		if len(locals)+int(cnt) > 65536 {
-			return nil, fmt.Errorf("wasm: local count exceeds 65536 limit")
-		}
-		for j := uint32(0); j < cnt; j++ {
-			locals = append(locals, vt)
-		}
+	if parsedLocals, nextPos, ok := tryParseLocalDecls(raw); ok {
+		locals = parsedLocals
+		c.pos = nextPos
+	} else {
+		c.pos = 0
 	}
 
 	var insns []wasmInst

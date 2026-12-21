@@ -152,6 +152,16 @@ func decode(ctx context.Context, request core.ParseRequest, diagnostics *diagnos
 			address += 4
 			continue
 		}
+		if smc, ok := decodeARMSMC(raw); ok {
+			result = append(result, instruction{address: address, raw: raw, size: 4, text: smc.text, opaque: "smc", opaqueArgs: []armasm.Arg{armasm.Imm(raw & 0x0f)}})
+			address += 4
+			continue
+		}
+		if cps, ok := decodeARMCPS(raw); ok {
+			result = append(result, instruction{address: address, raw: raw, size: 4, text: cps.text, opaque: cps.mnemonic, opaqueArgs: []armasm.Arg{armasm.Imm(raw)}})
+			address += 4
+			continue
+		}
 		inst, err := armasm.Decode(window, armasm.ModeARM)
 		if err != nil && indexRegisterBit(raw) {
 			// armasm pins bit 3 of Rm in the register-offset store entry, so
@@ -255,6 +265,70 @@ func decodeCoprocessorTransfer(raw uint32) (*systemRegisterTransfer, bool) {
 func (t *systemRegisterTransfer) text() string {
 	return fmt.Sprintf("%s p%d, #%d, r%d, c%d, c%d, #%d",
 		t.mnemonic, t.coprocessor, t.opcode1, t.register, t.crn, t.crm, t.opcode2)
+}
+
+type armOpaqueControl struct {
+	mnemonic string
+	text     string
+}
+
+func decodeARMSMC(raw uint32) (armOpaqueControl, bool) {
+	if raw&0x0ffffff0 != 0x01600070 {
+		return armOpaqueControl{}, false
+	}
+	cond := raw >> 28
+	if cond == 0x0f {
+		return armOpaqueControl{}, false
+	}
+	condCodes := [16]string{"eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le", "", ""}
+	return armOpaqueControl{
+		mnemonic: "smc",
+		text:     fmt.Sprintf("smc%s #%d", condCodes[cond], raw&0x0f),
+	}, true
+}
+
+func decodeARMCPS(raw uint32) (armOpaqueControl, bool) {
+	// 1111 0001 0000 imod:2 M:1 0 0000000 A:1 I:1 F:1 0 mode:5
+	if raw&0xfff1fe20 != 0xf1000000 {
+		return armOpaqueControl{}, false
+	}
+	imod := (raw >> 18) & 0x3
+	mbit := (raw >> 17) & 0x1
+	mode := raw & 0x1f
+	var mn string
+	switch imod {
+	case 0:
+		mn = "cps"
+	case 2:
+		mn = "cpsie"
+	case 3:
+		mn = "cpsid"
+	default:
+		return armOpaqueControl{}, false
+	}
+	var flags string
+	if raw&(1<<8) != 0 {
+		flags += "a"
+	}
+	if raw&(1<<7) != 0 {
+		flags += "i"
+	}
+	if raw&(1<<6) != 0 {
+		flags += "f"
+	}
+	text := mn
+	switch {
+	case imod >= 2 && flags != "":
+		text += " " + flags
+		if mbit != 0 {
+			text += fmt.Sprintf(", #%d", mode)
+		}
+	case imod >= 2:
+		text += fmt.Sprintf(" none, #%d", mode)
+	case mbit != 0:
+		text += fmt.Sprintf(" #%d", mode)
+	}
+	return armOpaqueControl{mnemonic: mn, text: text}, true
 }
 
 // indexRegisterBit reports whether the word is the register-offset store form

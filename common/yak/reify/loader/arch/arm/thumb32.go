@@ -803,14 +803,34 @@ func thumb32RegisterOp(first, second uint16) (thumbInstruction, bool) {
 	// second halfword, which the ARM ARM calls op2.
 	op2 := second >> 4 & 0x0f
 	switch op {
-	case 0x20:
-		return thumb32Set(14, armasm.SXTH, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rm))), true
-	case 0x21:
-		return thumb32Set(14, armasm.UXTH, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rm))), true
-	case 0x24:
-		return thumb32Set(14, armasm.SXTB, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rm))), true
-	case 0x25:
-		return thumb32Set(14, armasm.UXTB, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rm))), true
+	case 0x20, 0x21, 0x22, 0x23, 0x24, 0x25:
+		if second&0x0080 == 0 {
+			return thumbInstruction{}, false
+		}
+		rot := uint8((second>>4)&0x03) * 8
+		var src armasm.Arg = thumb2Reg(uint16(rm))
+		if rot != 0 {
+			src = armasm.RegShift{Reg: thumb2Reg(uint16(rm)), Shift: armasm.RotateRight, Count: rot}
+		}
+		var extOp, addExtOp armasm.Op
+		switch op {
+		case 0x20:
+			extOp, addExtOp = armasm.SXTH, armasm.SXTAH
+		case 0x21:
+			extOp, addExtOp = armasm.UXTH, armasm.UXTAH
+		case 0x22:
+			extOp, addExtOp = armasm.SXTB16, armasm.SXTAB16
+		case 0x23:
+			extOp, addExtOp = armasm.UXTB16, armasm.UXTAB16
+		case 0x24:
+			extOp, addExtOp = armasm.SXTB, armasm.SXTAB
+		case 0x25:
+			extOp, addExtOp = armasm.UXTB, armasm.UXTAB
+		}
+		if rn == 0x0f {
+			return thumb32Set(14, extOp, thumb2Reg(uint16(rd)), src), true
+		}
+		return thumb32Set(14, addExtOp, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), src), true
 	case 0x29:
 		// REV, REV16, RBIT and REVSH.
 		switch op2 {

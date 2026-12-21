@@ -75,6 +75,15 @@ func decodeWord(raw uint32, profile Profile) (instruction, bool) {
 		if !ok {
 			return instruction{}, false
 		}
+		if name == "mftr" || name == "mttr" {
+			return instruction{op: name, operands: []operand{
+				{kind: operandRegister, register: rd},
+				{kind: operandRegister, register: rt},
+				{kind: operandImmediate, immediat: int64((raw >> 5) & 1)},
+				{kind: operandImmediate, immediat: int64(raw & 7)},
+				{kind: operandImmediate, immediat: int64((raw >> 4) & 1)},
+			}}, true
+		}
 		if name == "di" || name == "ei" {
 			return instruction{op: name, operands: []operand{
 				{kind: operandRegister, register: rt},
@@ -483,6 +492,20 @@ func decodeSpecial3(raw uint32, rs, rt, rd, sa int, funct uint32, profile Profil
 				{kind: operandRegister, register: rt},
 			}}, true
 		}
+	case 0x24:
+		// DBSHFL (MIPS64r2): DSBH (sa=0x02), DSHD (sa=0x05).
+		switch sa {
+		case 0x02:
+			return instruction{op: "dsbh", operands: []operand{
+				{kind: operandRegister, register: rd},
+				{kind: operandRegister, register: rt},
+			}}, true
+		case 0x05:
+			return instruction{op: "dshd", operands: []operand{
+				{kind: operandRegister, register: rd},
+				{kind: operandRegister, register: rt},
+			}}, true
+		}
 	}
 	return instruction{}, false
 }
@@ -504,10 +527,15 @@ func coprocessorName(opcode, rs, rt uint32, funct uint32) (string, bool, bool) {
 			return "mtc0", false, true
 		case 0x05:
 			return "dmtc0", false, true
+		case 0x08:
+			return "mftr", false, true
 		case 0x0b:
+			if (funct & 0x20) != 0 {
+				return "ei", false, true
+			}
 			return "di", false, true
 		case 0x0c:
-			return "ei", false, true
+			return "mttr", false, true
 		}
 		return "", false, false
 	case opcodeCop2:
