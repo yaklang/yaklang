@@ -118,12 +118,14 @@ jobs:
           fetch-depth: 0
           clean: false
 
-      - name: Fetch Main And Reset Main
+      - name: Fetch Main
         if: steps.validate.outputs.should_skip != 'true'
         run: |
           git fetch --all
-          git checkout main
-          git reset --hard origin/main
+          # Keep the PR head checkout intact so the Install Yak step runs the
+          # PR's scripts/get-yak-version.sh instead of main's stale copy.
+          # Generate Prog only needs a local main ref for merge-base.
+          git branch -f main origin/main
 
       - name: Install Yak
         id: install_yak
