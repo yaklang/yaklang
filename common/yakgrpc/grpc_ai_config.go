@@ -2,13 +2,14 @@ package yakgrpc
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/yaklang/yaklang/common/ai"
 	"github.com/yaklang/yaklang/common/ai/aispec"
+	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/utils"
-	"github.com/yaklang/yaklang/common/utils/lowhttp"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
@@ -195,80 +196,56 @@ func (s *Server) UpdateApiKey(ctx context.Context, req *ypb.UpdateApiKeyRequest)
 }
 
 func (s *Server) ProbeReasoningEffort(ctx context.Context, req *ypb.ProbeReasoningEffortRequest) (*ypb.ProbeReasoningEffortResponse, error) {
-	return probeReasoningEffort(ctx, req, ai.Chat)
+	resp, probeRes, err := probeReasoningEffort(ctx, req, ai.Chat)
+	if err != nil {
+		return nil, err
+	}
+	if probeRes.Probed && s != nil && req != nil {
+		if saveErr := yakit.SaveModelEffortCapability(s.GetProfileDatabase(), req.GetConfig(), req.GetModel(), probeRes.SupportedEfforts); saveErr != nil {
+			log.Warnf("save probed reasoning effort capability failed for model %q: %v", req.GetModel(), saveErr)
+		}
+	}
+	return resp, nil
 }
 
-func probeReasoningEffort(ctx context.Context, req *ypb.ProbeReasoningEffortRequest, chat func(string, ...aispec.AIConfigOption) (string, error)) (*ypb.ProbeReasoningEffortResponse, error) {
+func probeReasoningEffort(ctx context.Context, req *ypb.ProbeReasoningEffortRequest, chat func(string, ...aispec.AIConfigOption) (string, error)) (*ypb.ProbeReasoningEffortResponse, ai.EffortProbeResult, error) {
 	if req == nil || req.Config == nil {
-		return nil, utils.Error("config is nil")
+		return nil, ai.EffortProbeResult{}, utils.Error("config is nil")
 	}
 	if strings.TrimSpace(req.Config.GetType()) == "" {
-		return nil, utils.Error("config.type is empty")
+		return nil, ai.EffortProbeResult{}, utils.Error("config.type is empty")
 	}
 	if !ai.HaveAI(req.Config.GetType()) {
-		return nil, utils.Errorf("unsupported ai type: %s", req.Config.GetType())
+		return nil, ai.EffortProbeResult{}, utils.Errorf("unsupported ai type: %s", req.Config.GetType())
 	}
 
 	model := strings.TrimSpace(req.GetModel())
-	resp := &ypb.ProbeReasoningEffortResponse{}
+	probeRes := ai.ProbeModelReasoningEffortsWithChat(ctx, &ypb.AIModelConfig{
+		Provider:  cloneThirdPartyApplicationConfig(req.Config),
+		ModelName: model,
+	}, chat)
 
-	probeOne := func(effort string) (bool, string) {
-		config := cloneThirdPartyApplicationConfig(req.Config)
-		config.ReasoningEffort = nil // probe path controls ThinkingLevel directly, bypassing clamp
-
-		var statusCode int32
-		var errMsg string
-
-		opts := aispec.BuildOptionsFromConfig(&ypb.AIModelConfig{
-			Provider:  config,
-			ModelName: model,
-		})
-		opts = append(opts,
-			// Override ThinkingLevel directly with the effort under probe.
-			// This decouples the probe path from the normal-use clamp mechanism
-			// in buildOptionsFromProviderAndModel, so that xhigh/max is always
-			// sent as-is to the API regardless of ProbedExtendedEfforts.
-			aispec.WithThinkingLevel(effort),
-			aispec.WithContext(ctx),
-			aispec.WithDisableProviderFallback(true),
-			aispec.WithDisableStream(true),
-			aispec.WithRawHTTPRequestResponseCallback(func(_ []byte, headerBytes []byte, bodyPreview []byte, _ *aispec.ChatUsage) {
-				statusCode = int32(lowhttp.GetStatusCodeFromResponse(headerBytes))
-				if statusCode >= 400 {
-					errMsg = string(bodyPreview)
-				}
-			}),
-		)
-
-		result, err := chat("hi", opts...)
-		if err != nil {
-			return false, err.Error()
+	resp := &ypb.ProbeReasoningEffortResponse{
+		XhighSupported: slices.Contains(probeRes.SupportedEfforts, "xhigh"),
+		MaxSupported:   slices.Contains(probeRes.SupportedEfforts, "max"),
+	}
+	fallbackErr := func(effort string) string {
+		if msg := probeRes.EffortErrors[effort]; msg != "" {
+			return msg
 		}
-		if statusCode == 0 {
-			return false, "no response received"
+		if msg := probeRes.EffortErrors["none"]; msg != "" {
+			return msg
 		}
-		if statusCode >= 400 {
-			return false, errMsg
-		}
-		if isLikelyErrorResponse(result) {
-			return false, result
-		}
-		return true, ""
+		return probeRes.EffortErrors["low"]
+	}
+	if !resp.XhighSupported {
+		resp.XhighErrorMessage = fallbackErr("xhigh")
+	}
+	if !resp.MaxSupported {
+		resp.MaxErrorMessage = fallbackErr("max")
 	}
 
-	xhighOK, xhighErr := probeOne("xhigh")
-	resp.XhighSupported = xhighOK
-	if !xhighOK {
-		resp.XhighErrorMessage = xhighErr
-	}
-
-	maxOK, maxErr := probeOne("max")
-	resp.MaxSupported = maxOK
-	if !maxOK {
-		resp.MaxErrorMessage = maxErr
-	}
-
-	return resp, nil
+	return resp, probeRes, nil
 }
 
 func isLikelyErrorResponse(result string) bool {

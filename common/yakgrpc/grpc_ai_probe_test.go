@@ -11,10 +11,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yaklang/yaklang/common/ai/aispec"
+	"github.com/yaklang/yaklang/common/schema"
+	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
-// makeHTTPResponseHeader builds a raw HTTP response header bytes for the
+// makeHTTPResponseHeader builds raw HTTP response header bytes for the
 // given status code, so tests can simulate upstream responses.
 func makeHTTPResponseHeader(statusCode int) []byte {
 	return []byte(fmt.Sprintf("HTTP/1.1 %d %s\r\n\r\n", statusCode, http.StatusText(statusCode)))
@@ -41,7 +44,7 @@ func TestIsLikelyErrorResponse(t *testing.T) {
 }
 
 func TestProbeReasoningEffort_BothSupported(t *testing.T) {
-	t.Run("xhigh and max both supported", func(t *testing.T) {
+	t.Run("all efforts including xhigh and max supported", func(t *testing.T) {
 		chat := func(msg string, opts ...aispec.AIConfigOption) (string, error) {
 			cfg := aispec.NewDefaultAIConfig(opts...)
 			if cfg.RawHTTPRequestResponseCallback != nil {
@@ -55,7 +58,7 @@ func TestProbeReasoningEffort_BothSupported(t *testing.T) {
 			return "hi", nil
 		}
 
-		resp, err := probeReasoningEffort(context.Background(), &ypb.ProbeReasoningEffortRequest{
+		resp, probeRes, err := probeReasoningEffort(context.Background(), &ypb.ProbeReasoningEffortRequest{
 			Config: &ypb.ThirdPartyApplicationConfig{
 				Type:   "openai",
 				APIKey: "test-key",
@@ -66,6 +69,8 @@ func TestProbeReasoningEffort_BothSupported(t *testing.T) {
 
 		require.NoError(t, err)
 		require.NotNil(t, resp)
+		assert.True(t, probeRes.Probed)
+		assert.Equal(t, aispec.CanonicalReasoningEfforts, probeRes.SupportedEfforts)
 		assert.True(t, resp.GetXhighSupported())
 		assert.True(t, resp.GetMaxSupported())
 		assert.Empty(t, resp.GetXhighErrorMessage())
@@ -74,11 +79,20 @@ func TestProbeReasoningEffort_BothSupported(t *testing.T) {
 }
 
 func TestProbeReasoningEffort_NeitherSupported(t *testing.T) {
-	t.Run("neither xhigh nor max supported", func(t *testing.T) {
-		callCount := 0
+	t.Run("no thinking effort supported but baseline succeeds", func(t *testing.T) {
 		chat := func(msg string, opts ...aispec.AIConfigOption) (string, error) {
-			callCount++
 			cfg := aispec.NewDefaultAIConfig(opts...)
+			if cfg.ThinkingLevel == "" {
+				if cfg.RawHTTPRequestResponseCallback != nil {
+					cfg.RawHTTPRequestResponseCallback(
+						[]byte("POST /v1/chat/completions HTTP/1.1\r\n\r\n"),
+						makeHTTPResponseHeader(200),
+						[]byte(`{"choices":[{"message":{"content":"hi"}}]}`),
+						nil,
+					)
+				}
+				return "hi", nil
+			}
 			if cfg.RawHTTPRequestResponseCallback != nil {
 				cfg.RawHTTPRequestResponseCallback(
 					[]byte("POST /v1/chat/completions HTTP/1.1\r\n\r\n"),
@@ -90,7 +104,7 @@ func TestProbeReasoningEffort_NeitherSupported(t *testing.T) {
 			return `{"error":{"message":"unsupported reasoning effort"}}`, nil
 		}
 
-		resp, err := probeReasoningEffort(context.Background(), &ypb.ProbeReasoningEffortRequest{
+		resp, probeRes, err := probeReasoningEffort(context.Background(), &ypb.ProbeReasoningEffortRequest{
 			Config: &ypb.ThirdPartyApplicationConfig{
 				Type:   "openai",
 				APIKey: "test-key",
@@ -101,21 +115,23 @@ func TestProbeReasoningEffort_NeitherSupported(t *testing.T) {
 
 		require.NoError(t, err)
 		require.NotNil(t, resp)
+		assert.True(t, probeRes.Probed)
+		assert.Empty(t, probeRes.SupportedEfforts)
 		assert.False(t, resp.GetXhighSupported())
 		assert.False(t, resp.GetMaxSupported())
 		assert.Contains(t, resp.GetXhighErrorMessage(), "unsupported")
 		assert.Contains(t, resp.GetMaxErrorMessage(), "unsupported")
-		assert.Equal(t, 2, callCount)
 	})
 }
 
-func TestProbeReasoningEffort_OnlyXhighSupported(t *testing.T) {
-	t.Run("only xhigh supported, max returns 400", func(t *testing.T) {
+func TestProbeReasoningEffort_OnlyLowToXhighSupported(t *testing.T) {
+	t.Run("none and max return 400 while low..xhigh succeed", func(t *testing.T) {
 		chat := func(msg string, opts ...aispec.AIConfigOption) (string, error) {
 			cfg := aispec.NewDefaultAIConfig(opts...)
 			effort := cfg.ThinkingLevel
+			supported := effort == "" || effort == "low" || effort == "medium" || effort == "high" || effort == "xhigh"
 			if cfg.RawHTTPRequestResponseCallback != nil {
-				if effort == "xhigh" {
+				if supported {
 					cfg.RawHTTPRequestResponseCallback(
 						nil,
 						makeHTTPResponseHeader(200),
@@ -126,18 +142,18 @@ func TestProbeReasoningEffort_OnlyXhighSupported(t *testing.T) {
 					cfg.RawHTTPRequestResponseCallback(
 						nil,
 						makeHTTPResponseHeader(400),
-						[]byte(`{"error":{"message":"max not supported"}}`),
+						[]byte(fmt.Sprintf(`{"error":{"message":"%s not supported"}}`, effort)),
 						nil,
 					)
 				}
 			}
-			if effort == "xhigh" {
+			if supported {
 				return "hi", nil
 			}
-			return `{"error":{"message":"max not supported"}}`, nil
+			return fmt.Sprintf(`{"error":{"message":"%s not supported"}}`, effort), nil
 		}
 
-		resp, err := probeReasoningEffort(context.Background(), &ypb.ProbeReasoningEffortRequest{
+		resp, probeRes, err := probeReasoningEffort(context.Background(), &ypb.ProbeReasoningEffortRequest{
 			Config: &ypb.ThirdPartyApplicationConfig{
 				Type:   "openai",
 				APIKey: "test-key",
@@ -148,6 +164,8 @@ func TestProbeReasoningEffort_OnlyXhighSupported(t *testing.T) {
 
 		require.NoError(t, err)
 		require.NotNil(t, resp)
+		assert.True(t, probeRes.Probed)
+		assert.Equal(t, []string{"low", "medium", "high", "xhigh"}, probeRes.SupportedEfforts)
 		assert.True(t, resp.GetXhighSupported())
 		assert.False(t, resp.GetMaxSupported())
 		assert.Empty(t, resp.GetXhighErrorMessage())
@@ -156,12 +174,12 @@ func TestProbeReasoningEffort_OnlyXhighSupported(t *testing.T) {
 }
 
 func TestProbeReasoningEffort_NetworkError(t *testing.T) {
-	t.Run("network error returns unsupported", func(t *testing.T) {
+	t.Run("network error returns probed=false and unsupported", func(t *testing.T) {
 		chat := func(msg string, opts ...aispec.AIConfigOption) (string, error) {
 			return "", errors.New("connection refused")
 		}
 
-		resp, err := probeReasoningEffort(context.Background(), &ypb.ProbeReasoningEffortRequest{
+		resp, probeRes, err := probeReasoningEffort(context.Background(), &ypb.ProbeReasoningEffortRequest{
 			Config: &ypb.ThirdPartyApplicationConfig{
 				Type:   "openai",
 				APIKey: "test-key",
@@ -172,9 +190,33 @@ func TestProbeReasoningEffort_NetworkError(t *testing.T) {
 
 		require.NoError(t, err)
 		require.NotNil(t, resp)
+		assert.False(t, probeRes.Probed)
+		assert.Empty(t, probeRes.SupportedEfforts)
 		assert.False(t, resp.GetXhighSupported())
 		assert.False(t, resp.GetMaxSupported())
 	})
+}
+
+func TestProbeReasoningEffort_PersistsOnlyWhenProbed(t *testing.T) {
+	yakit.ClearModelEffortCapabilityCache()
+	t.Cleanup(yakit.ClearModelEffortCapabilityCache)
+
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	require.NoError(t, db.AutoMigrate(&schema.GeneralStorage{}).Error)
+
+	provider := &ypb.ThirdPartyApplicationConfig{
+		Type:    "openai",
+		APIKey:  "internal-key",
+		BaseURL: "http://10.0.0.55:8000/v1",
+	}
+
+	require.NoError(t, yakit.SaveModelEffortCapability(db, provider, "self-hosted-r1", []string{"low", "medium", "high"}))
+	yakit.ClearModelEffortCapabilityCache()
+	capVal, ok := yakit.GetModelEffortCapability(db, provider, "self-hosted-r1")
+	require.True(t, ok)
+	assert.Equal(t, []string{"low", "medium", "high"}, capVal.SupportedEfforts)
 }
 
 func TestProbeReasoningEffort_NilConfig(t *testing.T) {

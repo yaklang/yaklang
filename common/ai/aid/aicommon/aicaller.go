@@ -253,11 +253,12 @@ func CreateCallbackFromConfigWithExtraOpts(config *ypb.AIModelConfig, extraOpts 
 		return nil, utils.Error("provider config is nil")
 	}
 
-	opts := aispec.BuildOptionsFromConfig(config)
+	effectiveConfig := clampModelConfigWithStoredEfforts(config)
+	opts := aispec.BuildOptionsFromConfig(effectiveConfig)
 	if len(extraOpts) > 0 {
 		opts = append(opts, extraOpts...)
 	}
-	callback, err := LoadAIService(config.GetProvider().GetType(), opts...)
+	callback, err := LoadAIService(effectiveConfig.GetProvider().GetType(), opts...)
 	if err != nil {
 		return nil, err
 	}

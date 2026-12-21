@@ -71,6 +71,9 @@ type AIConfig struct {
 	Type                    string `json:"Type"`
 	PreferredTier           consts.ModelTier
 	DisableProviderFallback bool
+	// DisableGlobalRetry skips global RetryForever loops for this call (used by
+	// capability probes so an HTTP 400 or unreachable probe does not block forever).
+	DisableGlobalRetry bool
 	// DisableStream forces the upstream request to use non-streaming mode
 	// even if the caller originally requested streaming. The response
 	// callbacks (StreamHandler etc.) still fire with the full payload,
@@ -820,6 +823,12 @@ func WithPreferredTier(tier consts.ModelTier) AIConfigOption {
 func WithDisableProviderFallback(disable bool) AIConfigOption {
 	return func(config *AIConfig) {
 		config.DisableProviderFallback = disable
+	}
+}
+
+func WithDisableGlobalRetry(disable bool) AIConfigOption {
+	return func(config *AIConfig) {
+		config.DisableGlobalRetry = disable
 	}
 }
 

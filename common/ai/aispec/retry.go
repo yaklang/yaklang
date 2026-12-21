@@ -76,7 +76,7 @@ func chatWithGlobalRetry(client AIClient, prompt string, wait func(context.Conte
 		if admissionErr != nil {
 			return "", admissionErr
 		}
-		bufferOutput := consts.IsAIRetryForeverEnabled()
+		bufferOutput := consts.IsAIRetryForeverEnabled() && !original.DisableGlobalRetry
 		*cfg = original
 		scope := httptrace.GetScope(ctx)
 		scope.Attempt = attempt
@@ -201,7 +201,7 @@ func chatWithGlobalRetry(client AIClient, prompt string, wait func(context.Conte
 			}
 			return text, nil
 		}
-		if !consts.IsAIRetryForeverEnabled() {
+		if !consts.IsAIRetryForeverEnabled() || original.DisableGlobalRetry {
 			return "", err
 		}
 		if IsUnrecoverableInput(err) {
@@ -215,7 +215,7 @@ func chatWithGlobalRetry(client AIClient, prompt string, wait func(context.Conte
 				return "", err
 			}
 		}
-		if !consts.IsAIRetryForeverEnabled() {
+		if !consts.IsAIRetryForeverEnabled() || original.DisableGlobalRetry {
 			return "", err
 		}
 	}

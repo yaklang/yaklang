@@ -137,8 +137,7 @@ func resolveTierCallbackMode(modes ...bool) bool {
 	return consts.IsSingleAIModelMode()
 }
 
-func resolveTierModelConfig(tier consts.ModelTier, single bool) (*ypb.AIModelConfig, error) {
-	liteCall := single && tier == consts.TierLightweight
+func resolveBaseTierModelConfig(tier consts.ModelTier, single bool) (*ypb.AIModelConfig, error) {
 	if single {
 		tier = consts.TierIntelligent
 	}
@@ -146,10 +145,17 @@ func resolveTierModelConfig(tier consts.ModelTier, single bool) (*ypb.AIModelCon
 	if config == nil || config.GetProvider() == nil || config.GetProvider().GetType() == "" || config.GetModelName() == "" {
 		return nil, aiconfig.ErrNoConfigAvailable
 	}
-	config = proto.Clone(config).(*ypb.AIModelConfig)
+	return proto.Clone(config).(*ypb.AIModelConfig), nil
+}
+
+func resolveTierModelConfig(tier consts.ModelTier, single bool) (*ypb.AIModelConfig, error) {
+	liteCall := single && tier == consts.TierLightweight
+	config, err := resolveBaseTierModelConfig(tier, single)
+	if err != nil {
+		return nil, err
+	}
 	if liteCall {
-		level := "none"
-		config.Provider.ReasoningEffort = &level
+		applyLiteCallEffort(config)
 	}
 	return config, nil
 }
@@ -172,6 +178,18 @@ func newTierAICallbackFactory(tier consts.ModelTier, modes ...bool) (AICallbackF
 		}
 		return func(caller AICallerConfigIf, request *AIRequest) (*AIResponse, error) {
 			config := request.GetImageModel()
+			usageOpts := extractUserUsageCallbackOpts(caller)
+			if config == nil && single && tier == consts.TierLightweight {
+				baseModel, err := resolveBaseTierModelConfig(tier, single)
+				if err != nil {
+					return nil, err
+				}
+				callback, err := createLiteCallCallbackWithExtraOpts(baseModel, usageOpts...)
+				if err != nil {
+					return nil, err
+				}
+				return callback(caller, request)
+			}
 			if config == nil {
 				var err error
 				config, err = resolveTierModelConfig(tier, single)
@@ -179,7 +197,7 @@ func newTierAICallbackFactory(tier consts.ModelTier, modes ...bool) (AICallbackF
 					return nil, err
 				}
 			}
-			callback, err := CreateCallbackFromConfigWithExtraOpts(config, extractUserUsageCallbackOpts(caller)...)
+			callback, err := CreateCallbackFromConfigWithExtraOpts(config, usageOpts...)
 			if err != nil {
 				return nil, err
 			}
