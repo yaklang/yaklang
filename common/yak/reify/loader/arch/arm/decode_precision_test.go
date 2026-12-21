@@ -142,6 +142,80 @@ func TestARMSMCAndCPSAndThumb2Extend(t *testing.T) {
 	}
 }
 
+func TestARMNEONCoprocAndThumb2DSP(t *testing.T) {
+	p := Parser{}
+	armTarget := core.Target{OS: core.OSLinux, Architecture: core.ArchARM, Bits: 32, ByteOrder: core.LittleEndian, Mode: "arm"}
+	for _, tc := range []struct {
+		name string
+		code []byte
+		want string
+	}{
+		{"msr_imm", []byte{0x05, 0xf0, 0x28, 0xe3}, "msr"},
+		{"mrs_spsr", []byte{0x00, 0x80, 0x4f, 0xe1}, "mrs"},
+		{"srsia", []byte{0x00, 0x05, 0xcd, 0xf8}, "srsia"},
+		{"rfeia", []byte{0x00, 0x0a, 0x95, 0xf8}, "rfeia"},
+		{"ldc", []byte{0x01, 0x4c, 0x90, 0xed}, "ldc"},
+		{"stc", []byte{0x01, 0x4c, 0x80, 0xed}, "stc"},
+		{"cdp", []byte{0x81, 0x17, 0x11, 0xee}, "cdp"},
+		{"cdp2", []byte{0x81, 0x17, 0x11, 0xfe}, "cdp2"},
+		{"vmov_64", []byte{0x12, 0x1b, 0x55, 0xec}, "vmov"},
+		{"vand", []byte{0x13, 0x41, 0x07, 0xf2}, "vand"},
+		{"vld1", []byte{0x0f, 0x27, 0x22, 0xf4}, "vld1"},
+		{"vst1", []byte{0x0f, 0x4a, 0x02, 0xf4}, "vst1"},
+	} {
+		t.Run("arm_"+tc.name, func(t *testing.T) {
+			rd, _ := core.NewByteReader("test", bytes.NewReader(tc.code), int64(len(tc.code)))
+			rd, _ = rd.WithOrder(core.LittleEndian)
+			res, err := p.Parse(context.Background(), core.ParseRequest{Target: armTarget, Address: 0x1000, Reader: rd, WithAssembly: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range res.Diagnostics {
+				if d.Code == "decode-error" || d.Code == "unsupported-instruction" {
+					t.Fatalf("unexpected diag: %+v", d)
+				}
+			}
+			if !strings.Contains(strings.ToLower(res.Assembly), tc.want) {
+				t.Fatalf("got %q, want %q", res.Assembly, tc.want)
+			}
+		})
+	}
+	thumbTarget := core.Target{OS: core.OSLinux, Architecture: core.ArchARM, Bits: 32, ByteOrder: core.LittleEndian, Mode: "thumb"}
+	for _, tc := range []struct {
+		name string
+		code []byte
+		want string
+	}{
+		{"vld1", []byte{0x24, 0xf9, 0x0f, 0x07}, "vld1"},
+		{"vst2", []byte{0x04, 0xf9, 0x0f, 0x08}, "vst2"},
+		{"sadd16", []byte{0x94, 0xfa, 0x08, 0xf3}, "sadd16"},
+		{"uqadd16", []byte{0x97, 0xfa, 0x59, 0xf4}, "uqadd16"},
+		{"ssat", []byte{0x0a, 0xf3, 0x01, 0x08}, "ssat"},
+		{"usat16", []byte{0xa7, 0xf3, 0x02, 0x02}, "usat16"},
+		{"smlad", []byte{0x23, 0xfb, 0x05, 0x82}, "smlad"},
+		{"usad8", []byte{0x76, 0xfb, 0x04, 0xf4}, "usad8"},
+		{"crc32b", []byte{0xc1, 0xfa, 0x82, 0xf0}, "crc32b"},
+		{"srsia", []byte{0x8d, 0xe9, 0x00, 0xc0}, "srsia"},
+	} {
+		t.Run("thumb_"+tc.name, func(t *testing.T) {
+			rd, _ := core.NewByteReader("test", bytes.NewReader(tc.code), int64(len(tc.code)))
+			rd, _ = rd.WithOrder(core.LittleEndian)
+			res, err := p.Parse(context.Background(), core.ParseRequest{Target: thumbTarget, Address: 0x1000, Reader: rd, WithAssembly: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range res.Diagnostics {
+				if d.Code == "decode-error" || d.Code == "unsupported-instruction" {
+					t.Fatalf("unexpected diag: %+v", d)
+				}
+			}
+			if !strings.Contains(strings.ToLower(res.Assembly), tc.want) {
+				t.Fatalf("got %q, want %q", res.Assembly, tc.want)
+			}
+		})
+	}
+}
+
 func TestCortexMVectorTableSeedsFunctions(t *testing.T) {
 	t.Run("vector_table_with_code_before_reset", func(t *testing.T) {
 		// 16-word vector table (0x40 bytes) at 0x08000000, helper Thumb code at 0x40..0x7f,

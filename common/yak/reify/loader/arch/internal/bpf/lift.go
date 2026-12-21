@@ -632,6 +632,8 @@ func (l *lifter) liftJMP(ins instruction, is32 bool) {
 				return
 			}
 			l.diags.add("branch-target-outside-region", fmt.Sprintf("jump target 0x%x outside region", target))
+			l.emit(core.OpJump, []core.Operand{addrOp(target)}, nil, nil, core.EffectUnknown, l.curAddr)
+			return
 		}
 		l.emit(core.OpTrap, []core.Operand{symOp(l.dialect.Name() + ".bad-jump")}, nil, nil, core.EffectMayTrap, l.curAddr)
 		return
@@ -748,6 +750,10 @@ func (l *lifter) liftJMP(ins instruction, is32 bool) {
 	}
 	if hasFalse {
 		l.emit(core.OpJump, nil, nil, []core.BlockID{falseID}, core.EffectNone, l.curAddr)
+		return
+	}
+	if hasTarget {
+		l.emit(core.OpBranch, []core.Operand{valOp(cond), addrOp(target)}, nil, nil, core.EffectUnknown, l.curAddr)
 		return
 	}
 	l.emit(core.OpTrap, []core.Operand{symOp(l.dialect.Name() + ".bad-branch")}, nil, nil, core.EffectMayTrap, l.curAddr)

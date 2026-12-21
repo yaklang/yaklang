@@ -785,6 +785,28 @@ func TestAMD64CBWEnterAndUD0(t *testing.T) {
 	}
 }
 
+func TestAMD64WaveFDecodeAndLift(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		code []byte
+	}{
+		{"nop_rex", []byte{0x48, 0x0f, 0x1f, 0x00, 0xc3}},
+		{"prefetch_0f0d", []byte{0x0f, 0x0d, 0x44, 0x11, 0x40, 0xc3}},
+		{"rdsspq", []byte{0xf3, 0x48, 0x0f, 0x1e, 0xc8, 0xc3}},
+		{"incsspq", []byte{0xf3, 0x48, 0x0f, 0xae, 0xe8, 0xc3}},
+		{"fxsave", []byte{0x0f, 0xae, 0x04, 0x24, 0xc3}},
+		{"test_alias_f6", []byte{0xf6, 0x08, 0x00, 0xc3}},
+		{"aesenc", []byte{0x66, 0x0f, 0x38, 0xdc, 0xc1, 0xc3}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := parseAMD64At(t, 0x10800, tc.code)
+			if diagnosticCount(res, "decode-error") != 0 || diagnosticCount(res, "unsupported-instruction") != 0 {
+				t.Fatalf("unexpected diagnostics: %+v", res.Diagnostics)
+			}
+		})
+	}
+}
+
 func TestAMD64UnaryAndNop(t *testing.T) {
 	code := []byte{
 		0x48, 0xf7, 0xd8, // neg rax

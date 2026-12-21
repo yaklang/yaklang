@@ -784,7 +784,7 @@ func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.Parse
 					b.Jump(dstBID)
 				} else {
 					b.Diag("branch-target-outside-region", fmt.Sprintf("jump target 0x%x outside region", ins.target))
-					b.Trap("xtensa.bad-jump")
+					b.JumpAddr(ins.target)
 				}
 			case kindJX:
 				b.Trap("xtensa.indirect-jump")
@@ -818,7 +818,7 @@ func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.Parse
 					b.Diag("branch-target-outside-region", fmt.Sprintf("branch target 0x%x outside region", ins.target))
 					b.Jump(falseID)
 				} else {
-					b.Trap("xtensa.bad-branch")
+					b.BranchExternal(cond, ins.target)
 				}
 			case kindIntrinsic:
 				var args []core.Value

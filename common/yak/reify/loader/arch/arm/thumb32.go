@@ -46,6 +46,38 @@ func thumb32LoadStoreMultiple(first, second uint16) (thumbInstruction, bool) {
 	writeback := first&0x20 != 0
 	load := first&0x10 != 0
 	switch {
+	case (first&0xffdf == 0xe80d || first&0xffdf == 0xe98d) && second&0xffe0 == 0xc000:
+		// SRSDB (e80d/e82d) / SRSIA (e98d/e9ad), second = 0xc000 | mode.
+		mn := "srsdb"
+		if first&0x0100 != 0 {
+			mn = "srsia"
+		}
+		wb := ""
+		if first&0x0020 != 0 {
+			wb = "!"
+		}
+		return thumbInstruction{
+			size:   4,
+			text:   mn + " sp" + wb + ", #" + itoa(int64(second&0x1f)),
+			opaque: mn,
+		}, true
+	case (first&0xffd0 == 0xe810 || first&0xffd0 == 0xe990) && second == 0xc000:
+		// RFEDB (e81n/e83n) / RFEIA (e99n/e9bn), second = 0xc000.
+		mn := "rfedb"
+		if first&0x0100 != 0 {
+			mn = "rfeia"
+		}
+		rn := uint32(first & 0x0f)
+		wb := ""
+		if first&0x0020 != 0 {
+			wb = "!"
+		}
+		return thumbInstruction{
+			size:       4,
+			text:       mn + " " + registerText(rn) + wb,
+			opaque:     mn,
+			opaqueArgs: []armasm.Arg{armasm.Reg(rn)},
+		}, true
 	case first&0xffc0 == 0xe880, first&0xffc0 == 0xe900:
 		// Bits 8 and 7 select the addressing mode: increment after or
 		// decrement before. An LDM that writes the stack pointer back and
@@ -477,6 +509,40 @@ func thumb32PlainImmediate(first, second uint16) (thumbInstruction, bool) {
 	case 0x0a:
 		// SUBW
 		return thumb32Set(14, armasm.SUB, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), imm(imm12)), true
+	case 0x10, 0x12:
+		// SSAT / SSAT16
+		if opcode == 0x12 && second&0x70c0 == 0 {
+			satImm := uint32(second&0x0f) + 1
+			return thumb32Set(14, armasm.SSAT16, thumb2Reg(uint16(rd)), imm(satImm), thumb2Reg(uint16(rn))), true
+		}
+		satImm := uint32(second&0x1f) + 1
+		sh := uint8(((second>>12)&0x7)<<2 | ((second >> 6) & 0x3))
+		var src armasm.Arg = thumb2Reg(uint16(rn))
+		if sh != 0 {
+			st := armasm.ShiftLeft
+			if opcode == 0x12 {
+				st = armasm.ShiftRightSigned
+			}
+			src = armasm.RegShift{Reg: thumb2Reg(uint16(rn)), Shift: st, Count: sh}
+		}
+		return thumb32Set(14, armasm.SSAT, thumb2Reg(uint16(rd)), imm(satImm), src), true
+	case 0x18, 0x1a:
+		// USAT / USAT16
+		if opcode == 0x1a && second&0x70c0 == 0 {
+			satImm := uint32(second & 0x0f)
+			return thumb32Set(14, armasm.USAT16, thumb2Reg(uint16(rd)), imm(satImm), thumb2Reg(uint16(rn))), true
+		}
+		satImm := uint32(second & 0x1f)
+		sh := uint8(((second>>12)&0x7)<<2 | ((second >> 6) & 0x3))
+		var src armasm.Arg = thumb2Reg(uint16(rn))
+		if sh != 0 {
+			st := armasm.ShiftLeft
+			if opcode == 0x1a {
+				st = armasm.ShiftRightSigned
+			}
+			src = armasm.RegShift{Reg: thumb2Reg(uint16(rn)), Shift: st, Count: sh}
+		}
+		return thumb32Set(14, armasm.USAT, thumb2Reg(uint16(rd)), imm(satImm), src), true
 	case 0x16:
 		// BFI, and BFC when the source is r15
 		lsb := uint32(second>>12&0x07)<<2 | uint32(second>>6&0x03)
@@ -567,6 +633,18 @@ func thumb32RegisterData(first, second uint16) (thumbInstruction, bool) {
 // the form: a value of eight or above is an immediate offset, a smaller value a
 // register offset.
 func thumb32LoadStoreSingle(first, second uint16) (thumbInstruction, bool) {
+	if first&0xff50 == 0xf900 {
+		isLoad := first&0x0020 != 0
+		isSingle := first&0x0080 != 0
+		rn := uint32(first & 0x0f)
+		vd := uint32(((first>>6)&1)<<4 | ((second >> 12) & 0x0f))
+		typ := uint32((second >> 8) & 0x0f)
+		size := uint32((second >> 6) & 0x03)
+		align := uint32((second >> 4) & 0x03)
+		rm := uint32(second & 0x0f)
+		mn, text, args := decodeNEONLoadStore(isLoad, isSingle, rn, vd, typ, size, align, rm, "")
+		return thumbInstruction{size: 4, text: text, opaque: mn, opaqueArgs: args}, true
+	}
 	op := first >> 4 & 0x0f
 	signed := first&0x0100 != 0
 	rn := uint32(first & 0x0f)
@@ -743,7 +821,95 @@ func thumb32RegisterOp(first, second uint16) (thumbInstruction, bool) {
 		}
 		return thumb32Set(14, armasm.MLA, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm)), thumb2Reg(uint16(ra))), true
 	case 0x31:
-		return thumb32Set(14, armasm.MLS, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm)), thumb2Reg(uint16(ra))), true
+		// SMLABB/BT/TB/TT (ra!=0xf) and SMULBB/BT/TB/TT (ra==0xf)
+		tb := (second >> 4) & 3
+		if ra == 0x0f {
+			smulOps := [4]armasm.Op{armasm.SMULBB, armasm.SMULBT, armasm.SMULTB, armasm.SMULTT}
+			return thumb32Set(14, smulOps[tb], thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm))), true
+		}
+		smlaOps := [4]armasm.Op{armasm.SMLABB, armasm.SMLABT, armasm.SMLATB, armasm.SMLATT}
+		return thumb32Set(14, smlaOps[tb], thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm)), thumb2Reg(uint16(ra))), true
+	case 0x32:
+		if ra == 0x0f {
+			opcode := armasm.SMUAD
+			if second&0x0010 != 0 {
+				opcode = armasm.SMUAD_X
+			}
+			return thumb32Set(14, opcode, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm))), true
+		}
+		opcode := armasm.SMLAD
+		if second&0x0010 != 0 {
+			opcode = armasm.SMLAD_X
+		}
+		return thumb32Set(14, opcode, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm)), thumb2Reg(uint16(ra))), true
+	case 0x33:
+		if ra == 0x0f {
+			opcode := armasm.SMULWB
+			if second&0x0010 != 0 {
+				opcode = armasm.SMULWT
+			}
+			return thumb32Set(14, opcode, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm))), true
+		}
+		opcode := armasm.SMLAWB
+		if second&0x0010 != 0 {
+			opcode = armasm.SMLAWT
+		}
+		return thumb32Set(14, opcode, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm)), thumb2Reg(uint16(ra))), true
+	case 0x34:
+		if ra == 0x0f {
+			opcode := armasm.SMUSD
+			if second&0x0010 != 0 {
+				opcode = armasm.SMUSD_X
+			}
+			return thumb32Set(14, opcode, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm))), true
+		}
+		opcode := armasm.SMLSD
+		if second&0x0010 != 0 {
+			opcode = armasm.SMLSD_X
+		}
+		return thumb32Set(14, opcode, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm)), thumb2Reg(uint16(ra))), true
+	case 0x37:
+		if ra == 0x0f {
+			return thumbInstruction{
+				size:       4,
+				text:       "usad8 " + registerText(rd) + ", " + registerText(rn) + ", " + registerText(rm),
+				opaque:     "usad8",
+				opaqueArgs: []armasm.Arg{thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm))},
+			}, true
+		}
+		return thumbInstruction{
+			size:       4,
+			text:       "usada8 " + registerText(rd) + ", " + registerText(rn) + ", " + registerText(rm) + ", " + registerText(ra),
+			opaque:     "usada8",
+			opaqueArgs: []armasm.Arg{thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm)), thumb2Reg(uint16(ra))},
+		}, true
+	case 0x3d:
+		if second&0x00e0 == 0x00c0 {
+			opcode := armasm.SMLALD
+			if second&0x0010 != 0 {
+				opcode = armasm.SMLALD_X
+			}
+			return thumb32Set(14, opcode, thumb2Reg(uint16(ra)), thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm))), true
+		}
+		tb := (second >> 4) & 3
+		smlaLong := [4]armasm.Op{armasm.SMLALBB, armasm.SMLALBT, armasm.SMLALTB, armasm.SMLALTT}
+		return thumb32Set(14, smlaLong[tb], thumb2Reg(uint16(ra)), thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm))), true
+	case 0x3f:
+		if second&0x00e0 == 0x00c0 {
+			opcode := armasm.SMLSLD
+			if second&0x0010 != 0 {
+				opcode = armasm.SMLSLD_X
+			}
+			return thumb32Set(14, opcode, thumb2Reg(uint16(ra)), thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm))), true
+		}
+		if second&0x00f0 == 0x0060 {
+			return thumbInstruction{
+				size:       4,
+				text:       "umaal " + registerText(ra) + ", " + registerText(rd) + ", " + registerText(rn) + ", " + registerText(rm),
+				opaque:     "umaal",
+				opaqueArgs: []armasm.Arg{thumb2Reg(uint16(ra)), thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm))},
+			}, true
+		}
 	case 0x38:
 		return thumb32Set(14, armasm.SMULL, thumb2Reg(uint16(ra)), thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm))), true
 	case 0x3a:
@@ -831,20 +997,68 @@ func thumb32RegisterOp(first, second uint16) (thumbInstruction, bool) {
 			return thumb32Set(14, extOp, thumb2Reg(uint16(rd)), src), true
 		}
 		return thumb32Set(14, addExtOp, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), src), true
-	case 0x29:
-		// REV, REV16, RBIT and REVSH.
-		switch op2 {
-		case 0x8:
-			return thumb32Set(14, armasm.REV, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rm))), true
-		case 0x9:
-			return thumb32Set(14, armasm.REV16, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rm))), true
-		case 0xa:
-			return thumb32Set(14, armasm.RBIT, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rm))), true
-		case 0xb:
-			return thumb32Set(14, armasm.REVSH, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rm))), true
+	case 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e:
+		// Parallel add/sub when second[7] == 0 (op2[3] == 0).
+		if second&0x0080 == 0 {
+			prefix := [8]string{"s", "q", "sh", "", "u", "uq", "uh", ""}[(second>>4)&7]
+			baseOp := [7]string{"add8", "add16", "asx", "", "sub8", "sub16", "sax"}[op-0x28]
+			if prefix != "" && baseOp != "" {
+				mn := prefix + baseOp
+				return thumbInstruction{
+					size:       4,
+					text:       mn + " " + registerText(rd) + ", " + registerText(rn) + ", " + registerText(rm),
+					opaque:     mn,
+					opaqueArgs: []armasm.Arg{thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm))},
+				}, true
+			}
 		}
-	case 0x2b:
-		return thumb32Set(14, armasm.CLZ, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rm))), true
+		// Miscellaneous DSP: QADD/QDADD/QSUB/QDSUB, SEL, CRC32/CRC32C.
+		if op == 0x28 && op2 >= 0x8 && op2 <= 0xb {
+			mn := [4]string{"qadd", "qdadd", "qsub", "qdsub"}[op2-0x8]
+			return thumbInstruction{
+				size:       4,
+				text:       mn + " " + registerText(rd) + ", " + registerText(rm) + ", " + registerText(rn),
+				opaque:     mn,
+				opaqueArgs: []armasm.Arg{thumb2Reg(uint16(rd)), thumb2Reg(uint16(rm)), thumb2Reg(uint16(rn))},
+			}, true
+		}
+		if op == 0x2a && op2 == 0x8 {
+			return thumbInstruction{
+				size:       4,
+				text:       "sel " + registerText(rd) + ", " + registerText(rn) + ", " + registerText(rm),
+				opaque:     "sel",
+				opaqueArgs: []armasm.Arg{thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm))},
+			}, true
+		}
+		if (op == 0x2c || op == 0x2d) && op2 >= 0x8 && op2 <= 0xa {
+			sfx := [3]string{"b", "h", "w"}[op2-0x8]
+			mn := "crc32" + sfx
+			if op == 0x2d {
+				mn = "crc32c" + sfx
+			}
+			return thumbInstruction{
+				size:       4,
+				text:       mn + " " + registerText(rd) + ", " + registerText(rn) + ", " + registerText(rm),
+				opaque:     mn,
+				opaqueArgs: []armasm.Arg{thumb2Reg(uint16(rd)), thumb2Reg(uint16(rn)), thumb2Reg(uint16(rm))},
+			}, true
+		}
+		if op == 0x29 {
+			// REV, REV16, RBIT and REVSH.
+			switch op2 {
+			case 0x8:
+				return thumb32Set(14, armasm.REV, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rm))), true
+			case 0x9:
+				return thumb32Set(14, armasm.REV16, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rm))), true
+			case 0xa:
+				return thumb32Set(14, armasm.RBIT, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rm))), true
+			case 0xb:
+				return thumb32Set(14, armasm.REVSH, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rm))), true
+			}
+		}
+		if op == 0x2b {
+			return thumb32Set(14, armasm.CLZ, thumb2Reg(uint16(rd)), thumb2Reg(uint16(rm))), true
+		}
 	}
 	return thumbInstruction{}, false
 }

@@ -32,48 +32,128 @@ func decodeVectorOrExt(raw uint32, address uint64) (instruction, bool) {
 			prefix, rPrefix = "xv", "xr"
 		}
 		op := (raw >> 15) & 0x7ff
+		sizeNames := [4]string{".b", ".h", ".w", ".d"}
+		uSizeNames := [4]string{".bu", ".hu", ".wu", ".du"}
+		sz := sizeNames[op&3]
+		usz := uSizeNames[op&3]
 		mn := prefix + "op"
-		switch op {
-		case 0x00c0, 0x00c1, 0x00c2, 0x00c3:
-			mn = prefix + "absd"
-		case 0x00c8, 0x00c9, 0x00ca, 0x00cb:
-			mn = prefix + "avg"
-		case 0x00d0, 0x00d1, 0x00d2, 0x00d3:
-			mn = prefix + "avgr"
-		case 0x0150, 0x0151, 0x0152, 0x0153:
-			mn = prefix + "madd"
-		case 0x003c, 0x003d, 0x003e:
-			mn = prefix + "addwev"
-		case 0x0040, 0x0041, 0x0042:
-			mn = prefix + "subwev"
-		case 0x0120, 0x0121, 0x0122:
-			mn = prefix + "mulwev"
-		case 0x01e0, 0x01e1, 0x01e2, 0x01e3:
-			mn = prefix + "srlr"
-		case 0x01e4, 0x01e5, 0x01e6, 0x01e7:
-			mn = prefix + "srar"
-		case 0x01f8, 0x01f9, 0x01fa:
+		switch {
+		case op >= 0x0014 && op <= 0x0017:
+			mn = prefix + "add" + sz
+		case op >= 0x0018 && op <= 0x001b:
+			mn = prefix + "sub" + sz
+		case op >= 0x00c0 && op <= 0x00c3:
+			mn = prefix + "absd" + sz
+		case op >= 0x00c4 && op <= 0x00c7:
+			mn = prefix + "absd" + usz
+		case op >= 0x00c8 && op <= 0x00cb:
+			mn = prefix + "avg" + sz
+		case op >= 0x00cc && op <= 0x00cf:
+			mn = prefix + "avg" + usz
+		case op >= 0x00d0 && op <= 0x00d3:
+			mn = prefix + "avgr" + sz
+		case op >= 0x00d4 && op <= 0x00d7:
+			mn = prefix + "avgr" + usz
+		case op >= 0x00b8 && op <= 0x00bb:
+			mn = prefix + "adda" + sz
+		case op >= 0x01c0 && op <= 0x01c3:
+			mn = prefix + "div" + sz
+		case op >= 0x01c4 && op <= 0x01c7:
+			mn = prefix + "mod" + sz
+		case op >= 0x01c8 && op <= 0x01cb:
+			mn = prefix + "div" + usz
+		case op >= 0x01cc && op <= 0x01cf:
+			mn = prefix + "mod" + usz
+		case op >= 0x0148 && op <= 0x014b:
+			mn = prefix + "mul" + sz
+		case op >= 0x0150 && op <= 0x0153:
+			mn = prefix + "madd" + sz
+		case op >= 0x0154 && op <= 0x0157:
+			mn = prefix + "msub" + sz
+		case op >= 0x00e0 && op <= 0x00e3:
+			mn = prefix + "max" + sz
+		case op >= 0x00e4 && op <= 0x00e7:
+			mn = prefix + "min" + sz
+		case op >= 0x00e8 && op <= 0x00eb:
+			mn = prefix + "max" + usz
+		case op >= 0x00ec && op <= 0x00ef:
+			mn = prefix + "min" + usz
+		case op >= 0x01d8 && op <= 0x01db:
+			mn = prefix + "sll" + sz
+		case op >= 0x01dc && op <= 0x01df:
+			mn = prefix + "srl" + sz
+		case op >= 0x01e0 && op <= 0x01e3:
+			mn = prefix + "srlr" + sz
+		case op >= 0x01e4 && op <= 0x01e7:
+			mn = prefix + "srar" + sz
+		case op >= 0x01f8 && op <= 0x01fa:
 			mn = prefix + "ssrln"
-		case 0x01fc, 0x01fd, 0x01fe:
+		case op >= 0x01fc && op <= 0x01fe:
 			mn = prefix + "ssran"
-		case 0x0218, 0x0219, 0x021a, 0x021b:
-			mn = prefix + "bitclr"
-		case 0x0220, 0x0221, 0x0222, 0x0223:
-			mn = prefix + "bitrev"
-		case 0x023c, 0x023d, 0x023e, 0x023f:
-			mn = prefix + "pickev"
-		default:
-			if (raw & 0x03ff0000) == 0x029e0000 {
-				mn = prefix + "ftint"
-			} else if (raw & 0x03ff0000) == 0x029d0000 {
-				mn = prefix + "frint"
-			} else if (raw & 0x03ff0000) == 0x029f0000 {
-				mn = "vext2xv"
-			} else if (raw & 0x03f00000) == 0x02f00000 {
-				mn = prefix + "repl"
-			} else if (raw & 0x03000000) == 0x03000000 {
-				mn = prefix + "ldi"
-			}
+		case op >= 0x0000 && op <= 0x0003:
+			mn = prefix + "seq" + sz
+		case op >= 0x0004 && op <= 0x0007:
+			mn = prefix + "sle" + sz
+		case op >= 0x0008 && op <= 0x000b:
+			mn = prefix + "sle" + usz
+		case op >= 0x000c && op <= 0x000f:
+			mn = prefix + "slt" + sz
+		case op >= 0x0010 && op <= 0x0013:
+			mn = prefix + "slt" + usz
+		case op >= 0x003c && op <= 0x003e:
+			mn = prefix + "addwev"
+		case op >= 0x0040 && op <= 0x0042:
+			mn = prefix + "subwev"
+		case op >= 0x0044 && op <= 0x0046:
+			mn = prefix + "addwod"
+		case op >= 0x0048 && op <= 0x004a:
+			mn = prefix + "subwod"
+		case op >= 0x0120 && op <= 0x0122:
+			mn = prefix + "mulwev"
+		case op >= 0x0124 && op <= 0x0126:
+			mn = prefix + "mulwod"
+		case op >= 0x0218 && op <= 0x021b:
+			mn = prefix + "bitclr" + sz
+		case op >= 0x021c && op <= 0x021f:
+			mn = prefix + "bitset" + sz
+		case op >= 0x0220 && op <= 0x0223:
+			mn = prefix + "bitrev" + sz
+		case op >= 0x023c && op <= 0x023f:
+			mn = prefix + "pickev" + sz
+		case op == 0x03c8:
+			mn = prefix + "and.v"
+		case op == 0x03c9:
+			mn = prefix + "or.v"
+		case op == 0x03ca:
+			mn = prefix + "xor.v"
+		case op == 0x03cb:
+			mn = prefix + "nor.v"
+		case (raw & 0x03ff0000) == 0x029e0000:
+			mn = prefix + "ftint"
+		case (raw & 0x03ff0000) == 0x029d0000:
+			mn = prefix + "frint"
+		case (raw & 0x03ff0000) == 0x029f0000:
+			mn = "vext2xv"
+		case (raw & 0x03fc0000) == 0x02880000:
+			mn = prefix + "addi" + usz
+		case (raw & 0x03fc0000) == 0x028c0000:
+			mn = prefix + "subi" + usz
+		case (raw & 0x03f00000) == 0x02f00000:
+			mn = prefix + "repl"
+		case (raw & 0x03000000) == 0x03000000:
+			mn = prefix + "ldi"
+		}
+		// Refined LSX/LASX sub-encodings matching bits [25:15]
+		if (raw & 0x03fe0000) == 0x028a0000 {
+			mn = prefix + "addi" + uSizeNames[(raw>>15)&3]
+		} else if (raw & 0x03fe0000) == 0x028e0000 {
+			mn = prefix + "subi" + uSizeNames[(raw>>15)&3]
+		} else if (raw & 0x03fe0000) == 0x000a0000 {
+			mn = prefix + "add" + sizeNames[(raw>>15)&3]
+		} else if (raw & 0x03fe0000) == 0x000c0000 {
+			mn = prefix + "sub" + sizeNames[(raw>>15)&3]
+		} else if (raw & 0x03fe0000) == 0x029c0000 {
+			mn = prefix + "clz" + sizeNames[(raw>>10)&3]
 		}
 		dst := fmt.Sprintf("%s%d", rPrefix, rd)
 		ex := &extInst{

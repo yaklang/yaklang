@@ -150,6 +150,20 @@ func decodeThumb(code []byte, state *thumbState) (thumbInstruction, int) {
 			}
 		} else if cond != 14 && !decoded.undefined && decoded.vfp != nil {
 			decoded.vfp.cond = conditionNames[cond&0x0f]
+		} else if cond != 14 && !decoded.undefined && decoded.opaque != "" && decoded.text != "" {
+			cs := conditionNames[cond&0x0f]
+			sp := strings.IndexByte(decoded.text, ' ')
+			head := decoded.text
+			tail := ""
+			if sp >= 0 {
+				head, tail = decoded.text[:sp], decoded.text[sp:]
+			}
+			dot := strings.IndexByte(head, '.')
+			if dot >= 0 {
+				decoded.text = head[:dot] + cs + head[dot:] + tail
+			} else {
+				decoded.text = head + cs + tail
+			}
 		}
 		if decoded.size == 0 {
 			decoded.size = 4

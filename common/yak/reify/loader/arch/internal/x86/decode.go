@@ -651,17 +651,47 @@ func decodeInstruction(profile Profile, code []byte, address uint64) (instructio
 	if len(code) >= 4 && code[0] == 0xf3 && code[1] == 0x0f && code[2] == 0x1e {
 		switch code[3] {
 		case 0xfa:
-			name := "endbr64"
-			if profile.Mode == 32 {
-				name = "endbr32"
-			}
-			return instruction{address: address, size: 4, endbr: name}, 4, nil
+			return instruction{address: address, size: 4, endbr: "endbr64"}, 4, nil
 		case 0xfb:
 			return instruction{address: address, size: 4, endbr: "endbr32"}, 4, nil
 		}
+		if code[3] >= 0xc8 && code[3] <= 0xcf {
+			return instruction{address: address, size: 4, endbr: "rdsspd"}, 4, nil
+		}
+	}
+	if len(code) >= 5 && code[0] == 0xf3 && code[1] >= 0x40 && code[1] <= 0x4f && code[2] == 0x0f && code[3] == 0x1e && code[4] >= 0xc8 && code[4] <= 0xcf {
+		name := "rdsspd"
+		if code[1]&0x08 != 0 {
+			name = "rdsspq"
+		}
+		return instruction{address: address, size: 5, endbr: name}, 5, nil
+	}
+	if len(code) >= 4 && code[0] == 0xf3 && code[1] == 0x0f && code[2] == 0xae && code[3] >= 0xe8 && code[3] <= 0xef {
+		return instruction{address: address, size: 4, endbr: "incsspd"}, 4, nil
+	}
+	if len(code) >= 5 && code[0] == 0xf3 && code[1] >= 0x40 && code[1] <= 0x4f && code[2] == 0x0f && code[3] == 0xae && code[4] >= 0xe8 && code[4] <= 0xef {
+		name := "incsspd"
+		if code[1]&0x08 != 0 {
+			name = "incsspq"
+		}
+		return instruction{address: address, size: 5, endbr: name}, 5, nil
 	}
 	inst, err := x86asm.Decode(code, profile.Mode)
 	if err != nil {
+		// Multi-byte NOP with REX prefix (e.g. 48 0f 1f 00).
+		if profile.Mode == 64 && len(code) >= 4 && code[0] >= 0x40 && code[0] <= 0x4f && code[1] == 0x0f && code[2] == 0x1f {
+			if inner, ierr := x86asm.Decode(code[1:], profile.Mode); ierr == nil && inner.Op == x86asm.NOP && inner.Len+1 <= len(code) {
+				return instruction{address: address, size: inner.Len + 1, inst: inner}, inner.Len + 1, nil
+			}
+		}
+		// Prefetch group 0f 0d (with optional REX in 64-bit mode).
+		if pfLen, ok := decodePrefetch0F0D(profile.Mode, code); ok {
+			return instruction{address: address, size: pfLen, endbr: "prefetch"}, pfLen, nil
+		}
+		// Undocumented TEST r/m, imm alias (0xf6 /1 and 0xf7 /1).
+		if testInst, ok := decodeTestAlias(profile.Mode, code); ok {
+			return instruction{address: address, size: testInst.Len, inst: testInst}, testInst.Len, nil
+		}
 		return instruction{}, 0, err
 	}
 	if inst.Len <= 0 || inst.Len > len(code) {
@@ -671,6 +701,72 @@ func decodeInstruction(profile Profile, code []byte, address uint64) (instructio
 		return instruction{}, 0, fmt.Errorf("unknown opcode at byte 0x%02x", code[0])
 	}
 	return instruction{address: address, size: inst.Len, inst: inst}, inst.Len, nil
+}
+
+func decodePrefetch0F0D(mode int, code []byte) (int, bool) {
+	pos := 0
+	if mode == 64 && pos < len(code) && code[pos] >= 0x40 && code[pos] <= 0x4f {
+		pos++
+	}
+	if pos+3 > len(code) || code[pos] != 0x0f || code[pos+1] != 0x0d {
+		return 0, false
+	}
+	pos += 2
+	modrm := code[pos]
+	pos++
+	mod := modrm >> 6
+	rm := modrm & 7
+	if mod != 3 && rm == 4 {
+		if pos >= len(code) {
+			return 0, false
+		}
+		base := code[pos] & 7
+		pos++
+		if mod == 0 && base == 5 {
+			pos += 4
+		}
+	}
+	switch mod {
+	case 0:
+		if rm == 5 {
+			pos += 4
+		}
+	case 1:
+		pos++
+	case 2:
+		pos += 4
+	}
+	if pos > len(code) {
+		return 0, false
+	}
+	return pos, true
+}
+
+func decodeTestAlias(mode int, code []byte) (x86asm.Inst, bool) {
+	pos := 0
+	for pos < len(code) {
+		b := code[pos]
+		if b == 0x66 || b == 0x67 || b == 0x26 || b == 0x2e || b == 0x36 || b == 0x3e || b == 0x64 || b == 0x65 || (mode == 64 && b >= 0x40 && b <= 0x4f) {
+			pos++
+			continue
+		}
+		break
+	}
+	if pos+2 > len(code) || (code[pos] != 0xf6 && code[pos] != 0xf7) {
+		return x86asm.Inst{}, false
+	}
+	modrmIdx := pos + 1
+	if ((code[modrmIdx] >> 3) & 7) != 1 {
+		return x86asm.Inst{}, false
+	}
+	patched := make([]byte, len(code))
+	copy(patched, code)
+	patched[modrmIdx] &^= 0x08
+	inst, err := x86asm.Decode(patched, mode)
+	if err != nil || inst.Op != x86asm.TEST || inst.Len <= 0 || inst.Len > len(code) {
+		return x86asm.Inst{}, false
+	}
+	return inst, true
 }
 
 type function struct {

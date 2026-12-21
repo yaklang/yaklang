@@ -536,9 +536,26 @@ func (l *lifter) lift(ins instruction) {
 		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("x86." + x86OpName(ins.inst.Op))}, nil, nil,
 			core.EffectWriteRegister|core.EffectUnknown, ins.address)
 	case x86asm.PREFETCHNTA, x86asm.PREFETCHT0, x86asm.PREFETCHT1, x86asm.PREFETCHT2,
-		x86asm.CLFLUSH:
+		x86asm.PREFETCHW, x86asm.CLFLUSH:
 		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("x86." + x86OpName(ins.inst.Op))}, nil, nil,
 			core.EffectReadMemory|core.EffectUnknown, ins.address)
+	case x86asm.FXSAVE, x86asm.FXRSTOR, x86asm.XSAVE, x86asm.XSAVEOPT, x86asm.XRSTOR:
+		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("x86." + x86OpName(ins.inst.Op))}, nil, nil,
+			core.EffectReadMemory|core.EffectWriteMemory|core.EffectReadRegister|core.EffectWriteRegister, ins.address)
+	case x86asm.RDFSBASE, x86asm.RDGSBASE, x86asm.WRFSBASE, x86asm.WRGSBASE:
+		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("x86." + x86OpName(ins.inst.Op))}, nil, nil,
+			core.EffectReadRegister|core.EffectWriteRegister, ins.address)
+	case x86asm.AESENC, x86asm.AESENCLAST, x86asm.AESDEC, x86asm.AESDECLAST,
+		x86asm.AESIMC, x86asm.AESKEYGENASSIST, x86asm.PCLMULQDQ:
+		l.vectorIntrinsic(ins, "x86."+x86OpName(ins.inst.Op))
+	case x86asm.LJMP:
+		operands := []core.Operand{symbolOperand("x86.ljmp")}
+		for _, arg := range args(ins) {
+			if op, ok := l.rawOperand(ins, arg); ok {
+				operands = append(operands, op)
+			}
+		}
+		l.emit(core.OpIntrinsic, operands, nil, nil, core.EffectCall|core.EffectUnknown, ins.address)
 	case x86asm.XLATB:
 		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("x86.xlatb")}, nil, nil,
 			core.EffectReadMemory|core.EffectUnknown, ins.address)
