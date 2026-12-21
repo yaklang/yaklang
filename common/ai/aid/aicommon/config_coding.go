@@ -57,6 +57,13 @@ func (c CodingConfig) Clone() CodingConfig {
 	return c
 }
 
+// A Coding session keeps the directories resolved at startup. The ordinary
+// workspace monitor and manage_workspace action would expose the live source
+// directory in place of a managed checkout.
+func (c *Config) HasFrozenCodingWorkspace() bool {
+	return c != nil && c.AgentMode == ypb.AgentModeCoding
+}
+
 // WithCodingConfig installs one complete, resolved project snapshot.
 // Call WithAgentMode first; security sessions ignore Coding configuration.
 func WithCodingConfig(config CodingConfig) ConfigOption {

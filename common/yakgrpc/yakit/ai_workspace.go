@@ -323,7 +323,7 @@ func MoveAISessionWorkSpace(projectDB, profileDB *gorm.DB, sessionID string, exp
 		}
 		targetID = int64(target.ID)
 	}
-	release, err := beginAIWorkSpaceBinding(profileDB, targetID, false)
+	release, err := BeginAIWorkSpaceBinding(profileDB, targetID)
 	if err != nil {
 		return nil, err
 	}

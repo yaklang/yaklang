@@ -12,26 +12,71 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestCodingWorkspaceRPC(t *testing.T) {
 	db, err := utils.CreateTempTestDatabaseInMemory()
 	require.NoError(t, err)
 	defer db.Close()
-	require.NoError(t, db.AutoMigrate(&schema.AICodingWorkspace{}, &schema.AICodingSession{}, &schema.AICodingWorktree{}).Error)
+	require.NoError(t, db.AutoMigrate(&schema.AIWorkSpace{}, &schema.AICodingSession{}, &schema.AICodingWorktree{}).Error)
 	server := &Server{profileDatabase: db}
 	ctx := context.Background()
-	workspace, err := server.CreateAICodingWorkspace(ctx, &ypb.CreateAICodingWorkspaceRequest{Name: "project", RootPaths: []string{t.TempDir()}})
+	workspace, err := server.CreateAIWorkSpace(ctx, &ypb.AIWorkSpace{Name: "project", Directories: []string{t.TempDir()}})
 	require.NoError(t, err)
-	list, err := server.QueryAICodingWorkspaces(ctx, &ypb.Empty{})
+	list, err := server.QueryAIWorkSpace(ctx, &ypb.QueryAIWorkSpaceRequest{})
 	require.NoError(t, err)
 	require.Len(t, list.Data, 1)
-	require.Equal(t, workspace.ID, list.Data[0].ID)
-	trees, err := server.ListAICodingWorktrees(ctx, &ypb.AICodingWorkspaceRequest{WorkspaceID: workspace.ID})
+	require.Equal(t, workspace.CreateID, list.Data[0].Id)
+	trees, err := server.ListAICodingWorktrees(ctx, &ypb.AICodingWorkspaceRequest{WorkspaceID: fmt.Sprint(workspace.CreateID)})
 	require.NoError(t, err)
 	require.Empty(t, trees.Data)
 	_, err = server.ListAICodingWorktrees(ctx, &ypb.AICodingWorkspaceRequest{WorkspaceID: "missing"})
 	require.Error(t, err)
+}
+
+func TestCodingWorkspaceRejectsRebinding(t *testing.T) {
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	defer db.Close()
+	require.NoError(t, db.AutoMigrate(&schema.AIWorkSpace{}, &schema.AICodingSession{}, &schema.AISession{}).Error)
+	server := &Server{profileDatabase: db, projectDatabase: db}
+	ctx := context.Background()
+	source, err := server.CreateAIWorkSpace(ctx, &ypb.AIWorkSpace{Name: "source", Directories: []string{t.TempDir()}})
+	require.NoError(t, err)
+	target, err := server.CreateAIWorkSpace(ctx, &ypb.AIWorkSpace{Name: "target"})
+	require.NoError(t, err)
+	params := &ypb.AIStartParams{AgentMode: ypb.AgentModeCoding, WorkSpaceId: source.CreateID}
+	require.NoError(t, yakit.ResolveCodingSessionBinding(ctx, db, db, "coding", params))
+	_, err = yakit.CreateOrUpdateAISessionMetaOnStart(db, "coding", params, time.Now())
+	require.NoError(t, err)
+	_, err = yakit.CreateOrUpdateAISessionMetaOnStart(db, "ordinary", &ypb.AIStartParams{WorkSpaceId: source.CreateID}, time.Now())
+	require.NoError(t, err)
+
+	req := &ypb.MoveAISessionWorkSpaceRequest{SessionID: "coding", ExpectedWorkSpaceId: source.CreateID}
+	for _, id := range []int64{0, target.CreateID} {
+		req.Target = &ypb.MoveAISessionWorkSpaceRequest_WorkSpaceId{WorkSpaceId: id}
+		_, err = server.MoveAISessionWorkSpace(ctx, req)
+		require.ErrorContains(t, err, "fixed workspace snapshot")
+	}
+	req.Target = &ypb.MoveAISessionWorkSpaceRequest_NewWorkSpace{NewWorkSpace: &ypb.AIWorkSpace{Name: "unused"}}
+	_, err = server.MoveAISessionWorkSpace(ctx, req)
+	require.ErrorContains(t, err, "fixed workspace snapshot")
+	_, err = server.DeleteAIWorkSpace(ctx, &ypb.DeleteAIWorkSpaceRequest{
+		Filter: &ypb.AIWorkSpaceFilter{Id: []int64{source.CreateID}}, KeepAISessions: true,
+	})
+	require.ErrorContains(t, err, "cannot detach coding sessions")
+	list, err := server.QueryAIWorkSpace(ctx, &ypb.QueryAIWorkSpaceRequest{})
+	require.NoError(t, err)
+	require.Len(t, list.Data, 2)
+	for _, id := range []string{"coding", "ordinary"} {
+		require.Equal(t, source.CreateID, yakit.ResolveAISessionWorkSpaceID(db, id, 0))
+	}
+	req.SessionID = "ordinary"
+	req.Target = &ypb.MoveAISessionWorkSpaceRequest_WorkSpaceId{WorkSpaceId: target.CreateID}
+	_, err = server.MoveAISessionWorkSpace(ctx, req)
+	require.NoError(t, err)
+	require.Equal(t, target.CreateID, yakit.ResolveAISessionWorkSpaceID(db, "ordinary", 0))
 }
 
 func TestCodingManagedWorktreeRPCOwnershipAndAvailability(t *testing.T) {
@@ -39,35 +84,37 @@ func TestCodingManagedWorktreeRPCOwnershipAndAvailability(t *testing.T) {
 	db, err := utils.CreateTempTestDatabaseInMemory()
 	require.NoError(t, err)
 	defer db.Close()
-	require.NoError(t, db.AutoMigrate(&schema.AICodingWorkspace{}, &schema.AICodingSession{}, &schema.AICodingWorktree{}, &schema.AISession{}).Error)
+	require.NoError(t, db.AutoMigrate(&schema.AIWorkSpace{}, &schema.AICodingSession{}, &schema.AICodingWorktree{}, &schema.AISession{}).Error)
 	server, ctx := &Server{profileDatabase: db}, context.Background()
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
 	for _, args := range [][]string{{"init"}, {"-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "initial"}} {
 		out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput()
 		require.NoError(t, err, string(out))
 	}
-	workspace, err := server.CreateAICodingWorkspace(ctx, &ypb.CreateAICodingWorkspaceRequest{Name: "two roots", RootPaths: []string{root, t.TempDir()}})
+	secondary, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	require.Len(t, workspace.RootPaths, 2)
+	workspace, err := server.CreateAIWorkSpace(ctx, &ypb.AIWorkSpace{Name: "two roots", Directories: []string{root, secondary}})
+	require.NoError(t, err)
 
-	branches, err := server.ListAICodingBranches(ctx, &ypb.AICodingWorkspaceRequest{WorkspaceID: workspace.ID})
+	branches, err := server.ListAICodingBranches(ctx, &ypb.AICodingWorkspaceRequest{WorkspaceID: fmt.Sprint(workspace.CreateID)})
 	require.NoError(t, err)
 	require.Len(t, branches.Data, 1)
 	require.NotEmpty(t, branches.CurrentCommit)
 	_, err = server.ListAICodingBranches(ctx, &ypb.AICodingWorkspaceRequest{WorkspaceID: "missing"})
 	require.Error(t, err)
-	params := &ypb.AIStartParams{AgentMode: ypb.AgentModeCoding, CodingWorkspaceID: workspace.ID, CodingCreateWorktree: true}
+	params := &ypb.AIStartParams{AgentMode: ypb.AgentModeCoding, WorkSpaceId: workspace.CreateID, CodingCreateWorktree: true}
 	require.NoError(t, yakit.ResolveCodingSessionBinding(ctx, db, db, "owner", params))
-	reuse := &ypb.AIStartParams{AgentMode: ypb.AgentModeCoding, CodingWorkspaceID: workspace.ID, CodingWorktreeID: params.CodingWorktreeID}
+	reuse := &ypb.AIStartParams{AgentMode: ypb.AgentModeCoding, WorkSpaceId: workspace.CreateID, CodingWorktreeID: params.CodingWorktreeID}
 	require.NoError(t, yakit.ResolveCodingSessionBinding(ctx, db, db, "linked", reuse))
-	list, err := server.ListAICodingWorktrees(ctx, &ypb.AICodingWorkspaceRequest{WorkspaceID: workspace.ID})
+	list, err := server.ListAICodingWorktrees(ctx, &ypb.AICodingWorkspaceRequest{WorkspaceID: fmt.Sprint(workspace.CreateID)})
 	require.NoError(t, err)
 	require.Len(t, list.Data, 1)
 	tree := list.Data[0]
 	require.Equal(t, "ready", tree.State)
 	require.Equal(t, "owner", tree.OwnerSessionID)
 	require.Equal(t, []string{"owner", "linked"}, tree.SessionIDs)
-	require.Equal(t, workspace.ID, tree.WorkspaceID)
+	require.Equal(t, fmt.Sprint(workspace.CreateID), tree.WorkspaceID)
 	require.True(t, tree.Detached)
 	require.NotEmpty(t, tree.Head)
 	lookup, err := server.GetAICodingWorktree(ctx, &ypb.GetAICodingWorktreeRequest{Path: filepath.Join(tree.Path, "file-not-yet-created")})
@@ -77,26 +124,30 @@ func TestCodingManagedWorktreeRPCOwnershipAndAvailability(t *testing.T) {
 	require.Error(t, err)
 	_, err = server.GetAICodingWorktree(ctx, &ypb.GetAICodingWorktreeRequest{WorkspaceID: "another-workspace", Path: tree.Path})
 	require.Error(t, err)
-	_, err = server.DeleteAICodingWorktree(ctx, &ypb.DeleteAICodingWorktreeRequest{WorkspaceID: workspace.ID, WorktreeID: tree.ID})
+	_, err = server.DeleteAICodingWorktree(ctx, &ypb.DeleteAICodingWorktreeRequest{WorkspaceID: fmt.Sprint(workspace.CreateID), WorktreeID: tree.ID})
 	require.ErrorContains(t, err, "associated sessions first")
-	sessions, err := server.ListAICodingSessions(ctx, &ypb.AICodingWorkspaceRequest{WorkspaceID: workspace.ID})
+	sessions, err := server.ListAICodingSessions(ctx, &ypb.AICodingWorkspaceRequest{WorkspaceID: fmt.Sprint(workspace.CreateID)})
 	require.NoError(t, err)
 	require.Len(t, sessions.Data, 2)
-	_, err = server.UpdateAICodingWorkspace(ctx, &ypb.UpdateAICodingWorkspaceRequest{WorkspaceID: workspace.ID, Name: "updated", RootPaths: []string{workspace.RootPaths[1], workspace.RootPaths[0]}})
+	_, err = server.UpdateAIWorkSpace(ctx, &ypb.AIWorkSpace{Id: workspace.CreateID, Name: "updated", Directories: []string{secondary, root}})
 	require.NoError(t, err)
-	updated, err := server.GetAICodingWorkspace(ctx, &ypb.AICodingWorkspaceRequest{WorkspaceID: workspace.ID})
-	require.NoError(t, err)
-	require.Equal(t, workspace.RootPaths[1], updated.RootPath)
+	next := &ypb.AIStartParams{AgentMode: ypb.AgentModeCoding, WorkSpaceId: workspace.CreateID}
+	require.NoError(t, yakit.ResolveCodingSessionBinding(ctx, db, db, "after-edit", next))
+	require.Equal(t, secondary, next.CodingWorkingDirectory)
+	restored := &ypb.AIStartParams{}
+	require.NoError(t, yakit.ResolveCodingSessionBinding(ctx, db, db, "owner", restored))
+	require.Equal(t, tree.WorkingDirectory, restored.CodingWorkingDirectory)
+	require.Equal(t, []string{root, secondary}, restored.CodingSourceRoots)
 	out, err := exec.Command("git", "-C", root, "worktree", "remove", tree.Path).CombinedOutput()
 	require.NoError(t, err, string(out))
 	lookup, err = server.GetAICodingWorktree(ctx, &ypb.GetAICodingWorktreeRequest{WorktreeID: tree.ID})
 	require.NoError(t, err)
 	require.Equal(t, "unavailable", lookup.State)
 	require.NotEmpty(t, lookup.LastError)
-	require.Equal(t, workspace.ID, lookup.WorkspaceID, "ownership survives a missing checkout")
+	require.Equal(t, fmt.Sprint(workspace.CreateID), lookup.WorkspaceID, "ownership survives a missing checkout")
 	// An orphan with only a stale Git registration can be explicitly cleaned up.
 	require.NoError(t, db.Unscoped().Where("worktree_id = ?", tree.ID).Delete(&schema.AICodingSession{}).Error)
-	_, err = server.DeleteAICodingWorktree(ctx, &ypb.DeleteAICodingWorktreeRequest{WorkspaceID: workspace.ID, WorktreeID: tree.ID})
+	_, err = server.DeleteAICodingWorktree(ctx, &ypb.DeleteAICodingWorktreeRequest{WorkspaceID: fmt.Sprint(workspace.CreateID), WorktreeID: tree.ID})
 	require.NoError(t, err)
 	_, err = server.GetAICodingWorktree(ctx, &ypb.GetAICodingWorktreeRequest{WorktreeID: tree.ID})
 	require.Error(t, err)
@@ -112,7 +163,7 @@ func TestCodingSessionDeletionRemovesExclusiveWorktrees(t *testing.T) {
 			project, err := utils.CreateTempTestDatabaseInMemory()
 			require.NoError(t, err)
 			defer project.Close()
-			require.NoError(t, profile.AutoMigrate(&schema.AICodingWorkspace{}, &schema.AICodingSession{}, &schema.AICodingWorktree{}).Error)
+			require.NoError(t, profile.AutoMigrate(&schema.AIWorkSpace{}, &schema.AICodingSession{}, &schema.AICodingWorktree{}).Error)
 			require.NoError(t, project.AutoMigrate(&schema.AISession{}, &schema.AIAgentRuntime{}, &schema.AiCheckpoint{}, &schema.AiOutputEvent{}, &schema.AiProcessAndAiEvent{}).Error)
 			root := t.TempDir()
 			for _, args := range [][]string{{"init"}, {"-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "initial"}} {
@@ -120,22 +171,22 @@ func TestCodingSessionDeletionRemovesExclusiveWorktrees(t *testing.T) {
 				require.NoError(t, err, string(out))
 			}
 			server := &Server{profileDatabase: profile, projectDatabase: project}
-			workspace, err := server.CreateAICodingWorkspace(context.Background(), &ypb.CreateAICodingWorkspaceRequest{Name: "project", RootPaths: []string{root}})
+			workspace, err := server.CreateAIWorkSpace(context.Background(), &ypb.AIWorkSpace{Name: "project", Directories: []string{root}})
 			require.NoError(t, err)
-			params := &ypb.AIStartParams{AgentMode: ypb.AgentModeCoding, CodingWorkspaceID: workspace.ID, CodingCreateWorktree: true}
+			params := &ypb.AIStartParams{AgentMode: ypb.AgentModeCoding, WorkSpaceId: workspace.CreateID, CodingCreateWorktree: true}
 			require.NoError(t, yakit.ResolveCodingSessionBinding(context.Background(), profile, project, "deleted-chat", params))
 			_, err = yakit.CreateOrUpdateAISessionMeta(project, "deleted-chat", "Preserved chat title")
 			require.NoError(t, err)
-			require.NoError(t, profile.Create(&schema.AICodingSession{SessionID: "other-project-chat", WorkspaceID: workspace.ID}).Error)
+			require.NoError(t, profile.Create(&schema.AICodingSession{SessionID: "other-project-chat", WorkspaceID: fmt.Sprint(workspace.CreateID)}).Error)
 			marker := filepath.Join(params.CodingWorkingDirectory, "uncommitted.txt")
 			require.NoError(t, os.WriteFile(marker, []byte("keep this work"), 0600))
 			deleted, err := server.DeleteAISession(context.Background(), &ypb.DeleteAISessionRequest{DeleteAll: deleteAll, Filter: &ypb.DeleteAISessionFilter{SessionID: []string{"deleted-chat"}}})
 			require.NoError(t, err)
-			sessions, err := server.ListAICodingSessions(context.Background(), &ypb.AICodingWorkspaceRequest{WorkspaceID: workspace.ID})
+			sessions, err := server.ListAICodingSessions(context.Background(), &ypb.AICodingWorkspaceRequest{WorkspaceID: fmt.Sprint(workspace.CreateID)})
 			require.NoError(t, err)
 			require.Len(t, sessions.Data, 1)
 			require.Equal(t, "other-project-chat", sessions.Data[0].SessionID)
-			trees, err := server.ListAICodingWorktrees(context.Background(), &ypb.AICodingWorkspaceRequest{WorkspaceID: workspace.ID})
+			trees, err := server.ListAICodingWorktrees(context.Background(), &ypb.AICodingWorkspaceRequest{WorkspaceID: fmt.Sprint(workspace.CreateID)})
 			require.NoError(t, err)
 			require.Empty(t, trees.Data)
 			require.NoDirExists(t, params.CodingWorkingDirectory)

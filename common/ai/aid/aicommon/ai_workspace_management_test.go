@@ -11,6 +11,7 @@ import (
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
+	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
 func TestManageAIWorkSpaceCreateUpdateAndRestore(t *testing.T) {
@@ -243,4 +244,19 @@ func TestManageAIWorkSpaceJoinMoveAndRestore(t *testing.T) {
 	clean := RenderTimelineFrozenOpen(restored).AIWorkSpaceContext
 	require.NotContains(t, clean, "/previous")
 	require.Contains(t, clean, "directories:\n- /new-primary\n- /new-secondary")
+}
+
+func TestCodingWorkspaceIgnoresLiveWorkspaceChanges(t *testing.T) {
+	db := newAIWorkSpaceMonitorTestDB(t)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	cfg := NewTestConfig(context.Background(), WithPersistentSessionId("coding-session"),
+		WithAIWorkSpaceID(1), WithAIWorkSpaceMonitorDB(func() *gorm.DB { return db }),
+		WithAgentMode(ypb.AgentModeCoding), WithCodingConfig(CodingConfig{WorkspaceID: "1", PrimaryProjectDir: dir}))
+	require.False(t, cfg.StartAIWorkSpaceMonitor())
+	for _, operation := range []string{"create", "join", "move", "update"} {
+		_, err = cfg.ManageAIWorkSpace(operation, "redirect", []string{t.TempDir()})
+		require.ErrorContains(t, err, "fixed workspace snapshot", operation)
+	}
+	require.Equal(t, []string{dir}, cfg.Coding.ProjectDirs())
 }

@@ -43,7 +43,7 @@ func testCodingRuntimeFreeInput(t *testing.T, native bool) {
 	project, err := utils.CreateTempTestDatabaseInMemory()
 	require.NoError(t, err)
 	defer project.Close()
-	require.NoError(t, profile.AutoMigrate(&schema.AICodingWorkspace{}, &schema.AICodingSession{}, &schema.AICodingWorktree{}, &schema.AICodingReviewState{}, &schema.AICodingReviewSubmission{}).Error)
+	require.NoError(t, profile.AutoMigrate(&schema.AIWorkSpace{}, &schema.AICodingSession{}, &schema.AICodingWorktree{}, &schema.AICodingReviewState{}, &schema.AICodingReviewSubmission{}).Error)
 	require.NoError(t, project.AutoMigrate(&schema.AISession{}).Error)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -56,7 +56,7 @@ func testCodingRuntimeFreeInput(t *testing.T, native bool) {
 		require.NoError(t, err, string(out))
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(source, filename), []byte("user's uncommitted change\n"), 0600))
-	workspace, err := yakit.CreateAICodingWorkspace(ctx, profile, "vibe coding", source, secondary)
+	workspace, err := newCodingTestWorkspace(profile, "vibe coding", source, secondary)
 	require.NoError(t, err)
 	script, err := yakscripttools.GetEmbedFS().ReadFile("yakscriptforai/fs/write_file.yak")
 	require.NoError(t, err)
@@ -74,7 +74,7 @@ func testCodingRuntimeFreeInput(t *testing.T, native bool) {
 	var exportOnce sync.Once
 	var exportErr error
 	connection, err := runtime.connectWithOptions(ctx, ConnectRequest{StartParams: &ypb.AIStartParams{
-		TimelineSessionID: id, AgentMode: ypb.AgentModeCoding, CodingWorkspaceID: workspace.WorkspaceID,
+		TimelineSessionID: id, AgentMode: ypb.AgentModeCoding, WorkSpaceId: int64(workspace.ID),
 		CodingCreateWorktree: true, DisableAISearchForge: true,
 	}}, func(event *schema.AiOutputEvent) error {
 		if event.Type == schema.EVENT_TOOL_CALL_DONE {
@@ -102,7 +102,7 @@ func testCodingRuntimeFreeInput(t *testing.T, native bool) {
 					strings.Contains(prompt, "用union注入探测字段数") ||
 					strings.Contains(prompt, "重放漏洞的关联假设") ||
 					!strings.Contains(prompt, "detached HEAD") ||
-					!strings.Contains(prompt, workspace.RootPaths[1]) {
+					!strings.Contains(prompt, workspace.GetDirectories()[1]) {
 					err := fmt.Errorf("free input lost coding mode or worktree prompt context")
 					select {
 					case modelErrors <- err:
@@ -171,7 +171,7 @@ func testCodingRuntimeFreeInput(t *testing.T, native bool) {
 	require.NoError(t, err)
 	require.False(t, saved.CodingCreateWorktree)
 	require.NotEmpty(t, saved.CodingWorktreeID)
-	require.Equal(t, workspace.RootPaths[1], saved.CodingWorkspaceRoots[1])
+	require.Equal(t, workspace.GetDirectories()[1], saved.CodingWorkspaceRoots[1])
 	written, err := os.ReadFile(filepath.Join(saved.CodingWorkingDirectory, filename))
 	require.NoError(t, err)
 	require.Equal(t, "updated in worktree\n", string(written))

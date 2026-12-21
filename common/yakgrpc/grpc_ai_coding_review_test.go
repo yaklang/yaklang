@@ -18,15 +18,15 @@ func TestCodingReviewRPC(t *testing.T) {
 	db, err := utils.CreateTempTestDatabaseInMemory()
 	require.NoError(t, err)
 	defer db.Close()
-	require.NoError(t, db.AutoMigrate(&schema.AICodingWorkspace{}, &schema.AICodingSession{}, &schema.AICodingWorktree{}, &schema.AISession{}, &schema.AICodingReviewState{}, &schema.AICodingReviewSubmission{}).Error)
+	require.NoError(t, db.AutoMigrate(&schema.AIWorkSpace{}, &schema.AICodingSession{}, &schema.AICodingWorktree{}, &schema.AISession{}, &schema.AICodingReviewState{}, &schema.AICodingReviewSubmission{}).Error)
 	server, ctx := &Server{profileDatabase: db}, context.Background()
 	roots := []string{t.TempDir(), t.TempDir()}
 	for _, root := range roots {
 		require.NoError(t, os.WriteFile(filepath.Join(root, "a.txt"), []byte("initial"), 0600))
 	}
-	workspace, err := server.CreateAICodingWorkspace(ctx, &ypb.CreateAICodingWorkspaceRequest{Name: "review", RootPaths: roots})
+	workspace, err := server.CreateAIWorkSpace(ctx, &ypb.AIWorkSpace{Name: "review", Directories: roots})
 	require.NoError(t, err)
-	params := &ypb.AIStartParams{AgentMode: ypb.AgentModeCoding, CodingWorkspaceID: workspace.ID}
+	params := &ypb.AIStartParams{AgentMode: ypb.AgentModeCoding, WorkSpaceId: workspace.CreateID}
 	require.NoError(t, yakit.ResolveCodingSessionBinding(ctx, db, db, "review-session", params))
 	binding, err := yakit.GetAICodingSession(db, "review-session")
 	require.NoError(t, err)

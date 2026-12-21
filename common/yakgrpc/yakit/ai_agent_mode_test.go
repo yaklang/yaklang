@@ -2,6 +2,7 @@ package yakit
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -26,17 +27,17 @@ func TestAgentModeSessionPersistence(t *testing.T) {
 
 	db := codingTestDB(t)
 	ctx := context.Background()
-	workspace, err := CreateAICodingWorkspace(ctx, db, "project", t.TempDir())
+	workspace, err := newCodingTestWorkspace(db, "project", t.TempDir())
 	require.NoError(t, err)
 	// Persisted security sessions cannot be switched to coding by an attachment.
 	_, err = EnsureAISessionMeta(db, "saved-security")
 	require.NoError(t, err)
 	require.NoError(t, db.Model(&schema.AISession{}).Where("session_id = ?", "saved-security").UpdateColumn("start_params", `{"AgentMode":"security"}`).Error)
-	request := &ypb.AIStartParams{AgentMode: ypb.AgentModeCoding, CodingWorkspaceID: workspace.WorkspaceID}
+	request := &ypb.AIStartParams{AgentMode: ypb.AgentModeCoding, CodingWorkspaceID: fmt.Sprint(workspace.ID)}
 	require.NoError(t, ResolveCodingSessionBinding(ctx, db, db, "saved-security", request))
 	require.Equal(t, ypb.AgentModeSecurity, request.AgentMode)
 	require.Empty(t, request.CodingWorkspaceID)
-	security := &ypb.AIStartParams{AgentMode: ypb.AgentModeSecurity, CodingWorkspaceID: workspace.WorkspaceID, CodingCreateWorktree: true}
+	security := &ypb.AIStartParams{AgentMode: ypb.AgentModeSecurity, CodingWorkspaceID: fmt.Sprint(workspace.ID), CodingCreateWorktree: true}
 	require.NoError(t, ResolveCodingSessionBinding(ctx, db, db, "explicit-security", security))
 	require.Empty(t, security.CodingWorkspaceID)
 	require.False(t, security.CodingCreateWorktree)

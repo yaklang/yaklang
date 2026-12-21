@@ -2,16 +2,6 @@ package schema
 
 import "github.com/yaklang/gorm"
 
-// AICodingWorkspace references user source files. It never owns or deletes them.
-type AICodingWorkspace struct {
-	gorm.Model
-	WorkspaceID string `gorm:"unique_index;not null"`
-	Name        string
-	RootPath    string      `gorm:"not null"` // Primary directory, mirrored from RootPaths[0] for Git operations.
-	RootPaths   StringSlice `gorm:"type:text"`
-	IsGit       bool
-}
-
 // AICodingSession freezes source/effective directories at the first session start.
 // Stored in the profile DB so the workspace can enumerate sessions across project DBs.
 type AICodingSession struct {

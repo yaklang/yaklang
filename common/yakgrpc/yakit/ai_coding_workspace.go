@@ -4,9 +4,8 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"strings"
+	"strconv"
 	"sync"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/yaklang/gorm"
@@ -19,79 +18,36 @@ import (
 // Serialize binding mutations with worktree cleanup, including shared checkouts.
 var codingLifecycleMu sync.RWMutex
 
-func validateCodingWorkspace(ctx context.Context, name string, paths []string) (string, []string, bool, error) {
-	name = strings.TrimSpace(name)
-	if name == "" || utf8.RuneCountInString(name) > 100 {
-		return "", nil, false, fmt.Errorf("workspace name must contain 1 to 100 characters")
+// CodingWorkspaceByID resolves a worktree owner to the same profile record
+// used by the workspace picker. Never accept a path or an alternate spelling.
+func CodingWorkspaceByID(db *gorm.DB, id string) (*schema.AIWorkSpace, error) {
+	n, err := strconv.ParseInt(id, 10, 64)
+	if err != nil || n <= 0 || strconv.FormatInt(n, 10) != id {
+		return nil, fmt.Errorf("select a workspace first")
 	}
-	if len(paths) == 0 {
-		return "", nil, false, fmt.Errorf("workspace requires at least one source directory")
+	return GetAIWorkSpaceByID(db, n)
+}
+
+// Workspace directories are hints for ordinary chat. Coding sessions need
+// real, distinct directories and freeze their canonical order at first start.
+func codingProjectDirs(ctx context.Context, workspace *schema.AIWorkSpace) ([]string, error) {
+	roots := workspace.GetDirectories()
+	if len(roots) == 0 {
+		return nil, fmt.Errorf("workspace requires at least one source directory")
 	}
-	roots := make([]string, 0, len(paths))
 	seen := make(map[string]bool)
-	primaryGit := false
-	for i, path := range paths {
-		root, isGit, err := coding.Source(ctx, path)
+	for i, path := range roots {
+		root, _, err := coding.Source(ctx, path)
 		if err != nil {
-			return "", nil, false, err
+			return nil, err
 		}
 		if seen[root] {
-			return "", nil, false, fmt.Errorf("duplicate workspace directory: %s", root)
+			return nil, fmt.Errorf("duplicate workspace directory: %s", root)
 		}
 		seen[root] = true
-		roots = append(roots, root)
-		if i == 0 {
-			primaryGit = isGit
-		}
+		roots[i] = root
 	}
-	return name, roots, primaryGit, nil
-}
-
-// The first directory is primary. Workspace identity is independent of its paths.
-func CreateAICodingWorkspace(ctx context.Context, db *gorm.DB, name string, paths ...string) (*schema.AICodingWorkspace, error) {
-	if db == nil {
-		return nil, fmt.Errorf("profile database unavailable")
-	}
-	name, roots, isGit, err := validateCodingWorkspace(ctx, name, paths)
-	if err != nil {
-		return nil, err
-	}
-	item := &schema.AICodingWorkspace{WorkspaceID: uuid.NewString(), Name: name, RootPath: roots[0], RootPaths: roots, IsGit: isGit}
-	if err := db.Create(item).Error; err != nil {
-		return nil, err
-	}
-	return item, nil
-}
-
-func GetAICodingWorkspace(db *gorm.DB, id string) (*schema.AICodingWorkspace, error) {
-	if db == nil {
-		return nil, fmt.Errorf("profile database unavailable")
-	}
-	if strings.TrimSpace(id) == "" {
-		return nil, fmt.Errorf("select a coding workspace first")
-	}
-	var item schema.AICodingWorkspace
-	if err := db.Where("workspace_id = ?", id).First(&item).Error; err != nil {
-		return nil, err
-	}
-	return &item, nil
-}
-
-// Updates affect future sessions; existing session bindings retain their snapshots.
-func UpdateAICodingWorkspace(ctx context.Context, db *gorm.DB, id, name string, paths []string) (*schema.AICodingWorkspace, error) {
-	item, err := GetAICodingWorkspace(db, id)
-	if err != nil {
-		return nil, err
-	}
-	name, roots, isGit, err := validateCodingWorkspace(ctx, name, paths)
-	if err != nil {
-		return nil, err
-	}
-	item.Name, item.RootPath, item.RootPaths, item.IsGit = name, roots[0], roots, isGit
-	if err := db.Save(item).Error; err != nil {
-		return nil, err
-	}
-	return item, nil
+	return roots, nil
 }
 
 func GetAICodingSession(db *gorm.DB, sessionID string) (*schema.AICodingSession, error) {
@@ -320,9 +276,17 @@ func ResolveCodingSessionBinding(ctx context.Context, profileDB, projectDB *gorm
 	if sessionID == "" {
 		return fmt.Errorf("coding sessions require a persistent session ID")
 	}
-	workspace, err := GetAICodingWorkspace(profileDB, params.GetCodingWorkspaceID())
+	workspaceID := strconv.FormatInt(params.GetWorkSpaceId(), 10)
+	if params.CodingWorkspaceID != "" && params.CodingWorkspaceID != workspaceID {
+		return fmt.Errorf("coding project does not match the selected workspace")
+	}
+	workspace, err := GetAIWorkSpaceByID(profileDB, params.GetWorkSpaceId())
 	if err != nil {
 		return fmt.Errorf("coding workspace unavailable: %w", err)
+	}
+	roots, err := codingProjectDirs(ctx, workspace)
+	if err != nil {
+		return err
 	}
 	if params.CodingCreateWorktree && params.CodingWorktreeID != "" {
 		return fmt.Errorf("choose either a new or existing worktree")
@@ -330,15 +294,15 @@ func ResolveCodingSessionBinding(ctx context.Context, profileDB, projectDB *gorm
 	if !params.CodingCreateWorktree && params.CodingWorktreeBaseRef != "" {
 		return fmt.Errorf("base ref is only valid for a new worktree")
 	}
-	binding := &schema.AICodingSession{SessionID: sessionID, WorkspaceID: workspace.WorkspaceID,
-		SourceRoots: append([]string(nil), workspace.RootPaths...), WorkspaceRoots: append([]string(nil), workspace.RootPaths...), WorkingDirectory: workspace.RootPath}
+	binding := &schema.AICodingSession{SessionID: sessionID, WorkspaceID: workspaceID,
+		SourceRoots: append([]string(nil), roots...), WorkspaceRoots: append([]string(nil), roots...), WorkingDirectory: roots[0]}
 	var reserved *schema.AICodingWorktree
 	if params.CodingWorktreeID != "" {
-		item, err := GetAICodingWorktree(profileDB, workspace.WorkspaceID, params.CodingWorktreeID, "")
+		item, err := GetAICodingWorktree(profileDB, workspaceID, params.CodingWorktreeID, "")
 		if err != nil {
 			return err
 		}
-		if item.WorkspaceID != workspace.WorkspaceID || item.State != "ready" {
+		if item.WorkspaceID != workspaceID || item.State != "ready" {
 			return fmt.Errorf("worktree is not ready or belongs to a different workspace")
 		}
 		if _, err := coding.InspectWorktree(ctx, item.Path, item.GitCommonDir, item.WorkingDirectory); err != nil {
@@ -347,13 +311,13 @@ func ResolveCodingSessionBinding(ctx context.Context, profileDB, projectDB *gorm
 		binding.WorktreeID, binding.WorkingDirectory = item.WorktreeID, item.WorkingDirectory
 		binding.SourceRoots[0], binding.WorkspaceRoots[0] = item.SourceDirectory, item.WorkingDirectory
 	} else if params.CodingCreateWorktree {
-		repo, err := coding.InspectRepository(ctx, workspace.RootPath)
+		repo, err := coding.InspectRepository(ctx, roots[0])
 		if err != nil {
 			return err
 		}
 		base := params.CodingWorktreeBaseRef
 		if base == "" {
-			branches, err := coding.ListBranches(ctx, workspace.RootPath)
+			branches, err := coding.ListBranches(ctx, roots[0])
 			if err != nil {
 				return err
 			}
@@ -368,10 +332,10 @@ func ResolveCodingSessionBinding(ctx context.Context, profileDB, projectDB *gorm
 		if err != nil {
 			return err
 		}
-		path := filepath.Join(parent, "coding-worktrees", workspace.WorkspaceID, id)
+		path := filepath.Join(parent, "coding-worktrees", workspaceID, id)
 		cwd := filepath.Join(path, repo.RelativeDirectory)
-		reserved = &schema.AICodingWorktree{WorktreeID: id, WorkspaceID: workspace.WorkspaceID, OwnerSessionID: sessionID,
-			SourceDirectory: workspace.RootPath, RepositoryRoot: repo.Root, GitCommonDir: repo.CommonDir,
+		reserved = &schema.AICodingWorktree{WorktreeID: id, WorkspaceID: workspaceID, OwnerSessionID: sessionID,
+			SourceDirectory: roots[0], RepositoryRoot: repo.Root, GitCommonDir: repo.CommonDir,
 			Path: path, WorkingDirectory: cwd, BaseRef: base, BaseCommit: commit, State: "creating"}
 		binding.WorktreeID, binding.WorkingDirectory, binding.WorkspaceRoots[0] = id, cwd, cwd
 	}

@@ -26,10 +26,10 @@ func TestCodingRuntimeAttachKeepsProfileAndBinding(t *testing.T) {
 	db, err := utils.CreateTempTestDatabaseInMemory()
 	require.NoError(t, err)
 	defer db.Close()
-	require.NoError(t, db.AutoMigrate(&schema.AISession{}, &schema.AICodingWorkspace{}, &schema.AICodingSession{}, &schema.AICodingWorktree{}).Error)
+	require.NoError(t, db.AutoMigrate(&schema.AISession{}, &schema.AIWorkSpace{}, &schema.AICodingSession{}, &schema.AICodingWorktree{}).Error)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	workspace, err := yakit.CreateAICodingWorkspace(ctx, db, "runtime", t.TempDir())
+	workspace, err := newCodingTestWorkspace(db, "runtime", t.TempDir())
 	require.NoError(t, err)
 	project, err := utils.CreateTempTestDatabaseInMemory()
 	require.NoError(t, err)
@@ -39,7 +39,7 @@ func TestCodingRuntimeAttachKeepsProfileAndBinding(t *testing.T) {
 	runtime.newReAct = aireact.NewTestReAct
 	manager, _ := aicommon.NewMockEKManagerAndToken()
 	id := "coding-" + uuid.NewString()
-	params := &ypb.AIStartParams{TimelineSessionID: id, AgentMode: ypb.AgentModeCoding, CodingWorkspaceID: workspace.WorkspaceID, DisableAISearchForge: true, DisableToolUse: true}
+	params := &ypb.AIStartParams{TimelineSessionID: id, AgentMode: ypb.AgentModeCoding, WorkSpaceId: int64(workspace.ID), DisableAISearchForge: true, DisableToolUse: true}
 	owner, err := runtime.connectWithOptions(ctx, ConnectRequest{StartParams: params}, nil, false, aicommon.WithEnhanceKnowledgeManager(manager))
 	require.NoError(t, err)
 	defer owner.Close()
@@ -54,9 +54,30 @@ func TestCodingRuntimeAttachKeepsProfileAndBinding(t *testing.T) {
 	saved, err := yakit.GetAISessionMetaStartParamsBySessionID(project, id)
 	require.NoError(t, err)
 	require.Equal(t, ypb.AgentModeCoding, saved.AgentMode)
-	require.Equal(t, workspace.WorkspaceID, saved.CodingWorkspaceID)
-	require.Equal(t, workspace.RootPath, saved.CodingWorkingDirectory)
-	require.Equal(t, []string{workspace.RootPath}, saved.CodingWorkspaceRoots)
+	require.Equal(t, fmt.Sprint(workspace.ID), saved.CodingWorkspaceID)
+	require.Equal(t, workspace.GetDirectories()[0], saved.CodingWorkingDirectory)
+	require.Equal(t, []string{workspace.GetDirectories()[0]}, saved.CodingWorkspaceRoots)
+}
+
+func TestCodingRuntimeStartDuringWorkspaceDeletion(t *testing.T) {
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	defer db.Close()
+	require.NoError(t, db.AutoMigrate(&schema.AISession{}, &schema.AIWorkSpace{}, &schema.AICodingSession{}).Error)
+	workspace, err := newCodingTestWorkspace(db, "deleting", t.TempDir())
+	require.NoError(t, err)
+	getDB := func() *gorm.DB { return db }
+	runtime := New(getDB, WithProfileDatabase(getDB)).(*reActSessionRuntime)
+	ctx := context.Background()
+	params := &ypb.AIStartParams{TimelineSessionID: "starting", AgentMode: ypb.AgentModeCoding, WorkSpaceId: int64(workspace.ID)}
+	_, err = yakit.DeleteAIWorkSpacesWithCleanup(ctx, db, []int64{params.WorkSpaceId}, func() error {
+		_, startErr := runtime.connectWithOptions(ctx, ConnectRequest{StartParams: params}, nil, false)
+		require.ErrorContains(t, startErr, yakit.ErrAIWorkSpaceDeleting.Error())
+		return nil
+	})
+	require.NoError(t, err)
+	_, err = yakit.GetAICodingSession(db, params.TimelineSessionID)
+	require.True(t, gorm.IsRecordNotFoundError(err))
 }
 
 func TestCodingRuntimeFailureAndConcurrentRestartReuseWorktree(t *testing.T) {
@@ -67,7 +88,7 @@ func TestCodingRuntimeFailureAndConcurrentRestartReuseWorktree(t *testing.T) {
 	project, err := utils.CreateTempTestDatabaseInMemory()
 	require.NoError(t, err)
 	defer project.Close()
-	require.NoError(t, profile.AutoMigrate(&schema.AICodingWorkspace{}, &schema.AICodingSession{}, &schema.AICodingWorktree{}).Error)
+	require.NoError(t, profile.AutoMigrate(&schema.AIWorkSpace{}, &schema.AICodingSession{}, &schema.AICodingWorktree{}).Error)
 	require.NoError(t, project.AutoMigrate(&schema.AISession{}).Error)
 	root := t.TempDir()
 	for _, args := range [][]string{{"init"}, {"-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "initial"}} {
@@ -76,11 +97,11 @@ func TestCodingRuntimeFailureAndConcurrentRestartReuseWorktree(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	workspace, err := yakit.CreateAICodingWorkspace(ctx, profile, "runtime", root, t.TempDir())
+	workspace, err := newCodingTestWorkspace(profile, "runtime", root, t.TempDir())
 	require.NoError(t, err)
 	runtime := New(func() *gorm.DB { return project }, WithProfileDatabase(func() *gorm.DB { return profile })).(*reActSessionRuntime)
 	id := "coding-" + uuid.NewString()
-	params := &ypb.AIStartParams{TimelineSessionID: id, AgentMode: ypb.AgentModeCoding, CodingWorkspaceID: workspace.WorkspaceID,
+	params := &ypb.AIStartParams{TimelineSessionID: id, AgentMode: ypb.AgentModeCoding, WorkSpaceId: int64(workspace.ID),
 		CodingCreateWorktree: true, DisableAISearchForge: true, DisableToolUse: true}
 	runtime.newReAct = func(...aicommon.ConfigOption) (*aireact.ReAct, error) {
 		return nil, fmt.Errorf("injected initialization failure")
@@ -97,7 +118,7 @@ func TestCodingRuntimeFailureAndConcurrentRestartReuseWorktree(t *testing.T) {
 	}, false)
 	require.Equal(t, []string{"workspace", "checkout", "ready"}, startupStages)
 	require.ErrorContains(t, err, "injected initialization failure")
-	trees, err := yakit.ListAICodingWorktrees(profile, workspace.WorkspaceID)
+	trees, err := yakit.ListAICodingWorktrees(profile, fmt.Sprint(workspace.ID))
 	require.NoError(t, err)
 	require.Len(t, trees, 1)
 	checkout := trees[0].Path
@@ -153,7 +174,7 @@ func TestCodingRuntimeFailureAndConcurrentRestartReuseWorktree(t *testing.T) {
 	}
 	require.Equal(t, 1, created)
 	require.Equal(t, int32(1), calls.Load())
-	trees, err = yakit.ListAICodingWorktrees(profile, workspace.WorkspaceID)
+	trees, err = yakit.ListAICodingWorktrees(profile, fmt.Sprint(workspace.ID))
 	require.NoError(t, err)
 	require.Len(t, trees, 1)
 	require.Equal(t, checkout, trees[0].Path)
@@ -161,9 +182,22 @@ func TestCodingRuntimeFailureAndConcurrentRestartReuseWorktree(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, trees[0].WorktreeID, saved.CodingWorktreeID)
 	require.Equal(t, checkout, saved.CodingWorkspaceRoots[0])
-	require.Equal(t, workspace.RootPaths[1], saved.CodingWorkspaceRoots[1])
-	actual, err := coding.ListWorktrees(ctx, workspace.RootPath, true)
+	require.Equal(t, workspace.GetDirectories()[1], saved.CodingWorkspaceRoots[1])
+	actual, err := coding.ListWorktrees(ctx, workspace.GetDirectories()[0], true)
 	require.NoError(t, err)
 	require.Len(t, actual, 2)
 	require.Equal(t, filepath.Clean(checkout), saved.CodingWorkingDirectory)
+}
+
+func newCodingTestWorkspace(db *gorm.DB, name string, dirs ...string) (*schema.AIWorkSpace, error) {
+	item := &schema.AIWorkSpace{Name: name}
+	for i, dir := range dirs {
+		resolved, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			return nil, err
+		}
+		dirs[i] = resolved
+	}
+	item.SetDirectories(dirs)
+	return item, yakit.CreateAIWorkSpace(db, item)
 }

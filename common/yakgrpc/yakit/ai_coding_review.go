@@ -83,13 +83,33 @@ func GetCodingReview(ctx context.Context, db *gorm.DB, req *ypb.AICodingReviewRe
 	if baseline.Root != binding.WorkspaceRoots[index] {
 		return nil, fmt.Errorf("review baseline belongs to another project")
 	}
+	if index == 0 && binding.WorktreeID != "" && (req.GetRange() == coding.ReviewRangeAuto || req.GetRange() == coding.ReviewRangeBranch) {
+		worktree, err := GetAICodingWorktree(db, binding.WorkspaceID, binding.WorktreeID, "")
+		if err != nil {
+			return nil, err
+		}
+		baseline.BaseRef = worktree.BaseRef
+	}
 	comparison, err := coding.CompareReview(ctx, baseline, req.GetRange(), req.GetCommit())
 	if err != nil {
 		return nil, err
 	}
-	result := &ypb.AICodingReviewResponse{SessionID: binding.SessionID, WorkspaceID: binding.WorkspaceID, ProjectDirs: binding.WorkspaceRoots, ProjectIndex: int32(index), Base: comparison.Base, Head: comparison.Head, Version: comparison.Version, Range: comparison.Range, InitialDirty: baseline.InitialDirty, BaselineLate: baseline.Late, IsGit: baseline.GitRoot != ""}
+	result := &ypb.AICodingReviewResponse{
+		SessionID: binding.SessionID, WorkspaceID: binding.WorkspaceID,
+		ProjectDirs: binding.WorkspaceRoots, ProjectIndex: int32(index),
+		Base: comparison.Base, BaseRef: comparison.BaseRef, Head: comparison.Head,
+		Version: comparison.Version, Range: comparison.Range,
+		InitialDirty: baseline.InitialDirty, BaselineLate: baseline.Late, IsGit: baseline.GitRoot != "",
+	}
 	for _, file := range comparison.Files {
-		result.Files = append(result.Files, &ypb.AICodingReviewFile{Path: file.Path, OldPath: file.OldPath, Status: file.Status, Before: file.Before, After: file.After, Notice: file.Notice, Version: file.Version})
+		f := &ypb.AICodingReviewFile{Path: file.Path, OldPath: file.OldPath, Status: file.Status, Before: file.Before, After: file.After, Notice: file.Notice, Version: file.Version}
+		for _, h := range file.Hunks {
+			f.Hunks = append(f.Hunks, &ypb.AICodingReviewHunk{
+				BeforeOffset: int32(h.BeforeOffset), BeforeCount: int32(h.BeforeCount),
+				AfterOffset: int32(h.AfterOffset), AfterCount: int32(h.AfterCount),
+			})
+		}
+		result.Files = append(result.Files, f)
 	}
 	for _, commit := range comparison.Commits {
 		result.Commits = append(result.Commits, &ypb.AICodingReviewCommit{ID: commit.ID, Title: commit.Title})

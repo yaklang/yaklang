@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,6 +20,8 @@ import (
 )
 
 const (
+	ReviewRangeAuto    = "auto"
+	ReviewRangeBranch  = "branch"
 	ReviewRangeSession = "session"
 	ReviewRangeWorking = "working"
 	ReviewRangeCommit  = "commit"
@@ -33,6 +36,7 @@ type ReviewSource struct {
 	Notice string `json:"notice,omitempty"`
 }
 type ReviewBaseline struct {
+	BaseRef      string                  `json:"-"` // Resolved from the worktree record, including existing sessions.
 	Root         string                  `json:"root"`
 	GitRoot      string                  `json:"git_root,omitempty"`
 	Relative     string                  `json:"relative,omitempty"`
@@ -45,19 +49,23 @@ type ReviewBaseline struct {
 	Files        map[string]ReviewSource `json:"files,omitempty"`
 }
 type ReviewFile struct {
-	Version string `json:"version"`
-	Path    string `json:"path"`
-	OldPath string `json:"old_path,omitempty"`
-	Status  string `json:"status"`
-	Before  string `json:"before"`
-	After   string `json:"after"`
-	Notice  string `json:"notice,omitempty"`
+	Hunks   []ReviewHunk `json:"hunks,omitempty"`
+	Version string       `json:"version"`
+	Path    string       `json:"path"`
+	OldPath string       `json:"old_path,omitempty"`
+	Status  string       `json:"status"`
+	Before  string       `json:"before"`
+	After   string       `json:"after"`
+	Notice  string       `json:"notice,omitempty"`
+}
+type ReviewHunk struct {
+	BeforeOffset, BeforeCount, AfterOffset, AfterCount int
 }
 type ReviewCommit struct{ ID, Title string }
 type ReviewComparison struct {
-	Base, Head, Version, Range string
-	Files                      []ReviewFile
-	Commits                    []ReviewCommit
+	Base, BaseRef, Head, Version, Range string
+	Files                               []ReviewFile
+	Commits                             []ReviewCommit
 }
 
 func reviewHash(data []byte) string { sum := sha256.Sum256(data); return hex.EncodeToString(sum[:]) }
@@ -302,6 +310,69 @@ func reviewChanges(data []byte) ([]reviewChange, error) {
 	}
 	return result, nil
 }
+
+// A worktree has an explicit base. A regular checkout only has a private
+// snapshot tree, which cannot be used as a commit in a three-dot comparison.
+func reviewBranchBase(ctx context.Context, baseline ReviewBaseline, head string) (string, string, error) {
+	base := baseline.InitialHead
+	var candidates []string
+	if baseline.Ref == "" {
+		base = baseline.Tree
+		if baseline.BaseRef != "" && baseline.BaseRef != "HEAD" {
+			candidates = []string{baseline.BaseRef}
+		}
+	} else {
+		candidates = []string{"refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "refs/heads/master"}
+	}
+	label := base
+	for _, ref := range candidates {
+		resolved, err := git(ctx, baseline.GitRoot, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
+		if err == nil {
+			base, label = strings.TrimSpace(string(resolved)), ref
+			break
+		}
+	}
+	if base == "" || head == "" {
+		return "", "", fmt.Errorf("branch comparison requires a base commit and HEAD")
+	}
+	common, err := git(ctx, baseline.GitRoot, "merge-base", base, head)
+	if err != nil {
+		return "", "", fmt.Errorf("cannot find a common ancestor for %s and HEAD: %w", label, err)
+	}
+	return strings.TrimSpace(string(common)), label, nil
+}
+
+var reviewHunkHeader = regexp.MustCompile(`(?m)^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
+
+// Keep Git's choice of changed lines even when the same text occurs multiple
+// times. Send only offsets: the UI already has both blobs for its inline diff.
+func reviewGitHunks(ctx context.Context, repo, before, after string) ([]ReviewHunk, error) {
+	patch, err := git(ctx, repo, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--diff-algorithm=myers", "-U0", before, after, "--")
+	if err != nil {
+		return nil, err
+	}
+	lineRange := func(start, length []byte) (int, int) {
+		offset, _ := strconv.Atoi(string(start))
+		count := 1
+		if len(length) != 0 {
+			count, _ = strconv.Atoi(string(length))
+		}
+		// An empty side points just after the preceding line.
+		if count > 0 {
+			offset--
+		}
+		return offset, count
+	}
+	var hunks []ReviewHunk
+	for _, match := range reviewHunkHeader.FindAllSubmatch(patch, -1) {
+		var h ReviewHunk
+		h.BeforeOffset, h.BeforeCount = lineRange(match[1], match[2])
+		h.AfterOffset, h.AfterCount = lineRange(match[3], match[4])
+		hunks = append(hunks, h)
+	}
+	return hunks, nil
+}
+
 func CompareReview(ctx context.Context, baseline ReviewBaseline, scope, commit string) (*ReviewComparison, error) {
 	if baseline.Error != "" {
 		return nil, fmt.Errorf("review baseline unavailable: %s", baseline.Error)
@@ -310,7 +381,7 @@ func CompareReview(ctx context.Context, baseline ReviewBaseline, scope, commit s
 	if err != nil || root != baseline.Root {
 		return nil, fmt.Errorf("review directory identity changed")
 	}
-	if scope == "" {
+	if scope == "" || (scope == ReviewRangeAuto && baseline.GitRoot == "") {
 		scope = ReviewRangeSession
 	}
 	result := &ReviewComparison{Range: scope, Base: baseline.Tree}
@@ -345,12 +416,33 @@ func CompareReview(ctx context.Context, baseline ReviewBaseline, scope, commit s
 		if err != nil || repo.Root != baseline.GitRoot || repo.RelativeDirectory != baseline.Relative {
 			return nil, fmt.Errorf("review repository identity changed")
 		}
-		head, _ := git(ctx, root, "rev-parse", "--verify", "HEAD")
-		result.Head = strings.TrimSpace(string(head))
-		if scope == ReviewRangeWorking {
-			result.Base = result.Head
+		head, headErr := git(ctx, root, "rev-parse", "--verify", "HEAD")
+		if headErr != nil && baseline.InitialHead != "" {
+			return nil, headErr
 		}
-		if scope == ReviewRangeCommit {
+		result.Head = strings.TrimSpace(string(head))
+		if scope == ReviewRangeBranch || scope == ReviewRangeAuto {
+			base, ref, err := reviewBranchBase(ctx, baseline, result.Head)
+			if err != nil && scope == ReviewRangeBranch {
+				return nil, err
+			}
+			// With no branch commits, keep the ordinary editing workflow.
+			// A branch review always reads the two immutable commits, never the index.
+			switch {
+			case err == nil && (scope == ReviewRangeBranch || base != result.Head):
+				scope, result.Base, result.BaseRef, target = ReviewRangeBranch, base, ref, result.Head
+			case result.Head != baseline.InitialHead:
+				scope = ReviewRangeWorking
+			default:
+				scope = ReviewRangeSession
+			}
+			result.Range = scope
+		}
+		switch scope {
+		case ReviewRangeSession, ReviewRangeBranch:
+		case ReviewRangeWorking:
+			result.Base = result.Head
+		case ReviewRangeCommit:
 			if commit == "" {
 				return nil, fmt.Errorf("commit required")
 			}
@@ -366,7 +458,7 @@ func CompareReview(ctx context.Context, baseline ReviewBaseline, scope, commit s
 			} else {
 				result.Base = ""
 			}
-		} else if scope != ReviewRangeSession && scope != ReviewRangeWorking {
+		default:
 			return nil, fmt.Errorf("unknown comparison range")
 		}
 		if result.Base == "" {
@@ -400,7 +492,11 @@ func CompareReview(ctx context.Context, baseline ReviewBaseline, scope, commit s
 				}
 			}
 		}
-		log, err := git(ctx, root, "log", "-20", "--format=%H%x09%s")
+		logArgs := []string{"log", "-20", "--format=%H%x09%s"}
+		if scope == ReviewRangeBranch {
+			logArgs = append(logArgs, result.Base+".."+result.Head)
+		}
+		log, err := git(ctx, root, logArgs...)
 		if err == nil {
 			for _, line := range strings.Split(strings.TrimSpace(string(log)), "\n") {
 				fields := strings.SplitN(line, "\t", 2)
@@ -438,6 +534,7 @@ func CompareReview(ctx context.Context, baseline ReviewBaseline, scope, commit s
 		if oldPath == "" {
 			oldPath = path
 		}
+		gitOldPath := oldPath
 		before, after := ReviewSource{}, ReviewSource{}
 		var err error
 		if baseline.GitRoot == "" {
@@ -490,6 +587,12 @@ func CompareReview(ctx context.Context, baseline ReviewBaseline, scope, commit s
 		budget += len(item.Before) + len(item.After)
 		if budget > ReviewTotalLimit {
 			item.Before, item.After, item.Notice = "", "", "comparison-too-large"
+		}
+		if target != "" && item.Notice == "" && item.Before != "" && item.After != "" && item.Before != item.After {
+			item.Hunks, err = reviewGitHunks(ctx, baseline.GitRoot, result.Base+":"+gitOldPath, target+":"+change.path)
+			if err != nil {
+				return nil, err
+			}
 		}
 		item.Version = reviewHash([]byte(path + "\x00" + oldPath + "\x00" + status + "\x00" + before.Digest + "\x00" + after.Digest))
 		result.Files = append(result.Files, item)

@@ -705,10 +705,6 @@ const (
 	Yak_SaveAICodingReviewState_FullMethodName                    = "/ypb.Yak/SaveAICodingReviewState"
 	Yak_SubmitAICodingReview_FullMethodName                       = "/ypb.Yak/SubmitAICodingReview"
 	Yak_GetAICodingReview_FullMethodName                          = "/ypb.Yak/GetAICodingReview"
-	Yak_CreateAICodingWorkspace_FullMethodName                    = "/ypb.Yak/CreateAICodingWorkspace"
-	Yak_UpdateAICodingWorkspace_FullMethodName                    = "/ypb.Yak/UpdateAICodingWorkspace"
-	Yak_GetAICodingWorkspace_FullMethodName                       = "/ypb.Yak/GetAICodingWorkspace"
-	Yak_QueryAICodingWorkspaces_FullMethodName                    = "/ypb.Yak/QueryAICodingWorkspaces"
 	Yak_ListAICodingWorktrees_FullMethodName                      = "/ypb.Yak/ListAICodingWorktrees"
 	Yak_GetAICodingWorktree_FullMethodName                        = "/ypb.Yak/GetAICodingWorktree"
 	Yak_DeleteAICodingWorktree_FullMethodName                     = "/ypb.Yak/DeleteAICodingWorktree"
@@ -1606,20 +1602,16 @@ type YakClient interface {
 	// Query resources attached by the latest input and the distinct resources
 	// attached throughout an AI session.
 	GetAISessionCurrentResources(ctx context.Context, in *GetAISessionCurrentResourcesRequest, opts ...grpc.CallOption) (*GetAISessionCurrentResourcesResponse, error)
-	// Model-specific compression budgets, available before a session starts.
 	GetAICodingReviewState(ctx context.Context, in *AICodingReviewRequest, opts ...grpc.CallOption) (*AICodingReviewStateResponse, error)
 	SaveAICodingReviewState(ctx context.Context, in *SaveAICodingReviewStateRequest, opts ...grpc.CallOption) (*AICodingReviewStateResponse, error)
 	SubmitAICodingReview(ctx context.Context, in *SubmitAICodingReviewRequest, opts ...grpc.CallOption) (*SubmitAICodingReviewResponse, error)
 	GetAICodingReview(ctx context.Context, in *AICodingReviewRequest, opts ...grpc.CallOption) (*AICodingReviewResponse, error)
-	CreateAICodingWorkspace(ctx context.Context, in *CreateAICodingWorkspaceRequest, opts ...grpc.CallOption) (*AICodingWorkspace, error)
-	UpdateAICodingWorkspace(ctx context.Context, in *UpdateAICodingWorkspaceRequest, opts ...grpc.CallOption) (*AICodingWorkspace, error)
-	GetAICodingWorkspace(ctx context.Context, in *AICodingWorkspaceRequest, opts ...grpc.CallOption) (*AICodingWorkspace, error)
-	QueryAICodingWorkspaces(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*QueryAICodingWorkspacesResponse, error)
 	ListAICodingWorktrees(ctx context.Context, in *AICodingWorkspaceRequest, opts ...grpc.CallOption) (*ListAICodingWorktreesResponse, error)
 	GetAICodingWorktree(ctx context.Context, in *GetAICodingWorktreeRequest, opts ...grpc.CallOption) (*AICodingWorktree, error)
 	DeleteAICodingWorktree(ctx context.Context, in *DeleteAICodingWorktreeRequest, opts ...grpc.CallOption) (*Empty, error)
 	ListAICodingBranches(ctx context.Context, in *AICodingWorkspaceRequest, opts ...grpc.CallOption) (*ListAICodingBranchesResponse, error)
 	ListAICodingSessions(ctx context.Context, in *AICodingWorkspaceRequest, opts ...grpc.CallOption) (*ListAICodingSessionsResponse, error)
+	// Model-specific compression budgets, available before a session starts.
 	GetAIModelContext(ctx context.Context, in *GetAIModelContextRequest, opts ...grpc.CallOption) (*AIModelContextResponse, error)
 	SetAIModelContext(ctx context.Context, in *SetAIModelContextRequest, opts ...grpc.CallOption) (*AIModelContextResponse, error)
 	// AI workspace CRUD
@@ -9517,46 +9509,6 @@ func (c *yakClient) GetAICodingReview(ctx context.Context, in *AICodingReviewReq
 	return out, nil
 }
 
-func (c *yakClient) CreateAICodingWorkspace(ctx context.Context, in *CreateAICodingWorkspaceRequest, opts ...grpc.CallOption) (*AICodingWorkspace, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(AICodingWorkspace)
-	err := c.cc.Invoke(ctx, Yak_CreateAICodingWorkspace_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *yakClient) UpdateAICodingWorkspace(ctx context.Context, in *UpdateAICodingWorkspaceRequest, opts ...grpc.CallOption) (*AICodingWorkspace, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(AICodingWorkspace)
-	err := c.cc.Invoke(ctx, Yak_UpdateAICodingWorkspace_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *yakClient) GetAICodingWorkspace(ctx context.Context, in *AICodingWorkspaceRequest, opts ...grpc.CallOption) (*AICodingWorkspace, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(AICodingWorkspace)
-	err := c.cc.Invoke(ctx, Yak_GetAICodingWorkspace_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *yakClient) QueryAICodingWorkspaces(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*QueryAICodingWorkspacesResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(QueryAICodingWorkspacesResponse)
-	err := c.cc.Invoke(ctx, Yak_QueryAICodingWorkspaces_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (c *yakClient) ListAICodingWorktrees(ctx context.Context, in *AICodingWorkspaceRequest, opts ...grpc.CallOption) (*ListAICodingWorktreesResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListAICodingWorktreesResponse)
@@ -10560,20 +10512,16 @@ type YakServer interface {
 	// Query resources attached by the latest input and the distinct resources
 	// attached throughout an AI session.
 	GetAISessionCurrentResources(context.Context, *GetAISessionCurrentResourcesRequest) (*GetAISessionCurrentResourcesResponse, error)
-	// Model-specific compression budgets, available before a session starts.
 	GetAICodingReviewState(context.Context, *AICodingReviewRequest) (*AICodingReviewStateResponse, error)
 	SaveAICodingReviewState(context.Context, *SaveAICodingReviewStateRequest) (*AICodingReviewStateResponse, error)
 	SubmitAICodingReview(context.Context, *SubmitAICodingReviewRequest) (*SubmitAICodingReviewResponse, error)
 	GetAICodingReview(context.Context, *AICodingReviewRequest) (*AICodingReviewResponse, error)
-	CreateAICodingWorkspace(context.Context, *CreateAICodingWorkspaceRequest) (*AICodingWorkspace, error)
-	UpdateAICodingWorkspace(context.Context, *UpdateAICodingWorkspaceRequest) (*AICodingWorkspace, error)
-	GetAICodingWorkspace(context.Context, *AICodingWorkspaceRequest) (*AICodingWorkspace, error)
-	QueryAICodingWorkspaces(context.Context, *Empty) (*QueryAICodingWorkspacesResponse, error)
 	ListAICodingWorktrees(context.Context, *AICodingWorkspaceRequest) (*ListAICodingWorktreesResponse, error)
 	GetAICodingWorktree(context.Context, *GetAICodingWorktreeRequest) (*AICodingWorktree, error)
 	DeleteAICodingWorktree(context.Context, *DeleteAICodingWorktreeRequest) (*Empty, error)
 	ListAICodingBranches(context.Context, *AICodingWorkspaceRequest) (*ListAICodingBranchesResponse, error)
 	ListAICodingSessions(context.Context, *AICodingWorkspaceRequest) (*ListAICodingSessionsResponse, error)
+	// Model-specific compression budgets, available before a session starts.
 	GetAIModelContext(context.Context, *GetAIModelContextRequest) (*AIModelContextResponse, error)
 	SetAIModelContext(context.Context, *SetAIModelContextRequest) (*AIModelContextResponse, error)
 	// AI workspace CRUD
@@ -12651,18 +12599,6 @@ func (UnimplementedYakServer) SubmitAICodingReview(context.Context, *SubmitAICod
 }
 func (UnimplementedYakServer) GetAICodingReview(context.Context, *AICodingReviewRequest) (*AICodingReviewResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetAICodingReview not implemented")
-}
-func (UnimplementedYakServer) CreateAICodingWorkspace(context.Context, *CreateAICodingWorkspaceRequest) (*AICodingWorkspace, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method CreateAICodingWorkspace not implemented")
-}
-func (UnimplementedYakServer) UpdateAICodingWorkspace(context.Context, *UpdateAICodingWorkspaceRequest) (*AICodingWorkspace, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method UpdateAICodingWorkspace not implemented")
-}
-func (UnimplementedYakServer) GetAICodingWorkspace(context.Context, *AICodingWorkspaceRequest) (*AICodingWorkspace, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method GetAICodingWorkspace not implemented")
-}
-func (UnimplementedYakServer) QueryAICodingWorkspaces(context.Context, *Empty) (*QueryAICodingWorkspacesResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method QueryAICodingWorkspaces not implemented")
 }
 func (UnimplementedYakServer) ListAICodingWorktrees(context.Context, *AICodingWorkspaceRequest) (*ListAICodingWorktreesResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListAICodingWorktrees not implemented")
@@ -24122,78 +24058,6 @@ func _Yak_GetAICodingReview_Handler(srv interface{}, ctx context.Context, dec fu
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Yak_CreateAICodingWorkspace_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(CreateAICodingWorkspaceRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(YakServer).CreateAICodingWorkspace(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: Yak_CreateAICodingWorkspace_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(YakServer).CreateAICodingWorkspace(ctx, req.(*CreateAICodingWorkspaceRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _Yak_UpdateAICodingWorkspace_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(UpdateAICodingWorkspaceRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(YakServer).UpdateAICodingWorkspace(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: Yak_UpdateAICodingWorkspace_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(YakServer).UpdateAICodingWorkspace(ctx, req.(*UpdateAICodingWorkspaceRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _Yak_GetAICodingWorkspace_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(AICodingWorkspaceRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(YakServer).GetAICodingWorkspace(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: Yak_GetAICodingWorkspace_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(YakServer).GetAICodingWorkspace(ctx, req.(*AICodingWorkspaceRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _Yak_QueryAICodingWorkspaces_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(Empty)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(YakServer).QueryAICodingWorkspaces(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: Yak_QueryAICodingWorkspaces_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(YakServer).QueryAICodingWorkspaces(ctx, req.(*Empty))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 func _Yak_ListAICodingWorktrees_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(AICodingWorkspaceRequest)
 	if err := dec(in); err != nil {
@@ -26660,22 +26524,6 @@ var Yak_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetAICodingReview",
 			Handler:    _Yak_GetAICodingReview_Handler,
-		},
-		{
-			MethodName: "CreateAICodingWorkspace",
-			Handler:    _Yak_CreateAICodingWorkspace_Handler,
-		},
-		{
-			MethodName: "UpdateAICodingWorkspace",
-			Handler:    _Yak_UpdateAICodingWorkspace_Handler,
-		},
-		{
-			MethodName: "GetAICodingWorkspace",
-			Handler:    _Yak_GetAICodingWorkspace_Handler,
-		},
-		{
-			MethodName: "QueryAICodingWorkspaces",
-			Handler:    _Yak_QueryAICodingWorkspaces_Handler,
 		},
 		{
 			MethodName: "ListAICodingWorktrees",

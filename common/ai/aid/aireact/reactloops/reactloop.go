@@ -906,7 +906,7 @@ func NewReActLoop(name string, invoker aicommon.AIInvokeRuntime, options ...ReAc
 		}
 	}
 
-	if cfg, ok := r.GetConfig().(*aicommon.Config); ok && strings.TrimSpace(cfg.PersistentSessionId) != "" {
+	if cfg, ok := r.GetConfig().(*aicommon.Config); ok && !cfg.HasFrozenCodingWorkspace() && strings.TrimSpace(cfg.PersistentSessionId) != "" {
 		if action := optionalRegisteredLoopAction("manage_workspace", "persistent session workspace management"); action != nil {
 			r.actions.Set(action.ActionType, action)
 		}
