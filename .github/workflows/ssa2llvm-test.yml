@@ -37,7 +37,7 @@ on:
         type: boolean
         default: false
       checkout_ref:
-        description: 'Ref to test; leave empty for the dispatched branch, set main for a base comparison'
+        description: 'Ref or full SHA to test (full SHA recommended for baselines); leave empty for the dispatched ref'
         type: string
         default: ''
 
@@ -53,13 +53,21 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
 
+    outputs:
+      source_sha: ${{ steps.source.outputs.sha }}
+
     steps:
     - name: Check out code
       uses: actions/checkout@v3
       with:
-        # A manual dispatch has no pull request head. checkout_ref lets the same
-        # job run a base ref (main) with the same runner and archive build.
-        ref: ${{ inputs.checkout_ref || github.event.pull_request.head.sha }}
+        # Resolve the requested input (or PR/dispatched ref) once here. The
+        # exact checked-out SHA is exported and every test lane checks out this
+        # same commit, so a moving branch like `main` cannot mix build/test code.
+        ref: ${{ inputs.checkout_ref || github.event.pull_request.head.sha || github.sha }}
+
+    - name: Resolve source SHA
+      id: source
+      run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
     - name: Set up Go
       uses: actions/setup-go@v5
@@ -85,6 +93,17 @@ jobs:
         mkdir -p build/tools
         bash common/yak/ssa2llvm/scripts/build_cli.sh -o build/tools/ssa2llvm
 
+    - name: Write toolchain manifest
+      run: |
+        manifest=build/tools/ssa2llvm-toolchain.manifest
+        {
+          echo "source_sha=${{ steps.source.outputs.sha }}"
+          sha256sum build/tools/ssa2llvm
+          find common/yak/ssa2llvm/runtime/embed/assets -type f -print0 |
+            LC_ALL=C sort -z | xargs -0 sha256sum
+        } > "$manifest"
+        echo "manifest entries: $(wc -l < "$manifest")"
+
     - name: Upload CLI and generated runtime artifacts
       uses: actions/upload-artifact@v4
       with:
@@ -93,6 +112,7 @@ jobs:
         if-no-files-found: error
         path: |
           build/tools/ssa2llvm
+          build/tools/ssa2llvm-toolchain.manifest
           common/yak/ssa2llvm/runtime/embed/assets
 
   test:
@@ -117,9 +137,9 @@ jobs:
     - name: Check out code
       uses: actions/checkout@v3
       with:
-        # A manual dispatch has no pull request head. checkout_ref lets the same
-        # job run a base ref (main) with the same runner and archive build.
-        ref: ${{ inputs.checkout_ref || github.event.pull_request.head.sha }}
+        # Pin every test lane to the exact SHA the build job checked out. This
+        # avoids testing a newer commit of a moving ref against older artifacts.
+        ref: ${{ needs.build.outputs.source_sha }}
 
     - name: Set up Go
       uses: actions/setup-go@v5
@@ -147,6 +167,17 @@ jobs:
       with:
         name: ssa2llvm-toolchain
         path: .
+
+    - name: Verify toolchain artifact manifest
+      run: |
+        set -euo pipefail
+        manifest=build/tools/ssa2llvm-toolchain.manifest
+        test -f "$manifest"
+        expected_sha="$(sed -n 's/^source_sha=//p' "$manifest")"
+        test -n "$expected_sha"
+        test "$expected_sha" = "${{ needs.build.outputs.source_sha }}"
+        test "$expected_sha" = "$(git rev-parse HEAD)"
+        grep -v '^source_sha=' "$manifest" | sha256sum -c -
 
     - name: Prepare prebuilt test toolchain
       # The artifact download does not preserve executable bits. The runtime
