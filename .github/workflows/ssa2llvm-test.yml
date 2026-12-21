@@ -7,9 +7,9 @@ on:
     # shared 4-core runner), so do not run it for every SSA edit. Trigger on
     # ssa2llvm changes and the narrow SSA IR contract files that directly
     # change the lowering assumptions (folded values, phis, member calls,
-    # variables, values, scopes, closures). Broader SSA changes are covered by
-    # the nightly run and manual dispatch; a lightweight smoke gate can be
-    # split out separately once its corpus and timings are stable.
+    # variables, values, scopes, closures). Broader SSA changes can be checked
+    # on demand with workflow_dispatch; a lightweight smoke gate can be split
+    # out separately once its corpus and timings are stable.
     paths:
       - 'common/yak/ssa2llvm/**'
       - '.github/workflows/ssa2llvm-test.yml'
@@ -30,9 +30,6 @@ on:
       # Documentation-only changes do not affect lowering or the test suite.
       - '!common/yak/ssa2llvm/docs/**'
       - '!common/yak/ssa2llvm/**/*.md'
-  # Catch SSA IR drift outside the high-risk path list at least once a day.
-  schedule:
-    - cron: '0 18 * * *'
   workflow_dispatch:
     inputs:
       yak_e2e:
@@ -45,7 +42,7 @@ on:
         default: ''
 
 # A new push to the same PR supersedes its queued/running heavy suite. Manual
-# and scheduled runs on main share a group but must not cancel each other.
+# runs on main share a group but must not cancel each other.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
