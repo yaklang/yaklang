@@ -77,6 +77,8 @@ func TestPostgresUniqueIndexMaintenance(t *testing.T) {
 	).Error)
 	require.NoError(t, ensureIRIndexes(db))
 
+	exercisePostgresIndexDefinitionChecks(t, db)
+
 	// 1. Every index exists: a second pass must issue no DDL at all. A store at
 	//    the current schema version never even reaches this code, so this pins
 	//    the path that runs after the version row is gone.
@@ -129,6 +131,54 @@ func TestPostgresUniqueIndexMaintenance(t *testing.T) {
 	).Row().Scan(&duplicateRows))
 	require.Equal(t, int64(2), duplicateRows, "both duplicate rows must still be there")
 	t.Logf("duplicate rows: reported, both rows kept, index not created")
+}
+
+// exercisePostgresIndexDefinitionChecks proves EnsureIndex verifies the
+// catalog definition (columns, uniqueness, partial predicate and validity)
+// instead of accepting a same-named index that enforces something else.
+func exercisePostgresIndexDefinitionChecks(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	const table = "ir_index_definition_probe"
+	require.NoError(t, db.Exec(`DROP TABLE IF EXISTS "`+table+`"`).Error)
+	t.Cleanup(func() { _ = db.Exec(`DROP TABLE IF EXISTS "` + table + `"`).Error })
+	require.NoError(t, db.Exec(`CREATE TABLE "`+table+`" (
+		id BIGSERIAL PRIMARY KEY,
+		program_name TEXT NOT NULL,
+		code_id BIGINT NOT NULL
+	)`).Error)
+
+	spec := IndexSpec{
+		Name:     "ux_probe_definition",
+		Table:    table,
+		Columns:  []string{"program_name", "code_id"},
+		Unique:   true,
+		Required: true,
+	}
+	makeIndex := func(ddl string) {
+		t.Helper()
+		require.NoError(t, db.Exec(`DROP INDEX IF EXISTS "`+spec.Name+`"`).Error)
+		require.NoError(t, db.Exec(ddl).Error)
+	}
+
+	makeIndex(`CREATE INDEX "` + spec.Name + `" ON "` + table + `" ("program_name", "code_id")`)
+	err := EnsureIndex(db, spec)
+	require.ErrorContains(t, err, "different definition")
+	require.ErrorContains(t, err, "indisunique")
+
+	makeIndex(`CREATE UNIQUE INDEX "` + spec.Name + `" ON "` + table + `" ("code_id", "program_name")`)
+	err = EnsureIndex(db, spec)
+	require.ErrorContains(t, err, "different definition")
+	require.ErrorContains(t, err, "key 1")
+
+	makeIndex(`CREATE UNIQUE INDEX "` + spec.Name + `" ON "` + table +
+		`" ("program_name", "code_id") WHERE code_id > 0`)
+	err = EnsureIndex(db, spec)
+	require.ErrorContains(t, err, "different definition")
+	require.ErrorContains(t, err, "partial predicate")
+
+	require.NoError(t, db.Exec(`DROP INDEX IF EXISTS "`+spec.Name+`"`).Error)
+	require.NoError(t, EnsureIndex(db, spec))
+	require.NoError(t, EnsureIndex(db, spec), "a matching key is accepted without DDL")
 }
 
 func resetPostgresIRTables(t *testing.T, db *gorm.DB) {

@@ -158,15 +158,16 @@ func TestLegacyMemFactDuplicatesAreCollapsed(t *testing.T) {
 // keys. Running the dedupe statement anyway is pure full-table work; the
 // migration must recognize the key and skip the table.
 func TestLegacyMemFactDedupeSkipsTablesWithRequiredUniqueIndex(t *testing.T) {
-	db := setupA2LoaderDB(t)
+	recorder := &driverStatementRecorder{}
+	db := openDedupeRecordingSQLiteDB(t, recorder)
 	require.NoError(t, db.AutoMigrate(&IrMemObject{}, &IrMemOp{}, &IrAliasEdge{}).Error)
 	ensureIRIndexesForTest(t, db)
 	require.NoError(t, db.Create(&IrMemObject{ProgramName: "p", ObjectID: 7, FuncID: 1}).Error)
 
-	recorder := installRecorder(db)
+	recorder.reset()
 	require.NoError(t, dedupeIRMemFacts(db))
 
-	for _, statement := range recorder.statements() {
+	for _, statement := range recorder.snapshot() {
 		require.NotContains(t, strings.ToUpper(statement), "DELETE FROM",
 			"a table with its required unique key must not be deduplicated: %s", statement)
 	}

@@ -23,16 +23,16 @@ func hasNamedIndex(db *gorm.DB, table, index string) bool {
 	return db.New().Dialect().HasIndex(table, index)
 }
 
-// EnsureIndex installs one index from its spec. An existing index costs a
-// single catalog lookup; only a missing one is built. A failure after a
-// concurrent process won the race is reported as success, because the state the
-// caller asked for is the state the database is in.
+// EnsureIndex installs one index from its spec. An existing index is verified
+// against the catalog definition rather than trusted by name; only a missing
+// one is built. A failure after a concurrent process won the race is reported
+// as success only when the resulting index matches the requested definition.
 //
 // Duplicate rows that block a unique key are returned to the caller, never
 // deleted here: the rows are the write bug's evidence, and a migration that
 // removes them hides it.
 func EnsureIndex(db *gorm.DB, spec IndexSpec) error {
-	if db == nil || db.Dialect() == nil || !db.HasTable(spec.Table) || hasNamedIndex(db, spec.Table, spec.Name) {
+	if db == nil || db.Dialect() == nil || !db.HasTable(spec.Table) {
 		return nil
 	}
 	dialect := indexDialectFor(db)
@@ -41,13 +41,32 @@ func EnsureIndex(db *gorm.DB, spec IndexSpec) error {
 		// without partial indexes still gets the key, just not the space saving.
 		spec.Where = ""
 	}
+	// A name is not a definition. Before treating an existing index as the one
+	// this write path depends on, prove it is unique, covers the expected key
+	// and has no predicate or invalid state that changes what it enforces.
+	state, detail, err := checkIndexDefinition(db, spec)
+	if err != nil {
+		return fmt.Errorf("inspect index %s on %s: %w", spec.Name, spec.Table, err)
+	}
+	switch state {
+	case indexMatches:
+		return nil
+	case indexMismatch:
+		return fmt.Errorf("index %s on %s exists with a different definition (%s)", spec.Name, spec.Table, detail)
+	}
 	ddl, ok := dialect.CreateIndexSQL(db, spec)
 	if !ok {
 		return fmt.Errorf("%s cannot express index %s with its key", db.Dialect().GetName(), spec.Name)
 	}
 	if err := db.Exec(ddl).Error; err != nil {
-		if hasNamedIndex(db, spec.Table, spec.Name) {
+		// A concurrent process may have installed the expected index between
+		// the catalog read and CREATE. Only a matching definition qualifies.
+		state, detail, checkErr := checkIndexDefinition(db, spec)
+		if checkErr == nil && state == indexMatches {
 			return nil
+		}
+		if checkErr == nil && state == indexMismatch {
+			return fmt.Errorf("create index %s on %s: index already exists with a different definition (%s)", spec.Name, spec.Table, detail)
 		}
 		return fmt.Errorf("create index %s on %s: %w", spec.Name, spec.Table, err)
 	}
