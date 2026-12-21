@@ -2,16 +2,13 @@ package yakgrpc
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/yaklang/yaklang/common/ai/aid/coding"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
-
-func codingWorkspaceProto(item *schema.AICodingWorkspace) *ypb.AICodingWorkspace {
-	return &ypb.AICodingWorkspace{ID: item.WorkspaceID, Name: item.Name, RootPath: item.RootPath, RootPaths: item.RootPaths, IsGit: item.IsGit}
-}
 
 func (s *Server) codingWorktreeProto(ctx context.Context, item *schema.AICodingWorktree) (*ypb.AICodingWorktree, error) {
 	result := &ypb.AICodingWorktree{ID: item.WorktreeID, WorkspaceID: item.WorkspaceID, OwnerSessionID: item.OwnerSessionID,
@@ -36,44 +33,8 @@ func (s *Server) codingWorktreeProto(ctx context.Context, item *schema.AICodingW
 	return result, nil
 }
 
-func (s *Server) CreateAICodingWorkspace(ctx context.Context, req *ypb.CreateAICodingWorkspaceRequest) (*ypb.AICodingWorkspace, error) {
-	item, err := yakit.CreateAICodingWorkspace(ctx, s.GetProfileDatabase(), req.GetName(), req.GetRootPaths()...)
-	if err != nil {
-		return nil, err
-	}
-	return codingWorkspaceProto(item), nil
-}
-
-func (s *Server) UpdateAICodingWorkspace(ctx context.Context, req *ypb.UpdateAICodingWorkspaceRequest) (*ypb.AICodingWorkspace, error) {
-	item, err := yakit.UpdateAICodingWorkspace(ctx, s.GetProfileDatabase(), req.GetWorkspaceID(), req.GetName(), req.GetRootPaths())
-	if err != nil {
-		return nil, err
-	}
-	return codingWorkspaceProto(item), nil
-}
-
-func (s *Server) GetAICodingWorkspace(ctx context.Context, req *ypb.AICodingWorkspaceRequest) (*ypb.AICodingWorkspace, error) {
-	item, err := yakit.GetAICodingWorkspace(s.GetProfileDatabase(), req.GetWorkspaceID())
-	if err != nil {
-		return nil, err
-	}
-	return codingWorkspaceProto(item), nil
-}
-
-func (s *Server) QueryAICodingWorkspaces(ctx context.Context, req *ypb.Empty) (*ypb.QueryAICodingWorkspacesResponse, error) {
-	var items []*schema.AICodingWorkspace
-	if err := s.GetProfileDatabase().Order("id desc").Find(&items).Error; err != nil {
-		return nil, err
-	}
-	result := &ypb.QueryAICodingWorkspacesResponse{}
-	for _, item := range items {
-		result.Data = append(result.Data, codingWorkspaceProto(item))
-	}
-	return result, nil
-}
-
 func (s *Server) ListAICodingWorktrees(ctx context.Context, req *ypb.AICodingWorkspaceRequest) (*ypb.ListAICodingWorktreesResponse, error) {
-	if _, err := yakit.GetAICodingWorkspace(s.GetProfileDatabase(), req.GetWorkspaceID()); err != nil {
+	if _, err := yakit.CodingWorkspaceByID(s.GetProfileDatabase(), req.GetWorkspaceID()); err != nil {
 		return nil, err
 	}
 	trees, err := yakit.ListAICodingWorktrees(s.GetProfileDatabase(), req.GetWorkspaceID())
@@ -100,7 +61,7 @@ func (s *Server) GetAICodingWorktree(ctx context.Context, req *ypb.GetAICodingWo
 }
 
 func (s *Server) ListAICodingSessions(ctx context.Context, req *ypb.AICodingWorkspaceRequest) (*ypb.ListAICodingSessionsResponse, error) {
-	if _, err := yakit.GetAICodingWorkspace(s.GetProfileDatabase(), req.GetWorkspaceID()); err != nil {
+	if _, err := yakit.CodingWorkspaceByID(s.GetProfileDatabase(), req.GetWorkspaceID()); err != nil {
 		return nil, err
 	}
 	items, err := yakit.ListAICodingSessions(s.GetProfileDatabase(), req.GetWorkspaceID())
@@ -117,11 +78,15 @@ func (s *Server) ListAICodingSessions(ctx context.Context, req *ypb.AICodingWork
 }
 
 func (s *Server) ListAICodingBranches(ctx context.Context, req *ypb.AICodingWorkspaceRequest) (*ypb.ListAICodingBranchesResponse, error) {
-	workspace, err := yakit.GetAICodingWorkspace(s.GetProfileDatabase(), req.GetWorkspaceID())
+	workspace, err := yakit.CodingWorkspaceByID(s.GetProfileDatabase(), req.GetWorkspaceID())
 	if err != nil {
 		return nil, err
 	}
-	branches, err := coding.ListBranches(ctx, workspace.RootPath)
+	dirs := workspace.GetDirectories()
+	if len(dirs) == 0 {
+		return nil, fmt.Errorf("workspace has no source directories")
+	}
+	branches, err := coding.ListBranches(ctx, dirs[0])
 	if err != nil {
 		return nil, err
 	}

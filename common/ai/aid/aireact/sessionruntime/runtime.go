@@ -602,6 +602,15 @@ func (r *reActSessionRuntime) createRuntime(
 	// Persist the resolved zero too: a reconnect cannot bind an existing
 	// unbound session through start params.
 	resolvedStartParams.WorkSpaceId = yakit.ResolveAISessionWorkSpaceID(r.projectDatabase(), sessionID, resolvedStartParams.GetWorkSpaceId())
+	// A Git checkout can take long enough for workspace deletion to miss
+	// the new session entirely. Join the same barrier as explicit moves.
+	if id := resolvedStartParams.WorkSpaceId; id > 0 && resolvedStartParams.GetAgentMode() == ypb.AgentModeCoding && r.profileDatabase() != nil {
+		release, err := yakit.BeginAIWorkSpaceBinding(r.profileDatabase(), id)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
 	resolvedStartParams.WorkSpaceId, err = yakit.ClearMissingAIWorkSpaceBinding(r.projectDatabase(), r.profileDatabase(), sessionID, resolvedStartParams.WorkSpaceId)
 	if err != nil {
 		return nil, err

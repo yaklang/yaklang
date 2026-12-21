@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/yaklang/gorm"
+	"github.com/yaklang/yaklang/common/ai/aid/coding"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 	"google.golang.org/grpc/codes"
@@ -47,13 +48,15 @@ func CodingReviewKey(db *gorm.DB, req *ypb.AICodingReviewRequest) (string, error
 	}
 	kind := req.GetRange()
 	if kind == "" {
-		kind = "session"
+		kind = coding.ReviewRangeSession
 	}
-	if kind != "session" && kind != "working" && kind != "commit" {
+	switch kind {
+	case coding.ReviewRangeSession, coding.ReviewRangeWorking, coding.ReviewRangeCommit, coding.ReviewRangeBranch:
+	default:
 		return "", fmt.Errorf("invalid review range")
 	}
 	commit := req.GetCommit()
-	if kind == "commit" {
+	if kind == coding.ReviewRangeCommit {
 		// Persist against an immutable commit ID, never a moving branch name.
 		if len(commit) != 40 && len(commit) != 64 {
 			return "", fmt.Errorf("review requires a full commit ID")

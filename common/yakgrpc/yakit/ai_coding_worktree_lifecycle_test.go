@@ -3,8 +3,10 @@ package yakit
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -17,11 +19,11 @@ func managedCodingTestTree(t *testing.T) (*gorm.DB, *schema.AICodingWorktree) {
 	t.Helper()
 	t.Setenv("YAKIT_HOME", t.TempDir())
 	db, root := codingTestDB(t), codingTestRepo(t)
-	workspace, err := CreateAICodingWorkspace(context.Background(), db, "project", root)
+	workspace, err := newCodingTestWorkspace(db, "project", root)
 	require.NoError(t, err)
-	params := &ypb.AIStartParams{AgentMode: ypb.AgentModeCoding, CodingWorkspaceID: workspace.WorkspaceID, CodingCreateWorktree: true}
+	params := &ypb.AIStartParams{AgentMode: ypb.AgentModeCoding, WorkSpaceId: int64(workspace.ID), CodingCreateWorktree: true}
 	require.NoError(t, ResolveCodingSessionBinding(context.Background(), db, db, "owner", params))
-	tree, err := GetAICodingWorktree(db, workspace.WorkspaceID, params.CodingWorktreeID, "")
+	tree, err := GetAICodingWorktree(db, fmt.Sprint(workspace.ID), params.CodingWorktreeID, "")
 	require.NoError(t, err)
 	return db, tree
 }
@@ -46,9 +48,9 @@ func TestCodingWorktreeDefaultMatchesBranchPicker(t *testing.T) {
 				codingTestGit(t, root, "update-ref", ref, base)
 				codingTestGit(t, root, "branch", "--set-upstream-to=origin/release")
 			}
-			workspace, err := CreateAICodingWorkspace(ctx, db, "project", root)
+			workspace, err := newCodingTestWorkspace(db, "project", root)
 			require.NoError(t, err)
-			params := &ypb.AIStartParams{AgentMode: ypb.AgentModeCoding, CodingWorkspaceID: workspace.WorkspaceID, CodingCreateWorktree: true}
+			params := &ypb.AIStartParams{AgentMode: ypb.AgentModeCoding, WorkSpaceId: int64(workspace.ID), CodingCreateWorktree: true}
 			if selected == "explicit-head" {
 				params.CodingWorktreeBaseRef = "HEAD"
 			}
@@ -56,7 +58,7 @@ func TestCodingWorktreeDefaultMatchesBranchPicker(t *testing.T) {
 				ref, base = "HEAD", localHead
 			}
 			require.NoError(t, ResolveCodingSessionBinding(ctx, db, db, "owner", params))
-			tree, err := GetAICodingWorktree(db, workspace.WorkspaceID, params.CodingWorktreeID, "")
+			tree, err := GetAICodingWorktree(db, fmt.Sprint(workspace.ID), params.CodingWorktreeID, "")
 			require.NoError(t, err)
 			require.Equal(t, ref, tree.BaseRef)
 			require.Equal(t, base, tree.BaseCommit)
@@ -115,7 +117,9 @@ func TestCodingWorktreeRecoversInterruptedCreation(t *testing.T) {
 func TestCodingWorktreeCleanupPreservesSharedCheckout(t *testing.T) {
 	db, tree := managedCodingTestTree(t)
 	ctx := context.Background()
-	params := &ypb.AIStartParams{AgentMode: ypb.AgentModeCoding, CodingWorkspaceID: tree.WorkspaceID, CodingWorktreeID: tree.WorktreeID}
+	id, err := strconv.ParseInt(tree.WorkspaceID, 10, 64)
+	require.NoError(t, err)
+	params := &ypb.AIStartParams{AgentMode: ypb.AgentModeCoding, WorkSpaceId: id, CodingWorktreeID: tree.WorktreeID}
 	require.NoError(t, ResolveCodingSessionBinding(ctx, db, db, "other-project-session", params))
 	// Existing profile databases can have NULL in a later-added tombstone field.
 	require.NoError(t, db.Model(&schema.AICodingSession{}).Where("session_id = ?", "other-project-session").Update("session_deleted_at", nil).Error)
@@ -180,9 +184,9 @@ func TestCodingWorktreeExplicitCleanup(t *testing.T) {
 
 func TestCodingSourceSessionDeletionNeverRemovesSource(t *testing.T) {
 	db, root, ctx := codingTestDB(t), codingTestRepo(t), context.Background()
-	workspace, err := CreateAICodingWorkspace(ctx, db, "source", root)
+	workspace, err := newCodingTestWorkspace(db, "source", root)
 	require.NoError(t, err)
-	params := &ypb.AIStartParams{AgentMode: ypb.AgentModeCoding, CodingWorkspaceID: workspace.WorkspaceID}
+	params := &ypb.AIStartParams{AgentMode: ypb.AgentModeCoding, WorkSpaceId: int64(workspace.ID)}
 	require.NoError(t, ResolveCodingSessionBinding(ctx, db, db, "source-session", params))
 	result, err := DeleteCodingSessions(ctx, db, []string{"source-session"}, func() error { return nil })
 	require.NoError(t, err)

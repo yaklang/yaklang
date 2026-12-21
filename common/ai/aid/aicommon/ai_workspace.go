@@ -65,7 +65,7 @@ func WithAIWorkSpaceSessionDB(db func() *gorm.DB) ConfigOption {
 // Timeline mutations still flow through the same structured workspace delta
 // path as the initial bind.
 func (c *Config) StartAIWorkSpaceMonitor() bool {
-	if c == nil || c.Timeline == nil {
+	if c == nil || c.Timeline == nil || c.HasFrozenCodingWorkspace() {
 		return false
 	}
 	dbProvider := c.aiWorkSpaceMonitorDB

@@ -15,17 +15,50 @@ import (
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
+func TestCodingReviewBranchComparisonAndDraft(t *testing.T) {
+	ctx := context.Background()
+	db := codingTestDB(t)
+	require.NoError(t, db.AutoMigrate(&schema.AICodingReviewState{}).Error)
+	root := codingTestRepo(t)
+	base := codingTestGit(t, root, "rev-parse", "HEAD")
+	codingTestGit(t, root, "update-ref", "refs/remotes/origin/main", base)
+	codingTestGit(t, root, "checkout", "-b", "feature")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "app", "source.txt"), []byte("first\nsecond\n"), 0600))
+	codingTestGit(t, root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-am", "feature")
+	ws, err := newCodingTestWorkspace(db, "review", root)
+	require.NoError(t, err)
+	require.NoError(t, ResolveCodingSessionBinding(ctx, db, db, "branch-review", &ypb.AIStartParams{AgentMode: ypb.AgentModeCoding, WorkSpaceId: int64(ws.ID)}))
+	req := &ypb.AICodingReviewRequest{SessionID: "branch-review", Range: "auto"}
+	result, err := GetCodingReview(ctx, db, req)
+	require.NoError(t, err)
+	require.Equal(t, "branch", result.Range)
+	require.Equal(t, base, result.Base)
+	require.Len(t, result.Files, 1)
+	require.Len(t, result.Files[0].Hunks, 1)
+	require.EqualValues(t, 1, result.Files[0].Hunks[0].BeforeCount)
+	require.EqualValues(t, 2, result.Files[0].Hunks[0].AfterCount)
+	_, err = CodingReviewKey(db, req)
+	require.Error(t, err, "drafts must use the resolved range")
+	req.Range = result.Range
+	_, err = SaveCodingReviewState(ctx, db, &ypb.SaveAICodingReviewStateRequest{Review: req, StateJSON: "{}"})
+	require.NoError(t, err)
+	req.Range = "session"
+	state, err := GetCodingReviewState(ctx, db, req)
+	require.NoError(t, err)
+	require.Zero(t, state.Revision)
+}
+
 func TestCodingReviewSubmission(t *testing.T) {
 	db, err := utils.CreateTempTestDatabaseInMemory()
 	require.NoError(t, err)
 	defer db.Close()
-	require.NoError(t, db.AutoMigrate(&schema.AICodingWorkspace{}, &schema.AICodingSession{}, &schema.AICodingWorktree{}, &schema.AISession{}, &schema.AICodingReviewState{}, &schema.AICodingReviewSubmission{}).Error)
+	require.NoError(t, db.AutoMigrate(&schema.AIWorkSpace{}, &schema.AICodingSession{}, &schema.AICodingWorktree{}, &schema.AISession{}, &schema.AICodingReviewState{}, &schema.AICodingReviewSubmission{}).Error)
 	ctx := context.Background()
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "a.txt"), []byte("apple"), 0600))
-	workspace, err := CreateAICodingWorkspace(ctx, db, "review", root)
+	workspace, err := newCodingTestWorkspace(db, "review", root)
 	require.NoError(t, err)
-	require.NoError(t, ResolveCodingSessionBinding(ctx, db, db, "session", &ypb.AIStartParams{AgentMode: ypb.AgentModeCoding, CodingWorkspaceID: workspace.WorkspaceID}))
+	require.NoError(t, ResolveCodingSessionBinding(ctx, db, db, "session", &ypb.AIStartParams{AgentMode: ypb.AgentModeCoding, WorkSpaceId: int64(workspace.ID)}))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "a.txt"), []byte("pear"), 0600))
 	review := &ypb.AICodingReviewRequest{SessionID: "session", Range: "session"}
 	comparison, err := GetCodingReview(ctx, db, review)
