@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"os"
 
-	embed "github.com/yaklang/yaklang/common/yak/ssa2llvm/runtime/embed"
+	importspec "github.com/yaklang/yaklang/common/yak/ssa2llvm/runtime/embed/importspec"
 )
 
 func main() {
@@ -39,9 +39,9 @@ func main() {
 
 	var err error
 	if perModule {
-		err = embed.WriteRuntimeImportsPerModule(outputPath, modules, aot)
+		err = importspec.WriteRuntimeImportsPerModule(outputPath, modules, aot)
 	} else {
-		err = embed.WriteRuntimeImports(outputPath, modules)
+		err = importspec.WriteRuntimeImports(outputPath, modules)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "genfull:", err)

@@ -1,11 +1,8 @@
-package embed
+package importspec
 
 import (
 	"sort"
 	"strings"
-
-	"github.com/yaklang/yaklang/common/yak/yaklang/lib/builtin"
-	"github.com/yaklang/yaklang/common/yak/yaklib"
 )
 
 // ExportSource is one Go export table wired into a yaklang module.
@@ -36,7 +33,7 @@ type ModuleImportSpec struct {
 	IsGlobal bool
 }
 
-func (spec ModuleImportSpec) regularExportSources() []ExportSource {
+func (spec ModuleImportSpec) RegularExportSources() []ExportSource {
 	if len(spec.Sources) > 0 {
 		return append([]ExportSource(nil), spec.Sources...)
 	}
@@ -50,11 +47,11 @@ func (spec ModuleImportSpec) regularExportSources() []ExportSource {
 	}}
 }
 
-func (spec ModuleImportSpec) prunedExportSources() []ExportSource {
+func (spec ModuleImportSpec) PrunedExportSources() []ExportSource {
 	if spec.PrunedShim != nil {
 		return []ExportSource{*spec.PrunedShim}
 	}
-	return spec.regularExportSources()
+	return spec.RegularExportSources()
 }
 
 // moduleRegistry is the static registry of all yaklang modules and their
@@ -789,8 +786,8 @@ var globalExportSpecs = []struct {
 	},
 }
 
-// globalBuiltinNames is the set of global builtins that are always supported.
-var globalBuiltinNames = map[string]bool{
+// GlobalBuiltinNames is the set of global builtins that are always supported.
+var GlobalBuiltinNames = map[string]bool{
 	"len":       true,
 	"cap":       true,
 	"print":     true,
@@ -808,8 +805,8 @@ var globalBuiltinNames = map[string]bool{
 	"timestamp": true,
 }
 
-// globalBuiltinImportSpecs maps global builtins to their import specs.
-var globalBuiltinImportSpecs = map[string]ModuleImportSpec{
+// GlobalBuiltinImportSpecs maps global builtins to their import specs.
+var GlobalBuiltinImportSpecs = map[string]ModuleImportSpec{
 	"sprintf": {
 		GoImportPath: "github.com/yaklang/yaklang/common/yak/yaklang/lib/builtin",
 		ImportAlias:  "builtin",
@@ -831,26 +828,6 @@ var globalBuiltinImportSpecs = map[string]ModuleImportSpec{
 func LookupModuleSpec(moduleName string) (ModuleImportSpec, bool) {
 	spec, ok := moduleRegistry[strings.TrimSpace(moduleName)]
 	return spec, ok
-}
-
-func lookupRegisteredGlobalExport(name string) (tableExpr string, importSpec ModuleImportSpec, ok bool) {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return "", ModuleImportSpec{}, false
-	}
-	if _, exists := yaklib.GlobalExport[name]; exists {
-		return "yaklib.GlobalExport", ModuleImportSpec{
-			GoImportPath: "github.com/yaklang/yaklang/common/yak/yaklib",
-			ImportAlias:  "yaklib",
-		}, true
-	}
-	if _, exists := builtin.YaklangBaseLib[name]; exists {
-		return "builtin.YaklangBaseLib", ModuleImportSpec{
-			GoImportPath: "github.com/yaklang/yaklang/common/yak/yaklang/lib/builtin",
-			ImportAlias:  "builtin",
-		}, true
-	}
-	return "", ModuleImportSpec{}, false
 }
 
 // AllModuleNames returns all registered module names, sorted.

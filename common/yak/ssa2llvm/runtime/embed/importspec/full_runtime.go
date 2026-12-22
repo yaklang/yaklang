@@ -1,4 +1,4 @@
-package embed
+package importspec
 
 import (
 	"fmt"
@@ -21,7 +21,7 @@ import (
 // once, at ssa2llvm build time, for a configured set of modules.
 //
 // If modules contains "all", every registered module is used. Modules whose
-// prunedExportSources() is empty are skipped (no pruned-runtime export wiring
+// PrunedExportSources() is empty are skipped (no pruned-runtime export wiring
 // yet) so generation does not error out. Unknown module names are ignored.
 func WriteRuntimeImports(outputPath string, modules []string) error {
 	want := map[string]bool{}
@@ -65,7 +65,7 @@ func WriteRuntimeImports(outputPath string, modules []string) error {
 		if !ok {
 			continue
 		}
-		sources := spec.prunedExportSources()
+		sources := spec.PrunedExportSources()
 		if len(sources) == 0 {
 			continue
 		}

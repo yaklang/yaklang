@@ -1,4 +1,4 @@
-package embed
+package importspec
 
 import (
 	"fmt"
@@ -7,9 +7,9 @@ import (
 	"strings"
 )
 
-// yakitDatabaseImportPath is the real project-database package. The yakit
+// YakitDatabaseImportPath is the real project-database package. The yakit
 // yak module's AOT shim lives at runtime/shim and must not match this path.
-const yakitDatabaseImportPath = "github.com/yaklang/yaklang/common/yakgrpc/yakit"
+const YakitDatabaseImportPath = "github.com/yaklang/yaklang/common/yakgrpc/yakit"
 
 // WriteRuntimeImportsPerModule generates a runtime_imports_generated.go that
 // imports the given yaklib modules but does NOT blanket-register them in init().
@@ -22,7 +22,7 @@ const yakitDatabaseImportPath = "github.com/yaklang/yaklang/common/yakgrpc/yakit
 // a Go toolchain at runtime. This is the C' approach; validate before adopting.
 //
 // If modules contains "all", every registered module is used. Modules with no
-// prunedExportSources are skipped; unknown names are ignored. When aot is true
+// PrunedExportSources are skipped; unknown names are ignored. When aot is true
 // the generated file prefers each module's PrunedShim (lightweight AOT export
 // tables) so monolithic yaklib-backed modules do not pull the full yaklib
 // package into the AOT runtime.
@@ -65,7 +65,7 @@ func WriteRuntimeImportsPerModule(outputPath string, modules []string, aot bool)
 			continue
 		}
 		spec, ok := LookupModuleSpec(name)
-		if !ok || len(spec.prunedExportSources()) == 0 {
+		if !ok || len(spec.PrunedExportSources()) == 0 {
 			continue
 		}
 		for _, src := range aotExportSources(spec, aot) {
@@ -93,7 +93,7 @@ func WriteRuntimeImportsPerModule(outputPath string, modules []string, aot bool)
 	// core and net use the yakit shim and must not grow a new import.
 	yakitAlias := ""
 	for _, im := range imports {
-		if im.path == yakitDatabaseImportPath {
+		if im.path == YakitDatabaseImportPath {
 			yakitAlias = im.alias
 			break
 		}
@@ -217,10 +217,10 @@ func writePrunedModuleStubs(b *strings.Builder, modNames []string) {
 
 func aotExportSources(spec ModuleImportSpec, aot bool) []ExportSource {
 	if spec.PrunedShim != nil {
-		if aot || len(spec.regularExportSources()) == 0 {
+		if aot || len(spec.RegularExportSources()) == 0 {
 			return []ExportSource{*spec.PrunedShim}
 		}
-		return spec.regularExportSources()
+		return spec.RegularExportSources()
 	}
-	return spec.regularExportSources()
+	return spec.RegularExportSources()
 }
