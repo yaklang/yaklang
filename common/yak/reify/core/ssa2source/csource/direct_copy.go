@@ -46,16 +46,17 @@ func (e *ssaEmitter) copyTemporaries(lines []string) (map[string]string, map[str
 		continuation := wrapped
 		wrapped = !strings.HasSuffix(text, ";") && !strings.HasSuffix(text, "{") && !strings.HasSuffix(text, "}") && !strings.HasSuffix(text, "*/")
 		ambiguous := continuation || wrapped || mayTakeAddress(line) || strings.ContainsAny(line, "\"'") || strings.Contains(line, "/*") || strings.Contains(line, "//")
-		for _, loc := range valueNamePattern.FindAllStringIndex(line, -1) {
-			name := line[loc[0]:loc[1]]
+		var match valueNameScanner
+		for match.next(line) {
+			name := line[match.start:match.end]
 			if types[name] == "" {
 				continue
 			}
-			if ambiguous || strings.HasSuffix(line[:loc[0]], ".") || strings.HasSuffix(line[:loc[0]], "->") {
+			if ambiguous || strings.HasSuffix(line[:match.start], ".") || strings.HasSuffix(line[:match.start], "->") {
 				delete(types, name)
 				continue
 			}
-			uses[name] = append(uses[name], start+loc[0])
+			uses[name] = append(uses[name], start+match.start)
 		}
 		start += len(line)
 	}

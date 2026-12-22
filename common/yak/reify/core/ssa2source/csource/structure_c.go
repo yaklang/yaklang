@@ -3,6 +3,7 @@ package csource
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -193,14 +194,28 @@ func newCStructurer(e *ssaEmitter, fn *ssa.Function, rangeStart int) *cStructure
 
 func (s *cStructurer) blockSuccs(block *ssa.BasicBlock, reachable map[int64]bool) []int64 {
 	var out []int64
+	var seen map[int64]struct{}
+	var switchSize int
 	add := func(tid int64) {
 		if tid == 0 || (len(reachable) > 0 && !reachable[tid]) {
 			return
 		}
-		for _, existing := range out {
-			if existing == tid {
+		if seen != nil {
+			if _, ok := seen[tid]; ok {
 				return
 			}
+			seen[tid] = struct{}{}
+		} else if slices.Contains(out, tid) {
+			return
+		} else if len(out) == 64 {
+			// Count distinct targets before allocating. A large switch can
+			// have thousands of labels sharing a handful of destinations.
+			seen = make(map[int64]struct{}, switchSize)
+			for _, id := range out {
+				seen[id] = struct{}{}
+			}
+			seen[tid] = struct{}{}
+			out = slices.Grow(out, switchSize-len(out))
 		}
 		out = append(out, tid)
 	}
@@ -242,6 +257,7 @@ func (s *cStructurer) blockSuccs(block *ssa.BasicBlock, reachable map[int64]bool
 			add(t.False)
 			return out
 		case *ssa.Switch:
+			switchSize = min(len(t.Label)+1, 4096)
 			for _, lbl := range t.Label {
 				add(lbl.Dest)
 			}
@@ -564,12 +580,15 @@ func (s *cStructurer) findNaturalLoops() {
 		}
 		follow := 0
 		bestPaths := 1
-		for ti := 0; ti < s.n; ti++ {
-			if loop.body[ti] || paths[ti] <= bestPaths || paths[ti] != len(s.predsIdx[ti]) {
+		// Only joins reached by multiple private exits can be a follow.
+		// Resolve ties by reverse postorder, independent of map iteration.
+		for ti, count := range paths {
+			if count < 2 || loop.body[ti] || count != len(s.predsIdx[ti]) {
 				continue
 			}
-			follow = ti
-			bestPaths = paths[ti]
+			if count > bestPaths || count == bestPaths && ti < follow {
+				follow, bestPaths = ti, count
+			}
 		}
 		if follow != 0 {
 			for i := 0; i < len(queue); i++ {
@@ -583,7 +602,9 @@ func (s *cStructurer) findNaturalLoops() {
 						continue
 					}
 					incoming[ti]++
-					if incoming[ti] == len(s.predsIdx[ti]) && !containsInts(queue, ti) {
+					// The count only increases, so it reaches the full
+					// predecessor count once, including the initial queue.
+					if incoming[ti] == len(s.predsIdx[ti]) {
 						queue = append(queue, ti)
 					}
 				}
@@ -625,15 +646,6 @@ func (s *cStructurer) findNaturalLoops() {
 			}
 		}
 	}
-}
-
-func containsInts(list []int, value int) bool {
-	for _, item := range list {
-		if item == value {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *cStructurer) collectEdgeCopies(from, to *ssa.BasicBlock) ([]phiCopy, bool) {

@@ -5298,6 +5298,11 @@ func foldTailReturnLabels(body string) string {
 }
 
 func foldDirectJoinReturns(body string) string {
+	// Most functions have no matching tail. Avoid a multiline regexp
+	// over the whole body when either required delimiter is absent.
+	if !strings.Contains(body, ";\n    }\n    return v") || !strings.Contains(body, ";\n    } else {\n        v") {
+		return body
+	}
 	matches := directJoinReturnPattern.FindAllStringSubmatchIndex(body, -1)
 	if len(matches) == 0 {
 		return body

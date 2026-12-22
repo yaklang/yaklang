@@ -49,8 +49,9 @@ func (e *ssaEmitter) recoverCellPointers(firstRange int) {
 		return
 	}
 	totals := make(map[string]int)
-	for _, name := range valueNamePattern.FindAllString(body, -1) {
-		totals[name]++
+	var names valueNameScanner
+	for names.next(body) {
+		totals[body[names.start:names.end]]++
 	}
 	// A snapshot mentions the same pointer twice. A copy to an
 	// arbitrary destination may escape and must count as another use.
