@@ -233,10 +233,7 @@ func probeReasoningEffort(ctx context.Context, req *ypb.ProbeReasoningEffortRequ
 		if msg := probeRes.EffortErrors[effort]; msg != "" {
 			return msg
 		}
-		if msg := probeRes.EffortErrors["none"]; msg != "" {
-			return msg
-		}
-		return probeRes.EffortErrors["low"]
+		return probeRes.AbortError
 	}
 	if !resp.XhighSupported {
 		resp.XhighErrorMessage = fallbackErr("xhigh")

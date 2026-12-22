@@ -13,15 +13,10 @@ import (
 var CanonicalReasoningEfforts = []string{"none", "low", "medium", "high", "xhigh", "max"}
 
 var canonicalEffortRank = map[string]int{
-	"none":   0,
-	"low":    1,
-	"medium": 2,
-	"high":   3,
-	"xhigh":  4,
-	"max":    5,
+	"none": 0, "low": 1, "medium": 2, "high": 3, "xhigh": 4, "max": 5,
 }
 
-// NormalizeSupportedEfforts normalizes, deduplicates, filters to known canonical
+// NormalizeSupportedEfforts normalizes, deduplicates, filters to canonical
 // effort names, and sorts from lowest to highest thinking cost.
 func NormalizeSupportedEfforts(efforts []string) []string {
 	if len(efforts) == 0 {
@@ -29,12 +24,10 @@ func NormalizeSupportedEfforts(efforts []string) []string {
 	}
 	present := make(map[string]bool, len(efforts))
 	for _, raw := range efforts {
-		level := normalizeThinkingLevel(raw)
-		if level == "" {
-			continue
-		}
-		if _, ok := canonicalEffortRank[level]; ok {
-			present[level] = true
+		if level := normalizeThinkingLevel(raw); level != "" {
+			if _, ok := canonicalEffortRank[level]; ok {
+				present[level] = true
+			}
 		}
 	}
 	if len(present) == 0 {
@@ -50,14 +43,10 @@ func NormalizeSupportedEfforts(efforts []string) []string {
 }
 
 // ExtractExtendedEfforts returns the probed extended effort subset (xhigh/max)
-// in canonical order so legacy ProbedExtendedEfforts fields stay synchronized.
+// in canonical order.
 func ExtractExtendedEfforts(supported []string) []string {
-	normalized := NormalizeSupportedEfforts(supported)
-	if len(normalized) == 0 {
-		return nil
-	}
 	var out []string
-	for _, level := range normalized {
+	for _, level := range NormalizeSupportedEfforts(supported) {
 		if level == "xhigh" || level == "max" {
 			out = append(out, level)
 		}
@@ -65,9 +54,8 @@ func ExtractExtendedEfforts(supported []string) []string {
 	return out
 }
 
-// LowestSupportedEffort returns the lowest thinking-cost effort in the probed
-// supported list. When empty, ok is false, meaning no thinking parameters should
-// be sent to the upstream model.
+// LowestSupportedEffort returns the lowest thinking-cost effort in supported.
+// When empty, ok is false, meaning no thinking parameters should be sent.
 func LowestSupportedEffort(supported []string) (string, bool) {
 	normalized := NormalizeSupportedEfforts(supported)
 	if len(normalized) == 0 {
@@ -77,18 +65,8 @@ func LowestSupportedEffort(supported []string) (string, bool) {
 }
 
 // ClampThinkingLevelToSupported clamps a requested thinking level against a
-// model's probed capabilities.
-//
-// When supportedProbed is false, it preserves legacy behavior: only xhigh/max
-// are clamped to high unless present in legacyExtended.
-//
-// When supportedProbed is true:
-//   - empty supported list => "" (omit thinking params)
-//   - exact match => requested
-//   - requested == "none" => lowest supported effort (e.g. "low")
-//   - requested != "none" => highest supported non-"none" effort <= requested,
-//     else lowest supported non-"none" effort, else "" (never forces "none" when
-//     the caller explicitly asked for thinking enabled).
+// model's probed capabilities. When supportedProbed is false, it preserves
+// legacy behavior (clamping only xhigh/max against legacyExtended).
 func ClampThinkingLevelToSupported(requested string, supported []string, supportedProbed bool, legacyExtended []string) string {
 	level := normalizeThinkingLevel(requested)
 	if level == "" {
@@ -121,9 +99,7 @@ func ClampThinkingLevelToSupported(requested string, supported []string, support
 	if !ok {
 		return ""
 	}
-
-	bestLower := ""
-	lowestThinking := ""
+	bestLower, lowestThinking := "", ""
 	for _, cand := range normalized {
 		if cand == "none" {
 			continue
@@ -154,17 +130,59 @@ const (
 	ThinkingErrOtherClientError
 )
 
-var httpStatusInErrorRe = regexp.MustCompile(`(?i)\bhttp\s+(\d{3})\b`)
+var (
+	httpStatusInErrorRe = regexp.MustCompile(`(?i)\bhttp\s+(\d{3})\b`)
 
-// IsLikelyErrorResponseBody reports whether a response payload looks like an
-// API JSON error object (e.g. HTTP 200 gateways that wrap error JSON in body).
-func IsLikelyErrorResponseBody(body string) bool {
-	trimmed := strings.TrimSpace(body)
-	if trimmed == "" {
-		return false
+	directThinkingNeedles = []string{
+		"reasoning_effort", "reasoning.effort", "enable_thinking", "budget_tokens",
+		"thinking_budget", "thinking_level", "thinking.type", `"thinking"`, `'thinking'`,
+		`"reasoning"`, `'reasoning'`, "parameter 'thinking'", `parameter "thinking"`,
+		"parameter 'reasoning'", `parameter "reasoning"`, "parameter 'effort'",
+		`parameter "effort"`, "field 'thinking'", `field "thinking"`, "field 'reasoning'",
+		`field "reasoning"`, "reasoning effort", "thinking mode", "thinking cannot",
+		"thinking can not", "thinking is not", "disable thinking", "disabling thinking",
+		"effort level",
 	}
-	lower := strings.ToLower(trimmed)
-	return strings.Contains(lower, "\"error\"") && (strings.Contains(lower, "\"message\"") || strings.Contains(lower, "\"code\"") || strings.Contains(lower, "\"type\""))
+	unknownParamNeedles = []string{
+		"unknown parameter", "unknown field", "unrecognized request argument",
+		"unrecognized field", "unrecognized parameter", "extra_forbidden",
+		"extra inputs are not permitted", "unexpected keyword argument",
+		"additional properties are not allowed", "unsupported parameter",
+		"not a valid parameter", "not allowed for this model",
+		"does not support parameter", "未知参数", "不支持的参数", "多余参数",
+	}
+	unsupportedValueNeedles = []string{
+		"invalid value", "unsupported value", "unsupported", "not supported",
+		"not allowed", "must be one of", "supported values", "input should be",
+		"invalid enum", "invalid choice", "cannot be disabled", "can not be disabled",
+		"does not support", "不支持", "不合法", "无效", "非法",
+	}
+	nonThinkingClientNeedles = []string{
+		"context_length", "context length", "maximum context", "too many tokens",
+		"token limit", "model_not_found", "model not found", "does not exist",
+		"invalid_api_key", "invalid api key", "unauthorized", "authentication",
+		"insufficient_quota", "insufficient balance", "quota exceeded", "billing",
+		"rate limit", "content_policy", "content filter", "safety", "moderation",
+		"tool_calls", "tool_choice", "function_call", "image_url",
+		"余额不足", "模型不存在", "无权限", "鉴权",
+	}
+)
+
+func containsAny(s string, needles []string) bool {
+	for _, n := range needles {
+		if strings.Contains(s, n) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsLikelyErrorResponseBody reports whether a payload looks like an API JSON
+// error object (including HTTP-200 gateways that wrap error JSON in the body).
+func IsLikelyErrorResponseBody(body string) bool {
+	lower := strings.ToLower(strings.TrimSpace(body))
+	return strings.Contains(lower, `"error"`) &&
+		(strings.Contains(lower, `"message"`) || strings.Contains(lower, `"code"`) || strings.Contains(lower, `"type"`))
 }
 
 // ClassifyThinkingEffortError inspects an upstream status code, response body,
@@ -174,10 +192,8 @@ func ClassifyThinkingEffortError(statusCode int, body string, err error) Thinkin
 	if statusCode == 0 && err == nil && !IsLikelyErrorResponseBody(body) {
 		return ThinkingErrNone
 	}
-	if err != nil {
-		if errors.Is(err, ErrRequestSizeLimit) || errors.Is(err, ErrPromptOverflow) || IsUnsupportedImageInput(err) {
-			return ThinkingErrOtherClientError
-		}
+	if err != nil && (errors.Is(err, ErrRequestSizeLimit) || errors.Is(err, ErrPromptOverflow) || IsUnsupportedImageInput(err)) {
+		return ThinkingErrOtherClientError
 	}
 
 	errText := ""
@@ -192,7 +208,6 @@ func ClassifyThinkingEffortError(statusCode int, body string, err error) Thinkin
 		}
 	}
 
-	// Auth, rate-limit, timeout, and 5xx are transient / non-capability failures.
 	if statusCode == 401 || statusCode == 403 || statusCode == 408 || statusCode == 429 || statusCode >= 500 {
 		return ThinkingErrTransient
 	}
@@ -216,18 +231,15 @@ func ClassifyThinkingEffortError(statusCode int, body string, err error) Thinkin
 	if combined == "" {
 		return ThinkingErrOpaqueClientError
 	}
-
 	if hasThinkingFieldSignal(combined) {
-		if hasUnknownParamSignal(combined) {
+		if containsAny(combined, unknownParamNeedles) {
 			return ThinkingErrUnsupportedParam
 		}
 		return ThinkingErrUnsupportedValue
 	}
-
-	if hasExplicitNonThinkingClientError(combined) {
+	if containsAny(combined, nonThinkingClientNeedles) {
 		return ThinkingErrOtherClientError
 	}
-
 	return ThinkingErrOpaqueClientError
 }
 
@@ -242,148 +254,14 @@ func IsUnsupportedThinkingEffortError(err error) bool {
 }
 
 func hasThinkingFieldSignal(lower string) bool {
-	directNeedles := []string{
-		"reasoning_effort",
-		"reasoning.effort",
-		"enable_thinking",
-		"budget_tokens",
-		"thinking_budget",
-		"thinking_level",
-		"thinking.type",
-		`"thinking"`,
-		`'thinking'`,
-		`"reasoning"`,
-		`'reasoning'`,
-		"parameter 'thinking'",
-		`parameter "thinking"`,
-		"parameter 'reasoning'",
-		`parameter "reasoning"`,
-		"parameter 'effort'",
-		`parameter "effort"`,
-		"field 'thinking'",
-		`field "thinking"`,
-		"field 'reasoning'",
-		`field "reasoning"`,
-		"reasoning effort",
-		"thinking mode",
-		"thinking cannot",
-		"thinking can not",
-		"thinking is not",
-		"disable thinking",
-		"disabling thinking",
-		"effort level",
-	}
-	for _, needle := range directNeedles {
-		if strings.Contains(lower, needle) {
-			return true
-		}
-	}
-	// Bare "effort" or "thinking" paired with explicit enum/support phrasing.
-	if strings.Contains(lower, "effort") || strings.Contains(lower, "thinking") {
-		if hasUnknownParamSignal(lower) || hasUnsupportedValueSignal(lower) {
-			return true
-		}
-	}
-	// Some gateways only quote the rejected effort value alongside supported values
-	// (e.g. "Invalid value: 'none'. Supported values are: 'low', 'medium', 'high'").
-	if (strings.Contains(lower, "'low'") || strings.Contains(lower, `"low"`)) &&
-		(strings.Contains(lower, "'medium'") || strings.Contains(lower, `"medium"`) || strings.Contains(lower, "'high'") || strings.Contains(lower, `"high"`)) {
+	if containsAny(lower, directThinkingNeedles) {
 		return true
 	}
-	return false
-}
-
-func hasUnknownParamSignal(lower string) bool {
-	needles := []string{
-		"unknown parameter",
-		"unknown field",
-		"unrecognized request argument",
-		"unrecognized field",
-		"unrecognized parameter",
-		"extra_forbidden",
-		"extra inputs are not permitted",
-		"unexpected keyword argument",
-		"additional properties are not allowed",
-		"unsupported parameter",
-		"not a valid parameter",
-		"not allowed for this model",
-		"does not support parameter",
-		"未知参数",
-		"不支持的参数",
-		"多余参数",
+	if (strings.Contains(lower, "effort") || strings.Contains(lower, "thinking")) &&
+		(containsAny(lower, unknownParamNeedles) || containsAny(lower, unsupportedValueNeedles)) {
+		return true
 	}
-	for _, needle := range needles {
-		if strings.Contains(lower, needle) {
-			return true
-		}
-	}
-	return false
-}
-
-func hasUnsupportedValueSignal(lower string) bool {
-	needles := []string{
-		"invalid value",
-		"unsupported value",
-		"unsupported",
-		"not supported",
-		"not allowed",
-		"must be one of",
-		"supported values",
-		"input should be",
-		"invalid enum",
-		"invalid choice",
-		"cannot be disabled",
-		"can not be disabled",
-		"does not support",
-		"不支持",
-		"不合法",
-		"无效",
-		"非法",
-	}
-	for _, needle := range needles {
-		if strings.Contains(lower, needle) {
-			return true
-		}
-	}
-	return false
-}
-
-func hasExplicitNonThinkingClientError(lower string) bool {
-	needles := []string{
-		"context_length",
-		"context length",
-		"maximum context",
-		"too many tokens",
-		"token limit",
-		"model_not_found",
-		"model not found",
-		"does not exist",
-		"invalid_api_key",
-		"invalid api key",
-		"unauthorized",
-		"authentication",
-		"insufficient_quota",
-		"insufficient balance",
-		"quota exceeded",
-		"billing",
-		"rate limit",
-		"content_policy",
-		"content filter",
-		"safety",
-		"moderation",
-		"tool_calls",
-		"tool_choice",
-		"function_call",
-		"image_url",
-		"余额不足",
-		"模型不存在",
-		"无权限",
-		"鉴权",
-	}
-	for _, needle := range needles {
-		if strings.Contains(lower, needle) {
-			return true
-		}
-	}
-	return false
+	return (strings.Contains(lower, "'low'") || strings.Contains(lower, `"low"`)) &&
+		(strings.Contains(lower, "'medium'") || strings.Contains(lower, `"medium"`) ||
+			strings.Contains(lower, "'high'") || strings.Contains(lower, `"high"`))
 }

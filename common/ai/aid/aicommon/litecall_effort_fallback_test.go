@@ -18,6 +18,7 @@ import (
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon/aiconfig"
 	"github.com/yaklang/yaklang/common/ai/aispec"
 	"github.com/yaklang/yaklang/common/consts"
+	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
@@ -98,7 +99,7 @@ func TestLiteCall_UsesStoredLowestSupportedEffortWithoutProbing(t *testing.T) {
 		}
 		return "ok", nil
 	})
-	liteCallEffortProber = func(ctx context.Context, model *ypb.AIModelConfig) ai.EffortProbeResult {
+	liteCallEffortProber = func(ctx context.Context, model *ypb.AIModelConfig, _ ...ai.EffortProbeOption) ai.EffortProbeResult {
 		probeCalls.Add(1)
 		return ai.EffortProbeResult{}
 	}
@@ -214,6 +215,9 @@ func TestLiteCall_UnprobedNoneRejectedProbesOnceCachesAndRetries(t *testing.T) {
 			if cfg.RawHTTPRequestResponseCallback != nil {
 				cfg.RawHTTPRequestResponseCallback(nil, liteCallHTTPHeader(400), []byte(body), nil)
 			}
+			if cfg.UsageCallback != nil {
+				cfg.UsageCallback(&aispec.ChatUsage{PromptTokens: 999})
+			}
 			return "", fmt.Errorf("AI provider returned HTTP 400: %s", body)
 		}
 		if cfg.RawHTTPResponseHeaderCallback != nil {
@@ -222,9 +226,12 @@ func TestLiteCall_UnprobedNoneRejectedProbesOnceCachesAndRetries(t *testing.T) {
 		if cfg.StreamHandler != nil {
 			cfg.StreamHandler(strings.NewReader("recovered-ok"))
 		}
+		if cfg.UsageCallback != nil {
+			cfg.UsageCallback(&aispec.ChatUsage{PromptTokens: 42})
+		}
 		return "recovered-ok", nil
 	})
-	liteCallEffortProber = func(ctx context.Context, model *ypb.AIModelConfig) ai.EffortProbeResult {
+	liteCallEffortProber = func(ctx context.Context, model *ypb.AIModelConfig, _ ...ai.EffortProbeOption) ai.EffortProbeResult {
 		probeCalls.Add(1)
 		return ai.EffortProbeResult{
 			Probed:           true,
@@ -247,9 +254,17 @@ func TestLiteCall_UnprobedNoneRejectedProbesOnceCachesAndRetries(t *testing.T) {
 		}},
 	})
 
+	var usageCount atomic.Int32
+	var lastPromptTokens atomic.Int32
 	cfg := NewConfig(context.Background(),
 		WithSingleAIModelMode(true),
 		WithTieredAICallback(true),
+		WithUserUsageCallback(func(u *aispec.ChatUsage) {
+			usageCount.Add(1)
+			if u != nil {
+				lastPromptTokens.Store(int32(u.PromptTokens))
+			}
+		}),
 		WithDisableAutoSkills(true),
 		WithDisableCreateDBRuntime(true),
 	)
@@ -261,6 +276,8 @@ func TestLiteCall_UnprobedNoneRejectedProbesOnceCachesAndRetries(t *testing.T) {
 	assert.Equal(t, "low", thinking1)
 	assert.Equal(t, int32(1), probeCalls.Load())
 	assert.Equal(t, []string{"none", "low"}, observedLevels)
+	assert.Equal(t, int32(1), usageCount.Load(), "failed Attempt 1 UsageCallback must be suppressed; only Attempt 2 fires")
+	assert.Equal(t, int32(42), lastPromptTokens.Load())
 
 	// Persisted metadata store must now carry the probed supported efforts.
 	stored, ok := yakit.GetModelEffortCapability(consts.GetGormProfileDatabase(), provider, "internal-reasoning-lazy")
@@ -295,7 +312,7 @@ func TestLiteCall_ConcurrentFailuresDeduplicateProbeViaSingleflight(t *testing.T
 		}
 		return "ok:" + cfg.ThinkingLevel, nil
 	})
-	liteCallEffortProber = func(ctx context.Context, model *ypb.AIModelConfig) ai.EffortProbeResult {
+	liteCallEffortProber = func(ctx context.Context, model *ypb.AIModelConfig, _ ...ai.EffortProbeOption) ai.EffortProbeResult {
 		probeCalls.Add(1)
 		select {
 		case probeStarted <- struct{}{}:
@@ -331,11 +348,12 @@ func TestLiteCall_ConcurrentFailuresDeduplicateProbeViaSingleflight(t *testing.T
 	var wg sync.WaitGroup
 	errs := make([]error, workers)
 	outs := make([]string, workers)
+	thinkings := make([]string, workers)
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			outs[idx], _, errs[idx] = invokeSpeedText(t, cfg, fmt.Sprintf("task-%d", idx))
+			outs[idx], thinkings[idx], errs[idx] = invokeSpeedText(t, cfg, fmt.Sprintf("task-%d", idx))
 		}(i)
 	}
 	<-probeStarted
@@ -346,6 +364,7 @@ func TestLiteCall_ConcurrentFailuresDeduplicateProbeViaSingleflight(t *testing.T
 	for i := 0; i < workers; i++ {
 		require.NoError(t, errs[i])
 		assert.Equal(t, "ok:", outs[i])
+		assert.Equal(t, "", thinkings[i], "fallback to empty supported list must report empty ThinkingLevel")
 	}
 }
 
@@ -366,7 +385,7 @@ func TestLiteCall_HotSwappedBackendSelfHealsAndUpdatesStoredEfforts(t *testing.T
 		}
 		return "healed", nil
 	})
-	liteCallEffortProber = func(ctx context.Context, model *ypb.AIModelConfig) ai.EffortProbeResult {
+	liteCallEffortProber = func(ctx context.Context, model *ypb.AIModelConfig, _ ...ai.EffortProbeOption) ai.EffortProbeResult {
 		probeCalls.Add(1)
 		return ai.EffortProbeResult{
 			Probed:           true,
@@ -418,7 +437,7 @@ func TestLiteCall_TransientErrorDoesNotTriggerProbeOrPoisonCache(t *testing.T) {
 		}
 		return "", fmt.Errorf("AI provider returned HTTP 502: bad gateway")
 	})
-	liteCallEffortProber = func(ctx context.Context, model *ypb.AIModelConfig) ai.EffortProbeResult {
+	liteCallEffortProber = func(ctx context.Context, model *ypb.AIModelConfig, _ ...ai.EffortProbeOption) ai.EffortProbeResult {
 		probeCalls.Add(1)
 		return ai.EffortProbeResult{}
 	}
@@ -477,19 +496,20 @@ func TestLiteCall_RealHTTPEndToEndProbePersistAndReuse(t *testing.T) {
 		recordedRequests = append(recordedRequests, effort)
 		mu.Unlock()
 
-		// Simulate a self-hosted OpenAI-compatible reasoning service that rejects
-		// "none", "xhigh", and "max" with HTTP 400 and only accepts "low"/"medium"/"high".
+		// Simulate an internal self-hosted service that returns an opaque Chinese
+		// HTTP 400 for "none", "xhigh", and "max", while accepting "", "low",
+		// "medium", and "high".
 		switch effort {
-		case "low", "medium", "high":
+		case "", "low", "medium", "high":
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(http.StatusOK)
 			_, _ = fmt.Fprintf(w, "data: {\"id\":\"1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok-%s\"},\"finish_reason\":null}]}\n\n", effort)
-			_, _ = fmt.Fprint(w, "data: {\"id\":\"1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+			_, _ = fmt.Fprint(w, "data: {\"id\":\"1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2,\"total_tokens\":12}}\n\n")
 			_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
 		default:
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadRequest)
-			_, _ = fmt.Fprintf(w, `{"error":{"message":"Invalid value: '%s' for parameter 'reasoning_effort'. Supported values are: 'low', 'medium', 'high'."}}`, effort)
+			_, _ = fmt.Fprint(w, `{"code":400,"msg":"参数错误"}`)
 		}
 	}))
 	defer server.Close()
@@ -498,7 +518,7 @@ func TestLiteCall_RealHTTPEndToEndProbePersistAndReuse(t *testing.T) {
 	provider := &ypb.ThirdPartyApplicationConfig{
 		Type:            "openai",
 		APIKey:          "internal-e2e-key",
-		BaseURL:         server.URL + "/v1",
+		Domain:          strings.TrimPrefix(server.URL, "http://"),
 		NoHttps:         true,
 		ReasoningEffort: &high,
 	}
@@ -506,8 +526,11 @@ func TestLiteCall_RealHTTPEndToEndProbePersistAndReuse(t *testing.T) {
 		ModelName: "self-hosted-e2e-model",
 		Provider:  provider,
 	}
+	// Enable RetryForever=true to prove opaque 400 on Attempt 1 yields immediately
+	// to LiteCall capability probing instead of hanging in ChatWithGlobalRetry.
 	saved, err := yakit.SetAIGlobalConfig(db, &ypb.AIGlobalConfig{
 		SingleModelMode:   true,
+		RetryForever:      true,
 		IntelligentModels: []*ypb.AIModelConfig{model},
 	})
 	require.NoError(t, err)
@@ -520,17 +543,41 @@ func TestLiteCall_RealHTTPEndToEndProbePersistAndReuse(t *testing.T) {
 		WithDisableCreateDBRuntime(true),
 	)
 
-	// 1st LiteCall: optimistically sends "none" -> 400 -> runs real HTTP probe ->
-	// discovers ["low","medium","high"] -> persists to SQLite DB -> retries with "low".
+	// 1st LiteCall: optimistically sends "none" -> opaque 400 -> runs real HTTP probe
+	// WITHOUT re-sending "none" -> discovers ["low","medium","high"] -> persists to DB ->
+	// retries with "low".
 	out1, thinking1, err1 := invokeSpeedText(t, cfg, "first auxiliary task")
 	require.NoError(t, err1)
 	assert.Equal(t, "ok-low", out1)
 	assert.Equal(t, "low", thinking1)
 
-	// Verify persistence across simulated restart (clear memory cache, reload from SQLite DB).
+	mu.Lock()
+	firstRunEfforts := append([]string{}, recordedRequests...)
+	mu.Unlock()
+	noneCount := 0
+	for _, e := range firstRunEfforts {
+		if e == "none" {
+			noneCount++
+		}
+	}
+	assert.Equal(t, 1, noneCount, "pre-rejected 'none' from Attempt 1 must not be probed a second time")
+
+	// Explicit per-request ThinkingLevel override must pass through untouched.
+	respOverride, err := cfg.CallSpeedPriorityAI(NewAIRequest(
+		"explicit-high",
+		WithAIRequest_ExtraSpecOpts(aispec.WithThinkingLevel("high")),
+	))
+	require.NoError(t, err)
+	rawOverride, err := io.ReadAll(respOverride.GetOutputStreamReader("test", true, cfg.GetEmitter()))
+	require.NoError(t, err)
+	require.NoError(t, respOverride.GetError())
+	assert.Equal(t, "ok-high", string(rawOverride))
+	assert.Equal(t, "high", respOverride.GetThinkingLevel())
+
+	// Verify persistence across simulated restart (clear memory cache, lookup using original Domain-only provider).
 	yakit.ClearModelEffortCapabilityCache()
-	persistedCap, ok := yakit.GetModelEffortCapability(db, saved.GetIntelligentModels()[0].GetProvider(), "self-hosted-e2e-model")
-	require.True(t, ok)
+	persistedCap, ok := yakit.GetModelEffortCapability(db, provider, "self-hosted-e2e-model")
+	require.True(t, ok, "Domain-only provider and migrated BaseURL provider must hit the same stored record")
 	assert.Equal(t, []string{"low", "medium", "high"}, persistedCap.SupportedEfforts)
 
 	// Clear memory cache again and issue a 2nd LiteCall after "restart": must read from DB and send ONLY ONE "low" request!
@@ -548,4 +595,63 @@ func TestLiteCall_RealHTTPEndToEndProbePersistAndReuse(t *testing.T) {
 	afterRestart := append([]string{}, recordedRequests...)
 	mu.Unlock()
 	assert.Equal(t, []string{"low"}, afterRestart, "after restart, stored capability must pick lowest effort directly with zero probes and zero 400s")
+}
+
+func TestLiteCall_DBLessMemoryCacheFallbackWithoutOpeningDiskDB(t *testing.T) {
+	const providerType = "litecall-dbless-test"
+	var observedLevels []string
+	var probeCalls atomic.Int32
+
+	setupLiteCallEffortTest(t, providerType, func(cfg *aispec.AIConfig, prompt string) (string, error) {
+		observedLevels = append(observedLevels, cfg.ThinkingLevel)
+		if cfg.ThinkingLevel == "none" {
+			body := `{"error":{"message":"Invalid value: 'none'"}}`
+			if cfg.RawHTTPRequestResponseCallback != nil {
+				cfg.RawHTTPRequestResponseCallback(nil, liteCallHTTPHeader(400), []byte(body), nil)
+			}
+			return "", fmt.Errorf("AI provider returned HTTP 400: %s", body)
+		}
+		if cfg.StreamHandler != nil {
+			cfg.StreamHandler(strings.NewReader("dbless-ok"))
+		}
+		return "dbless-ok", nil
+	})
+
+	prevDB := schema.GetGormProfileDatabase()
+	schema.SetGormProfileDatabase(nil)
+	t.Cleanup(func() { schema.SetGormProfileDatabase(prevDB) })
+
+	liteCallEffortProber = func(ctx context.Context, model *ypb.AIModelConfig, _ ...ai.EffortProbeOption) ai.EffortProbeResult {
+		probeCalls.Add(1)
+		return ai.EffortProbeResult{Probed: true, SupportedEfforts: []string{"low", "medium"}}
+	}
+
+	consts.SetTieredAIConfig(&consts.TieredAIConfig{
+		Enabled:         true,
+		SingleModelMode: true,
+		IntelligentConfigs: []*ypb.AIModelConfig{{
+			ModelName: "dbless-model",
+			Provider:  &ypb.ThirdPartyApplicationConfig{Type: providerType, BaseURL: "http://10.0.1.9:8000/v1"},
+		}},
+	})
+
+	cfg := NewConfig(context.Background(),
+		WithSingleAIModelMode(true),
+		WithTieredAICallback(true),
+		WithDisableAutoSkills(true),
+		WithDisableCreateDBRuntime(true),
+	)
+
+	out1, thinking1, err1 := invokeSpeedText(t, cfg, "one")
+	require.NoError(t, err1)
+	assert.Equal(t, "dbless-ok", out1)
+	assert.Equal(t, "low", thinking1)
+	assert.Nil(t, schema.GetGormProfileDatabase(), "LiteCall must not lazily initialize a disk profile DB when none was bound")
+
+	out2, thinking2, err2 := invokeSpeedText(t, cfg, "two")
+	require.NoError(t, err2)
+	assert.Equal(t, "dbless-ok", out2)
+	assert.Equal(t, "low", thinking2)
+	assert.Equal(t, int32(1), probeCalls.Load())
+	assert.Equal(t, []string{"none", "low", "low"}, observedLevels)
 }

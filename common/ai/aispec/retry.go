@@ -201,6 +201,15 @@ func chatWithGlobalRetry(client AIClient, prompt string, wait func(context.Conte
 			}
 			return text, nil
 		}
+		if original.YieldOnClientError && (status == 400 || status == 422) {
+			if callbackErr != nil && original.HTTPErrorHandler != nil {
+				original.HTTPErrorHandler(callbackErr)
+			}
+			for _, deliver := range pending {
+				deliver()
+			}
+			return "", err
+		}
 		if !consts.IsAIRetryForeverEnabled() || original.DisableGlobalRetry {
 			return "", err
 		}

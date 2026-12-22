@@ -192,3 +192,68 @@ func TestProbeModelReasoningEfforts_Wrapped200ErrorJSONRejected(t *testing.T) {
 	require.True(t, res.Probed)
 	assert.Equal(t, []string{"low"}, res.SupportedEfforts)
 }
+
+func TestProbeModelReasoningEfforts_PreRejectedNoneAndHighPrunesUpperTail(t *testing.T) {
+	var seen []string
+	chat := func(msg string, opts ...aispec.AIConfigOption) (string, error) {
+		cfg := aispec.NewDefaultAIConfig(opts...)
+		seen = append(seen, cfg.ThinkingLevel)
+		switch cfg.ThinkingLevel {
+		case "low", "medium":
+			if cfg.RawHTTPRequestResponseCallback != nil {
+				cfg.RawHTTPRequestResponseCallback(nil, probeHTTPHeader(200), []byte(`{"choices":[{"message":{"content":"ok"}}]}`), nil)
+			}
+			return "ok", nil
+		default:
+			body := fmt.Sprintf(`{"error":{"message":"%s is not supported"}}`, cfg.ThinkingLevel)
+			if cfg.RawHTTPRequestResponseCallback != nil {
+				cfg.RawHTTPRequestResponseCallback(nil, probeHTTPHeader(400), []byte(body), nil)
+			}
+			return "", fmt.Errorf("AI provider returned HTTP 400: %s", body)
+		}
+	}
+
+	res := ProbeModelReasoningEffortsWithChat(
+		context.Background(),
+		testInternalModel(),
+		chat,
+		WithPreRejectedEffort("none", aispec.ThinkingErrUnsupportedValue, "none already rejected on Attempt 1"),
+	)
+	require.True(t, res.Probed)
+	assert.Equal(t, []string{"low", "medium"}, res.SupportedEfforts)
+	assert.Equal(t, []string{"low", "medium", "high"}, seen, "pre-rejected 'none' must be skipped and failed 'high' must prune 'xhigh'/'max'")
+	assert.Equal(t, "none already rejected on Attempt 1", res.EffortErrors["none"])
+	assert.Contains(t, res.AbortError, "high is not supported")
+	assert.NotContains(t, res.EffortErrors, "xhigh")
+	assert.NotContains(t, res.EffortErrors, "max")
+}
+
+func TestProbeModelReasoningEfforts_TransientAbortRecordsActualAbortError(t *testing.T) {
+	chat := func(msg string, opts ...aispec.AIConfigOption) (string, error) {
+		cfg := aispec.NewDefaultAIConfig(opts...)
+		switch cfg.ThinkingLevel {
+		case "none":
+			body := `{"error":{"message":"none is not supported"}}`
+			if cfg.RawHTTPRequestResponseCallback != nil {
+				cfg.RawHTTPRequestResponseCallback(nil, probeHTTPHeader(400), []byte(body), nil)
+			}
+			return "", fmt.Errorf("AI provider returned HTTP 400: %s", body)
+		case "low":
+			if cfg.RawHTTPRequestResponseCallback != nil {
+				cfg.RawHTTPRequestResponseCallback(nil, probeHTTPHeader(200), []byte(`{"choices":[{"message":{"content":"ok"}}]}`), nil)
+			}
+			return "ok", nil
+		default:
+			body := `{"error":{"message":"rate limit exceeded"}}`
+			if cfg.RawHTTPRequestResponseCallback != nil {
+				cfg.RawHTTPRequestResponseCallback(nil, probeHTTPHeader(429), []byte(body), nil)
+			}
+			return "", fmt.Errorf("AI provider returned HTTP 429: %s", body)
+		}
+	}
+
+	res := ProbeModelReasoningEffortsWithChat(context.Background(), testInternalModel(), chat)
+	assert.False(t, res.Probed)
+	assert.True(t, res.Transient)
+	assert.Contains(t, res.AbortError, "rate limit exceeded")
+}

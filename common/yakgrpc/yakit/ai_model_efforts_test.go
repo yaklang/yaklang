@@ -100,3 +100,35 @@ func TestModelEffortCapability_EmptySupportedListPersists(t *testing.T) {
 	assert.True(t, capVal.Probed)
 	assert.Empty(t, capVal.SupportedEfforts)
 }
+
+func TestModelEffortConnectionKey_NormalizesEquivalentConfigs(t *testing.T) {
+	domainOnly := &ypb.ThirdPartyApplicationConfig{
+		Type:     "openai",
+		APIKey:   "token-1",
+		Domain:   "10.2.3.4:8000",
+		NoHttps:  true,
+		Endpoint: "http://unused-when-disabled/v1/chat/completions",
+		Headers:  []*ypb.KVPair{{Key: "X-Tenant", Value: "sec"}},
+	}
+	migrated := &ypb.ThirdPartyApplicationConfig{
+		Type:    "openai",
+		APIKey:  "token-1",
+		Domain:  "10.2.3.4:8000",
+		BaseURL: "http://10.2.3.4:8000/v1/",
+		NoHttps: true,
+		APIType: "chat_completions",
+		Headers: []*ypb.KVPair{{Key: "x-tenant", Value: "sec"}},
+	}
+	baseURLOnly := &ypb.ThirdPartyApplicationConfig{
+		Type:    "openai",
+		APIKey:  "token-1",
+		BaseURL: "http://10.2.3.4:8000",
+		APIType: "CHAT_COMPLETIONS",
+		Headers: []*ypb.KVPair{{Key: "x-tenant", Value: "sec"}},
+	}
+
+	key1 := ModelEffortConnectionKey(domainOnly)
+	require.NotEmpty(t, key1)
+	assert.Equal(t, key1, ModelEffortConnectionKey(migrated), "SetAIGlobalConfig BaseURL migration must preserve the exact connection key")
+	assert.Equal(t, key1, ModelEffortConnectionKey(baseURLOnly), "equivalent BaseURL and APIType forms must share one key")
+}
