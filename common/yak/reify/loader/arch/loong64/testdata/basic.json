@@ -467,5 +467,42 @@
       "  0x2b00  v1:i64 = intrinsic @loong64.fadd.d, %f0, %f1, %f2 [read_register, write_register, unknown]",
       "  0x2b04  trap @region-end [may_trap, unknown]"
     ]
+  },
+  {
+    "name": "scaled add",
+    "address": "0x2c00",
+    "code": [
+      "c5 10 2d 00 // alsl.d $a1, $a2, $a0, 3",
+      "c5 10 04 00 // alsl.w $a1, $a2, $a0, 1",
+      "c5 90 07 00 // alsl.wu $a1, $a2, $a0, 4"
+    ],
+    "lowir": [
+      "target: linux/loong64 (64-bit, little-endian)",
+      "function sub_0x2c00 @ 0x2c00",
+      "block b1 @ 0x2c00",
+      "  0x2c00  v1:i64 = read_register %r6 [read_register]",
+      "  0x2c00  v2:i64 = read_register %r4 [read_register]",
+      "  0x2c00  v3:i64 = constant 0x3",
+      "  0x2c00  v4:i64 = shl v1, v3",
+      "  0x2c00  v5:i64 = add v2, v4",
+      "  0x2c00  write_register %r5, v5 [write_register]",
+      "  0x2c04  v6:i64 = read_register %r6 [read_register]",
+      "  0x2c04  v7:i64 = read_register %r4 [read_register]",
+      "  0x2c04  v8:i64 = constant 0x1",
+      "  0x2c04  v9:i64 = shl v6, v8",
+      "  0x2c04  v10:i64 = add v7, v9",
+      "  0x2c04  v11:i32 = trunc v10",
+      "  0x2c04  v12:i64 = sext v11",
+      "  0x2c04  write_register %r5, v12 [write_register]",
+      "  0x2c08  v13:i64 = read_register %r6 [read_register]",
+      "  0x2c08  v14:i64 = read_register %r4 [read_register]",
+      "  0x2c08  v15:i64 = constant 0x4",
+      "  0x2c08  v16:i64 = shl v13, v15",
+      "  0x2c08  v17:i64 = add v14, v16",
+      "  0x2c08  v18:i32 = trunc v17",
+      "  0x2c08  v19:i64 = zext v18",
+      "  0x2c08  write_register %r5, v19 [write_register]",
+      "  0x2c0c  trap @region-end [may_trap, unknown]"
+    ]
   }
 ]

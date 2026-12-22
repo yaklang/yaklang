@@ -460,6 +460,26 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 	}
 	var result core.ValueID
 	switch {
+	case name == "alsl.d" || name == "alsl.w" || name == "alsl.wu":
+		if len(operands) != 4 {
+			return 0, false
+		}
+		// loong64asm already decodes the encoded sa2 as a shift of 1..4.
+		shift, ok := signedImmediate(operands[3])
+		if !ok || shift < 1 || shift > 4 {
+			return 0, false
+		}
+		amount := l.constant(ins.address, uint64(shift), destinationBits)
+		offset := l.operation(ins, core.OpShl, []core.Operand{l.value(left), l.value(amount)}, destinationBits, core.EffectNone)
+		result = l.operation(ins, core.OpAdd, []core.Operand{l.value(right), l.value(offset)}, destinationBits, core.EffectNone)
+		if name != "alsl.d" {
+			word := l.operation(ins, core.OpTruncate, []core.Operand{l.value(result)}, 32, core.EffectNone)
+			ext := core.OpSignExtend
+			if name == "alsl.wu" {
+				ext = core.OpZeroExtend
+			}
+			result = l.operation(ins, ext, []core.Operand{l.value(word)}, destinationBits, core.EffectNone)
+		}
 	case name == "andn":
 		notRight := l.operation(ins, core.OpNot, []core.Operand{l.value(right)}, destinationBits, core.EffectNone)
 		result = l.operation(ins, core.OpAnd, []core.Operand{l.value(left), l.value(notRight)}, destinationBits, core.EffectNone)
