@@ -21,7 +21,18 @@ func (n *NucleiTag) Exec(ctx context.Context, raw *parser.FuzzResult, yield func
 
 	// Variables 直接读取
 	if v, ok := n.Variables[s]; ok {
-		yield(parser.NewFuzzResultWithData(v))
+		switch ret := v.(type) {
+		case []string:
+			for _, item := range ret {
+				yield(parser.NewFuzzResultWithData(item))
+			}
+		case []any:
+			for _, item := range ret {
+				yield(parser.NewFuzzResultWithData(item))
+			}
+		default:
+			yield(parser.NewFuzzResultWithData(v))
+		}
 		return nil
 	}
 	// 沙箱执行

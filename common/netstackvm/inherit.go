@@ -8,10 +8,14 @@ import (
 
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/lowtun/netstack/gvisor/pkg/tcpip"
+	"github.com/yaklang/yaklang/common/utils"
 )
 
 func (vm *NetStackVirtualMachineEntry) GetOSNetStackIPv4() (net.IP, net.IP, net.IPMask) {
 	iface := vm.GetSystemInterface()
+	if iface == nil {
+		return nil, nil, nil
+	}
 	addrs, err := iface.Addrs()
 	if err != nil {
 		log.Warnf("failed to get addresses for interface %s: %v", vm.config.pcapDevice, err)
@@ -78,9 +82,41 @@ func (vm *NetStackVirtualMachineEntry) GetOSNetStackIPv6() (net.IP, net.IP, net.
 	return nil, nil, nil
 }
 
+func addrsContainIPv4(addrs []net.Addr) bool {
+	for _, addr := range addrs {
+		ipnet, ok := addr.(*net.IPNet)
+		if !ok {
+			continue
+		}
+		if ipnet.IP.To4() != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// interfaceHasIPv4 reports whether iface currently has a usable IPv4 address.
+func interfaceHasIPv4(iface *net.Interface) bool {
+	if iface == nil {
+		return false
+	}
+	addrs, err := iface.Addrs()
+	if err != nil {
+		return false
+	}
+	return addrsContainIPv4(addrs)
+}
+
 // InheritPcapInterfaceIP inherits the IP address of the pcap interface, set default mac address for driver(pcap endpoint)
 func (vm *NetStackVirtualMachineEntry) InheritPcapInterfaceIP() error {
 	ipv4, gateway4, mask4 := vm.GetOSNetStackIPv4()
+	nicName := ""
+	if vm.config != nil {
+		nicName = vm.config.pcapDevice
+	}
+	if ipv4 == nil || mask4 == nil {
+		return utils.Errorf("interface %s has no usable IPv4 address to inherit", nicName)
+	}
 	vm.driver.SetGatewayIP(gateway4)
 	err := vm.SetMainNICv4(ipv4, &net.IPNet{
 		IP:   ipv4,

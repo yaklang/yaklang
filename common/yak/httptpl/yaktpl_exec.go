@@ -3,6 +3,7 @@ package httptpl
 import (
 	"fmt"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -30,6 +31,14 @@ type requestRaw struct {
 	OverrideHost string
 	Params       map[string]interface{}
 	Origin       *YakRequestBulkConfig
+
+	// Template keeps the original raw request when execution defers variable
+	// rendering until runtime. BaseVars holds URL-derived variables captured
+	// during sequence generation so runtime can render template tags such as
+	// {{Hostname}} together with updated extractor variables.
+	Template       []byte
+	BaseVars       map[string]any
+	GenerationVars map[string]any
 }
 
 type RequestBulk struct {
@@ -38,8 +47,19 @@ type RequestBulk struct {
 }
 
 func (y *YakTemplate) GenerateRequestSequences(u string, renderPayload bool) []*RequestBulk {
+	return y.generateRequestSequences(u, renderPayload, false)
+}
+
+// generateRequestSequences builds request sequences. When deferRawRender is
+// true, raw HTTP requests keep their template so variables updated by
+// extractors can be rendered at runtime instead of being frozen here.
+func (y *YakTemplate) generateRequestSequences(u string, renderPayload bool, deferRawRender bool) []*RequestBulk {
 	vars := utils.InterfaceToMapInterface(utils2.ExtractorVarsFromUrl(u))
 	utils.MergeToMap(vars, y.Variables.ToMap())
+	generationVars := make(map[string]any, len(vars))
+	for k, v := range vars {
+		generationVars[k] = v
+	}
 
 	// 分离出数组类型的变量和非数组类型的变量
 	arrayVars := make(map[string][]string)
@@ -62,7 +82,7 @@ func (y *YakTemplate) GenerateRequestSequences(u string, renderPayload bool) []*
 
 	// 如果没有数组变量，直接调用原函数
 	if len(arrayVars) == 0 {
-		return y._generateRequestSequences(u, renderPayload, vars)
+		return y._generateRequestSequences(u, renderPayload, vars, deferRawRender, generationVars)
 	}
 
 	// 准备笛卡尔积的输入
@@ -90,19 +110,19 @@ func (y *YakTemplate) GenerateRequestSequences(u string, renderPayload bool) []*
 		}
 
 		// 调用原函数生成请求
-		bulks := y._generateRequestSequences(u, renderPayload, currentVars)
+		bulks := y._generateRequestSequences(u, renderPayload, currentVars, deferRawRender, generationVars)
 		allBulks = append(allBulks, bulks...)
 		return nil
 	})
 
 	if err != nil {
 		log.Errorf("cartesian product failed: %v", err)
-		return y._generateRequestSequences(u, renderPayload, vars)
+		return y._generateRequestSequences(u, renderPayload, vars, deferRawRender, generationVars)
 	}
 
 	return allBulks
 }
-func (y *YakTemplate) _generateRequestSequences(u string, renderPayload bool, vars map[string]interface{}) []*RequestBulk {
+func (y *YakTemplate) _generateRequestSequences(u string, renderPayload bool, vars map[string]interface{}, deferRawRender bool, generationVars map[string]any) []*RequestBulk {
 	result := []*RequestBulk{}
 	for _, sequenceCfg := range y.HTTPRequestSequences {
 		var payloads map[string][]string
@@ -151,17 +171,36 @@ User-Agent: %s
 			}
 		}
 		for _, request := range sequenceCfg.HTTPRequests {
+			isHttps := false
+			v, ok := vars["Schema"]
+			if ok {
+				isHttps = v == "https"
+			}
+			if deferRawRender {
+				baseVars := make(map[string]any, len(vars))
+				for k, v := range vars {
+					baseVars[k] = v
+				}
+				rawTemplate := []byte(request.Request)
+				seq.Requests = append(seq.Requests, &requestRaw{
+					Raw:            rawTemplate,
+					Template:       rawTemplate,
+					BaseVars:       baseVars,
+					GenerationVars: generationVars,
+					SNI:            request.SNI,
+					Timeout:        request.Timeout,
+					OverrideHost:   request.OverrideHost,
+					Origin:         sequenceCfg,
+					IsHttps:        isHttps,
+				})
+				continue
+			}
 			reqsRaw, err := FuzzNucleiTag(request.Request, vars, payloads, sequenceCfg.AttackMode)
 			if err != nil {
 				log.Error(err)
 				continue
 			}
 			for _, reqRaw := range reqsRaw {
-				isHttps := false
-				v, ok := vars["Schema"]
-				if ok {
-					isHttps = v == "https"
-				}
 				seq.Requests = append(seq.Requests, &requestRaw{
 					Raw:          reqRaw,
 					SNI:          request.SNI,
@@ -334,7 +373,7 @@ func (y *YakTemplate) handleRequestSequences(config *Config, reqOrigin *YakReque
 		}
 	}
 	matchHelper := func(rsp *lowhttp.LowhttpResponse, index int) bool {
-		var flowMatchersResult []any  // flow result: includes all matchers
+		var flowMatchersResult []any // flow result: includes all matchers
 		for matcherIndex, matcher := range matchers {
 			if matcher.Id == 0 {
 				var reqPacket []byte
@@ -435,7 +474,23 @@ func (y *YakTemplate) handleRequestSequences(config *Config, reqOrigin *YakReque
 	for index, req := range reqSeqs {
 		log.Debugf("sequence exec with Req Index:%v", index)
 		raw := req.Raw
-		reqs, err := FuzzNucleiTag(string(raw), y.Variables.ToMap(), payload, reqConfig.AttackMode)
+		renderVars := y.Variables.ToMap()
+		if len(req.Template) > 0 {
+			raw = req.Template
+			mergedVars := make(map[string]any, len(req.BaseVars)+len(renderVars))
+			for k, v := range req.BaseVars {
+				mergedVars[k] = v
+			}
+			for k, v := range renderVars {
+				if oldV, existed := req.GenerationVars[k]; existed && reflect.DeepEqual(oldV, v) {
+					// Keep the resolved value from Cartesian payload expansion.
+					continue
+				}
+				mergedVars[k] = v
+			}
+			renderVars = mergedVars
+		}
+		reqs, err := FuzzNucleiTag(string(raw), renderVars, payload, reqConfig.AttackMode)
 		if err != nil {
 			log.Errorf("cannot mutate request: %v", err)
 			continue
@@ -493,7 +548,7 @@ func (y *YakTemplate) handleRequestSequences(config *Config, reqOrigin *YakReque
 				matchRes := matchHelper(rsp, index)
 				if matchRes && reqOrigin.StopAtFirstMatch {
 					// 第一次匹配就退出
-				return responses, matchResults, flowMatched, extracted, count
+					return responses, matchResults, flowMatched, extracted, count
 				}
 			}
 		}

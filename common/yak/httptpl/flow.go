@@ -208,9 +208,9 @@ func parseFlow(flow string) (*flowNode, error) {
 // execFlowResult holds the result of executing a single sequence in a flow.
 type execFlowResult struct {
 	responses  []*lowhttp.LowhttpResponse
-	vulnResult bool   // excludes internal matchers
-	flowResult bool   // includes internal matchers (for flow control)
-	extracted   map[string]interface{}
+	vulnResult bool // excludes internal matchers
+	flowResult bool // includes internal matchers (for flow control)
+	extracted  map[string]interface{}
 	reqCount   int64
 }
 
@@ -280,8 +280,9 @@ func (y *YakTemplate) execFlowWithUrl(u string, config *Config, opts []lowhttp.L
 		return y.execConcurrentWithUrl(u, config, opts)
 	}
 
-	// Pre-generate all request sequences
-	allSeqs := y.GenerateRequestSequences(u, true)
+	// Pre-generate all request sequences. Keep raw templates unrendered so
+	// extractor-populated variables can be applied when each request is sent.
+	allSeqs := y.generateRequestSequences(u, true, true)
 	if len(allSeqs) == 0 {
 		return 0, nil
 	}
@@ -317,7 +318,7 @@ func (y *YakTemplate) execFlowWithUrl(u string, config *Config, opts []lowhttp.L
 			responses:  rsps,
 			vulnResult: vulnResult,
 			flowResult: flowMatched,
-			extracted:   extracted,
+			extracted:  extracted,
 			reqCount:   reqCount,
 		}, nil
 	}
@@ -426,7 +427,7 @@ func (y *YakTemplate) execConcurrentWithUrl(u string, config *Config, opts []low
 	tplConcurrent := config.ConcurrentInTemplates
 	var count int64
 	swg := utils.NewSizedWaitGroup(tplConcurrent)
-	for _, reqSeq := range y.GenerateRequestSequences(u, true) {
+	for _, reqSeq := range y.generateRequestSequences(u, true, true) {
 		swg.Add()
 		go func(ret *RequestBulk, payload map[string][]string) {
 			session := uuid.NewString()
