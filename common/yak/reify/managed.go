@@ -12,6 +12,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowir2ssa"
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowirtext"
 	"github.com/yaklang/yaklang/common/yak/reify/core/ssa2source"
+	"github.com/yaklang/yaklang/common/yak/reify/core/ssamachine"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssairtext"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
@@ -52,7 +53,7 @@ func liftManaged(ctx context.Context, artifact *core.Artifact, settings Config) 
 	if settings.Mode == ModeLowIR {
 		return result, nil
 	}
-	program, convertDiagnostics, err := convertManaged(ctx, artifact, ir, settings)
+	program, machine, convertDiagnostics, err := convertManaged(ctx, artifact, ir, settings)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +67,7 @@ func liftManaged(ctx context.Context, artifact *core.Artifact, settings Config) 
 		result.SSAIR = lowir2ssa.Text(program)
 	}
 	if settings.Mode == ModeSource || settings.Mode == ModeAll {
-		source, err := ssa2source.Render(ctx, program)
+		source, err := ssa2source.Render(ctx, program, artifact, machine)
 		if err != nil {
 			return result, err
 		}
@@ -76,7 +77,7 @@ func liftManaged(ctx context.Context, artifact *core.Artifact, settings Config) 
 }
 
 // convertManaged applies the same passes and program options as a native lift.
-func convertManaged(ctx context.Context, artifact *core.Artifact, ir *core.LowIR, settings Config) (*ssa.Program, []core.Diagnostic, error) {
+func convertManaged(ctx context.Context, artifact *core.Artifact, ir *core.LowIR, settings Config) (*ssa.Program, *ssamachine.Machine, []core.Diagnostic, error) {
 	options := []lowir2ssa.Option{}
 	if passes := effectiveLowIRPasses(settings); len(passes) > 0 {
 		options = append(options, lowir2ssa.WithLowIRPasses(passes...))
@@ -96,16 +97,16 @@ func convertManaged(ctx context.Context, artifact *core.Artifact, ir *core.LowIR
 	}
 	converted, err := lowir2ssa.Convert(ctx, ir, options...)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	if err := applySSAPasses(converted.Program, artifact, settings.SSAPasses); err != nil {
+	if err := applySSAPasses(ctx, converted.Program, artifact, settings.SSAPasses); err != nil {
 		if converted.Program.Cache != nil && !converted.Program.Cache.IsClosed() {
 			converted.Program.Cache.CloseWithoutSave()
 		}
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	ssa2source.AnnotateArtifact(converted.Program, artifact)
-	return converted.Program, converted.Diagnostics, nil
+	return converted.Program, converted.Machine, converted.Diagnostics, nil
 }
 
 // WriteManaged formats the managed header facts. It is shared by inspect and
@@ -256,7 +257,7 @@ func saveManaged(ctx context.Context, artifact *core.Artifact, stagedName string
 			program.Cache.CloseWithoutSave()
 		}
 	}()
-	if err := applySSAPasses(program, artifact, settings.SSAPasses); err != nil {
+	if err := applySSAPasses(ctx, program, artifact, settings.SSAPasses); err != nil {
 		return nil, err
 	}
 	ssa2source.AnnotateArtifact(program, artifact)
@@ -350,7 +351,7 @@ func liftManagedStream(ctx context.Context, artifact *core.Artifact, settings Co
 	}
 	// SSAIR and source consume the IR. Keep a copy of the counts because
 	// conversion may clear the blocks in place.
-	program, convertDiagnostics, err := convertManaged(ctx, artifact, ir, settings)
+	program, _, convertDiagnostics, err := convertManaged(ctx, artifact, ir, settings)
 	res.Diagnostics = append(res.Diagnostics, convertDiagnostics...)
 	if err != nil {
 		return nil, err
