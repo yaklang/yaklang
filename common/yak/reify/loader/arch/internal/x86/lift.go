@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"slices"
 	"sort"
 	"strings"
 
@@ -213,7 +214,12 @@ func liftFunction(ctx context.Context, profile Profile, target core.Target, func
 				return core.Function{}, err
 			}
 		}
-		lifter.instructions = make([]core.Instruction, 0, len(block.instructions)*2)
+		lifter.instructions = lifter.instructions[:0]
+		if len(blocks) == 1 {
+			lifter.instructions = make([]core.Instruction, 0, len(block.instructions)*2)
+		} else if cap(lifter.instructions) < len(block.instructions)*2 {
+			lifter.instructions = make([]core.Instruction, 0, len(block.instructions)*4)
+		}
 		lifter.currentBlockID = core.BlockID(index + 1)
 		lifter.currentBlockAddr = block.start
 		lifter.completedBlocks = nil
@@ -255,7 +261,12 @@ func liftFunction(ctx context.Context, profile Profile, target core.Target, func
 		if len(lifter.completedBlocks) > 0 {
 			function.Blocks = append(function.Blocks, lifter.completedBlocks...)
 		}
-		function.Blocks = append(function.Blocks, core.Block{ID: lifter.currentBlockID, Address: lifter.currentBlockAddr, Instructions: lifter.instructions})
+		insts := lifter.instructions
+		if len(blocks) > 1 {
+			// The last block must not retain the largest block's scratch buffer.
+			insts = slices.Clone(insts)
+		}
+		function.Blocks = append(function.Blocks, core.Block{ID: lifter.currentBlockID, Address: lifter.currentBlockAddr, Instructions: insts})
 		if len(lifter.extraBlocks) > 0 {
 			function.Blocks = append(function.Blocks, lifter.extraBlocks...)
 		}
