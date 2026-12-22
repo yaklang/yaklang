@@ -759,7 +759,7 @@ jobs:
 
   upload_slim_binaries_to_oss:
     needs: [check_commit_msg, resolve_slim_build, build_slim_binaries]
-    if: github.event_name != 'pull_request' && needs.resolve_slim_build.outputs.build_slim == 'true'
+    if: github.event_name == 'workflow_dispatch' && needs.resolve_slim_build.outputs.build_slim == 'true'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v2
@@ -789,30 +789,26 @@ jobs:
         run: |
           cd slim-binaries
           ls -lh
-          UPLOAD_FILES=""
-          for bin in yak-slim_*; do
-            if [[ ! -f "$bin" ]] || [[ "$bin" == *.sha256.txt ]]; then
-              continue
+          # Only production promotion updates latest. Require all six slim builds before upload.
+          binaries=(
+            yak-slim_windows_amd64.exe yak-slim_windows_arm64.exe
+            yak-slim_darwin_amd64 yak-slim_darwin_arm64
+            yak-slim_linux_amd64 yak-slim_linux_arm64
+          )
+          files=()
+          for bin in "${binaries[@]}"; do
+            if [[ ! -s "$bin" ]]; then
+              echo "::error::Missing or empty slim binary: $bin"
+              exit 1
             fi
             ../yak sha256 -f "$bin"
-            sha_file="${bin}.sha256.txt"
-            if [[ -z "$UPLOAD_FILES" ]]; then
-              UPLOAD_FILES="${bin}:/yak/${YAK_TAG}/${bin};${sha_file}:/yak/${YAK_TAG}/${sha_file}"
-            else
-              UPLOAD_FILES="${UPLOAD_FILES};${bin}:/yak/${YAK_TAG}/${bin};${sha_file}:/yak/${YAK_TAG}/${sha_file}"
-            fi
-            if [[ "$YAK_TAG" != *alpha* ]]; then
-              UPLOAD_FILES="${UPLOAD_FILES};${bin}:/yak/latest/${bin};${sha_file}:/yak/latest/${sha_file}"
-            fi
+            files+=("$bin:/yak/$YAK_TAG/$bin" "${bin}.sha256.txt:/yak/$YAK_TAG/${bin}.sha256.txt")
           done
 
           YAK_VERSION="${YAK_TAG#v}"
           echo "$YAK_VERSION" > ../yak-slim-version.txt
-          UPLOAD_FILES="${UPLOAD_FILES};../yak-slim-version.txt:/yak/${YAK_TAG}/yak-slim-version.txt"
-
-          if [[ "$YAK_TAG" != *alpha* ]]; then
-            UPLOAD_FILES="${UPLOAD_FILES};../yak-slim-version.txt:/yak/latest/yak-slim-version.txt"
-          fi
+          files+=("../yak-slim-version.txt:/yak/$YAK_TAG/yak-slim-version.txt")
+          UPLOAD_FILES=$(IFS=';'; printf '%s' "${files[*]}")
 
           echo "Uploading: $UPLOAD_FILES"
           ../yak upload-oss --ak ${{ secrets.OSS_KEY_ID }} --sk ${{ secrets.OSS_KEY_SECRET }} -t 5 -f "$UPLOAD_FILES"
@@ -825,8 +821,11 @@ jobs:
 
   check_version_and_github_release:
     runs-on: ubuntu-22.04
-    needs: [check_commit_msg, build_and_upload_to_oss, resolve_slim_build, build_slim_binaries]
-    if: always() && github.event_name == 'workflow_dispatch' && needs.build_and_upload_to_oss.result == 'success' && (needs.build_slim_binaries.result == 'success' || needs.build_slim_binaries.result == 'skipped')
+    needs: [check_commit_msg, build_and_upload_to_oss, upload_slim_binaries_to_oss]
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      needs.build_and_upload_to_oss.result == 'success' &&
+      needs.upload_slim_binaries_to_oss.result == 'success'
     steps:
       - uses: actions/checkout@v2
         with:
@@ -910,6 +909,8 @@ jobs:
             Release ${{ inputs.release_tag }}
           draft: false
           prerelease: false
+          # Preserve binary downloads from the existing GitHub latest release.
+          make_latest: 'false'
 
       - name: Build Docker Image(Tag)
         shell: bash
