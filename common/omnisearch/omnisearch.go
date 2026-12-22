@@ -55,6 +55,7 @@ func (s *OmniSearchClient) InitDefaultSearchers() {
 	s.searcherList[ostype.SearcherTypeBocha] = searchers.NewOmniBochaSearchClient()
 	s.searcherList[ostype.SearcherTypeUnifuncs] = searchers.NewOmniUnifuncsSearchClient()
 	s.searcherList[ostype.SearcherTypeQwen] = searchers.NewOmniQwenSearchClient()
+	s.searcherList[ostype.SearcherTypeKeenable] = searchers.NewOmniKeenableSearchClient()
 	for _, searcher := range searcherList {
 		s.searcherList[searcher.GetType()] = searcher
 	}
