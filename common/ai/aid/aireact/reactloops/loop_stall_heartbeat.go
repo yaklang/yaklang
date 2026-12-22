@@ -68,10 +68,7 @@ func (r *ReActLoop) recordIterationTick() {
 	r.lastActivityAt.Store(now)
 }
 
-// recordActivityTick 记录一次非 iteration 活动 (工具开始执行等).
-// 不推进 lastIterationTickAt, 因此 LOOP_STALL_DETECTED 仍能观察
-// "主循环多久没进入下一轮"; 但 LastActivityAt / in-flight 旁路会把它
-// 当成有进度, 避免 hard abort 误杀长工具调用.
+// recordActivityTick 记录工具活动，供本循环和父循环判断停滞，保留原始迭代时间。
 // 关键词: recordActivityTick, 工具活动心跳
 func (r *ReActLoop) recordActivityTick() {
 	if r == nil {
@@ -101,6 +98,8 @@ func (r *ReActLoop) EndToolActivity() {
 		if cur <= 0 {
 			return
 		}
+		// 先发布完成时间，再解除保护，避免长时间运行的 Forge 返回后立即被抢断。
+		r.recordActivityTick()
 		if r.toolActivityInflight.CompareAndSwap(cur, cur-1) {
 			return
 		}
@@ -187,19 +186,12 @@ func (r *ReActLoop) startStallHeartbeatWithClock(
 			case <-ctx.Done():
 				return
 			case now := <-ticker.C:
-				lastTick := r.lastIterationTickAt.Load()
-				if lastTick == 0 {
+				if r.lastIterationTickAt.Load() == 0 || r.HasInflightToolActivity() {
 					continue
 				}
+				lastTick := r.lastObservedActivityNano()
 				gap := now.Sub(time.Unix(0, lastTick))
 				if gap < threshold {
-					continue
-				}
-				// 本 loop 正在执行工具 (如全仓 grep): iteration 不会前进, 但
-				// 这不是死锁. 跳过 stall 报警和硬抢断, 避免误杀 Phase2 /
-				// fast_context 子 Agent.
-				// 关键词: stall heartbeat tool in-flight 旁路
-				if r.HasInflightToolActivity() {
 					continue
 				}
 				// 子 Agent 进度旁路: 如果主循环因等待 dispatch_sub_react_agents
@@ -212,6 +204,10 @@ func (r *ReActLoop) startStallHeartbeatWithClock(
 					if !subActivity.IsZero() && now.Sub(subActivity) < threshold {
 						continue
 					}
+				}
+				// 检查子任务期间也可能有新进度，不能用过期的 gap 取消任务。
+				if r.HasInflightToolActivity() || r.lastObservedActivityNano() != lastTick {
+					continue
 				}
 				// 硬抢断路径: gap 超过 hardAbort 阈值时主动 cancel task,
 				// 然后 heartbeat goroutine 自身也退出 (ctx 很快会 done,

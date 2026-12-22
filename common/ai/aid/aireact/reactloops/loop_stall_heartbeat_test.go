@@ -273,6 +273,38 @@ func TestStallHeartbeat_InflightToolEndRestoresStall(t *testing.T) {
 	}, 2*time.Second, 20*time.Millisecond, "expected stall after tool activity ends")
 }
 
+func TestStallHeartbeat_LongForgeReturnResetsIdleTime(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	invoker := newTimelineCapturingInvoker(ctx)
+	loop := NewMinimalReActLoop(invoker.GetConfig(), invoker)
+	task := aicommon.NewStatefulTaskBase("long-forge", "long forge", ctx, nil, true)
+	loop.SetCurrentTask(task)
+
+	start := time.Now().Add(-35 * time.Minute).UnixNano()
+	loop.SetLastIterationTickAtForTest(start)
+	loop.BeginToolActivity()
+	loop.lastActivityAt.Store(start)
+	ended := time.Now().UnixNano()
+	loop.EndToolActivity()
+	require.GreaterOrEqual(t, loop.lastObservedActivityNano(), ended)
+	require.Equal(t, start, loop.GetLastIterationTickAt())
+
+	stop := loop.startStallHeartbeatWithClock(ctx, task, realStallHeartbeatClock{},
+		10*time.Millisecond, 10*time.Minute, 30*time.Minute)
+	defer stop()
+	time.Sleep(60 * time.Millisecond)
+	require.NoError(t, task.GetContext().Err())
+	for _, e := range invoker.Entries() {
+		require.NotEqual(t, "[LOOP_STALL_DETECTED]", e.Tag)
+		require.NotEqual(t, "[LOOP_STALL_HARD_ABORT]", e.Tag)
+	}
+
+	// 完成后若再次长期无进度，仍须取消。
+	loop.lastActivityAt.Store(start)
+	require.Eventually(t, func() bool { return task.GetContext().Err() != nil }, 2*time.Second, 10*time.Millisecond)
+}
+
 // TestStallHeartbeat_SubAgentInflightToolBypassesParent 验证: 父 loop
 // iteration 过期, 子 Agent 自己的 iteration 也过期, 但子 Agent 有 in-flight
 // 工具时, 父 loop 的 stall 旁路仍然生效.
