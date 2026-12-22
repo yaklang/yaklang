@@ -9,7 +9,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	cli "github.com/yaklang/yaklang/common/urfavecli"
+	cli "github.com/yaklang/urfavecli"
 	"github.com/yaklang/yaklang/common/yak/reify"
 	"github.com/yaklang/yaklang/common/yak/reify/clr"
 	"github.com/yaklang/yaklang/common/yak/reify/core"
