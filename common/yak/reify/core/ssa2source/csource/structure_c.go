@@ -29,12 +29,26 @@ func (e *ssaEmitter) needsUintptrBridge(to, from *CType) bool {
 		(isScalarIntType(to) && from.Kind == TypePointer))
 }
 
+// loopBody holds the sorted RPO indices already needed for emission.
+// Contiguous loops need only a bounds check.
+type loopBody []int
+
+func (b loopBody) contains(i int) bool {
+	if len(b) == 0 || i < b[0] || i > b[len(b)-1] {
+		return false
+	}
+	if b[len(b)-1]-b[0]+1 == len(b) {
+		return true
+	}
+	_, ok := slices.BinarySearch(b, i)
+	return ok
+}
+
 type cLoopInfo struct {
 	headerID    int64
 	headerIdx   int
 	latches     []int
-	body        []bool // indexed by rpoIdx
-	blocks      []int  // sorted rpoIdx of blocks in body
+	blocks      loopBody
 	followID    int64
 	exitTargets map[int64]int
 }
@@ -42,7 +56,7 @@ type cLoopInfo struct {
 type cLoopScope struct {
 	headerID       int64
 	followID       int64
-	body           []bool
+	body           loopBody
 	switchDepth    int
 	switchFollowID int64
 }
@@ -525,40 +539,47 @@ func (s *cStructurer) findNaturalLoops() {
 				loop = &cLoopInfo{
 					headerID:    hid,
 					headerIdx:   hIdx,
-					body:        make([]bool, s.n),
 					blocks:      []int{hIdx},
 					exitTargets: make(map[int64]int),
 				}
-				loop.body[hIdx] = true
 				s.loops[hid] = loop
 				s.loopList = append(s.loopList, loop)
 			}
 			loop.latches = append(loop.latches, u)
-			if !loop.body[u] {
-				loop.body[u] = true
-				loop.blocks = append(loop.blocks, u)
-				queue := []int{u}
-				for head := 0; head < len(queue); head++ {
-					cur := queue[head]
-					for _, p := range s.predsIdx[cur] {
-						if !loop.body[p] && s.dominates(hIdx, p) {
-							loop.body[p] = true
-							loop.blocks = append(loop.blocks, p)
-							queue = append(queue, p)
-						}
-					}
+		}
+	}
+	if len(s.loopList) == 0 {
+		return
+	}
+	// All latches are known. Reuse one membership table for every loop,
+	// with a fresh stamp so nested loops can share blocks independently.
+	marks := make([]int, s.n)
+	for i, loop := range s.loopList {
+		stamp := i + 1
+		marks[loop.headerIdx] = stamp
+		for _, latch := range loop.latches {
+			if marks[latch] != stamp {
+				marks[latch] = stamp
+				loop.blocks = append(loop.blocks, latch)
+			}
+		}
+		// The block list doubles as a work queue. Do not walk backwards
+		// through the header into its preheader.
+		for head := 1; head < len(loop.blocks); head++ {
+			for _, p := range s.predsIdx[loop.blocks[head]] {
+				if marks[p] != stamp && s.dominates(loop.headerIdx, p) {
+					marks[p] = stamp
+					loop.blocks = append(loop.blocks, p)
 				}
 			}
 		}
-	}
-	for _, loop := range s.loopList {
 		// Keep private exit paths (every incoming edge starts inside the loop)
 		// together with their shared continuation so multi-way exits can break
 		// from one loop instead of leaking labels and duplicated continuations.
 		incoming := make(map[int]int)
 		for _, bi := range loop.blocks {
 			for _, ti := range s.succsIdx[bi] {
-				if !loop.body[ti] {
+				if marks[ti] != stamp {
 					incoming[ti]++
 				}
 			}
@@ -572,8 +593,8 @@ func (s *cStructurer) findNaturalLoops() {
 			queue = append(queue, ti)
 			if outs := s.succsIdx[ti]; len(outs) == 1 {
 				paths[outs[0]]++
-				if n == 1 && incoming[outs[0]] != 0 && !loop.body[ti] {
-					loop.body[ti] = true
+				if n == 1 && incoming[outs[0]] != 0 && marks[ti] != stamp {
+					marks[ti] = stamp
 					loop.blocks = append(loop.blocks, ti)
 				}
 			}
@@ -583,7 +604,7 @@ func (s *cStructurer) findNaturalLoops() {
 		// Only joins reached by multiple private exits can be a follow.
 		// Resolve ties by reverse postorder, independent of map iteration.
 		for ti, count := range paths {
-			if count < 2 || loop.body[ti] || count != len(s.predsIdx[ti]) {
+			if count < 2 || marks[ti] == stamp || count != len(s.predsIdx[ti]) {
 				continue
 			}
 			if count > bestPaths || count == bestPaths && ti < follow {
@@ -593,12 +614,12 @@ func (s *cStructurer) findNaturalLoops() {
 		if follow != 0 {
 			for i := 0; i < len(queue); i++ {
 				bi := queue[i]
-				if !loop.body[bi] {
-					loop.body[bi] = true
+				if marks[bi] != stamp {
+					marks[bi] = stamp
 					loop.blocks = append(loop.blocks, bi)
 				}
 				for _, ti := range s.succsIdx[bi] {
-					if ti == follow || loop.body[ti] {
+					if ti == follow || marks[ti] == stamp {
 						continue
 					}
 					incoming[ti]++
@@ -614,7 +635,7 @@ func (s *cStructurer) findNaturalLoops() {
 		sort.Ints(loop.blocks)
 		for _, bi := range loop.blocks {
 			for _, si := range s.succsIdx[bi] {
-				if !loop.body[si] {
+				if marks[si] != stamp {
 					tid := s.rpo[si].GetId()
 					loop.exitTargets[tid]++
 				}
@@ -626,7 +647,7 @@ func (s *cStructurer) findNaturalLoops() {
 			}
 		} else if len(loop.exitTargets) > 1 {
 			if pd := s.ipdomID[loop.headerID]; pd != 0 {
-				if pi, ok := s.rpoIdx[pd]; ok && !loop.body[pi] {
+				if pi, ok := s.rpoIdx[pd]; ok && marks[pi] != stamp {
 					loop.followID = pd
 				}
 			}
@@ -1012,7 +1033,7 @@ func inLoopScope(loopCtx *cLoopScope, idx int) bool {
 	if loopCtx == nil || len(loopCtx.body) == 0 {
 		return true
 	}
-	return idx >= 0 && idx < len(loopCtx.body) && loopCtx.body[idx]
+	return loopCtx.body.contains(idx)
 }
 
 func (s *cStructurer) checkStopPostDom(stop, tid int64, loopCtx *cLoopScope) bool {
@@ -1047,7 +1068,7 @@ func (s *cStructurer) isLoopHeaderSingleExternalEntry(lp *cLoopInfo, fromID int6
 	extCount := 0
 	sawFrom := false
 	for _, pi := range s.predsIdx[lp.headerIdx] {
-		if lp.body[pi] {
+		if lp.blocks.contains(pi) {
 			continue
 		}
 		extCount++
@@ -1259,7 +1280,7 @@ func (s *cStructurer) emitLoop(lp *cLoopInfo, stop int64, outerCtx *cLoopScope, 
 	innerCtx := &cLoopScope{
 		headerID: hid,
 		followID: lp.followID,
-		body:     lp.body,
+		body:     lp.blocks,
 	}
 
 	var followBlk *ssa.BasicBlock
@@ -1276,7 +1297,7 @@ func (s *cStructurer) emitLoop(lp *cLoopInfo, stop int64, outerCtx *cLoopScope, 
 			continue
 		}
 		for _, si := range s.succsIdx[bi] {
-			if !lp.body[si] && (lp.followID == 0 || s.rpo[si].GetId() == lp.followID) {
+			if !lp.blocks.contains(si) && (lp.followID == 0 || s.rpo[si].GetId() == lp.followID) {
 				innerExitsFollow = true
 			}
 		}
@@ -1287,13 +1308,13 @@ func (s *cStructurer) emitLoop(lp *cLoopInfo, stop int64, outerCtx *cLoopScope, 
 		tIn := false
 		if tBlk != nil {
 			if ti, okT := s.rpoIdx[tBlk.GetId()]; okT && ti >= 0 && ti < s.n {
-				tIn = lp.body[ti]
+				tIn = lp.blocks.contains(ti)
 			}
 		}
 		fIn := false
 		if fBlk != nil {
 			if fi, okF := s.rpoIdx[fBlk.GetId()]; okF && fi >= 0 && fi < s.n {
-				fIn = lp.body[fi]
+				fIn = lp.blocks.contains(fi)
 			}
 		}
 		if tIn != fIn {
@@ -1457,12 +1478,12 @@ func (s *cStructurer) canEmitDoWhileBackCopiesSafely(header *ssa.BasicBlock, lp 
 				return false
 			}
 			if _, isPhi := u.(*ssa.Phi); isPhi {
-				if ui, okU := s.rpoIdx[ub.GetId()]; !okU || !lp.body[ui] {
+				if ui, okU := s.rpoIdx[ub.GetId()]; !okU || !lp.blocks.contains(ui) {
 					return false
 				}
 				continue
 			}
-			if ui, okU := s.rpoIdx[ub.GetId()]; !okU || !lp.body[ui] {
+			if ui, okU := s.rpoIdx[ub.GetId()]; !okU || !lp.blocks.contains(ui) {
 				return false
 			}
 		}
@@ -1489,7 +1510,7 @@ func (s *cStructurer) afterLoop(lp *cLoopInfo, exitBlk, followBlk *ssa.BasicBloc
 	if ok && !s.emitted[ni] && !s.inProgress[ni] && inLoopScope(outerCtx, ni) {
 		allPredsInLoop := true
 		for _, pi := range s.predsIdx[ni] {
-			if !s.emitted[pi] && !lp.body[pi] {
+			if !s.emitted[pi] && !lp.blocks.contains(pi) {
 				allPredsInLoop = false
 				break
 			}
@@ -1676,7 +1697,7 @@ func (s *cStructurer) emitIfStructured(block *ssa.BasicBlock, instruction *ssa.I
 		mergeID = stop
 	}
 	if loopCtx != nil && len(loopCtx.body) > 0 && mergeID != 0 {
-		if mi, okM := s.rpoIdx[mergeID]; !okM || !loopCtx.body[mi] {
+		if mi, okM := s.rpoIdx[mergeID]; !okM || !loopCtx.body.contains(mi) {
 			if mergeID != loopCtx.followID && mergeID != loopCtx.headerID {
 				mergeID = stop
 			}
@@ -1826,7 +1847,7 @@ func (s *cStructurer) isLoopEarlyExitTarget(target *ssa.BasicBlock, loopCtx *cLo
 		if !ok {
 			return false
 		}
-		if cur.GetId() == loopCtx.headerID || !loopCtx.body[ci] {
+		if cur.GetId() == loopCtx.headerID || !loopCtx.body.contains(ci) {
 			return true
 		}
 		if len(cur.Insts) == 0 {
@@ -1883,7 +1904,7 @@ func (s *cStructurer) emitSwitchStructured(block *ssa.BasicBlock, instruction *s
 		mergeID = stop
 	}
 	if loopCtx != nil && len(loopCtx.body) > 0 && mergeID != 0 {
-		if mi, okM := s.rpoIdx[mergeID]; !okM || !loopCtx.body[mi] {
+		if mi, okM := s.rpoIdx[mergeID]; !okM || !loopCtx.body.contains(mi) {
 			if mergeID != loopCtx.followID && mergeID != loopCtx.headerID {
 				mergeID = stop
 			}
@@ -2069,7 +2090,7 @@ func (s *cStructurer) tryEmitEqualityCascadeSwitch(block *ssa.BasicBlock, firstI
 		mergeID = stop
 	}
 	if loopCtx != nil && len(loopCtx.body) > 0 && mergeID != 0 {
-		if mi, okM := s.rpoIdx[mergeID]; !okM || !loopCtx.body[mi] {
+		if mi, okM := s.rpoIdx[mergeID]; !okM || !loopCtx.body.contains(mi) {
 			if mergeID != loopCtx.followID && mergeID != loopCtx.headerID {
 				mergeID = stop
 			}

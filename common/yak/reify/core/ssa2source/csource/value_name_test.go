@@ -66,12 +66,12 @@ func TestValueNameScanner(t *testing.T) {
 
 func TestFoldDirectJoinReturns(t *testing.T) {
 	body := "    if (test) {\n        v1 = left;\n    } else {\n        v1 = right;\n    }\n    return v1;"
-	got := foldDirectJoinReturns(body)
+	got := applyTextEdits(body, directJoinReturnEdits(body))
 	if !strings.Contains(got, "return left;") || !strings.Contains(got, "return right;") || strings.Contains(got, "v1") {
 		t.Fatalf("join was not folded: %s", got)
 	}
 	other := strings.Replace(body, "return v1;", "return other;", 1)
-	if foldDirectJoinReturns(other) != other {
+	if len(directJoinReturnEdits(other)) != 0 {
 		t.Fatal("unrelated return was folded")
 	}
 }
