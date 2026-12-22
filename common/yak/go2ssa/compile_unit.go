@@ -22,9 +22,21 @@ func (*SSABuilder) DeferMethodBuildOnLookup() bool { return true }
 // pre-handler. Only the subsequent package-library body build is parallel.
 func (*SSABuilder) SupportsConcurrentUnitPreHandler() bool { return false }
 
+// PlanCompileUnits keeps only the import paths until package ownership has
+// been established. Nothing is cached on the builder across plans.
+func (s *SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []string) ([]*ssa.CompileUnit, []ssa.UnitRef) {
+	imports := make(map[string][]string, len(files))
+	units := partitionGoUnits(fs, files, imports)
+	return units, s.compileUnitDependencies(fs, units, imports)
+}
+
 // PartitionCompileUnits groups Go files by directory, assigning go.mod files to
 // a shared "resource:go.mod" unit so they are excluded from the import-path index.
 func (*SSABuilder) PartitionCompileUnits(fs filesys_interface.FileSystem, files []string) []*ssa.CompileUnit {
+	return partitionGoUnits(fs, files, nil)
+}
+
+func partitionGoUnits(fs filesys_interface.FileSystem, files []string, imports map[string][]string) []*ssa.CompileUnit {
 	sort.Strings(files)
 	units := make(map[string]*ssa.CompileUnit)
 	order := make([]*ssa.CompileUnit, 0)
@@ -56,7 +68,7 @@ func (*SSABuilder) PartitionCompileUnits(fs filesys_interface.FileSystem, files 
 		sort.Strings(unit.Files)
 		if strings.HasPrefix(unit.Key, "dir:") {
 			unit.DeclaredLibrary = true
-			names := goUnitPackageNames(fs, unit.Files)
+			names := readGoUnitHeaders(fs, unit.Files, imports)
 			if len(names) == 1 {
 				unit.LibraryName = names[0]
 			} else if len(names) > 1 {
@@ -82,13 +94,20 @@ func goUnitPackageName(fs filesys_interface.FileSystem, files []string) string {
 // directory. Non-test names sort before "*_test" so the implementation library
 // is built before the external test package that imports it.
 func goUnitPackageNames(fs filesys_interface.FileSystem, files []string) []string {
+	return readGoUnitHeaders(fs, files, nil)
+}
+
+func readGoUnitHeaders(fs filesys_interface.FileSystem, files []string, imports map[string][]string) []string {
 	seen := map[string]struct{}{}
 	var names []string
 	for _, file := range files {
 		if !strings.EqualFold(fs.Ext(file), ".go") {
 			continue
 		}
-		name := scanGoPackageName(ssa.ReadUnitSource(fs, file))
+		name, paths := readGoHeader(fs, file, imports != nil)
+		if imports != nil {
+			imports[file] = paths
+		}
 		if name == "" {
 			continue
 		}
@@ -109,12 +128,28 @@ func goUnitPackageNames(fs filesys_interface.FileSystem, files []string) []strin
 	return names
 }
 
-func scanGoPackageName(src string) string {
-	file, _ := parser.ParseFile(token.NewFileSet(), "", src, parser.PackageClauseOnly|parser.SkipObjectResolution)
-	if file == nil || file.Name == nil || file.Name.Name == "_" {
-		return ""
+func readGoHeader(fs filesys_interface.FileSystem, file string, imports bool) (string, []string) {
+	mode := parser.PackageClauseOnly
+	if imports {
+		mode = parser.ImportsOnly
 	}
-	return file.Name.Name
+	header, _ := parser.ParseFile(token.NewFileSet(), file, ssa.ReadUnitSource(fs, file), mode|parser.SkipObjectResolution)
+	if header == nil {
+		return "", nil
+	}
+	var name string
+	if header.Name != nil && header.Name.Name != "_" {
+		name = header.Name.Name
+	}
+	paths := make([]string, 0, len(header.Imports))
+	for _, imp := range header.Imports {
+		if imp.Path != nil {
+			if raw, err := strconv.Unquote(imp.Path.Value); err == nil && raw != "" {
+				paths = append(paths, raw)
+			}
+		}
+	}
+	return name, paths
 }
 
 // CompileUnitDependencyGraphComplete reports a complete static graph: directory
@@ -124,21 +159,11 @@ func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return true }
 // CompileUnitDependencies extracts Go import edges by resolving each import path
 // against a module-rooted path index built from go.mod files.
 func (s *SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []ssa.UnitRef {
-	for _, u := range units {
-		if u == nil {
-			continue
-		}
-		for _, file := range u.Files {
-			if ssa.UnitBase(fs, file) != "go.mod" {
-				continue
-			}
-			dir := ssa.CleanUnitPath(fs, ssa.UnitDir(fs, file))
-			if ver := parseGoModVersion(ssa.ReadUnitSource(fs, file)); ver != "" {
-				s.recordGoModVersion(dir, ver)
-			}
-		}
-	}
-	lookup, exact := goImportPathIndex(fs, units)
+	return s.compileUnitDependencies(fs, units, nil)
+}
+
+func (s *SSABuilder) compileUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit, imports map[string][]string) []ssa.UnitRef {
+	lookup, exact := s.goImportPathIndex(fs, units)
 	s.indexPackages(units)
 	// A module's last path component (e.g. v2) need not be its package
 	// name. Import aliases affect spelling at the use site, never ownership.
@@ -168,21 +193,11 @@ func (s *SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, un
 			if !strings.EqualFold(fs.Ext(file), ".go") {
 				continue
 			}
-			src := ssa.ReadUnitSource(fs, file)
-			// Read only the import section. Quoted strings in function bodies,
-			// comments and composite literals are not dependencies.
-			header, _ := parser.ParseFile(token.NewFileSet(), file, src, parser.ImportsOnly|parser.SkipObjectResolution)
-			if header == nil {
-				continue
+			paths, ok := imports[file]
+			if !ok {
+				_, paths = readGoHeader(fs, file, true)
 			}
-			for _, imp := range header.Imports {
-				if imp.Path == nil {
-					continue
-				}
-				raw, err := strconv.Unquote(imp.Path.Value)
-				if err != nil || raw == "" {
-					continue
-				}
+			for _, raw := range paths {
 				if to := lookup(unit.Path, raw); to != "" && to != unit.Key {
 					if name := names[to]; sourcePackageName(name) != name {
 						s.unitPackages[unit.Key].addImport(raw, name)
@@ -195,7 +210,7 @@ func (s *SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, un
 	return ssa.DedupeUnitRefs(edges)
 }
 
-func goImportPathIndex(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) (func(string, string) string, map[string]string) {
+func (s *SSABuilder) goImportPathIndex(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) (func(string, string) string, map[string]string) {
 	roots := make(map[string]string)
 	names := make(map[string]bool)
 	for _, u := range units {
@@ -207,7 +222,11 @@ func goImportPathIndex(fs filesys_interface.FileSystem, units []*ssa.CompileUnit
 				continue
 			}
 			dir := ssa.CleanUnitPath(fs, ssa.UnitDir(fs, file))
-			name := modfile.ModulePath([]byte(ssa.ReadUnitSource(fs, file)))
+			src := ssa.ReadUnitSource(fs, file)
+			if ver := parseGoModVersion(src); ver != "" {
+				s.recordGoModVersion(dir, ver)
+			}
+			name := modfile.ModulePath([]byte(src))
 			roots[dir] = name
 			if name != "" {
 				names[name] = true

@@ -321,6 +321,40 @@ func TestCompileUnitPlanTypeScriptRelativeImportTopoOrder(t *testing.T) {
 	require.Equal(t, "dir:src", plan.Order[2][0].Key)
 }
 
+type countingPlanFS struct {
+	filesys_interface.FileSystem
+	reads map[string]int
+}
+
+func (fs *countingPlanFS) ReadFile(file string) ([]byte, error) {
+	fs.reads[file]++
+	return fs.FileSystem.ReadFile(file)
+}
+
+func TestCompileUnitPlanGoReadsHeadersOnce(t *testing.T) {
+	vf := filesys.NewVirtualFs()
+	vf.AddFile("go.mod", "module example.org/app\n\ngo 1.22\n")
+	vf.AddFile("cmd/main.go", "package main\nimport x \"example.org/app/lib\"\n")
+	vf.AddFile("lib/x.go", "package impl\n")
+	vf.AddFile("lib/x_test.go", "package impl_test\n")
+	files := []string{"cmd/main.go", "lib/x_test.go", "go.mod", "lib/x.go"}
+	fs := &countingPlanFS{FileSystem: vf, reads: make(map[string]int)}
+	plan := buildPlanForLanguage(t, ssaconfig.GO, fs, files)
+	require.Equal(t, map[string]int{"cmd/main.go": 1, "lib/x.go": 1, "lib/x_test.go": 1, "go.mod": 1}, fs.reads)
+	require.Equal(t, []string{"impl", "impl_test"}, plan.Units["dir:lib"].LibraryNames)
+	require.Equal(t, []UnitRef{{From: "dir:cmd", To: "dir:lib", Kind: "import", Raw: "example.org/app/lib"}}, plan.Edges)
+	requireUnitBefore(t, plan, "dir:lib", "dir:cmd")
+
+	clear(fs.reads)
+	b := LanguageBuilderCreater[ssaconfig.GO]()
+	ast := buildCompileUnitPlanEdges(b, ssaconfig.GO, fs, files, false)
+	require.Empty(t, ast.Edges)
+	require.Zero(t, fs.reads["go.mod"])
+	require.Equal(t, plan.Units, ast.Units)
+	// Standalone dependency extraction must still work on existing units.
+	require.Equal(t, plan.Edges, b.CompileUnitDependencies(vf, flattenCompileUnits(ast)))
+}
+
 func TestCompileUnitPlanGoModuleImportTopoOrder(t *testing.T) {
 	vf := filesys.NewVirtualFs()
 	vf.AddFile("src/main/go/go.mod", "module github.com/yaklang/yaklang\n\ngo 1.20\n")
