@@ -90,6 +90,9 @@ heap_profile_*.pb.gz
 .cursorrules
 CLAUDE.md
 
+# Local-only lab tools and vulnerable targets
+/scripts/lab-tools/
+
 # local legion node binaries
 /legion-node
 /bin/
