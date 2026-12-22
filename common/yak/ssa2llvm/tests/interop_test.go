@@ -54,6 +54,6 @@ func main() {
 	}
 }
 `
-	output := runBinaryWithEnv(t, code, "main", map[string]string{"GCLOG": "1"}, withDebugRuntimeLib())
+	output := runBinaryWithEnv(t, code, "main", map[string]string{"GCLOG": "1"})
 	require.Contains(t, output, "[Yak GC] Finalizer triggered")
 }

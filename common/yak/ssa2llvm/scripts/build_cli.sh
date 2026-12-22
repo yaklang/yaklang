@@ -27,14 +27,14 @@ fi
 
 cd "${REPO_ROOT}"
 
-# 1. Build the full runtime tier ladder (core/net/staticanalyze) so the
-# compiler can switch archives by the script's yaklib dependencies. The ladder
-# is written to build/tiers; only the last built tier is embedded. By default
-# that is staticanalyze, the fallback that can run every script without the
-# on-disk ladder. Set SSA2LLVM_EMBED_TIER=core (or net) to embed a smaller
-# fallback and ship build/tiers next to the CLI instead.
-echo "[ssa2llvm] building runtime tier ladder..."
-"${SSA2LLVM_DIR}/scripts/build_tiers.sh"
+# 1. Build the embedded runtime tier ladder (core/net/staticanalyze) so the
+# compiler can switch archives by the script's yaklib dependencies. The last
+# built tier (staticanalyze by default) also occupies assets/libyak.a and is
+# the fallback that can run every script. Set SSA2LLVM_EMBED_TIER=core (or net)
+# to use a smaller embedded fallback. No duplicate standalone build/tiers copy
+# is written; invoke build_tiers.sh directly if you need one on disk.
+echo "[ssa2llvm] building embedded runtime tier ladder..."
+"${SSA2LLVM_DIR}/scripts/build_tiers.sh" ""
 
 EMBED_TIER="${SSA2LLVM_EMBED_TIER:-}"
 if [[ -n "${EMBED_TIER}" ]]; then
@@ -42,8 +42,22 @@ if [[ -n "${EMBED_TIER}" ]]; then
     echo "[ssa2llvm] ERROR: unknown SSA2LLVM_EMBED_TIER '${EMBED_TIER}'" >&2
     exit 1
   fi
-  echo "[ssa2llvm] embedding tier '${EMBED_TIER}' (ladder stays in build/tiers)"
+  echo "[ssa2llvm] embedding tier '${EMBED_TIER}' (other tiers stay embedded)"
   SSA2LLVM_TIER="${EMBED_TIER}" bash "${SSA2LLVM_DIR}/scripts/build_yaklib.sh"
+fi
+
+# The fallback archive already lives at assets/libyak.a and is recorded as
+# EmbeddedTier in manifest_generated.go. The copy under assets/tiers is only
+# read for *other* tiers by ReleaseTierTo, so drop the duplicate copy of the
+# fallback to keep every embedded test/CLI binary and artifact ~400 MB smaller.
+ASSETS_DIR="${SSA2LLVM_DIR}/runtime/embed/assets"
+EMBEDDED_TIER="$(sed -n 's/^const EmbeddedTier = "\([^"]*\)"$/\1/p' "${ASSETS_DIR}/manifest_generated.go" | head -n 1)"
+if [[ -n "${EMBEDDED_TIER}" && "${EMBEDDED_TIER}" != "custom" ]]; then
+  DUP_TIER_ARCHIVE="${ASSETS_DIR}/tiers/${EMBEDDED_TIER}/libyak.a"
+  if [[ -f "${DUP_TIER_ARCHIVE}" ]]; then
+    rm "${DUP_TIER_ARCHIVE}"
+    echo "[ssa2llvm] removed duplicate embedded tier archive ${EMBEDDED_TIER}"
+  fi
 fi
 
 # 2. Build the ssa2llvm CLI

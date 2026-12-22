@@ -44,7 +44,7 @@ func TestStdlibCompileFromGomodsrcTree(t *testing.T) {
 	require.NoErrorf(t, err, "gomodsrc failed: %v\n%s", err, out)
 
 	// Provide libgc.a to the runtime_go build (it links with -L${SRCDIR}/libs -lgc).
-	libgcPath, err := findLibgcArchive()
+	libgcPath, err := findLibgcArchive(repoRoot)
 	require.NoError(t, err)
 	gcDstDir := filepath.Join(srcDir, "common", "yak", "ssa2llvm", "runtime", "runtime_go", "libs")
 	require.NoError(t, os.MkdirAll(gcDstDir, 0o755))
@@ -86,7 +86,7 @@ func TestStdlibCompileFromGomodsrcTree(t *testing.T) {
 	require.Equalf(t, 196, exitErr.ExitCode(), "unexpected exit code; output=%q", string(runOut))
 }
 
-func findLibgcArchive() (string, error) {
+func findLibgcArchive(repoRoot string) (string, error) {
 	tools := []string{"cc", "gcc", "clang"}
 	var lastErr error
 	for _, tool := range tools {
@@ -110,6 +110,12 @@ func findLibgcArchive() (string, error) {
 			return path, nil
 		}
 		lastErr = fmt.Errorf("libgc.a not found at %q", path)
+	}
+	// A distro without the static libgc development package can still run this
+	// test against the archive already built into the embedded runtime assets.
+	embedded := filepath.Join(repoRoot, "common", "yak", "ssa2llvm", "runtime", "embed", "assets", "libgc.a")
+	if info, statErr := os.Stat(embedded); statErr == nil && !info.IsDir() && info.Size() > 0 {
+		return embedded, nil
 	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("libgc.a not found")

@@ -169,8 +169,9 @@ and embedded yaklang resources add another ~700 MB before stripping.
 
 - Release builds must use `build_cli.sh`; it passes `-ldflags '-s -w'`.
   A plain `go build` keeps debug info and is about 1.3 GB.
-- To shrink the fallback, set `SSA2LLVM_EMBED_TIER=core` (or `net`). Ship
-  `build/tiers/` next to the binary: the compiler looks in
+- To shrink the fallback, set `SSA2LLVM_EMBED_TIER=core` (or `net`). Run
+  `scripts/build_tiers.sh` to produce `build/tiers/` and ship it next to the
+  binary: the compiler looks in
   `SSA2LLVM_TIER_DIR`, `<exe-dir>/ssa2llvm-tiers/`, and
   `$YAKIT_HOME/ssa2llvm/tiers/`.
 - Without the on-disk ladder, a script that needs a larger module set fails

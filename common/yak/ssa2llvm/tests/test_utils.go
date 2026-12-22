@@ -4,24 +4,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/yak/ssa2llvm/compiler"
 )
-
-var ensureRuntimeOnce sync.Once
-
-func ensureRuntimeArchiveOnce(t *testing.T) {
-	t.Helper()
-	ensureRuntimeOnce.Do(func() {
-		repoRoot := RepoRoot(t)
-		EnsureRuntimeArchive(t, repoRoot)
-	})
-}
 
 func check(t *testing.T, code string, expected interface{}) {
 	t.Helper()
@@ -104,11 +92,10 @@ func checkPrintBinary(t *testing.T, code string, expectedVals ...int64) {
 }
 
 type runBinaryConfig struct {
-	env             map[string]string
-	args            []string
-	compileOpts     []compiler.CompileOption
-	cleanup         []func()
-	useDebugRuntime bool
+	env         map[string]string
+	args        []string
+	compileOpts []compiler.CompileOption
+	cleanup     []func()
 }
 
 type runBinaryOption func(*runBinaryConfig) error
@@ -158,15 +145,6 @@ func withCompileObfuscators(names ...string) runBinaryOption {
 func withArgs(args ...string) runBinaryOption {
 	return func(cfg *runBinaryConfig) error {
 		cfg.args = append(cfg.args, args...)
-		return nil
-	}
-}
-
-// withDebugRuntimeLib links against libyak.debug.a (ssa2llvm_runtime_debug); pair
-// with GCLOG or other diagnostics as needed.
-func withDebugRuntimeLib() runBinaryOption {
-	return func(cfg *runBinaryConfig) error {
-		cfg.useDebugRuntime = true
 		return nil
 	}
 }
@@ -225,13 +203,6 @@ func newRunBinaryConfig(t *testing.T, options ...runBinaryOption) *runBinaryConf
 func compileBinary(t *testing.T, code string, entry string, cfg *runBinaryConfig) (string, func()) {
 	t.Helper()
 
-	repoRoot := RepoRoot(t)
-	if cfg.useDebugRuntime {
-		EnsureDebugRuntimeArchive(t, repoRoot)
-	} else {
-		ensureRuntimeArchiveOnce(t)
-	}
-
 	cleanup := func() {
 		for i := len(cfg.cleanup) - 1; i >= 0; i-- {
 			cfg.cleanup[i]()
@@ -266,10 +237,6 @@ func compileBinary(t *testing.T, code string, entry string, cfg *runBinaryConfig
 		compiler.WithCompileLanguage("yak"),
 		compiler.WithCompileEntryFunction(entry),
 	)
-	if cfg.useDebugRuntime {
-		debugArc := filepath.Join(repoRoot, "common", "yak", "ssa2llvm", "runtime", "libyak.debug.a")
-		options = append(options, compiler.WithCompileRuntimeArchive(debugArc))
-	}
 	options = append(options, cfg.compileOpts...)
 
 	if _, err := compiler.CompileToExecutable(options...); err != nil {
