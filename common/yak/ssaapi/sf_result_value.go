@@ -16,10 +16,18 @@ func (r *SyntaxFlowResult) GetVariableNum() int {
 	if r == nil {
 		return 0
 	}
-	if r.variable != nil {
-		return r.variable.Len()
+	r.cacheMu.RLock()
+	variable := r.variable
+	r.cacheMu.RUnlock()
+	if variable != nil {
+		return variable.Len()
 	}
 	r.GetAllVariable()
+	r.cacheMu.RLock()
+	defer r.cacheMu.RUnlock()
+	if r.variable == nil {
+		return 0
+	}
 	return r.variable.Len()
 }
 
@@ -27,49 +35,66 @@ func (r *SyntaxFlowResult) GetAllVariable() *orderedmap.OrderedMap {
 	if r == nil {
 		return nil
 	}
-	if r.variable != nil {
-		return r.variable
+	r.cacheMu.RLock()
+	variable := r.variable
+	memResult := r.memResult
+	dbResult := r.dbResult
+	r.cacheMu.RUnlock()
+	if variable != nil {
+		return variable
 	}
 
-	r.variable = orderedmap.New()
-	if r.memResult != nil {
-		r.memResult.SymbolTable.ForEach(func(name string, value sfvm.Values) bool {
-			r.variable.Set(name, sfvm.ValuesLen(value))
+	variable = orderedmap.New()
+	var alertVariable []string
+	if memResult != nil {
+		memResult.SymbolTable.ForEach(func(name string, value sfvm.Values) bool {
+			variable.Set(name, sfvm.ValuesLen(value))
 			return true
 		})
-		r.memResult.AlertSymbolTable.ForEach(func(key string, value sfvm.Values) bool {
-			if _, ok := r.memResult.SymbolTable.Get(key); !ok {
+		memResult.AlertSymbolTable.ForEach(func(key string, value sfvm.Values) bool {
+			if _, ok := memResult.SymbolTable.Get(key); !ok {
 				return true
 			}
-			if v, ok := r.variable.Get(key); ok && v.(int) > 0 {
-				r.alertVariable = append(r.alertVariable, key)
+			if v, ok := variable.Get(key); ok && v.(int) > 0 {
+				alertVariable = append(alertVariable, key)
 			}
 			return true
 		})
 	}
 
-	if r.dbResult != nil {
+	if dbResult != nil {
 		res, err := ssadb.GetResultVariableByID(ssadb.GetDB(), r.GetResultID())
 		if err != nil {
 			log.Errorf("err: %v", err)
+			r.publishVariable(variable, alertVariable)
 			return nil
 		}
 		for _, v := range res {
 			if v.Name == "_" {
 				continue
 			}
-			r.variable.Set(v.Name, int(v.ValueNum))
+			variable.Set(v.Name, int(v.ValueNum))
 			if v.HasRisk {
-				r.alertVariable = append(r.alertVariable, v.Name)
+				alertVariable = append(alertVariable, v.Name)
 			}
 		}
-		for _, name := range r.dbResult.UnValueVariable {
-			if _, ok := r.variable.Get(name); !ok {
-				r.variable.Set(name, 0)
+		for _, name := range dbResult.UnValueVariable {
+			if _, ok := variable.Get(name); !ok {
+				variable.Set(name, 0)
 			}
 		}
 	}
 
+	return r.publishVariable(variable, alertVariable)
+}
+
+func (r *SyntaxFlowResult) publishVariable(variable *orderedmap.OrderedMap, alertVariable []string) *orderedmap.OrderedMap {
+	r.cacheMu.Lock()
+	defer r.cacheMu.Unlock()
+	if r.variable == nil {
+		r.variable = variable
+		r.alertVariable = alertVariable
+	}
 	return r.variable
 }
 
@@ -94,10 +119,22 @@ func (r *SyntaxFlowResult) GetValueCount(name string) int {
 		return 0
 	}
 
-	if r.variable == nil {
+	r.cacheMu.RLock()
+	variable := r.variable
+	r.cacheMu.RUnlock()
+	if variable == nil {
 		r.GetAllVariable()
+		r.cacheMu.RLock()
+		variable = r.variable
+		r.cacheMu.RUnlock()
 	}
-	if v, ok := r.variable.Get(name); ok {
+	if variable == nil {
+		if name == "_" {
+			return len(r.GetUnNameValues())
+		}
+		return 0
+	}
+	if v, ok := variable.Get(name); ok {
 		if ret, ok := v.(int); ok {
 			return ret
 		}
@@ -119,24 +156,41 @@ func (r *SyntaxFlowResult) GetValues(name string) Values {
 		return r.GetUnNameValues()
 	}
 	// cache
+	r.cacheMu.RLock()
 	if vs, ok := r.symbol[name]; ok {
+		r.cacheMu.RUnlock()
 		return vs
 	}
+	memResult := r.memResult
+	dbResult := r.dbResult
+	r.cacheMu.RUnlock()
 
+	var vs Values
+	cache := false
 	// memory
-	if r.memResult != nil {
-		if v, ok := r.memResult.SymbolTable.Get(name); ok {
-			vs := FromSFVMValues(v)
-			r.symbol[name] = vs
-			return vs
+	if memResult != nil {
+		if v, ok := memResult.SymbolTable.Get(name); ok {
+			vs = FromSFVMValues(v)
+			cache = true
 		}
 	}
-	if r.dbResult != nil {
-		vs := r.getValueFromDB(name)
-		r.symbol[name] = vs
-		return vs
+	if !cache && dbResult != nil {
+		vs = r.getValueFromDB(name)
+		cache = true
 	}
-	return nil
+	if cache {
+		r.cacheMu.Lock()
+		if r.symbol == nil {
+			r.symbol = make(map[string]Values)
+		}
+		if existing, ok := r.symbol[name]; ok {
+			vs = existing
+		} else {
+			r.symbol[name] = vs
+		}
+		r.cacheMu.Unlock()
+	}
+	return vs
 }
 
 func (r *SyntaxFlowResult) GetValue(name string, index int) (*Value, error) {
@@ -178,10 +232,16 @@ func (r *SyntaxFlowResult) GetAlertVariables() []string {
 	if r == nil {
 		return nil
 	}
-	if r.alertVariable == nil {
+	r.cacheMu.RLock()
+	alertVariable := r.alertVariable
+	r.cacheMu.RUnlock()
+	if alertVariable == nil {
 		r.GetAllVariable()
+		r.cacheMu.RLock()
+		alertVariable = r.alertVariable
+		r.cacheMu.RUnlock()
 	}
-	return r.alertVariable
+	return alertVariable
 }
 
 // UnName value
@@ -189,17 +249,31 @@ func (r *SyntaxFlowResult) GetUnNameValues() Values {
 	if r == nil {
 		return nil
 	}
-	if r.unName != nil {
-		return r.unName
+	r.cacheMu.RLock()
+	unName := r.unName
+	memResult := r.memResult
+	dbResult := r.dbResult
+	r.cacheMu.RUnlock()
+	if unName != nil {
+		return unName
 	}
-	if r.memResult != nil {
+	if memResult != nil {
 		// memory
-		r.unName = FromSFVMValues(r.memResult.UnNameValue)
-	} else if r.dbResult != nil {
+		unName = FromSFVMValues(memResult.UnNameValue)
+	} else if dbResult != nil {
 		// database
-		r.unName = r.getValueFromDB("_")
+		unName = r.getValueFromDB("_")
 	}
-	return r.unName
+	if unName != nil {
+		r.cacheMu.Lock()
+		if r.unName == nil {
+			r.unName = unName
+		} else {
+			unName = r.unName
+		}
+		r.cacheMu.Unlock()
+	}
+	return unName
 }
 
 func (r *SyntaxFlowResult) GetResultSaveKind() ssaconfig.SFResultSaveKind {

@@ -45,7 +45,8 @@ type SyntaxFlowResult struct {
 	//from db
 	rule *schema.SyntaxFlowRule
 	// cache
-	symbol map[string]Values
+	cacheMu sync.RWMutex
+	symbol  map[string]Values
 
 	// variable
 	alertVariable []string
@@ -411,12 +412,11 @@ func (r *SyntaxFlowResult) DetachExecutionGraph() bool {
 		return false
 	}
 	// Build the lazily derived summaries while the symbol table is still here.
-	if r.variable == nil {
-		r.GetAllVariable()
-	}
-	if r.alertVariable == nil {
-		r.GetAlertVariables()
-	}
+	r.GetAllVariable()
+	r.GetAlertVariables()
+
+	r.cacheMu.Lock()
+	defer r.cacheMu.Unlock()
 	// GetValueCount reports this map and GetValues answers from the detached
 	// symbol table, so both must describe the same names. Trim the counts to
 	// the alert variables: a caller never sees a count without values.

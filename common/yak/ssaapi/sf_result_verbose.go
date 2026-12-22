@@ -28,11 +28,8 @@ func (r *SyntaxFlowResult) GetAlertValues() *omap.OrderedMap[string, Values] {
 	if r == nil {
 		return omap.NewOrderedMap(make(map[string]Values))
 	}
-	if r.alertVariable == nil {
-		r.GetAllVariable()
-	}
 	ret := omap.NewOrderedMap(make(map[string]Values))
-	for _, name := range r.alertVariable {
+	for _, name := range r.GetAlertVariables() {
 		if vs := r.GetValues(name); vs != nil && len(vs) > 0 {
 			ret.Set(name, vs)
 		}
