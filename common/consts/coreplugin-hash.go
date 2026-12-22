@@ -5,4 +5,4 @@ package consts
 // ExistedCorePluginEmbedFSHash contains the SHA256 hash of the embedded core plugin filesystem.
 // This hash is used to verify the integrity of core plugins and detect changes in the plugin bundle.
 // The hash is automatically generated during the build process and should not be manually modified.
-const ExistedCorePluginEmbedFSHash string = "0b3874e203e35de966074248a22d8824aee25e94d79e9727ed7c934397298c7e"
+const ExistedCorePluginEmbedFSHash string = "6b2ee55de94c694b8c057686f2b8e5d6f6f6f1fecb3b424c545d1dae242a187c"
