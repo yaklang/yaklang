@@ -31,8 +31,7 @@ func (c ModelEffortCapability) normalized() ModelEffortCapability {
 }
 
 func (c ModelEffortCapability) equal(other ModelEffortCapability) bool {
-	a := c.normalized()
-	b := other.normalized()
+	a, b := c.normalized(), other.normalized()
 	return a.Probed == b.Probed && slices.Equal(a.SupportedEfforts, b.SupportedEfforts)
 }
 
@@ -51,91 +50,84 @@ var (
 // cache. Primarily used in tests.
 func ClearModelEffortCapabilityCache() {
 	modelEffortCacheMu.Lock()
-	defer modelEffortCacheMu.Unlock()
 	modelEffortCache = make(map[effortMemCacheBucketKey]map[string]ModelEffortCapability)
+	modelEffortCacheMu.Unlock()
 }
 
-// ModelEffortConnectionKey hashes the connection attributes that determine
-// which upstream backend and API protocol serve a model. It intentionally
-// excludes desired reasoning/sampling parameters (ReasoningEffort, Temperature,
-// MaxTokens, etc.) so changing a user's chosen effort level reuses the same
-// capability bucket.
+// ModelEffortConnectionKey hashes the canonicalized upstream connection
+// identity. Equivalent Domain-only and migrated BaseURL forms, empty vs
+// "chat_completions" APIType, trailing slashes, and header-name casing all
+// resolve to the same bucket, while desired reasoning/sampling parameters are
+// excluded so changing effort levels reuses the stored capability record.
 func ModelEffortConnectionKey(provider *ypb.ThirdPartyApplicationConfig) string {
 	if provider == nil {
 		return ""
 	}
-	headers := aispec.ExtraHeadersToMap(provider.GetHeaders())
-	if len(headers) == 0 {
-		headers = nil
+	typ := strings.ToLower(strings.TrimSpace(provider.GetType()))
+	if typ == "" {
+		return ""
 	}
-	connection, _ := json.Marshal(struct {
-		Type, APIKey, APIType, Domain, BaseURL, Endpoint, Proxy, Script string
-		EnableEndpoint, NoHTTPS                                         bool
-		Headers                                                         map[string]string
-	}{
-		Type:           strings.TrimSpace(provider.GetType()),
-		APIKey:         provider.GetAPIKey(),
-		APIType:        strings.TrimSpace(provider.GetAPIType()),
-		Domain:         strings.TrimSpace(provider.GetDomain()),
+	if typ == "yak-script" {
+		raw, _ := json.Marshal(struct{ Type, Script string }{typ, provider.GetScript()})
+		return fmt.Sprintf("ai-model-efforts:%x", sha256.Sum256(raw))
+	}
+
+	apiType := strings.ToLower(strings.TrimSpace(provider.GetAPIType()))
+	if apiType == "" {
+		apiType = "chat_completions"
+	}
+	rootURL, defaultURI := aiProviderDefaultEndpoint(typ)
+	resolvedTarget := strings.TrimRight(strings.TrimSpace(aispec.GetBaseURLFromConfig(&aispec.AIConfig{
+		Type:           typ,
 		BaseURL:        strings.TrimSpace(provider.GetBaseURL()),
 		Endpoint:       strings.TrimSpace(provider.GetEndpoint()),
-		Proxy:          strings.TrimSpace(provider.GetProxy()),
-		Script:         provider.GetScript(),
 		EnableEndpoint: provider.GetEnableEndpoint(),
-		NoHTTPS:        provider.GetNoHttps(),
-		Headers:        headers,
+		Domain:         strings.TrimSpace(provider.GetDomain()),
+		NoHttps:        provider.GetNoHttps(),
+		APIType:        apiType,
+	}, rootURL, defaultURI)), "/")
+
+	var headers map[string]string
+	for _, h := range provider.GetHeaders() {
+		if k := strings.ToLower(strings.TrimSpace(h.GetKey())); k != "" {
+			if headers == nil {
+				headers = make(map[string]string, len(provider.GetHeaders()))
+			}
+			headers[k] = h.GetValue()
+		}
+	}
+
+	connection, _ := json.Marshal(struct {
+		Type, TargetURL, APIType, APIKey, Proxy string
+		Headers                                 map[string]string
+	}{
+		Type:      typ,
+		TargetURL: resolvedTarget,
+		APIType:   apiType,
+		APIKey:    provider.GetAPIKey(),
+		Proxy:     strings.TrimSpace(provider.GetProxy()),
+		Headers:   headers,
 	})
 	return fmt.Sprintf("ai-model-efforts:%x", sha256.Sum256(connection))
 }
 
-func setEffortMemCacheBucket(db *gorm.DB, key string, bucket map[string]ModelEffortCapability) {
+func storeEffortMemCache(db *gorm.DB, key string, bucket map[string]ModelEffortCapability, merge bool) {
 	if key == "" {
 		return
 	}
-	cloned := make(map[string]ModelEffortCapability, len(bucket))
+	bk := effortMemCacheBucketKey{db: db, connectionKey: key}
+	modelEffortCacheMu.Lock()
+	dst := modelEffortCache[bk]
+	if !merge || dst == nil {
+		dst = make(map[string]ModelEffortCapability, len(bucket))
+	}
 	for name, capVal := range bucket {
 		if capVal.Probed {
-			cloned[name] = capVal.normalized()
+			dst[name] = capVal.normalized()
 		}
 	}
-	modelEffortCacheMu.Lock()
-	modelEffortCache[effortMemCacheBucketKey{db: db, connectionKey: key}] = cloned
+	modelEffortCache[bk] = dst
 	modelEffortCacheMu.Unlock()
-}
-
-func setEffortMemCacheEntry(db *gorm.DB, key, modelName string, capVal ModelEffortCapability) {
-	if key == "" || modelName == "" || !capVal.Probed {
-		return
-	}
-	bk := effortMemCacheBucketKey{db: db, connectionKey: key}
-	norm := capVal.normalized()
-	modelEffortCacheMu.Lock()
-	bucket := modelEffortCache[bk]
-	if bucket == nil {
-		bucket = make(map[string]ModelEffortCapability)
-		modelEffortCache[bk] = bucket
-	}
-	bucket[modelName] = norm
-	modelEffortCacheMu.Unlock()
-}
-
-func getEffortMemCacheEntry(db *gorm.DB, key, modelName string) (ModelEffortCapability, bool) {
-	if key == "" || modelName == "" {
-		return ModelEffortCapability{}, false
-	}
-	bk := effortMemCacheBucketKey{db: db, connectionKey: key}
-	modelEffortCacheMu.RLock()
-	bucket, bucketLoaded := modelEffortCache[bk]
-	if !bucketLoaded {
-		modelEffortCacheMu.RUnlock()
-		return ModelEffortCapability{}, false
-	}
-	capVal, ok := bucket[modelName]
-	modelEffortCacheMu.RUnlock()
-	if !ok || !capVal.Probed {
-		return ModelEffortCapability{}, false
-	}
-	return capVal.normalized(), true
 }
 
 func readModelEfforts(db *gorm.DB, key string) (map[string]ModelEffortCapability, error) {
@@ -153,7 +145,7 @@ func readModelEfforts(db *gorm.DB, key string) (map[string]ModelEffortCapability
 	if err != nil {
 		return nil, fmt.Errorf("decode model effort storage: %w", err)
 	}
-	capabilities := make(map[string]ModelEffortCapability)
+	var capabilities map[string]ModelEffortCapability
 	if err := json.Unmarshal([]byte(raw), &capabilities); err != nil {
 		return nil, fmt.Errorf("decode model effort capabilities: %w", err)
 	}
@@ -175,10 +167,18 @@ func GetModelEffortCapability(db *gorm.DB, provider *ypb.ThirdPartyApplicationCo
 		return nil, false
 	}
 
-	if cached, ok := getEffortMemCacheEntry(db, key, modelName); ok {
-		return &cached, true
+	bk := effortMemCacheBucketKey{db: db, connectionKey: key}
+	modelEffortCacheMu.RLock()
+	bucket, loaded := modelEffortCache[bk]
+	capVal, ok := bucket[modelName]
+	modelEffortCacheMu.RUnlock()
+	if loaded {
+		if !ok || !capVal.Probed {
+			return nil, false
+		}
+		norm := capVal.normalized()
+		return &norm, true
 	}
-
 	if db == nil {
 		return nil, false
 	}
@@ -187,8 +187,8 @@ func GetModelEffortCapability(db *gorm.DB, provider *ypb.ThirdPartyApplicationCo
 	if err != nil {
 		return nil, false
 	}
-	setEffortMemCacheBucket(db, key, capabilities)
-	capVal, ok := capabilities[modelName]
+	storeEffortMemCache(db, key, capabilities, false)
+	capVal, ok = capabilities[modelName]
 	if !ok || !capVal.Probed {
 		return nil, false
 	}
@@ -197,22 +197,19 @@ func GetModelEffortCapability(db *gorm.DB, provider *ypb.ThirdPartyApplicationCo
 }
 
 // SaveModelEffortCapability persists a probed reasoning effort capability for
-// (provider connection, modelName) into the DB connection bucket
-// (ai-model-efforts:<sha256>) and the in-memory mirror cache.
+// (provider connection, modelName) into GeneralStorage and the memory cache.
 func SaveModelEffortCapability(db *gorm.DB, provider *ypb.ThirdPartyApplicationConfig, modelName string, supportedEfforts []string) error {
 	modelName = strings.TrimSpace(modelName)
 	key := ModelEffortConnectionKey(provider)
 	if key == "" || modelName == "" {
 		return nil
 	}
-
 	capVal := ModelEffortCapability{
 		Probed:           true,
 		SupportedEfforts: aispec.NormalizeSupportedEfforts(supportedEfforts),
 	}
-
 	if db == nil {
-		setEffortMemCacheEntry(nil, key, modelName, capVal)
+		storeEffortMemCache(nil, key, map[string]ModelEffortCapability{modelName: capVal}, true)
 		return nil
 	}
 
@@ -242,6 +239,6 @@ func SaveModelEffortCapability(db *gorm.DB, provider *ypb.ThirdPartyApplicationC
 	if err := tx.Commit().Error; err != nil {
 		return err
 	}
-	setEffortMemCacheBucket(db, key, capabilities)
+	storeEffortMemCache(db, key, capabilities, false)
 	return nil
 }

@@ -74,6 +74,10 @@ type AIConfig struct {
 	// DisableGlobalRetry skips global RetryForever loops for this call (used by
 	// capability probes so an HTTP 400 or unreachable probe does not block forever).
 	DisableGlobalRetry bool
+	// YieldOnClientError lets RetryForever return HTTP 400/422 immediately so an
+	// outer capability-negotiation layer (such as LiteCall) can downgrade parameters,
+	// while still retrying 408/429/5xx and transport errors.
+	YieldOnClientError bool
 	// DisableStream forces the upstream request to use non-streaming mode
 	// even if the caller originally requested streaming. The response
 	// callbacks (StreamHandler etc.) still fire with the full payload,
@@ -829,6 +833,12 @@ func WithDisableProviderFallback(disable bool) AIConfigOption {
 func WithDisableGlobalRetry(disable bool) AIConfigOption {
 	return func(config *AIConfig) {
 		config.DisableGlobalRetry = disable
+	}
+}
+
+func WithYieldOnClientError(yield bool) AIConfigOption {
+	return func(config *AIConfig) {
+		config.YieldOnClientError = yield
 	}
 }
 
