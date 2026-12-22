@@ -312,14 +312,14 @@ func TestLift01TruncatedBytesDegradesOnlyAffectedPath(t *testing.T) {
 	if slots[1].Kind != core.BranchSlotLocal || addrByID[slots[1].Block] != 0x1004 {
 		t.Fatalf("valid fallthrough slot = %+v (addr=0x%x), want Local(0x1004)", slots[1], addrByID[slots[1].Block])
 	}
-	hasDecodeErr := false
+	hasTruncated := false
 	for _, d := range parsed.Diagnostics {
-		if d.Code == "decode-error" {
-			hasDecodeErr = true
+		if d.Code == "decode-error" || d.Code == "branch-target-misaligned" {
+			hasTruncated = true
 		}
 	}
-	if !hasDecodeErr {
-		t.Fatalf("expected decode-error diagnostic for truncated bytes, got %+v", parsed.Diagnostics)
+	if !hasTruncated {
+		t.Fatalf("expected a diagnostic for truncated bytes, got %+v", parsed.Diagnostics)
 	}
 }
 

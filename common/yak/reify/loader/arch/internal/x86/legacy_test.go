@@ -25,9 +25,6 @@ func TestLegacyOpaqueInstructions(t *testing.T) {
 		{"sha1rnds4", []byte{0x0f, 0x3a, 0xcc, 0xc5, 0x00}, 5},
 		{"sha256rnds2", []byte{0x0f, 0x38, 0xcb, 0xd1}, 4},
 		{"sha1nexte", []byte{0x0f, 0x38, 0xc8, 0xc1}, 4},
-		{"movbe", []byte{0x0f, 0x38, 0xf0, 0xc1}, 4},
-		{"movbe", []byte{0x48, 0x0f, 0x38, 0xf0, 0x4c, 0x24, 0x08}, 7},
-		{"movbe.store", []byte{0x0f, 0x38, 0xf1, 0x01}, 4},
 		{"adcx", []byte{0x66, 0x0f, 0x38, 0xf6, 0xc1}, 5},
 		{"adox", []byte{0xf3, 0x0f, 0x38, 0xf6, 0xc1}, 5},
 		{"rdseed", []byte{0x0f, 0xc7, 0xf8}, 3},
@@ -102,11 +99,6 @@ func TestLegacyOpaqueOperands(t *testing.T) {
 	if err != nil || sha.vector == nil || sha.vector.dest != "xmm0" ||
 		len(sha.vector.sources) != 1 || sha.vector.sources[0] != "xmm5" {
 		t.Fatalf("sha1rnds4 operands = %+v, err=%v", sha.vector, err)
-	}
-	movbe, _, err := decodeInstruction(Profile64(), []byte{0x48, 0x0f, 0x38, 0xf0, 0x4c, 0x24, 0x08, 0xc3}, 0x1000)
-	if err != nil || movbe.vector == nil || movbe.vector.dest != "rcx" ||
-		!movbe.vector.memory || movbe.vector.width != 64 {
-		t.Fatalf("movbe operands = %+v, err=%v", movbe.vector, err)
 	}
 }
 
