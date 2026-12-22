@@ -660,6 +660,18 @@ func TestPerf02SimplifyPhisPositiveAndNegative(t *testing.T) {
 		if st.Rejected["type-mismatch"] == 0 {
 			t.Fatalf("expected type-mismatch rejection, got %+v", st.Rejected)
 		}
+
+		// A type-compatible merge must still preserve a memory read.
+		pWidth.SetType(param.GetType())
+		conv.memoryReadIDs = map[int64]bool{param.GetId(): true}
+		if st := conv.simplifyFunctionPhis(f); st.Rejected["protected-seed"] == 0 || len(pWidth.Edge) != 2 {
+			t.Fatalf("lost protected memory read: %+v", st)
+		}
+		conv.memoryReadIDs = nil
+		conv.scalarMemReadIDs = map[int64]bool{pWidth.GetId(): true}
+		if st := conv.simplifyFunctionPhis(f); st.Candidates != 1 || len(pWidth.Edge) != 2 {
+			t.Fatalf("scalar read became a simplification candidate: %+v", st)
+		}
 	})
 }
 
