@@ -24,15 +24,18 @@ func RemoveStackFrame(function *core.Function, facts core.ArchFacts) int {
 	if len(removed) == 0 {
 		return 0
 	}
-	before := countFrameInstructions(function)
+	// A lifter can share instruction storage between blocks. Never mark
+	// removed instructions in place: another block can still use them.
+	counts := make([]int, len(function.Blocks))
 	for ref := range removed {
-		if ref.block >= 0 && ref.block < len(function.Blocks) && ref.index >= 0 && ref.index < len(function.Blocks[ref.block].Instructions) {
-			function.Blocks[ref.block].Instructions[ref.index].Effects |= core.EffectFrameRestore
-		}
+		counts[ref.block]++
 	}
 	for blockIndex := range function.Blocks {
+		if counts[blockIndex] == 0 {
+			continue
+		}
 		block := &function.Blocks[blockIndex]
-		instructions := make([]core.Instruction, 0, len(block.Instructions))
+		instructions := make([]core.Instruction, 0, len(block.Instructions)-counts[blockIndex])
 		for index, instruction := range block.Instructions {
 			if removed[instructionRef{block: blockIndex, index: index}] {
 				continue
@@ -41,7 +44,7 @@ func RemoveStackFrame(function *core.Function, facts core.ArchFacts) int {
 		}
 		block.Instructions = instructions
 	}
-	return before - countFrameInstructions(function)
+	return len(removed)
 }
 
 type frameGroup struct {
