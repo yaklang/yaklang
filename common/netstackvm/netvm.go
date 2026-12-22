@@ -141,6 +141,16 @@ func NewSystemNetStackVM(opts ...Option) (*NetStackVirtualMachine, error) {
 			continue
 		}
 
+		// Interfaces using the inherited-IP path require an existing IPv4
+		// address. In all-device mode, transient veth interfaces are common on
+		// Linux and have no IPv4 address yet; skip them quietly instead of
+		// creating a PCAP endpoint and failing with "ip address not set".
+		requiresInheritedIPv4 := selectDevice != nic.Name || config.ForceSystemNetStack || config.pcapReadOnly
+		if requiresInheritedIPv4 && !interfaceHasIPv4(&nic) {
+			log.Debugf("skip nic[%s]: no IPv4 address to inherit", nic.Name)
+			continue
+		}
+
 		vm, err := NewNetStackVirtualMachineEntry(append(append([]Option(nil), opts...), WithPcapDevice(nic.Name), WithNetStack(s), WithPCAPReadOnly(config.pcapReadOnly || config.ForceSystemNetStack))...)
 		if err != nil {
 			log.Errorf("failed to build netStackVM: %v", err)
@@ -152,15 +162,18 @@ func NewSystemNetStackVM(opts ...Option) (*NetStackVirtualMachine, error) {
 				err = vm.InheritPcapInterfaceConfig()
 				if err != nil {
 					log.Errorf("nic[%s] failed to inherit public config: %v", nic.Name, err)
+					_ = vm.Close()
 					continue
 				}
 			} else {
 				if err := vm.StartDHCP(); err != nil {
 					log.Errorf("StartDHCP failed: %v", err)
+					_ = vm.Close()
 					continue
 				}
 				if err := vm.WaitDHCPFinished(context.Background()); err != nil {
 					log.Errorf("Wait DHCP finished failed: %v", err)
+					_ = vm.Close()
 					continue
 				}
 			}
@@ -169,11 +182,13 @@ func NewSystemNetStackVM(opts ...Option) (*NetStackVirtualMachine, error) {
 			err = vm.InheritPcapInterfaceIP()
 			if err != nil {
 				log.Errorf("nic[%s] failed to inherit ip: %v", nic.Name, err)
+				_ = vm.Close()
 				continue
 			}
 			err = vm.InheritPcapInterfaceNeighborRoute()
 			if err != nil {
 				log.Errorf("nic[%s] failed to inherit route: %v", nic.Name, err)
+				_ = vm.Close()
 				continue
 			}
 		}

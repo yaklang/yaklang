@@ -25,4 +25,5 @@ var FuzzxExports = map[string]interface{}{
 	"connPool":           mutate.WithPoolOpt_UseConnPool,
 	"delay":              mutate.WithPoolOPt_DelaySeconds,
 	"namingContext":      mutate.WithPoolOpt_NamingContext,
+	"randomJA3":          mutate.WithPoolOpt_RandomJA3,
 }

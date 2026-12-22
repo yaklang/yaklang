@@ -744,4 +744,5 @@ var FuzzExports = map[string]interface{}{
 	"WithNamingContext":   mutate.WithPoolOpt_NamingContext,
 	"WithConcurrentLimit": mutate.WithPoolOpt_Concurrent,
 	"WithTimeOut":         mutate.WithPoolOpt_Timeout,
+	"randomJA3":           mutate.WithPoolOpt_RandomJA3,
 }

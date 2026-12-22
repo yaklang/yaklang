@@ -7,16 +7,48 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/yaklang/yaklang/common/log"
 )
+
+const maxCompiledRegexpCacheSize = 4096
+
+type compiledRegexpEntry struct {
+	re  *regexp.Regexp
+	err error
+}
+
+var compiledRegexpCache sync.Map
+var compiledRegexpCacheSize atomic.Int64
+
+// getCompiledRegexp caches compiled expressions used by repeated request
+// filtering. The cache is bounded so user-controlled filter inputs cannot grow
+// memory without limit.
+func getCompiledRegexp(pattern string) (*regexp.Regexp, error) {
+	if v, ok := compiledRegexpCache.Load(pattern); ok {
+		entry := v.(compiledRegexpEntry)
+		return entry.re, entry.err
+	}
+	re, err := regexp.Compile(pattern)
+	if compiledRegexpCacheSize.Load() >= maxCompiledRegexpCacheSize {
+		return re, err
+	}
+	entry := compiledRegexpEntry{re: re, err: err}
+	actual, loaded := compiledRegexpCache.LoadOrStore(pattern, entry)
+	if !loaded {
+		compiledRegexpCacheSize.Add(1)
+	}
+	actualEntry := actual.(compiledRegexpEntry)
+	return actualEntry.re, actualEntry.err
+}
 
 func IncludeExcludeChecker(includes, excludes []string, target string) (passed bool) {
 	excludes = StringArrayFilterEmpty(excludes)
 	includes = StringArrayFilterEmpty(includes)
 
 	for _, exclude := range excludes {
-		if match, err := regexp.MatchString(exclude, target); err == nil && match {
+		if match, err := getCompiledRegexp(exclude); err == nil && match.MatchString(target) {
 			return false
 		}
 		if StringGlobContains(exclude, target) {
@@ -32,7 +64,7 @@ func IncludeExcludeChecker(includes, excludes []string, target string) (passed b
 	}
 
 	for _, include := range includes {
-		if match, err := regexp.MatchString(include, target); err == nil && match {
+		if match, err := getCompiledRegexp(include); err == nil && match.MatchString(target) {
 			return true
 		}
 		if StringGlobContains(include, target) {
@@ -67,6 +99,7 @@ type httpPacketFilterCondition struct {
 	Op1    string
 	Op2    string
 	Action httpFilterAction
+	regex  *regexp.Regexp
 }
 
 func (h *httpPacketFilterCondition) Name() string {
@@ -80,37 +113,34 @@ func (h *httpPacketFilterCondition) IsAllowed(req *http.Request, rsp *http.Respo
 	var matched bool
 
 	if req != nil {
-		var (
-			err      error
-			op1, op2 string
-		)
 		switch h.Type {
 		case httpFilter_RequestPath:
-			matched, err = regexp.MatchString(h.Op1, req.RequestURI)
-			op1 = h.Op1
-			op2 = req.RequestURI
+			if h.regex != nil {
+				matched = h.regex.MatchString(req.RequestURI)
+			}
 		case httpFilter_RequestRaw:
 			raw, _ := DumpHTTPRequest(req, true)
-			matched, err = regexp.Match(h.Op1, raw)
-			op1 = h.Op1
-			op2 = EscapeInvalidUTF8Byte(raw)
+			if h.regex != nil {
+				matched = h.regex.Match(raw)
+			}
 		case httpFilter_RequestHeader:
-			matched, err = regexp.MatchString(h.Op2, req.Header.Get(h.Op1))
-			op1 = h.Op1
-			op2 = h.Op2
-		}
-		if err != nil {
-			log.Errorf("regexp[%v] failed: op1: %v op2: %v", h.Type, op1, op2)
+			if h.regex != nil {
+				matched = h.regex.MatchString(req.Header.Get(h.Op1))
+			}
 		}
 	}
 
 	if rsp != nil {
 		switch h.Type {
 		case httpFilter_ResponseHeader:
-			matched, _ = regexp.MatchString(h.Op2, rsp.Header.Get(h.Op1))
+			if h.regex != nil {
+				matched = h.regex.MatchString(rsp.Header.Get(h.Op1))
+			}
 		case httpFilter_ResponseRaw:
 			raw, _ := DumpHTTPResponse(rsp, true)
-			matched, _ = regexp.Match(h.Op1, raw)
+			if h.regex != nil {
+				matched = h.regex.Match(raw)
+			}
 		}
 	}
 
@@ -152,11 +182,20 @@ func (h *HTTPPacketFilter) IsAllowed(req *http.Request, rsp *http.Response) bool
 }
 
 func (h *HTTPPacketFilter) addFilter(t httpPacketFilterCondType, op1, op2 string, action httpFilterAction) {
+	pattern := op1
+	if t == httpFilter_RequestHeader || t == httpFilter_ResponseHeader {
+		pattern = op2
+	}
 	cond := &httpPacketFilterCondition{
 		Type:   t,
 		Op1:    op1,
 		Op2:    op2,
 		Action: action,
+	}
+	if re, err := regexp.Compile(pattern); err != nil {
+		log.Errorf("compile http filter regexp[%v] failed: pattern: %v, err: %v", t, pattern, err)
+	} else {
+		cond.regex = re
 	}
 	h.conds.Store(cond.Name(), cond)
 }

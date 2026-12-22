@@ -130,12 +130,162 @@ func (v *YakVariables) SetNucleiDSL(key string, value any) {
 	v.SetAsNucleiTags(key, value)
 }
 
+func isVariableIdentChar(b byte) bool {
+	return b == '_' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+// expressionReferencesKey reports whether expression references key as a whole
+// identifier. This covers both nuclei {{key}} / {{params(key)}} style tags and
+// fuzztag expressions without treating "data_0" as a reference to "data".
+func expressionReferencesKey(expression, key string) bool {
+	if expression == "" || key == "" {
+		return false
+	}
+	for start := 0; start < len(expression); {
+		idx := strings.Index(expression[start:], key)
+		if idx < 0 {
+			return false
+		}
+		idx += start
+		end := idx + len(key)
+		beforeOK := idx == 0 || !isVariableIdentChar(expression[idx-1])
+		afterOK := end == len(expression) || !isVariableIdentChar(expression[end])
+		if beforeOK && afterOK {
+			return true
+		}
+		start = idx + 1
+	}
+	return false
+}
+
+func (v *YakVariables) expressionReferencesAny(expression string, keys map[string]struct{}) bool {
+	for key := range keys {
+		if expressionReferencesKey(expression, key) {
+			return true
+		}
+	}
+	return false
+}
+
+// invalidateExprCacheLocked removes cached values for changedKey and every
+// cached expression that depends on it, including transitive dependencies.
+// A variable such as payload1: "@fuzztag{{params(data_0)}}" must be
+// recomputed after an extractor sets data_0.
+func (v *YakVariables) invalidateExprCacheLocked(changedKey string) {
+	invalidated := map[string]struct{}{changedKey: {}}
+
+	for {
+		added := false
+		for cachedKey := range v.exprKeyCache {
+			if _, ok := invalidated[cachedKey]; ok {
+				continue
+			}
+			varData, ok := v.raw.Get(cachedKey)
+			if !ok {
+				invalidated[cachedKey] = struct{}{}
+				added = true
+				continue
+			}
+			varObj, ok := varData.(*Var)
+			if !ok || varObj.Type == RawType {
+				continue
+			}
+			if v.expressionReferencesAny(codec.AnyToString(varObj.Data), invalidated) {
+				invalidated[cachedKey] = struct{}{}
+				added = true
+			}
+		}
+		if !added {
+			break
+		}
+	}
+
+	for key := range invalidated {
+		delete(v.exprKeyCache, key)
+		delete(v.exprCache, key)
+	}
+}
+
+func (v *YakVariables) orderedKeysLocked() []string {
+	keys := v.raw.Keys()
+	if len(keys) <= 1 {
+		return keys
+	}
+
+	known := make(map[string]struct{}, len(keys))
+	for _, key := range keys {
+		known[key] = struct{}{}
+	}
+
+	dependencies := make(map[string]map[string]struct{}, len(keys))
+	dependents := make(map[string][]string, len(keys))
+	indegree := make(map[string]int, len(keys))
+
+	for _, key := range keys {
+		raw, ok := v.raw.Get(key)
+		if !ok {
+			continue
+		}
+		varObj, ok := raw.(*Var)
+		if !ok || varObj.Type == RawType {
+			continue
+		}
+		expression := codec.AnyToString(varObj.Data)
+		for candidate := range known {
+			if candidate == key {
+				continue
+			}
+			if !expressionReferencesKey(expression, candidate) {
+				continue
+			}
+			if dependencies[key] == nil {
+				dependencies[key] = make(map[string]struct{})
+			}
+			if _, exists := dependencies[key][candidate]; exists {
+				continue
+			}
+			dependencies[key][candidate] = struct{}{}
+			dependents[candidate] = append(dependents[candidate], key)
+			indegree[key]++
+		}
+	}
+
+	ordered := make([]string, 0, len(keys))
+	queued := make(map[string]struct{}, len(keys))
+	queue := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if indegree[key] == 0 {
+			queue = append(queue, key)
+			queued[key] = struct{}{}
+		}
+	}
+	for len(queue) > 0 {
+		key := queue[0]
+		queue = queue[1:]
+		ordered = append(ordered, key)
+		for _, dependent := range dependents[key] {
+			indegree[dependent]--
+			if indegree[dependent] == 0 {
+				if _, ok := queued[dependent]; !ok {
+					queue = append(queue, dependent)
+					queued[dependent] = struct{}{}
+				}
+			}
+		}
+	}
+	// Cyclic references are kept in insertion order, matching the previous
+	// best-effort behavior instead of dropping variables.
+	for _, key := range keys {
+		if _, ok := queued[key]; !ok {
+			ordered = append(ordered, key)
+		}
+	}
+	return ordered
+}
+
 func (v *YakVariables) set(key string, value *Var) {
 	v.raw.Set(key, value)
-	// remove cache key if exists, so value should be re-calculate
-	if _, ok := v.exprKeyCache[key]; ok {
-		delete(v.exprKeyCache, key)
-	}
+	v.invalidateExprCacheLocked(key)
 }
 
 func (v *YakVariables) isCacheKey(key string) bool {
@@ -238,27 +388,31 @@ func (v *YakVariables) ToMap() map[string]any {
 			return nil, errors.New("unsupported var type")
 		}
 	}
-	v.raw.ForEach(func(key string, iValue any) {
+	for _, key := range v.orderedKeysLocked() {
+		iValue, ok := v.raw.Get(key)
+		if !ok {
+			continue
+		}
 		value, ok := iValue.(*Var)
 		if !ok {
 			log.Errorf("BUG: nuclei variables not *Vars, but %T", iValue)
-			return
+			continue
 		}
 
 		if v.isCacheKey(key) {
 			res[key] = v.exprCache[key]
-			return
+			continue
 		}
 		val, err := getVar(value)
 		if err != nil {
 			log.Error(err)
-			return
+			continue
 		}
 
 		res[key] = val
 		v.exprCache[key] = val
 		v.exprKeyCache[key] = struct{}{}
-	})
+	}
 
 	return res
 }

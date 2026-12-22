@@ -1,14 +1,16 @@
 package yaklib
 
 import (
+	"github.com/yaklang/yaklang/common/netx"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/dnsutil"
 	"time"
 )
 
 type _dnsConfig struct {
-	timeout    time.Duration
-	dnsServers []string
+	timeout      time.Duration
+	dnsServers   []string
+	disableCache bool
 }
 
 type _dnsConfigOpt func(c *_dnsConfig)
@@ -29,6 +31,25 @@ type _dnsConfigOpt func(c *_dnsConfig)
 func _dnsConfigOpt_WithTimeout(d float64) _dnsConfigOpt {
 	return func(c *_dnsConfig) {
 		c.timeout = utils.FloatSecondDuration(d)
+	}
+}
+
+// cache 是一个 DNS 查询配置选项，用于控制是否使用 DNS 查询缓存
+// 参数:
+//   - useCache: 是否使用缓存，默认为 true；设置为 false 时每次查询都会绕过已有缓存
+//
+// 返回值:
+//   - 一个 DNS 查询配置选项，作为可变参数传入查询函数
+//
+// Example:
+// ```
+// // 禁用缓存查询全部 A 记录，此处仅作示意
+// ips = dns.QueryIPAll("www.example.com", dns.cache(false))
+// println(ips)
+// ```
+func _dnsConfigOpt_WithCache(useCache bool) _dnsConfigOpt {
+	return func(c *_dnsConfig) {
+		c.disableCache = !useCache
 	}
 }
 
@@ -74,7 +95,7 @@ func _dnsQueryIP(target string, opts ..._dnsConfigOpt) string {
 		o(config)
 	}
 
-	return dnsutil.QueryIP(target, config.timeout, config.dnsServers)
+	return dnsutil.QueryIP(target, config.timeout, config.dnsServers, netx.WithDNSNoCache(config.disableCache))
 }
 
 // QueryIPAll 查询目标域名的全部 A 记录，返回所有解析到的 IPv4 地址
@@ -100,7 +121,7 @@ func _dnsQueryIPAll(target string, opts ..._dnsConfigOpt) []string {
 		o(config)
 	}
 
-	return dnsutil.QueryIPAll(target, config.timeout, config.dnsServers)
+	return dnsutil.QueryIPAll(target, config.timeout, config.dnsServers, netx.WithDNSNoCache(config.disableCache))
 }
 
 // QueryNS 查询目标域名的 NS（权威域名服务器）记录
@@ -191,4 +212,5 @@ var DnsExports = map[string]interface{}{
 
 	"timeout":    _dnsConfigOpt_WithTimeout,
 	"dnsServers": _dnsConfigOpt_WithDNSServers,
+	"cache":      _dnsConfigOpt_WithCache,
 }

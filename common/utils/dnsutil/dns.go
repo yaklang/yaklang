@@ -84,12 +84,18 @@ func QueryNSEx(client *dns.Client, ctx context.Context, target string, servers [
 	return nil, errors.Errorf("cannot query ns record for %s", target)
 }
 
-func QueryIPAll(target string, timeout time.Duration, dnsServers []string) []string {
-	return netx.LookupAll(target, netx.WithTimeout(timeout), netx.WithDNSServers(dnsServers...))
+func QueryIPAll(target string, timeout time.Duration, dnsServers []string, opts ...netx.DNSOption) []string {
+	options := make([]netx.DNSOption, 0, 2+len(opts))
+	options = append(options, netx.WithTimeout(timeout), netx.WithDNSServers(dnsServers...))
+	options = append(options, opts...)
+	return netx.LookupAll(target, options...)
 }
 
-func QueryIP(target string, timeout time.Duration, dnsServers []string) string {
-	return netx.LookupFirst(target, netx.WithTimeout(timeout), netx.WithDNSServers(dnsServers...))
+func QueryIP(target string, timeout time.Duration, dnsServers []string, opts ...netx.DNSOption) string {
+	options := make([]netx.DNSOption, 0, 2+len(opts))
+	options = append(options, netx.WithTimeout(timeout), netx.WithDNSServers(dnsServers...))
+	options = append(options, opts...)
+	return netx.LookupFirst(target, options...)
 }
 
 func QueryTxt(target string, timeout time.Duration, nameServers []string) []string {
