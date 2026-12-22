@@ -1561,7 +1561,6 @@ func (c *Compiler) buildFoldedMemberWrites(fn *ssa.Function) {
 		return
 	}
 	c.function.foldedMemberWrites = make(map[int64][]foldedMemberWrite)
-	c.function.foldedMemberWritesDone = true
 	for _, blockID := range collectFunctionBlockIDs(fn) {
 		val, ok := fn.GetValueById(blockID)
 		if !ok {
@@ -1635,9 +1634,6 @@ func (c *Compiler) buildFoldedMemberWrites(fn *ssa.Function) {
 func (c *Compiler) emitFoldedMemberWritesForBlock(fn *ssa.Function, blockID int64, contextInst ssa.Instruction) error {
 	if c == nil || c.function == nil || fn == nil || blockID <= 0 {
 		return nil
-	}
-	if !c.function.foldedMemberWritesDone {
-		c.buildFoldedMemberWrites(fn)
 	}
 	writes := c.function.foldedMemberWrites[blockID]
 	if len(writes) == 0 {

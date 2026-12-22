@@ -114,8 +114,7 @@ type functionCompileContext struct {
 	// was folded into a placeholder parked in another block by #5720. The
 	// member-call variable's scope identifies the block where the assignment
 	// actually executes (loop body, if branch, ...).
-	foldedMemberWrites     map[int64][]foldedMemberWrite
-	foldedMemberWritesDone bool
+	foldedMemberWrites map[int64][]foldedMemberWrite
 
 	// deferGuardSlots maps a deferred instruction id to an entry-block slot.
 	// The slot is 0 until the block that contained the defer statement stores 1.

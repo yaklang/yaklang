@@ -372,6 +372,7 @@ func (c *Compiler) CompileFunction(fn *ssa.Function) error {
 	if err := c.prepareEntryCaptureCells(fn); err != nil {
 		return err
 	}
+	c.buildFoldedMemberWrites(fn)
 
 	// 4. Compile Instructions in each Block
 	for _, blockID := range orderBlocksForCompile(fn) {
