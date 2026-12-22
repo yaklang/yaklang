@@ -274,6 +274,15 @@ func (c *Compiler) Compile() error {
 	return err
 }
 
+// catchTarget returns the finally/done target for a catch body block.
+func (c *Compiler) catchTarget(blockID int64) (int64, bool) {
+	if c == nil || c.function == nil || c.function.catchTargetByBlock == nil || blockID <= 0 {
+		return 0, false
+	}
+	targetID, ok := c.function.catchTargetByBlock[blockID]
+	return targetID, ok && targetID > 0
+}
+
 // CompileFunction compiles a single YakSSA function to LLVM IR.
 func (c *Compiler) CompileFunction(fn *ssa.Function) error {
 	// Check if this function is owned by an obfuscation runtime wrapper.
@@ -401,6 +410,8 @@ func (c *Compiler) CompileFunction(fn *ssa.Function) error {
 			return err
 		}
 
+		catchTargetID, isCatchBody := c.catchTarget(blockID)
+
 		// Then compile regular instructions
 		hasTerminator := false
 		for _, instID := range blockObj.Insts {
@@ -427,23 +438,19 @@ func (c *Compiler) CompileFunction(fn *ssa.Function) error {
 				isTerminator = true
 			}
 
-			isCatchBody := false
-			if c.function.catchTargetByBlock != nil {
-				_, isCatchBody = c.function.catchTargetByBlock[blockID]
-			}
-			if isCatchBody {
-				switch inst.(type) {
-				case *ssa.Jump, *ssa.Return, *ssa.If, *ssa.Switch, *ssa.Loop:
-					// A catch body handles the caught panic. #5720 emits an explicit
-					// terminator (jump to finally/done) instead of leaving the block
-					// unterminated, so the old fallback clear below no longer runs and
-					// the consumed panic leaks into the caller / exit code.
-					if err := c.clearContextPanic(); err != nil {
-						return err
+			if isTerminator {
+				if isCatchBody {
+					// A catch handler consumes the panic when it exits normally.
+					// #5720 emits an explicit terminator (jump to finally/done)
+					// instead of leaving the catch block unterminated, so the
+					// old fallback clear below no longer runs. Keep re-panics
+					// set so they still propagate.
+					if _, rethrow := inst.(*ssa.Panic); !rethrow {
+						if err := c.clearContextPanic(); err != nil {
+							return err
+						}
 					}
 				}
-			}
-			if isTerminator {
 				if err := c.emitFoldedMemberWritesForBlock(fn, blockID, inst); err != nil {
 					return err
 				}
@@ -488,18 +495,16 @@ func (c *Compiler) CompileFunction(fn *ssa.Function) error {
 				hasTerminator = true
 			}
 		}
-		if !hasTerminator && c.function.catchTargetByBlock != nil {
-			if targetID, ok := c.function.catchTargetByBlock[blockID]; ok && targetID > 0 {
-				targetBB, ok := c.ssaBlockEntry(targetID)
-				if !ok {
-					return fmt.Errorf("catch target block %d not found", targetID)
-				}
-				if err := c.clearContextPanic(); err != nil {
-					return err
-				}
-				c.Builder.CreateBr(targetBB)
-				hasTerminator = true
+		if !hasTerminator && isCatchBody {
+			targetBB, ok := c.ssaBlockEntry(catchTargetID)
+			if !ok {
+				return fmt.Errorf("catch target block %d not found", catchTargetID)
 			}
+			if err := c.clearContextPanic(); err != nil {
+				return err
+			}
+			c.Builder.CreateBr(targetBB)
+			hasTerminator = true
 		}
 		if !hasTerminator {
 			if len(blockObj.Succs) == 2 {
