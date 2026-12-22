@@ -443,29 +443,26 @@ func (c *converter) simplifyFunctionPhis(fn *ssa.Function) PhiSimplifyStats {
 		return stats
 	}
 
-	// Build protected value set: memory PHIs, flagcond PHIs, memory reads,
-	// and Effect.Result / Effect.After anchors in MachineModel.
-	protected := make(map[int64]bool)
-	for id := range c.memoryReadIDs {
-		protected[id] = true
-	}
-	for id := range c.scalarMemReadIDs {
-		protected[id] = true
+	// The read sets span the whole conversion. Copying them here would
+	// revisit every earlier function's loads for each new function.
+	anchors := make(map[int64]bool)
+	protected := func(id int64) bool {
+		return anchors[id] || c.memoryReadIDs[id] || c.scalarMemReadIDs[id]
 	}
 	for _, phis := range c.loopPhis {
 		for _, p := range phis {
 			if p != nil {
-				protected[p.GetId()] = true
+				anchors[p.GetId()] = true
 			}
 		}
 	}
 	if c.machine != nil {
 		for _, eff := range c.machine.Effects[fn] {
 			if eff.Result != nil {
-				protected[eff.Result.GetId()] = true
+				anchors[eff.Result.GetId()] = true
 			}
 			if eff.After != nil {
-				protected[eff.After.GetId()] = true
+				anchors[eff.After.GetId()] = true
 			}
 		}
 	}
@@ -486,7 +483,7 @@ func (c *converter) simplifyFunctionPhis(fn *ssa.Function) PhiSimplifyStats {
 		if p == nil || p.GetBlock() == nil || len(p.Edge) == 0 {
 			return false
 		}
-		if protected[p.GetId()] {
+		if protected(p.GetId()) {
 			return false
 		}
 		name := p.GetName()
@@ -504,7 +501,7 @@ func (c *converter) simplifyFunctionPhis(fn *ssa.Function) PhiSimplifyStats {
 		if seed.IsUndefined() {
 			return nil, "undefined-seed"
 		}
-		if protected[seedID] {
+		if protected(seedID) {
 			return nil, "protected-seed"
 		}
 		for _, p := range targets {
