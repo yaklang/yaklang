@@ -679,6 +679,7 @@ jobs:
         if: runner.os != 'Windows'
 
       - name: Upload Binaries To aliyun-oss
+        if: github.event_name == 'workflow_dispatch'
         shell: bash
         env:
           OUTPUT_BINARY: ${{ env.OUTPUT_BINARY }}
@@ -825,7 +826,7 @@ jobs:
   check_version_and_github_release:
     runs-on: ubuntu-22.04
     needs: [check_commit_msg, build_and_upload_to_oss, resolve_slim_build, build_slim_binaries]
-    if: always() && needs.build_and_upload_to_oss.result == 'success' && (needs.build_slim_binaries.result == 'success' || needs.build_slim_binaries.result == 'skipped')
+    if: always() && github.event_name == 'workflow_dispatch' && needs.build_and_upload_to_oss.result == 'success' && (needs.build_slim_binaries.result == 'success' || needs.build_slim_binaries.result == 'skipped')
     steps:
       - uses: actions/checkout@v2
         with:
@@ -855,53 +856,6 @@ jobs:
 
       - name: Checkout Tags Version
         run: echo ${{ env.YAK_TAG }}
-
-      - name: Generate Release File List
-        id: release_files
-        shell: bash
-        run: |
-          PREFIX="yak_"
-          
-          # Generate file list using heredoc for multiline output
-          {
-            echo "${PREFIX}windows_amd64.exe"
-            echo "${PREFIX}windows_arm64.exe"
-            echo "${PREFIX}windows_legacy_amd64.exe"
-            echo "${PREFIX}linux_amd64"
-            echo "${PREFIX}linux_arm64"
-            echo "${PREFIX}darwin_amd64"
-            echo "${PREFIX}darwin_arm64"
-            echo "${PREFIX}windows_amd64.exe.sha256.txt"
-            echo "${PREFIX}windows_arm64.exe.sha256.txt"
-            echo "${PREFIX}windows_legacy_amd64.exe.sha256.txt"
-            echo "${PREFIX}linux_amd64.sha256.txt"
-            echo "${PREFIX}linux_arm64.sha256.txt"
-            echo "${PREFIX}darwin_amd64.sha256.txt"
-            echo "${PREFIX}darwin_arm64.sha256.txt"
-          } > file_list.txt
-          
-          {
-            echo "yak-slim_windows_amd64.exe"
-            echo "yak-slim_windows_arm64.exe"
-            echo "yak-slim_linux_amd64"
-            echo "yak-slim_linux_arm64"
-            echo "yak-slim_darwin_amd64"
-            echo "yak-slim_darwin_arm64"
-            echo "yak-slim_windows_amd64.exe.sha256.txt"
-            echo "yak-slim_windows_arm64.exe.sha256.txt"
-            echo "yak-slim_linux_amd64.sha256.txt"
-            echo "yak-slim_linux_arm64.sha256.txt"
-            echo "yak-slim_darwin_amd64.sha256.txt"
-            echo "yak-slim_darwin_arm64.sha256.txt"
-          } >> file_list.txt
-          
-          echo "Generated file list:"
-          cat file_list.txt
-          {
-            echo "FILE_LIST<<EOF"
-            cat file_list.txt
-            echo "EOF"
-          } >> $GITHUB_OUTPUT
 
       - name: Publish Release INFO
         if: false  # temporarily disabled: AI release note generation (chatglm extractjson failure)
@@ -942,20 +896,20 @@ jobs:
           "./$LINUX_BINARY" upload-oss -f 'new_history_versions.txt:/yak/version-info/history_versions.txt' -ak ${{ secrets.OSS_KEY_ID }} -sk ${{ secrets.OSS_KEY_SECRET }} -t 5
           "./$LINUX_BINARY" upload-oss -f 'active_versions.txt:/yak/version-info/active_versions.txt' -ak ${{ secrets.OSS_KEY_ID }} -sk ${{ secrets.OSS_KEY_SECRET }} -t 5
 
-      - name: Publish Release
+      # GitHub provides source archives for the tag. Binaries and checksums stay on OSS.
+      - name: Publish source-only GitHub Release
         uses: softprops/action-gh-release@v2
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && !contains(env.YAK_TAG, 'alpha') }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && !contains(inputs.release_tag, 'alpha') }}
         env:
           GITHUB_TOKEN: ${{ secrets.GH_TOKEN }}
         with:
-          name: ${{ env.YAK_TAG }}
-          tag_name: ${{ env.YAK_TAG }}
+          name: ${{ inputs.release_tag }}
+          tag_name: ${{ inputs.release_tag }}
           target_commitish: ${{ needs.check_commit_msg.outputs.source_sha }}
           body: |
-            Release ${{ env.YAK_TAG }}
+            Release ${{ inputs.release_tag }}
           draft: false
           prerelease: false
-          files: ${{ steps.release_files.outputs.FILE_LIST }}
 
       - name: Build Docker Image(Tag)
         shell: bash
@@ -994,6 +948,7 @@ jobs:
           fi
 
   update_syntaxflow_meta:
+    if: github.event_name == 'workflow_dispatch'
     needs: build_and_upload_to_oss
     uses: ./.github/workflows/update-syntaxflow-meta.yml
     with:
