@@ -277,10 +277,10 @@ func (m *ManagedImage) MethodsOfType(name string) []*ManagedMethod {
 	return methods
 }
 
-// MethodByName returns methods whose simple name or type-qualified display name
-// matches. Overloads share a simple name, so the caller decides which one to
-// use from the returned slice.
-func (m *ManagedImage) MethodByName(name string) []*ManagedMethod {
+// MethodsByName returns methods whose simple name or type-qualified display
+// name matches. Overloads share a simple name, so the caller decides which one
+// to use from the returned slice.
+func (m *ManagedImage) MethodsByName(name string) []*ManagedMethod {
 	if m == nil {
 		return nil
 	}

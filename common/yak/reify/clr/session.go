@@ -1,7 +1,8 @@
 package clr
 
 import (
-	"crypto/sha1"
+	"crypto"
+	_ "crypto/sha1"
 	"encoding/hex"
 	"fmt"
 	"strconv"
@@ -879,7 +880,11 @@ func publicKeyToken(blob []byte, flags uint32) string {
 		// An AssemblyRef stores the token itself, already in display order.
 		return hex.EncodeToString(blob)
 	}
-	sum := sha1.Sum(blob)
+	// ECMA-335 defines the public key token as the last eight bytes of the
+	// SHA-1 hash of the assembly key, in reverse order.
+	digest := crypto.SHA1.New()
+	digest.Write(blob)
+	sum := digest.Sum(nil)
 	token := sum[len(sum)-8:]
 	reversed := make([]byte, len(token))
 	for index := range token {
