@@ -197,9 +197,12 @@ func TestSSAAutoDetective(t *testing.T) {
 			{"go.mod + 1 go", "golang", map[string]string{"go.mod": "module x\ngo 1.20\n", "main.go": "package main\nfunc main(){}\n"}},
 			{"requirements + 1 py", "python", map[string]string{"requirements.txt": "requests\n", "app.py": "print(1)\n"}},
 			{"cmake + 1 c", "c", map[string]string{"CMakeLists.txt": "cmake_minimum_required(VERSION 3.0)\nproject(x)\n", "main.c": "int main(){return 0;}\n"}},
+			{"cmake + cpp source only", "cpp", map[string]string{"CMakeLists.txt": "project(x)\n", "main.cpp": "int main(){}\n"}},
 			{"cmake + cpp and shared header", "cpp", map[string]string{"CMakeLists.txt": "project(x)\n", "main.cpp": "int main(){}\n", "shared.h": "void f();\n"}},
 			{"cmake + mixed sources", "c", map[string]string{"CMakeLists.txt": "project(x)\n", "main.c": "int main(){}\n", "util.cc": "void f(){}\n"}},
-			{"cmake + cpp header only", "c", map[string]string{"CMakeLists.txt": "project(x)\n", "util.hpp": "void f();\n"}},
+			{"cmake + cpp header only", "cpp", map[string]string{"CMakeLists.txt": "project(x)\n", "util.hpp": "void f();\n"}},
+			{"cmake + shared header only", "c", map[string]string{"CMakeLists.txt": "project(x)\n", "shared.h": "void f();\n"}},
+			{"makefile + cpp source", "cpp", map[string]string{"Makefile": "all:\n", "main.cpp": "int main(){}\n"}},
 		}
 		for _, c := range cases {
 			t.Run(c.name, func(t *testing.T) {
