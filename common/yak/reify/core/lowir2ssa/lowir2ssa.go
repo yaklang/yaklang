@@ -877,6 +877,27 @@ func (c *converter) resolveABIRegisters() {
 	for _, name := range c.argumentRegisters() {
 		c.abi.args = append(c.abi.args, c.registerView(name, 0).canonical)
 	}
+	c.argRegBit = nil
+	c.initArgumentRegisterBits()
+}
+
+// initArgumentRegisterBits maps canonical argument registers to the bitmask
+// slots used by the current function state. Registers beyond 32 are omitted.
+func (c *converter) initArgumentRegisterBits() {
+	if c.argRegBit != nil || len(c.facts.Registers.Arguments) == 0 {
+		return
+	}
+	c.argRegBit = make(map[string]uint32, len(c.facts.Registers.Arguments)*2)
+	for i, arg := range c.facts.Registers.Arguments {
+		if i >= 32 {
+			break
+		}
+		bit := uint32(1) << uint(i)
+		canon := c.registerView(arg, 0).canonical
+		if canon != "" {
+			c.argRegBit[canon] |= bit
+		}
+	}
 }
 
 type fpMaskHalf struct {
@@ -1190,19 +1211,7 @@ func (c *converter) convertFunction(function core.Function) error {
 		}
 	}
 	c.indexDefinitions(view.Blocks)
-	if c.argRegBit == nil && len(c.facts.Registers.Arguments) > 0 {
-		c.argRegBit = make(map[string]uint32, len(c.facts.Registers.Arguments)*2)
-		for i, arg := range c.facts.Registers.Arguments {
-			if i >= 32 {
-				break
-			}
-			bit := uint32(1) << uint(i)
-			canon := c.registerView(arg, 0).canonical
-			if canon != "" {
-				c.argRegBit[canon] |= bit
-			}
-		}
-	}
+	c.initArgumentRegisterBits()
 	if c.machine != nil && !c.skipInstructionSource {
 		c.sourceByAddress = make(map[uint64]core.InstructionLocation, len(function.Blocks)*4)
 		for idx, block := range function.Blocks {

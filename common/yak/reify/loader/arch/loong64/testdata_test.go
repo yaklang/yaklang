@@ -107,6 +107,28 @@ func TestLoadStoreOperands(t *testing.T) {
 	}
 }
 
+func TestStoreAccessWidth(t *testing.T) {
+	for _, tc := range []struct {
+		word uint32
+		bits uint16
+	}{
+		{0x290000c4, 8}, {0x294000c4, 16}, {0x29bf92c5, 32}, {0x29ffa2c4, 64},
+		{0x381014c4, 8}, {0x381414c4, 16}, {0x381814c4, 32}, {0x381c14c4, 64},
+		{0x250000c4, 32},
+	} {
+		result := parseAt(t, 0x11000, regionBytes(t, tc.word))
+		var width uint16
+		for _, ins := range result.IR.Functions[0].Blocks[0].Instructions {
+			if ins.Kind == core.OpStore {
+				width = ins.Operands[1].Type.Bits
+			}
+		}
+		if width != tc.bits {
+			t.Errorf("%08x: store width = %d, want %d", tc.word, width, tc.bits)
+		}
+	}
+}
+
 // TestLiftArithmetic checks that a register operation writes its destination.
 func TestLiftArithmetic(t *testing.T) {
 	// addi.d $sp, $sp, -24 ; add.d $a7, $a0, $a7 ; ret
