@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/yaklang/yaklang/common/utils"
 	pythonparser "github.com/yaklang/yaklang/common/yak/python/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
@@ -1094,7 +1095,7 @@ func (b *singleFileBuilder) VisitArguments(raw *pythonparser.ArgumentsContext, o
 	if blueprint, ok := ssa.ToBluePrintType(classValue.GetType()); ok && classValue == blueprint.Container() {
 		b.ensureBlueprintConstructorSlot(blueprint)
 		instance := b.EmitMakeWithoutType(nil, nil)
-		if instance == nil {
+		if utils.IsNil(instance) {
 			return nil
 		}
 		instance.SetType(blueprint)
