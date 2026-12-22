@@ -57463,8 +57463,14 @@ type MITMFilterData struct {
 	// Conditional hijack only: switch the session to manual hijacking on a match.
 	// False (default) intercepts matching requests only.
 	HijackToManual bool `protobuf:"varint,10,opt,name=HijackToManual,proto3" json:"HijackToManual,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Port filters for MITM request filtering and conditional hijacking.
+	// Each entry supports "*" (all ports), a single port ("80"), a comma
+	// separated list ("80,443"), or a port range ("8000-9000").
+	// Empty IncludePorts means all ports are allowed.
+	IncludePorts  []string `protobuf:"bytes,11,rep,name=IncludePorts,proto3" json:"IncludePorts,omitempty"`
+	ExcludePorts  []string `protobuf:"bytes,12,rep,name=ExcludePorts,proto3" json:"ExcludePorts,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MITMFilterData) Reset() {
@@ -57565,6 +57571,20 @@ func (x *MITMFilterData) GetHijackToManual() bool {
 		return x.HijackToManual
 	}
 	return false
+}
+
+func (x *MITMFilterData) GetIncludePorts() []string {
+	if x != nil {
+		return x.IncludePorts
+	}
+	return nil
+}
+
+func (x *MITMFilterData) GetExcludePorts() []string {
+	if x != nil {
+		return x.ExcludePorts
+	}
+	return nil
 }
 
 type Certificate struct {
@@ -89808,7 +89828,7 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\x0eFilterDataItem\x12 \n" +
 	"\vMatcherType\x18\x01 \x01(\tR\vMatcherType\x12\x14\n" +
 	"\x05Group\x18\x02 \x03(\tR\x05Group\x12\x1a\n" +
-	"\bRuleName\x18\x03 \x01(\tR\bRuleName\"\xc4\x04\n" +
+	"\bRuleName\x18\x03 \x01(\tR\bRuleName\"\x8c\x05\n" +
 	"\x0eMITMFilterData\x12?\n" +
 	"\x10IncludeHostnames\x18\x01 \x03(\v2\x13.ypb.FilterDataItemR\x10IncludeHostnames\x12?\n" +
 	"\x10ExcludeHostnames\x18\x02 \x03(\v2\x13.ypb.FilterDataItemR\x10ExcludeHostnames\x129\n" +
@@ -89824,7 +89844,9 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\vExcludeMIME\x18\b \x03(\v2\x13.ypb.FilterDataItemR\vExcludeMIME\x124\n" +
 	"\x15FilterBundledStaticJS\x18\t \x01(\bR\x15FilterBundledStaticJS\x12&\n" +
 	"\x0eHijackToManual\x18\n" +
-	" \x01(\bR\x0eHijackToManual\"\xc3\x01\n" +
+	" \x01(\bR\x0eHijackToManual\x12\"\n" +
+	"\fIncludePorts\x18\v \x03(\tR\fIncludePorts\x12\"\n" +
+	"\fExcludePorts\x18\f \x03(\tR\fExcludePorts\"\xc3\x01\n" +
 	"\vCertificate\x12\x16\n" +
 	"\x06CrtPem\x18\x01 \x01(\fR\x06CrtPem\x12\x16\n" +
 	"\x06KeyPem\x18\x02 \x01(\fR\x06KeyPem\x12&\n" +
