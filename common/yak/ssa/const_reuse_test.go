@@ -150,7 +150,6 @@ func TestNumericConstantLegacyAndInvalidWidth(t *testing.T) {
 	}
 }
 
-
 func TestEmitConstInstWithBasicType(t *testing.T) {
 	p := newProgramWithTTL(t.Name(), 0, ProgramCacheMemory, filesys.NewVirtualFs())
 	defer p.Cache.CloseWithoutSave()
@@ -175,4 +174,3 @@ func TestEmitConstInstWithBasicType(t *testing.T) {
 	require.Equal(t, StringTypeKind, z.GetType().GetTypeKind())
 	b.Finish()
 }
-
