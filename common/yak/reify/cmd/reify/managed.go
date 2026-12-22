@@ -321,7 +321,7 @@ func findManagedMethods(image *core.ManagedImage, selector string) []*core.Manag
 			}
 		}
 	}
-	methods := image.MethodByName(selector)
+	methods := image.MethodsByName(selector)
 	sort.SliceStable(methods, func(i, j int) bool { return methods[i].Token < methods[j].Token })
 	return methods
 }

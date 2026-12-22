@@ -160,7 +160,7 @@ func selectManagedMethods(artifact *core.Artifact, settings Config) ([]*core.Man
 		return nil, fmt.Errorf("managed lift: artifact has no CLI metadata")
 	}
 	if settings.Function != "" {
-		methods := artifact.Managed.MethodByName(settings.Function)
+		methods := artifact.Managed.MethodsByName(settings.Function)
 		if len(methods) == 0 {
 			return nil, fmt.Errorf("managed lift: method %q does not exist", settings.Function)
 		}
