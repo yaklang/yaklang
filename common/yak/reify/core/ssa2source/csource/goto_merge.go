@@ -1,6 +1,10 @@
 package csource
 
-import "regexp"
+import (
+	"regexp"
+	"sort"
+	"strings"
+)
 
 // Consecutive one-arm branches that jump to the same label test a value for
 // several possible states and leave on a match. C's || evaluates left to right
@@ -93,10 +97,37 @@ func (e *ssaEmitter) editBody(firstRange int, edits []textEdit) {
 	body := e.body.String()
 	e.body.Reset()
 	e.body.WriteString(applyTextEdits(body, edits))
-	for i := firstRange; i < len(e.sourceRanges); i++ {
-		r := &e.sourceRanges[i]
-		r.start = remapEdited(r.start, edits)
-		r.end = remapEdited(r.end, edits)
+	remapSourceRanges(e.sourceRanges[firstRange:], edits)
+}
+
+// A pass can move ranges out of order. Index the cumulative displacement
+// once, then locate the first unfinished edit for each endpoint.
+func remapSourceRanges(ranges []sourceRange, edits []textEdit) {
+	if len(ranges) == 0 || len(edits) == 0 {
+		return
+	}
+	if len(edits) <= 8 || len(ranges) <= 2 {
+		for i := range ranges {
+			r := &ranges[i]
+			r.start = remapEdited(r.start, edits)
+			r.end = remapEdited(r.end, edits)
+		}
+		return
+	}
+	shift := make([]int, len(edits)+1)
+	for i, edit := range edits {
+		shift[i+1] = shift[i] + len(edit.text) - (edit.end - edit.start)
+	}
+	remap := func(offset int) int {
+		i := sort.Search(len(edits), func(i int) bool { return edits[i].end > offset })
+		if i < len(edits) && offset > edits[i].start {
+			offset = edits[i].start
+		}
+		return offset + shift[i]
+	}
+	for i := range ranges {
+		r := &ranges[i]
+		r.start, r.end = remap(r.start), remap(r.end)
 	}
 }
 
@@ -108,14 +139,16 @@ type textEdit struct {
 // applyTextEdits rebuilds text with every edit applied; the edits are sorted
 // and do not overlap.
 func applyTextEdits(text string, edits []textEdit) string {
-	out := make([]byte, 0, len(text))
+	var out strings.Builder
+	out.Grow(len(text))
 	previous := 0
 	for _, edit := range edits {
-		out = append(out, text[previous:edit.start]...)
-		out = append(out, edit.text...)
+		out.WriteString(text[previous:edit.start])
+		out.WriteString(edit.text)
 		previous = edit.end
 	}
-	return string(append(out, text[previous:]...))
+	out.WriteString(text[previous:])
+	return out.String()
 }
 
 // remapEdited maps a byte offset of the old text onto the edited text. An

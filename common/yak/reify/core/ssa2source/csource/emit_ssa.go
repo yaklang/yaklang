@@ -3467,10 +3467,8 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.body.WriteString(bodyText)
 	e.collectBodyCopySites()
 	frameOrigins := e.stripDeadPhiCopies(rangeStart)
-	bodyText = foldDirectJoinReturns(e.body.String())
-	bodyText = foldTailReturnLabels(bodyText)
-	e.body.Reset()
-	e.body.WriteString(bodyText)
+	e.editBody(rangeStart, directJoinReturnEdits(e.body.String()))
+	e.editBody(rangeStart, tailReturnEdits(e.body.String()))
 	e.stripUnusedLabels(rangeStart)
 	e.mergeGotoArms(rangeStart)
 	e.directPhiWrites(rangeStart)
@@ -5269,43 +5267,15 @@ func stripUint64OuterCast(expr string) string {
 
 var directJoinReturnPattern = regexp.MustCompile(`(?ms)^    if \((.+)\) \{\n        (v[0-9]+) = (.+);\n    \} else \{\n        (v[0-9]+) = (.+);\n    \}\n    return (v[0-9]+);`)
 
-var tailReturnLabelPattern = regexp.MustCompile(`(?m)^L_([A-Za-z0-9_]+): ;\n    (return(?: [^;\n]+)?;)\n`)
-
-func foldTailReturnLabels(body string) string {
-	for {
-		m := tailReturnLabelPattern.FindStringSubmatchIndex(body)
-		if m == nil {
-			return body
-		}
-		name := body[m[2]:m[3]]
-		ret := body[m[4]:m[5]]
-		gotoPat := regexp.MustCompile(`(?m)^([ \t]*)goto L_` + regexp.QuoteMeta(name) + `;\n`)
-		if !gotoPat.MatchString(body) {
-			body = strings.Replace(body, "L_"+name+": ;", "/*keep*/L_"+name+": ;", 1)
-			continue
-		}
-		body = gotoPat.ReplaceAllString(body, "${1}"+ret+"\n")
-		loc := tailReturnLabelPattern.FindStringIndex(body)
-		if loc != nil {
-			candidate := body[loc[0]:loc[1]]
-			cm := tailReturnLabelPattern.FindStringSubmatch(candidate)
-			if cm != nil && !regexp.MustCompile(`goto L_`+regexp.QuoteMeta(cm[1])+`;`).MatchString(body) {
-				body = body[:loc[0]] + body[loc[1]:]
-				continue
-			}
-		}
-	}
-}
-
-func foldDirectJoinReturns(body string) string {
+func directJoinReturnEdits(body string) []textEdit {
 	// Most functions have no matching tail. Avoid a multiline regexp
 	// over the whole body when either required delimiter is absent.
 	if !strings.Contains(body, ";\n    }\n    return v") || !strings.Contains(body, ";\n    } else {\n        v") {
-		return body
+		return nil
 	}
 	matches := directJoinReturnPattern.FindAllStringSubmatchIndex(body, -1)
 	if len(matches) == 0 {
-		return body
+		return nil
 	}
 	var edits []textEdit
 	for _, m := range matches {
@@ -5322,10 +5292,7 @@ func foldDirectJoinReturns(body string) string {
 		replacement := "    if (" + cond + ") {\n        return " + expr1 + ";\n    }\n    return " + expr2 + ";"
 		edits = append(edits, textEdit{start: m[0], end: m[1], text: replacement})
 	}
-	if len(edits) == 0 {
-		return body
-	}
-	return applyTextEdits(body, edits)
+	return edits
 }
 
 // Revisit frame addresses after phi coalescing. It can reveal a wider

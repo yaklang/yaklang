@@ -42,6 +42,26 @@ func TestLoopExitPrefersFirstEqualJoin(t *testing.T) {
 	}
 }
 
+func TestNestedLoopsShareBlocksAcrossLatches(t *testing.T) {
+	s := loopGraph([][]int{{1}, {2, 6}, {3, 4}, {2, 4}, {1, 5}, {1}, nil})
+	s.findNaturalLoops()
+	outer, inner := s.loops[s.rpo[1].GetId()], s.loops[s.rpo[2].GetId()]
+	if outer == nil || !slices.Equal(outer.blocks, []int{1, 2, 3, 4, 5}) ||
+		!slices.Equal(outer.latches, []int{4, 5}) || outer.followID != s.rpo[6].GetId() {
+		t.Fatalf("unexpected outer loop: %+v", outer)
+	}
+	if inner == nil || !slices.Equal(inner.blocks, []int{2, 3}) || inner.followID != s.rpo[4].GetId() {
+		t.Fatalf("unexpected inner loop: %+v", inner)
+	}
+	for _, blocks := range []loopBody{nil, outer.blocks, inner.blocks, {1, 4, 6}} {
+		for i := -1; i <= s.n; i++ {
+			if blocks.contains(i) != slices.Contains(blocks, i) {
+				t.Fatalf("incorrect membership of %d in %v", i, blocks)
+			}
+		}
+	}
+}
+
 func TestLoopExitExpandsPrivateChain(t *testing.T) {
 	// Blocks 1 and 2 lead to the follow. The other exit splits and
 	// rejoins at 6, which must be visited once, after both predecessors.
