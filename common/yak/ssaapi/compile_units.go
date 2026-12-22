@@ -35,7 +35,18 @@ func buildCompileUnitPlan(builder ssa.Builder, language ssaconfig.Language, fs f
 // Those edges read every source file before any AST is parsed.
 func buildCompileUnitPlanEdges(builder ssa.Builder, language ssaconfig.Language, fs filesys_interface.FileSystem, files []string, dependencies bool) *UnitPlan {
 	files = append([]string(nil), files...)
-	unitSlice := builder.PartitionCompileUnits(fs, files)
+	var unitSlice []*CompileUnit
+	var edges []UnitRef
+	// Frontends that derive both results from the same header can read it
+	// once. AST-only planning still skips dependency extraction entirely.
+	planner, plannedTogether := builder.(interface {
+		PlanCompileUnits(filesys_interface.FileSystem, []string) ([]*CompileUnit, []UnitRef)
+	})
+	if dependencies && plannedTogether {
+		unitSlice, edges = planner.PlanCompileUnits(fs, files)
+	} else {
+		unitSlice = builder.PartitionCompileUnits(fs, files)
+	}
 	units := make(map[string]*CompileUnit, len(unitSlice))
 	for _, u := range unitSlice {
 		if u == nil {
@@ -44,8 +55,7 @@ func buildCompileUnitPlanEdges(builder ssa.Builder, language ssaconfig.Language,
 		u.Language = language
 		units[u.Key] = u
 	}
-	var edges []ssa.UnitRef
-	if dependencies {
+	if dependencies && !plannedTogether {
 		edges = builder.CompileUnitDependencies(fs, unitSlice)
 	}
 	return topoCompileUnits(units, edges, predeclaresSplitCycles(builder))
