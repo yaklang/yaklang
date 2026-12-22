@@ -102,9 +102,6 @@ func legacy0F38(profile Profile, code []byte, pos int, opcode byte, rex byte, ha
 		}
 		return legacySHA(profile, code, pos, rex, names[opcode], false)
 	}
-	if !has66 && !hasF2 && !hasF3 && (opcode == 0xf0 || opcode == 0xf1) {
-		return legacyMovBE(profile, code, pos, opcode, rex)
-	}
 	if opcode == 0xf6 && (has66 || hasF3) {
 		name := "adcx"
 		if hasF3 {

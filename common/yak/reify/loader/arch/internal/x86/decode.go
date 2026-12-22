@@ -690,26 +690,6 @@ func decodeInstruction(profile Profile, code []byte, address uint64) (instructio
 		case 0xfb:
 			return instruction{address: address, size: 4, endbr: "endbr32"}, 4, nil
 		}
-		if code[3] >= 0xc8 && code[3] <= 0xcf {
-			return instruction{address: address, size: 4, endbr: "rdsspd"}, 4, nil
-		}
-	}
-	if len(code) >= 5 && code[0] == 0xf3 && code[1] >= 0x40 && code[1] <= 0x4f && code[2] == 0x0f && code[3] == 0x1e && code[4] >= 0xc8 && code[4] <= 0xcf {
-		name := "rdsspd"
-		if code[1]&0x08 != 0 {
-			name = "rdsspq"
-		}
-		return instruction{address: address, size: 5, endbr: name}, 5, nil
-	}
-	if len(code) >= 4 && code[0] == 0xf3 && code[1] == 0x0f && code[2] == 0xae && code[3] >= 0xe8 && code[3] <= 0xef {
-		return instruction{address: address, size: 4, endbr: "incsspd"}, 4, nil
-	}
-	if len(code) >= 5 && code[0] == 0xf3 && code[1] >= 0x40 && code[1] <= 0x4f && code[2] == 0x0f && code[3] == 0xae && code[4] >= 0xe8 && code[4] <= 0xef {
-		name := "incsspd"
-		if code[1]&0x08 != 0 {
-			name = "incsspq"
-		}
-		return instruction{address: address, size: 5, endbr: name}, 5, nil
 	}
 	if profile.Mode == 32 && code[0] == 0x82 {
 		if encoding := legacyGroup1Byte(profile, code, 1, 0); encoding != nil {

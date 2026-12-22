@@ -122,10 +122,11 @@ func TestVectorAfterAddressSizePrefix(t *testing.T) {
 		name string
 		code []byte
 		size int
+		want string
 	}{
-		{"vex.2.f6", []byte{0x67, 0xc4, 0xe2, 0xf3, 0xf6, 0xea}, 6},
-		{"vex.1.7e", []byte{0x67, 0xc4, 0x61, 0xf9, 0x7e, 0xe8}, 6},
-		{"vex.2.f6", []byte{0x3e, 0xc4, 0x62, 0xfb, 0xf6, 0xa6, 0x20, 0x00, 0x00, 0x00}, 10},
+		{"mulx.vex2", []byte{0x67, 0xc4, 0xe2, 0xf3, 0xf6, 0xea}, 6, "mulx"},
+		{"vex.1.7e", []byte{0x67, 0xc4, 0x61, 0xf9, 0x7e, 0xe8}, 6, "vex.1.7e"},
+		{"mulx.segment_vex2", []byte{0x3e, 0xc4, 0x62, 0xfb, 0xf6, 0xa6, 0x20, 0x00, 0x00, 0x00}, 10, "mulx"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			instruction, size, err := decodeInstruction(Profile64(), tc.code, 0x1000)
@@ -135,8 +136,8 @@ func TestVectorAfterAddressSizePrefix(t *testing.T) {
 			if size != tc.size {
 				t.Fatalf("size = %d, want %d", size, tc.size)
 			}
-			if instruction.vector == nil || instruction.vector.name != tc.name {
-				t.Fatalf("encoding = %+v, want %s", instruction.vector, tc.name)
+			if instruction.vector == nil || instruction.vector.name != tc.want {
+				t.Fatalf("encoding = %+v, want %s", instruction.vector, tc.want)
 			}
 		})
 	}
