@@ -105,6 +105,9 @@ type FilterMatcher struct {
 
 	ExcludeMethodsMatcher *httptpl.YakMatcher
 	ExcludeMIMEMatcher    *httptpl.YakMatcher
+
+	IncludePortsMatcher *PortMatcher
+	ExcludePortsMatcher *PortMatcher
 }
 
 type MITMFilter struct {
@@ -138,6 +141,9 @@ func (m *MITMFilter) updateMatcher() {
 
 	m.Filters.ExcludeMethodsMatcher = FilterDataToMatchers(m.Data.ExcludeMethods, true)
 	m.Filters.ExcludeMIMEMatcher = FilterDataToMatchers(m.Data.ExcludeMIME, true)
+
+	m.Filters.IncludePortsMatcher = NewPortMatcher(m.Data.IncludePorts)
+	m.Filters.ExcludePortsMatcher = NewPortMatcher(m.Data.ExcludePorts)
 }
 
 func (m *MITMFilter) Recover() {
@@ -434,14 +440,16 @@ func (m *MITMFilter) IsEmpty() bool {
 		return len(data.ExcludeMIME) <= 0 && len(data.ExcludeMethods) <= 0 &&
 			len(data.ExcludeSuffix) <= 0 && len(data.ExcludeHostnames) <= 0 &&
 			len(data.IncludeHostnames) <= 0 && len(data.IncludeSuffix) <= 0 &&
-			len(data.ExcludeUri) <= 0 && len(data.IncludeUri) <= 0
+			len(data.ExcludeUri) <= 0 && len(data.IncludeUri) <= 0 &&
+			len(data.IncludePorts) <= 0 && len(data.ExcludePorts) <= 0
 	}
 	matcher := m.Filters
 	if matcher != nil {
 		return matcher.ExcludeHostnamesMatcher == nil && matcher.ExcludeSuffixMatcher == nil &&
 			matcher.ExcludeMethodsMatcher == nil && matcher.ExcludeMIMEMatcher == nil &&
 			matcher.IncludeHostnamesMatcher == nil && matcher.IncludeSuffixMatcher == nil &&
-			matcher.ExcludeUriMatcher == nil && matcher.IncludeUriMatcher == nil
+			matcher.ExcludeUriMatcher == nil && matcher.IncludeUriMatcher == nil &&
+			matcher.IncludePortsMatcher == nil && matcher.ExcludePortsMatcher == nil
 	}
 	return true
 }
@@ -561,10 +569,27 @@ func (m *MITMFilter) IsPassed(method string, hostport, urlStr string, ext string
 		return false
 	}
 
-	passed = _FilterCheck(matcher.IncludeHostnamesMatcher, matcher.ExcludeHostnamesMatcher, hostport)
+	host := extractHost(hostport)
+
+	// 主机名同时按 host 与 host:port 匹配：
+	// - 填 example.com 可匹配任意端口上的 example.com:8080
+	// - 填 example.com:8080 或 example.com:* 仍保持兼容
+	passed = _FilterCheckAny(matcher.IncludeHostnamesMatcher, matcher.ExcludeHostnamesMatcher, host, hostport)
 	if !passed {
 		log.Debugf("url: %s is filtered via hostnames(%v)", truncate(urlStr), hostport)
 		return false
+	}
+
+	if matcher.ExcludePortsMatcher != nil || matcher.IncludePortsMatcher != nil {
+		port := extractPort(hostport, urlStr)
+		if matcher.ExcludePortsMatcher != nil && matcher.ExcludePortsMatcher.Match(port) {
+			log.Debugf("url: %s is filtered via exclude port(%v)", truncate(urlStr), port)
+			return false
+		}
+		if matcher.IncludePortsMatcher != nil && !matcher.IncludePortsMatcher.Match(port) {
+			log.Debugf("url: %s is filtered via include port(%v)", truncate(urlStr), port)
+			return false
+		}
 	}
 
 	passed = _FilterCheckAny(matcher.IncludeUriMatcher, matcher.ExcludeUriMatcher, utils.ExtractRawPath(urlStr), urlStr)
