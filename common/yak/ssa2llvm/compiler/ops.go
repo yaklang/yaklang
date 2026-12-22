@@ -120,6 +120,14 @@ func (c *Compiler) getValue(contextInst ssa.Instruction, id int64) (llvm.Value, 
 		}
 		_, isExternLib := ssa.ToExternLib(valObj)
 		if !isExternUndef && !isExternLib && !c.valueHasLocalDependency(fn, valObj) {
+			// #5720 may leave a member phi in a callee pointing at the caller's
+			// object value (the shared map/global) instead of the callee's
+			// free-value parameter. The same object is bound into this frame
+			// under the same variable name, so resolve it through the local
+			// parameter before falling back to the cross-function side effect.
+			if alias := c.resolveForeignAliasInFunction(fn, valObj); alias != nil && alias.GetId() != id {
+				return c.getValue(contextInst, alias.GetId())
+			}
 			// A value owned by a closure the caller reads after the call (the
 			// `m.n++` result) is not a word in this function. The side effect the
 			// front end attached to the call carries it.
@@ -135,6 +143,14 @@ func (c *Compiler) getValue(contextInst ssa.Instruction, id int64) (llvm.Value, 
 	// of the pre-loop word; that phi is not the cell, so the read loads the
 	// cell too. Shared loop variables have no remembered cell and keep the
 	// phi slot.
+	// A weak-update Phi emitted in the same block as its side effect has no
+	// CFG predecessors to store edge values. Resolve it through the latest
+	// side-effect edge at each use site.
+	if phi, ok := valObj.(*ssa.Phi); ok && phi != nil && c.function != nil && c.function.weakPhiAliases != nil {
+		if alias, ok := c.function.weakPhiAliases[phi.GetId()]; ok && alias > 0 && alias != id {
+			return c.getValue(contextInst, alias)
+		}
+	}
 	if phi, isPhi := valObj.(*ssa.Phi); isPhi {
 		if ptr := c.capturedCellForPhi(phi); !ptr.IsNil() {
 			return c.Builder.CreateLoad(c.LLVMCtx.Int64Type(), ptr, fmt.Sprintf("yak_cell_%d", id)), nil
@@ -553,12 +569,33 @@ func (c *Compiler) memberPhiSkipsResolution(inst *ssa.Phi) bool {
 	if !c.memberPhiReadsContainer(inst) {
 		return false
 	}
-	if obj := inst.GetObject(); obj != nil {
+	// GetObject() is the latest owner pair. When the member value is later
+	// stored into another object (`result["file_count"] = params.file_count`),
+	// that owner is the destination call result while the phi still reads the
+	// original container (`#94.file_count`). Resolve the real container first.
+	obj := c.memberPhiContainerObject(inst)
+	if obj != nil {
 		if _, isCall := obj.(*ssa.Call); isCall {
 			return false
 		}
 	}
 	return true
+}
+
+// memberPhiContainerObject returns the container a member phi originally
+// projects from: the object encoded in its `#<id>.<field>` name, then its first
+// owner pair, and only then the latest owner.
+func (c *Compiler) memberPhiContainerObject(inst *ssa.Phi) ssa.Value {
+	if inst == nil {
+		return nil
+	}
+	if obj := c.memberObjectFromValueName(inst); obj != nil {
+		return obj
+	}
+	if obj, _ := c.firstOwnerObjectKey(inst); obj != nil {
+		return obj
+	}
+	return inst.GetObject()
 }
 
 // sameFunctionAsContext keeps the use-site member re-reads inside the function
@@ -1065,6 +1102,13 @@ func (c *Compiler) sideEffectModifiesOwnMember(fn *ssa.Function, site closureWri
 	if fn == nil || binding.ValueID <= 0 || site.modify <= 0 {
 		return false
 	}
+	// The merged exit effect can name a member of the captured object while
+	// its Modify is a Phi/Call of the field's values (no owner pair left on
+	// the merged value). `#<objectID>.<field>` / `params.field` still says the
+	// root object itself must not be replaced by the field's word.
+	if sideEffectSiteTargetsMember(site, binding) {
+		return true
+	}
 	modify, ok := fn.GetValueById(site.modify)
 	if !ok || modify == nil || !modify.IsMember() {
 		return false
@@ -1079,6 +1123,41 @@ func (c *Compiler) sideEffectModifiesOwnMember(fn *ssa.Function, site closureWri
 	// The member's object may be a parameter alias of the captured value.
 	if obj.GetFunc() == fn && obj.GetName() != "" && binding.Variable != nil && obj.GetName() == binding.Variable.GetName() {
 		return true
+	}
+	return false
+}
+
+// sideEffectSiteTargetsMember reports whether a recorded side-effect location
+// names a field of the captured binding rather than the binding's root word.
+func sideEffectSiteTargetsMember(site closureWritebackSite, binding callframe.FreeValueBinding) bool {
+	if binding.ValueID <= 0 {
+		return false
+	}
+	var rootNames []string
+	if binding.Variable != nil {
+		if name := binding.Variable.GetName(); name != "" {
+			rootNames = append(rootNames, name)
+		}
+	}
+	if binding.Name != "" {
+		rootNames = append(rootNames, binding.Name)
+	}
+	for _, name := range []string{site.name, site.verboseName} {
+		if name == "" {
+			continue
+		}
+		if len(name) > 2 && name[0] == '#' {
+			if dot := strings.IndexByte(name, '.'); dot > 1 {
+				if id, err := strconv.ParseInt(name[1:dot], 10, 64); err == nil && id == binding.ValueID {
+					return true
+				}
+			}
+		}
+		for _, root := range rootNames {
+			if strings.HasPrefix(name, root+".") {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -1179,8 +1258,13 @@ func (c *Compiler) publishPhiClosureCapture(fn *ssa.Function, phi *ssa.Phi) erro
 	if !ok || phiBB.IsNil() {
 		return nil
 	}
-	// Publishing loads the merged phi at the block start. Restore the builder
-	// afterwards so a later side-effect compile does not emit into this block.
+	// Publishing loads the merged phi at the block start. The entry block's
+	// first instructions are the program-wide allocas and the free-value
+	// pointers bound from the invoke context, so inserting before the terminator
+	// keeps the load/store after those definitions. Non-entry blocks have no
+	// such definitions and still publish before their first instruction.
+	// Restore the builder afterwards so a later side-effect compile does not
+	// emit into this block.
 	savedBB := c.currentInsertBlock()
 	prevActive := int64(0)
 	if c.function != nil {
@@ -1194,7 +1278,9 @@ func (c *Compiler) publishPhiClosureCapture(fn *ssa.Function, phi *ssa.Phi) erro
 			c.restoreInsertPoint(savedBB)
 		}
 	}()
-	if first := phiBB.FirstInstruction(); first.IsNil() {
+	if phiBB.SameAs(c.entryBlockFor(fn)) {
+		c.setInsertPointBeforeTerminator(phiBB)
+	} else if first := phiBB.FirstInstruction(); first.IsNil() {
 		c.Builder.SetInsertPointAtEnd(phiBB)
 	} else {
 		c.Builder.SetInsertPointBefore(first)
@@ -1760,6 +1846,60 @@ func (c *Compiler) getOrInsertRuntimeFloatBinop() (llvm.Value, llvm.Type) {
 		fn = llvm.AddFunction(c.Mod, name, fnType)
 	}
 	return fn, fnType
+}
+
+// resolveForeignAliasInFunction maps a value owned by an outer function to
+// the current function's parameter/free-value binding that carries the same
+// object. #5720 folds global member reads after nested calls to a Phi whose
+// object id belongs to the caller even though the runtime object is shared
+// through this frame's free-value slot.
+func (c *Compiler) resolveForeignAliasInFunction(fn *ssa.Function, val ssa.Value) ssa.Value {
+	if fn == nil || val == nil {
+		return nil
+	}
+	if vf := val.GetFunc(); vf != nil && vf.GetId() == fn.GetId() {
+		return nil
+	}
+	names := make(map[string]struct{}, 4)
+	add := func(name string) {
+		name = strings.TrimSpace(name)
+		if name != "" {
+			names[name] = struct{}{}
+		}
+	}
+	add(val.GetName())
+	add(val.GetVerboseName())
+	for name := range val.GetAllVariables() {
+		add(name)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	for _, paramID := range fn.Params {
+		pv, ok := fn.GetValueById(paramID)
+		if !ok || pv == nil || pv.GetId() == val.GetId() {
+			continue
+		}
+		if _, ok := names[pv.GetName()]; ok {
+			return pv
+		}
+		if _, ok := names[pv.GetVerboseName()]; ok {
+			return pv
+		}
+	}
+	for variable, valueID := range fn.FreeValues {
+		if variable == nil || valueID <= 0 {
+			continue
+		}
+		if _, ok := names[variable.GetName()]; !ok {
+			continue
+		}
+		fv, ok := fn.GetValueById(valueID)
+		if ok && fv != nil && fv.GetId() != val.GetId() {
+			return fv
+		}
+	}
+	return nil
 }
 
 func (c *Compiler) valueHasLocalDependency(fn *ssa.Function, val ssa.Value) bool {

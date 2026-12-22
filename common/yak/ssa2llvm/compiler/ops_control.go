@@ -293,10 +293,66 @@ func (c *Compiler) compilePhi(inst *ssa.Phi) error {
 		return fmt.Errorf("compilePhi: nil phi")
 	}
 	c.ensureValueSlot(inst.GetId())
+	if alias, ok := c.sequentialWeakPhiAlias(inst.GetFunc(), inst); ok {
+		if c.function == nil {
+			return fmt.Errorf("compilePhi: missing function context")
+		}
+		if c.function.weakPhiAliases == nil {
+			c.function.weakPhiAliases = make(map[int64]int64)
+		}
+		c.function.weakPhiAliases[inst.GetId()] = alias
+	}
 	if inst.IsMember() && inst.GetObject() != nil && inst.GetKey() != nil {
 		c.queuePendingMemberSet(inst, inst.GetId(), inst.GetObject(), inst.GetKey(), true)
 	}
 	return nil
+}
+
+// sequentialWeakPhiAlias reports the edge of a non-CFG weak-update Phi that
+// carries the post-update value. #5720 represents a may-write side effect as
+// Phi(prior, sideEffect) emitted in the same block as the call (often the
+// entry block), with no branch predecessors to fill the phi slot. The side
+// effect is dynamic (a by-ref closure slot or a resolved value), so reads must
+// resolve that edge at the use site instead of loading an uninitialized slot.
+func (c *Compiler) sequentialWeakPhiAlias(fn *ssa.Function, phi *ssa.Phi) (int64, bool) {
+	if fn == nil || phi == nil || len(phi.Edge) < 2 || phi.GetBlock() == nil || phi.CFGEntryBasicBlock != 0 {
+		return 0, false
+	}
+	// A member phi is resolved by re-reading the mutated container at the use
+	// site (see memberPhiReadsContainer). Aliasing it to the last SideEffect
+	// edge bypasses that read and treats a captured member write as a scalar
+	// free-value update, yielding the captured object instead of the field.
+	if c.memberPhiReadsContainer(phi) {
+		return 0, false
+	}
+	lastID := phi.Edge[len(phi.Edge)-1]
+	if lastID <= 0 || lastID == phi.GetId() {
+		return 0, false
+	}
+	lastVal, ok := fn.GetValueById(lastID)
+	if !ok || lastVal == nil {
+		return 0, false
+	}
+	se, ok := lastVal.(*ssa.SideEffect)
+	if !ok || se == nil {
+		return 0, false
+	}
+	if se.GetBlock() == nil || se.GetBlock().GetId() != phi.GetBlock().GetId() {
+		return 0, false
+	}
+	for _, edgeID := range phi.Edge {
+		if edgeID <= 0 {
+			continue
+		}
+		ev, ok := fn.GetValueById(edgeID)
+		if !ok || ev == nil {
+			continue
+		}
+		if ev.GetFunc() != nil && ev.GetFunc().GetId() != fn.GetId() {
+			return 0, false
+		}
+	}
+	return lastID, true
 }
 
 // phiMemberIsLoopCarriedMapRead reports whether a phi is a loop-carried
@@ -570,6 +626,11 @@ func (c *Compiler) resolvePhi(inst *ssa.Phi) error {
 	}
 	phiID := inst.GetId()
 	c.ensureValueSlot(phiID)
+	if c.function != nil && c.function.weakPhiAliases != nil {
+		if alias, ok := c.function.weakPhiAliases[phiID]; ok && alias > 0 && alias != phiID {
+			return nil
+		}
+	}
 	if c.memberPhiSkipsResolution(inst) {
 		return nil
 	}

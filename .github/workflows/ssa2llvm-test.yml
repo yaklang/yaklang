@@ -3,9 +3,33 @@ name: ssa2llvm-test
 on:
   pull_request:
     branches: [ main ]
+    # Conservative gate: this suite is heavy (roughly 36-51m of test time on a
+    # shared 4-core runner), so do not run it for every SSA edit. Trigger on
+    # ssa2llvm changes and the narrow SSA IR contract files that directly
+    # change the lowering assumptions (folded values, phis, member calls,
+    # variables, values, scopes, closures). Broader SSA changes can be checked
+    # on demand with workflow_dispatch; a lightweight smoke gate can be split
+    # out separately once its corpus and timings are stable.
     paths:
       - 'common/yak/ssa2llvm/**'
       - '.github/workflows/ssa2llvm-test.yml'
+      - 'common/yak/ssa/folded_value.go'
+      - 'common/yak/ssa/phi.go'
+      - 'common/yak/ssa/phi_member_relations.go'
+      - 'common/yak/ssa/member_call*.go'
+      - 'common/yak/ssa/variable*.go'
+      - 'common/yak/ssa/value.go'
+      - 'common/yak/ssa/value_members.go'
+      - 'common/yak/ssa/ssa.go'
+      - 'common/yak/ssa/return.go'
+      - 'common/yak/ssa/func.go'
+      - 'common/yak/ssa/closure.go'
+      - 'common/yak/ssa/ssautil/phi.go'
+      - 'common/yak/ssa/ssautil/scope.go'
+      - 'common/yak/ssa/ssautil/versioned.go'
+      # Documentation-only changes do not affect lowering or the test suite.
+      - '!common/yak/ssa2llvm/docs/**'
+      - '!common/yak/ssa2llvm/**/*.md'
   workflow_dispatch:
     inputs:
       yak_e2e:
@@ -13,32 +37,109 @@ on:
         type: boolean
         default: false
       checkout_ref:
-        description: 'Ref to test; leave empty for the dispatched branch, set main for a base comparison'
+        description: 'Ref or full SHA to test (full SHA recommended for baselines); leave empty for the dispatched ref'
         type: string
         default: ''
 
+# A new push to the same PR supersedes its queued/running heavy suite. Manual
+# runs on main share a group but must not cancel each other.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  test:
-    name: Test
-    # The embedded LLVM 18.1.3 archives reference glibc 2.38+ symbols
-    # (__isoc23_*, arc4random). Noble ships glibc 2.39; jammy's 2.35 cannot link
-    # them, and falling back to the distro LLVM would reintroduce the system
-    # dependency this workflow is meant to avoid.
+  build:
+    name: Build CLI and runtime assets
     runs-on: ubuntu-24.04
-    # Hard ceiling for one run: queue wait, toolchain install, CLI build and the
-    # test step all count. Queue alone has varied from 5m to 17m, and shared
-    # runners have died silently around the 100m mark, so the goal is to keep
-    # the whole job well below that. The three test groups below bound
-    # themselves at 40m + 40m + 55m; this cap only stops a runaway job.
-    timeout-minutes: 150
+    timeout-minutes: 90
+
+    outputs:
+      source_sha: ${{ steps.source.outputs.sha }}
 
     steps:
     - name: Check out code
       uses: actions/checkout@v3
       with:
-        # A manual dispatch has no pull request head. checkout_ref lets the same
-        # job run a base ref (main) with the same runner and archive build.
-        ref: ${{ inputs.checkout_ref || github.event.pull_request.head.sha }}
+        # Resolve the requested input (or PR/dispatched ref) once here. The
+        # exact checked-out SHA is exported and every test lane checks out this
+        # same commit, so a moving branch like `main` cannot mix build/test code.
+        ref: ${{ inputs.checkout_ref || github.event.pull_request.head.sha || github.sha }}
+
+    - name: Resolve source SHA
+      id: source
+      run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: '1.26.5'
+        cache: false
+      id: go
+
+    - name: Install build dependencies
+      run: |
+        sudo bash common/yak/ssa2llvm/scripts/install_deps_ubuntu.sh
+
+    - name: Patch Go runtime text section lookup
+      run: bash common/yak/ssa2llvm/scripts/patch_go_runtime.sh
+
+    - name: Init Module
+      run: go mod tidy
+
+    - name: Build CLI and embedded runtime assets
+      # The embedded libyak.a/crt/libc assets are gitignored (generated), and
+      # the CLI embeds them, so build the whole self-contained CLI up front.
+      run: |
+        mkdir -p build/tools
+        bash common/yak/ssa2llvm/scripts/build_cli.sh -o build/tools/ssa2llvm
+
+    - name: Write toolchain manifest
+      run: |
+        manifest=build/tools/ssa2llvm-toolchain.manifest
+        {
+          echo "source_sha=${{ steps.source.outputs.sha }}"
+          sha256sum build/tools/ssa2llvm
+          find common/yak/ssa2llvm/runtime/embed/assets -type f -print0 |
+            LC_ALL=C sort -z | xargs -0 sha256sum
+        } > "$manifest"
+        echo "manifest entries: $(wc -l < "$manifest")"
+
+    - name: Upload CLI and generated runtime artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: ssa2llvm-toolchain
+        retention-days: 1
+        if-no-files-found: error
+        path: |
+          build/tools/ssa2llvm
+          build/tools/ssa2llvm-toolchain.manifest
+          common/yak/ssa2llvm/runtime/embed/assets
+
+  test:
+    name: Test (${{ matrix.group }})
+    needs: build
+    # The embedded LLVM 18.1.3 archives reference glibc 2.38+ symbols
+    # (__isoc23_*, arc4random). Noble ships glibc 2.39; jammy's 2.35 cannot link
+    # them, and falling back to the distro LLVM would reintroduce the system
+    # dependency this workflow is meant to avoid.
+    runs-on: ubuntu-24.04
+    # Each group gets its own runner, so a slow group no longer blocks the
+    # others. The per-group go-test timeouts below bound normal runs; this job
+    # timeout only stops a runaway job (a manual yak_e2e adds its own group to
+    # the rest lane).
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [mustpass, heavy, rest]
+
+    steps:
+    - name: Check out code
+      uses: actions/checkout@v3
+      with:
+        # Pin every test lane to the exact SHA the build job checked out. This
+        # avoids testing a newer commit of a moving ref against older artifacts.
+        ref: ${{ needs.build.outputs.source_sha }}
 
     - name: Set up Go
       uses: actions/setup-go@v5
@@ -61,29 +162,44 @@ jobs:
     - name: Init Module
       run: go mod tidy
 
-    - name: Build CLI and embedded runtime assets
-      # The embedded libyak.a/crt/libc assets are gitignored (generated), and
-      # the CLI embeds them, so build the whole self-contained CLI up front:
-      # later test builds reuse the Go build cache and EnsureRuntimeArchive
-      # sees a fresh runtime/libyak.a.
+    - name: Download prebuilt CLI and runtime artifacts
+      uses: actions/download-artifact@v4
+      with:
+        name: ssa2llvm-toolchain
+        path: .
+
+    - name: Verify toolchain artifact manifest
       run: |
-        bash common/yak/ssa2llvm/scripts/build_cli.sh -o build/tools/ssa2llvm
+        set -euo pipefail
+        manifest=build/tools/ssa2llvm-toolchain.manifest
+        test -f "$manifest"
+        expected_sha="$(sed -n 's/^source_sha=//p' "$manifest")"
+        test -n "$expected_sha"
+        test "$expected_sha" = "${{ needs.build.outputs.source_sha }}"
+        test "$expected_sha" = "$(git rev-parse HEAD)"
+        grep -v '^source_sha=' "$manifest" | sha256sum -c -
+
+    - name: Prepare runtime archive
+      # Refresh the runtime archive from the embedded assets so
+      # EnsureRuntimeArchive treats it as newer than the runtime sources.
+      run: |
+        cp common/yak/ssa2llvm/runtime/embed/assets/libyak.a \
+           common/yak/ssa2llvm/runtime/libyak.a
 
     - name: Test
+      env:
+        TEST_GROUP: ${{ matrix.group }}
+        YAK_E2E: ${{ inputs.yak_e2e }}
       # -x is intentionally NOT passed: it prints every external command and is
       # only useful for manual debugging. Keep CI output lean and deterministic.
       #
-      # The suite is three groups, run one after the other. They were three
-      # concurrent lanes until run 42119967112: on the 4-core shared runner the
-      # lanes spawned three multi-GB Go/LLVM linkers at once: the mustpass
-      # sweep went from ~5s to ~30s per script, both compile groups hit their
-      # go-test timeout, and the third group still needed over an hour. Serial
-      # groups match the 36-51m a plain serial walk measured, and each group
-      # keeps its own timeout so a hang in one still leaves the others' results.
-      #
-      # -p 1 keeps concurrent multi-GB Go/LLVM linkers out of a group as well.
-      # Group output is streamed with a prefix instead of buffered to a file,
-      # so a killed step still leaves usable logs.
+      # Each matrix group runs on its own runner. They used to share one runner
+      # and spawn three multi-GB Go/LLVM linkers at once, which made the
+      # mustpass sweep go from ~5s to ~30s per script and pushed both compile
+      # groups into their go-test timeouts. Keeping the groups in separate jobs
+      # with -p 1 preserves that isolation without making the groups wait for
+      # each other. Group output is streamed with a prefix instead of buffered
+      # to a file, so a killed step still leaves usable logs.
       #
       # Group mustpass: the 117-script mustpass sweep.
       # Group heavy: runtime/coreplugin compile sweeps. Two of the six live in
@@ -98,31 +214,55 @@ jobs:
         # group. It used to be part of the heavy regex, so both groups compiled
         # the same 117 scripts.
         rest_skip='^(TestMustPass_SSA2LLVM_AllScripts|TestRuntime_ShadowLifecycle|TestCorePlugin_CompileAll|TestArtifactPruning_DualEvidence|TestCorePluginBaseYakPluginsCompileToIR|TestCorePlugin_RunSSADetectProject|TestCorePluginSSADetectPrunedRuntimeDependencies)$'
-
-        # The native Yak end-to-end group is opt-in (manual dispatch only). It
-        # compiles real .yak files to native executables and needs the tier
-        # ladder build_cli.sh already produced, so it costs minutes per script.
         e2e='^(TestYakAOTAlgorithms|TestYakAOTTools)$'
 
         run_group() {
-          group=$1
+          label=$1
           shift
-          echo "::group::$group"
-          bash scripts/ssa-test.sh "$@" 2>&1 | sed -u "s/^/[$group] /"
-          rc=$?
+          echo "::group::$label"
+          bash scripts/ssa-test.sh "$@" 2>&1 | sed -u "s/^/[$label] /"
+          rc=${PIPESTATUS[0]}
           echo "::endgroup::"
           return $rc
         }
 
-        status=0
-        run_group mustpass -p 1 -count=1 -timeout 40m -v \
-          -run '^TestMustPass_SSA2LLVM_AllScripts$' ./common/yak/ssa2llvm/tests || status=1
-        run_group heavy -p 1 -count=1 -timeout 40m -v \
-          -run "$heavy" ./common/yak/ssa2llvm/tests ./common/yak/ssa2llvm/compiler || status=1
-        run_group rest -p 1 -count=1 -timeout 55m -v \
-          -skip "$rest_skip" ./common/yak/ssa2llvm/... || status=1
-        if [ "${{ inputs.yak_e2e }}" = "true" ]; then
-          run_group yak_e2e -tags ssa2llvm_yak_e2e -p 1 -count=1 -timeout 25m -v \
-            -run "$e2e" ./common/yak/ssa2llvm/tests || status=1
+        case "$TEST_GROUP" in
+          mustpass)
+            run_group mustpass -p 1 -count=1 -timeout 40m -v \
+              -run '^TestMustPass_SSA2LLVM_AllScripts$' ./common/yak/ssa2llvm/tests
+            ;;
+          heavy)
+            run_group heavy -p 1 -count=1 -timeout 40m -v \
+              -run "$heavy" ./common/yak/ssa2llvm/tests ./common/yak/ssa2llvm/compiler
+            ;;
+          rest)
+            status=0
+            run_group rest -p 1 -count=1 -timeout 55m -v \
+              -skip "$rest_skip" ./common/yak/ssa2llvm/... || status=$?
+            if [ "${YAK_E2E:-}" = "true" ]; then
+              run_group yak_e2e -tags ssa2llvm_yak_e2e -p 1 -count=1 -timeout 25m -v \
+                -run "$e2e" ./common/yak/ssa2llvm/tests || status=1
+            fi
+            exit "$status"
+            ;;
+          *)
+            echo "unknown test group: $TEST_GROUP" >&2
+            exit 2
+            ;;
+        esac
+
+  test_result:
+    # Keep the stable check name `Test` while the actual work runs in the
+    # matrix jobs above. A failed group still fails this required status.
+    name: Test
+    needs: test
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Verify all test groups passed
+      run: |
+        if [ "${{ needs.test.result }}" != "success" ]; then
+          echo "test matrix result: ${{ needs.test.result }}" >&2
+          exit 1
         fi
-        exit "$status"
