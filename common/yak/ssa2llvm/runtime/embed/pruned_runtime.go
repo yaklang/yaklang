@@ -13,8 +13,50 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/yaklang/yaklang/common/yak/ssa2llvm/runtime/embed/importspec"
 	"github.com/yaklang/yaklang/common/yak/ssa2llvm/trace"
+	"github.com/yaklang/yaklang/common/yak/yaklang/lib/builtin"
+	"github.com/yaklang/yaklang/common/yak/yaklib"
 )
+
+// Public aliases keep the legacy pruned-runtime API in package embed while
+// the lightweight import generator has no yaklib/builtin dependency.
+type ModuleImportSpec = importspec.ModuleImportSpec
+type ExportSource = importspec.ExportSource
+
+const yakitDatabaseImportPath = importspec.YakitDatabaseImportPath
+
+func LookupModuleSpec(moduleName string) (ModuleImportSpec, bool) {
+	return importspec.LookupModuleSpec(moduleName)
+}
+
+func WriteRuntimeImports(outputPath string, modules []string) error {
+	return importspec.WriteRuntimeImports(outputPath, modules)
+}
+
+func WriteRuntimeImportsPerModule(outputPath string, modules []string, aot bool) error {
+	return importspec.WriteRuntimeImportsPerModule(outputPath, modules, aot)
+}
+
+func lookupRegisteredGlobalExport(name string) (tableExpr string, importSpec ModuleImportSpec, ok bool) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", ModuleImportSpec{}, false
+	}
+	if _, exists := yaklib.GlobalExport[name]; exists {
+		return "yaklib.GlobalExport", ModuleImportSpec{
+			GoImportPath: "github.com/yaklang/yaklang/common/yak/yaklib",
+			ImportAlias:  "yaklib",
+		}, true
+	}
+	if _, exists := builtin.YaklangBaseLib[name]; exists {
+		return "builtin.YaklangBaseLib", ModuleImportSpec{
+			GoImportPath: "github.com/yaklang/yaklang/common/yak/yaklang/lib/builtin",
+			ImportAlias:  "builtin",
+		}, true
+	}
+	return "", ModuleImportSpec{}, false
+}
 
 var ErrUnsupportedPrunedRuntime = errors.New("unsupported pruned ssa2llvm runtime dependency")
 
@@ -120,8 +162,12 @@ func BuildPrunedRuntimeArchiveFromSourceTreeWithDeps(buildDir, srcDir string, de
 	}
 
 	archivePath = filepath.Join(buildDir, "libyak.a")
+	// Build the pruned runtime in AOT mode so runtime_globals_aot.go keeps the
+	// archive genuinely minimal (runtime_globals_full.go would import monolithic
+	// yaklib/builtin and erase the pruning win).
 	cmd := exec.Command(goPath, "build",
 		"-trimpath",
+		"-tags=ssa2llvm_aot",
 		"-ldflags=-s -w",
 		"-buildmode=c-archive",
 		"-overlay", overlayPath,
@@ -307,7 +353,7 @@ func writePrunedRuntimeImportsToFile(outputPath string, deps []YaklibDependency)
 					globals[method] = expr
 					continue
 				}
-				if spec, ok := globalBuiltinImportSpecs[method]; ok {
+				if spec, ok := importspec.GlobalBuiltinImportSpecs[method]; ok {
 					imports[spec.ImportAlias] = goImportSpec{
 						Alias: spec.ImportAlias,
 						Path:  spec.GoImportPath,
@@ -336,7 +382,7 @@ func writePrunedRuntimeImportsToFile(outputPath string, deps []YaklibDependency)
 			return formatUnsupportedPrunedRuntimeDependency(module, "")
 		}
 
-		sources := spec.prunedExportSources()
+		sources := spec.PrunedExportSources()
 		if len(sources) == 0 {
 			return formatUnsupportedPrunedRuntimeDependency(module, "")
 		}
@@ -481,13 +527,13 @@ func isPrunedRuntimeDependencySupported(module, method string) bool {
 		if method == "" {
 			return false
 		}
-		if globalBuiltinNames[method] {
+		if importspec.GlobalBuiltinNames[method] {
 			return true
 		}
 		if _, ok := prunedBuiltinGlobalExportExpr(method); ok {
 			return true
 		}
-		if _, ok := globalBuiltinImportSpecs[method]; ok {
+		if _, ok := importspec.GlobalBuiltinImportSpecs[method]; ok {
 			return true
 		}
 		_, _, ok := lookupRegisteredGlobalExport(method)
