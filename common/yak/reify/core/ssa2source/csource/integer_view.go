@@ -18,7 +18,40 @@ type valueNameUse struct {
 	writes  int
 }
 
-var valueNamePattern = regexp.MustCompile(`\b(?:v[0-9]+|slot_[0-9a-f]+)\b`)
+// valueNameScanner visits temporary and stack-slot names without collecting
+// a slice of all matches. Offsets refer to the original C text.
+type valueNameScanner struct {
+	start, end int
+}
+
+func (s *valueNameScanner) next(text string) bool {
+	for i := s.end; i < len(text); i++ {
+		if text[i] != 'v' && text[i] != 's' || i > 0 && isIdentifierByte(text[i-1]) {
+			continue
+		}
+		slot := text[i] == 's'
+		digits := i + 1
+		if slot {
+			if !strings.HasPrefix(text[i:], "slot_") {
+				continue
+			}
+			digits = i + len("slot_")
+		}
+		end := digits
+		for end < len(text) {
+			c := text[end]
+			if !(c >= '0' && c <= '9' || slot && c >= 'a' && c <= 'f') {
+				break
+			}
+			end++
+		}
+		if end > digits && (end == len(text) || !isIdentifierByte(text[end])) {
+			s.start, s.end = i, end
+			return true
+		}
+	}
+	return false
+}
 
 // derefSignature spells the name-keyed vote. The names a pass hands out can
 // shift when a vote changes which values the body renders, so a stable count
@@ -75,8 +108,9 @@ func (e *ssaEmitter) planIntegerViews(body string) {
 	}
 	counts := make(map[string]*valueNameUse)
 	shared := e.sharedValueNames()
-	for _, loc := range valueNamePattern.FindAllStringIndex(body, -1) {
-		name := body[loc[0]:loc[1]]
+	var match valueNameScanner
+	for match.next(body) {
+		name := body[match.start:match.end]
 		count := counts[name]
 		if count == nil {
 			count = &valueNameUse{}
@@ -84,11 +118,11 @@ func (e *ssaEmitter) planIntegerViews(body string) {
 		}
 		count.all++
 		switch {
-		case loc[1] < len(body) && body[loc[1]] == ')' && integerCastBefore(body, loc[0]):
+		case match.end < len(body) && body[match.end] == ')' && integerCastBefore(body, match.start):
 			count.integer++
-		case pointerCastAround(body, loc[0], loc[1]):
+		case pointerCastAround(body, match.start, match.end):
 			count.pointer++
-		case assignedAt(body, loc[1]):
+		case assignedAt(body, match.end):
 			count.writes++
 		}
 	}
@@ -383,12 +417,32 @@ func voidPointerCType() *CType {
 	return &CType{Kind: TypePointer, Bits: 64, Size: 8, Elem: &CType{Kind: TypeVoid}}
 }
 
-// planDeclNameTypes records the declaration type of every variable name for the
-// pass about to be emitted. writeTempDeclarations keeps one declaration per
-// spelling and the first value in block order owns it, so every other value
-// that writes the same spelling has to state that type at its assignment.
+// planDeclNameTypes records one declaration per spelling. Parameters and
+// locals take precedence, then the lowest value ID owns a shared spelling.
 func (e *ssaEmitter) planDeclNameTypes() {
-	e.declNameTypes = make(map[string]*CType, len(e.named)+len(e.params)+len(e.locals))
+	// The plan already needs sorted IDs. Compact adjacent duplicates instead
+	// of building a second map for each rendering pass.
+	ids := make([]int64, 0, len(e.named)+len(e.valueNames))
+	for id := range e.named {
+		ids = append(ids, id)
+	}
+	// Include operands that only the final declaration safety net sees.
+	for id := range e.valueNames {
+		ids = append(ids, id)
+	}
+	if e.fn != nil {
+		for _, blockID := range e.fn.Blocks {
+			block, ok := e.getBlock(blockID)
+			if !ok {
+				continue
+			}
+			ids = append(ids, block.Phis...)
+			ids = append(ids, block.Insts...)
+		}
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	e.declNameTypes = reuseMap(e.declNameTypes, len(ids)+len(e.params)+len(e.locals))
 	for _, param := range e.params {
 		if param != nil && param.Name != "" && param.Type != nil {
 			e.declNameTypes[param.Name] = param.Type
@@ -399,40 +453,6 @@ func (e *ssaEmitter) planDeclNameTypes() {
 			e.declNameTypes[local.Name] = local.declarationType()
 		}
 	}
-	// Every value that can write a statement is a candidate owner of a
-	// spelling, so the plan covers the whole function instead of the values
-	// some earlier pass happened to name.
-	seen := make(map[int64]bool, len(e.named))
-	ids := make([]int64, 0, len(e.named))
-	add := func(id int64) {
-		if seen[id] {
-			return
-		}
-		seen[id] = true
-		ids = append(ids, id)
-	}
-	for id := range e.named {
-		add(id)
-	}
-	// Include operands that only the final declaration safety net sees.
-	for id := range e.valueNames {
-		add(id)
-	}
-	if e.fn != nil {
-		for _, blockID := range e.fn.Blocks {
-			block, ok := e.fn.GetBasicBlockByID(blockID)
-			if !ok || block == nil {
-				continue
-			}
-			for _, id := range block.Phis {
-				add(id)
-			}
-			for _, id := range block.Insts {
-				add(id)
-			}
-		}
-	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	for _, id := range ids {
 		name := e.valueName(id)
 		if name == "" || name == "0" || name == "frame" {
@@ -490,8 +510,9 @@ func (e *ssaEmitter) recoverWordCopies(firstRange int) {
 		edits         []textEdit
 	}
 	seen := make(map[string]*uses)
-	for _, loc := range valueNamePattern.FindAllStringIndex(body, -1) {
-		i, end := loc[0], loc[1]
+	var match valueNameScanner
+	for match.next(body) {
+		i, end := match.start, match.end
 		name := body[i:end]
 		if name[0] != 'v' || !isVoidPointerCType(e.declNameTypes[name]) {
 			continue

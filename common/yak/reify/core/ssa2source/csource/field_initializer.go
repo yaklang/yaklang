@@ -59,8 +59,9 @@ func (e *ssaEmitter) selectFieldInitializers(firstRange int, object string) {
 		return
 	}
 	counts := make(map[string]int)
-	for _, word := range valueNamePattern.FindAllString(body, -1) {
-		counts[word]++
+	var names valueNameScanner
+	for names.next(body) {
+		counts[body[names.start:names.end]]++
 	}
 	var edits []textEdit
 	for _, pos := range fieldInitializer.FindAllStringSubmatchIndex(body, -1) {

@@ -262,10 +262,11 @@ outer:
 			edits = append(edits, textEdit{start: p.start, end: p.end})
 			continue
 		}
-		for _, loc := range valueNamePattern.FindAllStringIndex(lines[i], -1) {
-			name := lines[i][loc[0]:loc[1]]
+		var match valueNameScanner
+		for match.next(lines[i]) {
+			name := lines[i][match.start:match.end]
 			if group := groups[name]; group != nil && group[0] != name {
-				edits = append(edits, textEdit{start: p.start + loc[0], end: p.start + loc[1], text: group[0]})
+				edits = append(edits, textEdit{start: p.start + match.start, end: p.start + match.end, text: group[0]})
 			}
 		}
 	}

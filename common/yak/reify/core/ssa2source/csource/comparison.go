@@ -195,7 +195,6 @@ func (e *ssaEmitter) unsignedLoadFits(v ssa.Value, bits int64, budget *int) bool
 	return true
 }
 
-
 // maskedIncrement finds ((local & signedMax) + 1) in the low bits.
 // Never evaluate a load or a function call twice for the two tests.
 func (e *ssaEmitter) maskedIncrement(v ssa.Value, width int64) *ssa.BinOp {
@@ -263,4 +262,3 @@ func (e *ssaEmitter) maskEndpoints(left, right ssa.Value, depth int, exclude boo
 	}
 	return fmt.Sprintf("(%s == 0) || (%s == 0x%xULL)", text, text, limit), true
 }
-
