@@ -17,7 +17,6 @@ func TestCompileCached_InRepo_CacheHit(t *testing.T) {
 	}
 
 	repoRoot := RepoRoot(t)
-	EnsureRuntimeArchive(t, repoRoot)
 
 	oldWD, err := os.Getwd()
 	require.NoError(t, err)

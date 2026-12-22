@@ -10,12 +10,16 @@ set -euo pipefail
 # docs/article-link-time-pruning.md for the measurements.
 #
 # Usage:
-#   scripts/build_tiers.sh [output-dir]        # default: build/tiers
+#   scripts/build_tiers.sh [output-dir|""]     # default: build/tiers
 #
 # Output layout, which is what SSA2LLVM_TIER_DIR expects:
 #   <output-dir>/core/libyak.a
 #   <output-dir>/net/libyak.a
 #   <output-dir>/staticanalyze/libyak.a
+#
+# Every build also writes the archives into runtime/embed/assets/tiers for the
+# self-contained compiler. Pass an empty output-dir to skip the standalone
+# ladder copy (build_cli.sh uses only the embedded copies).
 #
 # Each tier build overwrites runtime/embed/assets/, so the tier built last is
 # the one a subsequent `go build` embeds. The ladder is built smallest-first and
@@ -26,35 +30,49 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SSA2LLVM_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${SSA2LLVM_DIR}/../../.." && pwd)"
 
-OUT_DIR="${1:-${REPO_ROOT}/build/tiers}"
-mkdir -p "${OUT_DIR}"
-# build_yaklib.sh chdirs into runtime_go, so a relative OUT_DIR would publish
-# tiers under the wrong directory. Resolve it to an absolute path up front.
-OUT_DIR="$(cd "${OUT_DIR}" && pwd)"
+if [[ $# -ge 1 ]]; then
+  OUT_DIR="$1"
+else
+  OUT_DIR="${REPO_ROOT}/build/tiers"
+fi
+if [[ -n "${OUT_DIR}" ]]; then
+  mkdir -p "${OUT_DIR}"
+  # build_yaklib.sh chdirs into runtime_go, so a relative OUT_DIR would publish
+  # tiers under the wrong directory. Resolve it to an absolute path up front.
+  OUT_DIR="$(cd "${OUT_DIR}" && pwd)"
+fi
 
 cd "${REPO_ROOT}"
 TIER_LIST="$(go run ./common/yak/ssa2llvm/cmd/tiers list)"
 
 for tier in ${TIER_LIST}; do
   echo "[tiers] building tier '${tier}'..."
-  SSA2LLVM_TIER="${tier}" SSA2LLVM_TIER_OUT="${OUT_DIR}" \
-    bash "${SCRIPT_DIR}/build_yaklib.sh"
-done
-
-# Every rung must ship an archive: the compiler falls back to the next larger
-# tier only when the wanted one is missing, so a silently absent tier would
-# turn into a wrong-archive link instead of a build error.
-for tier in ${TIER_LIST}; do
-  archive="${OUT_DIR}/${tier}/libyak.a"
-  if [ ! -s "${archive}" ]; then
-    echo "[tiers] ERROR: tier '${tier}' produced no ${archive}" >&2
-    exit 1
+  if [[ -n "${OUT_DIR}" ]]; then
+    SSA2LLVM_TIER="${tier}" SSA2LLVM_TIER_OUT="${OUT_DIR}" \
+      bash "${SCRIPT_DIR}/build_yaklib.sh"
+  else
+    SSA2LLVM_TIER="${tier}" bash "${SCRIPT_DIR}/build_yaklib.sh"
   fi
 done
 
-echo "[tiers] ladder built in ${OUT_DIR}:"
-for tier in ${TIER_LIST}; do
-  printf '[tiers]   %-6s %s\n' "${tier}" "$(du -h "${OUT_DIR}/${tier}/libyak.a" | cut -f1)"
-done
-echo "[tiers] embedded assets now hold the last tier built ($(echo ${TIER_LIST} | awk '{print $NF}'))"
-echo "[tiers] point the compiler at the ladder with: export SSA2LLVM_TIER_DIR=${OUT_DIR}"
+if [[ -n "${OUT_DIR}" ]]; then
+  # Every rung must ship an archive on disk: the compiler falls back to the
+  # next larger tier only when the wanted one is missing, so a silently absent
+  # tier would turn into a wrong-archive link instead of a build error.
+  for tier in ${TIER_LIST}; do
+    archive="${OUT_DIR}/${tier}/libyak.a"
+    if [ ! -s "${archive}" ]; then
+      echo "[tiers] ERROR: tier '${tier}' produced no ${archive}" >&2
+      exit 1
+    fi
+  done
+
+  echo "[tiers] ladder built in ${OUT_DIR}:"
+  for tier in ${TIER_LIST}; do
+    printf '[tiers]   %-6s %s\n' "${tier}" "$(du -h "${OUT_DIR}/${tier}/libyak.a" | cut -f1)"
+  done
+  echo "[tiers] embedded assets now hold the last tier built ($(echo ${TIER_LIST} | awk '{print $NF}'))"
+  echo "[tiers] point the compiler at the ladder with: export SSA2LLVM_TIER_DIR=${OUT_DIR}"
+else
+  echo "[tiers] embedded ladder built for tiers: ${TIER_LIST}"
+fi

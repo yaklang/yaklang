@@ -29,8 +29,6 @@ func TestCorePlugin_CompileAll(t *testing.T) {
 		t.Fatal("no coreplugin found in yakit database")
 	}
 
-	repoRoot := RepoRoot(t)
-	EnsureRuntimeArchive(t, repoRoot)
 	tmpDir := t.TempDir()
 
 	var compiled, failed []string

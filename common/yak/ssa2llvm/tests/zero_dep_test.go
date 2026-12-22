@@ -102,7 +102,6 @@ func TestZeroDep_CompileDoesNotOpenDatabase(t *testing.T) {
 	yakitHome := t.TempDir()
 
 	repoRoot := RepoRoot(t)
-	EnsureRuntimeArchive(t, repoRoot)
 
 	tmpScript := filepath.Join(t.TempDir(), "nodb.yak")
 	require.NoError(t, os.WriteFile(tmpScript, []byte(`println("no-db")`), 0o644))
@@ -185,7 +184,6 @@ func compileZeroDepScriptWithCleanup(t *testing.T, code string) (string, func())
 	t.Helper()
 
 	repoRoot := RepoRoot(t)
-	EnsureRuntimeArchive(t, repoRoot)
 
 	oldWD, _ := os.Getwd()
 	if err := os.Chdir(repoRoot); err != nil {

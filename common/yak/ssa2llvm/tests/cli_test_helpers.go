@@ -32,6 +32,16 @@ type processResult struct {
 func buildSSA2LLVMCLI(t *testing.T) string {
 	t.Helper()
 
+	// CI builds the CLI once in a dedicated job and exports it as an artifact;
+	// reuse that binary instead of rebuilding it in every test process.
+	if prebuilt := os.Getenv("SSA2LLVM_CLI_PATH"); prebuilt != "" {
+		info, err := os.Stat(prebuilt)
+		if err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
+			t.Fatalf("SSA2LLVM_CLI_PATH=%q is not an executable file: %v", prebuilt, err)
+		}
+		return prebuilt
+	}
+
 	repoRoot := RepoRoot(t)
 	ssa2llvmCLIOnce.Do(func() {
 		buildDir, err := os.MkdirTemp("", "ssa2llvm-cli-*")
@@ -146,19 +156,14 @@ func runSSA2LLVMCLIInDirEnvTimeout(t *testing.T, timeout time.Duration, dir stri
 	if len(args) == 0 {
 		t.Fatal("runSSA2LLVMCLI requires args")
 	}
-	// Real CLI compile/run tests should match ordinary user flows, which expect
-	// a usable runtime archive. Force a rebuild only when the compiler package
-	// or the runtime tree changed since the last CLI invocation in this process;
+	// Force a rebuild only when the compiler package or the runtime tree
+	// changed since the last CLI invocation in this process;
 	// during a stable run the cached work dir (yakssa-compile-*) is reused,
 	// avoiding the ~10x cost of -a on every compile while still busting stale
 	// caches after source changes. Callers that explicitly pass -a keep their
 	// force semantics.
 	switch args[0] {
 	case "compile", "run":
-		ensureRuntimeArchiveOnce(t)
-		if dir != "" {
-			prepareRuntimeArchiveForDir(t, dir)
-		}
 		if !containsArg(args, "-a") && cliForceRebuild.needsForce(RepoRoot(t), ssa2llvmSourceFingerprint(t)) {
 			t.Logf("ssa2llvm: force rebuild (-a) enabled, compiler/runtime fingerprint changed")
 			args = insertBeforeArgSeparator(args, "-a")
@@ -287,64 +292,4 @@ func writeYakSourceFile(t *testing.T, code string) string {
 		t.Fatalf("write source file failed: %v", err)
 	}
 	return src
-}
-
-func prepareRuntimeArchiveForDir(t *testing.T, dir string) {
-	t.Helper()
-
-	repoRoot := RepoRoot(t)
-	srcRuntimeDir := filepath.Join(repoRoot, "common", "yak", "ssa2llvm", "runtime")
-	dstRuntimeDir := filepath.Join(dir, "common", "yak", "ssa2llvm", "runtime")
-	if _, err := os.Stat(dstRuntimeDir); err == nil {
-		return
-	}
-
-	requireDir := filepath.Dir(dstRuntimeDir)
-	if err := os.MkdirAll(requireDir, 0o755); err != nil {
-		t.Fatalf("prepare runtime archive dir failed: %v", err)
-	}
-
-	if err := os.Symlink(srcRuntimeDir, dstRuntimeDir); err == nil {
-		return
-	}
-
-	if err := os.MkdirAll(dstRuntimeDir, 0o755); err != nil {
-		t.Fatalf("prepare mirrored runtime dir failed: %v", err)
-	}
-
-	srcArchive := filepath.Join(srcRuntimeDir, "libyak.a")
-	dstArchive := filepath.Join(dstRuntimeDir, "libyak.a")
-	src, err := os.Open(srcArchive)
-	if err != nil {
-		t.Fatalf("open runtime archive failed: %v", err)
-	}
-	defer src.Close()
-
-	dst, err := os.Create(dstArchive)
-	if err != nil {
-		t.Fatalf("create mirrored runtime archive failed: %v", err)
-	}
-	defer dst.Close()
-
-	if _, err := io.Copy(dst, src); err != nil {
-		t.Fatalf("copy mirrored runtime archive failed: %v", err)
-	}
-
-	srcRuntimeGo := filepath.Join(srcRuntimeDir, "runtime_go")
-	dstRuntimeGo := filepath.Join(dstRuntimeDir, "runtime_go")
-	if err := os.Symlink(srcRuntimeGo, dstRuntimeGo); err != nil && !os.IsExist(err) {
-		t.Fatalf("mirror runtime_go dir failed: %v", err)
-	}
-
-	srcLinkFlags := filepath.Join(srcRuntimeDir, "libyak.linkflags")
-	if _, err := os.Stat(srcLinkFlags); err == nil {
-		dstLinkFlags := filepath.Join(dstRuntimeDir, "libyak.linkflags")
-		data, readErr := os.ReadFile(srcLinkFlags)
-		if readErr != nil {
-			t.Fatalf("read runtime link flags failed: %v", readErr)
-		}
-		if writeErr := os.WriteFile(dstLinkFlags, data, 0o644); writeErr != nil {
-			t.Fatalf("write runtime link flags failed: %v", writeErr)
-		}
-	}
 }
