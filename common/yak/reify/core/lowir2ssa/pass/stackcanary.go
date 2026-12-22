@@ -2,6 +2,7 @@ package pass
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -67,7 +68,7 @@ type symLinearResult struct {
 type canaryState struct {
 	function *core.Function
 	facts    core.ArchFacts
-	defs     map[core.ValueID]core.Instruction
+	defs     map[core.ValueID]*core.Instruction
 	aliases  map[core.ValueID]core.ValueID
 	removed  map[instructionRef]bool
 	rewrites map[instructionRef]core.BlockID
@@ -86,7 +87,6 @@ func newCanaryState(function *core.Function, facts core.ArchFacts) *canaryState 
 	return &canaryState{
 		function:      function,
 		facts:         facts,
-		defs:          make(map[core.ValueID]core.Instruction),
 		aliases:       make(map[core.ValueID]core.ValueID),
 		removed:       make(map[instructionRef]bool),
 		rewrites:      make(map[instructionRef]core.BlockID),
@@ -102,8 +102,11 @@ func newCanaryState(function *core.Function, facts core.ArchFacts) *canaryState 
 }
 
 func (s *canaryState) scan() bool {
-	for blockIndex := range s.function.Blocks {
-		for _, instruction := range s.function.Blocks[blockIndex].Instructions {
+	// The scan finishes before apply rewrites any block.
+	s.defs = make(map[core.ValueID]*core.Instruction, s.countInstructions())
+	for _, block := range s.function.Blocks {
+		for i := range block.Instructions {
+			instruction := &block.Instructions[i]
 			for _, result := range instruction.Results {
 				s.defs[result.ID] = instruction
 			}
@@ -198,8 +201,11 @@ func (s *canaryState) scanCanary() bool {
 }
 
 func (s *canaryState) scanGlobal() bool {
+	s.defs = make(map[core.ValueID]*core.Instruction, s.countInstructions())
 	for blockIndex := range s.function.Blocks {
-		for _, instruction := range s.function.Blocks[blockIndex].Instructions {
+		block := &s.function.Blocks[blockIndex]
+		for i := range block.Instructions {
+			instruction := &block.Instructions[i]
 			for _, result := range instruction.Results {
 				s.defs[result.ID] = instruction
 			}
@@ -1045,7 +1051,17 @@ func (s *canaryState) blockIndex(id core.BlockID) int {
 func (s *canaryState) apply() int {
 	s.markWritesOfCanaryValues()
 	before := s.countInstructions()
+	owned := make([]bool, len(s.function.Blocks))
+	for ref := range s.removed {
+		owned[ref.block] = true
+	}
+	for ref := range s.rewrites {
+		owned[ref.block] = true
+	}
 	for blockIndex := range s.function.Blocks {
+		if !owned[blockIndex] {
+			continue
+		}
 		block := &s.function.Blocks[blockIndex]
 		instructions := make([]core.Instruction, 0, len(block.Instructions))
 		for index, instruction := range block.Instructions {
@@ -1065,7 +1081,7 @@ func (s *canaryState) apply() int {
 		}
 		block.Instructions = instructions
 	}
-	s.deadCodeElimination()
+	s.deadCodeElimination(owned)
 	s.removeUnreachable()
 	return before - s.countInstructions()
 }
@@ -1094,7 +1110,10 @@ func (s *canaryState) markWritesOfCanaryValues() {
 	}
 }
 
-func (s *canaryState) deadCodeElimination() {
+// Count uses once. A reverse walk removes an entire local chain when
+// its last user disappears. Repeat for definitions in later blocks.
+// Copy an untouched block only if one of its instructions dies.
+func (s *canaryState) deadCodeElimination(owned []bool) {
 	if s.function == nil || len(s.function.Blocks) == 0 {
 		return
 	}
@@ -1171,7 +1190,21 @@ func (s *canaryState) deadCodeElimination() {
 		return
 	}
 	for bi := range s.function.Blocks {
+		removed := false
+		for _, deadInst := range dead[bi] {
+			if deadInst {
+				removed = true
+				break
+			}
+		}
+		if !removed {
+			continue
+		}
 		insts := s.function.Blocks[bi].Instructions
+		if bi < len(owned) && !owned[bi] {
+			insts = slices.Clone(insts)
+			owned[bi] = true
+		}
 		kept := insts[:0]
 		for ii, inst := range insts {
 			if dead[bi][ii] {

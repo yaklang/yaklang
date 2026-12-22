@@ -75,7 +75,7 @@ func TestLiteralUint64IsLittleEndian(t *testing.T) {
 }
 
 func TestValueKeyFollowsCopiesAndAddresses(t *testing.T) {
-	defs := map[core.ValueID]core.Instruction{
+	defs := map[core.ValueID]*core.Instruction{
 		1: {Kind: core.OpConstant, Operands: []core.Operand{literal(0x10)}},
 		2: {Kind: core.OpCopy, Operands: []core.Operand{value(1, integer(64))}},
 		3: {Kind: core.OpAdd, Operands: []core.Operand{value(2, integer(64)), value(1, integer(64))}},

@@ -53,7 +53,9 @@ func TestWave4ConstAddressBitwiseAndShl(t *testing.T) {
 		}},
 	}
 	s := newCanaryState(fn, amd64Facts)
-	for _, ins := range fn.Blocks[0].Instructions {
+	s.defs = make(map[core.ValueID]*core.Instruction)
+	for i := range fn.Blocks[0].Instructions {
+		ins := &fn.Blocks[0].Instructions[i]
 		for _, r := range ins.Results {
 			s.defs[r.ID] = ins
 		}
@@ -137,7 +139,9 @@ func TestWave4SymbolicLinearKeyDiamondNoBlowup(t *testing.T) {
 		cur = next
 	}
 	s := newCanaryState(fn, amd64Facts)
-	for _, ins := range fn.Blocks[0].Instructions {
+	s.defs = make(map[core.ValueID]*core.Instruction)
+	for i := range fn.Blocks[0].Instructions {
+		ins := &fn.Blocks[0].Instructions[i]
 		for _, r := range ins.Results {
 			s.defs[r.ID] = ins
 		}
