@@ -179,15 +179,12 @@ jobs:
         test "$expected_sha" = "$(git rev-parse HEAD)"
         grep -v '^source_sha=' "$manifest" | sha256sum -c -
 
-    - name: Prepare prebuilt test toolchain
-      # The artifact download does not preserve executable bits. The runtime
-      # archive restored after checkout is refreshed from the embedded assets
-      # so EnsureRuntimeArchive treats it as newer than the runtime sources.
+    - name: Prepare runtime archive
+      # Refresh the runtime archive from the embedded assets so
+      # EnsureRuntimeArchive treats it as newer than the runtime sources.
       run: |
-        chmod +x build/tools/ssa2llvm
         cp common/yak/ssa2llvm/runtime/embed/assets/libyak.a \
            common/yak/ssa2llvm/runtime/libyak.a
-        echo "SSA2LLVM_CLI_PATH=$GITHUB_WORKSPACE/build/tools/ssa2llvm" >> "$GITHUB_ENV"
 
     - name: Test
       env:
