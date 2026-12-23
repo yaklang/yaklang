@@ -100,12 +100,14 @@ type session struct {
 	typeDefNames       map[uint32]string
 	typeRefNames       map[uint32]string
 	typeSpecNames      map[uint32]string
+	typeOwnerNames     []string
 	methodOwner        []int32 // MethodDef row index -> type index
 	fieldOwner         map[uint32]int32
 	methodDisplays     map[uint32]string
 	memberDisplays     map[uint32]string
 	methodSpecDisplays map[uint32]string
 	fieldDisplays      map[uint32]string
+	methodStack        map[uint32]MethodStackInfo
 	diagnostics        []core.Diagnostic
 }
 
@@ -129,6 +131,8 @@ func buildImage(meta *metadata) (*Image, []core.Diagnostic, error) {
 		methodDisplays:     make(map[uint32]string),
 		memberDisplays:     make(map[uint32]string),
 		methodSpecDisplays: make(map[uint32]string),
+		fieldDisplays:      make(map[uint32]string),
+		methodStack:        make(map[uint32]MethodStackInfo),
 	}
 	if err := s.readTables(); err != nil {
 		return nil, nil, err
@@ -153,6 +157,7 @@ func buildImage(meta *metadata) (*Image, []core.Diagnostic, error) {
 	image.tables = meta.tables
 	image.resolution = s
 	s.buildLookupIndexes()
+	s.releaseBuildRows()
 	return image, s.diagnostics, nil
 }
 
@@ -160,10 +165,12 @@ func buildImage(meta *metadata) (*Image, []core.Diagnostic, error) {
 func (s *session) buildLookupIndexes() {
 	image := s.image
 	image.methodByRVA = make(map[uint32]int, len(image.Methods))
+	image.methodByToken = make(map[uint32]int, len(image.Methods))
 	image.qualified = make(map[uint32]string, len(image.Methods))
 	counts := make(map[string]int, len(image.Methods))
 	for index := range image.Methods {
 		method := &image.Methods[index]
+		image.methodByToken[method.Token] = index
 		if method.RVA != 0 {
 			if _, exists := image.methodByRVA[method.RVA]; !exists {
 				image.methodByRVA[method.RVA] = index
@@ -186,6 +193,29 @@ func (s *session) buildLookupIndexes() {
 		}
 		image.symbolNames[method.Token] = name
 	}
+}
+
+// releaseBuildRows drops the temporary table rows once the public model and
+// lookup maps are complete. Signature/name queries only need the maps that
+// remain on the session.
+func (s *session) releaseBuildRows() {
+	s.typeDefs = nil
+	s.typeRefs = nil
+	s.typeSpecs = nil
+	s.fields = nil
+	s.methods = nil
+	s.members = nil
+	s.methodSpecs = nil
+	s.nested = nil
+	s.interfaces = nil
+	s.methodPtrs = nil
+	s.fieldPtrs = nil
+	s.methodOwner = nil
+	s.fieldOwner = nil
+	s.asms = nil
+	s.moduleRefs = nil
+	s.t = nil
+	s.meta = nil
 }
 
 func (s *session) moduleOrTypeName(typeIndex int32) string {
@@ -445,9 +475,11 @@ func (s *session) resolveTypeNames() {
 		row := s.typeRefs[index]
 		s.typeRefNames[row.token] = s.typeRefFullName(row, nil)
 	}
+	s.typeOwnerNames = make([]string, len(s.typeDefs))
 	for index := range s.typeDefs {
 		row := s.typeDefs[index]
 		s.typeDefNames[row.token] = s.typeDefFullName(row.token)
+		s.typeOwnerNames[index] = s.typeDefNames[row.token]
 	}
 }
 
@@ -668,12 +700,33 @@ func (s *session) buildTypesAndMethods() error {
 			} else {
 				fieldType = name
 			}
+			owner := s.methodOwnerName(int32(index)) + "::"
+			if fieldType == "" {
+				s.fieldDisplays[field.token] = owner + field.name
+			} else {
+				s.fieldDisplays[field.token] = fieldType + " " + owner + field.name
+			}
 			managed.Fields = append(managed.Fields, Field{
 				Token: field.token, Name: field.name, Flags: uint32(field.flags),
 				Attributes: fieldAttributes(field.flags), Type: fieldType,
 			})
 		}
 		s.image.Types = append(s.image.Types, managed)
+	}
+	for index := range s.fields {
+		field := &s.fields[index]
+		if _, ok := s.fieldDisplays[field.token]; ok {
+			continue
+		}
+		owner := ""
+		if typeIndex, ok := s.fieldOwner[field.token]; ok {
+			owner = s.methodOwnerName(typeIndex) + "::"
+		}
+		if fieldType, err := s.fieldSignature(field.sig); err == nil {
+			s.fieldDisplays[field.token] = fieldType + " " + owner + field.name
+		} else {
+			s.fieldDisplays[field.token] = owner + field.name
+		}
 	}
 	return nil
 }
@@ -707,13 +760,13 @@ func (s *session) fieldListRow(index uint32) (uint32, error) {
 }
 
 func (s *session) methodOwnerName(typeIndex int32) string {
-	if typeIndex < 0 || int(typeIndex) >= len(s.typeDefs) {
+	if typeIndex < 0 || int(typeIndex) >= len(s.typeOwnerNames) {
 		if s.module != "" {
 			return s.module
 		}
 		return "<Module>"
 	}
-	return s.typeDefNames[s.typeDefs[typeIndex].token]
+	return s.typeOwnerNames[typeIndex]
 }
 
 // buildMemberRefs renders every MemberRef and stores the display form that an
@@ -722,15 +775,23 @@ func (s *session) buildMemberRefs() error {
 	for index := range s.members {
 		row := &s.members[index]
 		parent := s.memberRefParent(row.class)
-		kind, signature, err := s.memberRefSignature(row.sig, parent, row.name)
+		kind, signature, stack, err := s.memberRefSignature(row.sig, parent, row.name)
 		if err != nil {
 			s.addDiagnostic("clr-signature-error", fmt.Sprintf("member ref 0x%08x %s: %v", row.token, row.name, err))
 		}
 		display := signature
 		if kind == "field" {
 			display = signature + " " + parent + "::" + row.name
+			fieldDisplay := parent + "::" + row.name
+			if signature != "" {
+				fieldDisplay = signature + " " + parent + "::" + row.name
+			}
+			s.fieldDisplays[row.token] = fieldDisplay
 		} else if signature != "" {
 			display = signature
+			if err == nil {
+				s.methodStack[row.token] = stack
+			}
 		} else {
 			display = parent + "::" + row.name
 		}
@@ -771,6 +832,19 @@ func (s *session) buildMethodSpecs() error {
 		}
 		s.image.MethodSpecs = append(s.image.MethodSpecs, MethodSpec{Token: row.token, Display: display})
 		s.methodSpecDisplays[row.token] = display
+		if methodTable, methodRow, ok := decodeCodedIndex(codedMethodDefOrRef, row.method); ok {
+			target := tokenOf(methodTable, methodRow)
+			switch methodTable {
+			case tableMemberRef:
+				if info, ok := s.methodStack[target]; ok {
+					s.methodStack[row.token] = info
+				}
+			case tableMethodDef:
+				if method := s.image.MethodByToken(target); method != nil {
+					s.methodStack[row.token] = methodDefStackInfo(method)
+				}
+			}
+		}
 	}
 	return nil
 }
@@ -816,12 +890,6 @@ func (s *session) typeDisplayToken(token uint32) string {
 		if name := s.typeSpecNames[token]; name != "" {
 			return name
 		}
-		row := token & 0xFFFFFF
-		if row > 0 && int(row) <= len(s.typeSpecs) {
-			if name, err := s.signatureType(s.typeSpecs[row-1].sig); err == nil {
-				return name
-			}
-		}
 		return fmt.Sprintf("typespec-0x%06x", token&0xFFFFFF)
 	}
 	return fmt.Sprintf("token(0x%08x)", token)
@@ -850,11 +918,6 @@ func (s *session) methodDisplayToken(token uint32) string {
 		if display := s.memberDisplays[token]; display != "" {
 			return display
 		}
-		row := token & 0xFFFFFF
-		if row > 0 && int(row) <= len(s.members) {
-			item := s.members[row-1]
-			return s.memberRefParent(item.class) + "::" + item.name
-		}
 		return fmt.Sprintf("memberref-0x%06x", token&0xFFFFFF)
 	case tableMethodSpec:
 		if display := s.methodSpecDisplays[token]; display != "" {
@@ -871,33 +934,9 @@ func (s *session) fieldDisplayToken(token uint32) string {
 	}
 	switch tableID(token >> 24) {
 	case tableField:
-		row := token & 0xFFFFFF
-		if row == 0 || int(row) > len(s.fields) {
-			return fmt.Sprintf("field-0x%06x", row)
-		}
-		field := s.fields[row-1]
-		owner := ""
-		if typeIndex, ok := s.fieldOwner[token]; ok {
-			owner = s.methodOwnerName(typeIndex) + "::"
-		}
-		fieldType, err := s.fieldSignature(field.sig)
-		if err != nil {
-			return owner + field.name
-		}
-		return fieldType + " " + owner + field.name
+		return fmt.Sprintf("field-0x%06x", token&0xFFFFFF)
 	case tableMemberRef:
-		row := token & 0xFFFFFF
-		if row == 0 || int(row) > len(s.members) {
-			return fmt.Sprintf("memberref-0x%06x", row)
-		}
-		item := s.members[row-1]
-		parent := s.memberRefParent(item.class)
-		if len(item.sig) > 0 && item.sig[0]&0x0F == 0x06 {
-			if fieldType, err := s.fieldSignature(item.sig); err == nil {
-				return fieldType + " " + parent + "::" + item.name
-			}
-		}
-		return parent + "::" + item.name
+		return fmt.Sprintf("memberref-0x%06x", token&0xFFFFFF)
 	}
 	return fmt.Sprintf("token(0x%08x)", token)
 }

@@ -211,3 +211,42 @@ func TestManagedPEUsesStandardPipeline(t *testing.T) {
 		t.Fatalf("check language = %+v", checked.Language)
 	}
 }
+
+func TestManagedPEOverflowedImageBaseUsesZeroEndToEnd(t *testing.T) {
+	raw := managedTestPE(t)
+	// OptionalHeader64 starts at 0x98; ImageBase is the 64-bit value at +24.
+	binary.LittleEndian.PutUint64(raw[0xb0:], ^uint64(0)-0xff)
+	artifact, err := Default.Open(context.Background(), "managed.exe", bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = artifact.Close() }()
+	if artifact.Image.Base != 0 {
+		t.Fatalf("image base = 0x%x, want 0 after overflow", artifact.Image.Base)
+	}
+	foundOverflow := false
+	for _, diagnostic := range artifact.Diagnostics {
+		if diagnostic.Code == "pe-address-overflow" {
+			foundOverflow = true
+		}
+	}
+	if !foundOverflow {
+		t.Fatalf("missing pe-address-overflow diagnostic: %+v", artifact.Diagnostics)
+	}
+	mainSymbol := false
+	for _, item := range artifact.Image.Symbols {
+		if item.Name == "Program::Main" && item.Address == 0x1000 && item.Size == 2 {
+			mainSymbol = true
+		}
+	}
+	if !mainSymbol {
+		t.Fatalf("symbols = %+v, want Program::Main at 0x1000", artifact.Image.Symbols)
+	}
+	parsed, err := asm2lowir.Parse(context.Background(), artifact, asm2lowir.WithAll())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.IR.Functions) != 1 || parsed.IR.Functions[0].Address != 0x1000 {
+		t.Fatalf("functions = %+v", parsed.IR.Functions)
+	}
+}

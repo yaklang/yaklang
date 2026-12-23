@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -169,8 +170,26 @@ type ilDecoder struct {
 
 // decode walks the IL stream. A malformed instruction stops that body; the
 // diagnostic keeps the offset so the caller can report it.
+var (
+	singleOpcodeHex [256]string
+	doubleOpcodeHex [256]string
+)
+
+func init() {
+	for value := 0; value < 256; value++ {
+		singleOpcodeHex[value] = fmt.Sprintf("0x%02x", value)
+		doubleOpcodeHex[value] = fmt.Sprintf("0xfe%02x", value)
+	}
+}
+
+func (d *ilDecoder) isInstructionBoundary(target uint32) bool {
+	index := sort.Search(len(d.instructions), func(index int) bool {
+		return d.instructions[index].Offset >= target
+	})
+	return index < len(d.instructions) && d.instructions[index].Offset == target
+}
+
 func (d *ilDecoder) decode() {
-	starts := make(map[uint32]bool)
 	for d.offset < len(d.code) {
 		start := uint32(d.offset)
 		opcodeBytes := 1
@@ -200,24 +219,23 @@ func (d *ilDecoder) decode() {
 			d.add("il-truncated", start, fmt.Sprintf("%s extends %d bytes past the code size", op.name, start+size-uint32(len(d.code))))
 			return
 		}
-		encoded := fmt.Sprintf("0x%02x", first)
+		encoded := singleOpcodeHex[first]
 		if opcodeBytes == 2 {
-			encoded = fmt.Sprintf("0xfe%02x", d.code[d.offset+1])
+			encoded = doubleOpcodeHex[d.code[d.offset+1]]
 		}
 		instruction := Instruction{
 			Offset: start, Size: size, Opcode: encoded, Name: op.name,
 			Operand: operand, Token: token, Targets: targets,
-			Raw: append([]byte(nil), d.code[d.offset:int(d.offset)+int(size)]...),
+			Raw: d.code[d.offset : d.offset+int(size)],
 		}
 		d.instructions = append(d.instructions, instruction)
-		starts[start] = true
 		d.offset += int(size)
 	}
 	// A branch into the middle of an instruction is a malformed body. The
-	// targets are already offsets, so one pass over the decoded set is enough.
+	// decoded offsets are sorted, so each target is verified by binary search.
 	for _, instruction := range d.instructions {
 		for _, target := range instruction.Targets {
-			if !starts[target] {
+			if !d.isInstructionBoundary(target) {
 				d.add("il-branch-target", instruction.Offset,
 					fmt.Sprintf("%s targets IL_%04x, which is not an instruction boundary", instruction.Name, target))
 			}

@@ -7,13 +7,10 @@ package msil
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/binary"
 	"fmt"
 	"math"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
@@ -116,14 +113,11 @@ func decodeRequest(request core.ParseRequest) (*dotnetmeta.Image, *dotnetmeta.Me
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	imageBase, err := dotnetmeta.ReadPEImageBase(request.ReadMemory)
-	if err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("msil: %w", err)
-	}
-	meta, err := loadMetadata(request.ReadMemory, header.MetadataSize)
+	entry, err := loadMetadata(request.ReadMemory, header)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
+	meta, imageBase := entry.Image, entry.ImageBase
 	if request.Address < imageBase {
 		return nil, nil, nil, nil, fmt.Errorf("msil: request address 0x%x is below image base 0x%x", request.Address, imageBase)
 	}
@@ -163,78 +157,71 @@ func readCLIHeader(readMem func(uint64, int) ([]byte, bool)) (dotnetmeta.CLIHead
 	return header, nil
 }
 
-var (
-	metadataCacheMu sync.Mutex
-	metadataCache   = make(map[[32]byte]*dotnetmeta.Image, metadataCacheLimit)
-)
-
-const metadataCacheLimit = 8
-
-// metadataCacheKey samples the metadata at deterministic offsets so cache
-// lookup does not copy the whole metadata for every method in an assembly.
-func metadataCacheKey(readMem func(uint64, int) ([]byte, bool), size uint32) ([32]byte, error) {
-	hash := sha256.New()
-	var sizeBytes [4]byte
-	binary.LittleEndian.PutUint32(sizeBytes[:], size)
-	hash.Write(sizeBytes[:])
-	offsets := []uint64{0, uint64(size) / 3, uint64(size) * 2 / 3}
-	if size > 64 {
-		offsets = append(offsets, uint64(size)-64)
-	}
-	for _, offset := range offsets {
-		length := uint32(64)
-		if offset+uint64(length) > uint64(size) {
-			length = size - uint32(offset)
-		}
-		data, ok := readMem(dotnetmeta.MetaBaseAddr+offset, int(length))
-		if !ok || len(data) < int(length) {
-			return [32]byte{}, fmt.Errorf("msil: metadata sample at offset 0x%x is unavailable", offset)
-		}
-		hash.Write(data[:length])
-	}
-	var key [32]byte
-	copy(key[:], hash.Sum(nil))
-	return key, nil
-}
-
-func loadMetadata(readMem func(uint64, int) ([]byte, bool), size uint32) (*dotnetmeta.Image, error) {
+func loadMetadata(readMem func(uint64, int) ([]byte, bool), header dotnetmeta.CLIHeader) (*dotnetmeta.CachedMetadata, error) {
 	if readMem == nil {
 		return nil, fmt.Errorf("msil: ParseRequest.ReadMemory is required")
 	}
+	size := uint32(header.MetadataSize)
 	if size == 0 {
 		return nil, fmt.Errorf("msil: CLI metadata size is zero")
 	}
 	if size > 512<<20 {
 		return nil, fmt.Errorf("msil: CLI metadata size %d exceeds the parser limit", size)
 	}
-	key, err := metadataCacheKey(readMem, size)
+	builder := dotnetmeta.NewMetadataKeyBuilder(uint64(size))
+	samples := dotnetmeta.MetadataSamples(uint64(size))
+	for index := 0; index < samples.Count; index++ {
+		sample := samples.Samples[index]
+		data, ok := readMem(dotnetmeta.MetaBaseAddr+sample.Offset, sample.Length)
+		if !ok || len(data) < sample.Length {
+			return nil, fmt.Errorf("msil: metadata sample at offset 0x%x is unavailable", sample.Offset)
+		}
+		builder.Write(data[:sample.Length])
+	}
+	key := builder.Key()
+	if entry := dotnetmeta.LookupMetadata(key, uint64(size)); entry != nil {
+		if entry.CLIHeader == header {
+			return entry, nil
+		}
+		entry, err := parseMetadata(readMem, header, size)
+		if err != nil {
+			return nil, err
+		}
+		dotnetmeta.StoreMetadata(key, uint64(size), entry)
+		return entry, nil
+	}
+	entry, err := dotnetmeta.LoadMetadata(key, uint64(size), func() (*dotnetmeta.CachedMetadata, error) {
+		return parseMetadata(readMem, header, size)
+	})
 	if err != nil {
 		return nil, err
 	}
-	metadataCacheMu.Lock()
-	meta := metadataCache[key]
-	metadataCacheMu.Unlock()
-	if meta != nil {
-		return meta, nil
+	if entry.CLIHeader != header {
+		entry, err = parseMetadata(readMem, header, size)
+		if err != nil {
+			return nil, err
+		}
+		dotnetmeta.StoreMetadata(key, uint64(size), entry)
+	}
+	return entry, nil
+}
+
+func parseMetadata(readMem func(uint64, int) ([]byte, bool), header dotnetmeta.CLIHeader, size uint32) (*dotnetmeta.CachedMetadata, error) {
+	imageBase, err := dotnetmeta.ReadPEImageBase(readMem)
+	if err != nil {
+		return nil, fmt.Errorf("msil: %w", err)
 	}
 	data, ok := readMem(dotnetmeta.MetaBaseAddr, int(size))
 	if !ok || len(data) < int(size) {
 		return nil, fmt.Errorf("msil: metadata at 0x%x size %d is unavailable", dotnetmeta.MetaBaseAddr, size)
 	}
-	meta, _, err = dotnetmeta.ParseMetadata(data[:size])
+	meta, diagnostics, err := dotnetmeta.ParseMetadata(data[:size])
 	if err != nil {
 		return nil, fmt.Errorf("parse metadata: %w", err)
 	}
-	metadataCacheMu.Lock()
-	if len(metadataCache) >= metadataCacheLimit {
-		for oldKey := range metadataCache {
-			delete(metadataCache, oldKey)
-			break
-		}
-	}
-	metadataCache[key] = meta
-	metadataCacheMu.Unlock()
-	return meta, nil
+	return &dotnetmeta.CachedMetadata{
+		Image: meta, Diagnostics: diagnostics, CLIHeader: header, ImageBase: imageBase,
+	}, nil
 }
 
 func renderBodyText(address uint64, body *MethodBody) string {

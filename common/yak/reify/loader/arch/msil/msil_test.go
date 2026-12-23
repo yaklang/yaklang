@@ -336,3 +336,58 @@ func TestDecodeFatBodyWithSwitchUserStringAndEH(t *testing.T) {
 		t.Fatalf("LowIR = %+v", ir)
 	}
 }
+
+func TestCachedMetadataLookupSkipsPEHeaderAndFullRead(t *testing.T) {
+	metaBytes := metadataWithUserString(t)
+	meta, _, err := dotnetmeta.ParseMetadata(metaBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := dotnetmeta.CLIHeader{
+		HeaderSize: dotnetmeta.CLIHeaderSize, RuntimeMajor: 2, RuntimeMinor: 5,
+		MetadataRVA: 0x2000, MetadataSize: uint32(len(metaBytes)),
+	}
+	key := dotnetmeta.MetadataKeyFromData(metaBytes)
+	entry := &dotnetmeta.CachedMetadata{
+		Image: meta, CLIHeader: header, ImageBase: 0x140000000,
+	}
+	dotnetmeta.StoreMetadata(key, uint64(len(metaBytes)), entry)
+	samples := dotnetmeta.MetadataSamples(uint64(len(metaBytes)))
+	var readAddresses []uint64
+	readMem := func(address uint64, size int) ([]byte, bool) {
+		readAddresses = append(readAddresses, address)
+		if address < dotnetmeta.MetaBaseAddr {
+			return nil, false
+		}
+		offset := address - dotnetmeta.MetaBaseAddr
+		if offset+uint64(size) > uint64(len(metaBytes)) {
+			return nil, false
+		}
+		data := make([]byte, size)
+		copy(data, metaBytes[offset:offset+uint64(size)])
+		return data, true
+	}
+	got, err := loadMetadata(readMem, header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != entry || got.ImageBase != 0x140000000 || got.CLIHeader != header {
+		t.Fatalf("cached metadata = %+v", got)
+	}
+	if len(readAddresses) != samples.Count {
+		t.Fatalf("cached lookup reads = %x, want %d metadata samples", readAddresses, samples.Count)
+	}
+	for _, address := range readAddresses {
+		if address < dotnetmeta.MetaBaseAddr {
+			t.Fatalf("cached lookup read outside metadata: 0x%x", address)
+		}
+	}
+}
+
+func TestILDecoderRejectsBranchIntoInstruction(t *testing.T) {
+	decoder := decoderFor([]byte{0x2b, 0xff, 0x2a})
+	decoder.decode()
+	if len(decoder.diagnostics) == 0 || decoder.diagnostics[0].Code != "il-branch-target" {
+		t.Fatalf("diagnostics = %+v", decoder.diagnostics)
+	}
+}

@@ -218,7 +218,7 @@ func (c *Catalog) CheckAs(ctx context.Context, name string, src io.ReaderAt, siz
 			Image:  checked.Image,
 			Reader: reader,
 		}
-		languageReport = language.Inspect(probe)
+		languageReport = language.Detect(probe)
 		checked.Image = nil
 	}
 	return &CheckResult{

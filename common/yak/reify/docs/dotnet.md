@@ -54,6 +54,7 @@ CLI `EntryPointToken` 指向 IL `MethodDef` 时，`Image.Entry` 指向该 IL 方
 - 元数据根与流读取、压缩整数与 UTF-16LE 解码（`metadata.go`）。
 - 元数据类型模型（`model.go`）：映像、流、程序集、引用、类型、方法、字段、成员引用、TypeSpec、MethodSpec 与摘要。
 - 表解析与名称缓存（`session.go`）、方法/字段签名解码（`signature.go`）、属性位渲染（`attributes.go`）。
+- 共享元数据缓存（`metadata_cache.go`）：128 位采样键、single-flight、最近使用淘汰、256 MiB 预算，并携带 `CLIHeader` 与 `ImageBase`。
 - 公共查询（`api.go`）：COR20 头解析、PE `ImageBase` 读取、IL 方法头解析、`#US` 用户字符串读取、token 显示名、独立签名与局部变量签名、`MethodStackInfo`、`MethodByRVA` / `MethodByToken` / `MethodSymbolName`。
 
 `ParseMetadata` 只建元数据模型，不读取方法体。`MethodStackInfo` 供 `call` / `callvirt` / `newobj` / `calli` 在 LowIR 提升时计算弹栈与压栈数量。
@@ -65,9 +66,9 @@ CLI `EntryPointToken` 指向 IL `MethodDef` 时，`Image.Entry` 指向该 IL 方
 ### 请求解析与缓存
 
 - `Check` 接受 `Architecture == msil` 且地址位数 32 或 64 的目标。
-- `Parse` 与 `Disassemble` 通过 `ParseRequest.ReadMemory` 读取 `.dotnet.cli`、`.dotnet.pe` 与 `.dotnet.meta`：从 COR20 头得到元数据大小，从 PE 可选头得到 `ImageBase`，再用 `request.Address - ImageBase` 查找 `MethodByRVA`。
-- 元数据只读一次后再复用。缓存键由元数据大小与 `#~`/堆区段的确定性采样片段计算 SHA-256；缓存最多保留 8 份元数据映像。
-- 方法头与 IL 字节从 `ParseRequest.Reader`（当前函数区域）读取；异常处理节位于区域之外时，通过 `ReadMemory` 按方法地址偏移读取。
+- `Parse` 与 `Disassemble` 通过 `ParseRequest.ReadMemory` 读取 `.dotnet.cli` 与 `.dotnet.meta`：从 COR20 头得到元数据大小，从缓存条目得到 `ImageBase`，再用 `request.Address - ImageBase` 查找 `MethodByRVA`。只有缓存未命中时读取 `.dotnet.pe` 的 PE 可选头。
+- `loader/internal/dotnetmeta` 共享元数据缓存：PE loader、`dotnet` 语言层与 `msil` parser 共用一次 BSJB 解析结果。缓存键由元数据大小与 4 段 64 字节确定性采样片段计算 128 位非密码学哈希；同 key 并发装载使用 single-flight，缓存上限为 8 份且总元数据预算 256 MiB，按最近使用淘汰。条目同时保存 `CLIHeader` 与 `ImageBase`。
+- 方法头与 IL 字节从 `ParseRequest.Reader`（当前函数区域）读取；异常处理节位于区域之外时，通过 `ReadMemory` 按方法地址偏移读取。`MemberRef` 与 `MethodSpec` 的调用栈效应在解析元数据时预先缓存，`MethodStackInfo` 对已缓存 token 直接返回。
 - 解析失败（无映射、地址低于基址、超 32 位 RVA、未知方法、非 IL 方法、请求区短于方法总大小）返回错误。单条指令畸形、分支无效、异常节错误等写入诊断并保留已解码部分。
 
 ### 方法体解码
@@ -106,11 +107,11 @@ CLI `EntryPointToken` 指向 IL `MethodDef` 时，`Image.Entry` 指向该 IL 方
 
 `DotNet` 实现语言层接口与 `BytecodeSupport`：
 
-- `Detect` 读取 `.dotnet.meta` 与 `.dotnet.cli`，要求 CLI 元数据大小与节大小一致并解析成功；命中时置信度为 `certain`。
+- `Detect` 读取 `.dotnet.cli` 并校验 `.dotnet.meta` 节大小；元数据解析结果来自共享缓存。命中时置信度为 `certain`。`language.Detect` 用于 `check` 的轻量字节码报告，不恢复符号。
 - `Runtime` 形式为 `CLR <major>.<minor> / <metadata version>`，例如 `CLR 2.5 / v4.0.30319`；元数据版本为空时只写 `CLR <major>.<minor>`。
 - 证据记录 `.dotnet.meta` / `.dotnet.cli` 节、CLI 运行时/Flags/入口 token、元数据版本、模块名、程序集名/版本/公钥 token（存在时）以及类型数、方法数、IL 方法数。元数据解析诊断写入 `Notes`。
 - `Notes` 同时记录当前限制：跨块求值栈与异常边未建模、`#US` 字符串未接入通用字符串模型；存在非 IL 方法体时标注混合模式只提升 IL。
-- `Recover` 为每个 IL 方法返回函数符号，名称为 `Type::Method` 或重载消歧后的 `Type::Method@0xRVA`，大小从方法头计算；`Identity` 填 `Package=类型命名空间`、`Receiver=类型全名`（含嵌套类）`、`Function=方法名`、`Generic=GenericArity>0`。不覆盖平台 ABI。
+- `Recover` 为每个 IL 方法返回函数符号，名称为 `Type::Method` 或重载消歧后的 `Type::Method@0xRVA`；容器已有同地址非零符号大小时直接复用，否则读取方法头计算。`Identity` 填 `Package=类型命名空间`、`Receiver=类型全名`（含嵌套类）`、`Function=方法名`、`Generic=GenericArity>0`。不覆盖平台 ABI。
 - `Strings` 注册 `pointer-length` / `utf-8` 基础模型并明确标注限制。.NET `#US` 用户字符串是元数据堆中带压缩长度头的 UTF-16LE 数据，按 metadata token 定位，`reify strings --at <addr>` 不能直接按虚拟地址解码；`ldstr` 用户字符串可在反汇编文本中看到。
 
 `inspect` 报告目标、架构、parser、语言证据与节表；`--func` 按 `Image.Symbols` 名称选择方法；`project` 使用标准符号索引；需要查询 IL 方法体时在目标范围内执行 `lift`。

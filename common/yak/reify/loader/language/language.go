@@ -156,10 +156,7 @@ func Inspect(a *core.Artifact) *core.LanguageReport {
 	return report
 }
 
-// inspectBytecode runs only layers that declare bytecode support. A bytecode
-// image without a matching layer keeps its language unknown instead of being
-// mistaken for C.
-func inspectBytecode(a *core.Artifact) *core.LanguageReport {
+func detectBytecode(a *core.Artifact) (Language, *core.LanguageReport) {
 	var chosen Language
 	var report *core.LanguageReport
 	for _, candidate := range languages {
@@ -176,6 +173,30 @@ func inspectBytecode(a *core.Artifact) *core.LanguageReport {
 		}
 	}
 	if report == nil || chosen == nil {
+		return nil, nil
+	}
+	model := chosen.Strings()
+	report.Strings = &model
+	return chosen, report
+}
+
+// Detect reports bytecode language facts without recovering symbols or
+// decoding method bodies. Native artifacts return nil; callers that load an
+// artifact use Inspect instead.
+func Detect(a *core.Artifact) *core.LanguageReport {
+	if a == nil || a.Image == nil || a.Kind != core.KindBytecode {
+		return nil
+	}
+	_, report := detectBytecode(a)
+	return report
+}
+
+// inspectBytecode runs only layers that declare bytecode support. A bytecode
+// image without a matching layer keeps its language unknown instead of being
+// mistaken for C.
+func inspectBytecode(a *core.Artifact) *core.LanguageReport {
+	chosen, report := detectBytecode(a)
+	if report == nil || chosen == nil {
 		return nil
 	}
 	recovered, err := chosen.Recover(a)
@@ -189,8 +210,6 @@ func inspectBytecode(a *core.Artifact) *core.LanguageReport {
 		}
 		mergeSymbols(a, recovered)
 	}
-	model := chosen.Strings()
-	report.Strings = &model
 	a.Image.SetSymbols(a.Image.Symbols)
 	a.Language = report
 	return report
