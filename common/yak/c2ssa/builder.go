@@ -201,9 +201,20 @@ func Frontend(src string, cache *ssa.AntlrCache) (*cparser.CompilationUnitContex
 	tree, err := parseC(src, cache, positions.Decorate(nil))
 	// These header macros can also be legal identifiers. Retry with the
 	// standard spellings only if the unmodified translation unit failed.
-	if err != nil && (strings.Contains(src, "alignas") || strings.Contains(src, "alignof") || strings.Contains(src, "complex")) {
+	if err == nil {
+		return tree, nil
+	}
+	standard := strings.Contains(src, "alignas") || strings.Contains(src, "alignof") || strings.Contains(src, "complex")
+	zend := strings.Contains(src, "ZEND_FE_END") || strings.Contains(src, "ZEND_END_ARG_INFO")
+	if standard || zend {
 		if fixed, retryErr := parseC(src, cache, positions.Decorate(func(s antlr.TokenSource) antlr.TokenSource {
-			return standardMacroTokens{s}
+			if standard {
+				s = standardMacroTokens{s}
+			}
+			if zend {
+				s = &zendMacroTokens{TokenSource: s}
+			}
+			return s
 		})); retryErr == nil {
 			return fixed, nil
 		}

@@ -48,6 +48,33 @@ func TestPreprocessCSourceDefineOrder(t *testing.T) {
 	require.Contains(t, out, "int n = 0;")
 }
 
+func TestUnexpandedZendDeclarations(t *testing.T) {
+	const src = `ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(first, 0, 0, IS_LONG, 0)
+ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(second, 0, 0, IS_LONG, 0)
+ZEND_ARG_TYPE_INFO(0, param, IS_LONG, 0)
+ZEND_END_ARG_INFO()
+static const zend_function_entry entries[] = {
+  ZEND_FE(first, arg(first))
+  ZEND_FE(second, second)
+  ZEND_RAW_FENTRY("raw", NULL, info, FLAGS, NULL, NULL)
+  ZEND_FE_END
+};
+int after(void) { return probe(32); }`
+	ast, err := Frontend(src, nil)
+	require.NoError(t, err)
+	require.Contains(t, ast.GetText(), "probe(32)")
+	require.Equal(t, 12, ast.GetStop().GetLine())
+	for _, invalid := range []string{
+		"int a[] = { one(x) two(x) };",
+		"int f(void) { ZEND_FE(a, b) ZEND_FE_END }",
+		"int a[] = { ZEND_FE(a, b) ZEND_FE_END }; int broken = ;",
+	} {
+		_, err := Frontend(invalid, nil)
+		require.Error(t, err, invalid)
+	}
+}
+
 func TestAlignmentAndStorageSpecifiers(t *testing.T) {
 	for _, src := range []string{
 		`void f(void) { static alignas(16) double x[3], y[2]; }`,
