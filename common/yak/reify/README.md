@@ -14,7 +14,7 @@ Reify 是 Yaklang 的程序表示接入框架。它把文件格式、目标平�
 | 指令操作 | `core.Opcode` | LowIR 指令的 Kind |
 | 产物语言 | `core.Language` | 语言层在 Loader 之后识别，见 [语言层](docs/language.md) |
 
-Loader 和 Parser 使用两条独立的分派路径。ELF、PE、Mach-O、COFF、ar 与 MZ 各自有独立 loader 包；十三种架构都有解码器。操作系统、ABI 和执行模式属于 Target，随请求传给 parser。产物语言不参与这两条分派：语言层在 loader 完成后读取编译器元数据、恢复符号并按函数挂 ABI 覆盖，见 [语言层](docs/language.md)。
+Loader 和 Parser 使用两条独立的分派路径。ELF、PE、Mach-O、COFF、ar 与 MZ 各自有独立 loader 包；25 种架构都有解码器。操作系统、ABI 和执行模式属于 Target，随请求传给 parser。产物语言不参与这两条分派：语言层在 loader 完成后读取编译器元数据、恢复符号并按函数挂 ABI 覆盖，见 [语言层](docs/language.md)。
 
 ```text
 path ── os.File ── ByteReader ── Format ── Loader ── Artifact
@@ -53,19 +53,22 @@ common/yak/reify/
 │   ├── lowir2ssa/         # LowIR → YakSSA；pass/ 下为 LowIR 变形
 │   ├── ssa2source/        # YakSSA → C；csource/ 为默认渲染器，pass/ 为 SSA pass
 │   └── validate.go        # Target、Image、Artifact 校验
-├── clr/                   # 托管 PE：CLI 元数据、CIL 方法体与 IL → LowIR
-├── managed.go             # 托管 lift / save 入口与方法选择
 ├── reify.go               # 统一 API：load、lift、pass options
 ├── loader/
 │   ├── catalog.go         # 全局 Catalog：注册、检测、打开、检查
 │   ├── language/          # 语言层：契约、注册表、符号合并
 │   │   ├── c/             # 默认层：C 标签与 NUL 字符串，无 ABI 覆盖
+│   │   ├── dotnet/        # .NET 语言层：运行时/程序集证据与 Type::Method Identity
 │   │   ├── golang/        # Go pclntab 恢复、ABI 与字符串模型
 │   │   └── rust/          # Rust v0/legacy 解码器、恢复与字符串模型
+│   ├── internal/
+│   │   └── dotnetmeta/    # BSJB 元数据、表流、签名与 COR20 公共模型
 │   ├── fileformat/        # ELF、PE、Mach-O Loader
-│   │   └── elf/           # ELF Loader、符号与 BoundaryHints
+│   │   ├── elf/           # ELF Loader、符号与 BoundaryHints
+│   │   └── pe/            # PE Loader；托管 PE 输出 .dotnet.* 只读映射节
 │   └── arch/              # 按 Architecture 注册的 Parser
 │       ├── arch.go        # 注册表与其他架构骨架
+│       ├── msil/          # CIL 方法体解码、LowIR 提升、反汇编与边界发现
 │       └── amd64/         # AMD64 parser、函数边界与解码
 │           ├── parser.go
 │           ├── decode.go
@@ -118,7 +121,7 @@ export YAKIT_HOME="$OUT/yakit-home"
 
 `ssair` 输出 YakSSA 文本。`source` 输出可编译 C；C 是当前唯一的 source 语言。
 
-`source` 输出可编译的 C，支持 `arch.All()` 的 13 种架构和 ELF、PE、COFF、Mach-O 四种容器。结构体和变量名来自 DWARF：ELF 读 `.debug_*`，PE/COFF 先解析长名称表，Mach-O 读 `__DWARF` 段。`ld64.lld` 链接后不保留 DWARF，因此 Mach-O 可执行文件只保持行为，Mach-O 目标文件可恢复名字。
+`source` 输出可编译的 C，支持 `arch.All()` 的 25 种架构和 ELF、PE、COFF、Mach-O 四种容器。结构体和变量名来自 DWARF：ELF 读 `.debug_*`，PE/COFF 先解析长名称表，Mach-O 读 `__DWARF` 段。`ld64.lld` 链接后不保留 DWARF，因此 Mach-O 可执行文件只保持行为，Mach-O 目标文件可恢复名字。
 
 批量导出四种模式：
 
@@ -215,21 +218,15 @@ C 回退路径；`reify lift` 的 `--language cpp` 等
 
 ## 性能
 
-[历史基准](docs/performance.md)记录了返回块复制的改造：前驱索引和 FIFO 队列
-把查找成本从 `O(B × E)` 降到 `O(B + J)`。当时 `opencode2`（242 MB）的
-SSAIR 提升从超过 1200 秒超时降到 17.6 秒。这不是相对当前 `main` 的测量。
+当前优化点、性能要求和回归测量方案见[性能优化与测试方案](docs/performance.md)。
 
 当前命令行只在流式路径处理 `--summary`。例如，原生文件的 SSAIR 摘要用
 `reify lift --mode ssair --no-structs --summary <file>`。默认 SSAIR 会恢复
 结构体，不走流式路径。详见[命令](docs/cli.md#lift)。
 
-算法参考 LLVM
-`TailDuplication`、Leopoldseder et al. 的 DBDS（CGO 2018）和 Cytron et al.
-的 SSA 构造；未采用的 Braun SSA、superset disassembly 也在该文档记录。
-
 ## 当前边界
 
-- 十三种注册架构都实现了 `Parse`；`arch.All` 不再返回任何 `Available() == false` 的 parser。
+- 全部 25 种注册架构都实现了 `Parse`；`arch.All` 不再返回任何 `Available() == false` 的 parser。
 - AMD64 使用线性扫描，不依赖符号表恢复函数边界。一个 `ParseRequest` 区域当前产出一个 Function。`.text` 中的数据或填充也可能被当作指令。
 - 未支持的 AMD64 指令保留为 `intrinsic`，并产生 `unsupported-instruction` 诊断。它们不会改变已支持的语义，也不会被静默丢弃。
 - 解码在区域末尾截断时返回部分 LowIR，并产生 `decode-error` 诊断。
@@ -245,13 +242,12 @@ SSAIR 提升从超过 1200 秒超时降到 17.6 秒。这不是相对当前 `mai
 
 - [架构](docs/architecture.md)：分派轴、调用链与所有权。
 - [接口](docs/interfaces.md)：ByteReader、Loader、Catalog、Artifact、Parser。
-- [CLR 托管程序集](docs/managed-clr.md)：CLI 元数据、CIL 方法体与提升路径。
+- [.NET 程序集（PE / CIL）](docs/dotnet.md)：`msil` 架构、`dotnet` 语言层与标准管线用法。
 - [二进制项目库](docs/binary-project-store.md)：当前 `reify project` 的函数缓存与 SSAIR 持久化。
-- [对象库与 HIR 设计稿](docs/reify-object-store.md)：历史方案，未实现独立 SSA 对象格式和 HIR 层。
 - [LowIR](docs/lowir.md)：具体表示、操作约束与效果。
 - [SSA](docs/ssa.md)：LowIR 到 YakSSA、C 源码和限制。
 - [命令](docs/cli.md)：命令、JSON、返回码与验证范围。
 - [结构体恢复](docs/structrecover.md)：无调试信息时的证据、P1/P2/P3 流程与参考论文。
 - [设计](docs/design.md)：算法、边界与取舍。
 - [评估报告](docs/evaluation-report.md)：多尺度与多架构实测评估、缺陷分析、性能优化与回归验证总结。
-- [性能与算法](docs/performance.md)：大二进制瓶颈、返回块复制复杂度、论文参考与实测。
+- [性能优化与测试方案](docs/performance.md)：当前优化点、性能约束、正确性检查和基准测量流程。

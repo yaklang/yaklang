@@ -24,7 +24,7 @@ Reify 不使用“操作系统 × 架构”的目录矩阵。每个维度单独�
 `loader.Default` 是进程级只读 Catalog，构造时显式注册：
 
 - 六个 loader：`fileformat.ELF`、`fileformat.PE`、`fileformat.MachO`、`fileformat.COFF`、`fileformat.Archive`（ar）、`fileformat.MZ`。
-- 十三个 parser：386、amd64、8086、arm、arm64、riscv32、riscv64、mips、mips64、ppc、ppc64、s390x、loong64。
+- 25 个 parser：386、amd64、8086、arm、arm64、riscv32、riscv64、mips、mips64、ppc、ppc64、s390x、loong64、bpf、sbpf、wasm、msil、xtensa、tricore、sw_64、csky、v850、arc、hexagon、tms320c6x。
 
 不使用 `init()` 自动注册，不在运行时修改 `Default`。需要自定义组合时调用 `loader.NewCatalog(loaders, parsers)`；重复 Format 或重复 Architecture 在构造时报错。
 
@@ -86,7 +86,7 @@ COFF 与 MZ 共享同一个前两个字：PE 映像的 DOS stub 在 0x3c 处记�
 
 ar 归档没有单一地址空间。loader 为每个成员分配互不重叠的基址，把成员报告的每个地址平移该基址；文件偏移保持绝对，因为 Artifact 的 Reader 就是归档文件本身。没有成员能被任何 loader 解析时，`Check` 返回错误，而不是给出零位宽 Target。COFF 头没有魔数，靠机器字段与节数判定。
 
-PE 映像的目录项 14 是 COM descriptor，只有托管映像填写。命中时 loader 读取 CLI 头（`IMAGE_COR20_HEADER`），再解析 BSJB 元数据根与 ECMA-335 表；Artifact 的 `Kind` 改为 `bytecode`，`Managed` 保存程序集、模块、类型、方法、成员引用和签名。IL 方法体按需解码，不进入原生反汇编管线；混合模式映像当前同样只提升 IL 方法体，native 方法体尚未分流到机器码解码器。详见 [CLR 托管程序集](managed-clr.md)。
+PE 映像的目录项 14 是 COM descriptor，只有托管映像填写。命中时 loader 读取 72 字节 `IMAGE_COR20_HEADER` 与其引用的 BSJB 元数据，把 `Artifact.Kind` 设为 `bytecode`、`Target.Architecture` 设为 `msil`，保留 PE 的原始机器字段与节信息。loader 不复制输入，而是登记只读的 `.dotnet.meta`、`.dotnet.cli`、`.dotnet.pe` 文件映射节，并为每个 IL 方法输出标准 `Image.Symbols`（重载名称追加 `@0xRVA`）。CIL 解码、LowIR 提升与反汇编由 `loader/arch/msil` 完成；程序集与语言事实由 `loader/language/dotnet` 恢复。混合模式映像当前只提升 IL 方法，原生方法体尚未分流到机器码解码器。详见 [.NET 程序集（PE / CIL）](dotnet.md)。
 
 格式层只读头部、节表和符号表，不反汇编，不执行输入，也不判断文件是否可信。
 
@@ -96,6 +96,7 @@ PE 映像的目录项 14 是 COM descriptor，只有托管映像填写。命中�
 
 | 架构 | 状态 | 解码器 |
 | --- | --- | --- |
+| MSIL | 已实现 | `loader/arch/msil`：CIL 方法体、LowIR 提升与反汇编；`ArchMSIL` |
 | AMD64 | 已实现 | `golang.org/x/arch/x86/x86asm`（64 位模式） |
 | 386 | 已实现 | 同一套 x86 解码器（32 位模式），实现在 `loader/arch/internal/x86` |
 | 8086 | 已实现 | 同一套 x86 解码器（16 位模式），实现在 `loader/arch/internal/x86` |
@@ -256,7 +257,7 @@ Thumb 与 Thumb-2：
 
 ### 其他架构
 
-`loader/arch` 现在为十三种 Architecture 各提供一个 parser 包，全部有解码器。
+`loader/arch` 现在为二十五种 Architecture 各提供一个 parser 包，全部有解码器。
 
 每个 parser 包都满足同一契约：
 
@@ -286,7 +287,7 @@ PE 的入口和节地址由 ImageBase 加 RVA 得到；ELF 与 Mach-O 的地址�
 
 | 阶段 | 入口 | 输入 | 当前状态 |
 | --- | --- | --- | --- |
-| 汇编 | `core.Disassembler` | `ParseRequest` | AMD64、386、ARM64 与 ARM 已实现 |
+| 汇编 | `core.Disassembler` | `ParseRequest` | AMD64、386、ARM64、ARM、WASM 与 MSIL 已实现 |
 | LowIR | `core/asm2lowir` | `Artifact`、区域 | 已实现；含符号补名 |
 | LowIR 文本 | `lowirtext.Format` | `*core.LowIR` | 已实现 |
 | YakSSA | `core/lowir2ssa` | `*core.LowIR` | 已实现 |
@@ -302,9 +303,9 @@ PE 的入口和节地址由 ImageBase 加 RVA 得到；ELF 与 Mach-O 的地址�
 `lowir2ssa/pass.DuplicateReturnBlocks` 在缺少 Phi 时把共享返回块复制到
 每个前驱。实现先建立 `BlockID -> 前驱` 索引，再用 FIFO worklist 处理级联，
 复杂度 `O(B + J)`（`B` 是块数，`J` 是无条件跳转边数）；旧实现每复制一个
-返回块都重扫全部块，最坏为 `O(B × E)`。该变换属于 tail duplication，参考
-LLVM `TailDuplication` 与 DBDS（CGO 2018）。大二进制实测见
-[性能与算法](performance.md)。
+返回块都重扫全部块，最坏为 `O(B × E)`。该变换属于 tail duplication，参考 LLVM `TailDuplication` 与 DBDS（CGO 2018）。
+当前性能优化点、约束和测量方案见
+[性能优化与测试方案](performance.md)。
 
 ## 后续 source 重写
 

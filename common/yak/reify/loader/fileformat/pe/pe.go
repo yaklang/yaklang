@@ -12,9 +12,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/yaklang/yaklang/common/yak/reify/clr"
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	sym "github.com/yaklang/yaklang/common/yak/reify/core/symbol"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/internal/dotnetmeta"
 )
 
 // PE loads Portable Executable images. The subsystem is not always Windows:
@@ -87,10 +87,8 @@ func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	if managed != nil {
+	if managed {
 		result.Kind = core.KindBytecode
-		summary := managed.Summary()
-		result.Managed = &summary
 	}
 	return result, nil
 }
@@ -114,17 +112,16 @@ func (Loader) LoadProfile(ctx context.Context, r *core.ByteReader, options core.
 	}
 	artifact.Hints = hints
 	artifact.DWARF = debug
-	if managed != nil {
+	if managed {
 		artifact.Kind = core.KindBytecode
-		artifact.Managed = managed
 	}
 	return artifact, nil
 }
 
-func inspectPE(reader *core.ByteReader, options core.LoadOptions) (*core.Image, core.Target, *core.BoundaryHints, *core.ManagedImage, []core.Diagnostic, *dwarf.Data, error) {
+func inspectPE(reader *core.ByteReader, options core.LoadOptions) (*core.Image, core.Target, *core.BoundaryHints, bool, []core.Diagnostic, *dwarf.Data, error) {
 	file, diagnostics, err := openPESafe(reader)
 	if err != nil {
-		return nil, core.Target{}, nil, nil, nil, nil, err
+		return nil, core.Target{}, nil, false, nil, nil, err
 	}
 	defer file.Close()
 	mode := ""
@@ -153,22 +150,22 @@ func inspectPE(reader *core.ByteReader, options core.LoadOptions) (*core.Image, 
 		image.ObjectType, subsystem = "PE32+", header.Subsystem
 		directories = header.DataDirectory[:]
 	default:
-		return nil, core.Target{}, nil, nil, nil, nil, fmt.Errorf("PE image has no supported optional header")
+		return nil, core.Target{}, nil, false, nil, nil, fmt.Errorf("PE image has no supported optional header")
 	}
 	target.OS = peOS(subsystem)
 	target.ABI = fmt.Sprintf("pe-subsystem-%d", subsystem)
-	var managed *core.ManagedImage
+	var managed *parsedManaged
 	if cliRVA, ok := cliHeaderDirectory(directories); ok {
 		// A managed image stores IL bytecode where a native image stores
-		// machine code. The CLI metadata is the authoritative description of
-		// that payload, so the loader reads it instead of decoding the stub as
-		// native code.
-		parsed, clrDiagnostics, err := parseManaged(reader, file, image, cliRVA)
+		// machine code. The PE loader maps the CLI header and metadata as
+		// read-only sections and leaves IL decoding to the MSIL parser.
+		parsed, managedDiagnostics, err := parseManaged(reader, file, cliRVA)
 		if err != nil {
-			return nil, core.Target{}, nil, nil, nil, nil, fmt.Errorf("managed PE: %w", err)
+			return nil, core.Target{}, nil, false, nil, nil, fmt.Errorf("managed PE: %w", err)
 		}
 		managed = parsed
-		diagnostics = append(diagnostics, clrDiagnostics...)
+		target.Architecture = core.ArchMSIL
+		diagnostics = append(diagnostics, managedDiagnostics...)
 	}
 	baseOverflow := false
 	if entryRVA != 0 {
@@ -194,14 +191,14 @@ func inspectPE(reader *core.ByteReader, options core.LoadOptions) (*core.Image, 
 	if entryRVA != 0 {
 		entry, err := Address(image.Base, entryRVA)
 		if err != nil {
-			return nil, core.Target{}, nil, nil, nil, nil, err
+			return nil, core.Target{}, nil, false, nil, nil, err
 		}
 		image.Entry = &entry
 	}
 	for _, section := range file.Sections {
 		address, err := Address(image.Base, section.VirtualAddress)
 		if err != nil {
-			return nil, core.Target{}, nil, nil, nil, nil, fmt.Errorf("section %q: %w", section.Name, err)
+			return nil, core.Target{}, nil, false, nil, nil, fmt.Errorf("section %q: %w", section.Name, err)
 		}
 		memorySize := uint64(section.VirtualSize)
 		if memorySize < uint64(section.Size) {
@@ -239,6 +236,15 @@ func inspectPE(reader *core.ByteReader, options core.LoadOptions) (*core.Image, 
 			}
 		}
 	}
+	if managed != nil {
+		appendManagedSections(image, managed)
+		if err := appendManagedSymbols(reader, file, image, managed); err != nil {
+			return nil, core.Target{}, nil, true, nil, nil, fmt.Errorf("managed PE symbols: %w", err)
+		}
+		if entry := managedEntryPointAddress(image, managed); entry != 0 {
+			image.Entry = &entry
+		}
+	}
 	if !options.SkipSymbols {
 		parsePECOFFSymbols(file, image)
 		parsePEExports(reader, file, image, directories, image.Base)
@@ -265,66 +271,184 @@ func inspectPE(reader *core.ByteReader, options core.LoadOptions) (*core.Image, 
 	}
 	if !options.SkipDebug {
 		parsePEDebug(reader, file, image, directories)
-		return image, target, hints, managed, diagnostics, dwarfSections(file), nil
+		return image, target, hints, managed != nil, diagnostics, dwarfSections(file), nil
 	}
-	return image, target, hints, managed, diagnostics, nil, nil
+	return image, target, hints, managed != nil, diagnostics, nil, nil
 }
 
-// parseManaged reads the CLI header and its BSJB metadata. The metadata stays
-// out of the native code path: IL is not decoded as machine instructions.
-func parseManaged(reader *core.ByteReader, file *pe.File, image *core.Image, cliRVA uint32) (*core.ManagedImage, []core.Diagnostic, error) {
-	header, err := peReadRVA(reader, file, cliRVA, 72)
+type parsedManaged struct {
+	meta           *dotnetmeta.Image
+	header         dotnetmeta.CLIHeader
+	cliHeaderFile  uint64
+	metadataFile   uint64
+	metadataSize   uint64
+	peHeaderLength uint64
+}
+
+// parseManaged validates the COR20 header and BSJB metadata. It does not
+// decode IL bodies or choose an architecture; it returns the container facts
+// used to map read-only metadata views and symbols.
+func parseManaged(reader *core.ByteReader, file *pe.File, cliRVA uint32) (*parsedManaged, []core.Diagnostic, error) {
+	cliOffset, avail, err := peRVARange(reader, file, cliRVA, dotnetmeta.CLIHeaderSize)
 	if err != nil {
 		return nil, nil, fmt.Errorf("CLI header at RVA 0x%x: %w", cliRVA, err)
 	}
-	headerSize := binary.LittleEndian.Uint32(header)
-	if headerSize < 72 {
-		return nil, nil, fmt.Errorf("CLI header size %d is smaller than 72", headerSize)
+	if avail < dotnetmeta.CLIHeaderSize {
+		return nil, nil, fmt.Errorf("CLI header at RVA 0x%x is truncated: %d bytes", cliRVA, avail)
 	}
-	major := binary.LittleEndian.Uint16(header[4:])
-	minor := binary.LittleEndian.Uint16(header[6:])
-	metadataRVA := binary.LittleEndian.Uint32(header[8:])
-	metadataSize := binary.LittleEndian.Uint32(header[12:])
-	flags := binary.LittleEndian.Uint32(header[16:])
-	entryToken := binary.LittleEndian.Uint32(header[20:])
-	if metadataRVA == 0 || metadataSize == 0 {
+	headerBytes, err := reader.Bytes(cliOffset, dotnetmeta.CLIHeaderSize)
+	if err != nil {
+		return nil, nil, fmt.Errorf("CLI header at RVA 0x%x: %w", cliRVA, err)
+	}
+	header, err := dotnetmeta.ParseCLIHeader(headerBytes)
+	if err != nil {
+		return nil, nil, fmt.Errorf("CLI header at RVA 0x%x: %w", cliRVA, err)
+	}
+	if header.MetadataRVA == 0 || header.MetadataSize == 0 {
 		return nil, nil, fmt.Errorf("CLI header has no metadata directory")
 	}
-	metadataBytes, err := peReadRVA(reader, file, metadataRVA, metadataSize)
+	metadataOffset, metadataAvail, err := peRVARange(reader, file, header.MetadataRVA, uint64(header.MetadataSize))
 	if err != nil {
-		return nil, nil, fmt.Errorf("CLI metadata at RVA 0x%x: %w", metadataRVA, err)
+		return nil, nil, fmt.Errorf("CLI metadata at RVA 0x%x: %w", header.MetadataRVA, err)
 	}
-	managed, diagnostics, err := clr.ParseMetadata(metadataBytes)
+	if metadataAvail < uint64(header.MetadataSize) {
+		return nil, nil, fmt.Errorf("CLI metadata at RVA 0x%x is truncated: %d of %d bytes", header.MetadataRVA, metadataAvail, header.MetadataSize)
+	}
+	metadataBytes, err := reader.Bytes(metadataOffset, uint64(header.MetadataSize))
+	if err != nil {
+		return nil, nil, fmt.Errorf("CLI metadata at RVA 0x%x: %w", header.MetadataRVA, err)
+	}
+	meta, diagnostics, err := dotnetmeta.ParseMetadata(metadataBytes)
 	if err != nil {
 		return nil, nil, err
 	}
-	managed.MetadataRVA = metadataRVA
-	managed.MetadataSize = metadataSize
-	managed.RuntimeVersion = fmt.Sprintf("%d.%d", major, minor)
-	managed.Flags = flags
-	managed.HeaderFlags = clr.CLIHeaderFlags(flags)
-	managed.EntryPointToken = entryToken
-	if entryToken != 0 {
-		managed.EntryPoint = managedEntryPoint(managed, entryToken)
+	peHeaderLength, err := peHeaderFileLength(reader)
+	if err != nil {
+		return nil, nil, err
 	}
-	return managed, diagnostics, nil
+	return &parsedManaged{
+		meta:           meta,
+		header:         header,
+		cliHeaderFile:  cliOffset,
+		metadataFile:   metadataOffset,
+		metadataSize:   uint64(header.MetadataSize),
+		peHeaderLength: peHeaderLength,
+	}, diagnostics, nil
 }
 
-// managedEntryPoint renders the CLI header entry token. A managed EXE names a
-// MethodDef; a mixed-mode image can name a File row in the metadata.
-func managedEntryPoint(managed *core.ManagedImage, token uint32) string {
-	switch token >> 24 {
-	case 0x06:
-		if method := managed.MethodByToken(token); method != nil {
-			if method.Signature != "" {
-				return method.Signature
-			}
-			return method.Name
-		}
-	case 0x26:
-		return fmt.Sprintf("file token 0x%08x", token)
+func peHeaderFileLength(reader *core.ByteReader) (uint64, error) {
+	if reader == nil || reader.Size() < 0x40 {
+		return 0, fmt.Errorf("PE header is shorter than 0x40 bytes")
 	}
-	return fmt.Sprintf("token 0x%08x", token)
+	var dos [0x40]byte
+	n, err := reader.ReadAt(dos[:], 0)
+	if n < len(dos) || (err != nil && err != io.EOF) {
+		return 0, fmt.Errorf("read PE DOS header: %w", err)
+	}
+	if dos[0] != 'M' || dos[1] != 'Z' {
+		return 0, fmt.Errorf("PE DOS header has no MZ signature")
+	}
+	peOffset := uint64(binary.LittleEndian.Uint32(dos[0x3c:]))
+	if peOffset < 0x40 || peOffset > uint64(reader.Size())-24 {
+		return 0, fmt.Errorf("PE header offset 0x%x is outside the file", peOffset)
+	}
+	var coff [24]byte
+	n, err = reader.ReadAt(coff[:], int64(peOffset))
+	if n < len(coff) || (err != nil && err != io.EOF) {
+		return 0, fmt.Errorf("read PE COFF header: %w", err)
+	}
+	if string(coff[:4]) != "PE\x00\x00" {
+		return 0, fmt.Errorf("PE header has no PE signature")
+	}
+	sectionCount := uint64(binary.LittleEndian.Uint16(coff[6:]))
+	optionalSize := uint64(binary.LittleEndian.Uint16(coff[20:]))
+	end := peOffset + 24 + optionalSize + sectionCount*40
+	if end > uint64(reader.Size()) || end > 2<<20 {
+		return 0, fmt.Errorf("PE headers end at 0x%x, outside the file or size limit", end)
+	}
+	return end, nil
+}
+
+func appendManagedSections(image *core.Image, managed *parsedManaged) {
+	const readOnlyData = uint64(pe.IMAGE_SCN_MEM_READ | pe.IMAGE_SCN_CNT_INITIALIZED_DATA)
+	image.Sections = append(image.Sections,
+		core.Section{
+			Name:           ".dotnet.meta",
+			FileOffset:     managed.metadataFile,
+			FileSize:       managed.metadataSize,
+			VirtualAddress: dotnetmeta.MetaBaseAddr,
+			MemorySize:     managed.metadataSize,
+			Flags:          readOnlyData,
+			Alloc:          true,
+		},
+		core.Section{
+			Name:           ".dotnet.cli",
+			FileOffset:     managed.cliHeaderFile,
+			FileSize:       dotnetmeta.CLIHeaderSize,
+			VirtualAddress: dotnetmeta.CLIBaseAddr,
+			MemorySize:     dotnetmeta.CLIHeaderSize,
+			Flags:          readOnlyData,
+			Alloc:          true,
+		},
+		core.Section{
+			Name:           ".dotnet.pe",
+			FileOffset:     0,
+			FileSize:       managed.peHeaderLength,
+			VirtualAddress: dotnetmeta.PEBaseAddr,
+			MemorySize:     managed.peHeaderLength,
+			Flags:          readOnlyData,
+			Alloc:          true,
+		},
+	)
+}
+
+func appendManagedSymbols(reader *core.ByteReader, file *pe.File, image *core.Image, managed *parsedManaged) error {
+	for index := range managed.meta.Methods {
+		method := &managed.meta.Methods[index]
+		if !method.IsIL() {
+			continue
+		}
+		address, err := Address(image.Base, method.RVA)
+		if err != nil {
+			return fmt.Errorf("method 0x%08x: %w", method.Token, err)
+		}
+		bodyOffset, avail, err := peRVARange(reader, file, method.RVA, 12)
+		if err != nil {
+			continue
+		}
+		probe, err := reader.Bytes(bodyOffset, min(avail, uint64(12)))
+		if err != nil {
+			continue
+		}
+		header, err := dotnetmeta.ParseBodyHeader(probe)
+		if err != nil {
+			continue
+		}
+		image.Symbols = append(image.Symbols, sym.Symbol{
+			Name:    managed.meta.MethodSymbolName(method),
+			Address: address,
+			Size:    header.TotalSize(),
+			Kind:    sym.SymbolFunction,
+			Source:  sym.SourceDotNetMeta,
+		})
+	}
+	return nil
+}
+
+func managedEntryPointAddress(image *core.Image, managed *parsedManaged) uint64 {
+	token := managed.header.EntryPointToken
+	if token>>24 != 0x06 {
+		return 0
+	}
+	method := managed.meta.MethodByToken(token)
+	if method == nil || !method.IsIL() {
+		return 0
+	}
+	address, err := Address(image.Base, method.RVA)
+	if err != nil {
+		return 0
+	}
+	return address
 }
 
 const maxPEDebugSectionSize = 128 << 20

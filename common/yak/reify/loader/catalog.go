@@ -141,7 +141,7 @@ type CheckResult struct {
 	Target      core.Target          `json:"target"`
 	ObjectType  string               `json:"object_type,omitempty"`
 	Sections    int                  `json:"sections"`
-	Managed     *core.ManagedSummary `json:"managed,omitempty"`
+	Language    *core.LanguageReport `json:"language,omitempty"`
 	Parser      *core.ParserInfo     `json:"parser,omitempty"`
 	Diagnostics []core.Diagnostic    `json:"diagnostics,omitempty"`
 }
@@ -206,8 +206,20 @@ func (c *Catalog) CheckAs(ctx context.Context, name string, src io.ReaderAt, siz
 	}
 	var parserInfo *core.ParserInfo
 	var diagnostics []core.Diagnostic
-	if checked.Kind == core.KindNative {
+	if checked.Target.Architecture != core.ArchUnknown {
 		parserInfo, _, diagnostics = c.selectParser(checked.Target)
+	}
+	var languageReport *core.LanguageReport
+	if checked.Kind == core.KindBytecode && checked.Image != nil {
+		probe := &core.Artifact{
+			Kind:   checked.Kind,
+			Format: checked.Format,
+			Target: checked.Target,
+			Image:  checked.Image,
+			Reader: reader,
+		}
+		languageReport = language.Inspect(probe)
+		checked.Image = nil
 	}
 	return &CheckResult{
 		Path:        name,
@@ -218,7 +230,7 @@ func (c *Catalog) CheckAs(ctx context.Context, name string, src io.ReaderAt, siz
 		Target:      checked.Target,
 		ObjectType:  checked.ObjectType,
 		Sections:    checked.Sections,
-		Managed:     checked.Managed,
+		Language:    languageReport,
 		Parser:      parserInfo,
 		Diagnostics: append(append([]core.Diagnostic(nil), checked.Diagnostics...), diagnostics...),
 	}, nil
@@ -301,7 +313,7 @@ func (c *Catalog) OpenAs(ctx context.Context, name string, src io.ReaderAt, size
 	if artifact.Reader == nil {
 		artifact.Reader = reader
 	}
-	if artifact.Kind == core.KindNative {
+	if artifact.Target.Architecture != core.ArchUnknown {
 		_, parser, diagnostics := c.selectParser(artifact.Target)
 		artifact.Parser = parser
 		artifact.Diagnostics = append(artifact.Diagnostics, diagnostics...)

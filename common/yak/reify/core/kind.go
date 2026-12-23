@@ -105,6 +105,7 @@ const (
 	ArchBPF       Architecture = "bpf"
 	ArchSBPF      Architecture = "sbpf"
 	ArchWASM      Architecture = "wasm"
+	ArchMSIL      Architecture = "msil"
 	ArchXtensa    Architecture = "xtensa"
 	ArchTriCore   Architecture = "tricore"
 	ArchSW64      Architecture = "sw_64"

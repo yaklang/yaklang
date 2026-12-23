@@ -152,14 +152,6 @@ func writeInspectionJSON(w io.Writer, report inspectionReport) error {
 	if err := writeIndentedJSONValue(bw, &buf, "    ", art.Target); err != nil {
 		return err
 	}
-	if art.Managed != nil {
-		if _, err := bw.WriteString(",\n    \"managed\": "); err != nil {
-			return err
-		}
-		if err := writeIndentedJSONValue(bw, &buf, "    ", art.Managed.Summary()); err != nil {
-			return err
-		}
-	}
 	if img := art.Image; img != nil {
 		if _, err := bw.WriteString(",\n    \"image\": {\n      \"object_type\": "); err != nil {
 			return err

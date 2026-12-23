@@ -17,6 +17,7 @@ import (
 	loong64impl "github.com/yaklang/yaklang/common/yak/reify/loader/arch/loong64"
 	mipsimpl "github.com/yaklang/yaklang/common/yak/reify/loader/arch/mips"
 	mips64impl "github.com/yaklang/yaklang/common/yak/reify/loader/arch/mips64"
+	msilimpl "github.com/yaklang/yaklang/common/yak/reify/loader/arch/msil"
 	ppcimpl "github.com/yaklang/yaklang/common/yak/reify/loader/arch/ppc"
 	ppc64impl "github.com/yaklang/yaklang/common/yak/reify/loader/arch/ppc64"
 	riscv32impl "github.com/yaklang/yaklang/common/yak/reify/loader/arch/riscv32"
@@ -46,6 +47,7 @@ func All() []core.Parser {
 		bpfimpl.Parser{}, sbpfimpl.Parser{}, wasmimpl.Parser{},
 		xtensaimpl.Parser{}, tricoreimpl.Parser{}, sw64impl.Parser{}, cskyimpl.Parser{},
 		v850impl.Parser{}, arcimpl.Parser{}, hexagonimpl.Parser{}, tms320c6ximpl.Parser{},
+		msilimpl.Parser{},
 	}
 }
 

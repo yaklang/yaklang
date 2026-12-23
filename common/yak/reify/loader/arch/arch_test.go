@@ -14,8 +14,8 @@ func target(arch core.Architecture, bits int, order core.ByteOrder, mode string)
 
 func TestAllArchitectures(t *testing.T) {
 	parsers := All()
-	if len(parsers) != 24 {
-		t.Fatalf("wanted 24 parsers, got %d", len(parsers))
+	if len(parsers) != 25 {
+		t.Fatalf("wanted 25 parsers, got %d", len(parsers))
 	}
 	seen := map[core.Architecture]bool{}
 	for _, parser := range parsers {
@@ -33,7 +33,7 @@ func TestAllArchitectures(t *testing.T) {
 	for _, kind := range []core.Architecture{
 		core.Arch386, core.ArchAMD64, core.ArchARM, core.ArchARM64, core.ArchRISCV32,
 		core.ArchRISCV64, core.ArchMIPS, core.ArchMIPS64, core.ArchPPC, core.ArchPPC64,
-		core.ArchBPF, core.ArchSBPF, core.ArchWASM,
+		core.ArchBPF, core.ArchSBPF, core.ArchWASM, core.ArchMSIL,
 		core.ArchXtensa, core.ArchTriCore, core.ArchSW64, core.ArchCSKY,
 		core.ArchV850, core.ArchARC, core.ArchHexagon, core.ArchTMS320C6x,
 	} {

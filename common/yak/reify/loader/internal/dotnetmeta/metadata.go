@@ -5,7 +5,7 @@
 // The parser implements ECMA-335 II.22 table layouts and II.23 signature blobs.
 // It is a structural reader: it recovers names, signatures, IL instructions and
 // control-flow edges, and it does not try to execute or verify the program.
-package clr
+package dotnetmeta
 
 import (
 	"encoding/binary"
@@ -227,13 +227,13 @@ type tables struct {
 // metadata is the parsed root plus its table stream.
 type metadata struct {
 	version string
-	streams []core.ManagedStream
+	streams []Stream
 	tables  *tables
 }
 
 // ParseMetadata parses a BSJB metadata root and builds the format-neutral
 // managed image description. It does not read method bodies.
-func ParseMetadata(data []byte) (*core.ManagedImage, []core.Diagnostic, error) {
+func ParseMetadata(data []byte) (*Image, []core.Diagnostic, error) {
 	meta, err := parseMetadataRoot(data)
 	if err != nil {
 		return nil, nil, err
@@ -266,7 +266,7 @@ func parseMetadataRoot(data []byte) (*metadata, error) {
 		return nil, fmt.Errorf("CLI metadata has an invalid stream count %d", streamCount)
 	}
 	streams := make(map[string]subsection, streamCount)
-	var streamList []core.ManagedStream
+	var streamList []Stream
 	for index := 0; index < streamCount; index++ {
 		if position+8 > len(data) {
 			return nil, fmt.Errorf("CLI metadata stream header %d is truncated", index)
@@ -294,7 +294,7 @@ func parseMetadataRoot(data []byte) (*metadata, error) {
 			return nil, fmt.Errorf("CLI metadata stream %q appears twice", name)
 		}
 		streams[name] = subsection{offset: int(offset), size: int(size)}
-		streamList = append(streamList, core.ManagedStream{Name: name, Offset: offset, Size: size})
+		streamList = append(streamList, Stream{Name: name, Offset: offset, Size: size})
 	}
 	tableStream := streams["#~"]
 	if tableStream.size == 0 {

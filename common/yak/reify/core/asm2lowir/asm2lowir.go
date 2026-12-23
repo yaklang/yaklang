@@ -1590,10 +1590,11 @@ func disassembleRange(ctx context.Context, artifact *core.Artifact, disassembler
 			return nil, err
 		}
 		result, err := disassembleFunctionSafely(ctx, disassembler, core.ParseRequest{
-			Target:  targetForBoundary(artifact.Target, boundary),
-			Address: region.Address,
-			Reader:  reader,
-			Syntax:  config.Syntax,
+			Target:     targetForBoundary(artifact.Target, boundary),
+			Address:    region.Address,
+			Reader:     reader,
+			Syntax:     config.Syntax,
+			ReadMemory: artifactMemoryReader(artifact),
 		})
 		if err := ctx.Err(); err != nil {
 			return nil, err

@@ -44,6 +44,7 @@ func NewCheckResult(r *ByteReader, format Format, target Target, image *Image, d
 		Target:      target,
 		ObjectType:  image.ObjectType,
 		Sections:    len(image.Sections),
+		Image:       image,
 		Diagnostics: diagnostics,
 	}, nil
 }

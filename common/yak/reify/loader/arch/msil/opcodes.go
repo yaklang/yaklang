@@ -1,4 +1,4 @@
-package clr
+package msil
 
 // Code generated from the ECMA-335 opcode table in dotnet/runtime's
 // opcode.def (MIT). Do not edit by hand.

@@ -11,6 +11,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 	"github.com/yaklang/yaklang/common/yak/reify/loader/language/c"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/language/dotnet"
 	"github.com/yaklang/yaklang/common/yak/reify/loader/language/golang"
 	"github.com/yaklang/yaklang/common/yak/reify/loader/language/javascript"
 	"github.com/yaklang/yaklang/common/yak/reify/loader/language/rust"
@@ -46,7 +47,7 @@ type recoveryEvidence interface {
 // javascript runs before rust and cpp: a runtime-owned section identifies the
 // executable even when one dependency leaves Rust or C++ names behind. Rust runs
 // before cpp because a Rust legacy name also parses as an Itanium encoding.
-var languages = []Language{c.C{}, javascript.JavaScript{}, golang.Golang{}, rust.Rust{}, cppLayer{}}
+var languages = []Language{c.C{}, javascript.JavaScript{}, dotnet.DotNet{}, golang.Golang{}, rust.Rust{}, cppLayer{}}
 
 // languageFor returns the layer for a kind. An unknown kind resolves to the
 // default C layer: a native artifact always has a language.
@@ -71,18 +72,30 @@ func confidenceRank(confidence string) int {
 	return 0
 }
 
+// BytecodeSupport marks a language layer that can recognize and recover a
+// bytecode artifact. Native layers do not run on bytecode inputs, and a
+// bytecode artifact has no C fallback.
+type BytecodeSupport interface {
+	SupportsBytecode() bool
+}
+
 // Inspect runs before an artifact is exposed to consumers, including before
 // Image.SymbolsAt builds its index. Every native artifact gets a report: the C
 // layer is the fallback, with no ABI override and a NUL-terminated string
-// model. Evidence
-// describes compiler presence, not proof that every function in a mixed-language
-// executable has the same language or ABI.
+// model. A bytecode artifact gets a report only from a layer that explicitly
+// supports bytecode; otherwise its language remains unknown.
+//
+// Evidence describes compiler presence, not proof that every function in a
+// mixed-language executable has the same language or ABI.
 func Inspect(a *core.Artifact) *core.LanguageReport {
-	if a == nil || a.Image == nil || a.Kind != core.KindNative {
+	if a == nil || a.Image == nil || (a.Kind != core.KindNative && a.Kind != core.KindBytecode) {
 		return nil
 	}
 	if a.Language != nil {
 		return a.Language
+	}
+	if a.Kind == core.KindBytecode {
+		return inspectBytecode(a)
 	}
 	chosen := Language(c.C{})
 	report := chosen.Detect(a)
@@ -138,6 +151,46 @@ func Inspect(a *core.Artifact) *core.LanguageReport {
 	if report.Language == core.LanguageGo && report.ABI == nil {
 		report.Notes = append(report.Notes, "Go ABIInternal is not modelled for this architecture or compiler version")
 	}
+	a.Image.SetSymbols(a.Image.Symbols)
+	a.Language = report
+	return report
+}
+
+// inspectBytecode runs only layers that declare bytecode support. A bytecode
+// image without a matching layer keeps its language unknown instead of being
+// mistaken for C.
+func inspectBytecode(a *core.Artifact) *core.LanguageReport {
+	var chosen Language
+	var report *core.LanguageReport
+	for _, candidate := range languages {
+		support, ok := candidate.(BytecodeSupport)
+		if !ok || !support.SupportsBytecode() {
+			continue
+		}
+		detected := candidate.Detect(a)
+		if detected == nil || detected.Language != candidate.Kind() {
+			continue
+		}
+		if report == nil || confidenceRank(detected.Confidence) > confidenceRank(report.Confidence) {
+			report, chosen = detected, candidate
+		}
+	}
+	if report == nil || chosen == nil {
+		return nil
+	}
+	recovered, err := chosen.Recover(a)
+	switch {
+	case err != nil:
+		report.Notes = append(report.Notes, fmt.Sprintf("symbol recovery failed: %v", err))
+	case len(recovered) > 0:
+		report.Confidence = core.ConfidenceCertain
+		if reporter, ok := chosen.(recoveryEvidence); ok {
+			report.Evidence = append(report.Evidence, reporter.RecoveryEvidence(len(recovered)))
+		}
+		mergeSymbols(a, recovered)
+	}
+	model := chosen.Strings()
+	report.Strings = &model
 	a.Image.SetSymbols(a.Image.Symbols)
 	a.Language = report
 	return report

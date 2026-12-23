@@ -29,6 +29,7 @@ const (
 	SourceDebuglink    = "debuglink"
 	SourcePCLNTab      = "pclntab"
 	SourceRustDemangle = "rust-demangle"
+	SourceDotNetMeta   = "dotnet-metadata"
 )
 
 // Convention records which calling convention a function follows. An empty

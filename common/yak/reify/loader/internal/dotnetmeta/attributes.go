@@ -1,4 +1,4 @@
-package clr
+package dotnetmeta
 
 import "strings"
 

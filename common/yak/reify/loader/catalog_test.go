@@ -90,7 +90,7 @@ func TestDefaultCatalog(t *testing.T) {
 		}
 	}
 	parsers := catalog.Parsers()
-	if len(parsers) != 24 || parsers[0].Kind != core.Arch386 {
+	if len(parsers) != 25 || parsers[0].Kind != core.Arch386 {
 		t.Fatalf("unexpected parsers: %+v", parsers)
 	}
 	for _, parser := range parsers {

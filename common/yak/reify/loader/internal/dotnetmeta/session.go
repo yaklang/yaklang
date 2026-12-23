@@ -1,4 +1,4 @@
-package clr
+package dotnetmeta
 
 import (
 	"crypto"
@@ -78,10 +78,10 @@ type interfaceImplRow struct {
 // session owns the parsed tables and the caches used to render names.
 type session struct {
 	t          *tables
-	image      *core.ManagedImage
+	image      *Image
 	meta       *metadata
 	module     string
-	asms       []core.ManagedAssemblyRef
+	asms       []AssemblyRef
 	moduleRefs []string
 
 	typeDefs    []typeDefRow
@@ -110,11 +110,11 @@ type session struct {
 }
 
 // buildImage reads the tables and produces the managed image description.
-func buildImage(meta *metadata) (*core.ManagedImage, []core.Diagnostic, error) {
-	image := &core.ManagedImage{
+func buildImage(meta *metadata) (*Image, []core.Diagnostic, error) {
+	image := &Image{
 		Runtime:         ".NET",
 		MetadataVersion: meta.version,
-		Streams:         append([]core.ManagedStream(nil), meta.streams...),
+		Streams:         append([]Stream(nil), meta.streams...),
 	}
 	s := &session{
 		t:                  meta.tables,
@@ -149,7 +149,57 @@ func buildImage(meta *metadata) (*core.ManagedImage, []core.Diagnostic, error) {
 	if err := s.buildMethodSpecs(); err != nil {
 		return nil, nil, err
 	}
+	image.meta = meta
+	image.tables = meta.tables
+	image.resolution = s
+	s.buildLookupIndexes()
 	return image, s.diagnostics, nil
+}
+
+// buildLookupIndexes prepares RVA lookup and display names once.
+func (s *session) buildLookupIndexes() {
+	image := s.image
+	image.methodByRVA = make(map[uint32]int, len(image.Methods))
+	image.qualified = make(map[uint32]string, len(image.Methods))
+	counts := make(map[string]int, len(image.Methods))
+	for index := range image.Methods {
+		method := &image.Methods[index]
+		if method.RVA != 0 {
+			if _, exists := image.methodByRVA[method.RVA]; !exists {
+				image.methodByRVA[method.RVA] = index
+			}
+		}
+		owner := s.moduleOrTypeName(method.DeclaringType)
+		qualified := method.Name
+		if owner != "" {
+			qualified = owner + "::" + method.Name
+		}
+		image.qualified[method.Token] = qualified
+		counts[qualified]++
+	}
+	image.symbolNames = make(map[uint32]string, len(image.Methods))
+	for index := range image.Methods {
+		method := &image.Methods[index]
+		name := image.qualified[method.Token]
+		if counts[name] > 1 && method.RVA != 0 {
+			name = fmt.Sprintf("%s@0x%x", name, method.RVA)
+		}
+		image.symbolNames[method.Token] = name
+	}
+}
+
+func (s *session) moduleOrTypeName(typeIndex int32) string {
+	if typeIndex < 0 || int(typeIndex) >= len(s.image.Types) {
+		if s.module != "" {
+			return s.module
+		}
+		return "<Module>"
+	}
+	name := s.image.Types[typeIndex].FullName
+	if name == "" {
+		return s.image.Types[typeIndex].Name
+	}
+	return name
 }
 
 // readTables reads every table the model uses. A malformed row aborts the build
@@ -184,7 +234,7 @@ func (s *session) readTables() error {
 		if c.err != nil {
 			return fmt.Errorf("Assembly row: %w", c.err)
 		}
-		s.image.Assembly = &core.ManagedAssembly{
+		s.image.Assembly = &Assembly{
 			Name: name, Version: versionString(major, minor, build, revision),
 			Culture: culture, PublicKeyToken: publicKeyToken(publicKey, flags), Flags: flags,
 		}
@@ -203,7 +253,7 @@ func (s *session) readTables() error {
 		if c.err != nil {
 			return fmt.Errorf("AssemblyRef row %d: %w", row, c.err)
 		}
-		s.asms = append(s.asms, core.ManagedAssemblyRef{
+		s.asms = append(s.asms, AssemblyRef{
 			Token: tokenOf(tableAssemblyRef, row), Name: name,
 			Version: versionString(major, minor, build, revision),
 			Culture: culture, PublicKeyToken: publicKeyToken(publicKey, flags),
@@ -362,7 +412,7 @@ func (s *session) readTables() error {
 func (s *session) buildTypeRefs() {
 	for index := range s.typeRefs {
 		row := &s.typeRefs[index]
-		s.image.TypeRefs = append(s.image.TypeRefs, core.ManagedTypeRef{
+		s.image.TypeRefs = append(s.image.TypeRefs, TypeRef{
 			Token: row.token, Scope: s.typeRefScope(row.scope),
 			Namespace: row.namespace, Name: row.name,
 			FullName: s.typeRefNames[row.token],
@@ -571,7 +621,7 @@ func (s *session) buildTypesAndMethods() error {
 	// name a MethodDef as its parent.
 	for index := range s.methods {
 		row := &s.methods[index]
-		method := core.ManagedMethod{
+		method := Method{
 			Token: row.token, RVA: row.rva, Name: row.name,
 			DeclaringType: s.methodOwner[index], ImplFlags: row.implFlags, Flags: row.flags,
 			Attributes: methodAttributes(row.flags, row.implFlags),
@@ -595,7 +645,7 @@ func (s *session) buildTypesAndMethods() error {
 	// Types are filled after the method table so their indexes are valid.
 	for index := range s.typeDefs {
 		row := &s.typeDefs[index]
-		managed := core.ManagedType{
+		managed := Type{
 			Token: row.token, Namespace: row.namespace, Name: row.name,
 			FullName: s.typeDefNames[row.token], Flags: row.flags,
 			Attributes: typeAttributes(row.flags),
@@ -618,7 +668,7 @@ func (s *session) buildTypesAndMethods() error {
 			} else {
 				fieldType = name
 			}
-			managed.Fields = append(managed.Fields, core.ManagedField{
+			managed.Fields = append(managed.Fields, Field{
 				Token: field.token, Name: field.name, Flags: uint32(field.flags),
 				Attributes: fieldAttributes(field.flags), Type: fieldType,
 			})
@@ -684,7 +734,7 @@ func (s *session) buildMemberRefs() error {
 		} else {
 			display = parent + "::" + row.name
 		}
-		s.image.MemberRefs = append(s.image.MemberRefs, core.ManagedMemberRef{
+		s.image.MemberRefs = append(s.image.MemberRefs, MemberRef{
 			Token: row.token, Parent: parent, Name: row.name, Kind: kind, Signature: signature,
 		})
 		s.memberDisplays[row.token] = display
@@ -700,7 +750,7 @@ func (s *session) buildTypeSpecs() error {
 		if err != nil {
 			s.addDiagnostic("clr-signature-error", fmt.Sprintf("type spec 0x%08x: %v", row.token, err))
 		}
-		s.image.TypeSpecs = append(s.image.TypeSpecs, core.ManagedTypeSpec{Token: row.token, Name: name})
+		s.image.TypeSpecs = append(s.image.TypeSpecs, TypeSpec{Token: row.token, Name: name})
 		s.typeSpecNames[row.token] = name
 	}
 	return nil
@@ -719,7 +769,7 @@ func (s *session) buildMethodSpecs() error {
 		if len(arguments) > 0 {
 			display = base + "<" + strings.Join(arguments, ", ") + ">"
 		}
-		s.image.MethodSpecs = append(s.image.MethodSpecs, core.ManagedMethodSpec{Token: row.token, Display: display})
+		s.image.MethodSpecs = append(s.image.MethodSpecs, MethodSpec{Token: row.token, Display: display})
 		s.methodSpecDisplays[row.token] = display
 	}
 	return nil
