@@ -159,7 +159,7 @@ func (b *singleFileBuilder) extractMethodModifier(raw *pythonparser.Class_or_fun
 		}
 		decName := dottedName.GetText()
 		switch decName {
-		case "staticmethod", "classmethod", "property":
+		case "staticmethod", "classmethod", "property", "cached_property", "functools.cached_property":
 			return decName
 		}
 	}
@@ -253,6 +253,8 @@ func (b *singleFileBuilder) visitClassMethod(funcdef *pythonparser.FuncdefContex
 	b.visitClassMethodWithModifier(funcdef, blueprint, "")
 }
 
+type propertyGetterKey struct{ id int64 }
+
 func (b *singleFileBuilder) visitClassMethodWithModifier(funcdef *pythonparser.FuncdefContext, blueprint *ssa.Blueprint, modifier string) {
 	if funcdef == nil || blueprint == nil {
 		return
@@ -268,6 +270,10 @@ func (b *singleFileBuilder) visitClassMethodWithModifier(funcdef *pythonparser.F
 	funcName := blueprint.Name + "_" + methodName
 	newFunc := b.NewFunc(funcName)
 	newFunc.SetMethodName(methodName)
+	switch modifier {
+	case "property", "cached_property", "functools.cached_property":
+		newFunc.GetProgram().AnalysisCache.Store(propertyGetterKey{newFunc.GetId()}, true)
+	}
 
 	isConstructor := (methodName == "__init__")
 	isStaticMethod := (modifier == "staticmethod")
@@ -375,5 +381,13 @@ func (b *singleFileBuilder) instanceMethod(obj ssa.Value, name string) ssa.Value
 		key.AddUser(user)
 	}
 	ssa.Point(proxy, method)
+	// Descriptor access yields the getter result, not a bound method.
+	// Keep the call at the access site, including inherited getters.
+	if _, getter := method.GetProgram().AnalysisCache.Load(propertyGetterKey{method.GetId()}); getter {
+		if result := b.EmitCall(b.boundCall(proxy, nil, nil)); result != nil {
+			return result
+		}
+		return nil
+	}
 	return proxy
 }
