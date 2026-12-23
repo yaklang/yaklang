@@ -1,11 +1,55 @@
 package schema
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // DeprecatedAIToolNames reserves retired names across discovery, storage and
 // invocation. Return a fresh slice so callers cannot mutate the policy.
 func DeprecatedAIToolNames() []string {
 	return []string{"analyze_pcap", "decrypt_pcap", "analyze_challenge_pcap"}
+}
+
+// AIToolReplacementNames returns the canonical tools that replace a retired AI
+// tool. Legacy Forge configurations use these names during compatibility
+// resolution; the retired tool name itself stays unavailable.
+func AIToolReplacementNames(name string) []string {
+	switch strings.TrimSpace(name) {
+	case "analyze_pcap", "decrypt_pcap", "analyze_challenge_pcap":
+		return []string{"load_pcapfile", "query_pcapdb", "manage_pcapdb"}
+	default:
+		return nil
+	}
+}
+
+// ExpandLegacyAIToolNames expands retired AI tool references into their
+// canonical replacement tools, trims surrounding whitespace and removes
+// duplicates while preserving request order.
+func ExpandLegacyAIToolNames(names []string) []string {
+	out := make([]string, 0, len(names))
+	seen := make(map[string]struct{}, len(names))
+	appendName := func(name string) {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return
+		}
+		if _, ok := seen[name]; ok {
+			return
+		}
+		seen[name] = struct{}{}
+		out = append(out, name)
+	}
+	for _, name := range names {
+		if replacements := AIToolReplacementNames(name); len(replacements) > 0 {
+			for _, replacement := range replacements {
+				appendName(replacement)
+			}
+			continue
+		}
+		appendName(name)
+	}
+	return out
 }
 
 // AIToolDeprecationError also supplies migration instructions for old sessions

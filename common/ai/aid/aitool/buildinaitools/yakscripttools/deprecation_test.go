@@ -1,11 +1,13 @@
 package yakscripttools
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool"
 	"github.com/yaklang/yaklang/common/schema"
+	"github.com/yaklang/yaklang/common/utils"
 )
 
 func TestDeprecatedAIToolsSyncAndConversion(t *testing.T) {
@@ -40,4 +42,40 @@ func TestDeprecatedAIToolsSyncAndConversion(t *testing.T) {
 	}
 	ConvertTools(input)
 	require.Equal(t, input[:1], converted)
+}
+
+func TestLegacyForgeToolReferencesResolveToPCAPDBTools(t *testing.T) {
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	require.NoError(t, db.AutoMigrate(&schema.AIYakTool{}).Error)
+	for _, path := range []string{
+		"pcap/load_pcapfile",
+		"pcap/query_pcapdb",
+		"pcap/manage_pcapdb",
+		"fs/read_file",
+		"custom/custom_tool",
+	} {
+		require.NoError(t, db.Create(&schema.AIYakTool{
+			Name:      path[strings.LastIndex(path, "/")+1:],
+			Path:      path,
+			IsBuiltin: !strings.HasPrefix(path, "custom/"),
+			Content:   `println("test")`,
+		}).Error)
+	}
+	previous := toolCovertHandle
+	t.Cleanup(func() { toolCovertHandle = previous })
+	var resolved []string
+	toolCovertHandle = func(tools []*schema.AIYakTool) []*aitool.Tool {
+		for _, tool := range tools {
+			resolved = append(resolved, tool.Name)
+		}
+		return nil
+	}
+	getYakScriptAiTools(db, "analyze_pcap", "decrypt_pcap", "custom_tool")
+	require.ElementsMatch(t, []string{"load_pcapfile", "query_pcapdb", "manage_pcapdb", "custom_tool"}, resolved)
+
+	resolved = nil
+	getYakScriptAiTools(db, "analyze_challenge_pcap", "read_file")
+	require.ElementsMatch(t, []string{"load_pcapfile", "query_pcapdb", "manage_pcapdb", "read_file"}, resolved)
 }

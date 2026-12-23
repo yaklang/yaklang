@@ -6,6 +6,7 @@ import (
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool/buildinaitools"
+	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
@@ -31,6 +32,7 @@ func WithToolScope(tools ...*aitool.Tool) aicommon.ConfigOption {
 			toolNames = append(toolNames, tool.Name)
 		}
 	}
+	toolNames = schema.ExpandLegacyAIToolNames(toolNames)
 	return aicommon.WithAiToolManagerOptions(func(manager *buildinaitools.AiToolManager) {
 		manager.RestrictToTools(toolNames...)
 	})

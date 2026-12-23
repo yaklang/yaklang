@@ -391,10 +391,13 @@ func GetAllYakScriptAiToolsByDB(db *gorm.DB) []*aitool.Tool {
 }
 
 func GetYakScriptAiTools(names ...string) []*aitool.Tool {
-	db := consts.GetGormProfileDatabase()
+	return getYakScriptAiTools(consts.GetGormProfileDatabase(), names...)
+}
+
+func getYakScriptAiTools(db *gorm.DB, names ...string) []*aitool.Tool {
 	tools := []*schema.AIYakTool{}
 	toolsNameMap := map[string]struct{}{}
-	for _, name := range names {
+	for _, name := range schema.ExpandLegacyAIToolNames(names) {
 		dbAiTools, err := yakit.SearchAIYakToolByPath(db, name)
 		if err != nil {
 			log.Errorf("search ai yak tool failed: %v", err)
