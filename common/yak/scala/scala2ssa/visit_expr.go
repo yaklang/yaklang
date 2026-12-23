@@ -218,6 +218,7 @@ func (b *singleFileBuilder) visitSimpleExpr(raw scalaparser.ISimpleExprContext) 
 	if !ok || simple == nil || simple.SimpleExprPrimary() == nil {
 		return b.EmitConstInstNil()
 	}
+	defer b.SetRange(simple)()
 	return b.visitSimpleExprParts(simple.SimpleExprPrimary(), simple.AllSimpleExprSuffix())
 }
 
