@@ -1,20 +1,10 @@
 package compiler
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
-
-func requireNoLLVMPhiNodes(t *testing.T, ir string) {
-	t.Helper()
-	for _, line := range strings.Split(ir, "\n") {
-		if strings.Contains(line, " phi ") {
-			t.Fatalf("unexpected LLVM phi node: %q", line)
-		}
-	}
-}
 
 func requireIRContainsGlobalCString(t *testing.T, ir, literal string) {
 	t.Helper()

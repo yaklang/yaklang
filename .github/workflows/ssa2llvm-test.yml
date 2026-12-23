@@ -1,35 +1,9 @@
 name: ssa2llvm-test
 
 on:
-  pull_request:
-    branches: [ main ]
-    # Conservative gate: this suite is heavy (roughly 36-51m of test time on a
-    # shared 4-core runner), so do not run it for every SSA edit. Trigger on
-    # ssa2llvm changes and the narrow SSA IR contract files that directly
-    # change the lowering assumptions (folded values, phis, member calls,
-    # variables, values, scopes, closures). Broader SSA changes can be checked
-    # on demand with workflow_dispatch; a lightweight smoke gate can be split
-    # out separately once its corpus and timings are stable.
-    paths:
-      - 'common/yak/ssa2llvm/**'
-      - '.github/workflows/ssa2llvm-test.yml'
-      - 'common/yak/ssa/folded_value.go'
-      - 'common/yak/ssa/phi.go'
-      - 'common/yak/ssa/phi_member_relations.go'
-      - 'common/yak/ssa/member_call*.go'
-      - 'common/yak/ssa/variable*.go'
-      - 'common/yak/ssa/value.go'
-      - 'common/yak/ssa/value_members.go'
-      - 'common/yak/ssa/ssa.go'
-      - 'common/yak/ssa/return.go'
-      - 'common/yak/ssa/func.go'
-      - 'common/yak/ssa/closure.go'
-      - 'common/yak/ssa/ssautil/phi.go'
-      - 'common/yak/ssa/ssautil/scope.go'
-      - 'common/yak/ssa/ssautil/versioned.go'
-      # Documentation-only changes do not affect lowering or the test suite.
-      - '!common/yak/ssa2llvm/docs/**'
-      - '!common/yak/ssa2llvm/**/*.md'
+  schedule:
+    # 02:17 Asia/Shanghai, on the default branch (main).
+    - cron: '17 18 * * *'
   workflow_dispatch:
     inputs:
       yak_e2e:
@@ -41,11 +15,10 @@ on:
         type: string
         default: ''
 
-# A new push to the same PR supersedes its queued/running heavy suite. Manual
-# runs on main share a group but must not cancel each other.
+# Scheduled baselines and manual runs do not cancel each other.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -58,12 +31,11 @@ jobs:
 
     steps:
     - name: Check out code
-      uses: actions/checkout@v3
+      uses: actions/checkout@v4
       with:
-        # Resolve the requested input (or PR/dispatched ref) once here. The
-        # exact checked-out SHA is exported and every test lane checks out this
-        # same commit, so a moving branch like `main` cannot mix build/test code.
-        ref: ${{ inputs.checkout_ref || github.event.pull_request.head.sha || github.sha }}
+        # Resolve the requested manual ref once here. The exact checked-out SHA
+        # is exported and every test lane checks out this same commit.
+        ref: ${{ inputs.checkout_ref || github.sha }}
 
     - name: Resolve source SHA
       id: source
@@ -135,7 +107,7 @@ jobs:
 
     steps:
     - name: Check out code
-      uses: actions/checkout@v3
+      uses: actions/checkout@v4
       with:
         # Pin every test lane to the exact SHA the build job checked out. This
         # avoids testing a newer commit of a moving ref against older artifacts.
@@ -209,11 +181,11 @@ jobs:
       run: |
         set -u -o pipefail
 
-        heavy='^(TestRuntime_ShadowLifecycle|TestCorePlugin_CompileAll|TestArtifactPruning_DualEvidence|TestCorePluginBaseYakPluginsCompileToIR|TestCorePlugin_RunSSADetectProject|TestCorePluginSSADetectPrunedRuntimeDependencies)$'
+        heavy='^(TestRuntime_ShadowLifecycle|TestCorePlugin_CompileAll|TestArtifactPruning_DualEvidence|TestLight_CorePluginBaseYakPluginsCompileToIR|TestCorePlugin_RunSSADetectProject|TestCorePluginSSADetectPrunedRuntimeDependencies)$'
         # The rest group must also skip the mustpass sweep, which has its own
         # group. It used to be part of the heavy regex, so both groups compiled
         # the same 117 scripts.
-        rest_skip='^(TestMustPass_SSA2LLVM_AllScripts|TestRuntime_ShadowLifecycle|TestCorePlugin_CompileAll|TestArtifactPruning_DualEvidence|TestCorePluginBaseYakPluginsCompileToIR|TestCorePlugin_RunSSADetectProject|TestCorePluginSSADetectPrunedRuntimeDependencies)$'
+        rest_skip='^(TestMustPass_SSA2LLVM_AllScripts|TestRuntime_ShadowLifecycle|TestCorePlugin_CompileAll|TestArtifactPruning_DualEvidence|TestLight_CorePluginBaseYakPluginsCompileToIR|TestCorePlugin_RunSSADetectProject|TestCorePluginSSADetectPrunedRuntimeDependencies)$'
         e2e='^(TestYakAOTAlgorithms|TestYakAOTTools)$'
 
         run_group() {

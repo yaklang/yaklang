@@ -1,0 +1,61 @@
+name: ssa2llvm-check
+
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'common/yak/ssa2llvm/**'
+      - 'common/yak/ssa/**'
+      - 'common/yak/yak2ssa/**'
+      - 'common/coreplugin/base-yak-plugin/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/ssa2llvm-check.yml'
+      - '.github/workflows/ssa2llvm-test.yml'
+      - '!common/yak/**/docs/**'
+      - '!common/yak/**/*.md'
+      - '!common/coreplugin/base-yak-plugin/**/*.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# No AOT runtime or native Yak binaries. The full suite runs separately.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: IR and LLVM verifier
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+    - name: Check out code
+      uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: '1.26.5'
+        cache: false
+
+    - name: Install build dependencies
+      run: sudo bash common/yak/ssa2llvm/scripts/install_deps_ubuntu.sh
+
+    - name: Check elfsplit module grouping
+      run: |
+        bash scripts/ssa-test.sh -p 1 -count=1 -timeout 3m -v \
+          ./common/yak/ssa2llvm/cmd/elfsplit
+
+    - name: Compile core plugins and verify representative LLVM IR
+      run: |
+        # The default compiler imports generated go:embed files absent on a clean checkout.
+        # Every light check uses the TestLight_ prefix, including the core plugin test
+        # that stays in the compiler package to reach package internals.
+        bash scripts/ssa-test.sh -tags ssa2llvm_ir_only -p 1 -count=1 -timeout 5m -v \
+          -run '^TestLight_' \
+          ./common/yak/ssa2llvm/tests/light ./common/yak/ssa2llvm/compiler

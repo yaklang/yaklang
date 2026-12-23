@@ -12,7 +12,7 @@ import (
 // A member read keyed by a loop index must be emitted at the use site. The
 // read used to be anchored in the entry block, so `values[mid]` indexed with a
 // slot the loop had not written yet and every probe returned the default.
-func TestMemberCallLowering_LoopIndexedMemberReadUsesUseSite(t *testing.T) {
+func TestLight_MemberCallLowering_LoopIndexedMemberReadUsesUseSite(t *testing.T) {
 	code := `
 func search(values, target) {
     lo = 0
@@ -61,7 +61,7 @@ func join(words) {
 // A member read after a loop (`a[2]` following append) is a phi of member
 // placeholders; it must read the container at the use site instead of merging
 // the placeholders (one of which indexes the pre-loop slice).
-func TestMemberCallLowering_MemberReadPhiReadsContainer(t *testing.T) {
+func TestLight_MemberCallLowering_MemberReadPhiReadsContainer(t *testing.T) {
 	code := `
 a = [1]
 for i = 0; i < 2; i++ {
