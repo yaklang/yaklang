@@ -2235,8 +2235,18 @@ func (y *singleFileBuilder) VisitResource(raw javaparser.IResourceContext) ssa.V
 		if len(ids) == 0 {
 			return nil
 		}
-		_, obj := y.VisitIdentifier(ids[0])
-		for _, id := range ids[1:] {
+		var obj ssa.Value
+		if i.THIS() != nil {
+			// An explicit receiver bypasses a local shadowing the field.
+			obj = y.PeekValue("this")
+			if utils.IsNil(obj) {
+				obj = y.EmitConstInstPlaceholder("this")
+			}
+		} else {
+			_, obj = y.VisitIdentifier(ids[0])
+			ids = ids[1:]
+		}
+		for _, id := range ids {
 			if utils.IsNil(obj) {
 				break
 			}
