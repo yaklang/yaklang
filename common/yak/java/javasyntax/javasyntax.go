@@ -40,7 +40,7 @@ var decompiledAnonymousClassMissingCommaThis = regexp.MustCompile(`}[ \t]*(this\
 var decompiledAnonymousClassMissingCommaNew = regexp.MustCompile(`}[ \t]*(new\s+[A-Za-z_$])`)
 var decompiledMergeLambdaMissingComma = regexp.MustCompile(`}[ \t]*\(([A-Za-z_$][A-Za-z0-9_$]*\s*,\s*[A-Za-z_$][A-Za-z0-9_$]*)\)[ \t]*->`)
 var decompiledBareCallablePlaceholder = regexp.MustCompile(`,\s*\(\s*\)\s*([,)])`)
-var decompiledNullIdentifier = regexp.MustCompile(`\bnull\b(\s*[=.+])`)
+var decompiledNullIdentifier = regexp.MustCompile(`\bnull\b\s*[=.+]`)
 var decompiledSyntheticOuterThisAssign = regexp.MustCompile(`(?m)^([ \t]*)[A-Za-z_$][A-Za-z0-9_$.<>]*\.this\s*=\s*[A-Za-z_$][A-Za-z0-9_$.<>]*\.this;`)
 var decompiledDuplicateAssignmentTemps = regexp.MustCompile(`(?m)^([ \t]*)[A-Za-z_$][A-Za-z0-9_$.<>\[\]]*\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*([A-Za-z_$][A-Za-z0-9_$.]*)\s*,\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*([A-Za-z_$][A-Za-z0-9_$.]*)\s*=\s*(.+);\s*$`)
 
@@ -65,7 +65,24 @@ func NormalizeDecompiledJava(src string) string {
 	}
 	replace(decompiledBareCallablePlaceholder, ", __yak_decompiled_placeholder__$1")
 	if strings.Contains(src, "null") {
-		replace(decompiledNullIdentifier, "__yak_decompiled_null__$1")
+		// A left-hand null in an equality test is a literal, not a
+		// decompiler placeholder. Expanding it also shifts every later
+		// token on the line away from its original source position.
+		var out strings.Builder
+		last := 0
+		for _, match := range decompiledNullIdentifier.FindAllStringIndex(src, -1) {
+			end := match[1]
+			if src[end-1] == '=' && end < len(src) && src[end] == '=' {
+				continue
+			}
+			out.WriteString(src[last:match[0]])
+			out.WriteString("__yak_decompiled_null__")
+			last = match[0] + len("null")
+		}
+		if last != 0 {
+			out.WriteString(src[last:])
+			src = out.String()
+		}
 	}
 	if strings.Contains(src, ".this") {
 		replace(decompiledSyntheticOuterThisAssign, "${1}this.this$$0 = this$$0;")

@@ -11,6 +11,27 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssaapi/test/flow"
 )
 
+func TestJavaCallAfterNullComparison(t *testing.T) {
+	const src = `class Entity {
+    Object getId() { return null; }
+    boolean isNew() {
+        return null == getId();
+    }
+}`
+	flow.WithProgram(t, ssaconfig.JAVA, func(t *testing.T, opts ...ssaconfig.Option) (*ssaapi.Program, error) {
+		return ssaapi.Parse(src, opts...)
+	}, func(t *testing.T, prog *ssaapi.Program) {
+		res, err := prog.SyntaxFlowWithError("getId() as $calls")
+		require.NoError(t, err)
+		calls := res.GetValues("calls")
+		require.Len(t, calls, 1)
+		r := calls[0].GetRange()
+		require.NotNil(t, r)
+		require.Equal(t, 4, r.GetStart().GetLine())
+		require.Equal(t, "getId()", r.GetText())
+	})
+}
+
 // Reports deduplicate by location. Two calls to the same function must keep
 // distinct lines, even after reopening the program. The comment is a decoy.
 func TestCallLocations(t *testing.T) {

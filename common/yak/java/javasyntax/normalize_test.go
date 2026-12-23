@@ -18,6 +18,8 @@ func TestNormalizeDecompiledForms(t *testing.T) {
 		{"} this.x", "}, this.x"},
 		{"} new X()", "}, new X()"},
 		{"} (a,b) -> c", "}, (a,b) -> c"},
+		{"return null == getId();", "return null == getId();"},
+		{"if (null==value) null=null.x;", "if (null==value) __yak_decompiled_null__=__yak_decompiled_null__.x;"},
 		{"null=1; null.x; null + 2;", "__yak_decompiled_null__=1; __yak_decompiled_null__.x; __yak_decompiled_null__ + 2;"},
 		{" Foo.this = Foo.this;", " this.this$0 = this$0;"},
 		{"  int t = x, u = x = 7;", "  x = 7;"},
