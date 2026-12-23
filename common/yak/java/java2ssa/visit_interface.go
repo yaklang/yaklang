@@ -80,6 +80,20 @@ func (y *singleFileBuilder) visitInterfaceType(raw javaparser.IInterfaceDeclarat
 	return container
 }
 
+// Both grammar alternatives expose the same modifiers and method body.
+type javaInterfaceMethod interface {
+	ssa.CanStartStopToken
+	AllInterfaceMethodModifier() []javaparser.IInterfaceMethodModifierContext
+	InterfaceCommonBodyDeclaration() javaparser.IInterfaceCommonBodyDeclarationContext
+}
+
+func interfaceMethod(decl javaparser.IInterfaceMemberDeclarationContext) javaInterfaceMethod {
+	if method := decl.InterfaceMethodDeclaration(); method != nil {
+		return method
+	}
+	return decl.GenericInterfaceMethodDeclaration()
+}
+
 func (y *singleFileBuilder) VisitInterfaceBody(c *javaparser.InterfaceBodyContext, this *ssa.Blueprint) interface{} {
 	if y == nil || c == nil || y.IsStop() {
 		return nil
@@ -145,13 +159,9 @@ func (y *singleFileBuilder) VisitInterfaceBody(c *javaparser.InterfaceBodyContex
 					// handler(name, val)
 				}
 			}
-		} else if ret := recv.InterfaceMethodDeclaration(); ret != nil {
-			recoverRange := y.SetRange(ret)
+		} else if raw := interfaceMethod(recv); raw != nil {
+			recoverRange := y.SetRange(raw)
 			defer recoverRange()
-			raw := ret.(*javaparser.InterfaceMethodDeclarationContext)
-			if raw == nil {
-				continue
-			}
 			var insCallbacks, defCallbacks []func(ssa.Value)
 			isStatic := false
 			for _, modRaw := range raw.AllInterfaceMethodModifier() {
@@ -230,56 +240,6 @@ func (y *singleFileBuilder) VisitInterfaceBody(c *javaparser.InterfaceBodyContex
 			}
 			this.AddMethod(memberName, val)
 			// handler(memberName, val)
-		} else if ret := recv.GenericInterfaceMethodDeclaration(); ret != nil {
-			recoverRange := y.SetRange(ret)
-			defer recoverRange()
-			raw, ok := ret.(*javaparser.GenericInterfaceMethodDeclarationContext)
-			if !ok {
-				continue
-			}
-			var insCallbacks, defCallbacks []func(ssa.Value)
-			for _, modRaw := range raw.AllInterfaceMethodModifier() {
-				ins, ok := modRaw.(*javaparser.InterfaceMethodModifierContext)
-				if !ok {
-					continue
-				}
-				if ins.Annotation() != nil {
-					insCallback, defCallback := y.VisitAnnotation(ins.Annotation())
-					if insCallback != nil {
-						insCallbacks = append(insCallbacks, insCallback)
-					}
-					if defCallback != nil {
-						defCallbacks = append(defCallbacks, defCallback)
-					}
-				}
-			}
-
-			member, ok := raw.InterfaceCommonBodyDeclaration().(*javaparser.InterfaceCommonBodyDeclarationContext)
-			if !ok {
-				continue
-			}
-			{
-				recoverRange := y.SetRange(member)
-				defer recoverRange()
-			}
-			for _, anno := range member.AllAnnotation() {
-				ins, def := y.VisitAnnotation(anno)
-				if ins != nil {
-					insCallbacks = append(insCallbacks, ins)
-				}
-				if def != nil {
-					defCallbacks = append(defCallbacks, def)
-				}
-			}
-
-			memberName := member.Identifier().GetText()
-			val := y.EmitUndefined(memberName)
-			for _, ins := range insCallbacks {
-				ins(val)
-			}
-			for _, def := range defCallbacks {
-				def(val)
-			}
 		} else if ret := recv.InterfaceDeclaration(); ret != nil {
 			y.VisitInterfaceDeclaration(ret.(*javaparser.InterfaceDeclarationContext))
 		} else if ret := recv.AnnotationTypeDeclaration(); ret != nil {

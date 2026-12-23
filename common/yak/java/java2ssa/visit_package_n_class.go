@@ -282,8 +282,9 @@ func (y *singleFileBuilder) VisitMemberDeclaration(raw javaparser.IMemberDeclara
 	} else if ret := i.MethodDeclaration(); ret != nil {
 		y.VisitMethodDeclaration(ret, class, modifiers)
 	} else if ret := i.GenericMethodDeclaration(); ret != nil {
+		y.VisitMethodDeclaration(ret.MethodDeclaration(), class, modifiers)
 	} else if ret := i.GenericConstructorDeclaration(); ret != nil {
-
+		y.VisitConstructorDeclaration(ret.ConstructorDeclaration(), class)
 	} else if ret := i.InterfaceDeclaration(); ret != nil {
 		y.visitInterfaceDeclaration(ret, class)
 	} else if ret := i.AnnotationTypeDeclaration(); ret != nil {
