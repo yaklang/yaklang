@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/utils"
@@ -153,6 +154,18 @@ func (y *builder) VisitNamespaceOnlyUse(raw phpparser.INamespaceDeclarationConte
 	}
 }
 
+type namespaceDeclarationKey string
+
+// Directory workers can declare classes in the same namespace. Its @init
+// builder owns one editor and current block, so keep the whole declaration
+// together. Separate applications and namespaces still build independently.
+func lockNamespaceDeclarations(app *ssa.Program, name string) func() {
+	raw, _ := app.AnalysisCache.LoadOrStore(namespaceDeclarationKey(name), new(sync.Mutex))
+	mu := raw.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
 func (y *builder) VisitNamespaceDeclaration(raw phpparser.INamespaceDeclarationContext) interface{} {
 	if y == nil || raw == nil || y.IsStop() {
 		return nil
@@ -208,6 +221,7 @@ func (y *builder) VisitNamespaceDeclaration(raw phpparser.INamespaceDeclarationC
 
 	switch {
 	case hasName && y.PreHandler():
+		defer lockNamespaceDeclarations(prog, namespaceName)()
 		// has name, and in pre-handler,  build this namespace and set lazyBuild in function
 		y.callback(namespaceName, y.FunctionBuilder.GetEditor().GetFilename())
 		_, f := switchToNamespace()
@@ -520,6 +534,7 @@ func (y *builder) VisitNamespaceDeclarationSemi(raw phpparser.INamespaceDeclarat
 
 	switch {
 	case hasName && y.PreHandler():
+		defer lockNamespaceDeclarations(prog, namespaceName)()
 		y.callback(namespaceName, y.FunctionBuilder.GetEditor().GetFilename())
 		_, f := switchToNamespace()
 		defer f()
