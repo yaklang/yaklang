@@ -174,6 +174,16 @@ type MethodStackInfo struct {
 	HasThis    bool
 }
 
+func methodDefStackInfo(method *Method) MethodStackInfo {
+	if method == nil {
+		return MethodStackInfo{}
+	}
+	return MethodStackInfo{
+		Parameters: len(method.Parameters), ReturnType: method.ReturnType,
+		HasThis: strings.HasPrefix(method.Signature, "instance "),
+	}
+}
+
 // MethodStackInfo resolves the call-site stack effect of a method token.
 func (m *Image) MethodStackInfo(token uint32, calli bool) (MethodStackInfo, error) {
 	if m == nil || m.resolution == nil {
@@ -190,13 +200,13 @@ func (m *Image) MethodStackInfo(token uint32, calli bool) (MethodStackInfo, erro
 		}
 		return MethodStackInfo{Parameters: len(parameters), ReturnType: returnType, HasThis: strings.HasPrefix(callConv, "instance ")}, nil
 	}
+	if info, ok := m.resolution.methodStack[token]; ok {
+		return info, nil
+	}
 	switch tableID(token >> 24) {
 	case tableMethodDef:
 		if method := m.MethodByToken(token); method != nil {
-			return MethodStackInfo{
-				Parameters: len(method.Parameters), ReturnType: method.ReturnType,
-				HasThis: strings.HasPrefix(method.Signature, "instance "),
-			}, nil
+			return methodDefStackInfo(method), nil
 		}
 	case tableMemberRef:
 		row := token & 0xFFFFFF
@@ -293,16 +303,31 @@ func (m *Image) TypeName(token uint32) string {
 	}
 	switch tableID(token >> 24) {
 	case tableTypeDef:
+		if m.resolution != nil {
+			if name, ok := m.resolution.typeDefNames[token]; ok {
+				return name
+			}
+		}
 		if typ := m.TypeByToken(token); typ != nil {
 			return typ.FullName
 		}
 	case tableTypeRef:
+		if m.resolution != nil {
+			if name, ok := m.resolution.typeRefNames[token]; ok {
+				return name
+			}
+		}
 		for index := range m.TypeRefs {
 			if m.TypeRefs[index].Token == token {
 				return m.TypeRefs[index].FullName
 			}
 		}
 	case tableTypeSpec:
+		if m.resolution != nil {
+			if name, ok := m.resolution.typeSpecNames[token]; ok {
+				return name
+			}
+		}
 		for index := range m.TypeSpecs {
 			if m.TypeSpecs[index].Token == token {
 				return m.TypeSpecs[index].Name

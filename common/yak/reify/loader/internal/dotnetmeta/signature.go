@@ -299,23 +299,27 @@ func (s *session) fieldSignature(blob []byte) (string, error) {
 }
 
 // memberRefSignature classifies and renders one MemberRef signature.
-func (s *session) memberRefSignature(blob []byte, parent, name string) (kind, signature string, err error) {
+func (s *session) memberRefSignature(blob []byte, parent, name string) (kind, signature string, stack MethodStackInfo, err error) {
 	if len(blob) == 0 {
-		return "", "", fmt.Errorf("MemberRef signature is empty")
+		return "", "", MethodStackInfo{}, fmt.Errorf("MemberRef signature is empty")
 	}
 	if blob[0]&0x0F == 0x06 {
 		fieldType, err := s.fieldSignature(blob)
 		if err != nil {
-			return "field", "", err
+			return "field", "", MethodStackInfo{}, err
 		}
-		return "field", fieldType, nil
+		return "field", fieldType, MethodStackInfo{}, nil
 	}
 	c := newSigCursor(s, blob)
 	callConv, returnType, parameters, _, err := c.methodSignature(true)
 	if err != nil {
-		return "method", "", err
+		return "method", "", MethodStackInfo{}, err
 	}
-	return "method", callConv + returnType + " " + parent + "::" + name + "(" + strings.Join(parameters, ", ") + ")", nil
+	stack = MethodStackInfo{
+		Parameters: len(parameters), ReturnType: returnType,
+		HasThis: strings.HasPrefix(callConv, "instance "),
+	}
+	return "method", callConv + returnType + " " + parent + "::" + name + "(" + strings.Join(parameters, ", ") + ")", stack, nil
 }
 
 // localSignature renders the local variable list of a method body.

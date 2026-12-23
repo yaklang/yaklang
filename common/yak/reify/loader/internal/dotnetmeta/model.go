@@ -33,12 +33,13 @@ type Image struct {
 	Types           []Type        `json:"types,omitempty"`
 	Methods         []Method      `json:"methods,omitempty"`
 
-	meta        *metadata
-	tables      *tables
-	resolution  *session
-	methodByRVA map[uint32]int
-	qualified   map[uint32]string
-	symbolNames map[uint32]string
+	meta          *metadata
+	tables        *tables
+	resolution    *session
+	methodByRVA   map[uint32]int
+	methodByToken map[uint32]int
+	qualified     map[uint32]string
+	symbolNames   map[uint32]string
 }
 
 // Stream is one metadata heap or table stream inside the CLI metadata.
@@ -182,6 +183,12 @@ func (m *Image) Summary() Summary {
 // MethodByToken returns the method with one metadata token, or nil.
 func (m *Image) MethodByToken(token uint32) *Method {
 	if m == nil {
+		return nil
+	}
+	if m.methodByToken != nil {
+		if index, ok := m.methodByToken[token]; ok && index >= 0 && index < len(m.Methods) {
+			return &m.Methods[index]
+		}
 		return nil
 	}
 	index := sort.Search(len(m.Methods), func(i int) bool { return m.Methods[i].Token >= token })

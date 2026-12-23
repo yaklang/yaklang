@@ -5,6 +5,7 @@ package dotnet
 
 import (
 	"fmt"
+	"io"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
@@ -29,56 +30,131 @@ func (DotNet) Strings() core.Strings {
 	}
 }
 
-type artifactMetadata struct {
-	meta        *dotnetmeta.Image
-	header      dotnetmeta.CLIHeader
-	diagnostics []core.Diagnostic
-}
-
-func loadArtifactMetadata(a *core.Artifact) (*artifactMetadata, error) {
+func loadArtifactMetadata(a *core.Artifact) (*dotnetmeta.CachedMetadata, error) {
 	if a == nil || a.Image == nil || a.Reader == nil {
 		return nil, fmt.Errorf("dotnet: artifact has no readable image")
 	}
-	metaBytes, err := sectionBytes(a, ".dotnet.meta")
+	metaSection, err := artifactSection(a, ".dotnet.meta")
 	if err != nil {
 		return nil, err
 	}
-	cliBytes, err := sectionBytes(a, ".dotnet.cli")
+	cliSection, err := artifactSection(a, ".dotnet.cli")
 	if err != nil {
 		return nil, err
 	}
-	if len(cliBytes) < dotnetmeta.CLIHeaderSize {
-		return nil, fmt.Errorf("dotnet: .dotnet.cli is %d bytes, want %d", len(cliBytes), dotnetmeta.CLIHeaderSize)
+	if cliSection.FileSize < dotnetmeta.CLIHeaderSize {
+		return nil, fmt.Errorf("dotnet: .dotnet.cli is %d bytes, want %d", cliSection.FileSize, dotnetmeta.CLIHeaderSize)
 	}
-	header, err := dotnetmeta.ParseCLIHeader(cliBytes)
+	var cliRaw [dotnetmeta.CLIHeaderSize]byte
+	if err := readReaderAt(a.Reader, cliSection.FileOffset, cliRaw[:]); err != nil {
+		return nil, fmt.Errorf("dotnet: read .dotnet.cli: %w", err)
+	}
+	header, err := dotnetmeta.ParseCLIHeader(cliRaw[:])
 	if err != nil {
 		return nil, fmt.Errorf("dotnet: %w", err)
 	}
-	if int(header.MetadataSize) != len(metaBytes) {
-		return nil, fmt.Errorf("dotnet: metadata size %d does not match .dotnet.meta section %d", header.MetadataSize, len(metaBytes))
+	if uint64(header.MetadataSize) != metaSection.FileSize {
+		return nil, fmt.Errorf("dotnet: metadata size %d does not match .dotnet.meta section %d", header.MetadataSize, metaSection.FileSize)
 	}
-	meta, diagnostics, err := dotnetmeta.ParseMetadata(metaBytes)
+	key, err := dotnetmeta.MetadataKeyFromReader(a.Reader, metaSection.FileOffset, metaSection.FileSize)
 	if err != nil {
-		return nil, fmt.Errorf("dotnet: parse metadata: %w", err)
+		return nil, fmt.Errorf("dotnet: %w", err)
 	}
-	return &artifactMetadata{meta: meta, header: header, diagnostics: diagnostics}, nil
+	if entry := dotnetmeta.LookupMetadata(key, metaSection.FileSize); entry != nil {
+		return cachedWithHeader(entry, header), nil
+	}
+	entry, err := dotnetmeta.LoadMetadata(key, metaSection.FileSize, func() (*dotnetmeta.CachedMetadata, error) {
+		metaBytes, err := sectionBytes(a, ".dotnet.meta")
+		if err != nil {
+			return nil, err
+		}
+		meta, diagnostics, err := dotnetmeta.ParseMetadata(metaBytes)
+		if err != nil {
+			return nil, fmt.Errorf("dotnet: parse metadata: %w", err)
+		}
+		imageBase, _ := artifactImageBase(a)
+		return &dotnetmeta.CachedMetadata{
+			Image: meta, Diagnostics: diagnostics, CLIHeader: header, ImageBase: imageBase,
+		}, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return cachedWithHeader(entry, header), nil
+}
+
+func cachedWithHeader(entry *dotnetmeta.CachedMetadata, header dotnetmeta.CLIHeader) *dotnetmeta.CachedMetadata {
+	if entry.CLIHeader == header {
+		return entry
+	}
+	return &dotnetmeta.CachedMetadata{
+		Image: entry.Image, Diagnostics: entry.Diagnostics, CLIHeader: header, ImageBase: entry.ImageBase,
+	}
+}
+
+func artifactSection(a *core.Artifact, name string) (*core.Section, error) {
+	if a == nil || a.Image == nil {
+		return nil, fmt.Errorf("dotnet: artifact has no readable image")
+	}
+	for index := range a.Image.Sections {
+		section := &a.Image.Sections[index]
+		if section.Name == name && section.FileSize != 0 {
+			return section, nil
+		}
+	}
+	return nil, fmt.Errorf("dotnet: section %s is missing", name)
+}
+
+func readReaderAt(reader *core.ByteReader, offset uint64, dst []byte) error {
+	n, err := reader.ReadAt(dst, int64(offset))
+	if n < len(dst) || (err != nil && err != io.EOF) {
+		if err == nil {
+			err = io.ErrUnexpectedEOF
+		}
+		return err
+	}
+	return nil
+}
+
+func artifactImageBase(a *core.Artifact) (uint64, bool) {
+	section, err := artifactSection(a, ".dotnet.pe")
+	if err == nil {
+		readMem := func(address uint64, size int) ([]byte, bool) {
+			if address < dotnetmeta.PEBaseAddr {
+				return nil, false
+			}
+			relative := address - dotnetmeta.PEBaseAddr
+			if uint64(size) > section.FileSize || relative > section.FileSize-uint64(size) {
+				return nil, false
+			}
+			data := make([]byte, size)
+			if err := readReaderAt(a.Reader, section.FileOffset+relative, data); err != nil {
+				return nil, false
+			}
+			return data, true
+		}
+		if base, err := dotnetmeta.ReadPEImageBase(readMem); err == nil {
+			return base, true
+		}
+	}
+	if a != nil && a.Image != nil {
+		return a.Image.Base, true
+	}
+	return 0, false
 }
 
 func sectionBytes(a *core.Artifact, name string) ([]byte, error) {
-	for index := range a.Image.Sections {
-		section := &a.Image.Sections[index]
-		if section.Name != name || section.FileSize == 0 {
-			continue
-		}
-		if section.FileSize > ^uint64(0)-section.FileOffset {
-			return nil, fmt.Errorf("dotnet: section %s range overflows", name)
-		}
-		if section.FileOffset+section.FileSize > uint64(a.Reader.Size()) {
-			return nil, fmt.Errorf("dotnet: section %s exceeds the artifact reader", name)
-		}
-		return a.Reader.Bytes(section.FileOffset, section.FileSize)
+	section, err := artifactSection(a, name)
+	if err != nil {
+		return nil, err
 	}
-	return nil, fmt.Errorf("dotnet: section %s is missing", name)
+	if section.FileSize > ^uint64(0)-section.FileOffset {
+		return nil, fmt.Errorf("dotnet: section %s range overflows", name)
+	}
+	if section.FileOffset+section.FileSize > uint64(a.Reader.Size()) {
+		return nil, fmt.Errorf("dotnet: section %s exceeds the artifact reader", name)
+	}
+	return a.Reader.Bytes(section.FileOffset, section.FileSize)
 }
 
 func (DotNet) Detect(a *core.Artifact) *core.LanguageReport {
@@ -86,7 +162,7 @@ func (DotNet) Detect(a *core.Artifact) *core.LanguageReport {
 	if err != nil {
 		return nil
 	}
-	meta, header := loaded.meta, loaded.header
+	meta, header := loaded.Image, loaded.CLIHeader
 	runtime := "CLR " + header.RuntimeVersion()
 	if meta.MetadataVersion != "" {
 		runtime += " / " + meta.MetadataVersion
@@ -129,7 +205,7 @@ func (DotNet) Detect(a *core.Artifact) *core.LanguageReport {
 	if mixedMode(meta) {
 		report.Notes = append(report.Notes, "mixed-mode image: native machine-code method bodies are not lifted; only IL methods are recovered")
 	}
-	for _, diagnostic := range loaded.diagnostics {
+	for _, diagnostic := range loaded.Diagnostics {
 		report.Notes = append(report.Notes, fmt.Sprintf("metadata diagnostic %s: %s", diagnostic.Code, diagnostic.Message))
 	}
 	return report
@@ -151,7 +227,7 @@ func (DotNet) Recover(a *core.Artifact) ([]symbol.Symbol, error) {
 	if err != nil {
 		return nil, err
 	}
-	meta := loaded.meta
+	meta := loaded.Image
 	result := make([]symbol.Symbol, 0, len(meta.Methods))
 	for index := range meta.Methods {
 		method := &meta.Methods[index]
@@ -162,10 +238,16 @@ func (DotNet) Recover(a *core.Artifact) ([]symbol.Symbol, error) {
 		if !ok {
 			continue
 		}
+		size := uint64(0)
+		if existing, ok := a.Image.SymbolAt(address); ok && existing.Address == address && existing.Size != 0 {
+			size = existing.Size
+		} else {
+			size = methodBodySize(a, address)
+		}
 		result = append(result, symbol.Symbol{
 			Name:     meta.MethodSymbolName(method),
 			Address:  address,
-			Size:     methodBodySize(a, address),
+			Size:     size,
 			Kind:     symbol.SymbolFunction,
 			Source:   symbol.SourceDotNetMeta,
 			Identity: methodIdentity(meta, method),
@@ -201,11 +283,11 @@ func methodBodySize(a *core.Artifact, address uint64) uint64 {
 	if length == 0 {
 		return 0
 	}
-	data, err := a.Reader.Bytes(section.FileOffset+delta, length)
-	if err != nil {
+	var probe [12]byte
+	if err := readReaderAt(a.Reader, section.FileOffset+delta, probe[:length]); err != nil {
 		return 0
 	}
-	header, err := dotnetmeta.ParseBodyHeader(data)
+	header, err := dotnetmeta.ParseBodyHeader(probe[:length])
 	if err != nil {
 		return 0
 	}

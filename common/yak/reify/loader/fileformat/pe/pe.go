@@ -79,7 +79,7 @@ func peSignaturePlausible(prefix []byte) bool {
 }
 
 func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
-	image, target, _, managed, diagnostics, _, err := inspectPE(r, core.LoadOptions{})
+	image, target, _, managed, diagnostics, _, err := inspectPE(r, core.LoadOptions{}, false)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +102,7 @@ func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, err
 // sections, imports and the exception table stay so extraction and search keep
 // the same addresses.
 func (Loader) LoadProfile(ctx context.Context, r *core.ByteReader, options core.LoadOptions) (*core.Artifact, error) {
-	image, target, hints, managed, diagnostics, debug, err := inspectPE(r, options)
+	image, target, hints, managed, diagnostics, debug, err := inspectPE(r, options, true)
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +118,7 @@ func (Loader) LoadProfile(ctx context.Context, r *core.ByteReader, options core.
 	return artifact, nil
 }
 
-func inspectPE(reader *core.ByteReader, options core.LoadOptions) (*core.Image, core.Target, *core.BoundaryHints, bool, []core.Diagnostic, *dwarf.Data, error) {
+func inspectPE(reader *core.ByteReader, options core.LoadOptions, collectManagedSymbols bool) (*core.Image, core.Target, *core.BoundaryHints, bool, []core.Diagnostic, *dwarf.Data, error) {
 	file, diagnostics, err := openPESafe(reader)
 	if err != nil {
 		return nil, core.Target{}, nil, false, nil, nil, err
@@ -154,19 +154,6 @@ func inspectPE(reader *core.ByteReader, options core.LoadOptions) (*core.Image, 
 	}
 	target.OS = peOS(subsystem)
 	target.ABI = fmt.Sprintf("pe-subsystem-%d", subsystem)
-	var managed *parsedManaged
-	if cliRVA, ok := cliHeaderDirectory(directories); ok {
-		// A managed image stores IL bytecode where a native image stores
-		// machine code. The PE loader maps the CLI header and metadata as
-		// read-only sections and leaves IL decoding to the MSIL parser.
-		parsed, managedDiagnostics, err := parseManaged(reader, file, cliRVA)
-		if err != nil {
-			return nil, core.Target{}, nil, false, nil, nil, fmt.Errorf("managed PE: %w", err)
-		}
-		managed = parsed
-		target.Architecture = core.ArchMSIL
-		diagnostics = append(diagnostics, managedDiagnostics...)
-	}
 	baseOverflow := false
 	if entryRVA != 0 {
 		if _, err := Address(image.Base, entryRVA); err != nil {
@@ -187,6 +174,19 @@ func inspectPE(reader *core.ByteReader, options core.LoadOptions) (*core.Image, 
 			Message: fmt.Sprintf("PE image base 0x%x overflows section/entry RVA; falling back to base 0x0", image.Base),
 		})
 		image.Base = 0
+	}
+	var managed *parsedManaged
+	if cliRVA, ok := cliHeaderDirectory(directories); ok {
+		// A managed image stores IL bytecode where a native image stores
+		// machine code. The PE loader maps the CLI header and metadata as
+		// read-only sections and leaves IL decoding to the MSIL parser.
+		parsed, managedDiagnostics, err := parseManaged(reader, file, cliRVA, image.Base)
+		if err != nil {
+			return nil, core.Target{}, nil, false, nil, nil, fmt.Errorf("managed PE: %w", err)
+		}
+		managed = parsed
+		target.Architecture = core.ArchMSIL
+		diagnostics = append(diagnostics, managedDiagnostics...)
 	}
 	if entryRVA != 0 {
 		entry, err := Address(image.Base, entryRVA)
@@ -238,11 +238,13 @@ func inspectPE(reader *core.ByteReader, options core.LoadOptions) (*core.Image, 
 	}
 	if managed != nil {
 		appendManagedSections(image, managed)
-		if err := appendManagedSymbols(reader, file, image, managed); err != nil {
-			return nil, core.Target{}, nil, true, nil, nil, fmt.Errorf("managed PE symbols: %w", err)
-		}
 		if entry := managedEntryPointAddress(image, managed); entry != 0 {
 			image.Entry = &entry
+		}
+		if collectManagedSymbols {
+			if err := appendManagedSymbols(reader, file, image, managed); err != nil {
+				return nil, core.Target{}, nil, true, nil, nil, fmt.Errorf("managed PE symbols: %w", err)
+			}
 		}
 	}
 	if !options.SkipSymbols {
@@ -288,7 +290,7 @@ type parsedManaged struct {
 // parseManaged validates the COR20 header and BSJB metadata. It does not
 // decode IL bodies or choose an architecture; it returns the container facts
 // used to map read-only metadata views and symbols.
-func parseManaged(reader *core.ByteReader, file *pe.File, cliRVA uint32) (*parsedManaged, []core.Diagnostic, error) {
+func parseManaged(reader *core.ByteReader, file *pe.File, cliRVA uint32, imageBase uint64) (*parsedManaged, []core.Diagnostic, error) {
 	cliOffset, avail, err := peRVARange(reader, file, cliRVA, dotnetmeta.CLIHeaderSize)
 	if err != nil {
 		return nil, nil, fmt.Errorf("CLI header at RVA 0x%x: %w", cliRVA, err)
@@ -296,11 +298,11 @@ func parseManaged(reader *core.ByteReader, file *pe.File, cliRVA uint32) (*parse
 	if avail < dotnetmeta.CLIHeaderSize {
 		return nil, nil, fmt.Errorf("CLI header at RVA 0x%x is truncated: %d bytes", cliRVA, avail)
 	}
-	headerBytes, err := reader.Bytes(cliOffset, dotnetmeta.CLIHeaderSize)
-	if err != nil {
+	var cliRaw [dotnetmeta.CLIHeaderSize]byte
+	if n, err := reader.ReadAt(cliRaw[:], int64(cliOffset)); n < len(cliRaw) || (err != nil && err != io.EOF) {
 		return nil, nil, fmt.Errorf("CLI header at RVA 0x%x: %w", cliRVA, err)
 	}
-	header, err := dotnetmeta.ParseCLIHeader(headerBytes)
+	header, err := dotnetmeta.ParseCLIHeader(cliRaw[:])
 	if err != nil {
 		return nil, nil, fmt.Errorf("CLI header at RVA 0x%x: %w", cliRVA, err)
 	}
@@ -314,26 +316,52 @@ func parseManaged(reader *core.ByteReader, file *pe.File, cliRVA uint32) (*parse
 	if metadataAvail < uint64(header.MetadataSize) {
 		return nil, nil, fmt.Errorf("CLI metadata at RVA 0x%x is truncated: %d of %d bytes", header.MetadataRVA, metadataAvail, header.MetadataSize)
 	}
-	metadataBytes, err := reader.Bytes(metadataOffset, uint64(header.MetadataSize))
+	key, err := dotnetmeta.MetadataKeyFromReader(reader, metadataOffset, uint64(header.MetadataSize))
 	if err != nil {
 		return nil, nil, fmt.Errorf("CLI metadata at RVA 0x%x: %w", header.MetadataRVA, err)
 	}
-	meta, diagnostics, err := dotnetmeta.ParseMetadata(metadataBytes)
+	cached, err := dotnetmeta.LoadMetadata(key, uint64(header.MetadataSize), func() (*dotnetmeta.CachedMetadata, error) {
+		metadataBytes, err := reader.Bytes(metadataOffset, uint64(header.MetadataSize))
+		if err != nil {
+			return nil, fmt.Errorf("CLI metadata at RVA 0x%x: %w", header.MetadataRVA, err)
+		}
+		meta, diagnostics, err := dotnetmeta.ParseMetadata(metadataBytes)
+		if err != nil {
+			return nil, err
+		}
+		return &dotnetmeta.CachedMetadata{
+			Image: meta, Diagnostics: diagnostics, CLIHeader: header, ImageBase: imageBase,
+		}, nil
+	})
 	if err != nil {
 		return nil, nil, err
+	}
+	if cached.CLIHeader != header || cached.ImageBase != imageBase {
+		metadataBytes, err := reader.Bytes(metadataOffset, uint64(header.MetadataSize))
+		if err != nil {
+			return nil, nil, fmt.Errorf("CLI metadata at RVA 0x%x: %w", header.MetadataRVA, err)
+		}
+		meta, diagnostics, err := dotnetmeta.ParseMetadata(metadataBytes)
+		if err != nil {
+			return nil, nil, err
+		}
+		cached = &dotnetmeta.CachedMetadata{
+			Image: meta, Diagnostics: diagnostics, CLIHeader: header, ImageBase: imageBase,
+		}
+		dotnetmeta.StoreMetadata(key, uint64(header.MetadataSize), cached)
 	}
 	peHeaderLength, err := peHeaderFileLength(reader)
 	if err != nil {
 		return nil, nil, err
 	}
 	return &parsedManaged{
-		meta:           meta,
-		header:         header,
+		meta:           cached.Image,
+		header:         cached.CLIHeader,
 		cliHeaderFile:  cliOffset,
 		metadataFile:   metadataOffset,
 		metadataSize:   uint64(header.MetadataSize),
 		peHeaderLength: peHeaderLength,
-	}, diagnostics, nil
+	}, cached.Diagnostics, nil
 }
 
 func peHeaderFileLength(reader *core.ByteReader) (uint64, error) {
@@ -416,11 +444,13 @@ func appendManagedSymbols(reader *core.ByteReader, file *pe.File, image *core.Im
 		if err != nil {
 			continue
 		}
-		probe, err := reader.Bytes(bodyOffset, min(avail, uint64(12)))
-		if err != nil {
+		length := min(avail, uint64(12))
+		var probe [12]byte
+		n, readErr := reader.ReadAt(probe[:length], int64(bodyOffset))
+		if n < int(length) || (readErr != nil && readErr != io.EOF) {
 			continue
 		}
-		header, err := dotnetmeta.ParseBodyHeader(probe)
+		header, err := dotnetmeta.ParseBodyHeader(probe[:length])
 		if err != nil {
 			continue
 		}
