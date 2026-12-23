@@ -287,6 +287,7 @@ func (b *singleFileBuilder) visitPostfixUnaryExpression(raw kotlinparser.IPostfi
 	if !ok || postfix == nil || postfix.PrimaryExpression() == nil {
 		return b.EmitConstInstNil()
 	}
+	defer b.SetRange(postfix)()
 	return b.visitPostfixParts(postfix, postfix.AllPostfixUnarySuffix())
 }
 

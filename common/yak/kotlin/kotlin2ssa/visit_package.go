@@ -73,6 +73,7 @@ func (b *singleFileBuilder) visitDeclaration(raw kotlinparser.IDeclarationContex
 	if !ok || declaration == nil {
 		return
 	}
+	defer b.SetRange(declaration)()
 	switch {
 	case declaration.ExplicitDestructuring() != nil:
 		destruct := declaration.ExplicitDestructuring()
