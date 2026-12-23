@@ -56,6 +56,9 @@ func TestFunctionCallActionResponseBatchInsideTimeline(t *testing.T) {
 }
 
 func TestFunctionCallActionResponseBatchInFrozenTimelineKeepsCacheBoundary(t *testing.T) {
+	restoreExplicit := explicitCacheControlModels
+	explicitCacheControlModels = []string{"test-model"}
+	t.Cleanup(func() { explicitCacheControlModels = restoreExplicit })
 	marker := actionResponseOpenTag + `[{"role":"assistant","content":"","tool_calls":[` +
 		`{"id":"call_a","type":"function","function":{"name":"accept","arguments":"{}"}}]},` +
 		`{"role":"tool","tool_call_id":"call_a","content":"accepted"}]` + actionResponseEndTag

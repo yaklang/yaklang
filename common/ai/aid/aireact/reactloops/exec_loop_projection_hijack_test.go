@@ -152,7 +152,7 @@ func TestCallAITransactionProjectsInterleavedActionSchemasAtSend(t *testing.T) {
 		require.NoError(t, marshalErr)
 		assert.Contains(t, string(encoded), marker)
 	}
-	for index, hasCacheControl := range []bool{true, true, false, true, false} {
+	for index, hasCacheControl := range []bool{false, false, false, false, false} {
 		encoded, marshalErr := json.Marshal(sent.Messages[index].Content)
 		require.NoError(t, marshalErr)
 		assert.Equal(t, hasCacheControl, bytes.Contains(encoded, []byte(`"cache_control"`)), "cache boundary at message %d", index)

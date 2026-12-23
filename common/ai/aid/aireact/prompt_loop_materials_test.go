@@ -831,7 +831,7 @@ func TestPromptManager_AssembleLoopPrompt_HijackFiveSegment(t *testing.T) {
 	require.Contains(t, systemContent, "<|AI_CACHE_SYSTEM_high-static|>")
 	require.Contains(t, systemContent, "<|AI_CACHE_SYSTEM_END_high-static|>")
 	// system 主动打 ephemeral cc -> Content 类型为 []*ChatContent.
-	requireMessageHasCacheControl(t, systemMsg, "system")
+	requireMessageHasNoCacheControl(t, systemMsg, "system")
 
 	user1 := hijack.Messages[1]
 	require.Equal(t, "user", user1.Role)
@@ -841,7 +841,7 @@ func TestPromptManager_AssembleLoopPrompt_HijackFiveSegment(t *testing.T) {
 	require.Contains(t, user1Content, "# Tool Inventory")
 	require.True(t, strings.HasSuffix(strings.TrimSpace(user1Content), "<|AI_CACHE_FROZEN_END_semi-dynamic|>"),
 		"user1 should end at frozen boundary END tag, got: %q", user1Content)
-	requireMessageHasCacheControl(t, user1, "user1 frozen")
+	requireMessageHasNoCacheControl(t, user1, "user1 frozen")
 
 	user2 := hijack.Messages[2]
 	require.Equal(t, "user", user2.Role)
@@ -881,7 +881,7 @@ func TestPromptManager_AssembleLoopPrompt_HijackFiveSegment(t *testing.T) {
 	require.NotContains(t, user3Content, "<|PROMPT_SECTION_timeline-open|>",
 		"user3 must NOT contain timeline-open section (belongs to user4)")
 	require.NotContains(t, user3Content, "user query body")
-	requireMessageHasCacheControl(t, user3, "user3 semi-2")
+	requireMessageHasNoCacheControl(t, user3, "user3 semi-2")
 
 	user4 := hijack.Messages[4]
 	require.Equal(t, "user", user4.Role)

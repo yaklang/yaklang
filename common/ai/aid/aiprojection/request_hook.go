@@ -75,11 +75,11 @@ func ProjectAndObserve(model, msg string) *aispec.ChatBaseHijackResult {
 		result.Tools = projection.Tools
 	}
 	restoreProjectionResult(result)
-	// Qwen's explicit cache disables automatic prefix caching and only matches
-	// complete message boundaries. Our open history grows beyond the generated
-	// frozen/semi markers, so default to implicit caching without changing roles,
-	// content, or tool replay. Explicit caller RawMessages still take precedence.
-	if modelUsesImplicitCache(model) {
+	// 默认使用服务端隐式前缀缓存: 移除投影生成的 cache_control，保留消息切分、
+	// 正文、工具定义和调用历史。显式断点只匹配固定位置，会阻止增长中的历史前缀
+	// 参与自动缓存；只有白名单模型才保留显式 cache_control。
+	// 调用方显式提供的 RawMessages 仍原样优先，不会被这里改写。
+	if !modelUsesExplicitCache(model) {
 		for _, message := range result.Messages {
 			if parts, ok := message.Content.([]*aispec.ChatContent); ok {
 				for _, part := range parts {
@@ -97,8 +97,23 @@ func ProjectAndObserve(model, msg string) *aispec.ChatBaseHijackResult {
 	return result
 }
 
-func modelUsesImplicitCache(model string) bool {
-	return strings.Contains(strings.ToLower(model), "qwen")
+// explicitCacheControlModels 是允许保留显式 cache_control 的模型白名单，
+// 使用大小写不敏感的子串匹配。默认空表示所有模型都走服务端隐式前缀缓存；
+// 只有实测显式断点更优的模型才加入这里。
+var explicitCacheControlModels = []string{}
+
+func modelUsesExplicitCache(model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if m == "" {
+		return false
+	}
+	for _, pattern := range explicitCacheControlModels {
+		p := strings.ToLower(strings.TrimSpace(pattern))
+		if p != "" && strings.Contains(m, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // ResetForTest 仅测试使用: 重置全局状态
