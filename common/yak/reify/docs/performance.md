@@ -3,6 +3,10 @@
 本文记录大二进制解析/提升的实测瓶颈、已采用的算法和未采用的方案。
 测量日期：2026-12-06（CST，+08:00）。基线：`origin/main 4f53710aa3`。
 
+> **历史基准。** 下文的“原实现”和“新实现”指测量时的版本，并非当前分支与 `main` 的净差异。
+> 当前命令行默认的 `ssair` 会恢复结构体，`source` 也不走流式路径，两者都不处理 `--summary`。
+> 原生文件要获得流式 SSAIR 摘要，需加 `--no-structs`。详见[命令行的提升路径](cli.md#lift)。
+
 ## 1. 结论
 
 大二进制的主要问题不是解码，而是提升阶段的算法复杂度。
@@ -146,22 +150,15 @@ https://www.ndss-symposium.org/wp-content/uploads/2018/02/ndss2018_05A-4_Bauman_
 465 MiB 升到 1,044 MiB。默认不修改 GC 参数；需要吞吐时由调用方设置
 `GOGC` 或 `GOMEMLIMIT`。
 
-## 6. 复现
+## 6. 历史测量命令
+
+以下保留当时的参数。将 `REIFY` 指向当时的可执行文件，`OPENCODE` 和 `MSEDGE` 分别指向对应样本。
+当前版本的 `--summary` 生效条件见文首；直接换用当前版本不构成同条件复测。
 
 ```sh
-cd /home/wlz/Developer/yaklang-workspace/test-reify-large-binary
-export GOCACHE=/mnt/work/cache/go-build
-export GOMODCACHE=/mnt/work/cache/go-mod
-export GOTMPDIR=/mnt/work/cache/go-tmp
-export TMPDIR="$GOTMPDIR"
-
-RUN=/mnt/data/scan-outputs/reify-opt-20261205
-go build -o "$RUN/reify-opt3" ./common/yak/reify/cmd/reify
-
-"$RUN/reify-opt3" lift --mode ssair --section "" --summary --fast /usr/bin/opencode2
-"$RUN/reify-opt3" lift --mode lowir --section "" --summary --fast \
-  /mnt/data/scan-outputs/reify-large-binary-20261130/corpus/pe/msedge.dll
-"$RUN/reify-opt3" save --name reify-opencode2-opt3 --fast /usr/bin/opencode2
+"$REIFY" lift --mode ssair --section "" --summary --fast "$OPENCODE"
+"$REIFY" lift --mode lowir --section "" --summary --fast "$MSEDGE"
+"$REIFY" save --name reify-opencode2-opt3 --fast "$OPENCODE"
 ```
 
 ## 7. 其他参考

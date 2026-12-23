@@ -215,12 +215,15 @@ C 回退路径；`reify lift` 的 `--language cpp` 等
 
 ## 性能
 
-大二进制（`opencode2` 242 MB、`msedge.dll` 368 MB）暴露了返回块复制的二次
-复杂度。该 pass 现在用前驱索引和 FIFO worklist，复杂度从 `O(B × E)` 降到
-`O(B + J)`；`opencode2` 的 ssair 从超过 1200 秒超时降到 17.6 秒。
-`--summary` 只做转换与计数，不渲染 LowIR/SSAIR/source 正文。
+[历史基准](docs/performance.md)记录了返回块复制的改造：前驱索引和 FIFO 队列
+把查找成本从 `O(B × E)` 降到 `O(B + J)`。当时 `opencode2`（242 MB）的
+SSAIR 提升从超过 1200 秒超时降到 17.6 秒。这不是相对当前 `main` 的测量。
 
-实现与实测见 [性能与算法](docs/performance.md)。算法参考 LLVM
+当前命令行只在流式路径处理 `--summary`。例如，原生文件的 SSAIR 摘要用
+`reify lift --mode ssair --no-structs --summary <file>`。默认 SSAIR 会恢复
+结构体，不走流式路径。详见[命令](docs/cli.md#lift)。
+
+算法参考 LLVM
 `TailDuplication`、Leopoldseder et al. 的 DBDS（CGO 2018）和 Cytron et al.
 的 SSA 构造；未采用的 Braun SSA、superset disassembly 也在该文档记录。
 
@@ -243,6 +246,8 @@ C 回退路径；`reify lift` 的 `--language cpp` 等
 - [架构](docs/architecture.md)：分派轴、调用链与所有权。
 - [接口](docs/interfaces.md)：ByteReader、Loader、Catalog、Artifact、Parser。
 - [CLR 托管程序集](docs/managed-clr.md)：CLI 元数据、CIL 方法体与提升路径。
+- [二进制项目库](docs/binary-project-store.md)：当前 `reify project` 的函数缓存与 SSAIR 持久化。
+- [对象库与 HIR 设计稿](docs/reify-object-store.md)：历史方案，未实现独立 SSA 对象格式和 HIR 层。
 - [LowIR](docs/lowir.md)：具体表示、操作约束与效果。
 - [SSA](docs/ssa.md)：LowIR 到 YakSSA、C 源码和限制。
 - [命令](docs/cli.md)：命令、JSON、返回码与验证范围。
