@@ -605,14 +605,13 @@ var phpBuildIn = map[string]any{
 }
 
 func (b *builder) SwitchFunctionBuilder(s *ssa.StoredFunctionBuilder) func() {
-	t := b.StoreFunctionBuilder()
-	b.LoadBuilder(s)
+	// Resolving another file's class can re-enter a shared namespace
+	// initializer. Keep its editor and class local to this lazy build.
+	previous := b.FunctionBuilder
+	execution, leave := s.EnterExecutionBuilder()
+	b.FunctionBuilder = execution
 	return func() {
-		b.LoadBuilder(t)
+		leave()
+		b.FunctionBuilder = previous
 	}
-}
-
-func (b *builder) LoadBuilder(s *ssa.StoredFunctionBuilder) {
-	b.FunctionBuilder = s.Current
-	b.LoadFunctionBuilder(s)
 }
