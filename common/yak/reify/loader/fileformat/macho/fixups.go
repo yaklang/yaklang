@@ -3,6 +3,7 @@ package macho
 import (
 	"debug/macho"
 	"encoding/binary"
+	"sort"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -24,7 +25,7 @@ const (
 	dyldChainedPtrARM64E           = 1
 	dyldChainedPtr64               = 2
 	dyldChainedPtr64Offset         = 6
-	dyldChainedPtrARM64EUserland   = 7
+	dyldChainedPtrARM64EUserland   = 9
 	dyldChainedPtrARM64EUserland24 = 12
 )
 
@@ -49,6 +50,8 @@ func resolveMachOImportsAndStubs(
 		return
 	}
 	boundBySlot := make(map[uint64]string)
+	chainedBound := make(map[uint64]bool)
+	rebasedBySlot := make(map[uint64]uint64)
 	stubSyms := make(map[uint64]string)
 
 	// 0. Extract raw reserved1/reserved2 fields per section from LC_SEGMENT / LC_SEGMENT_64.
@@ -133,7 +136,7 @@ func resolveMachOImportsAndStubs(
 		if err != nil || len(data) < 28 {
 			continue
 		}
-		parseChainedFixups(data, file.ByteOrder, segs, reader, sliceOffset, boundBySlot)
+		parseChainedFixupsDetailed(data, file.ByteOrder, segs, reader, sliceOffset, image.Base, boundBySlot, chainedBound, rebasedBySlot)
 	}
 
 	// 3. Follow __TEXT,__stubs thunks to GOT slots resolved by chained fixups.
@@ -182,13 +185,39 @@ func resolveMachOImportsAndStubs(
 			existingSym[s.Address] = true
 		}
 	}
-	for slotAddr, name := range boundBySlot {
-		image.Relocations = append(image.Relocations, core.Relocation{
-			Address: slotAddr,
-			Symbol:  name,
-		})
+	boundAddrs := make([]uint64, 0, len(boundBySlot))
+	for slotAddr := range boundBySlot {
+		boundAddrs = append(boundAddrs, slotAddr)
 	}
-	for stubAddr, name := range stubSyms {
+	sort.Slice(boundAddrs, func(i, j int) bool { return boundAddrs[i] < boundAddrs[j] })
+	for _, slotAddr := range boundAddrs {
+		reloc := core.Relocation{
+			Address: slotAddr,
+			Symbol:  boundBySlot[slotAddr],
+		}
+		if chainedBound[slotAddr] {
+			reloc.Type = "chained-bind"
+		}
+		image.Relocations = append(image.Relocations, reloc)
+	}
+	if len(rebasedBySlot) > 0 {
+		if image.PointerFixups == nil {
+			image.PointerFixups = make(map[uint64]uint64, len(rebasedBySlot))
+		}
+		for slotAddr, target := range rebasedBySlot {
+			if _, bound := boundBySlot[slotAddr]; bound {
+				continue
+			}
+			image.PointerFixups[slotAddr] = target
+		}
+	}
+	stubAddrs := make([]uint64, 0, len(stubSyms))
+	for stubAddr := range stubSyms {
+		stubAddrs = append(stubAddrs, stubAddr)
+	}
+	sort.Slice(stubAddrs, func(i, j int) bool { return stubAddrs[i] < stubAddrs[j] })
+	for _, stubAddr := range stubAddrs {
+		name := stubSyms[stubAddr]
 		if existingSym[stubAddr] {
 			continue
 		}
@@ -261,7 +290,21 @@ func parseChainedFixups(
 	sliceOffset uint64,
 	boundBySlot map[uint64]string,
 ) {
-	if len(data) < 28 {
+	parseChainedFixupsDetailed(data, order, segs, reader, sliceOffset, 0, boundBySlot, nil, nil)
+}
+
+func parseChainedFixupsDetailed(
+	data []byte,
+	order binary.ByteOrder,
+	segs []machoSegmentSpan,
+	reader *core.ByteReader,
+	sliceOffset uint64,
+	imageBase uint64,
+	boundBySlot map[uint64]string,
+	chainedBound map[uint64]bool,
+	rebasedBySlot map[uint64]uint64,
+) {
+	if len(data) < 28 || reader == nil {
 		return
 	}
 	ver := order.Uint32(data[0:4])
@@ -270,46 +313,53 @@ func parseChainedFixups(
 	symbolsOff := uint64(order.Uint32(data[12:16]))
 	importsCount := uint64(order.Uint32(data[16:20]))
 	importsFormat := order.Uint32(data[20:24])
-	if ver != 0 || importsCount == 0 || importsCount > 1<<20 {
+	symbolsFormat := order.Uint32(data[24:28])
+	if ver != 0 || importsCount > 1<<20 {
 		return
 	}
-	var importSize uint64
-	switch importsFormat {
-	case dyldChainedImportFormatStandard:
-		importSize = 4
-	case dyldChainedImportFormatAddend:
-		importSize = 8
-	case dyldChainedImportFormatAddend64:
-		importSize = 16
-	default:
-		return
-	}
-	if importsOff > uint64(len(data)) || symbolsOff > uint64(len(data)) {
-		return
-	}
-	if importsCount*importSize > uint64(len(data))-importsOff {
-		return
-	}
-	imports := make([]string, importsCount)
-	for i := uint64(0); i < importsCount; i++ {
-		off := importsOff + i*importSize
-		var nameOff uint64
-		if importsFormat == dyldChainedImportFormatAddend64 {
-			w := order.Uint64(data[off : off+8])
-			nameOff = w >> 32
-		} else {
-			w := order.Uint32(data[off : off+4])
-			nameOff = uint64(w >> 9)
+	var imports []string
+	if importsCount > 0 {
+		if symbolsFormat != 0 {
+			return
 		}
-		if nameOff >= uint64(len(data))-symbolsOff {
-			continue
+		var importSize uint64
+		switch importsFormat {
+		case dyldChainedImportFormatStandard:
+			importSize = 4
+		case dyldChainedImportFormatAddend:
+			importSize = 8
+		case dyldChainedImportFormatAddend64:
+			importSize = 16
+		default:
+			return
 		}
-		start := symbolsOff + nameOff
-		end := start
-		for end < uint64(len(data)) && data[end] != 0 {
-			end++
+		if importsOff > uint64(len(data)) || symbolsOff > uint64(len(data)) {
+			return
 		}
-		imports[i] = strings.TrimPrefix(string(data[start:end]), "_")
+		if importsCount*importSize > uint64(len(data))-importsOff {
+			return
+		}
+		imports = make([]string, importsCount)
+		for i := uint64(0); i < importsCount; i++ {
+			off := importsOff + i*importSize
+			var nameOff uint64
+			if importsFormat == dyldChainedImportFormatAddend64 {
+				w := order.Uint64(data[off : off+8])
+				nameOff = w >> 32
+			} else {
+				w := order.Uint32(data[off : off+4])
+				nameOff = uint64(w >> 9)
+			}
+			if nameOff >= uint64(len(data))-symbolsOff {
+				continue
+			}
+			start := symbolsOff + nameOff
+			end := start
+			for end < uint64(len(data)) && data[end] != 0 {
+				end++
+			}
+			imports[i] = strings.TrimPrefix(string(data[start:end]), "_")
+		}
 	}
 
 	if startsOff+4 > uint64(len(data)) {
@@ -320,6 +370,7 @@ func parseChainedFixups(
 		return
 	}
 	readerSize := uint64(reader.Size())
+	var rawSlot [8]byte
 	for s := uint64(0); s < segCount; s++ {
 		relSeg := uint64(order.Uint32(data[startsOff+4+s*4 : startsOff+8+s*4]))
 		if relSeg == 0 || startsOff+relSeg+22 > uint64(len(data)) {
@@ -331,6 +382,15 @@ func parseChainedFixups(
 		segOffset := order.Uint64(data[so+8 : so+16])
 		pageCount := uint64(order.Uint16(data[so+20 : so+22]))
 		if pageSize == 0 || pageCount == 0 || so+22+pageCount*2 > uint64(len(data)) {
+			continue
+		}
+		stride := uint64(0)
+		switch ptrFmt {
+		case dyldChainedPtrARM64E, dyldChainedPtrARM64EUserland, dyldChainedPtrARM64EUserland24:
+			stride = 8
+		case dyldChainedPtr64, dyldChainedPtr64Offset:
+			stride = 4
+		default:
 			continue
 		}
 		var vmBase uint64
@@ -345,53 +405,84 @@ func parseChainedFixups(
 		if !foundVM {
 			continue
 		}
-		stride := uint64(4)
-		switch ptrFmt {
-		case dyldChainedPtrARM64E, dyldChainedPtrARM64EUserland, dyldChainedPtrARM64EUserland24:
-			stride = 8
-		case dyldChainedPtr64, dyldChainedPtr64Offset:
-			stride = 4
-		default:
-			continue
-		}
+		offsetTargets := ptrFmt == dyldChainedPtr64Offset ||
+			ptrFmt == dyldChainedPtrARM64EUserland ||
+			ptrFmt == dyldChainedPtrARM64EUserland24
 		for p := uint64(0); p < pageCount; p++ {
 			pageStart := uint64(order.Uint16(data[so+22+p*2 : so+24+p*2]))
-			if pageStart == 0xffff {
+			if pageStart == 0xffff || pageStart&0x8000 != 0 {
 				continue
 			}
 			curOff := segOffset + p*pageSize + pageStart
 			for steps := 0; steps < 65536; steps++ {
-				if sliceOffset+curOff+8 > readerSize {
+				if curOff > ^uint64(0)-sliceOffset || sliceOffset+curOff+8 > readerSize {
 					break
 				}
-				rawSlot, err := reader.Bytes(sliceOffset+curOff, 8)
-				if err != nil || len(rawSlot) < 8 {
+				if _, err := reader.ReadAt(rawSlot[:], int64(sliceOffset+curOff)); err != nil {
 					break
 				}
-				val := order.Uint64(rawSlot)
-				isBind := (val >> 63) != 0
+				val := order.Uint64(rawSlot[:])
+				slotVM := vmBase + (curOff - segOffset)
 				var next uint64
-				var ordinal uint64
+				var bind bool
 				switch ptrFmt {
+				case dyldChainedPtrARM64E, dyldChainedPtrARM64EUserland, dyldChainedPtrARM64EUserland24:
+					next = (val >> 51) & 0x7ff
+					bind = (val>>62)&1 != 0
+					if bind {
+						ordinal := val & 0xffff
+						if ptrFmt == dyldChainedPtrARM64EUserland24 {
+							ordinal = val & 0xffffff
+						}
+						if ordinal < uint64(len(imports)) && imports[ordinal] != "" && boundBySlot != nil {
+							boundBySlot[slotVM] = imports[ordinal]
+							if chainedBound != nil {
+								chainedBound[slotVM] = true
+							}
+						}
+						break
+					}
+					auth := (val>>63)&1 != 0
+					var target uint64
+					if auth {
+						target = imageBase + (val & 0xffffffff)
+					} else {
+						target = val & ((1 << 43) - 1)
+						if offsetTargets {
+							target += imageBase
+						}
+						high8 := uint64((val >> 43) & 0xff)
+						if high8 != 0 {
+							target = (target & 0x00ffffffffffffff) | (high8 << 56)
+						}
+					}
+					if rebasedBySlot != nil {
+						rebasedBySlot[slotVM] = target
+					}
 				case dyldChainedPtr64, dyldChainedPtr64Offset:
 					next = (val >> 51) & 0xfff
-					if isBind {
-						ordinal = val & 0xffffff
+					bind = (val>>63)&1 != 0
+					if bind {
+						ordinal := val & 0xffffff
+						if ordinal < uint64(len(imports)) && imports[ordinal] != "" && boundBySlot != nil {
+							boundBySlot[slotVM] = imports[ordinal]
+							if chainedBound != nil {
+								chainedBound[slotVM] = true
+							}
+						}
+						break
 					}
-				case dyldChainedPtrARM64E, dyldChainedPtrARM64EUserland:
-					next = (val >> 51) & 0x7ff
-					if isBind {
-						ordinal = val & 0xffff
+					target := val & ((1 << 36) - 1)
+					high8 := uint64((val >> 36) & 0xff)
+					if ptrFmt == dyldChainedPtr64Offset {
+						target += imageBase
 					}
-				case dyldChainedPtrARM64EUserland24:
-					next = (val >> 51) & 0x7ff
-					if isBind {
-						ordinal = val & 0xffffff
+					if high8 != 0 {
+						target = (target & 0x00ffffffffffffff) | (high8 << 56)
 					}
-				}
-				if isBind && ordinal < uint64(len(imports)) && imports[ordinal] != "" {
-					slotVM := vmBase + (curOff - segOffset)
-					boundBySlot[slotVM] = imports[ordinal]
+					if rebasedBySlot != nil {
+						rebasedBySlot[slotVM] = target
+					}
 				}
 				if next == 0 {
 					break

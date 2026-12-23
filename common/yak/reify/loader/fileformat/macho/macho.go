@@ -125,13 +125,15 @@ func inspectMachO(reader *core.ByteReader, targetOverrides core.TargetOverrides)
 	hints := &core.BoundaryHints{}
 	textAddress, textOffset := uint64(0), uint64(0)
 	var entry *uint64
-	// Pass 1: locate __TEXT first so LC_MAIN and LC_FUNCTION_STARTS work
-	// regardless of load-command order.
+	// Pass 1: locate __TEXT first so LC_MAIN, LC_FUNCTION_STARTS and chained
+	// fixups work regardless of load-command order. It is also the Mach-O image
+	// base that runtime-offset fixup pointers are relative to.
 	for _, load := range file.Loads {
-		if segment, ok := load.(*macho.Segment); ok && segment.Name == machoSegmentText {
+		if segment, ok := load.(*macho.Segment); ok && segment.Name == machoSegmentText && textAddress == 0 {
 			textAddress, textOffset = segment.Addr, segment.Offset
 		}
 	}
+	image.Base = textAddress
 	for _, load := range file.Loads {
 		raw := load.Raw()
 		if len(raw) < 8 {
