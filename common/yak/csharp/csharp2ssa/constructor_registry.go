@@ -1468,25 +1468,19 @@ func walkCSharpFunctionValues(function *ssa.Function, visit func(ssa.Value)) {
 	}
 }
 
-func walkCSharpFunctionAssignments(function *ssa.Function, visit func(ssa.Value, *ssa.Variable)) {
-	if visit == nil {
-		return
+func walkCSharpValueAssignments(value ssa.Value, visit func(ssa.Value, *ssa.Variable)) {
+	variables := value.GetAllVariables()
+	names := make([]string, 0, len(variables))
+	for name := range variables {
+		names = append(names, name)
 	}
-	walkCSharpFunctionValues(function, func(value ssa.Value) {
-		variables := value.GetAllVariables()
-		names := make([]string, 0, len(variables))
-		for name := range variables {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		for _, name := range names {
-			variable := variables[name]
-			visit(value, variable)
-		}
-	})
+	sort.Strings(names)
+	for _, name := range names {
+		visit(value, variables[name])
+	}
 }
 
-// csharpFunctionStaticWrites recovers assignments to blueprint containers.
+// Static writes are assignments to blueprint containers.
 // The generic SSA side-effect model handles parameters, free values, and
 // receiver members, but a C# static field is a member of a global blueprint
 // container and is not currently exported in FunctionType.SideEffects.
@@ -1606,7 +1600,7 @@ func projectedStaticWrite(value ssa.Value, signature string) bool {
 	return matches(value)
 }
 
-func csharpDirectStaticWrites(function *ssa.Function, programRoots map[*ssa.Program]csharpStaticRoots) map[string]*csharpMethodStaticWrite {
+func csharpDirectStaticWritesAndCalls(function *ssa.Function, programRoots map[*ssa.Program]csharpStaticRoots) (map[string]*csharpMethodStaticWrite, []*ssa.Call) {
 	writes := make(map[string]*csharpMethodStaticWrite)
 	localRoots := make(csharpStaticRoots)
 	rootsForID := func(id int64) []csharpStaticRootedValue {
@@ -1653,7 +1647,7 @@ func csharpDirectStaticWrites(function *ssa.Function, programRoots map[*ssa.Prog
 		}
 		return nil
 	}
-	walkCSharpFunctionAssignments(function, func(value ssa.Value, variable *ssa.Variable) {
+	recordAssignment := func(value ssa.Value, variable *ssa.Variable) {
 		object, key, known := variable.MemberAssignment()
 		if !known {
 			return
@@ -1687,8 +1681,18 @@ func csharpDirectStaticWrites(function *ssa.Function, programRoots map[*ssa.Prog
 			}
 			localRoots.seedMembers(value, child, make(map[int64]struct{}))
 		}
+	}
+	// A second walk would reload spilled instructions from the database.
+	// Resolve callees only after recording all assignments, since resolving
+	// a call can build another function and change the program's roots.
+	var calls []*ssa.Call
+	walkCSharpFunctionValues(function, func(value ssa.Value) {
+		walkCSharpValueAssignments(value, recordAssignment)
+		if call, ok := ssa.ToCall(value); ok && call != nil {
+			calls = append(calls, call)
+		}
 	})
-	return writes
+	return writes, calls
 }
 
 // Summarize each reachable body once per invocation. A recursive traversal
@@ -1725,7 +1729,7 @@ func csharpFunctionStaticWrites(function *ssa.Function) map[string]*csharpMethod
 	for i := 0; i < len(functions); i++ {
 		fn := functions[i]
 
-		direct := csharpDirectStaticWrites(fn, roots)
+		direct, calls := csharpDirectStaticWritesAndCalls(fn, roots)
 		summaries[fn] = direct
 		for _, sig := range csharpStaticWriteOrder(direct) {
 			write := direct[sig]
@@ -1734,25 +1738,21 @@ func csharpFunctionStaticWrites(function *ssa.Function) map[string]*csharpMethod
 				queue = append(queue, update{fn, write, v})
 			}
 		}
-		walkCSharpFunctionValues(fn, func(value ssa.Value) {
-			call, ok := ssa.ToCall(value)
-			if !ok || call == nil {
-				return
-			}
+		for _, call := range calls {
 			method, ok := call.GetValueById(call.Method)
 			if !ok {
-				return
+				continue
 			}
 			callee := csharpResolvedFunction(method)
 			if callee == nil || callee.IsExtern() {
-				return
+				continue
 			}
 			incoming[callee] = append(incoming[callee], caller{fn, call})
 			if _, seen := summaries[callee]; !seen {
 				summaries[callee] = nil
 				functions = append(functions, callee)
 			}
-		})
+		}
 	}
 	for i := 0; i < len(queue); i++ {
 		change := queue[i]
@@ -2479,7 +2479,7 @@ func csharpDirectReceiverWrites(function *ssa.Function) map[string]*csharpConstr
 		}
 		return nil, false
 	}
-	walkCSharpFunctionAssignments(function, func(value ssa.Value, variable *ssa.Variable) {
+	recordAssignment := func(value ssa.Value, variable *ssa.Variable) {
 		object, key, known := variable.MemberAssignment()
 		if !known {
 			return
@@ -2504,6 +2504,9 @@ func csharpDirectReceiverWrites(function *ssa.Function) map[string]*csharpConstr
 		}
 		write.values = append(write.values, value)
 		rootedValues[value.GetId()] = append(append([]ssa.Value(nil), path...), key)
+	}
+	walkCSharpFunctionValues(function, func(value ssa.Value) {
+		walkCSharpValueAssignments(value, recordAssignment)
 	})
 	return writes
 }
