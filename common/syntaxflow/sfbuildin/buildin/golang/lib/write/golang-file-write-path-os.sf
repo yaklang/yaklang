@@ -157,7 +157,7 @@ DESC
 
 desc(
 	lang: golang
-	alert_min: 1
+	alert_num: 2
 	'file://filewrite.go': <<<PARAM
 package main
 
@@ -196,15 +196,18 @@ func main() {
 }
 
 PARAM
-	"safefile://SafeFileWriteWithValidation.go": <<<CODE
+	"file://SafeFileWriteWithValidation.go": <<<CODE
 package main
 
 import (
 	"fmt"
-	"io/ioutil"
+	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 )
+
+// 说明：路径虽然经过校验，调用 os.WriteFile 仍会命中文件写入 sink 库规则；是否安全由引入规则判断。
 
 // cleanPath 确保路径只包含预期的字符，并移除多余的斜杠
 func cleanPath(p string) string {

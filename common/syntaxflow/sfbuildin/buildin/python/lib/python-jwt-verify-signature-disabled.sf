@@ -18,7 +18,8 @@ REFERENCE
 	rule_id: "c4d5e6f7-a8b9-0123-def0-445566778899"
 )
 
-jwt.decode as $output
+jwt.decode(*) as $call;
+$call?{<getActualParams><getMemberByKey(key="verify_signature")>?{have: /^false$/}} as $output
 
 alert $output for {
 	title: "jwt decode verify_signature",
@@ -26,7 +27,7 @@ alert $output for {
 	level: "high",
 	type: "audit",
 	risk: "authentication-bypass",
-	message: "检测到 jwt.decode；请确认未关闭签名校验（verify_signature 不应为 False）。",
+	message: "检测到 jwt.decode 在 options 中关闭签名校验（verify_signature 为 False）。",
 	name: "output",
 }
 
@@ -43,6 +44,8 @@ UNSAFE
 	'safefile://safe_jwt.py': <<<SAFE
 import jwt
 def ok(token, secret):
+    return jwt.decode(token, key=secret, algorithms=["HS256"], options={"verify_signature": True})
+def ok_default(token, secret):
     return jwt.decode(token, key=secret, algorithms=["HS256"])
 SAFE
 )

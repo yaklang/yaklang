@@ -120,7 +120,7 @@ SOLUTION
 
 desc(
 	lang: golang
-	alert_min: 1
+	alert_num: 12
 	'file://http_net.go': <<<PARAM
 package main
 
@@ -170,7 +170,7 @@ func handlePost(w http.ResponseWriter, r *http.Request) {
 }
 
 PARAM
-	"safefile://SafeNetHttpServer.go": <<<CODE
+	"file://SafeNetHttpServer.go": <<<CODE
 // SafeNetHttpServer.go
 package main
 
@@ -180,10 +180,8 @@ import (
 	"time"
 )
 
-// 此文件不直接使用 http.HandleFunc 进行路由注册，
-// 而是通过创建 http.ServeMux 并显式注册 Handler。
-// 这是一种避免直接`http.HandleFunc`检测的编程方式，虽然功能等价，但语法上不同。
-// 规则侧重于`http.HandleFunc`的使用，因此通过`http.NewServeMux()`和`mux.Handle()`可以规避直接匹配。
+// 此文件通过 http.ServeMux 和 mux.Handle 注册 Handler，未直接调用 http.HandleFunc。
+// net/http 类型的函数参数仍命中 golang-http-net 库规则，因此作为正例覆盖按签名识别处理函数的场景。
 
 func main() {
 	mux := http.NewServeMux()
@@ -218,16 +216,14 @@ func (h *safeHelloHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, h.message)
 }
 
-// aboutHandler 是一个普通的Http Handler函数，通过http.HandlerFunc包装后注册
-// 虽然这里也使用了http.HandlerFunc，但其注册方式是通过`mux.Handle`而不是`http.HandleFunc`
-// 规则检测的是`$entry.HandleFunc(*<slice(index=1) as $handle)`，这里的`$entry`是http包，
-// 因此直接调用`http.HandleFunc`才会被检测。
+// aboutHandler 是普通 HTTP Handler 函数，通过 http.HandlerFunc 包装后由 mux.Handle 注册。
+// 该函数使用 net/http 类型参数，仍命中 golang-http-net 库规则。
 func aboutHandler(w http.ResponseWriter, r *http.Request) {
     fmt.Fprintf(w, "This is the about page. Method: %s", r.Method)
 }
 
 CODE
-	"safefile://ThirdPartyRouterExample.go": <<<CODE
+	"file://ThirdPartyRouterExample.go": <<<CODE
 // ThirdPartyRouterExample.go
 package main
 
@@ -239,10 +235,8 @@ import (
 	"github.com/gorilla/mux"
 )
 
-// 该示例使用了一个流行的第三方路由库 Gorilla Mux，
-// 完全绕过了 Go 标准库的 http.HandleFunc 注册机制。
-// 规则专注于 net/http 包本身的 HandleFunc 调用，
-// 因此使用外部路由库可以安全地避开检测。
+// 此文件使用 Gorilla Mux 注册路由，未直接调用 net/http 的 HandleFunc。
+// 但 getUsersHandler 和 getUserByIdHandler 使用 net/http 类型参数，因此仍命中库规则。
 
 func main() {
 	r := mux.NewRouter()
@@ -266,5 +260,16 @@ func getUserByIdHandler(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "Getting user with ID: %s", userID)
 }
 
+CODE
+	"safefile://NoHTTPHandlerExample.go": <<<CODE
+// NoHTTPHandlerExample.go
+package main
+
+import "net/http"
+
+// 仅配置 Server，不注册处理函数，也不使用请求或响应类型。
+func configureServer(srv *http.Server) {
+	srv.Addr = ":8080"
+}
 CODE
 )

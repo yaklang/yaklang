@@ -614,8 +614,8 @@
   {
     "rule_id": "5b66527b-f4e9-4784-ae3b-167983d77675",
     "rule_name": "审计Golang net/http请求处理函数",
-    "hash": "25cfb0010998585b9e077cba640045a901bd1c3e4c3ac7fc47eb2f6da10c14ba",
-    "version": "20261112.0001"
+    "hash": "72cc9f0d130cf146bcfda5d7c1225c882ca774f215c4f95ef48c6df9fa25c6b7",
+    "version": "20261223.0002"
   },
   {
     "rule_id": "8031a101-c500-4444-ac4d-193be6ed6e0f",
@@ -716,8 +716,8 @@
   {
     "rule_id": "72e2d1ff-51a4-4033-817a-435108c306ca",
     "rule_name": "审计Golang使用bufio进行文件写入",
-    "hash": "834c0ebb8f68ecf19049e22af5d0ad614a34c4964f0d2d63bbea91a56d961065",
-    "version": "20261203.0001"
+    "hash": "98697bd6a4263ac91266847d57754f6fb0dd7c92cb65ff30083d367830ba2e5a",
+    "version": "20261223.0002"
   },
   {
     "rule_id": "f163be89-aa0c-4f6c-a045-8ea9c8b93a0a",
@@ -746,8 +746,8 @@
   {
     "rule_id": "8fa1347d-c895-4652-8fc7-08b5f022eab2",
     "rule_name": "审计Golang使用os包进行文件路径写入",
-    "hash": "9d79b8709c283c67abc5fe39c5d19faead981eec192721e0944d635eb56148ea",
-    "version": "20261112.0001"
+    "hash": "a35fa95773ddc60ee491dce152b99acaf3c5c8a71bd12a735dfa1928af2afa7e",
+    "version": "20261223.0002"
   },
   {
     "rule_id": "f2b7e07c-b395-4638-97d2-5010fe410ae3",
@@ -1352,8 +1352,8 @@
   {
     "rule_id": "0018c56b-b5f7-49fc-80f4-d1b9a5f718e5",
     "rule_name": "审计Java GroovyShell代码执行Sink点",
-    "hash": "7c259899fb76bd9e3528520b079d173a0c0bb71b9184e07e89bf1c829ef17192",
-    "version": "20261203.0001"
+    "hash": "0c039a2f39284c9e0b4d30967de4320655d5ae5c374de22cfe64c2dc73b681d7",
+    "version": "20261223.0002"
   },
   {
     "rule_id": "f72c0172-5edc-4436-901f-c33606c18899",
@@ -1382,8 +1382,8 @@
   {
     "rule_id": "63713c0b-d9c9-4720-a270-e4832cfd8dc5",
     "rule_name": "查找 Java 文件删除接收点",
-    "hash": "d5c8aaa52114f5d743701f8d37ec84e9dfc78571ef2accd4531b84e7b51bbd17",
-    "version": "20261203.0001"
+    "hash": "5927fc5b11eec185ace2c65340d77090c0e278eb777abdcb0423057e635f9009",
+    "version": "20261223.0002"
   },
   {
     "rule_id": "b6bad1ee-f94a-4a92-a060-90c10b5de529",
@@ -1940,8 +1940,8 @@
   {
     "rule_id": "c4d5e6f7-a8b9-0123-def0-445566778899",
     "rule_name": "JWT 关闭签名校验（Python 库规则）",
-    "hash": "a7482689ea416e451079b11818d98b9c7a6ae58387b3c84f42cd0aaa5b118c79",
-    "version": "20261112.0001"
+    "hash": "9c979d4bc426a9410b5d142e1c31796ee652c5125b0c3a1f0c424f1032bc661f",
+    "version": "20261223.0002"
   },
   {
     "rule_id": "a4b5c6d7-e8f9-0123-def0-556677889900",
