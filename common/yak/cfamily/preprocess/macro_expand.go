@@ -432,6 +432,18 @@ func (e *macroEnv) substituteMacro(name string, fm functionMacro, args [][]macro
 		t := body[i]
 		i++
 		next := skipWhitespaceTokens(body, i)
+		// GNU ", ## __VA_ARGS__" drops the comma only for an omitted tail.
+		// A supplied tail is expanded normally, not pasted into the comma.
+		if fm.variadic && t.text == "," && next < len(body) && body[next].text == "##" {
+			rhs := skipWhitespaceTokens(body, next+1)
+			if rhs < len(body) && body[rhs].text == vaArgsName {
+				if len(args) <= len(fm.params) {
+					i = rhs + 1
+					continue
+				}
+				i = rhs
+			}
+		}
 		var produced []macroToken
 		if t.text == "#" && next < len(body) && params[body[next].text] != nil {
 			arg := params[body[next].text].raw
