@@ -314,7 +314,7 @@ fragment FloatType
     ;
 
 fragment PrintableChar
-    : [\u0020-\u007E]
+    : ~['\\\r\n]
     ;
 
 fragment CharEscapeSeq

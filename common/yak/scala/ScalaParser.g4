@@ -325,7 +325,7 @@ expr
 // both blockStat and blockResult) and O(n) ALL(*) lookahead.
 blockResult
     : funParams (ARROW | CTXARROW) block
-    | {p.migration30()}? id COLON infixType ARROW block          // Scala 2 single typed block parameter
+    | {p.migration30()}? IMPLICIT? id COLON infixType ARROW block          // Scala 2 single typed block parameter
     | typTypeParamClause ARROW block
     ;
 
@@ -333,6 +333,7 @@ funParams
     : bindings
     | id
     | USCORE
+    | {p.migration30()}? IMPLICIT (id | USCORE)
     ;
 
 // Original @ 757667725:
