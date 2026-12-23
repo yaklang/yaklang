@@ -39,6 +39,22 @@ func TestMacroStringifyEscapesAndCollapsesWhitespace(t *testing.T) {
 	require.Contains(t, out, `"a(\"x\", \"y\"), b"`)
 }
 
+func TestVariadicCommaPaste(t *testing.T) {
+	const defs = "#define CODE 42\n#define LOG(msg, ...) emit(msg, ## __VA_ARGS__)\n"
+	for _, tc := range []struct{ input, want string }{
+		{"LOG(1)", "emit(1)"},
+		{"LOG(1,)", "emit(1,)"},
+		{"LOG(1, CODE)", "emit(1,42)"},
+		{"LOG(1, f(2, 3), CODE)", "emit(1,f(2, 3), 42)"},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			out, err := ExpandFunctionMacros(defs + tc.input + "\n")
+			require.NoError(t, err)
+			require.Contains(t, out, tc.want)
+		})
+	}
+}
+
 func TestEmptyMacroArgument(t *testing.T) {
 	for _, tc := range []struct{ body, want string }{
 		{"__VA_ARGS__", "[]"},
