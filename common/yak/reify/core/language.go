@@ -18,6 +18,7 @@ const (
 	LanguageRust       Language = "rust"
 	LanguageJavaScript Language = "javascript"
 	LanguageDotNet     Language = "dotnet"
+	LanguageObjectiveC Language = "objective-c"
 )
 
 // Language confidence levels. Certain means a compiler-owned structure was
@@ -30,8 +31,8 @@ const (
 )
 
 // LanguageEvidence is one observed fact that supports a detection. Source names
-// where the fact came from: "section", "symbol", "buildinfo", "comment" or
-// "pclntab".
+// where the fact came from: "section", "symbol", "buildinfo", "comment",
+// "pclntab" or "objc-metadata".
 type LanguageEvidence struct {
 	Source string `json:"source"`
 	Detail string `json:"detail"`
@@ -74,6 +75,9 @@ type LanguageReport struct {
 	// Strings is the string representation the language registered. Decoding a
 	// value uses Strings.Decode; no consumer switches on the language name.
 	Strings *Strings `json:"strings,omitempty"`
+	// ObjectiveC carries the structured Objective-C runtime metadata when the
+	// Objective-C layer populated it. It is nil for every other language.
+	ObjectiveC *ObjectiveCReport `json:"objc,omitempty"`
 	// Notes lists what the layer could not recover. A consumer must not read a
 	// missing capability as a working one.
 	Notes []string `json:"notes,omitempty"`

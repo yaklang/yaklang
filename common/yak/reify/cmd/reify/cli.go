@@ -174,7 +174,7 @@ func newCLIApp(env *commandEnv) *cli.App {
 				cli.BoolFlag{Name: "no-structs", Usage: "Skip aggregate recovery and keep the streaming path"},
 				cli.BoolFlag{Name: "c", Usage: "Print only recovered C declarations"},
 				cli.IntFlag{Name: "min-fields", Value: 2, Usage: "Smallest recovered field count"},
-				cli.StringFlag{Name: "language", Usage: "Source language hint: c, cpp, golang or rust"},
+				cli.StringFlag{Name: "language", Usage: "Source language hint: c, cpp, golang, rust or objective-c"},
 				cli.BoolFlag{Name: "summary", Usage: "Lift the whole input but print only the scope, counts and diagnostics"},
 				formatFlag(),
 				cli.StringFlag{Name: "store", Usage: "Use a persistent project store; lift one function and cache its layers"},
@@ -319,6 +319,9 @@ func (e *commandEnv) inspect(c *cli.Context) error {
 	fmt.Fprintf(&text, "Target: %s\n", targetSummary(artifact.Target))
 	fmt.Fprintf(&text, "Parser: %s\n", parserSummary(parser))
 	reify.WriteLanguage(&text, artifact.Language)
+	if artifact.Language != nil && artifact.Language.ObjectiveC != nil {
+		reify.WriteObjectiveC(&text, artifact.Language.ObjectiveC)
+	}
 	if image := artifact.Image; image != nil {
 		fmt.Fprintf(&text, "Object: %s\n", image.ObjectType)
 		if entry, present := image.EntryPoint(); present {

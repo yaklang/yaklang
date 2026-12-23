@@ -14,6 +14,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify/loader/language/dotnet"
 	"github.com/yaklang/yaklang/common/yak/reify/loader/language/golang"
 	"github.com/yaklang/yaklang/common/yak/reify/loader/language/javascript"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/language/objc"
 	"github.com/yaklang/yaklang/common/yak/reify/loader/language/rust"
 )
 
@@ -42,12 +43,19 @@ type recoveryEvidence interface {
 	RecoveryEvidence(count int) core.LanguageEvidence
 }
 
+// detailedRecovery lets a language return structured metadata with its
+// recovered symbols in the same parse pass. Languages without compiler-owned
+// report data keep using Recover.
+type detailedRecovery interface {
+	RecoverWithReport(*core.Artifact) ([]symbol.Symbol, *core.ObjectiveCReport, error)
+}
+
 // languages lists every registered layer. The C layer is first and always
 // detects with the lowest confidence, so Inspect always has a result.
 // javascript runs before rust and cpp: a runtime-owned section identifies the
 // executable even when one dependency leaves Rust or C++ names behind. Rust runs
 // before cpp because a Rust legacy name also parses as an Itanium encoding.
-var languages = []Language{c.C{}, javascript.JavaScript{}, dotnet.DotNet{}, golang.Golang{}, rust.Rust{}, cppLayer{}}
+var languages = []Language{c.C{}, objc.ObjectiveC{}, javascript.JavaScript{}, dotnet.DotNet{}, golang.Golang{}, rust.Rust{}, cppLayer{}}
 
 // languageFor returns the layer for a kind. An unknown kind resolves to the
 // default C layer: a native artifact always has a language.
@@ -108,7 +116,16 @@ func Inspect(a *core.Artifact) *core.LanguageReport {
 			report, chosen = detected, candidate
 		}
 	}
-	recovered, err := chosen.Recover(a)
+	var (
+		recovered  []symbol.Symbol
+		objcReport *core.ObjectiveCReport
+		err        error
+	)
+	if detailed, ok := chosen.(detailedRecovery); ok {
+		recovered, objcReport, err = detailed.RecoverWithReport(a)
+	} else {
+		recovered, err = chosen.Recover(a)
+	}
 	switch {
 	case err != nil:
 		report.Notes = append(report.Notes, fmt.Sprintf("symbol recovery failed: %v", err))
@@ -121,6 +138,12 @@ func Inspect(a *core.Artifact) *core.LanguageReport {
 			report.Notes = append(report.Notes, failure...)
 		}
 	default:
+		if objcReport != nil {
+			report.ObjectiveC = objcReport
+			for _, warning := range objcReport.Warnings {
+				report.Notes = append(report.Notes, "objc metadata: "+warning)
+			}
+		}
 		if len(recovered) > 0 {
 			report.Confidence = core.ConfidenceCertain
 			if reporter, ok := chosen.(recoveryEvidence); ok {

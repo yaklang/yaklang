@@ -216,7 +216,7 @@ func TestEveryLanguageHasOneLayer(t *testing.T) {
 		}
 		seen[layer.Kind()] = true
 	}
-	for _, want := range []core.Language{core.LanguageC, core.LanguageCpp, core.LanguageGo, core.LanguageRust, core.LanguageJavaScript} {
+	for _, want := range []core.Language{core.LanguageC, core.LanguageCpp, core.LanguageGo, core.LanguageRust, core.LanguageJavaScript, core.LanguageObjectiveC, core.LanguageDotNet} {
 		if !seen[want] {
 			t.Fatalf("no layer for %s", want)
 		}
@@ -226,6 +226,29 @@ func TestEveryLanguageHasOneLayer(t *testing.T) {
 	}
 	if got := languageFor(core.LanguageUnknown); got.Kind() != core.LanguageC {
 		t.Fatalf("unknown kind resolved to %s, want the default C layer", got.Kind())
+	}
+}
+
+func TestObjectiveCLayerSelectedAndReported(t *testing.T) {
+	a := metadataArtifact(t, "__objc_imageinfo", make([]byte, 8))
+	a.Format = core.FormatMachO
+	a.Target.OS = core.OSDarwin
+	a.Target.Architecture = core.ArchARM64
+	a.Image.Symbols = []symbol.Symbol{{
+		Name: "_ZN3foo3barEv", Address: 0x1000, Size: 16, Kind: symbol.SymbolFunction,
+	}}
+	report := Inspect(a)
+	if report == nil || report.Language != core.LanguageObjectiveC || report.Confidence != core.ConfidenceCertain {
+		t.Fatalf("Objective-C report = %+v", report)
+	}
+	if report.ObjectiveC == nil || report.ObjectiveC.ImageInfo == nil || report.ObjectiveC.ImageInfo.Flags != 0 {
+		t.Fatalf("Objective-C metadata = %+v", report.ObjectiveC)
+	}
+	if report.Strings == nil || report.Strings.Layout != core.StringLayoutObjectiveC {
+		t.Fatalf("Objective-C strings = %+v", report.Strings)
+	}
+	if got := Inspect(a); got != report {
+		t.Fatalf("language inspection is not idempotent: %+v != %+v", got, report)
 	}
 }
 

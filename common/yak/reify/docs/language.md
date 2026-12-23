@@ -37,6 +37,12 @@ path ── ByteReader ── Format ── Loader ── Artifact
 - 参数寄存器：SysV AMD64 为 `RDI, RSI, RDX, RCX, R8, R9`，Win64 为 `RCX, RDX, R8, R9`，AArch64 为 `X0..X7`。
 - 这些是平台约定，不是 C 独有属性。Go 与 Rust 可以覆盖它，覆盖范围按函数记录。
 
+## Objective-C
+
+Objective-C 产物仍是 Mach-O，语言证据来自编译器写入的 `__objc_*` 节（如 `__objc_imageinfo`、`__objc_classlist`、`__objc_selrefs`）或导入的 `objc_msgSend` 等运行时符号。语言层读取 `class_t` / `class_ro_t`、方法列表（指针与相对两种编码）、`ivar`、`property`、`protocol`、`category`、selector 和 `__objc_stubs`，把结果写入 `LanguageReport.ObjectiveC`（`objc` JSON 字段）。`inspect` 文本输出类和元类的字段，`--json` 输出完整结构。
+
+Objective-C 方法实现按 `-[Class selector]`、`+[Class selector]`、`-[Class(Category) selector]` 恢复为 `symbol.SourceObjCMetadata` 函数符号；`__objc_stubs` 按 `objc_msgSend$selector` 恢复。字符串模型 `objc` 先尝试 `__cfstring` 常量描述符（isa、flags、字符指针、长度），否则按 NUL 结尾的 selector / C 字符串解码。Mach-O loader 把 chained fixup 的指针 rebase 目标保存在 `Image.PointerFixups`（`PointerFixupAt`），语言层通过它解析数据指针，不把它们混入代码重定位列表。
+
 ## 插件接口
 
 定义：[core/language.go](../core/language.go)、[loader/language/language.go](../loader/language/language.go)。
@@ -58,7 +64,7 @@ type BytecodeSupport interface {
 
 ```go
 var languages = []Language{
-    c.C{}, javascript.JavaScript{}, dotnet.DotNet{},
+    c.C{}, objc.ObjectiveC{}, javascript.JavaScript{}, dotnet.DotNet{},
     golang.Golang{}, rust.Rust{}, cppLayer{},
 }
 ```
@@ -70,6 +76,7 @@ C 层始终以最低置信度命中，因此原生 `Inspect` 一定返回一个�
 - Go：`debug/buildinfo` 读版本；按 `.gopclntab`、`<segment>,__gopclntab` 定位函数表，PE 与外部链接场景回退 `.rdata`、`.data.rel.ro`；用 `debug/gosym` 恢复名字、入口和大小，再用 `ParseInstance` 生成展示名与 `Identity`。剥离 `.symtab` 后仍可用。
 - Rust：识别 v0（`_R`）与 legacy（`_ZN...17h...E`）；`Recover` 把符号表里的编码名改写为可读名，原始名保留在 `Symbol.Mangled`。剥离符号表的 Rust 产物没有名字可恢复，只保留 `.comment` 证据。
 - .NET：PE loader 在 `KindBytecode` 产物上放置只读 `.dotnet.meta` / `.dotnet.cli` 节；`dotnet` 层读取 COR20 头与 BSJB 元数据，报告 `CLR <runtime> / <metadata version>`、模块/程序集/类型/方法计数与限制，并为每个 IL 方法恢复 `Type::Method` 或 `Type::Method@0xRVA` 符号和 `Identity`。
+- Objective-C：识别 `__objc_*` 节或 Objective-C 运行时导入，读取 Mach-O 中的 ObjC 元数据，恢复类/元类/方法/属性/ivar/协议/category/selector 与方法符号；不覆盖平台 ABI。
 
 `Recover` 返回的符号按 `(名字, 地址)` 合并：
 

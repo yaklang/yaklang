@@ -893,10 +893,17 @@ func WriteLanguage(w io.Writer, report *core.LanguageReport) {
 	}
 	if model := report.Strings; model != nil {
 		termination := "length-delimited"
-		if model.Layout == core.StringLayoutNulTerminated {
+		switch model.Layout {
+		case core.StringLayoutNulTerminated:
 			termination = "nul-terminated"
+		case core.StringLayoutObjectiveC:
+			termination = "CFString or NUL-terminated"
 		}
 		fmt.Fprintf(w, "Strings: %s (%s, %s)\n", model.Layout, model.Encoding, termination)
+	}
+	if objc := report.ObjectiveC; objc != nil {
+		fmt.Fprintf(w, "Objective-C: %d classes, %d categories, %d protocols, %d selectors, %d msgSend stubs\n",
+			len(objc.Classes), len(objc.Categories), len(objc.Protocols), len(objc.Selectors), len(objc.MsgSendStubs))
 	}
 	for _, note := range report.Notes {
 		fmt.Fprintf(w, "Language note: %s\n", note)

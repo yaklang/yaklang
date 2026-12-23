@@ -3,6 +3,7 @@ package ssa2source
 import (
 	"context"
 	"fmt"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 
@@ -158,18 +159,22 @@ func decodeLanguageStringDescriptor(artifact *core.Artifact, address uint64) (st
 		return "", false
 	}
 	model := artifact.Language.Strings
-	if model.Layout != core.StringLayoutPointerLength {
+	if model.Layout != core.StringLayoutPointerLength && model.Layout != core.StringLayoutObjectiveC {
 		return "", false
 	}
 	sec, ok := artifact.Image.SectionAt(address)
-	if !ok || sec.Writable {
+	if !ok || (sec.Writable && !strings.HasSuffix(sec.Name, "__cfstring")) {
 		return "", false
 	}
 	// Only probe symbol-backed descriptors in read-only data so arbitrary pointers
-	// are not speculatively interpreted as {ptr, len} headers.
-	s, ok := artifact.Image.SymbolAt(address)
-	if !ok || s.Kind != sym.SymbolObject {
-		return "", false
+	// are not speculatively interpreted as {ptr, len} headers. Constant CFString
+	// descriptors are identified by their compiler-owned section instead.
+	isCFString := model.Layout == core.StringLayoutObjectiveC && strings.HasSuffix(sec.Name, "__cfstring")
+	if !isCFString {
+		s, ok := artifact.Image.SymbolAt(address)
+		if !ok || s.Kind != sym.SymbolObject {
+			return "", false
+		}
 	}
 	text, err := model.Decode(artifact, address)
 	if err != nil || len(text) == 0 || len(text) > 128 || !isPrintableStringText(text) {

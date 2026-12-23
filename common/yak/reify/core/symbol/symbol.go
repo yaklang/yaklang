@@ -30,6 +30,7 @@ const (
 	SourcePCLNTab      = "pclntab"
 	SourceRustDemangle = "rust-demangle"
 	SourceDotNetMeta   = "dotnet-metadata"
+	SourceObjCMetadata = "objc-metadata"
 )
 
 // Convention records which calling convention a function follows. An empty

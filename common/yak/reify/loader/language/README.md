@@ -11,6 +11,7 @@ registers a file format; the container loader hands it an artifact.
 | `cpp` | C++ | Itanium name demangling. Detection and class recovery grow here. |
 | `rust` | Rust | Detection, both Rust symbol manglings, string and plugin models. |
 | `golang` | Go | `pclntab` and `moduledata` parsing, function names, ABI facts. |
+| `objc` | Objective-C | `__objc_*` Mach-O metadata, class/method/selector/msgSend recovery, method symbols. |
 
 ## References and provenance
 
