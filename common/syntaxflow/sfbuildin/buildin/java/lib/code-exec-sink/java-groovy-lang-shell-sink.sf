@@ -158,7 +158,7 @@ DESC
 
 desc(
 	lang:'java'
-	alert_num:3
+	alert_num:7
 	"file://groovy.java": <<<CODE
 package org.example.moudels.rce.code;
 
@@ -249,12 +249,13 @@ public class CodeController {
 
 }
 CODE
-	"safefile://SafeGroovyExpressionExecution.java": <<<CODE
+	"file://SafeGroovyExpressionExecution.java": <<<CODE
 import org.codehaus.groovy.control.CompilerConfiguration;
 import groovy.lang.GroovyShell;
 import groovy.lang.Script;
 
 public class SafeGroovyExpressionExecution {
+    // 说明：这些 GroovyShell 调用仍命中 sink 库规则；是否执行不可信输入由引入规则判断。
 
     public static void main(String[] args) {
         // 规则检测 GroovyShell 的 evaluate/parse/run 方法，尤其是当输入源是外部时。
@@ -282,8 +283,8 @@ public class SafeGroovyExpressionExecution {
 
     public void executeKnownGroovyScript(String scriptContent) {
         // 假设scriptContent是经过严格白名单验证的，不含恶意的Groovy代码。
-        // 这种情况下，如果能确保输入安全，也可以避免触发规则。
-        // 但更安全的做法是避免动态执行。
+        // 即使输入经过校验，shell.evaluate 仍会命中 GroovyShell sink 库规则。
+        // 是否安全由引入规则结合输入来源另行判断。
         if (isScriptContentSafe(scriptContent)) {
             GroovyShell shell = new GroovyShell();
             shell.evaluate(scriptContent);
@@ -291,10 +292,10 @@ public class SafeGroovyExpressionExecution {
     }
 
     private boolean isScriptContentSafe(String content) {
-        // 这是防止规则触发的关键点：这里需要实现严格的白名单或沙箱校验逻辑。
+        // 白名单校验不能阻止库规则匹配 GroovyShell sink 调用。
         // 实际应用中，这通常非常复杂，且容易出错。
         // 简单示例：只允许纯数学表达式
-        return content.matches("^[0-9+\-*/() .\\s]*$");
+        return content.matches("^[0-9+\\-*/() .\\s]*$");
     }
 
     public void useLimitedGroovyShell() {

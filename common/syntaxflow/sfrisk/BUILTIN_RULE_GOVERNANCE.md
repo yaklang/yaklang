@@ -148,10 +148,13 @@ Keep the negative file name aligned with the positive one (`neg/pos.vue` beside
 
 ### Library evidence
 
-A library is never evaluated on its own, so a standalone negative fixture would
-say nothing: the importers own the negative. Libraries still need a positive
-fixture that shows the sink shape they define, and every importer must have a
-negative that proves the importer does not fire on a near miss.
+A library is never evaluated on its own, so its importers own the end-to-end
+negative evidence. A library with embedded fixtures still needs a positive
+fixture that shows the sink shape it defines. When a library declares a negative
+(`safefile`) fixture, strict verification checks it too: the query must leave
+every alert variable empty on that file. A fixture that invokes the library's
+own sink is not a negative, because a reusable sink definition matches the sink call
+regardless of whether the caller later treats the value as safe.
 
 ## Checks
 

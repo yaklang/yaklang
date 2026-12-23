@@ -34,6 +34,27 @@ alert $output;
 	require.ErrorContains(t, EvaluateVerifyFilesystemWithRule(rule, WithStrictEmbeddedVerify()), "alert symbol table not empty")
 }
 
+func TestLibraryVerifyExports(t *testing.T) {
+	const fixtures = `desc(
+	mode: "ssa"
+	lib: "test-library"
+	language: yaklang
+	'file://example.yak': <<<POS
+a = 1
+POS
+	'safefile://other.yak': <<<NEG
+b = 2
+NEG
+)
+`
+	rule := &schema.SyntaxFlowRule{Content: fixtures + `a as $output; alert $output`}
+	require.NoError(t, EvaluateVerifyFilesystemWithRule(rule, WithStrictEmbeddedVerify()))
+
+	rule.Content = fixtures + `a as $output; b as $output; alert $output`
+	require.ErrorContains(t, EvaluateVerifyFilesystemWithRule(rule, WithStrictEmbeddedVerify()), "alert symbol table not empty")
+	require.ErrorContains(t, EvaluateVerifyFilesystemWithRule(rule, WithVerifyNegative(true)), "alert symbol table not empty")
+}
+
 func TestEvaluateVerifyFilesystemWithRule_HighSeverityEnforcesAlertHigh(t *testing.T) {
 	rule := &schema.SyntaxFlowRule{Content: `
 desc(

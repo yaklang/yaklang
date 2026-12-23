@@ -30,9 +30,9 @@ func TestGapSSARules_VerifyFilesystem(t *testing.T) {
 		if err != nil || sfvm.FrameIsSourceMode(frame) || sfvm.FrameIsStructMode(frame) {
 			return nil
 		}
-		// Library rules are sink/source definitions with no fixtures of their
-		// own; their importers carry the evidence.
-		if rule := frame.GetRule(); rule == nil || rule.AllowIncluded {
+		// A library can have no examples or only positives. If it declares
+		// a safefile, its exports must be empty on that input.
+		if rule := frame.GetRule(); rule == nil || (rule.AllowIncluded && len(frame.VerifyFsInfo) == 0) {
 			return nil
 		}
 		paths = append(paths, path)
@@ -48,6 +48,10 @@ func TestGapSSARules_VerifyFilesystem(t *testing.T) {
 			frame, err := sfvm.NewSyntaxFlowVirtualMachine().Compile(string(raw))
 			require.NoError(t, err)
 			require.True(t, !sfvm.FrameIsSourceMode(frame) && !sfvm.FrameIsStructMode(frame))
+			if frame.GetRule().AllowIncluded {
+				require.NoError(t, EvaluateVerifyFilesystemWithFrame(frame, WithRequirePositive(true), WithVerifyNegative(true)))
+				return
+			}
 			require.NoError(t, EvaluateVerifyFilesystemWithFrame(frame, WithStrictEmbeddedVerify()))
 		})
 	}
