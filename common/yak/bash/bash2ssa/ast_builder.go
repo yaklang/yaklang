@@ -162,7 +162,16 @@ func (ab *astBuilder) setRange(node syntax.Node) func() {
 	if !ok {
 		return func() {}
 	}
-	rng := memedit.NewRangeFromOffsets(editor, int(pos.Offset()), int(end.Offset()))
+	// mvdan positions are byte offsets, but MemEditor ranges index runes.
+	startOffset, ok := editor.ByteOffsetToRuneIndex(int(pos.Offset()))
+	if !ok {
+		return func() {}
+	}
+	endOffset, ok := editor.ByteOffsetToRuneIndex(int(end.Offset()))
+	if !ok {
+		return func() {}
+	}
+	rng := memedit.NewRangeFromOffsets(editor, startOffset, endOffset)
 	if rng == nil {
 		return func() {}
 	}

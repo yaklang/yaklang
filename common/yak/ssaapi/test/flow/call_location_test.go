@@ -1,6 +1,7 @@
 package flow_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -35,6 +36,11 @@ probeMark(202)`, 3},
 probeMark() { :; }
 # probeMark 303
 probeMark 101
+probeMark 202`, 4},
+		{ssaconfig.BASH, "unicode.sh", `#!/bin/bash
+probeMark() { :; }
+# 多字节注释不能影响后续命令的位置 probeMark 303
+probeMark 中文101
 probeMark 202`, 4},
 		{ssaconfig.TS, "sample.ts", `function probeMark(x: number): number { return x; }
 // probeMark(303)
@@ -120,14 +126,21 @@ fun main() {
 				require.Empty(t, result.GetErrors())
 				require.False(t, result.IsIncomplete())
 				var lines []int
+				var texts []string
 				for _, call := range result.GetValues("calls") {
 					r := call.GetRange()
 					require.NotNil(t, r)
 					line := r.GetStart().GetLine()
 					require.Equal(t, line, r.GetEnd().GetLine())
 					lines = append(lines, line)
+					if tc.lang == ssaconfig.BASH {
+						texts = append(texts, r.GetText())
+					}
 				}
 				require.ElementsMatch(t, []int{tc.firstLine, tc.firstLine + 1}, lines)
+				if tc.lang == ssaconfig.BASH {
+					require.ElementsMatch(t, strings.Split(tc.code, "\n")[tc.firstLine-1:], texts)
+				}
 			})
 		})
 	}
