@@ -42,6 +42,7 @@ import (
 	systemLog "log"
 
 	"github.com/davecgh/go-spew/spew"
+	cli "github.com/yaklang/urfavecli"
 	"github.com/yaklang/yaklang/common/ai/aid/reactservice"
 	"github.com/yaklang/yaklang/common/consts"
 	_ "github.com/yaklang/yaklang/common/coreplugin"
@@ -49,7 +50,6 @@ import (
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/mcp/stdio"
 	"github.com/yaklang/yaklang/common/schema"
-	cli "github.com/yaklang/urfavecli"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/engineendpoint"
 	"github.com/yaklang/yaklang/common/utils/grpc_auth"
