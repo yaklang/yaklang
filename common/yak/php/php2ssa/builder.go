@@ -138,10 +138,14 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, b *ssa.FunctionBuilder) erro
 	}
 	// log.Infof("parse AST FrontEnd success: %s", ast.ToStringTree(ast.GetParser().GetRuleNames(), ast.GetParser()))
 	b.EnsureDefaultExterns(phpBuildIn, nil, nil)
-	startParse := func(functionBuilder *ssa.FunctionBuilder) { startParsePHPDocument(functionBuilder, b, ast) }
+	editor := b.GetEditor()
+	startParse := func(functionBuilder *ssa.FunctionBuilder) {
+		defer bindPHPFileEditor(functionBuilder, editor)()
+		startParsePHPDocument(functionBuilder, b, ast)
+	}
 	mainApp := b.GetProgram().GetApplication()
 	if mainApp.CurrentIncludingStack == nil || mainApp.CurrentIncludingStack.Len() <= 0 {
-		childProgram := b.GetProgram().GetSubProgram(b.GetEditor().GetPureSourceHash())
+		childProgram := b.GetProgram().GetSubProgram(editor.GetPureSourceHash())
 		functionBuilder := childProgram.GetAndCreateFunctionBuilder("", string(ssa.MainFunctionName))
 		if b.PreHandler() {
 			startParse(functionBuilder)
@@ -159,6 +163,17 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, b *ssa.FunctionBuilder) erro
 		startParse(b)
 	}
 	return nil
+}
+
+// A file previously loaded by include can inherit the caller's editor.
+// Bind the AST's own source for both declarations and deferred statements.
+func bindPHPFileEditor(b *ssa.FunctionBuilder, editor *memedit.MemEditor) func() {
+	previous := b.GetEditor()
+	if previous == editor {
+		return func() {}
+	}
+	b.SetEditor(editor)
+	return func() { b.SetEditor(previous) }
 }
 
 func newPHPFileBuilder(functionBuilder *ssa.FunctionBuilder, callbackBuilder *ssa.FunctionBuilder) builder {
@@ -264,6 +279,7 @@ func registerPHPFileBuild(ast phpparser.IHtmlDocumentContext, b *ssa.FunctionBui
 				pass2Capture.release()
 			}
 		}()
+		defer bindPHPFileEditor(functionBuilder, editor)()
 		visitPHPFilePass2Capture(functionBuilder, callbackBuilder, pass2Capture)
 		pass2Built.Store(true)
 		built = true
