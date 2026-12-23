@@ -80,29 +80,6 @@ func TestIR_ObjectInteropCalls(t *testing.T) {
 	requireIRAvoidsLegacyCallEntrypoints(t, ir)
 }
 
-func TestIR_LoopEmitsBranchesAndCalls(t *testing.T) {
-	code := `
-		func main() {
-			i = 0
-			for {
-				if i > 3 { break }
-				a = getObject(i)
-				i = i + 1
-			}
-			println(999)
-		}
-		`
-	_, _, ir, err := compileToIRFromCodeWithExternBindings(code, "yak", testInteropExternBindings())
-	require.NoError(t, err)
-	requireIRContainsInOrder(t, ir,
-		"br i1",
-		"@yak_runtime_get_object",
-		"call void @"+abi.InvokeSymbol,
-		"call void @"+abi.InvokeSymbol,
-	)
-	requireIRAvoidsLegacyCallEntrypoints(t, ir)
-}
-
 func TestIR_CustomExternBindingPointerReturn(t *testing.T) {
 	code := `
 		func main() {

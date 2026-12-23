@@ -8,7 +8,9 @@ import (
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 )
 
-func TestCorePluginBaseYakPluginsCompileToIR(t *testing.T) {
+// TestLight_CorePluginBaseYakPluginsCompileToIR is selected by the fast IR
+// gate via its TestLight_ prefix and runs in the full heavy group as well.
+func TestLight_CorePluginBaseYakPluginsCompileToIR(t *testing.T) {
 	if testing.Short() {
 		t.Skip("coreplugin compile sweep is slow")
 	}

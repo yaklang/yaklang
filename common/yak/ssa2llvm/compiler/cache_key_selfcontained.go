@@ -1,3 +1,5 @@
+//go:build !ssa2llvm_ir_only
+
 package compiler
 
 import (
