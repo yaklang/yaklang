@@ -309,12 +309,10 @@ func (y *builder) VisitClassStatement(raw phpparser.IClassStatementContext, clas
 			} else {
 				class.RegisterNormalMember(name, value)
 			}
-			currentBuilder := y.FunctionBuilder
 			store := y.StoreFunctionBuilder()
 			class.AddLazyBuilder(func() {
 				switchHandler := y.SwitchFunctionBuilder(store)
 				defer switchHandler()
-				y.FunctionBuilder = currentBuilder
 				typ := y.VisitTypeHint(typeHint)
 				value.SetType(typ)
 			})
