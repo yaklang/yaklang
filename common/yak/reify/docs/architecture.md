@@ -86,7 +86,7 @@ COFF 与 MZ 共享同一个前两个字：PE 映像的 DOS stub 在 0x3c 处记�
 
 ar 归档没有单一地址空间。loader 为每个成员分配互不重叠的基址，把成员报告的每个地址平移该基址；文件偏移保持绝对，因为 Artifact 的 Reader 就是归档文件本身。没有成员能被任何 loader 解析时，`Check` 返回错误，而不是给出零位宽 Target。COFF 头没有魔数，靠机器字段与节数判定。
 
-PE 映像的目录项 14 是 COM descriptor，只有托管映像填写。命中时 loader 读取 CLI 头（`IMAGE_COR20_HEADER`），再解析 BSJB 元数据根与 ECMA-335 表；Artifact 的 `Kind` 改为 `bytecode`，`Managed` 保存程序集、模块、类型、方法、成员引用和签名。IL 方法体按需解码，不进入原生反汇编管线。混合模式映像中的 native 方法仍按机器码处理。
+PE 映像的目录项 14 是 COM descriptor，只有托管映像填写。命中时 loader 读取 CLI 头（`IMAGE_COR20_HEADER`），再解析 BSJB 元数据根与 ECMA-335 表；Artifact 的 `Kind` 改为 `bytecode`，`Managed` 保存程序集、模块、类型、方法、成员引用和签名。IL 方法体按需解码，不进入原生反汇编管线；混合模式映像当前同样只提升 IL 方法体，native 方法体尚未分流到机器码解码器。详见 [CLR 托管程序集](managed-clr.md)。
 
 格式层只读头部、节表和符号表，不反汇编，不执行输入，也不判断文件是否可信。
 

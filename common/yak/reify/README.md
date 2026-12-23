@@ -53,6 +53,8 @@ common/yak/reify/
 │   ├── lowir2ssa/         # LowIR → YakSSA；pass/ 下为 LowIR 变形
 │   ├── ssa2source/        # YakSSA → C；csource/ 为默认渲染器，pass/ 为 SSA pass
 │   └── validate.go        # Target、Image、Artifact 校验
+├── clr/                   # 托管 PE：CLI 元数据、CIL 方法体与 IL → LowIR
+├── managed.go             # 托管 lift / save 入口与方法选择
 ├── reify.go               # 统一 API：load、lift、pass options
 ├── loader/
 │   ├── catalog.go         # 全局 Catalog：注册、检测、打开、检查
@@ -240,6 +242,7 @@ C 回退路径；`reify lift` 的 `--language cpp` 等
 
 - [架构](docs/architecture.md)：分派轴、调用链与所有权。
 - [接口](docs/interfaces.md)：ByteReader、Loader、Catalog、Artifact、Parser。
+- [CLR 托管程序集](docs/managed-clr.md)：CLI 元数据、CIL 方法体与提升路径。
 - [LowIR](docs/lowir.md)：具体表示、操作约束与效果。
 - [SSA](docs/ssa.md)：LowIR 到 YakSSA、C 源码和限制。
 - [命令](docs/cli.md)：命令、JSON、返回码与验证范围。

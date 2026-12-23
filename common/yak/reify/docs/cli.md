@@ -204,7 +204,7 @@ JSON 结构：
 
 ## managed
 
-`reify managed <file>` 读取托管 PE 的 CLI 元数据。默认输出程序集、模块、类型与方法计数、流布局和入口方法。
+`reify managed <file>` 读取托管 PE 的 CLI 元数据。默认输出程序集、模块、类型与方法计数、流布局和入口方法。CLR/CLI 术语、解析流程与限制见 [CLR 托管程序集](managed-clr.md)。
 
 | 参数 | 作用 |
 | --- | --- |

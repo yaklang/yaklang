@@ -151,8 +151,6 @@ func writeImports(t *testing.T, raw, data []byte) {
 	_ = raw
 }
 
-// TestLoadRejectsManagedAssembly checks that a .NET assembly is refused instead
-// of decoded as machine code. The CLI header directory marks the IL payload.
 // TestLoadNamesCodeSymbols checks that a COFF symbol table names the functions of a
 // linked image. A symbol value is an offset inside its section, so the loader has
 // to add the section address and the image base; reporting the raw value names
