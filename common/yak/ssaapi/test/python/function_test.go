@@ -3,10 +3,42 @@ package python
 import (
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/test/ssatest"
 )
+
+func TestPython_PropertyAccessCallsGetter(t *testing.T) {
+	const code = `from functools import cached_property
+
+class Service:
+    @cached_property
+    def cached(self):
+        return 10
+
+    @property
+    def current(self):
+        return 20
+
+    def ordinary(self):
+        return 30
+
+obj = Service()
+sink(obj.cached, obj.current, obj.ordinary)
+`
+	ssatest.CheckResult(t, code, "sink(* as $args) as $calls", func(res *ssaapi.SyntaxFlowResult) {
+		calls := res.GetValues("calls")
+		require.Len(t, calls, 1)
+		for _, pos := range []int{1, 2} {
+			getter := calls[0].GetOperand(pos)
+			require.True(t, getter.IsCall(), getter.String())
+			require.NotNil(t, getter.GetCallee().GetObject())
+		}
+		require.False(t, calls[0].GetOperand(3).IsCall())
+	}, nil, []ssaconfig.Option{ssaapi.WithLanguage(ssaconfig.PYTHON)})
+}
 
 func TestPython_FunctionParamFlow(t *testing.T) {
 	t.Run("parameter flow", func(t *testing.T) {
