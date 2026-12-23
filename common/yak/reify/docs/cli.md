@@ -20,6 +20,7 @@ go build -o "$OUT/bin/reify" ./common/yak/reify/cmd/reify
 | `parsers` | `--json` 可选 | 按 Architecture 注册的 parser 与解码器状态 |
 | `inspect` | `<file>`，`--json`、`--format` 可选 | Artifact、Target、Image、节和诊断 |
 | `check` | `<file>`，`--json`、`--format` 可选 | 头部检查、loader 和 parser 选择 |
+| `managed` | `<file>`，可按类型、方法或 token 查询 | [托管 PE 元数据与 CIL](managed-clr.md) |
 | `strings` | `<file>`，`--at` 必填，`--json`、`--format` 可选 | 按语言模型解码一个字符串 |
 | `lift` | `<file>`，`--mode`、`--json`、`--format` 可选 | 汇编、LowIR、YakSSA 或 C 源码 |
 | `help` | 无 | 用法 |
@@ -42,11 +43,11 @@ go build -o "$OUT/bin/reify" ./common/yak/reify/cmd/reify
 - `--lowir-pass NAME[,NAME...]`：只运行指定的 LowIR pass，默认运行全部默认 pass（含去 canary 和栈帧）。只影响 `ssair`、`source` 和 `all`；`lowir` 输出 asm2lowir 得到的普通 LowIR。
 - `--ssa-pass NAME[,NAME...]`：只运行指定的 SSA pass，默认运行标准 pass 序列。
 - `--format NAME`：强制使用某个 loader（`elf`、`pe`、`macho`、`coff`、`archive`、`mz`）。只在格式没有魔数时需要，例如 COM 映像。
-- `--summary`：仍然解码并提升整个输入，只输出范围、计数和诊断，不输出逐条指令正文。`lowir`、`ssair`、`source` 同时跳过正文渲染，只做转换与计数；`asm` 仍然解码但不写逐条汇编。用于目录级回归扫描，避免正文占用磁盘、内存和时间。只影响流式模式；`all` 和 `--json` 不受影响。
+- `--summary`：只在[流式模式](#lift)隐藏正文并输出范围、计数和诊断。默认 `ssair` 和 `source` 不是流式模式。托管路径不隐藏正文。
 
 `lift` 的区域选择：
 
-- 无区域选项时恢复并解码全部已发现函数；`--func` 只选一个函数。
+- 原生文件未指定区域时自动发现函数。是否抽样取决于[提升路径](#lift)。
 - `--section NAME` 只解码指定节。
 - `--func NAME` 只解码指定函数。
 - `--address ADDRESS --size SIZE` 解码指定映像地址和字节数。两个参数必须同时给出。
@@ -211,12 +212,12 @@ JSON 结构：
 | `--types` | 列出 TypeDef（token、特性、基类、方法数） |
 | `--methods` | 列出 MethodDef（token、RVA、名称、签名） |
 | `--type <full-name>` | 列出一个类型的基类、接口、字段和方法 |
-| `--method <name\|0x06000001>` | 解码并打印一个方法的 CIL；同名重载全部输出 |
+| `--method <name\|0x06000001>` | 解码并打印匹配方法的 CIL；同名重载受 `--limit` 限制 |
 | `--check` | 解码全部 IL 方法，报告结构错误；硬错误返回 1 |
 | `--limit N` | 限制列表行数，0 表示全部 |
 | `--json` | 机器可读输出 |
 
-方法选择接受 `System.String::Concat` 形式或元数据 token。IL 操作数解析为 `#US` 字符串、方法/字段/类型 token 名称和分支标签；`--check` 把 `il-unknown-opcode`、`il-truncated`、`il-branch-target`、`il-decode-error`、`clr-signature-error` 等计为硬错误。
+方法选择接受 `System.String::Concat` 形式或元数据 token。IL 操作数解析为 `#US` 字符串、方法/字段/类型 token 名称和分支标签。`managed --check` 统计方法体解码阶段的硬错误，例如 `il-unknown-opcode`、`il-truncated`、`il-branch-target` 和 `il-decode-error`。普通 `check` 不解码方法体。
 
 ```sh
 reify managed --types --limit 20 mscorlib.dll
@@ -225,14 +226,21 @@ reify managed --method System.String::Concat mscorlib.dll
 reify managed --check mscorlib.dll
 ```
 
-`lift --mode asm` 输出同一份 IL 文本。`lowir`、`ssair` 和 `source` 把每条 IL 指令映射为 `il.<mnemonic>` 结构内建；基本块与分支边保留，求值栈只在块内跟踪，不重建跨块栈语义，异常处理区间记录在方法体中但不作为 SSA 边。
+`lift --mode asm` 输出 IL 文本。提升时，普通操作生成 `il.<mnemonic>` 内建操作，分支和返回生成 LowIR 控制流指令。求值栈只在块内跟踪，异常处理区间不作为 SSA 边。托管方法可用 `--func` 或 `--address` 选择，不使用原生函数抽样或分批参数。
 
 ## lift
 
-流式模式支持 `--workers`、`--batch-size`、`--fast` 和 `--summary`。
-`--workers` 控制并行批数，`--batch-size` 控制每批函数数，`--fast`
-跳过跨过程预处理，`--summary` 只输出计数和诊断。大二进制建议先用
-`--summary --fast` 验证，再按需输出正文或 `save`。
+直接读取文件时，`asm`、`lowir` 和 `ssair --no-structs` 默认可走流式路径。
+`--json`、`--callees`、结构体恢复和 `--mode source|all` 会改用非流式路径。
+只有流式路径处理 `--summary`。例如，查看原生文件的 SSAIR 计数：
+
+```sh
+reify lift --mode ssair --no-structs --section "" --summary --fast app
+```
+
+- **原生流式路径**：`--workers` 控制并行度，`--batch-size` 指定每批函数数。`--fast` 跳过跨过程预处理。`--summary` 让 LowIR 和 SSAIR 跳过正文渲染；汇编正文会被丢弃。
+- **原生非流式路径**：默认 `ssair` 需要结构体恢复。未指定函数、地址和节时，`reify.Lift` 的默认预算为 512 个函数和 512 KiB 代码。超预算时按地址分布抽样；`Status: partial` 不表示已解码全部函数。
+- **托管路径**：详见 [CLR 托管程序集](managed-clr.md)。不使用 `--workers`、`--batch-size` 或 `--fast`；`--summary` 也不隐藏正文。
 
 ### asm
 

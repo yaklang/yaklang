@@ -1,8 +1,10 @@
-# 反编译对象库与语言抽象层设计
+# 反编译对象库与语言抽象层设计（历史方案）
 
-状态：设计稿，未实现
-分支：`test/reify/large-binary-parse`
-日期：2026-11-20
+> **这是 2026-11-20 的设计稿，不是当前实现。** 下文的“现状”、测量数据和拟议命令均以设计时为准。
+> 当前的 [`reify project` 二进制项目库](binary-project-store.md)缓存函数元数据与文本块，SSAIR 由 `reify.Save` 写入 `ssadb`。
+> 本文提出的独立 SSA 二进制对象格式和 HIR 层不属于该实现。
+
+原分支：`test/reify/large-binary-parse`
 范围：只覆盖反编译链路（reify）。编译侧 code-scan 已有 ssadb，不在本文改动范围。
 
 ## 0. 结论
