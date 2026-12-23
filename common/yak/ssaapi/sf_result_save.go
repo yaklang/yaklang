@@ -188,9 +188,11 @@ func (r *SyntaxFlowResult) save(
 		errs = utils.JoinErrors(errs, err)
 	}
 
-	r.variable.ForEach(func(key string, value any) {
-		r.riskCountMap[key] = int64(value.(int))
-	})
+	if summary := r.getVariableSummary(); summary != nil && summary.variable != nil {
+		summary.variable.ForEach(func(key string, value any) {
+			r.riskCountMap[key] = int64(value.(int))
+		})
+	}
 	result.RiskCount = uint64(len(r.riskMap))
 	result.RiskHashs = lo.MapValues(r.riskMap, func(risk *schema.SSARisk, name string) string {
 		return risk.Hash

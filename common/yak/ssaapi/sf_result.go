@@ -45,18 +45,19 @@ type SyntaxFlowResult struct {
 	//from db
 	rule *schema.SyntaxFlowRule
 	// cache
-	cacheMu sync.RWMutex
-	symbol  map[string]Values
+	// symbol caches GetValues results by variable name; unnamed values live
+	// under "_". SafeMap keeps concurrent queries for different result
+	// variables from racing on the cache (yaklang/yaklang#5690).
+	symbol *utils.SafeMap[Values]
 
-	// variable
-	alertVariable []string
-	variable      *orderedmap.OrderedMap // string - int
+	// variable holds the lazily derived variable summary. SafeMap publishes
+	// one snapshot built from the memory/DB result so concurrent callers
+	// share the same counts and alert names.
+	variable *utils.SafeMap[*variableSummary]
 
 	size int // value size
 	// message info
 	checkMsg []string
-
-	unName Values
 
 	riskMap      map[string]*schema.SSARisk
 	riskCountMap map[string]int64
@@ -69,7 +70,8 @@ type SyntaxFlowResult struct {
 
 func createEmptyResult() *SyntaxFlowResult {
 	return &SyntaxFlowResult{
-		symbol:        make(map[string]Values),
+		symbol:        utils.NewSafeMap[Values](),
+		variable:      utils.NewSafeMap[*variableSummary](),
 		riskMap:       make(map[string]*schema.SSARisk),
 		riskCountMap:  make(map[string]int64),
 		riskPositions: make(map[string]struct{}),
@@ -415,19 +417,20 @@ func (r *SyntaxFlowResult) DetachExecutionGraph() bool {
 	r.GetAllVariable()
 	r.GetAlertVariables()
 
-	r.cacheMu.Lock()
-	defer r.cacheMu.Unlock()
 	// GetValueCount reports this map and GetValues answers from the detached
 	// symbol table, so both must describe the same names. Trim the counts to
 	// the alert variables: a caller never sees a count without values.
-	if r.variable != nil {
+	if summary := r.getVariableSummary(); summary != nil && summary.variable != nil {
 		trimmed := orderedmap.New()
-		for _, name := range r.alertVariable {
-			if n, ok := r.variable.Get(name); ok {
+		for _, name := range summary.alertVariable {
+			if n, ok := summary.variable.Get(name); ok {
 				trimmed.Set(name, n)
 			}
 		}
-		r.variable = trimmed
+		r.storeVariableSummary(&variableSummary{
+			variable:      trimmed,
+			alertVariable: summary.alertVariable,
+		})
 	}
 
 	risks := len(r.riskMap)
@@ -436,8 +439,7 @@ func (r *SyntaxFlowResult) DetachExecutionGraph() bool {
 	// frame, the rule and the full symbol table are what pinned the memory.
 	r.memResult = r.memResult.DetachedCopy()
 	// GetValues writes through this cache, so it must stay a usable map.
-	r.symbol = make(map[string]Values)
-	r.unName = nil
+	r.resetValueCache()
 	r.onRisk = nil
 	r.auditHanded = nil
 	if len(r.riskCountMap) == 0 {

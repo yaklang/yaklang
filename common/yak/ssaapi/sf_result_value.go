@@ -12,39 +12,79 @@ import (
 
 // ======================================== All Value/Variable ========================================
 
+// variableSummaryCacheKey is the single SafeMap entry that publishes the
+// lazily built variable summary.
+const variableSummaryCacheKey = "variable"
+
+// unNameValueCacheKey is the SafeMap entry holding GetUnNameValues' result.
+const unNameValueCacheKey = "_"
+
+// variableSummary pairs the ordered variable counts returned by
+// GetAllVariable with the alert names returned by GetAlertVariables. A
+// published snapshot is never mutated in place; DetachExecutionGraph publishes
+// a trimmed snapshot instead.
+type variableSummary struct {
+	variable      *orderedmap.OrderedMap // string - int
+	alertVariable []string
+}
+
 func (r *SyntaxFlowResult) GetVariableNum() int {
 	if r == nil {
 		return 0
 	}
-	r.cacheMu.RLock()
-	variable := r.variable
-	r.cacheMu.RUnlock()
-	if variable != nil {
-		return variable.Len()
-	}
-	r.GetAllVariable()
-	r.cacheMu.RLock()
-	defer r.cacheMu.RUnlock()
-	if r.variable == nil {
+	summary := r.getVariableSummary()
+	if summary == nil || summary.variable == nil {
 		return 0
 	}
-	return r.variable.Len()
+	return summary.variable.Len()
 }
 
 func (r *SyntaxFlowResult) GetAllVariable() *orderedmap.OrderedMap {
 	if r == nil {
 		return nil
 	}
-	r.cacheMu.RLock()
-	variable := r.variable
-	memResult := r.memResult
-	dbResult := r.dbResult
-	r.cacheMu.RUnlock()
-	if variable != nil {
-		return variable
+	summary, err := r.loadVariableSummary()
+	if err != nil {
+		log.Errorf("err: %v", err)
+		if summary != nil {
+			r.publishVariableSummary(summary)
+		}
+		return nil
+	}
+	if summary == nil {
+		return nil
+	}
+	return r.publishVariableSummary(summary).variable
+}
+
+// getVariableSummary returns the published variable summary, building it on
+// first use.
+func (r *SyntaxFlowResult) getVariableSummary() *variableSummary {
+	if r == nil {
+		return nil
+	}
+	summary, err := r.loadVariableSummary()
+	if err != nil {
+		log.Errorf("err: %v", err)
+	}
+	if summary == nil {
+		return nil
+	}
+	return r.publishVariableSummary(summary)
+}
+
+// loadVariableSummary builds the variable counts and alert names from the
+// memory result and the persisted result. The returned summary is not yet
+// published, so concurrent callers may each build one; publishVariableSummary
+// keeps only the first so they all share the same snapshot.
+func (r *SyntaxFlowResult) loadVariableSummary() (*variableSummary, error) {
+	if summary, ok := r.variable.Get(variableSummaryCacheKey); ok {
+		return summary, nil
 	}
 
-	variable = orderedmap.New()
+	memResult := r.memResult
+	dbResult := r.dbResult
+	variable := orderedmap.New()
 	var alertVariable []string
 	if memResult != nil {
 		memResult.SymbolTable.ForEach(func(name string, value sfvm.Values) bool {
@@ -65,9 +105,7 @@ func (r *SyntaxFlowResult) GetAllVariable() *orderedmap.OrderedMap {
 	if dbResult != nil {
 		res, err := ssadb.GetResultVariableByID(ssadb.GetDB(), r.GetResultID())
 		if err != nil {
-			log.Errorf("err: %v", err)
-			r.publishVariable(variable, alertVariable)
-			return nil
+			return &variableSummary{variable: variable, alertVariable: alertVariable}, err
 		}
 		for _, v := range res {
 			if v.Name == "_" {
@@ -85,17 +123,33 @@ func (r *SyntaxFlowResult) GetAllVariable() *orderedmap.OrderedMap {
 		}
 	}
 
-	return r.publishVariable(variable, alertVariable)
+	return &variableSummary{variable: variable, alertVariable: alertVariable}, nil
 }
 
-func (r *SyntaxFlowResult) publishVariable(variable *orderedmap.OrderedMap, alertVariable []string) *orderedmap.OrderedMap {
-	r.cacheMu.Lock()
-	defer r.cacheMu.Unlock()
+// publishVariableSummary stores summary once and returns the shared snapshot.
+func (r *SyntaxFlowResult) publishVariableSummary(summary *variableSummary) *variableSummary {
 	if r.variable == nil {
-		r.variable = variable
-		r.alertVariable = alertVariable
+		return summary
 	}
-	return r.variable
+	prev, loaded := r.variable.Update(variableSummaryCacheKey, func(old *variableSummary, loaded bool) (*variableSummary, bool) {
+		if loaded {
+			return old, false
+		}
+		return summary, true
+	})
+	if loaded {
+		return prev
+	}
+	return summary
+}
+
+// storeVariableSummary replaces the published summary; DetachExecutionGraph
+// uses it to trim the counts after the symbol table is released.
+func (r *SyntaxFlowResult) storeVariableSummary(summary *variableSummary) {
+	if r.variable == nil {
+		return
+	}
+	r.variable.Set(variableSummaryCacheKey, summary)
 }
 
 func (r *SyntaxFlowResult) GetAllValuesChain() Values {
@@ -119,14 +173,10 @@ func (r *SyntaxFlowResult) GetValueCount(name string) int {
 		return 0
 	}
 
-	r.cacheMu.RLock()
-	variable := r.variable
-	r.cacheMu.RUnlock()
-	if variable == nil {
-		r.GetAllVariable()
-		r.cacheMu.RLock()
-		variable = r.variable
-		r.cacheMu.RUnlock()
+	summary := r.getVariableSummary()
+	var variable *orderedmap.OrderedMap
+	if summary != nil {
+		variable = summary.variable
 	}
 	if variable == nil {
 		if name == "_" {
@@ -156,41 +206,44 @@ func (r *SyntaxFlowResult) GetValues(name string) Values {
 		return r.GetUnNameValues()
 	}
 	// cache
-	r.cacheMu.RLock()
-	if vs, ok := r.symbol[name]; ok {
-		r.cacheMu.RUnlock()
+	if vs, ok := r.symbol.Get(name); ok {
 		return vs
 	}
-	memResult := r.memResult
-	dbResult := r.dbResult
-	r.cacheMu.RUnlock()
 
 	var vs Values
 	cache := false
 	// memory
-	if memResult != nil {
-		if v, ok := memResult.SymbolTable.Get(name); ok {
+	if r.memResult != nil {
+		if v, ok := r.memResult.SymbolTable.Get(name); ok {
 			vs = FromSFVMValues(v)
 			cache = true
 		}
 	}
-	if !cache && dbResult != nil {
+	if !cache && r.dbResult != nil {
 		vs = r.getValueFromDB(name)
 		cache = true
 	}
 	if cache {
-		r.cacheMu.Lock()
-		if r.symbol == nil {
-			r.symbol = make(map[string]Values)
+		prev, loaded := r.symbol.Update(name, func(old Values, loaded bool) (Values, bool) {
+			if loaded {
+				return old, false
+			}
+			return vs, true
+		})
+		if loaded {
+			return prev
 		}
-		if existing, ok := r.symbol[name]; ok {
-			vs = existing
-		} else {
-			r.symbol[name] = vs
-		}
-		r.cacheMu.Unlock()
 	}
 	return vs
+}
+
+// resetValueCache drops the cached GetValues results; GetValues rebuilds them
+// from the memory/DB result on demand.
+func (r *SyntaxFlowResult) resetValueCache() {
+	if r == nil || r.symbol == nil {
+		return
+	}
+	r.symbol.Clear()
 }
 
 func (r *SyntaxFlowResult) GetValue(name string, index int) (*Value, error) {
@@ -232,16 +285,11 @@ func (r *SyntaxFlowResult) GetAlertVariables() []string {
 	if r == nil {
 		return nil
 	}
-	r.cacheMu.RLock()
-	alertVariable := r.alertVariable
-	r.cacheMu.RUnlock()
-	if alertVariable == nil {
-		r.GetAllVariable()
-		r.cacheMu.RLock()
-		alertVariable = r.alertVariable
-		r.cacheMu.RUnlock()
+	summary := r.getVariableSummary()
+	if summary == nil {
+		return nil
 	}
-	return alertVariable
+	return summary.alertVariable
 }
 
 // UnName value
@@ -249,31 +297,31 @@ func (r *SyntaxFlowResult) GetUnNameValues() Values {
 	if r == nil {
 		return nil
 	}
-	r.cacheMu.RLock()
-	unName := r.unName
-	memResult := r.memResult
-	dbResult := r.dbResult
-	r.cacheMu.RUnlock()
-	if unName != nil {
-		return unName
+	if vs, ok := r.symbol.Get(unNameValueCacheKey); ok {
+		return vs
 	}
-	if memResult != nil {
+	var vs Values
+	if r.memResult != nil {
 		// memory
-		unName = FromSFVMValues(memResult.UnNameValue)
-	} else if dbResult != nil {
+		vs = FromSFVMValues(r.memResult.UnNameValue)
+	} else if r.dbResult != nil {
 		// database
-		unName = r.getValueFromDB("_")
+		vs = r.getValueFromDB("_")
+	} else {
+		return nil
 	}
-	if unName != nil {
-		r.cacheMu.Lock()
-		if r.unName == nil {
-			r.unName = unName
-		} else {
-			unName = r.unName
+	if vs != nil {
+		prev, loaded := r.symbol.Update(unNameValueCacheKey, func(old Values, loaded bool) (Values, bool) {
+			if loaded {
+				return old, false
+			}
+			return vs, true
+		})
+		if loaded {
+			return prev
 		}
-		r.cacheMu.Unlock()
 	}
-	return unName
+	return vs
 }
 
 func (r *SyntaxFlowResult) GetResultSaveKind() ssaconfig.SFResultSaveKind {

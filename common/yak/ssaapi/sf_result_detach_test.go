@@ -17,12 +17,15 @@ import (
 func TestDetachExecutionGraphKeepsSummary(t *testing.T) {
 	res := createEmptyResult()
 	res.rule = &schema.SyntaxFlowRule{RuleName: "t"}
-	res.variable = orderedmap.New()
-	res.variable.Set("hit", 2)
-	res.variable.Set("$source", 5)
-	res.alertVariable = []string{"hit"}
-	res.symbol = map[string]Values{"hit": {}}
-	res.unName = Values{}
+	summary := orderedmap.New()
+	summary.Set("hit", 2)
+	summary.Set("$source", 5)
+	res.storeVariableSummary(&variableSummary{
+		variable:      summary,
+		alertVariable: []string{"hit"},
+	})
+	res.symbol.Set("hit", Values{})
+	res.symbol.Set(unNameValueCacheKey, Values{})
 	res.onRisk = []func(*schema.SSARisk, ...func(*gorm.DB) error){func(*schema.SSARisk, ...func(*gorm.DB) error) {}}
 	res.riskMap["risk-1"] = &schema.SSARisk{Hash: "risk-1"}
 
@@ -33,8 +36,7 @@ func TestDetachExecutionGraphKeepsSummary(t *testing.T) {
 	res.memResult = mem
 
 	require.True(t, res.DetachExecutionGraph())
-	require.Empty(t, res.symbol)
-	require.Nil(t, res.unName)
+	require.Zero(t, res.symbol.Count())
 	require.Nil(t, res.onRisk)
 	require.Nil(t, res.riskCountMap)
 	require.Nil(t, res.riskPositions)
