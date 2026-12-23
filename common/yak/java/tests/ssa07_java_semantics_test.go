@@ -466,6 +466,34 @@ public class ImplicitThrow {
 	})
 }
 
+func TestJavaTryWithThisField(t *testing.T) {
+	const code = `
+class Session {
+    static class Res implements AutoCloseable {
+        public void close() {}
+    }
+    final Res handle = new Res();
+    void use() {
+        Res handle = null;
+        try (this.handle) {
+            markBody();
+        }
+    }
+}`
+	prog, err := ssaapi.Parse(code, ssaapi.WithLanguage(ssaconfig.JAVA), ssaapi.WithIgnoreSyntaxError(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prog.Close()
+	calls := ssa07BlockOrderCalls(ssa07FindMethod(t, prog, "use"), nil)
+	for _, call := range calls {
+		if strings.Contains(call, "close") {
+			return
+		}
+	}
+	t.Fatalf("missing close for this.handle: %v", calls)
+}
+
 func TestJavaSSA07D_TryWithResourcesReverseCloseAndNullCheck(t *testing.T) {
 	t.Run("J26_reverse_close_calls_before_catch_and_finally", func(t *testing.T) {
 		code := `
