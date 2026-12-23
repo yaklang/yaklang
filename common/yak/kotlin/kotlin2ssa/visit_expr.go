@@ -1,6 +1,7 @@
 package kotlin2ssa
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -152,8 +153,24 @@ func (b *singleFileBuilder) visitElvisExpression(raw kotlinparser.IElvisExpressi
 			left = b.visitInfixFunctionCall(elvis.InfixFunctionCall(i))
 			continue
 		}
-		right := b.visitInfixFunctionCall(elvis.InfixFunctionCall(i))
-		left = b.EmitBinOp(ssa.OpOr, left, right)
+		// The right operand may return from the function. Only evaluate
+		// it on the null edge, and merge values from live edges only.
+		if utils.IsNil(left) || b.IsBlockFinish() {
+			return nil
+		}
+		name := fmt.Sprintf("__kotlin_elvis_%d", kotlinIfExpressionSeq.Add(1))
+		b.AssignVariable(b.CreateLocalVariable(name), left)
+		branch := b.CreateIfBuilder()
+		branch.SetCondition(func() ssa.Value {
+			return b.EmitBinOp(ssa.OpEq, left, b.EmitConstInstNil())
+		}, func() {
+			right := b.visitInfixFunctionCall(elvis.InfixFunctionCall(i))
+			if !b.IsBlockFinish() && !utils.IsNil(right) {
+				b.AssignVariable(b.CreateVariable(name), right)
+			}
+		})
+		branch.Build()
+		left = b.ReadValue(name)
 	}
 	return left
 }
