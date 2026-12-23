@@ -2,6 +2,7 @@ package php2ssa
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/ssa"
@@ -41,7 +42,15 @@ func (y *builder) stringCallable(v ssa.Value) *ssa.Function {
 	if !ok {
 		return nil
 	}
-	return y.lookupNamedFunction(name, true)
+	if fn := y.lookupNamedFunction(name, true); fn != nil {
+		return fn
+	}
+	key := foldPHPName(strings.TrimPrefix(name, "\\"))
+	if _, builtin := phpBuildIn[key]; builtin {
+		fn, _ := ssa.ToFunction(y.TryBuildExternValue(key))
+		return fn
+	}
+	return nil
 }
 
 func (y *builder) bindStringCallbacks(c *ssa.Call, fn *ssa.Function, args []ssa.Value) {
