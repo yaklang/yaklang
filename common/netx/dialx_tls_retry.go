@@ -330,6 +330,20 @@ func buildTLSRetryCandidates(
 		})
 	}
 
+	addNativeCandidate := func() {
+		if clientHelloSpec == nil && clientHelloProfile == nil {
+			return
+		}
+		add(tlsRetryCandidate{
+			name:       "native-client-hello",
+			reason:     "fallback from TLS fingerprint to native TLS handshake",
+			tip:        "TLS 版本不兼容，已尝试关闭 TLS 指纹并回退原生握手",
+			suggestion: suggestion,
+			sni:        sni,
+			nextProtos: cloneStringSlice(config.TLSNextProto),
+		})
+	}
+
 	addChromeCandidate := func() {
 		profile, err := GetClientHelloProfile(DefaultTLSFingerprint)
 		if err != nil {
@@ -415,6 +429,7 @@ func buildTLSRetryCandidates(
 
 	switch kind {
 	case tlsErrorKindVersion:
+		addNativeCandidate()
 		addTLS12Candidate()
 	case tlsErrorKindALPN:
 		addALPNCandidates()
