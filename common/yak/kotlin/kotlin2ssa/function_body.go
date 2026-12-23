@@ -126,15 +126,34 @@ func (r *functionBody) parse(prog *ssa.Program) *kotlinparser.FunctionDeclaratio
 			fn, _ := p.FunctionDeclaration().(*kotlinparser.FunctionDeclarationContext)
 			return fn
 		})
-	if fn == nil {
+	if fn != nil {
+		if p, ok := fn.GetParser().(*kotlinparser.KotlinParser); ok {
+			p.ReleaseParseState()
+		}
+		if err == nil && r.matches(fn) {
+			return ssa.DetachAST(fn)
+		}
+	}
+	// A standalone declaration may stop before a labeled trailing
+	// lambda. Retry with the file grammar, which requires EOF.
+	tree, err := Frontend(f.editor.GetSourceCode(), cache)
+	file, ok := tree.(*kotlinparser.KotlinFileContext)
+	if err != nil || !ok || file == nil {
 		return nil
 	}
-	if p, ok := fn.GetParser().(*kotlinparser.KotlinParser); ok {
+	if p, ok := file.GetParser().(*kotlinparser.KotlinParser); ok {
 		p.ReleaseParseState()
 	}
-	start, end := fn.GetStart(), fn.GetStop()
-	if err != nil || start == nil || end == nil || start.GetStart() != r.start || end.GetStop() != r.end || start.GetLine() != r.line || start.GetColumn() != r.column {
+	active := activeFile{file: file, defs: f.defs}
+	fn = active.find(f.defs[r.start], r.start)
+	if fn == nil || !r.matches(fn) {
 		return nil
 	}
 	return ssa.DetachAST(fn)
+}
+
+func (r *functionBody) matches(fn *kotlinparser.FunctionDeclarationContext) bool {
+	start, end := fn.GetStart(), fn.GetStop()
+	return start != nil && end != nil && start.GetStart() == r.start && end.GetStop() == r.end &&
+		start.GetLine() == r.line && start.GetColumn() == r.column
 }
