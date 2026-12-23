@@ -19,6 +19,11 @@ const variableSummaryCacheKey = "variable"
 // unNameValueCacheKey is the SafeMap entry holding GetUnNameValues' result.
 const unNameValueCacheKey = "_"
 
+// onValueComputedForTest, when non-nil, pauses GetValues/GetUnNameValues after
+// computing a value and before publishing it, so tests can interleave a detach
+// with an in-flight query. It is nil outside tests.
+var onValueComputedForTest func(name string)
+
 // variableSummary pairs the ordered variable counts returned by
 // GetAllVariable with the alert names returned by GetAlertVariables. A
 // published snapshot is never mutated in place; DetachExecutionGraph publishes
@@ -205,42 +210,78 @@ func (r *SyntaxFlowResult) GetValues(name string) Values {
 	if name == "_" {
 		return r.GetUnNameValues()
 	}
-	// cache
-	if vs, ok := r.symbol.Get(name); ok {
-		return vs
-	}
+	for {
+		// cache
+		if vs, ok := r.symbol.Get(name); ok {
+			return vs
+		}
+		gen := r.cacheGeneration.Load()
 
-	var vs Values
-	cache := false
-	// memory
-	if r.memResult != nil {
-		if v, ok := r.memResult.SymbolTable.Get(name); ok {
-			vs = FromSFVMValues(v)
+		var vs Values
+		cache := false
+		// memory
+		if r.memResult != nil {
+			if v, ok := r.memResult.SymbolTable.Get(name); ok {
+				vs = FromSFVMValues(v)
+				cache = true
+			}
+		}
+		if !cache && r.dbResult != nil {
+			vs = r.getValueFromDB(name)
 			cache = true
 		}
-	}
-	if !cache && r.dbResult != nil {
-		vs = r.getValueFromDB(name)
-		cache = true
-	}
-	if cache {
-		prev, loaded := r.symbol.Update(name, func(old Values, loaded bool) (Values, bool) {
-			if loaded {
-				return old, false
-			}
-			return vs, true
-		})
+		if hook := onValueComputedForTest; hook != nil {
+			hook(name)
+		}
+		if r.cacheGeneration.Load() != gen {
+			// The result was detached or reset while this value was being
+			// computed; recompute from the new snapshot instead of publishing
+			// entries that belong to the released graph.
+			continue
+		}
+		if !cache {
+			return nil
+		}
+		prev, loaded, stale := r.publishValue(name, gen, vs)
+		if stale {
+			continue
+		}
 		if loaded {
 			return prev
 		}
+		return vs
 	}
-	return vs
+}
+
+// publishValue stores a computed value only if the snapshot it was computed
+// from is still current. stale reports that the caller must recompute from the
+// new snapshot.
+func (r *SyntaxFlowResult) publishValue(name string, gen uint64, vs Values) (prev Values, loaded bool, stale bool) {
+	prev, loaded = r.symbol.Update(name, func(old Values, loaded bool) (Values, bool) {
+		if loaded {
+			return old, false
+		}
+		if r.cacheGeneration.Load() != gen {
+			return old, false
+		}
+		return vs, true
+	})
+	if r.cacheGeneration.Load() != gen {
+		return prev, loaded, true
+	}
+	return prev, loaded, false
 }
 
 // resetValueCache drops the cached GetValues results; GetValues rebuilds them
-// from the memory/DB result on demand.
+// from the memory/DB snapshot on demand. Bumping cacheGeneration makes any
+// in-flight query computed from the previous snapshot recompute instead of
+// publishing stale values after the reset.
 func (r *SyntaxFlowResult) resetValueCache() {
-	if r == nil || r.symbol == nil {
+	if r == nil {
+		return
+	}
+	r.cacheGeneration.Inc()
+	if r.symbol == nil {
 		return
 	}
 	r.symbol.Clear()
@@ -297,31 +338,39 @@ func (r *SyntaxFlowResult) GetUnNameValues() Values {
 	if r == nil {
 		return nil
 	}
-	if vs, ok := r.symbol.Get(unNameValueCacheKey); ok {
-		return vs
-	}
-	var vs Values
-	if r.memResult != nil {
-		// memory
-		vs = FromSFVMValues(r.memResult.UnNameValue)
-	} else if r.dbResult != nil {
-		// database
-		vs = r.getValueFromDB("_")
-	} else {
-		return nil
-	}
-	if vs != nil {
-		prev, loaded := r.symbol.Update(unNameValueCacheKey, func(old Values, loaded bool) (Values, bool) {
-			if loaded {
-				return old, false
-			}
-			return vs, true
-		})
+	for {
+		if vs, ok := r.symbol.Get(unNameValueCacheKey); ok {
+			return vs
+		}
+		gen := r.cacheGeneration.Load()
+		var vs Values
+		if r.memResult != nil {
+			// memory
+			vs = FromSFVMValues(r.memResult.UnNameValue)
+		} else if r.dbResult != nil {
+			// database
+			vs = r.getValueFromDB("_")
+		} else {
+			return nil
+		}
+		if hook := onValueComputedForTest; hook != nil {
+			hook(unNameValueCacheKey)
+		}
+		if r.cacheGeneration.Load() != gen {
+			continue
+		}
+		if vs == nil {
+			return nil
+		}
+		prev, loaded, stale := r.publishValue(unNameValueCacheKey, gen, vs)
+		if stale {
+			continue
+		}
 		if loaded {
 			return prev
 		}
+		return vs
 	}
-	return vs
 }
 
 func (r *SyntaxFlowResult) GetResultSaveKind() ssaconfig.SFResultSaveKind {

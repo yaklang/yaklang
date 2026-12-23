@@ -55,6 +55,11 @@ type SyntaxFlowResult struct {
 	// share the same counts and alert names.
 	variable *utils.SafeMap[*variableSummary]
 
+	// cacheGeneration is bumped whenever the value cache is reset (detach or
+	// struct-scan cleanup). GetValues/GetUnNameValues capture it before reading
+	// the snapshot and refuse to publish entries computed from a stale one.
+	cacheGeneration atomic.Uint64
+
 	size int // value size
 	// message info
 	checkMsg []string
