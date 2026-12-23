@@ -9,6 +9,23 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
+func TestPHPStringCallbackBuiltin(t *testing.T) {
+	prog, err := ssaapi.Parse(`<?php
+		$fn = 'UcFirst';
+		observe($fn('word'));
+	`, ssaapi.WithLanguage(ssaconfig.PHP))
+	require.NoError(t, err)
+	calls := prog.Ref("observe").GetUsers()
+	require.Len(t, calls, 1)
+	args := calls[0].GetCallArgs()
+	require.Len(t, args, 1)
+	require.True(t, args[0].IsCall())
+	callee := args[0].GetCallee()
+	require.NotNil(t, callee)
+	require.True(t, callee.IsExtern())
+	require.Equal(t, "ucfirst", callee.GetName())
+}
+
 func TestSuperglobalMemberIdentityAndOverwrite(t *testing.T) {
 	for _, name := range []string{"$_GET", "$_POST", "$_REQUEST", "$_COOKIE", "$_SERVER"} {
 		t.Run(name, func(t *testing.T) {
