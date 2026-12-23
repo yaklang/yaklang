@@ -24,7 +24,7 @@ const (
 	predictMatchArms
 )
 
-var predictionDispatch [372]uint8
+var predictionDispatch [371]uint8
 
 func init() {
 	RustParserInit()
@@ -89,11 +89,6 @@ func (p *RustParser) AdaptivePredict(base *antlr.BaseParser, input antlr.TokenSt
 			switch input.LA(i) {
 			case RustParserNOT:
 				if macroDelimiter(input.LA(i+1)) != 0 && simpleMacroPath(input, i) {
-					if inLetInitializer(ctx) {
-						// A let with an optional semicolon can end at
-						// the path, leaving a separate negation.
-						return antlr4util.PredictInContext(base, input, decision, ctx)
-					}
 					return 20
 				}
 			case RustParserLCURLYBRACE:
@@ -191,16 +186,6 @@ func (p *RustParser) AdaptivePredict(base *antlr.BaseParser, input antlr.TokenSt
 		}
 	case predictPathInExpression:
 		if input.LA(1) == RustParserPATHSEP && pathIdentifier(input.LA(2)) {
-			// letStatement's semicolon is optional. Before a struct or
-			// macro, LL can end the initializer and use this absolute
-			// path to start the next statement.
-			if path, ok := ctx.GetParent().(*PathExpressionContext); ok {
-				if expr, ok := path.GetParent().(*PathExpression_Context); ok && inLetInitializer(expr) {
-					if end := pathEnd(input); end == 0 || input.LA(end) == RustParserLCURLYBRACE || input.LA(end) == RustParserNOT {
-						return antlr4util.PredictInContext(base, input, decision, ctx)
-					}
-				}
-			}
 			return 1
 		}
 		return 2
