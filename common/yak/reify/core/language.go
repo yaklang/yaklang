@@ -17,6 +17,7 @@ const (
 	LanguageGo         Language = "go"
 	LanguageRust       Language = "rust"
 	LanguageJavaScript Language = "javascript"
+	LanguageDotNet     Language = "dotnet"
 )
 
 // Language confidence levels. Certain means a compiler-owned structure was
@@ -55,8 +56,9 @@ type ABI struct {
 
 // LanguageReport is the language layer's result for one artifact. It records
 // what was found, what overrides the platform defaults, and what could not be
-// recovered. A nil value means the language layer did not run, which happens for
-// bytecode and source artifacts.
+// recovered. A nil value means the language layer did not run. Native artifacts
+// always get a report; bytecode artifacts get one only when a layer supporting
+// bytecode recognizes them; source and unknown inputs stay nil.
 type LanguageReport struct {
 	Language   Language `json:"language"`
 	Confidence string   `json:"confidence"`

@@ -24,16 +24,12 @@ type Diagnostic struct {
 // and records the loader and parser selected for that input, so callers can go
 // from a path to LowIR through this value.
 type Artifact struct {
-	Origin Origin    `json:"origin"`
-	Kind   InputKind `json:"kind"`
-	Format Format    `json:"format"`
-	Target Target    `json:"target"`
-	Image  *Image    `json:"image,omitempty"`
-	// Managed is set when the container carries CLI metadata instead of (or in
-	// addition to) machine code. Kind is then KindBytecode, and the Target
-	// architecture describes the container, not the IL payload.
-	Managed     *ManagedImage `json:"managed,omitempty"`
-	Diagnostics []Diagnostic  `json:"diagnostics,omitempty"`
+	Origin      Origin       `json:"origin"`
+	Kind        InputKind    `json:"kind"`
+	Format      Format       `json:"format"`
+	Target      Target       `json:"target"`
+	Image       *Image       `json:"image,omitempty"`
+	Diagnostics []Diagnostic `json:"diagnostics,omitempty"`
 
 	Hints *BoundaryHints `json:"-"`
 

@@ -1,4 +1,4 @@
-package clr
+package msil
 
 import (
 	"encoding/binary"
@@ -8,184 +8,115 @@ import (
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/internal/dotnetmeta"
 )
 
-// IL method header flags (ECMA-335 II.25.4.2).
-const (
-	corILMethodTinyFormat  = 0x2
-	corILMethodFatFormat   = 0x3
-	corILMethodMoreSects   = 0x0008
-	corILMethodInitLocals  = 0x0010
-	corILMethodSectEHTable = 0x01
-	corILMethodSectFat     = 0x40
-	corILMethodSectMore    = 0x80
-)
-
-// Session decodes CIL method bodies for one loaded artifact. It reuses the
-// metadata tables instead of copying the metadata into every method.
-type Session struct {
-	image      *core.ManagedImage
-	target     core.Target
-	sections   *core.Image
-	reader     *core.ByteReader
-	tables     *tables
-	resolution *session
+// Instruction is one decoded CIL instruction. Offset is relative to the method
+// header; Address is computed from the request address plus Offset.
+type Instruction struct {
+	Offset  uint32   `json:"offset"`
+	Size    uint32   `json:"size"`
+	Opcode  string   `json:"opcode"`
+	Name    string   `json:"name"`
+	Operand string   `json:"operand,omitempty"`
+	Token   uint32   `json:"token,omitempty"`
+	Targets []uint32 `json:"targets,omitempty"`
+	Raw     []byte   `json:"raw,omitempty"`
 }
 
-// NewSession opens the metadata of a managed artifact. The artifact must carry
-// Managed metadata and an image that maps its metadata RVA to file bytes.
-func NewSession(artifact *core.Artifact) (*Session, error) {
-	if artifact == nil || artifact.Managed == nil {
-		return nil, fmt.Errorf("CLR: artifact has no managed metadata")
-	}
-	if artifact.Reader == nil || artifact.Image == nil {
-		return nil, fmt.Errorf("CLR: artifact has no readable image")
-	}
-	managed := artifact.Managed
-	if managed.MetadataRVA == 0 || managed.MetadataSize == 0 {
-		return nil, fmt.Errorf("CLR: managed image has no metadata location")
-	}
-	data, err := readImageRVA(artifact.Reader, artifact.Image, managed.MetadataRVA, managed.MetadataSize)
-	if err != nil {
-		return nil, fmt.Errorf("CLR: read metadata: %w", err)
-	}
-	meta, err := parseMetadataRoot(data)
-	if err != nil {
-		return nil, fmt.Errorf("CLR: parse metadata: %w", err)
-	}
-	resolution := newResolutionSession(managed, meta.tables)
-	return &Session{image: managed, target: artifact.Target, sections: artifact.Image, reader: artifact.Reader, tables: meta.tables, resolution: resolution}, nil
+// ExceptionHandler is one EH clause of a method body.
+type ExceptionHandler struct {
+	Kind          string `json:"kind"`
+	TryOffset     uint32 `json:"try_offset"`
+	TryLength     uint32 `json:"try_length"`
+	HandlerOffset uint32 `json:"handler_offset"`
+	HandlerLength uint32 `json:"handler_length"`
+	CatchType     string `json:"catch_type,omitempty"`
 }
 
-// newResolutionSession rebuilds the name maps from the already-built model.
-// This avoids reading every table twice when a body is decoded.
-func newResolutionSession(image *core.ManagedImage, t *tables) *session {
-	s := &session{
-		t:                  t,
-		image:              image,
-		typeDefNames:       make(map[uint32]string),
-		typeRefNames:       make(map[uint32]string),
-		typeSpecNames:      make(map[uint32]string),
-		methodDisplays:     make(map[uint32]string),
-		memberDisplays:     make(map[uint32]string),
-		methodSpecDisplays: make(map[uint32]string),
-		fieldDisplays:      make(map[uint32]string),
-	}
-	for index := range image.Types {
-		typ := &image.Types[index]
-		s.typeDefNames[typ.Token] = typ.FullName
-		for fieldIndex := range typ.Fields {
-			field := &typ.Fields[fieldIndex]
-			display := field.Name
-			if field.Type != "" {
-				display = field.Type + " " + field.Name
-			}
-			if typ.FullName != "" {
-				display = field.Type + " " + typ.FullName + "::" + field.Name
-			}
-			s.fieldDisplays[field.Token] = display
-		}
-	}
-	for index := range image.TypeRefs {
-		typ := &image.TypeRefs[index]
-		s.typeRefNames[typ.Token] = typ.FullName
-	}
-	for index := range image.TypeSpecs {
-		typ := &image.TypeSpecs[index]
-		s.typeSpecNames[typ.Token] = typ.Name
-	}
-	for index := range image.Methods {
-		method := &image.Methods[index]
-		display := method.Signature
-		if display == "" {
-			owner := ""
-			if method.DeclaringType >= 0 && int(method.DeclaringType) < len(image.Types) {
-				owner = image.Types[method.DeclaringType].FullName
-			}
-			display = owner + "::" + method.Name
-		}
-		s.methodDisplays[method.Token] = display
-	}
-	for index := range image.MemberRefs {
-		ref := &image.MemberRefs[index]
-		display := ref.Signature
-		if ref.Kind == "field" {
-			display = ref.Signature + " " + ref.Parent + "::" + ref.Name
-		} else if display == "" {
-			display = ref.Parent + "::" + ref.Name
-		}
-		s.memberDisplays[ref.Token] = display
-	}
-	for index := range image.MethodSpecs {
-		spec := &image.MethodSpecs[index]
-		s.methodSpecDisplays[spec.Token] = spec.Display
-	}
-	return s
+// MethodBody is one decoded CIL body.
+type MethodBody struct {
+	HeaderSize        uint32             `json:"header_size,omitempty"`
+	MaxStack          uint16             `json:"max_stack,omitempty"`
+	InitLocals        bool               `json:"init_locals,omitempty"`
+	CodeSize          uint32             `json:"code_size"`
+	LocalVariables    []string           `json:"local_variables,omitempty"`
+	Instructions      []Instruction      `json:"instructions,omitempty"`
+	ExceptionHandlers []ExceptionHandler `json:"exception_handlers,omitempty"`
 }
 
-// DecodeMethod decodes one method body. A method without an RVA or with a
-// non-IL implementation has no body to decode.
-func (s *Session) DecodeMethod(method *core.ManagedMethod) (*core.ManagedMethodBody, []core.Diagnostic, error) {
+// decodeBody reads the tiny/fat header and IL stream from req.Reader. The
+// caller's region starts at the method header. Exception sections may live
+// past that region; decodeSections reaches them through req.ReadMemory.
+func decodeBody(req core.ParseRequest, meta *dotnetmeta.Image, method *dotnetmeta.Method) (*MethodBody, []core.Diagnostic, error) {
 	if method == nil {
-		return nil, nil, fmt.Errorf("CLR: nil method")
+		return nil, nil, fmt.Errorf("msil: nil method")
 	}
 	if method.RVA == 0 {
-		return nil, nil, fmt.Errorf("CLR: method %s has no body RVA", method.Name)
+		return nil, nil, fmt.Errorf("msil: method %s has no body RVA", method.Name)
 	}
 	if !method.IsIL() {
-		return nil, nil, fmt.Errorf("CLR: method %s has implementation flags 0x%x, not IL", method.Name, method.ImplFlags)
+		return nil, nil, fmt.Errorf("msil: method %s has implementation flags 0x%x, not IL", method.Name, method.ImplFlags)
 	}
-	body, diagnostics, err := s.decodeBody(method)
+	if req.Reader == nil {
+		return nil, nil, fmt.Errorf("msil: method request has no reader")
+	}
+	if meta == nil {
+		return nil, nil, fmt.Errorf("msil: method request has no metadata")
+	}
+	first, err := req.Reader.Bytes(0, 1)
+	if err != nil || len(first) < 1 {
+		return nil, nil, fmt.Errorf("method header: %w", err)
+	}
+	headerBytes := first
+	if first[0]&0x3 == dotnetmeta.CorILMethodFatFormat {
+		headerBytes, err = req.Reader.Bytes(0, 12)
+		if err != nil {
+			return nil, nil, fmt.Errorf("fat method header: %w", err)
+		}
+	}
+	header, err := dotnetmeta.ParseBodyHeader(headerBytes)
 	if err != nil {
-		return nil, diagnostics, err
+		return nil, nil, fmt.Errorf("method header: %w", err)
 	}
-	if method.Body == nil {
-		method.Body = body
+	if uint64(header.HeaderSize)+uint64(header.CodeSize) > uint64(req.Reader.Size()) {
+		return nil, nil, fmt.Errorf("method body needs %d bytes, region has %d", uint64(header.HeaderSize)+uint64(header.CodeSize), req.Reader.Size())
 	}
-	return body, diagnostics, nil
-}
-
-// DecodeAll decodes every IL method body and returns how many bodies were read.
-// A structural error is returned as a diagnostic and does not stop the scan, so
-// one malformed method cannot hide the rest of the assembly.
-func (s *Session) DecodeAll() (int, []core.Diagnostic, error) {
-	count := 0
-	var diagnostics []core.Diagnostic
-	for index := range s.image.Methods {
-		method := &s.image.Methods[index]
-		if !method.IsIL() {
-			continue
-		}
-		body, methodDiagnostics, err := s.decodeBody(method)
-		diagnostics = append(diagnostics, methodDiagnostics...)
+	code, err := req.Reader.Bytes(uint64(header.HeaderSize), uint64(header.CodeSize))
+	if err != nil {
+		return nil, nil, fmt.Errorf("method IL: %w", err)
+	}
+	body := &MethodBody{
+		HeaderSize: header.HeaderSize, MaxStack: header.MaxStack,
+		InitLocals: header.InitLocals, CodeSize: header.CodeSize,
+	}
+	if header.LocalToken != 0 {
+		blob, err := meta.StandaloneSignature(header.LocalToken)
 		if err != nil {
-			diagnostics = append(diagnostics, core.Diagnostic{
-				Code:    "il-decode-error",
-				Message: fmt.Sprintf("method 0x%08x %s: %v", method.Token, method.Name, err),
-			})
-			continue
+			body.LocalVariables = nil
+			return body, []core.Diagnostic{{
+				Code:    "il-local-signature",
+				Message: fmt.Sprintf("method 0x%08x: %v", method.Token, err),
+			}}, nil
 		}
-		method.Body = body
-		count++
-	}
-	return count, diagnostics, nil
-}
-
-// Disassemble renders one method body as CIL text.
-func (s *Session) Disassemble(method *core.ManagedMethod) (string, error) {
-	body := method.Body
-	if body == nil {
-		decoded, _, err := s.DecodeMethod(method)
+		variables, err := meta.LocalSignature(blob)
 		if err != nil {
-			return "", err
+			return body, []core.Diagnostic{{
+				Code:    "il-local-signature",
+				Message: fmt.Sprintf("method 0x%08x: %v", method.Token, err),
+			}}, nil
 		}
-		body = decoded
+		body.LocalVariables = variables
 	}
-	return FormatBody(method, body), nil
+	decoder := &ilDecoder{meta: meta, req: req, method: method, code: code}
+	decoder.decode()
+	body.Instructions = decoder.instructions
+	body.ExceptionHandlers = decoder.decodeSections(method, header.HeaderSize, header.CodeSize, header.MoreSections)
+	return body, bodyDiagnostics(method, decoder.diagnostics), nil
 }
 
 // FormatBody renders one decoded method body as CIL text.
-func FormatBody(method *core.ManagedMethod, body *core.ManagedMethodBody) string {
+func FormatBody(method *dotnetmeta.Method, body *MethodBody) string {
 	if method == nil || body == nil {
 		return ""
 	}
@@ -227,82 +158,13 @@ func FormatBody(method *core.ManagedMethod, body *core.ManagedMethodBody) string
 }
 
 type ilDecoder struct {
-	session      *Session
+	meta         *dotnetmeta.Image
+	req          core.ParseRequest
+	method       *dotnetmeta.Method
 	code         []byte
 	offset       int
-	instructions []core.ManagedInstruction
+	instructions []Instruction
 	diagnostics  []core.Diagnostic
-}
-
-// decodeBody reads the header, the IL stream and the exception sections.
-func (s *Session) decodeBody(method *core.ManagedMethod) (*core.ManagedMethodBody, []core.Diagnostic, error) {
-	header, err := readImageRVA(s.reader, s.sections, method.RVA, 1)
-	if err != nil {
-		return nil, nil, fmt.Errorf("method header: %w", err)
-	}
-	first := header[0]
-	var headerSize, codeSize, maxStack, localToken uint32
-	initLocals := false
-	moreSections := false
-	switch first & 0x3 {
-	case corILMethodTinyFormat:
-		headerSize = 1
-		codeSize = uint32(first >> 2)
-		maxStack = 8
-	case corILMethodFatFormat:
-		fatBytes, err := readImageRVA(s.reader, s.sections, method.RVA, 12)
-		if err != nil {
-			return nil, nil, fmt.Errorf("fat method header: %w", err)
-		}
-		flags := binary.LittleEndian.Uint16(fatBytes)
-		headerSize = uint32(flags>>12) * 4
-		if headerSize < 12 {
-			return nil, nil, fmt.Errorf("fat method header size %d is smaller than 12", headerSize)
-		}
-		maxStack = uint32(binary.LittleEndian.Uint16(fatBytes[2:]))
-		codeSize = binary.LittleEndian.Uint32(fatBytes[4:])
-		localToken = binary.LittleEndian.Uint32(fatBytes[8:])
-		initLocals = flags&corILMethodInitLocals != 0
-		moreSections = flags&corILMethodMoreSects != 0
-	default:
-		return nil, nil, fmt.Errorf("method header 0x%02x is neither tiny nor fat", first)
-	}
-	if codeSize == 0 {
-		return nil, nil, fmt.Errorf("method body has zero code size")
-	}
-	if codeSize > 1<<26 {
-		return nil, nil, fmt.Errorf("method body code size %d is implausibly large", codeSize)
-	}
-	code, err := readImageRVA(s.reader, s.sections, method.RVA+headerSize, codeSize)
-	if err != nil {
-		return nil, nil, fmt.Errorf("method IL: %w", err)
-	}
-	body := &core.ManagedMethodBody{
-		MaxStack: uint16(maxStack), InitLocals: initLocals, CodeSize: codeSize,
-	}
-	if localToken != 0 {
-		blob, err := s.standaloneSignature(localToken)
-		if err != nil {
-			body.LocalVariables = nil
-			return body, []core.Diagnostic{{
-				Code:    "il-local-signature",
-				Message: fmt.Sprintf("method 0x%08x: %v", method.Token, err),
-			}}, nil
-		}
-		variables, err := s.resolution.localSignature(blob)
-		if err != nil {
-			return body, []core.Diagnostic{{
-				Code:    "il-local-signature",
-				Message: fmt.Sprintf("method 0x%08x: %v", method.Token, err),
-			}}, nil
-		}
-		body.LocalVariables = variables
-	}
-	decoder := &ilDecoder{session: s, code: code}
-	decoder.decode()
-	body.Instructions = decoder.instructions
-	body.ExceptionHandlers = decoder.decodeSections(method, headerSize, codeSize, moreSections)
-	return body, bodyDiagnostics(method, decoder.diagnostics), nil
 }
 
 // decode walks the IL stream. A malformed instruction stops that body; the
@@ -342,9 +204,10 @@ func (d *ilDecoder) decode() {
 		if opcodeBytes == 2 {
 			encoded = fmt.Sprintf("0xfe%02x", d.code[d.offset+1])
 		}
-		instruction := core.ManagedInstruction{
+		instruction := Instruction{
 			Offset: start, Size: size, Opcode: encoded, Name: op.name,
 			Operand: operand, Token: token, Targets: targets,
+			Raw: append([]byte(nil), d.code[d.offset:int(d.offset)+int(size)]...),
 		}
 		d.instructions = append(d.instructions, instruction)
 		starts[start] = true
@@ -471,35 +334,34 @@ func (d *ilDecoder) operand(op cilOpcode, start uint32, opcodeBytes int) (int, s
 
 // tokenText renders a metadata token operand.
 func (d *ilDecoder) tokenText(kind cilTokenKind, token uint32) string {
-	resolution := d.session.resolution
 	switch kind {
 	case tokString:
-		value, err := d.session.tables.readUserString(token & 0xFFFFFF)
+		value, err := d.meta.ReadUserString(token & 0xFFFFFF)
 		if err != nil {
 			d.add("il-token-error", uint32(d.offset), err.Error())
 			return fmt.Sprintf("#US(0x%08x)", token)
 		}
 		return strconv.Quote(value)
 	case tokMethod:
-		return resolution.methodDisplayToken(token)
+		return d.meta.MethodDisplayToken(token)
 	case tokField:
-		return resolution.fieldDisplayToken(token)
+		return d.meta.FieldDisplayToken(token)
 	case tokType:
-		return resolution.typeDisplayToken(token)
+		return d.meta.TypeDisplayToken(token)
 	case tokSig:
-		blob, err := d.session.standaloneSignature(token)
+		blob, err := d.meta.StandaloneSignature(token)
 		if err != nil {
 			d.add("il-token-error", uint32(d.offset), err.Error())
 			return fmt.Sprintf("sig(0x%08x)", token)
 		}
 		if len(blob) > 0 && blob[0]&0x0F == 0x07 {
-			variables, err := resolution.localSignature(blob)
+			variables, err := d.meta.LocalSignature(blob)
 			if err != nil {
 				return fmt.Sprintf("sig(0x%08x)", token)
 			}
 			return "locals(" + strings.Join(variables, ", ") + ")"
 		}
-		callConv, returnType, parameters, _, err := resolution.methodSignature(blob)
+		callConv, returnType, parameters, _, err := d.meta.MethodSignature(blob)
 		if err != nil {
 			return fmt.Sprintf("sig(0x%08x)", token)
 		}
@@ -513,16 +375,16 @@ func (d *ilDecoder) tokenText(kind cilTokenKind, token uint32) string {
 
 // genericTokenText resolves an InlineTok whose table depends on the encoding.
 func (d *ilDecoder) genericTokenText(token uint32) string {
-	switch tableID(token >> 24) {
-	case tableMethodDef, tableMemberRef, tableMethodSpec:
-		return d.session.resolution.methodDisplayToken(token)
-	case tableField:
-		return d.session.resolution.fieldDisplayToken(token)
-	case tableTypeDef, tableTypeRef, tableTypeSpec:
-		return d.session.resolution.typeDisplayToken(token)
-	case tableString:
+	switch token >> 24 {
+	case tokenMethodDef, tokenMemberRef, tokenMethodSpec:
+		return d.meta.MethodDisplayToken(token)
+	case tokenField:
+		return d.meta.FieldDisplayToken(token)
+	case tokenTypeDef, tokenTypeRef, tokenTypeSpec:
+		return d.meta.TypeDisplayToken(token)
+	case tokenString:
 		// 0x70 is the #US heap token used by ldstr, but it is not a table.
-		value, err := d.session.tables.readUserString(token & 0xFFFFFF)
+		value, err := d.meta.ReadUserString(token & 0xFFFFFF)
 		if err != nil {
 			return fmt.Sprintf("#US(0x%08x)", token)
 		}
@@ -545,44 +407,45 @@ func (d *ilDecoder) add(code string, offset uint32, message string) {
 }
 
 // decodeSections reads the exception-handler sections that follow the code.
-func (d *ilDecoder) decodeSections(method *core.ManagedMethod, headerSize, codeSize uint32, more bool) []core.ManagedExceptionHandler {
-	var handlers []core.ManagedExceptionHandler
+func (d *ilDecoder) decodeSections(method *dotnetmeta.Method, headerSize, codeSize uint32, more bool) []ExceptionHandler {
+	var handlers []ExceptionHandler
 	offset := align4(int(headerSize + codeSize))
+	methodAddr := d.req.Address
 	for more {
-		section, err := readImageRVA(d.session.reader, d.session.sections, method.RVA+uint32(offset), 4)
+		section, err := readMethodBytes(d.req, methodAddr, offset, 4)
 		if err != nil {
 			d.add("il-eh-section", 0, err.Error())
 			break
 		}
 		kind := section[0]
 		dataSize := int(section[1]) | int(section[2])<<8 | int(section[3])<<16
-		if kind&corILMethodSectFat == 0 {
+		if kind&dotnetmeta.CorILMethodSectFat == 0 {
 			dataSize = int(section[1])
 		}
 		if dataSize < 4 {
 			d.add("il-eh-section", 0, fmt.Sprintf("section size %d is smaller than its header", dataSize))
 			break
 		}
-		if kind&0x3F != corILMethodSectEHTable {
+		if kind&0x3F != dotnetmeta.CorILMethodSectEHTable {
 			// Optional IL tables are not exception handlers. Skip the section
 			// and keep following MoreSects when the flag says so.
-			more = kind&corILMethodSectMore != 0
+			more = kind&dotnetmeta.CorILMethodSectMore != 0
 			offset += align4(dataSize)
 			continue
 		}
 		entrySize := 12
-		if kind&corILMethodSectFat != 0 {
+		if kind&dotnetmeta.CorILMethodSectFat != 0 {
 			entrySize = 24
 		}
 		count := (dataSize - 4) / entrySize
-		sectionBytes, err := readImageRVA(d.session.reader, d.session.sections, method.RVA+uint32(offset), uint32(dataSize))
+		sectionBytes, err := readMethodBytes(d.req, methodAddr, offset, dataSize)
 		if err != nil {
 			d.add("il-eh-section", 0, err.Error())
 			break
 		}
 		for index := 0; index < count; index++ {
 			entry := sectionBytes[4+index*entrySize:]
-			handler, err := decodeEH(entry, entrySize, d.session.image)
+			handler, err := decodeEH(entry, entrySize, d.meta)
 			if err != nil {
 				d.add("il-eh-section", 0, err.Error())
 				break
@@ -592,15 +455,15 @@ func (d *ilDecoder) decodeSections(method *core.ManagedMethod, headerSize, codeS
 			}
 			handlers = append(handlers, handler)
 		}
-		more = kind&corILMethodSectMore != 0
+		more = kind&dotnetmeta.CorILMethodSectMore != 0
 		offset += align4(dataSize)
 	}
 	return handlers
 }
 
 // decodeEH reads one small or fat exception clause.
-func decodeEH(entry []byte, entrySize int, image *core.ManagedImage) (core.ManagedExceptionHandler, error) {
-	handler := core.ManagedExceptionHandler{}
+func decodeEH(entry []byte, entrySize int, meta *dotnetmeta.Image) (ExceptionHandler, error) {
+	handler := ExceptionHandler{}
 	if entrySize == 12 {
 		flags := binary.LittleEndian.Uint16(entry)
 		handler.TryOffset = uint32(binary.LittleEndian.Uint16(entry[2:]))
@@ -613,7 +476,7 @@ func decodeEH(entry []byte, entrySize int, image *core.ManagedImage) (core.Manag
 			handler.Kind = "filter"
 			handler.CatchType = fmt.Sprintf("IL_%04x", classToken)
 		} else if classToken != 0 {
-			handler.CatchType = exceptionTypeName(classToken, image)
+			handler.CatchType = meta.TypeName(classToken)
 		}
 		return handler, nil
 	}
@@ -631,7 +494,7 @@ func decodeEH(entry []byte, entrySize int, image *core.ManagedImage) (core.Manag
 		handler.Kind = "filter"
 		handler.CatchType = fmt.Sprintf("IL_%04x", classToken)
 	} else if classToken != 0 {
-		handler.CatchType = exceptionTypeName(classToken, image)
+		handler.CatchType = meta.TypeName(classToken)
 	}
 	return handler, nil
 }
@@ -649,74 +512,31 @@ func exceptionKind(flags uint32) string {
 	}
 }
 
-func exceptionTypeName(token uint32, image *core.ManagedImage) string {
-	if image == nil {
-		return fmt.Sprintf("token(0x%08x)", token)
-	}
-	switch tableID(token >> 24) {
-	case tableTypeDef:
-		if typ := image.TypeByToken(token); typ != nil {
-			return typ.FullName
-		}
-	case tableTypeRef:
-		for index := range image.TypeRefs {
-			if image.TypeRefs[index].Token == token {
-				return image.TypeRefs[index].FullName
-			}
-		}
-	case tableTypeSpec:
-		for index := range image.TypeSpecs {
-			if image.TypeSpecs[index].Token == token {
-				return image.TypeSpecs[index].Name
-			}
-		}
-	}
-	return fmt.Sprintf("token(0x%08x)", token)
-}
+// align4 rounds a section offset up to the next 4-byte boundary.
+func align4(value int) int { return (value + 3) &^ 3 }
 
-// standaloneSignature returns the blob of a StandAloneSig token.
-func (s *Session) standaloneSignature(token uint32) ([]byte, error) {
-	if token>>24 != uint32(tableStandAloneSig) {
-		return nil, fmt.Errorf("token 0x%08x is not a StandAloneSig", token)
+// readMethodBytes reads bytes relative to the method header. The region reader
+// covers the header and code; exception sections can live after it and use
+// the image-wide ReadMemory hook.
+func readMethodBytes(req core.ParseRequest, methodAddr uint64, offset, size int) ([]byte, error) {
+	if offset < 0 || size < 0 {
+		return nil, fmt.Errorf("method section offset %d size %d is invalid", offset, size)
 	}
-	row := token & 0xFFFFFF
-	c, err := s.tables.rowCursor(tableStandAloneSig, row)
-	if err != nil {
-		return nil, err
+	if req.Reader != nil && uint64(offset+size) <= uint64(req.Reader.Size()) {
+		return req.Reader.Bytes(uint64(offset), uint64(size))
 	}
-	blob := c.blob()
-	if c.err != nil {
-		return nil, c.err
+	if req.ReadMemory != nil {
+		data, ok := req.ReadMemory(methodAddr+uint64(offset), size)
+		if !ok || len(data) < size {
+			return nil, fmt.Errorf("method section at 0x%x size %d is outside the image", methodAddr+uint64(offset), size)
+		}
+		return data[:size], nil
 	}
-	return blob, nil
-}
-
-// readImageRVA maps one RVA to file bytes. The managed metadata and the IL
-// bodies live in ordinary sections, so no format-specific loader is needed.
-func readImageRVA(reader *core.ByteReader, image *core.Image, rva, size uint32) ([]byte, error) {
-	if reader == nil || image == nil {
-		return nil, fmt.Errorf("image has no reader")
-	}
-	if err := checkRange(rva, size); err != nil {
-		return nil, err
-	}
-	address := image.Base + uint64(rva)
-	section, ok := image.SectionAt(address)
-	if !ok {
-		return nil, fmt.Errorf("RVA 0x%x is not inside a section", rva)
-	}
-	delta := address - section.VirtualAddress
-	if delta >= section.FileSize {
-		return nil, fmt.Errorf("RVA 0x%x is zero-fill only", rva)
-	}
-	if uint64(size) > section.FileSize-delta {
-		return nil, fmt.Errorf("RVA 0x%x size 0x%x crosses section %q", rva, size, section.Name)
-	}
-	return reader.Bytes(section.FileOffset+delta, uint64(size))
+	return nil, fmt.Errorf("method section at offset %d size %d is outside the decoded region", offset, size)
 }
 
 // bodyDiagnostics prefixes a body diagnostic with its method token.
-func bodyDiagnostics(method *core.ManagedMethod, diagnostics []core.Diagnostic) []core.Diagnostic {
+func bodyDiagnostics(method *dotnetmeta.Method, diagnostics []core.Diagnostic) []core.Diagnostic {
 	if len(diagnostics) == 0 {
 		return nil
 	}
@@ -729,3 +549,14 @@ func bodyDiagnostics(method *core.ManagedMethod, diagnostics []core.Diagnostic) 
 	}
 	return result
 }
+
+const (
+	tokenTypeRef    = 0x01
+	tokenTypeDef    = 0x02
+	tokenField      = 0x04
+	tokenMethodDef  = 0x06
+	tokenMemberRef  = 0x0A
+	tokenTypeSpec   = 0x1B
+	tokenMethodSpec = 0x2B
+	tokenString     = 0x70
+)

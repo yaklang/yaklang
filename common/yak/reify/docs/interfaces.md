@@ -217,7 +217,7 @@ type Disassembly struct {
 - `Check` 校验 Target 的架构、位数与执行模式。
 - `Parse` 解码为 LowIR，`Disassemble` 输出汇编文本。
 
-十三种架构都有实现；新增架构只需要提供一个 `Profile` 和薄封装。
+二十五种架构都有实现；新增架构只需要提供一个 `Profile` 和薄封装。
 
 ## 语言层
 
@@ -233,16 +233,22 @@ type Language interface {
     Recover(*core.Artifact) ([]symbol.Symbol, error)
 }
 
+// 字节码产物只接受显式声明支持的层。
+type BytecodeSupport interface {
+    SupportsBytecode() bool
+}
+
 func Inspect(*core.Artifact) *core.LanguageReport
 ```
 
 检测与恢复属于同一个实现。注册表按 `Kind()` 去重，每种语言一个包：
 
-- 语言实现按包拆分：`loader/language/c`、`loader/language/golang`、`loader/language/rust`，父包只保留契约与合并逻辑。
-- C 是默认层：没有编译器证据时返回 `c`/`none`，不增加 ABI 或符号；未知 kind 也回退到它。
+- 语言实现按包拆分：`loader/language/c`、`loader/language/dotnet`、`loader/language/golang`、`loader/language/rust`、`loader/language/javascript` 等，父包只保留契约与合并逻辑。
+- C 是原生默认层：没有编译器证据时返回 `c`/`none`，不增加 ABI 或符号；未知 kind 也回退到它。字节码不回退到 C，只运行实现 `BytecodeSupport` 且声明支持的语言层。
+- .NET：读取 PE loader 登记的只读 `.dotnet.meta` / `.dotnet.cli` 文件映射节，报告 `CLR <runtime> / <metadata version>`、模块/程序集与计数证据；为 IL 方法恢复 `Type::Method` / `Type::Method@0xRVA` 与 `Identity`，不覆盖 ABI，字符串模型为带限制说明的占位模型。
 - Go：`debug/buildinfo` 读版本，按 `.gopclntab` 节名或 pclntab 魔数定位函数表，用 `debug/gosym` 恢复名字、入口和大小。剥离 `.symtab` 后仍可用。
 - Rust：识别 v0（`_R`）与 legacy（`_ZN...17h...E`）编码，把编码名恢复为可读名，原始名保留在 `Mangled`。demangler 位于 `loader/language/rust`，是仓库内的实现，不是模块依赖。
-- 无编译器证据的产物得到 `c`/`none`；平台调用约定仍来自架构 profile，C 层不覆盖它。
+- 无编译器证据的原生产物得到 `c`/`none`；平台调用约定仍来自架构 profile，C 层不覆盖它。
 
 `LanguageReport` 里的两个模型都是覆盖或说明，不是完整约定：
 

@@ -18,9 +18,8 @@ go build -o "$OUT/bin/reify" ./common/yak/reify/cmd/reify
 | --- | --- | --- |
 | `loaders` | `--json` 可选 | 按 Format 注册的 loader |
 | `parsers` | `--json` 可选 | 按 Architecture 注册的 parser 与解码器状态 |
-| `inspect` | `<file>`，`--json`、`--format` 可选 | Artifact、Target、Image、节和诊断 |
-| `check` | `<file>`，`--json`、`--format` 可选 | 头部检查、loader 和 parser 选择 |
-| `managed` | `<file>`，可按类型、方法或 token 查询 | [托管 PE 元数据与 CIL](managed-clr.md) |
+| `inspect` | `<file>`，`--json`、`--format` 可选 | Artifact、Target、Image、节、语言报告和诊断 |
+| `check` | `<file>`，`--json`、`--format` 可选 | 头部检查、loader、parser 和字节码语言报告 |
 | `strings` | `<file>`，`--at` 必填，`--json`、`--format` 可选 | 按语言模型解码一个字符串 |
 | `lift` | `<file>`，`--mode`、`--json`、`--format` 可选 | 汇编、LowIR、YakSSA 或 C 源码 |
 | `help` | 无 | 用法 |
@@ -43,7 +42,7 @@ go build -o "$OUT/bin/reify" ./common/yak/reify/cmd/reify
 - `--lowir-pass NAME[,NAME...]`：只运行指定的 LowIR pass，默认运行全部默认 pass（含去 canary 和栈帧）。只影响 `ssair`、`source` 和 `all`；`lowir` 输出 asm2lowir 得到的普通 LowIR。
 - `--ssa-pass NAME[,NAME...]`：只运行指定的 SSA pass，默认运行标准 pass 序列。
 - `--format NAME`：强制使用某个 loader（`elf`、`pe`、`macho`、`coff`、`archive`、`mz`）。只在格式没有魔数时需要，例如 COM 映像。
-- `--summary`：只在[流式模式](#lift)隐藏正文并输出范围、计数和诊断。默认 `ssair` 和 `source` 不是流式模式。托管路径不隐藏正文。
+- `--summary`：只在[流式模式](#lift)隐藏正文并输出范围、计数和诊断。默认 `ssair` 和 `source` 不是流式模式。
 
 `lift` 的区域选择：
 
@@ -69,6 +68,8 @@ go build -o "$OUT/bin/reify" ./common/yak/reify/cmd/reify
 "$OUT/bin/reify" lift --json --mode lowir /bin/true
 "$OUT/bin/reify" strings --at 0x2590 /bin/true
 ```
+
+.NET 托管 PE 仍使用同一组命令；`inspect` 报告 `Target: msil`、`Parser: msil`、`Language: dotnet` 与 `.dotnet.*` 节，`lift` 按标准管线解码 CIL。详见 [.NET 程序集（PE / CIL）](dotnet.md)。
 
 Go 与 Rust 产物（容器仍是 ELF/PE/Mach-O）：
 
@@ -124,7 +125,7 @@ Value: "reify-string"
 ]
 ```
 
-十三种架构都有解码器。
+二十五种架构都有解码器。
 
 ## inspect
 
@@ -196,51 +197,45 @@ JSON 结构：
     "target": {"os": "unknown", "architecture": "amd64", "bits": 64, "byte_order": "little"},
     "object_type": "ET_DYN",
     "sections": 28,
+    "language": {"language": "go", "confidence": "certain", ...},
     "parser": {"kind": "amd64", "name": "amd64", "available": true}
   }
 }
 ```
 
-文本输出末行固定为 `No instructions or SSA were checked.`。
+文本输出末行固定为 `No instructions or SSA were checked.`。`check` 不解码方法体；字节码产物会在 `Language` 报告中填语言层识别的运行时、程序集与证据。
 
-## managed
+## .NET 程序集
 
-`reify managed <file>` 读取托管 PE 的 CLI 元数据。默认输出程序集、模块、类型与方法计数、流布局和入口方法。CLR/CLI 术语、解析流程与限制见 [CLR 托管程序集](managed-clr.md)。
+.NET PE 使用标准三轴管线，`lift`、`save` 与其他产物共用参数和预算。元数据与 CIL 的细节见 [.NET 程序集（PE / CIL）](dotnet.md)。
 
-| 参数 | 作用 |
+| 需求 | 标准命令 |
 | --- | --- |
-| `--types` | 列出 TypeDef（token、特性、基类、方法数） |
-| `--methods` | 列出 MethodDef（token、RVA、名称、签名） |
-| `--type <full-name>` | 列出一个类型的基类、接口、字段和方法 |
-| `--method <name\|0x06000001>` | 解码并打印匹配方法的 CIL；同名重载受 `--limit` 限制 |
-| `--check` | 解码全部 IL 方法，报告结构错误；硬错误返回 1 |
-| `--limit N` | 限制列表行数，0 表示全部 |
-| `--json` | 机器可读输出 |
+| 查看头部、目标与语言证据 | `reify inspect app.dll`、`reify check app.dll` |
+| 反汇编一个 IL 方法 | `reify lift --mode asm --func 'Demo.Program::Concat@0x1000' app.dll` |
+| 提升为 LowIR / SSAIR | `reify lift --mode lowir --func 'Demo.Program::Concat@0x1000' app.dll` |
+| 全镜像流式摘要 | `reify lift --mode lowir --no-structs --summary app.dll` |
+| 保存到 ssadb | `reify save --name demo-dll app.dll` |
 
-方法选择接受 `System.String::Concat` 形式或元数据 token。IL 操作数解析为 `#US` 字符串、方法/字段/类型 token 名称和分支标签。`managed --check` 统计方法体解码阶段的硬错误，例如 `il-unknown-opcode`、`il-truncated`、`il-branch-target` 和 `il-decode-error`。普通 `check` 不解码方法体。
-
-```sh
-reify managed --types --limit 20 mscorlib.dll
-reify managed --type System.String mscorlib.dll
-reify managed --method System.String::Concat mscorlib.dll
-reify managed --check mscorlib.dll
-```
-
-`lift --mode asm` 输出 IL 文本。提升时，普通操作生成 `il.<mnemonic>` 内建操作，分支和返回生成 LowIR 控制流指令。求值栈只在块内跟踪，异常处理区间不作为 SSA 边。托管方法可用 `--func` 或 `--address` 选择，不使用原生函数抽样或分批参数。
+- `check` 只验证 PE/CLI 头和元数据并填入 `Language` 报告，不解码方法体。
+- `lift` 使用标准的 `--func`、`--address`、`--size`、`--section`、`--workers`、`--batch-size`、`--fast`、`--summary` 与 `--no-structs`。`--address` 是映像虚拟地址（`ImageBase + RVA`），没有 RVA 或 token 专用入口。
+- 重载方法在 `Image.Symbols` 中写作 `Type::Method@0xRVA`；无重载时使用 `Type::Method`。未指定函数、地址或节时自动发现全部 IL 方法，并受默认 512 函数 / 512 KiB 扫描预算约束，超限时输出 `partial`。
+- CIL 提升只建模块内求值栈；异常处理区间只切分基本块，尚未生成 SSA 异常边。`#US` 字符串可在反汇编中显示，但通用 `strings --at <addr>` 模型不解码元数据堆。
+- `inspect --json` 报告元数据事实；方法表与函数符号由 `project` 和标准符号索引提供。
 
 ## lift
 
 直接读取文件时，`asm`、`lowir` 和 `ssair --no-structs` 默认可走流式路径。
 `--json`、`--callees`、结构体恢复和 `--mode source|all` 会改用非流式路径。
-只有流式路径处理 `--summary`。例如，查看原生文件的 SSAIR 计数：
+只有流式路径处理 `--summary`。例如，查看全镜像 SSAIR 计数：
 
 ```sh
 reify lift --mode ssair --no-structs --section "" --summary --fast app
 ```
 
-- **原生流式路径**：`--workers` 控制并行度，`--batch-size` 指定每批函数数。`--fast` 跳过跨过程预处理。`--summary` 让 LowIR 和 SSAIR 跳过正文渲染；汇编正文会被丢弃。
-- **原生非流式路径**：默认 `ssair` 需要结构体恢复。未指定函数、地址和节时，`reify.Lift` 的默认预算为 512 个函数和 512 KiB 代码。超预算时按地址分布抽样；`Status: partial` 不表示已解码全部函数。
-- **托管路径**：详见 [CLR 托管程序集](managed-clr.md)。不使用 `--workers`、`--batch-size` 或 `--fast`；`--summary` 也不隐藏正文。
+- **流式路径**：`--workers` 控制并行度，`--batch-size` 指定每批函数数。`--fast` 跳过跨过程预处理。`--summary` 让 LowIR 和 SSAIR 跳过正文渲染；汇编正文会被丢弃。
+- **非流式路径**：默认 `ssair` 需要结构体恢复。未指定函数、地址和节时，`reify.Lift` 的默认预算为 512 个函数和 512 KiB 代码。超预算时按地址分布抽样；`Status: partial` 不表示已解码全部函数。
+- **字节码产物**（如 `msil`）：同样走以上两条路径，使用相同的预算与并行参数，没有特例。
 
 ### asm
 
@@ -411,7 +406,7 @@ JSON 增加 `source` 字段。`source` 输出可编译 C，控制流用标签和
 
 `source` 经过 LowIR → YakSSA → `ssa2source/csource` 生成可编译 C；`--mode c` 是它的旧名称，仍被接受。寄存器放在一个全局结构体里，机器栈是一块字节缓冲区，控制流用标签和 `goto` 保留。输入带 DWARF 时，结构体定义、字段名、局部变量名和函数签名来自调试信息；此时结构体成员访问写成 `p->field`，栈槽写成命名局部变量。没有 DWARF 时只能保留地址和偏移，不能恢复名字。
 
-支持 `arch.All()` 的 13 种架构，以及 ELF、PE、COFF、Mach-O 四种容器。ELF 直接读取 `.debug_*`；PE 和 COFF 读取长名称表解析后的 `.debug_*`；Mach-O 读取 `__DWARF` 段。当前 `ld64.lld` 链接后不保留 DWARF，所以 Mach-O 目标文件可以恢复名字，链接后的 Mach-O 可执行文件只能保持行为。
+支持 `arch.All()` 的 25 种架构，以及 ELF、PE、COFF、Mach-O 四种容器。ELF 直接读取 `.debug_*`；PE 和 COFF 读取长名称表解析后的 `.debug_*`；Mach-O 读取 `__DWARF` 段。当前 `ld64.lld` 链接后不保留 DWARF，所以 Mach-O 目标文件可以恢复名字，链接后的 Mach-O 可执行文件只能保持行为。
 
 `--raw` 只输出 C 文本，不输出 `Scope`/`Region` 报告头，便于直接交给编译器：
 
@@ -469,12 +464,12 @@ common/yak/reify/scripts/lift-all.sh -o /tmp/hello-main -a "$main_addr" -s "$mai
 - COFF 对象：Target 来自机器字段；符号地址是节相对偏移加 loader 分配的节基址。
 - ar 归档：Target 取自首个可解析成员；每个成员各自占一段不重叠地址，节名加成员前缀（`a.o:.text`）。
 - MZ：OS 为 `dos`，架构为 8086，位数 16。COM 映像没有头部，`check`、`inspect` 与 `lift` 需要 `--format mz` 显式指定格式；自动检测无法区分裸机器码与普通二进制文件。
-- .NET 程序集：PE 目录项 14 命中时读取 CLI 头与 BSJB 元数据，`Kind` 为 `bytecode`。`inspect` 与 `check` 报告托管摘要，`managed` 查询类型、方法与 IL，`lift` 把 CIL 提升为结构化 LowIR 或 SSA。
+- .NET 程序集：PE 目录项 14 命中时读取 CLI 头与 BSJB 元数据，`Kind` 为 `bytecode`，`Target.Architecture` 为 `msil`，`Parser` 为 `msil`，`Language` 为 `dotnet`；PE loader 登记只读 `.dotnet.*` 映射节与标准 IL 函数符号。
 - 缺少入口字段时不输出 `entry_point`；这不表示文件没有入口。
 - 入口和节地址是映像地址，不是 ASLR 后的运行时地址。
-- `lift` 解释全部十三种注册架构。
-- 托管 PE 不经过架构解码器；`lift` 按 CLI 元数据提升 IL，`Target` 的架构只描述容器机器字段。
-- `ssair` 和 `source` 依赖 LowIR，因此也只对已实现解码器的架构有效。
+- `lift` 解释全部二十五种注册架构。
+- 托管 PE 由独立的 `msil` 架构 parser 解码 CIL；`Target.Bits`、OS、ABI 与 `Target.Machine` 仍保留容器事实，`Image.Sections` 保留原生节并增加 `.dotnet.*` 只读映射节。
+- `ssair` 和 `source` 依赖 LowIR，因此只对已实现解码器的架构有效。
 
 ## 返回码
 
@@ -499,7 +494,7 @@ export TMPDIR="$RUN/tmp"
 scripts/ssa-test.sh -count=1 ./common/yak/reify/...
 ```
 
-测试覆盖 ByteReader、Image/Artifact 校验、区域映射、六个格式 loader、Catalog 注册与分派、parser 目标校验、十三种架构解码、汇编渲染与 LowIR 提升，以及 CLI 的 lift 模式。
+测试覆盖 ByteReader、Image/Artifact 校验、区域映射、六个格式 loader、Catalog 注册与分派、parser 目标校验、二十五种架构解码、汇编渲染与 LowIR 提升、.NET 元数据与 CIL 提升，以及 CLI 的 lift 模式。
 
 ## 参考资料
 

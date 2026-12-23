@@ -30,6 +30,8 @@ path ── ByteReader ── Format ── Loader ── Artifact
 
 `Loader` 只认识容器，`Parser` 只认识指令集。语言层不解析头部、不解码指令，也不注册新的 `Format` 或 `Architecture`。
 
+原生制品没有证据时回退到 `c`；字节码产物（目前是 `msil`）不回退到 C，只接受实现了 `BytecodeSupport` 且 `SupportsBytecode() == true` 的语言层。`dotnet` 层用 `.dotnet.meta` / `.dotnet.cli` 节证据识别 .NET 程序集，详见 [.NET 程序集（PE / CIL）](dotnet.md)。
+
 每个原生产物都有语言。没有编译器证据时，默认语言是 `c`；它不增加任何覆盖，只表示“使用平台约定”。平台约定来自 `Architecture` 与 `OS` 的 profile：
 
 - 参数寄存器：SysV AMD64 为 `RDI, RSI, RDX, RCX, R8, R9`，Win64 为 `RCX, RDX, R8, R9`，AArch64 为 `X0..X7`。
@@ -42,23 +44,32 @@ path ── ByteReader ── Format ── Loader ── Artifact
 ```go
 type Language interface {
     Kind() core.Language
+    Strings() core.Strings
     Detect(*core.Artifact) *core.LanguageReport
     Recover(*core.Artifact) ([]symbol.Symbol, error)
+}
+
+type BytecodeSupport interface {
+    SupportsBytecode() bool
 }
 ```
 
 检测与恢复属于同一个所有者。拆成两个可独立注册的接口会产生“能识别但不能恢复”的标签，也会产生没有检测依据的恢复器。注册表按 `Kind()` 去重，每种语言一个实现：
 
 ```go
-var languages = []Language{c.C{}, golang.Golang{}, rust.Rust{}}
+var languages = []Language{
+    c.C{}, javascript.JavaScript{}, dotnet.DotNet{},
+    golang.Golang{}, rust.Rust{}, cppLayer{},
+}
 ```
 
-C 层始终以最低置信度命中，因此 `Inspect` 一定返回一个语言；未知的 kind 也回退到 C 层。置信度排序为 certain > likely > none。
+C 层始终以最低置信度命中，因此原生 `Inspect` 一定返回一个语言；未知的 kind 也回退到 C 层。字节码 `Inspect` 只遍历实现 `BytecodeSupport` 且声明支持的语言，无命中时 `Language` 保持 nil。置信度排序为 certain > likely > none。
 
 `Inspect` 在 `Catalog.OpenAs` 校验 Artifact 之后调用，位置见 [loader/catalog.go](../loader/catalog.go)。它先选置信度最高的检测结果，再调用该层的 `Recover`：
 
 - Go：`debug/buildinfo` 读版本；按 `.gopclntab`、`<segment>,__gopclntab` 定位函数表，PE 与外部链接场景回退 `.rdata`、`.data.rel.ro`；用 `debug/gosym` 恢复名字、入口和大小，再用 `ParseInstance` 生成展示名与 `Identity`。剥离 `.symtab` 后仍可用。
 - Rust：识别 v0（`_R`）与 legacy（`_ZN...17h...E`）；`Recover` 把符号表里的编码名改写为可读名，原始名保留在 `Symbol.Mangled`。剥离符号表的 Rust 产物没有名字可恢复，只保留 `.comment` 证据。
+- .NET：PE loader 在 `KindBytecode` 产物上放置只读 `.dotnet.meta` / `.dotnet.cli` 节；`dotnet` 层读取 COR20 头与 BSJB 元数据，报告 `CLR <runtime> / <metadata version>`、模块/程序集/类型/方法计数与限制，并为每个 IL 方法恢复 `Type::Method` 或 `Type::Method@0xRVA` 符号和 `Identity`。
 
 `Recover` 返回的符号按 `(名字, 地址)` 合并：
 
@@ -66,6 +77,15 @@ C 层始终以最低置信度命中，因此 `Inspect` 一定返回一个语言�
 - 其他情况：追加。同名不同地址的函数是两个函数体，不合并。
 
 一个 Go 镜像可以链接 Rust 代码。`Inspect` 在检测语言之外仍运行 Rust 命名，给这类符号可读名；这不改变检测出的语言，也不把 Rust ABI 应用到 Go 函数。
+
+## .NET 语言层
+
+`loader/language/dotnet` 实现 `Language` 与 `BytecodeSupport`，专属元数据模型在 `loader/internal/dotnetmeta`：
+
+- `Detect` 读取 `.dotnet.meta` 与 `.dotnet.cli` 节并校验 CLI 元数据大小。证据包括节名、CLI 运行时/flags/入口 token、元数据版本、模块名、程序集名/版本/公钥 token（存在时）以及 `types`/`methods`/`il_methods` 计数；解析诊断和当前限制写入 `Notes`。
+- `Recover` 只处理 `MethodDef` 中 RVA 非零且实现标志为 IL 的方法。名称与 PE loader 一致：同类型同方法名的重载写 `Type::Method@0xRVA`；`Identity.Package=命名空间`，`Identity.Receiver=声明类型全名`（含嵌套类），`Identity.Function=方法名`，`Identity.Generic = GenericArity > 0`。不提供 ABI 覆盖。
+- 混合模式映像在 `Notes` 中标注只提升 IL 方法；原生方法体不交给 `msil`。
+- 不注册 ABI 覆盖，函数保留平台调用约定。
 
 ## 符号模型
 
@@ -187,6 +207,7 @@ type Strings struct {
 | C（默认） | `nul-terminated` | `bytes` | 否 |
 | Go | `pointer-length` | `utf-8` | 否（Go 允许非法字节） |
 | Rust | `pointer-length` | `utf-8` | 是（`&str` 保证 UTF-8） |
+| .NET（占位模型） | `pointer-length` | `utf-8` | 否；`#US` 堆的 UTF-16LE 长度前缀字符串未接入通用模型 |
 
 `Language` 接口要求实现 `Strings() core.Strings`；`Inspect` 把该值写进 `LanguageReport.Strings`。解码统一调用 `Strings.Decode(artifact, address)`：
 
@@ -206,6 +227,7 @@ reify strings --at greeting bin/hello       # 也接受符号名
 限制：
 
 - 解码需要一个已知地址。语言层不做数据流分析，不会自动从调用参数反推出字符串描述符。
+- .NET 的 `#US` 用户字符串由 metadata token 定位，不是虚拟地址上的 `pointer-length` 值；`reify strings --at` 当前不能用该占位模型解码 .NET 用户字符串，但 `msil` 反汇编 `ldstr` 时会直接显示字符串。
 - 不应用重定位。PIE 产物的描述符指针在文件里常为 0，解码会报 `zero pointer; relocations are not applied`。非 PIE 的 Go/Rust 样例可直接解码；要支持 PIE，需要先在加载阶段应用重定位。
 
 ## 包结构
@@ -218,8 +240,10 @@ reify strings --at greeting bin/hello       # 也接受符号名
 | `loader/language/c` | 默认层：C 标签、C 字符串模型、无 ABI 覆盖 |
 | `loader/language/golang` | Go 检测、pclntab 恢复、goFuncSize、ABI 与字符串模型 |
 | `loader/language/rust` | Rust 检测、v0/legacy 解码器、恢复、字符串模型 |
+| `loader/language/dotnet` | .NET 检测、程序集/运行时报告、IL 符号与 `Identity` 恢复、占位字符串模型 |
+| `loader/language/javascript` | 嵌入运行时节检测（Bun/Node/Deno） |
 
-语言包都只依赖 `core` 与 `core/symbol`，父包按 `Kind()` 组装注册表。Go 的 pclntab 解析使用标准库 `debug/gosym`。
+语言包只依赖 `core`、`core/symbol`、共享的内部元数据包或标准库；父包按 `Kind()` 组装注册表。Go 的 pclntab 解析使用标准库 `debug/gosym`，.NET 元数据模型在 `loader/internal/dotnetmeta`。
 
 ## Rust 解码器
 
@@ -262,6 +286,10 @@ legacy 支持 `_ZN...17h<hash>E`，包含 `$...$` 转义；hash 必须有 16 个
 | 剥离的 Rust 产物 | 无法恢复函数名；实测 `rust (likely)`，只有 `.comment` 版本证据 |
 | Go 函数精确大小 | pclntab 只给到下一个入口；尾部填充剥离后与代码体一致，超过 64 字节的填充不剥离 |
 | 字符串值重建 | 部分实现：`strings --at` 按模型解码；不从参数自动反推地址 |
+| .NET PE（IL 方法） | 标准 loader + `msil` parser + `dotnet` 语言层；识别、符号恢复、反汇编、LowIR/SSA 提升通过 |
+| .NET 混合模式原生方法 | 保留容器节与机器字段；原生方法体未提升 |
+| .NET 跨块求值栈、异常处理边 | 未建模；异常区间只切分基本块 |
+| .NET `#US` 字符串解码 | `ldstr` 显示与 `#US` 读取已有单测；通用 `strings --at` 不解码元数据堆 |
 
 Go 接口调用的实测形态（`main.total`，`go_interface.go`）：
 

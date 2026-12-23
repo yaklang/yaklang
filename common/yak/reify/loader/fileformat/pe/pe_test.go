@@ -7,9 +7,10 @@ import (
 	"encoding/binary"
 	"testing"
 
-	"github.com/yaklang/yaklang/common/yak/reify/clr"
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	sym "github.com/yaklang/yaklang/common/yak/reify/core/symbol"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/internal/dotnetmeta"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/language"
 )
 
 func writeValue(t *testing.T, buffer *bytes.Buffer, value any) {
@@ -319,65 +320,75 @@ func TestLoadParsesManagedAssembly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() { _ = artifact.Close() }()
 	if artifact.Kind != core.KindBytecode {
 		t.Fatalf("kind = %s, want bytecode", artifact.Kind)
 	}
-	managed := artifact.Managed
-	if managed == nil {
-		t.Fatal("managed metadata not attached")
+	if artifact.Target.Architecture != core.ArchMSIL || artifact.Target.Bits != 64 {
+		t.Fatalf("target = %+v, want 64-bit msil", artifact.Target)
 	}
-	if managed.Runtime != ".NET" || managed.RuntimeVersion != "2.5" || managed.MetadataVersion != "v4.0.30319" {
-		t.Fatalf("runtime = %q/%q/%q", managed.Runtime, managed.RuntimeVersion, managed.MetadataVersion)
+	if artifact.Target.Machine != "0x8664" {
+		t.Fatalf("container machine = %q, want preserved 0x8664", artifact.Target.Machine)
 	}
-	if managed.EntryPoint != "static void Program::Main()" {
-		t.Fatalf("entry point = %q", managed.EntryPoint)
+	if artifact.Image.Entry == nil || *artifact.Image.Entry != 0x140001000 {
+		t.Fatalf("entry point = %v, want the IL method address", artifact.Image.Entry)
 	}
-	summary := managed.Summary()
-	if summary.Types != 1 || summary.Methods != 1 || summary.ILMethods != 1 {
-		t.Fatalf("summary = %+v", summary)
+	var mainSymbol *sym.Symbol
+	for index := range artifact.Image.Symbols {
+		candidate := &artifact.Image.Symbols[index]
+		if candidate.Source == sym.SourceDotNetMeta && candidate.Name == "Program::Main" {
+			mainSymbol = candidate
+			break
+		}
 	}
-	typ := managed.TypeByFullName("Program")
-	if typ == nil || len(typ.Methods) != 1 {
-		t.Fatalf("Program type = %+v", typ)
+	if mainSymbol == nil {
+		t.Fatalf("IL method symbol not recovered: %+v", artifact.Image.Symbols)
 	}
-	method := managed.MethodByToken(0x06000001)
-	if method == nil || method.Name != "Main" {
-		t.Fatalf("Main method = %+v", method)
+	if mainSymbol.Address != 0x140001000 || mainSymbol.Size != 2 || mainSymbol.Kind != sym.SymbolFunction {
+		t.Fatalf("main symbol = %+v", mainSymbol)
 	}
-
-	session, err := clr.NewSession(artifact)
-	if err != nil {
-		t.Fatal(err)
+	if len(artifact.Hints.FunctionStarts) == 0 || artifact.Hints.FunctionStarts[0] != 0x140001000 {
+		t.Fatalf("function starts = %#x", artifact.Hints.FunctionStarts)
 	}
-	body, diagnostics, err := session.DecodeMethod(method)
-	if err != nil {
-		t.Fatal(err)
+	for _, name := range []string{".dotnet.meta", ".dotnet.cli", ".dotnet.pe"} {
+		found := false
+		for _, section := range artifact.Image.Sections {
+			if section.Name == name {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("missing read-only section %s: %+v", name, artifact.Image.Sections)
+		}
 	}
-	if len(diagnostics) != 0 {
-		t.Fatalf("decode diagnostics = %+v", diagnostics)
+	metaSection, ok := artifact.Image.SectionAt(dotnetmeta.MetaBaseAddr)
+	if !ok || metaSection.Name != ".dotnet.meta" {
+		t.Fatalf("metadata view = %+v, want .dotnet.meta", metaSection)
 	}
-	if len(body.Instructions) != 1 || body.Instructions[0].Name != "ret" {
-		t.Fatalf("body = %+v", body)
+	report := language.Inspect(artifact)
+	if report == nil || report.Language != core.LanguageDotNet {
+		t.Fatalf("language report = %+v", report)
 	}
-	ir, diagnostics, err := session.LowIR(nil)
-	if err != nil {
-		t.Fatal(err)
+	if report.Runtime != "CLR 2.5 / v4.0.30319" {
+		t.Fatalf("runtime = %q", report.Runtime)
 	}
-	if len(diagnostics) != 0 {
-		t.Fatalf("LowIR diagnostics = %+v", diagnostics)
+	if len(report.EvidenceOf("section")) < 2 || len(report.EvidenceOf("metadata")) == 0 {
+		t.Fatalf("evidence missing metadata facts: %+v", report.Evidence)
 	}
-	if len(ir.Functions) != 1 || len(ir.Functions[0].Blocks) != 1 {
-		t.Fatalf("LowIR = %+v", ir)
+	if len(artifact.Image.Symbols) == 0 || artifact.Image.Symbols[0].Identity == nil {
+		t.Fatalf("symbol identity not recovered: %+v", artifact.Image.Symbols)
 	}
-	if kind := ir.Functions[0].Blocks[0].Instructions[0].Kind; kind != core.OpReturn {
-		t.Fatalf("instruction = %s, want return", kind)
+	identity := artifact.Image.Symbols[0].Identity
+	if identity.Function != "Main" || identity.Receiver != "Program" {
+		t.Fatalf("identity = %+v", identity)
 	}
 
 	checked, err := (Loader{}).Check(newReader(t, raw))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if checked.Kind != core.KindBytecode || checked.Managed == nil || checked.Managed.Types != 1 {
+	if checked.Kind != core.KindBytecode || checked.Target.Architecture != core.ArchMSIL {
 		t.Fatalf("check = %+v", checked)
 	}
 }

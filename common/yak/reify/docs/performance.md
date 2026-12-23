@@ -1,171 +1,89 @@
-# 大二进制性能与算法
+# Reify 性能优化与测试方案
 
-本文记录大二进制解析/提升的实测瓶颈、已采用的算法和未采用的方案。
-测量日期：2026-12-06（CST，+08:00）。基线：`origin/main 4f53710aa3`。
+本文记录当前实现的主要性能优化点、后续改动必须保持的性能约束，以及性能回归的验证和测量方案。性能结论必须来自相同条件下的实测数据，并同时记录正确性结果。
 
-> **历史基准。** 下文的“原实现”和“新实现”指测量时的版本，并非当前分支与 `main` 的净差异。
-> 当前命令行默认的 `ssair` 会恢复结构体，`source` 也不走流式路径，两者都不处理 `--summary`。
-> 原生文件要获得流式 SSAIR 摘要，需加 `--no-structs`。详见[命令行的提升路径](cli.md#lift)。
+## 1. 当前优化点
 
-## 1. 结论
+### 1.1 返回块复制
 
-大二进制的主要问题不是解码，而是提升阶段的算法复杂度。
+`lowir2ssa/pass.DuplicateReturnBlocks`（`core/lowir2ssa/pass/taildup.go`）在缺少 Phi 时把共享返回块复制到每个前驱，避免最后一个寄存器写覆盖分支结果。
 
-- 返回块复制原来是 O(块数 × 返回块数)。`opencode2`（242 MB）的
-  SSA 提升超过 1200 秒仍未结束，属于实际卡死。
-- 改为前驱索引 + FIFO worklist 后，同一输入 17.6 秒完成。
-- `--summary` 只需要计数和诊断，不再渲染 LowIR/SSAIR/source 正文。
-- PE 语料 69 次运行、Linux 15 个目标 ssair 全部 0 失败，计数与基线一致。
+当前实现先建立 `BlockID -> 前驱` 索引，再把返回块放入 FIFO worklist；复制产生的新返回块继续入队，最后一次性压缩块切片。复杂度为 `O(B + J)`，`B` 是块数，`J` 是无条件跳转边数；实现不再为每个返回块重扫全部块。变换属于 tail duplication，算法参考 LLVM `TailDuplication` 与 Leopoldseder et al. 的 DBDS（CGO 2018）。
 
-## 2. 返回块复制
+### 1.2 LowIR 与 SSA 数据访问
 
-### 2.1 原实现
+- 常量折叠维护一次构建、可复用的 use 列表，避免每轮扫描重新分配。
+- LowIR2SSA 按稠密 ID 索引值和结构内存键，避免在大函数中线性查找。
+- 别名、次级操作索引和内存读写集合按需构建；同一函数的 ABI 寄存器别名只解析一次。
+- SSA 转换复用机器类型和整数类型，常量直接携带已知机器类型；地址分析结果在 SSA load 间复用。
+- 栈 canary 与栈帧 pass 直接修改指令切片，避免复制整套 LowIR 函数。
+- 边界发现和 cross-reference 扫描接收调用方上下文，在函数之间取消已无用的扫描。
 
-`lowir2ssa/pass.DuplicateReturnBlocks` 在缺少 Phi 时把共享返回块复制到
-每个前驱。原实现每次处理一个返回块都重新扫描全部块，复制后从切片删除
-该块，再从第一个块重新开始：
+### 1.3 解码、提升与缓冲复用
 
-```text
-for {
-  for each block {
-    if return epilogue {
-      preds = scan all blocks for jumps to block
-      copy epilogue into each pred
-      remove block
-      restart
-    }
-  }
-}
-```
+- x86/x86_64 解码与提升在区域大小约束下复用解码缓冲、提升缓冲和块内指令存储，避免每个块或每个请求重新分配大切片。
+- 文本渲染以外的路径不构造临时文本；`--summary` 跳过 LowIR/SSAIR 正文格式化，但保留函数、块、指令、值和诊断计数。
+- `--fast` 跳过跨过程预处理；需要完整预处理时不能与 `--fast` 结果比较性能或计数。
 
-每个返回块都要 `O(B)` 扫描，删除还会移动切片；最坏复杂度
-`O(B × E)`，`B` 是块数，`E` 是返回块数。
+### 1.4 流式批处理与内存
 
-### 2.2 新实现
+- 直接读取文件时，`asm`、`lowir` 与 `ssair --no-structs` 可走流式路径。`--workers` 控制并行度，`--batch-size` 控制每批函数数；SSA 默认批大小为 16。
+- 流式 SSA 预取有界；LowIR 准备与 SSAIR 构造按批流水线执行，摘要构造在批内复用指令列表，并在批边界限制前瞻范围。
+- 默认 `ssair` 需要结构体恢复，`source`、`--json`、`--callees` 使用非流式路径。未指定函数、地址或节时，`reify.Lift` 的默认预算为 512 个函数和 512 KiB 代码；超限输出 `partial`，不表示全镜像已解码。
+- 不修改默认 GC 参数。需要限制内存时由调用方设置 `GOGC`、`GOMEMLIMIT` 或调整批大小，并记录设置。
 
-一次建立 `BlockID -> 前驱` 索引，把所有返回块放入 FIFO。复制后把新的
-返回块加入队列，最后一次性压缩块切片。复杂度 `O(B + J)`，`J` 是
-无条件跳转边数；复制指令本身的成本单独计算。
+## 2. 性能要求
 
-实现位置：`common/yak/reify/core/lowir2ssa/pass/taildup.go`。
+### 2.1 正确性优先
 
-### 2.3 为什么需要返回块复制
+- 性能改动不得通过跳过解码、减少诊断或删除 pass 来降低耗时。
+- 相同输入、预算和参数下，函数、块、指令、值与诊断计数必须一致；文本输出和诊断内容必须保持既有语义。
+- `--summary` 计数必须与完整输出一致；流式与非流式路径在相同区域上必须等价。
+- 不确定的优化不进入默认路径；需要显式开关的实验不得改变默认行为。
 
-YakSSA 转换在普通汇合点不为每个寄存器建 Phi；共享返回块里的寄存器写
-必须在每个前驱可见。复制返回块保持线性顺序语义，避免最后一个写覆盖
-分支结果。该变换属于 tail duplication / return block duplication。
+### 2.2 算法与数据量边界
 
-参考：
+- 避免按返回块、前驱、函数或批次重复全量扫描；新增索引必须一次构建并复用。
+- 流式路径的内存占用随批大小和预取窗口增长，不随输入文件或函数总数增长。
+- 缓存必须有明确上限和生命周期；不得把整幅映像、全部函数或全部 SSA 值放进进程级缓存。
+- 并行任务不得共享可变状态；上下文取消必须传递到边界发现、解码、提升和渲染循环。
 
-- LLVM `TailDuplication` pass：
-  https://github.com/llvm/llvm-project/blob/main/llvm/lib/CodeGen/TailDuplication.cpp
-- Leopoldseder et al., "Dominance-Based Duplication Simulation (DBDS):
-  Code Duplication to Enable Compiler Optimizations", CGO 2018：
-  https://research.jku.at/en/publications/dominance-based-duplication-simulation-dbds-code-duplication-to-e/
+### 2.3 可重复性与门禁
 
-## 3. 摘要模式
+- 性能基线必须使用同一机器、同一 Go 版本、同一构建模式、同一输入和同一参数。
+- 对比双方使用相同预算；`partial` 结果不能冒充全量结果，不同模式或不同预算的数据不能直接比较。
+- 以 CPU 时间中位数为主，墙钟时间为辅，同时记录峰值 RSS。任一输入出现错误退出或非空 stderr 时，该轮无效。
+- CPU 时间中位数不得回退；以降低内存为目标的改动必须明确报告 RSS 降幅以及 CPU 取舍。不能只看总指令数或单一聚合值。
+- 测量期间不留下后台重任务；构建缓存和临时目录与扫描输出分开，放在本地快速磁盘上。
 
-`reify lift --summary` 以前仍会格式化每条 LowIR/SSAIR/source 指令，然后
-写入 `io.Discard`。新增 `SkipText` 后只做转换和计数：
+## 3. 测试方案
 
-- LowIR：跳过 `lowirtext.FormatHeaderTo` / `FormatFunctionTo`。
-- SSAIR/source：跳过 `ssairtext.FormatTo` / `ssa2source.RenderFunctionTo`。
-- 函数数、块数、指令数、值数和诊断数与完整输出一致。
+### 3.1 正确性测试
 
-`--batch-size` 暴露流式批大小，便于在内存和并行度之间取舍。
-SSA/source 的默认批大小从 64 降到 16：大项目同时减少在途批数和峰值
-RSS，小项目没有可见开销。
-
-## 4. 实测
-
-所有数字为单次运行，机器 32 核、31 GiB，缓存位于 `/mnt/work`。
-`--summary --fast` 表示跳过跨过程预处理。
-
-| 目标 | 模式 | 改前 | 改后 | 说明 |
-| --- | --- | ---: | ---: | --- |
-| opencode2 512 KiB 区域 | ssair | 6.15 s | 0.46 s | 同一函数，仅返回块复制变化 |
-| opencode2 242 MB | ssair | >1200 s 超时 | 17.6 s | `--summary --fast`；RSS 6.8 GiB |
-| opencode2 242 MB | source | 未测 | 14.8 s | `--summary --fast`；RSS 5.8 GiB |
-| opencode2 242 MB | lowir | 14.5 s | 7.7 s | `--summary --fast`；RSS 7.6→5.4 GiB |
-| msedge.dll 368 MB | lowir | 204.3 s | 176.6 s | `--summary --fast`；RSS 1,596→1,392 MiB |
-| msedge.dll 368 MB | ssair | 未测 | 289.6 s | `--summary --fast`；RSS 1,532 MiB |
-| c-index-test | ssair | 98.9 s | 90.3 s | 同一机器、`--summary` 无 `--fast` |
-| reify-self | ssair | 281.9 s | 154.7 s | 旧报告对照，`--summary` |
-| node | ssair | 107.7 s | 67.9 s | 旧报告对照，`--summary` |
-| rex | ssair | 113.9 s | 46.6 s | 旧报告对照，`--summary` |
-
-`opencode2 save --fast` 现在可以完成：591.2 秒、峰值 7,006 MiB、
-数据库 2.7 GB、4,991 个函数、10,178,258 个值。
-
-### 4.1 峰值内存
-
-`opencode2` ssair（默认批 16）的 `GODEBUG=gctrace=1` 显示：
-GC 目标峰值 6,400 MiB，GC 后存活堆峰值约 2,628 MiB，进程 RSS 约
-5,900 MiB。峰值主要来自 GC 目标，不是泄漏；运行结束后的 in-use
-堆只有约 18 MiB。
-
-可选参数：
-
-| 参数 | 墙钟 | 峰值 RSS | 说明 |
-| --- | ---: | ---: | --- |
-| 默认 | 15.3 s | 5,923 MiB | GOGC=100 |
-| `GOGC=50` | 17.2 s | 5,065 MiB | 更多 GC |
-| `GOMEMLIMIT=4GiB` | 28.8 s | 4,127 MiB | GC CPU 明显上升 |
-| `GOMEMLIMIT=3GiB` | 85.0 s | 3,985 MiB | 接近抖动 |
-
-因此不设置默认内存上限；批大小 16 是吞吐与内存的默认折中。
-
-PE 语料（17 个文件，含 3 个托管程序）
-`scan-pe-clr.sh` 69 次运行，0 失败；69 次运行的
-Functions/Instructions/Diagnostics 与改前逐项一致。
-
-Linux 代表性语料 15 个目标 ssair 全部 0 失败。
-
-## 5. 评估过但未采用的方案
-
-### 5.1 Braun 的按需 SSA 构造
-
-Braun et al., "Simple and Efficient Construction of Static Single Assignment
-Form", CC 2013：
-https://publikationen.bibliothek.kit.edu/en/1000038481
-
-该算法不先建支配树，按需求值并在需要时插入 incomplete phi。当前实现使用
-Cytron 的支配边界构造。修复返回块复制后，512 KiB 函数的 SSA 时间从
-6.15 秒降到 0.46 秒，profile 主要落在 GC，而不是支配树；重写 SSA 构造
-没有可证明的收益，因此未改。
-
-### 5.2 Superset disassembly
-
-Bauman et al., "Superset Disassembly: Statically Rewriting x86 Binaries
-Without Heuristics", NDSS 2018：
-https://www.ndss-symposium.org/wp-content/uploads/2018/02/ndss2018_05A-4_Bauman_paper.pdf
-
-当前线性扫描在剥离 Mach-O 上受函数起始表限制。Superset 方案可以覆盖
-更多代码，但会产生大量伪函数和数据区误判，需要先解决边界评分。
-本次不改边界发现。
-
-### 5.3 GC 参数
-
-`GOGC=400` 在 c-index-test 上把 42.2 秒降到 25.3 秒，但峰值 RSS 从
-465 MiB 升到 1,044 MiB。默认不修改 GC 参数；需要吞吐时由调用方设置
-`GOGC` 或 `GOMEMLIMIT`。
-
-## 6. 历史测量命令
-
-以下保留当时的参数。将 `REIFY` 指向当时的可执行文件，`OPENCODE` 和 `MSEDGE` 分别指向对应样本。
-当前版本的 `--summary` 生效条件见文首；直接换用当前版本不构成同条件复测。
+1. 对修改的包运行单元测试；覆盖新增优化分支、边界输入和错误诊断。
+2. 运行仓库 SSA 测试入口：
 
 ```sh
-"$REIFY" lift --mode ssair --section "" --summary --fast "$OPENCODE"
-"$REIFY" lift --mode lowir --section "" --summary --fast "$MSEDGE"
-"$REIFY" save --name reify-opencode2-opt3 --fast "$OPENCODE"
+scripts/ssa-test.sh -count=1 ./common/yak/reify/...
 ```
 
-## 7. 其他参考
+3. 对比同一区域的流式与非流式计数；对比 `--summary` 与完整文本输出中的函数、块、指令、值、诊断计数。
+4. 对比 `--workers 1` 与多 worker、不同 `--batch-size` 的输出和诊断；重复运行确认无数据竞争和顺序差异。
+5. 对典型项目运行 `reify save` 与 `reify project`，检查函数数量、SSA 行数、诊断和数据库可读回。
+6. 与 `main` 基线分别运行同一组正确性用例；基线既有失败必须提供对照证据，不能算作本次回归。
 
-- Cytron et al., "Efficiently Computing Static Single Assignment Form and the
-  Control Dependence Graph", TOPLAS 1991：
-  https://doi.org/10.1145/115372.115320
-- Andriesse et al., "An In-Depth Analysis of Disassembly on Full-Scale
-  x86/x64 Binaries", USENIX Security 2016：
-  https://www.usenix.org/conference/usenixsecurity16/technical-sessions/presentation/andriesse
+### 3.2 性能基准
+
+1. 固定语料并记录每个输入的 SHA-256、大小、格式和架构；覆盖多种大二进制和本次改动相关模式。小样例只作功能检查，不能代表性能结论。
+2. 构建对比二进制到不同路径并分别记录提交 SHA；例如把 `reify` 构建到 `$RUN/base-reify` 和 `$RUN/candidate-reify`。
+3. 根据目标模式选择同一命令。全镜像流式 SSAIR 摘要示例：
+
+```sh
+"$REIFY" lift --mode ssair --no-structs --section "" --summary --fast "$INPUT" > /dev/null
+"$REIFY" lift --mode lowir --no-structs --section "" --summary --fast "$INPUT" > /dev/null
+```
+
+4. 首次运行可作为预热丢弃；正式测量至少 3 轮，基线与候选按相反顺序交替运行，减少温度和负载漂移。
+5. 用能记录子进程 CPU 时间、墙钟时间和峰值 RSS 的工具测量每次运行，例如 Python `os.wait4` 或等效工具；保留退出码和 stderr。不要使用系统的 `time` 内置命令代替 CPU/内存统计。
+6. 每条样本输出一行原始结果：输入、版本、轮次、退出码、user+sys CPU 时间、墙钟时间、峰值 RSS。按输入分别计算中位数，再报告总和或几何平均；不要删除慢样本或只展示平均值。
+7. 报告必须包含：比较的提交、输入列表及哈希、Go 版本、机器信息、完整命令和参数、原始结果文件路径、中位数以及失败或回退的样本。没有同条件数据时写“未验证”。

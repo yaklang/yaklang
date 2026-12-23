@@ -558,14 +558,6 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	if err != nil {
 		return nil, err
 	}
-	if artifact.Managed != nil {
-		managed, err := liftManaged(ctx, artifact, settings)
-		if err != nil {
-			_ = artifact.Close()
-			return nil, err
-		}
-		return managed, nil
-	}
 	result := &Result{Mode: settings.Mode, Artifact: artifact, Parser: ParserInfo(artifact)}
 	plan := buildExecutionPlan(settings, false, false)
 	result.Plan = &plan
@@ -905,6 +897,9 @@ func WriteLanguage(w io.Writer, report *core.LanguageReport) {
 			termination = "nul-terminated"
 		}
 		fmt.Fprintf(w, "Strings: %s (%s, %s)\n", model.Layout, model.Encoding, termination)
+	}
+	for _, note := range report.Notes {
+		fmt.Fprintf(w, "Language note: %s\n", note)
 	}
 }
 
