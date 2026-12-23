@@ -466,6 +466,8 @@ func (b *singleFileBuilder) visitJumpExpression(raw kotlinparser.IJumpExpression
 	case jump.CONTINUE() != nil || jump.CONTINUE_AT() != nil:
 		b.Continue()
 	case jump.THROW() != nil && jump.Expression() != nil:
-		b.VisitExpression(jump.Expression())
+		if exception := b.VisitExpression(jump.Expression()); !utils.IsNil(exception) {
+			b.EmitTerminatingPanic(exception)
+		}
 	}
 }
