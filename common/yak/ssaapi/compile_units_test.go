@@ -561,13 +561,17 @@ func TestCompileUnitSplitCycleDeclarations(t *testing.T) {
 	require.Len(t, plan.Order, 1)
 	batches := buildCompileUnitExecutionBatches(plan.Order, 1, 1)
 	require.Len(t, batches, 4)
-	builder := LanguageBuilderCreater[ssaconfig.SCALA]()
+	scalaCreate, ok := BuilderCreatorFor(ssaconfig.SCALA)
+	require.True(t, ok)
+	builder := scalaCreate()
 	deps := splitCycleDeclarations(builder, plan, batches)
 	require.Len(t, deps, 1)
 	require.Len(t, deps[0], 1)
 	require.Equal(t, []string{files[0]}, deps[0][0].Files)
 	require.Empty(t, splitCycleDeclarations(builder, plan, []compileUnitExecutionBatch{buildSingleBatch(plan.Order)}))
-	require.Empty(t, splitCycleDeclarations(LanguageBuilderCreater[ssaconfig.JAVA](), plan, batches))
+	javaCreate, ok := BuilderCreatorFor(ssaconfig.JAVA)
+	require.True(t, ok)
+	require.Empty(t, splitCycleDeclarations(javaCreate(), plan, batches))
 }
 
 func TestCompileUnitGoRootAndNestedModules(t *testing.T) {
