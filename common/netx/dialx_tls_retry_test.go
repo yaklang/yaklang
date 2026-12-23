@@ -1,6 +1,7 @@
 package netx
 
 import (
+	"crypto/tls"
 	"io"
 	"net"
 	"strings"
@@ -82,6 +83,15 @@ func TestBuildTLSRetryCandidates(t *testing.T) {
 	require.Len(t, candidates, 1)
 	require.Equal(t, "tls12-only", candidates[0].name)
 
+	profile, err := GetClientHelloProfile(DefaultTLSFingerprint)
+	require.NoError(t, err)
+	candidates = buildTLSRetryCandidates("example.com:443", config, tlsConfig, "example.com", nil, profile, tlsErrorKindVersion, "version suggestion")
+	require.Len(t, candidates, 2)
+	require.Equal(t, "native-client-hello", candidates[0].name)
+	require.Nil(t, candidates[0].spec)
+	require.Nil(t, candidates[0].profile)
+	require.Equal(t, "tls12-only", candidates[1].name)
+
 	config.ShouldOverrideSNI = true
 	candidates = buildTLSRetryCandidates("example.com:443", config, tlsConfig, "bad.example", nil, nil, tlsErrorKindSNI, "sni suggestion")
 	require.Empty(t, candidates)
@@ -117,6 +127,55 @@ func TestDialXTLSRetryChromeFallbackSuccess(t *testing.T) {
 	require.Equal(t, "ok", string(buf))
 	require.GreaterOrEqual(t, trace.TLSRetryCount, 1)
 	require.Contains(t, strings.Join(trace.TLSRetryTips, "\n"), "Chrome TLS 指纹重试")
+}
+
+func TestDialXTLSRetryVersionFingerprintFallsBackToNativeTLS(t *testing.T) {
+	ca, key, err := tlsutils.GenerateSelfSignedCertKey("127.0.0.1", []net.IP{net.ParseIP("127.0.0.1")}, []string{"localhost"})
+	require.NoError(t, err)
+	certPEM, keyPEM, err := tlsutils.SignServerCrtNKey(ca, key)
+	require.NoError(t, err)
+	cert, err := tls.X509KeyPair(certPEM, keyPEM)
+	require.NoError(t, err)
+
+	serverTLSConfig := &tls.Config{
+		MinVersion:   tls.VersionTLS10,
+		MaxVersion:   tls.VersionTLS10,
+		Certificates: []tls.Certificate{cert},
+		CipherSuites: []uint16{
+			tls.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA,
+			tls.TLS_RSA_WITH_AES_128_CBC_SHA,
+		},
+	}
+
+	addr, closeServer := startTLSRetryTestServer(t, func(_ int32, conn net.Conn) {
+		tlsConn := tls.Server(conn, serverTLSConfig)
+		if err := tlsConn.Handshake(); err != nil {
+			_ = conn.Close()
+			return
+		}
+		_, _ = tlsConn.Write([]byte("ok"))
+		_ = tlsConn.Close()
+	})
+	defer closeServer()
+
+	trace := NewDialXTraceInfo()
+	conn, err := DialX(
+		addr,
+		DialX_WithTLS(true),
+		DialX_WithTLSFingerprint(DefaultTLSFingerprint),
+		DialX_WithDialTraceInfo(trace),
+		DialX_WithTimeout(2*time.Second),
+		DialX_WithTLSTimeout(2*time.Second),
+	)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	buf := make([]byte, 2)
+	_, err = io.ReadFull(conn, buf)
+	require.NoError(t, err)
+	require.Equal(t, "ok", string(buf))
+	require.GreaterOrEqual(t, trace.TLSRetryCount, 1)
+	require.Contains(t, strings.Join(trace.TLSRetryTips, "\n"), "关闭 TLS 指纹并回退原生握手")
 }
 
 func TestDialXTLSRetryNotTLSNoRetry(t *testing.T) {
