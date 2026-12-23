@@ -86,11 +86,7 @@ func TestFunctionCallActionResponseProjectsToMatchedHistory(t *testing.T) {
 			// Both provider formats must receive the original schema number,
 			// even when it cannot be represented exactly by float64.
 			require.Contains(t, string(body), `"const":9007199254740993`)
-			if tc.responses || strings.Contains(strings.ToLower(tc.model), "qwen") {
-				require.NotContains(t, string(body), `"cache_control"`)
-			} else {
-				require.Contains(t, string(body), `"cache_control":{"type":"ephemeral"}`)
-			}
+			require.NotContains(t, string(body), `"cache_control"`)
 			if tc.responses {
 				var request struct {
 					Input []map[string]any `json:"input"`

@@ -18,10 +18,13 @@ import (
 	"github.com/yaklang/yaklang/common/utils/lowhttp/poc"
 )
 
-func TestQwenImplicitCachePreservesTextAndCallerMessages(t *testing.T) {
+func TestDefaultImplicitCachePreservesTextAndExplicitWhitelist(t *testing.T) {
 	ResetForTest()
 	restoreThreshold := SetMinCachableUserSegmentBytesForTest(0)
 	t.Cleanup(restoreThreshold)
+	restoreExplicit := explicitCacheControlModels
+	explicitCacheControlModels = nil
+	t.Cleanup(func() { explicitCacheControlModels = restoreExplicit })
 	prompt := CreateTemplate("<|PROMPT_SECTION_high-static|>stable<|PROMPT_SECTION_END_high-static|>" +
 		"<|AI_CACHE_FROZEN_semi-dynamic|>frozen<|AI_CACHE_FROZEN_END_semi-dynamic|>" +
 		"<|PROMPT_SECTION_dynamic_n1|>question<|PROMPT_SECTION_dynamic_END_n1|>")
@@ -39,8 +42,22 @@ func TestQwenImplicitCachePreservesTextAndCallerMessages(t *testing.T) {
 	require.NotContains(t, string(encoded), "cache_control")
 	encoded, err = json.Marshal(deepseek.Messages)
 	require.NoError(t, err)
+	require.NotContains(t, string(encoded), "cache_control", "default policy must use implicit cache for every model")
+
+	// Explicit cache_control is opt-in: only whitelisted models keep it.
+	explicitCacheControlModels = []string{"deepseek-v4.1-flash"}
+	explicitDeepseek := ProjectAndObserve("deepseek-v4.1-flash", prompt)
+	encoded, err = json.Marshal(explicitDeepseek.Messages)
+	require.NoError(t, err)
 	require.Contains(t, string(encoded), "cache_control")
+	qwenWithWhitelist := ProjectAndObserve("Qwen/qwen3.8-flash", prompt)
+	encoded, err = json.Marshal(qwenWithWhitelist.Messages)
+	require.NoError(t, err)
+	require.NotContains(t, string(encoded), "cache_control")
+
 	split := Split("<|PROMPT_SECTION_high-static|>short<|PROMPT_SECTION_END_high-static|>")
+	require.NotContains(t, strings.Join(buildAdvices(&HitReport{Model: "other-model"}, split), "\n"), "high_static_too_short")
+	explicitCacheControlModels = []string{"other-model"}
 	require.Contains(t, strings.Join(buildAdvices(&HitReport{Model: "other-model"}, split), "\n"), "high_static_too_short")
 	require.NotContains(t, strings.Join(buildAdvices(&HitReport{Model: "qwen3.8-flash"}, split), "\n"), "high_static_too_short")
 
