@@ -107,7 +107,28 @@ func (b *singleFileBuilder) visitClassStmt(stmt pythonparser.IStmtContext, bluep
 	if simpleStmt := stmtCtx.Simple_stmt(); simpleStmt != nil {
 		b.visitClassSimpleStmt(simpleStmt, blueprint)
 	} else if compoundStmt := stmtCtx.Compound_stmt(); compoundStmt != nil {
-		if classOrFuncDef, ok := compoundStmt.(*pythonparser.Class_or_func_def_stmtContext); ok {
+		if branch, ok := compoundStmt.(*pythonparser.If_stmtContext); ok {
+			// A class can define methods conditionally on the runtime version.
+			// Collect declarations from each arm without making assignments
+			// inside an unknown branch unconditional class constants.
+			visit := func(suite pythonparser.ISuiteContext) {
+				if suite == nil {
+					return
+				}
+				for _, child := range suite.AllStmt() {
+					if child.Compound_stmt() != nil {
+						b.visitClassStmt(child, blueprint)
+					}
+				}
+			}
+			visit(branch.Suite())
+			for _, clause := range branch.AllElif_clause() {
+				visit(clause.Suite())
+			}
+			if clause := branch.Else_clause(); clause != nil {
+				visit(clause.Suite())
+			}
+		} else if classOrFuncDef, ok := compoundStmt.(*pythonparser.Class_or_func_def_stmtContext); ok {
 			if funcdef := classOrFuncDef.Funcdef(); funcdef != nil {
 				if funcdefCtx, ok := funcdef.(*pythonparser.FuncdefContext); ok {
 					modifier := b.extractMethodModifier(classOrFuncDef)
@@ -241,6 +262,7 @@ func (b *singleFileBuilder) visitClassMethodWithModifier(funcdef *pythonparser.F
 	if nameCtx == nil {
 		return
 	}
+	defer b.SetRange(funcdef)()
 	methodName := nameCtx.GetText()
 
 	funcName := blueprint.Name + "_" + methodName
