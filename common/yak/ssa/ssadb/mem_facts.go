@@ -13,19 +13,26 @@ const (
 	// change in a way that requires recompilation. Programs without this
 	// version (or with an older one) are reported as uncovered instead of
 	// silently returning empty analysis results.
-	MemFactsSchemaVersion = 1
+	//
+	// Version 2 reads the versioned v2 tables (ir_mem_objects_v2, ir_mem_ops_v2,
+	// ir_alias_edges_v2), which are created empty; legacy v1 rows are not
+	// migrated and programs carrying version 1 must be recompiled.
+	MemFactsSchemaVersion = 2
 
-	uxIrMemObjectsProgObj  = "ux_ir_mem_objects_prog_obj"
-	idxIrMemObjectsKind    = "idx_ir_mem_objects_prog_kind"
-	idxIrMemObjectsFunc    = "idx_ir_mem_objects_prog_func"
-	uxIrMemOpsProgSiteOrd  = "ux_ir_mem_ops_prog_site_ord"
-	idxIrMemOpsKind        = "idx_ir_mem_ops_prog_kind"
-	idxIrMemOpsTarget      = "idx_ir_mem_ops_prog_target"
-	idxIrMemOpsFunc        = "idx_ir_mem_ops_prog_func"
-	uxIrAliasEdgesProgEdge = "ux_ir_alias_edges_prog_edge"
-	idxIrAliasEdgesDst     = "idx_ir_alias_edges_prog_dst"
-	idxIrAliasEdgesSrc     = "idx_ir_alias_edges_prog_src"
-	idxIrAliasEdgesFunc    = "idx_ir_alias_edges_prog_func"
+	// The table version is part of every index name: SQLite and PostgreSQL
+	// index names are unique per database/schema, so a legacy v1 table keeps
+	// owning the unprefixed name.
+	uxIrMemObjectsProgObj  = "ux_ir_mem_objects_v2_prog_obj"
+	idxIrMemObjectsKind    = "idx_ir_mem_objects_v2_prog_kind"
+	idxIrMemObjectsFunc    = "idx_ir_mem_objects_v2_prog_func"
+	uxIrMemOpsProgSiteOrd  = "ux_ir_mem_ops_v2_prog_site_ord"
+	idxIrMemOpsKind        = "idx_ir_mem_ops_v2_prog_kind"
+	idxIrMemOpsTarget      = "idx_ir_mem_ops_v2_prog_target"
+	idxIrMemOpsFunc        = "idx_ir_mem_ops_v2_prog_func"
+	uxIrAliasEdgesProgEdge = "ux_ir_alias_edges_v2_prog_edge"
+	idxIrAliasEdgesDst     = "idx_ir_alias_edges_v2_prog_dst"
+	idxIrAliasEdgesSrc     = "idx_ir_alias_edges_v2_prog_src"
+	idxIrAliasEdgesFunc    = "idx_ir_alias_edges_v2_prog_func"
 )
 
 // MemObjectKind classifies where an abstract memory object lives.

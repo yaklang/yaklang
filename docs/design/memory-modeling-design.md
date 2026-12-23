@@ -13,8 +13,8 @@
 
 > **实现现状（2026-12-03 重构）**：`common/yak/ssa/memory` 与
 > `common/yak/ssa/alias` 已删除。内存事实统一写入 `Program.MemFacts()`
-> 管理的三张关系表 `ir_mem_objects_v1`、`ir_mem_ops_v1`、
-> `ir_alias_edges_v1`，类型字节布局随 `ir_types_v2` 持久化。本文下面
+> 管理的三张关系表 `ir_mem_objects_v2`、`ir_mem_ops_v2`、
+> `ir_alias_edges_v2`，类型字节布局随 `ir_types_v2` 持久化。本文下面
 > 关于进程内 `memory.Store` / `alias.Store` 与 `ir_programs` JSON 快照
 > 的章节保留为历史设计记录；查询接口以 `Program.MemFacts()` 和
 > `Program.ResolvePlaces()` 为准。
@@ -436,7 +436,7 @@ scripts/ssa-test.sh -count=1 ./common/yak/ssaapi/test/memory/...
 
 ## 10. 已知缺口
 
-- 旧数据库没有 `ir_mem_objects_v1` / `ir_mem_ops_v1` / `ir_alias_edges_v1`
+- 旧数据库没有 `ir_mem_objects_v2` / `ir_mem_ops_v2` / `ir_alias_edges_v2`
   时只能恢复 `__HeapAlloc__` 前缀；新编译会写入关系表。
 - 三张关系表按 `(program_name, ...)` 建复合索引；删除和增量替换程序时一并清理。
 - 字段偏移来自类型顺序或类成员顺序；二进制恢复的真实偏移尚未写入 `Layout`。

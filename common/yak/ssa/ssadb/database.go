@@ -1,7 +1,6 @@
 package ssadb
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"sort"
@@ -63,11 +62,6 @@ func init() {
 		Write:   writeIRSchemaVersion,
 	})
 	schema.RegisterDatabasePatchChecked(schema.KEY_SCHEMA_SSA_DATABASE, ensureMySQLLongTextColumns)
-	// Memory facts are derived from the IR and written again by every compile.
-	// Stores written by the previous engine can hold rows the old write path
-	// inserted more than once; collapse them before the required unique key is
-	// installed, or every such store fails to open.
-	schema.RegisterDatabasePatchChecked(schema.KEY_SCHEMA_SSA_DATABASE, dedupeIRMemFacts)
 	// A table without its upsert conflict target cannot accept writes at all,
 	// so a missing key is reported through ErrRequiredSchemaPatch and the open
 	// fails instead of leaving a database that breaks late in a compile.
@@ -190,133 +184,6 @@ func ensureMySQLLongTextColumns(db *gorm.DB) error {
 		log.Infof("MySQL: %s text columns changed to LONGTEXT: %s", table, strings.Join(names, ", "))
 	}
 	return errors.Join(failures...)
-}
-
-// irMemFactUniqueKeys names the derived memory-fact tables and the key their
-// required unique index enforces. Every row is a compiler fact, so a key means
-// the same fact; duplicates are an artifact of the legacy append-only write
-// path, not user data.
-var irMemFactUniqueKeys = []struct {
-	table string
-	index string
-	keys  []string
-}{
-	{TableIrMemObjects, uxIrMemObjectsProgObj, []string{"program_name", "object_id"}},
-	{TableIrMemOps, uxIrMemOpsProgSiteOrd, []string{"program_name", "site_id", "op_kind", "arg_ordinal"}},
-	{TableIrAliasEdges, uxIrAliasEdgesProgEdge, []string{"program_name", "dst_id", "src_id", "edge_kind", "const_offset"}},
-}
-
-const irMemFactDedupeTimeout = 10 * time.Minute
-
-// dedupeIRMemFacts collapses duplicate rows in the derived memory-fact tables.
-//
-// Before the upsert path existed the engine inserted mem facts without a
-// conflict target, so a store written by main can hold the same
-// (program_name, object_id) more than once: compiling the 8 MB xxl-job project
-// with main produces 2,098 object rows for 1,986 distinct keys. The PR makes
-// these keys required, and a required key that cannot be built refuses the open;
-// without this step every such store is unopenable after the upgrade.
-//
-// The rows are derived: the next compile rewrites them through the upsert
-// path, and MemFactsSchemaVersion already makes readers treat a program without
-// the current fact version as uncovered. The IR tables (ir_types_v2,
-// ir_offsets_v2) keep the stricter rule and are never deduplicated here.
-func dedupeIRMemFacts(db *gorm.DB) error {
-	if db == nil || db.Dialect() == nil {
-		return nil
-	}
-	var failures []error
-	for _, target := range irMemFactUniqueKeys {
-		if !db.HasTable(target.table) {
-			continue
-		}
-		// The required unique key already proves the key is duplicate-free;
-		// skipping avoids rewriting a store that an older build (or a
-		// concurrent open) has already migrated. Verify its definition, not
-		// only its name: a same-named non-unique, partial or wrong-column
-		// index must fail explicitly instead of being mistaken for the key.
-		spec := IndexSpec{
-			Name:     target.index,
-			Table:    target.table,
-			Columns:  target.keys,
-			Unique:   true,
-			Required: true,
-		}
-		state, detail, err := checkIndexDefinition(db, spec)
-		if err != nil {
-			failures = append(failures, err)
-			continue
-		}
-		switch state {
-		case indexMatches:
-			continue
-		case indexMismatch:
-			failures = append(failures, fmt.Errorf("collapse duplicate %s rows: required unique index %s exists with a different definition (%s)", target.table, target.index, detail))
-			continue
-		}
-		query, err := dedupeIRMemFactsDeleteSQL(db, target.table, target.keys)
-		if err != nil {
-			failures = append(failures, err)
-			continue
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), irMemFactDedupeTimeout)
-		result, err := nativeExecContextDB(db, ctx, query)
-		cancel()
-		if err != nil {
-			failures = append(failures, fmt.Errorf("collapse duplicate %s rows: %w", target.table, err))
-			continue
-		}
-		if result != nil {
-			if affected, err := result.RowsAffected(); err == nil && affected > 0 {
-				log.Infof("SSA database: collapsed %d duplicate rows in %s before installing its unique key", affected, target.table)
-			}
-		}
-	}
-	return errors.Join(failures...)
-}
-
-// dedupeIRMemFactsDeleteSQL deletes every row except the highest id per key.
-// It must stay a single set-based statement: the legacy NOT IN (SELECT MAX(id)
-// ... GROUP BY ...) form is planned as a per-row SubPlan on PostgreSQL when
-// the subquery exceeds work_mem, turning a 4M-row dedupe into O(N^2).
-func dedupeIRMemFactsDeleteSQL(db *gorm.DB, table string, keys []string) (string, error) {
-	quotedTable := QuoteIdent(db, table)
-	id := QuoteIdent(db, "id")
-	partition := make([]string, 0, len(keys))
-	for _, key := range keys {
-		partition = append(partition, QuoteIdent(db, key))
-	}
-	ranked := "SELECT " + id + ", ROW_NUMBER() OVER (PARTITION BY " +
-		strings.Join(partition, ", ") + " ORDER BY " + id + " DESC) AS " +
-		QuoteIdent(db, "rn") + " FROM " + quotedTable
-	switch dialectOf(db) {
-	case sqlDialectPostgres:
-		// DELETE ... USING joins the ranked rows by id, so PostgreSQL plans a
-		// hash/merge join instead of evaluating a SubPlan for every target row.
-		victim := QuoteIdent(db, "victim")
-		rankedAlias := QuoteIdent(db, "ranked")
-		return "DELETE FROM " + quotedTable + " AS " + victim +
-			" USING (" + ranked + ") AS " + rankedAlias +
-			" WHERE " + victim + "." + id + " = " + rankedAlias + "." + id +
-			" AND " + rankedAlias + "." + QuoteIdent(db, "rn") + " > 1", nil
-	case sqlDialectMySQL:
-		// MySQL refuses to delete from a table referenced by a plain subquery;
-		// the window-function derived table is materialized and joined by the
-		// primary key instead.
-		victim := QuoteIdent(db, "victim")
-		duplicates := QuoteIdent(db, "duplicates")
-		return "DELETE " + victim +
-			" FROM " + quotedTable + " AS " + victim +
-			" JOIN (SELECT " + id + " FROM (" + ranked + ") AS " + QuoteIdent(db, "ranked") +
-			" WHERE " + QuoteIdent(db, "rn") + " > 1) AS " + duplicates +
-			" ON " + victim + "." + id + " = " + duplicates + "." + id, nil
-	case sqlDialectSQLite, sqlDialectDM:
-		return "DELETE FROM " + quotedTable +
-			" WHERE " + id + " IN (SELECT " + id + " FROM (" + ranked + ") AS " +
-			QuoteIdent(db, "ranked") + " WHERE " + QuoteIdent(db, "rn") + " > 1)", nil
-	default:
-		return "", fmt.Errorf("collapse duplicate %s rows: unsupported SSA IR dialect %q", table, db.Dialect().GetName())
-	}
 }
 
 // irCodeConstLookupIndex is the legacy covering lookup for ConstType searches.

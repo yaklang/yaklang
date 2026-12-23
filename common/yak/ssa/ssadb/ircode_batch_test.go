@@ -267,7 +267,7 @@ func TestFoldedInstructionAuxiliaryReferences(t *testing.T) {
 	require.NoError(t, PreloadOffsetsByValueIDs(db, program, []int64{1, 2, 3, 4}))
 	require.NotNil(t, GetIrCodeByIdFast(db, program, 1))
 	apply := func() error { return RemapProgramInstructionRows(db, program, map[int64]int64{1: 3, 2: 4}, []int64{1}) }
-	require.NoError(t, db.Exec("CREATE TRIGGER reject_rebind BEFORE UPDATE ON ir_alias_edges_v1 BEGIN SELECT RAISE(ABORT,'rollback'); END").Error)
+	require.NoError(t, db.Exec("CREATE TRIGGER reject_rebind BEFORE UPDATE ON "+TableIrAliasEdges+" BEGIN SELECT RAISE(ABORT,'rollback'); END").Error)
 	require.Error(t, apply())
 	require.NotNil(t, GetIrCodeItemById(db, program, 1))
 	var n int
@@ -290,11 +290,11 @@ func TestFoldedInstructionAuxiliaryReferences(t *testing.T) {
 		"SELECT 1 FROM " + TableIrOffsets + " WHERE program_name='folded' AND value_id=3 AND start_offset=8",
 		"SELECT 1 FROM ir_indices_v1 WHERE value_id=3 AND owner_value_id=4 AND variable_id=7",
 		"SELECT 1 FROM ir_indices_v1 WHERE value_id=4 AND scope_name='distinct'",
-		"SELECT 1 FROM ir_alias_edges_v1 WHERE src_id=3 AND dst_id=5",
-		"SELECT 1 FROM ir_alias_edges_v1 WHERE src_id=3 AND dst_id=4 AND const_offset=12",
-		"SELECT 1 FROM ir_mem_objects_v1 WHERE object_id=6 AND size_value_id=3",
-		"SELECT 1 FROM ir_mem_ops_v1 WHERE site_id=3 AND target_id=4 AND aux_value_id=3 AND block_id=6 AND arg_ordinal=0",
-		"SELECT 1 FROM ir_mem_ops_v1 WHERE site_id=3 AND target_id=4 AND aux_value_id=3 AND block_id=4 AND arg_ordinal=1",
+		"SELECT 1 FROM " + TableIrAliasEdges + " WHERE src_id=3 AND dst_id=5",
+		"SELECT 1 FROM " + TableIrAliasEdges + " WHERE src_id=3 AND dst_id=4 AND const_offset=12",
+		"SELECT 1 FROM " + TableIrMemObjects + " WHERE object_id=6 AND size_value_id=3",
+		"SELECT 1 FROM " + TableIrMemOps + " WHERE site_id=3 AND target_id=4 AND aux_value_id=3 AND block_id=6 AND arg_ordinal=0",
+		"SELECT 1 FROM " + TableIrMemOps + " WHERE site_id=3 AND target_id=4 AND aux_value_id=3 AND block_id=4 AND arg_ordinal=1",
 	} {
 		require.NoError(t, db.Raw("SELECT COUNT(*) FROM ("+q+")").Row().Scan(&n))
 		require.Equal(t, 1, n, q)
