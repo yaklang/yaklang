@@ -10012,6 +10012,11 @@ message MITMV2Request{
 
   // Startup limits shared by the primary listener and extra ports.
   MITMConnectionLimits ConnectionLimits = 60;
+
+  // CVE-2026-114015 "boringfail": serve a malformed leaf certificate followed by
+  // the genuine upstream certificate chain. This intentionally breaks certificate
+  // validation for non-vulnerable clients and does not affect HTTP/3.
+  bool BoringFail = 61;
 }
 
 message MITMV2Response {

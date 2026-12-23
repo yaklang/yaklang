@@ -19,6 +19,7 @@ package mitm
 
 import (
 	"bytes"
+	"crypto/ecdsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha1"
@@ -30,6 +31,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -65,6 +67,13 @@ type Config struct {
 
 	certmu sync.RWMutex
 	certs  map[string]*tls.Certificate
+
+	// CVE-2026-114015 malformed-leaf trick state (mirrors mitmproxy --boringfail).
+	boringFail    bool
+	boringKey     *ecdsa.PrivateKey
+	boringCerts   map[string]*tls.Certificate
+	boringMu      sync.Mutex
+	boringBuildMu sync.Mutex
 
 	obsoleteConfig *ObsoleteTLSConfig
 }
@@ -308,6 +317,9 @@ func (c *Config) TLSForHost(hostname string, h2Verify bool) *tls.Config {
 	if c.h2AllowedHost(hostname) && h2Verify {
 		nextProtos = []string{"h2", "http/1.1"}
 	}
+	// Preserve the upstream port when the caller supplied host:port; the
+	// CVE-2026-114015 trick must fetch the genuine chain from the real target.
+	upstreamPort := portFromHostPort(hostname)
 	return &tls.Config{
 		InsecureSkipVerify: c.skipVerify,
 		GetCertificate: func(clientHello *tls.ClientHelloInfo) (*tls.Certificate, error) {
@@ -315,10 +327,20 @@ func (c *Config) TLSForHost(hostname string, h2Verify bool) *tls.Config {
 			if err != nil {
 				return nil, err
 			}
-			return c.cert(host)
+			return c.certWithPort(host, upstreamPort)
 		},
 		NextProtos: nextProtos,
 	}
+}
+
+func portFromHostPort(raw string) int {
+	raw = strings.TrimSpace(raw)
+	if _, p, err := net.SplitHostPort(raw); err == nil {
+		if n, convErr := strconv.Atoi(p); convErr == nil && n > 0 {
+			return n
+		}
+	}
+	return BoringFailDefaultPort
 }
 
 func (c *Config) ObsoleteTLS(hostname string, h2Verify bool) *gmtls.Config {
@@ -376,9 +398,29 @@ func (c *Config) GetCertificateByHostname(hostname string) (*tls.Certificate, er
 
 func (c *Config) cert(hostname string) (*tls.Certificate, error) {
 	// Remove the port if it exists.
-	host, _, err := net.SplitHostPort(hostname)
+	port := BoringFailDefaultPort
+	host, portStr, err := net.SplitHostPort(hostname)
 	if err == nil {
 		hostname = host
+		if n, convErr := strconv.Atoi(portStr); convErr == nil && n > 0 {
+			port = n
+		}
+	}
+	return c.certWithPort(hostname, port)
+}
+
+// certWithPort returns the inbound (client facing) certificate for hostname.
+// When the CVE-2026-114015 malformed-leaf trick is enabled, a malformed leaf
+// followed by the genuine upstream certificate chain is served; otherwise the
+// regular MITM CA leaf is minted.
+func (c *Config) certWithPort(hostname string, port int) (*tls.Certificate, error) {
+	if c.boringFailEnabled() {
+		cert, err := c.boringCert(hostname, port)
+		if err != nil {
+			log.Warnf("mitm: CVE-2026-114015 setup failed for %s: %v", hostname, err)
+		} else if cert != nil {
+			return cert, nil
+		}
 	}
 
 	c.certmu.RLock()

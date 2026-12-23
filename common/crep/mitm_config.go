@@ -139,6 +139,25 @@ func MITM_SetSNIMapping(mapping map[string]string) MITMConfig {
 	}
 }
 
+// MITM_SetBoringFail 开启/关闭 CVE-2026-114015 的“畸形叶子证书 + 目标真实证书链”模式。
+//
+// 开启后，MITM 对客户端提供的 TLS 证书链为：
+//  1. 由临时 ECDSA P-256 私钥签发、有效期字段被破坏的自签名叶子证书
+//  2. 目标站点真实的公开证书链（通过回连目标站点获取）
+//
+// 存在漏洞的 Apple libboringssl 客户端（pre-iOS/macOS 27.3.1）会跳过解析失败的
+// 叶子证书，转而验证后面的真实证书链，从而在未信任 MITM CA 的情况下完成握手。
+// 非漏洞客户端会因证书解析失败而拒绝握手。该开关不影响 HTTP/3。
+func MITM_SetBoringFail(enabled bool) MITMConfig {
+	return func(server *MITMServer) error {
+		server.boringFail = enabled
+		if server.mitmConfig != nil {
+			server.mitmConfig.SetBoringFail(enabled)
+		}
+		return nil
+	}
+}
+
 func MITM_SetHijackedMaxContentLength(i int) MITMConfig {
 	return func(server *MITMServer) error {
 		server.hijackedMaxContentLength = i
@@ -272,6 +291,10 @@ func MITM_SetCaCertAndPrivKey(ca []byte, key []byte, gmCA []byte, gmKey []byte) 
 
 		// 配置H2支持
 		setupH2Config(mc, cert)
+
+		if server.boringFail {
+			mc.SetBoringFail(true)
+		}
 
 		server.caCert = ca
 		server.caKey = key

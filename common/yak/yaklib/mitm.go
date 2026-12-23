@@ -40,6 +40,7 @@ var MitmExports = map[string]interface{}{
 	"gmtlsOnly":            mitmConfigGMTLSOnly,
 	"randomJA3":            mitmConfigRandomJA3,
 	"sni":                  mitmConfigSNI,
+	"boringFail":           mitmConfigBoringFail,
 	"extraIncomingConn":    mitmConfigExtraIncomingConn,
 	"extraIncomingConnChanWithStrongLocalHost": mitmConfigExtraIncomingConnChanWithStrongLocalHost,
 
@@ -92,6 +93,7 @@ type mitmConfig struct {
 	randomJA3              bool
 	sni                    string
 	overwriteSNI           bool
+	boringFail             bool
 	dialer                 func(timeout time.Duration, target string) (net.Conn, error)
 
 	// 是否开启透明劫持
@@ -508,6 +510,29 @@ func mitmConfigSNI(sni string, overwrite bool) MitmConfigOpt {
 	}
 }
 
+// boringFail 是一个选项函数，用于开启 CVE-2026-114015 的“畸形叶子证书 + 目标真实证书链”模式。
+//
+// 开启后，MITM 在客户端 TLS 握手中依次发送：一个有效期字段被破坏的自签名叶子证书，
+// 以及目标站点真实的公开证书链（MITM 会主动回连目标站点抓取并缓存）。
+// 存在漏洞的 Apple libboringssl 客户端（pre-iOS/macOS 27.3.1）会跳过解析失败的叶子证书，
+// 验证后面的真实证书链并通过握手；非漏洞客户端会直接拒绝。该选项不影响 HTTP/3。
+//
+// 参数:
+//   - b: 是否开启
+//
+// 返回值:
+//   - 一个 MITM 配置选项，作为可变参数传入 mitm.Start / mitm.Bridge
+//
+// Example:
+// ```
+// mitm.Start(8080, mitm.useDefaultCA(true), mitm.boringFail(true))
+// ```
+func mitmConfigBoringFail(b bool) MitmConfigOpt {
+	return func(config *mitmConfig) {
+		config.boringFail = b
+	}
+}
+
 // extraIncomingConn 是一个选项函数，用于指定中间人代理服务器接受外部传入的连接通道
 // 通过该选项，可以将外部的 net.Conn 连接注入到 MITM 服务器中进行劫持处理
 // 参数:
@@ -763,6 +788,7 @@ func initMitmServer(downstreamProxy []string, config *mitmConfig) (*crep.MITMSer
 		crep.MITM_SetGMPrefer(config.gmtlsPrefer),
 		crep.MITM_SetGMOnly(config.gmtlsOnly),
 		crep.MITM_SetSNI(config.sni, config.overwriteSNI),
+		crep.MITM_SetBoringFail(config.boringFail),
 	)
 	if config.randomJA3 {
 		mitmOpts = append(mitmOpts, crep.MITM_RandomJA3(true))

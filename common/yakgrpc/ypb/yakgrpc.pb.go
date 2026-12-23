@@ -73876,8 +73876,12 @@ type MITMV2Request struct {
 	UseEMudhra bool `protobuf:"varint,59,opt,name=UseEMudhra,proto3" json:"UseEMudhra,omitempty"`
 	// Startup limits shared by the primary listener and extra ports.
 	ConnectionLimits *MITMConnectionLimits `protobuf:"bytes,60,opt,name=ConnectionLimits,proto3" json:"ConnectionLimits,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// CVE-2026-114015 "boringfail": serve a malformed leaf certificate followed by
+	// the genuine upstream certificate chain. This intentionally breaks certificate
+	// validation for non-vulnerable clients and does not affect HTTP/3.
+	BoringFail    bool `protobuf:"varint,61,opt,name=BoringFail,proto3" json:"BoringFail,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MITMV2Request) Reset() {
@@ -74328,6 +74332,13 @@ func (x *MITMV2Request) GetConnectionLimits() *MITMConnectionLimits {
 		return x.ConnectionLimits
 	}
 	return nil
+}
+
+func (x *MITMV2Request) GetBoringFail() bool {
+	if x != nil {
+		return x.BoringFail
+	}
+	return false
 }
 
 type MITMV2Response struct {
@@ -91127,7 +91138,7 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\x14WatchProcessResponse\x12\x16\n" +
 	"\x06Action\x18\x01 \x01(\tR\x06Action\x12*\n" +
 	"\aProcess\x18\x02 \x01(\v2\x10.ypb.ProcessInfoR\aProcess\x125\n" +
-	"\vConnections\x18\x03 \x03(\v2\x13.ypb.ConnectionInfoR\vConnections\"\x9f\x15\n" +
+	"\vConnections\x18\x03 \x03(\v2\x13.ypb.ConnectionInfoR\vConnections\"\xbf\x15\n" +
 	"\rMITMV2Request\x12\x12\n" +
 	"\x04Host\x18\x01 \x01(\tR\x04Host\x12\x12\n" +
 	"\x04Port\x18\x02 \x01(\rR\x04Port\x12(\n" +
@@ -91201,7 +91212,10 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\n" +
 	"UseEMudhra\x18; \x01(\bR\n" +
 	"UseEMudhra\x12E\n" +
-	"\x10ConnectionLimits\x18< \x01(\v2\x19.ypb.MITMConnectionLimitsR\x10ConnectionLimits\"\xe3\x05\n" +
+	"\x10ConnectionLimits\x18< \x01(\v2\x19.ypb.MITMConnectionLimitsR\x10ConnectionLimits\x12\x1e\n" +
+	"\n" +
+	"BoringFail\x18= \x01(\bR\n" +
+	"BoringFail\"\xe3\x05\n" +
 	"\x0eMITMV2Response\x12\x1e\n" +
 	"\n" +
 	"JustFilter\x18\x01 \x01(\bR\n" +
