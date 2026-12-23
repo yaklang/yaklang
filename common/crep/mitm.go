@@ -386,6 +386,9 @@ type MITMServer struct {
 	sniMapping   map[string]string // SNI 映射，针对不同 host 设置不同 SNI
 	sniResolver  *SNIResolver      // SNI 解析器
 
+	// CVE-2026-114015 malformed-leaf trick (see mitm.Config.SetBoringFail)
+	boringFail bool
+
 	// connection pool for remote server connections
 	connPool           *lowhttp.LowHttpConnPool
 	strongHostConnPool *lowhttp.LowHttpConnPool
@@ -693,6 +696,11 @@ func NewMITMServer(options ...MITMConfig) (*MITMServer, error) {
 		if err != nil {
 			return nil, utils.Errorf("set ca/key failed: %s", err)
 		}
+	}
+
+	// Apply after all options so option ordering cannot drop the flag.
+	if server.boringFail && server.mitmConfig != nil {
+		server.mitmConfig.SetBoringFail(true)
 	}
 
 	return server, nil

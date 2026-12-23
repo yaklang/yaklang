@@ -477,10 +477,14 @@ func (p *Proxy) handleConnectionTunnel(req *http.Request, conn net.Conn, ctx *Co
 		if certHost == "" {
 			certHost = utils.ExtractHost(connectedTo)
 		}
+		certTarget := certHost
+		if certHost != "" && parsedConnectedToPort > 0 {
+			certTarget = utils.HostPort(certHost, parsedConnectedToPort)
+		}
 
 		// fallback: 最普通的情况，没有任何 http2 支持
 		// do as ordinary https server and use *tls.Conn
-		tlsConn, useH2, err := p.TLSHandshake(req.Context(), conn, serverUseH2, certHost)
+		tlsConn, useH2, err := p.TLSHandshake(req.Context(), conn, serverUseH2, certTarget)
 		if err != nil {
 			p.mitm.HandshakeErrorCallback(req, err)
 			return utils.Errorf("tls handshake faile:%v", err)
@@ -1024,11 +1028,24 @@ func (p *Proxy) TLSHandshake(ctx context.Context, conn net.Conn, serverUseH2 boo
 	defer conn.SetDeadline(time.Time{})
 
 	fallbackHost := ""
+	fallbackTarget := ""
 	for _, candidate := range upstreamHosts {
-		if host := utils.ExtractHost(strings.TrimSpace(candidate)); host != "" {
+		trimmed := strings.TrimSpace(candidate)
+		if host := utils.ExtractHost(trimmed); host != "" {
 			fallbackHost = host
+			// Keep the upstream port when supplied as host:port so features
+			// that need the real target (e.g. fetching the genuine certificate
+			// chain for CVE-2026-114015) dial the right endpoint.
+			if _, _, splitErr := net.SplitHostPort(trimmed); splitErr == nil {
+				fallbackTarget = trimmed
+			} else {
+				fallbackTarget = host
+			}
 			break
 		}
+	}
+	if fallbackTarget == "" {
+		fallbackTarget = fallbackHost
 	}
 
 	peekConn, version, err := peekTLSVersion(conn) // !!!!!! should use peekdConn for handshake!!!
@@ -1050,7 +1067,7 @@ func (p *Proxy) TLSHandshake(ctx context.Context, conn net.Conn, serverUseH2 boo
 			newConn = tlsConn
 		}
 	} else {
-		tlsConn := tls.Server(peekConn, p.mitm.TLSForHost(fallbackHost, p.http2 && serverUseH2))
+		tlsConn := tls.Server(peekConn, p.mitm.TLSForHost(fallbackTarget, p.http2 && serverUseH2))
 		if tlsConn != nil {
 			err = tlsConn.HandshakeContext(ctx)
 			if err != nil {
