@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/davecgh/go-spew/spew"
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/cybertunnel"
 	"github.com/yaklang/yaklang/common/cybertunnel/tpb"
@@ -185,7 +184,6 @@ func (s *Server) QueryDNSLogTokenByScript(ctx context.Context, req *ypb.RequireD
 		for _, v := range utils.InterfaceToSliceInterface(result) {
 			event := utils.InterfaceToMapInterface(v)
 			fixGobyEventTime(req.GetScriptName(), event)
-			var raw = []byte(spew.Sdump(event))
 
 			e := &tpb.DNSLogEvent{
 				Type:       utils.MapGetString(event, "Type"),
@@ -193,7 +191,7 @@ func (s *Server) QueryDNSLogTokenByScript(ctx context.Context, req *ypb.RequireD
 				Domain:     utils.MapGetString(event, "Domain"),
 				RemoteAddr: utils.MapGetString(event, "RemoteAddr"),
 				RemoteIP:   utils.MapGetString(event, "RemoteIP"),
-				Raw:        raw,
+				Raw:        customDNSLogDetail(event),
 				Timestamp:  int64(utils.MapGetInt(event, "Timestamp")),
 			}
 			events = append(events, e)
