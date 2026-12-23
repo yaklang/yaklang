@@ -461,7 +461,7 @@ func (e *ssaEmitter) definitionCType(value ssa.Value) *CType {
 		}
 		return target
 	case *ssa.BinOp:
-		return e.binOpTextCType(typed)
+		return e.binOpTextCType(typed, false)
 	case *ssa.UnOp:
 		return e.unOpTextCType(typed)
 	case *ssa.Parameter:
@@ -516,7 +516,7 @@ func (e *ssaEmitter) offsetOperand(v ssa.Value) (ssa.Value, bool) {
 // pointer is written as 64-bit integer arithmetic, and a comparison always
 // yields a C int, so a destination reached by that text needs the conversion
 // the declaration states.
-func (e *ssaEmitter) binOpTextCType(binop *ssa.BinOp) *CType {
+func (e *ssaEmitter) binOpTextCType(binop *ssa.BinOp, callArgument bool) *CType {
 	if e.wrapWidth(binop) != 0 {
 		return unsignedType(8)
 	}
@@ -546,6 +546,13 @@ func (e *ssaEmitter) binOpTextCType(binop *ssa.BinOp) *CType {
 		}
 		if rhsConstant || (lhsConstant && binop.Op == ssa.OpAdd) {
 			if info := e.analyzeRaw(binop, 0); !info.failed && !info.isAbsolute && info.base != "" {
+				// At a call boundary addressExpression only emits addresses
+				// for frame storage. Other numeric offsets need conversion
+				// to the declared parameter type. Keep their address role
+				// when selecting register arithmetic inside an expression.
+				if callArgument && info.base != "frame" {
+					return unsignedType(8)
+				}
 				return e.cType(binop.GetType())
 			}
 		}
