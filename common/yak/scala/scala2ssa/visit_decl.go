@@ -387,6 +387,7 @@ func (b *singleFileBuilder) visitBlockResult(raw scalaparser.IBlockContext) ssa.
 			return b.lambda(params, body)
 		}
 		if id := result.Id(); id != nil {
+			defer b.SetRange(id)()
 			return b.lambdaWithNames([]string{id.GetText()}, body)
 		}
 	}
