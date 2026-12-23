@@ -7147,7 +7147,15 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 		}
 		args = append(args, text)
 		argVals = append(argVals, value)
-		argTypes = append(argTypes, e.exprCType(value))
+		// A data address passed through a machine register can be spelled
+		// as a word even when the underlying constant denotes a pointer.
+		if op, ok := value.(*ssa.BinOp); ok && !e.readsComputedName(value) && e.aliasIDs[id] == 0 {
+			argTypes = append(argTypes, e.binOpTextCType(op, true))
+		} else if _, constant := value.(*ssa.ConstInst); constant && (strings.HasPrefix(text, "(uint64_t)(uintptr_t)") || strings.HasPrefix(text, "0x")) {
+			argTypes = append(argTypes, unsignedType(8))
+		} else {
+			argTypes = append(argTypes, e.exprCType(value))
+		}
 	}
 	if vecExpr, ok := e.emitVecCall(rawName, args, argVals); ok {
 		return vecExpr
@@ -8688,24 +8696,7 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 	if info.local != nil {
 		info.local.noteSpill(info, effect.Width, e.declNameTypes[rawValue], true)
 	}
-	start := e.body.Len()
-	size := func() int {
-		if e.fn != nil {
-			return e.out.Len()
-		}
-		return e.body.Len()
-	}
-	if e.fn != nil {
-		start = e.out.Len()
-	}
 	e.writeStatement(fmt.Sprintf("    %s = %s;", target, assignText(targetType, e.exprCType(effect.Value), value)))
-	if _, param := effect.Value.(*ssa.Parameter); param && info.base == "frame" && info.disp < 0 &&
-		info.local == nil && info.index == "" && copyScalar(targetType) && e.isParamName(rawValue) {
-		e.copySites = append(e.copySites, phiCopySite{
-			textEdit: textEdit{start: start, end: size()},
-			target:   "frame",
-		})
-	}
 }
 
 func localRemainingBytes(info addressInfo) int64 {

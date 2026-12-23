@@ -2,6 +2,7 @@ package csource
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -32,6 +33,31 @@ func (e *ssaEmitter) notePhiCopy(start int, text string) {
 	e.recordCopySite(start, e.body.Len(), text)
 }
 
+// Match the constant-index form emitted by frameElement. An index expression
+// may itself have effects and must never be dropped with the store.
+func (e *ssaEmitter) frameElementTarget(target string) bool {
+	if e.frameStorage == "" {
+		return false
+	}
+	base, field, ok := strings.Cut(target, ".")
+	if !ok || base != e.frameStorage {
+		return false
+	}
+	name, index, ok := strings.Cut(field, "[")
+	if !ok || !strings.HasSuffix(index, "]") {
+		return false
+	}
+	if _, err := strconv.ParseUint(index[:len(index)-1], 10, 64); err != nil {
+		return false
+	}
+	for _, view := range frameViews {
+		if name == view.field {
+			return true
+		}
+	}
+	return false
+}
+
 func (e *ssaEmitter) recordCopySite(start, end int, text string) {
 	if !strings.HasSuffix(text, ";") {
 		return
@@ -40,8 +66,9 @@ func (e *ssaEmitter) recordCopySite(start, end int, text string) {
 	if !ok {
 		return
 	}
-	if (strings.Contains(target, "(frame - ") || strings.Contains(target, "(frame)) - ") || strings.Contains(target, "((frame)) - ")) &&
-		e.isParamName(strings.TrimSpace(rhs)) {
+	frameStore := e.frameElementTarget(target) || strings.Contains(target, "(frame - ") ||
+		strings.Contains(target, "(frame)) - ") || strings.Contains(target, "((frame)) - ")
+	if frameStore && e.isParamName(strings.TrimSpace(rhs)) {
 		e.copySites = append(e.copySites, phiCopySite{
 			textEdit: textEdit{start: start, end: end},
 			target:   "frame",
@@ -88,12 +115,10 @@ func (e *ssaEmitter) recordCopySite(start, end int, text string) {
 	})
 }
 
-// collectBodyCopySites records assignment statements after the body has been
-// assembled into e.body, where production rendering did not see them live.
+// Indentation and label insertion change offsets after individual statements
+// are rendered. Only offsets in the assembled body are valid for text edits.
 func (e *ssaEmitter) collectBodyCopySites() {
-	if len(e.copySites) != 0 {
-		return
-	}
+	e.copySites = e.copySites[:0]
 	text := e.body.String()
 	for start := 0; start < len(text); {
 		end := strings.IndexByte(text[start:], '\n')

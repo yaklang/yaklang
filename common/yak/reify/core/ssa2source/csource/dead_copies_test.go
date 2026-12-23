@@ -15,6 +15,63 @@ func copyTestEmitter() *ssaEmitter {
 	}
 }
 
+func TestDeadCopiesUseFinalBodyOffsets(t *testing.T) {
+	for _, skipMap := range []bool{false, true} {
+		e := copyTestEmitter()
+		e.skipSourceMap = skipMap
+		e.params = []*Local{{Name: "p0", Type: unsignedType(8)}}
+		const header = "L_entry: ;\n    consume(p0);\n"
+		const kept = "        return v4;\n"
+		e.frameStorage = "frame_data"
+		e.out.WriteString(header)
+		s := &cStructurer{e: e}
+		for _, store := range []string{"    *((uint64_t *)(frame - 0x8)) = p0;", "    frame_data.u64[17] = p0;"} {
+			s.emitIndentedInst("    ", func() {
+				start := e.out.Len()
+				e.out.WriteString(store + "\n")
+				e.recordCopySite(start, e.out.Len(), store)
+			})
+		}
+		e.out.WriteString("        v1 = v2;\n")
+		start := e.out.Len()
+		e.out.WriteString(kept)
+		e.body.WriteString(e.out.String())
+		if !skipMap {
+			e.sourceRanges = []sourceRange{{start: start, end: e.body.Len()}}
+		}
+		e.collectBodyCopySites()
+		e.stripDeadPhiCopies(0)
+		if got := e.body.String(); got != header+kept {
+			t.Fatalf("skipSourceMap=%t: unexpected text after removing copies: %q", skipMap, got)
+		}
+		if !skipMap {
+			r := e.sourceRanges[0]
+			if r.start != len(header) || r.end != len(header+kept) {
+				t.Fatalf("unexpected return range: %+v", r)
+			}
+		}
+	}
+}
+
+func TestDeadCopiesKeepObservableFrameStores(t *testing.T) {
+	for _, body := range []string{
+		"frame_data.u64[next()] = p0;\n",
+		"other.u64[17] = p0;\n",
+		"frame_data.u64[17] = p0;\nreturn frame_data.u64[17];\n",
+		"frame_data.u64[17] = p0;\nconsume(frame);\n",
+	} {
+		e := copyTestEmitter()
+		e.frameStorage = "frame_data"
+		e.params = []*Local{{Name: "p0", Type: unsignedType(8)}}
+		e.body.WriteString(body)
+		e.collectBodyCopySites()
+		e.stripDeadPhiCopies(0)
+		if got := e.body.String(); got != body {
+			t.Fatalf("changed observable frame store %q to %q", body, got)
+		}
+	}
+}
+
 func TestDeadPhiCopiesRemoveUnobservedCycle(t *testing.T) {
 	e := copyTestEmitter()
 	for _, line := range []string{

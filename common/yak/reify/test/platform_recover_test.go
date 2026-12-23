@@ -97,7 +97,7 @@ func TestCrossPlatformStructRecovery(t *testing.T) {
 			check := exec.Command(clang,
 				"-target", target.triple,
 				"-fsyntax-only", "-ffreestanding",
-				"-Wno-int-conversion", "-Wno-incompatible-pointer-types",
+				"-Werror=int-conversion", "-Wno-incompatible-pointer-types",
 				"-I", shim, recovered)
 			if output, err := check.CombinedOutput(); err != nil {
 				t.Fatalf("syntax check %s: %v\n%s", target.name, err, output)
