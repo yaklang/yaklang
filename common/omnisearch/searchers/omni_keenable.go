@@ -2,6 +2,8 @@ package searchers
 
 import "github.com/yaklang/yaklang/common/omnisearch/ostype"
 
+const maxKeenableResults = 50
+
 type OmniKeenableSearchClient struct{}
 
 func NewOmniKeenableSearchClient() *OmniKeenableSearchClient {
@@ -27,26 +29,44 @@ func (c *OmniKeenableSearchClient) Search(query string, config *ostype.SearchCon
 		keenableConfig.Proxy = config.Proxy
 	}
 
-	client := NewKeenableSearchClient(keenableConfig)
-	maxResult := config.PageSize * config.Page
-	if maxResult < 1 {
-		maxResult = keenableConfig.MaxResults
+	page := config.Page
+	if page < 1 {
+		page = 1
+	}
+	pageSize := config.PageSize
+	if pageSize < 1 {
+		pageSize = keenableConfig.MaxResults
 	}
 
+	offset := (page - 1) * pageSize
+	if offset >= maxKeenableResults {
+		return []*ostype.OmniSearchResult{}, nil
+	}
+
+	prefixLen := offset + pageSize
+	if prefixLen > maxKeenableResults {
+		prefixLen = maxKeenableResults
+	}
+
+	client := NewKeenableSearchClient(keenableConfig)
 	response, err := client.SearchWithCustomParams(query, &KeenableSearchRequest{
 		Query:      query,
-		MaxResults: maxResult,
+		MaxResults: prefixLen,
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	searchResult := response.Results
-	if config.Page > 1 && len(searchResult) > (config.Page-1)*config.PageSize {
-		searchResult = searchResult[(config.Page-1)*config.PageSize:]
+	if offset >= len(response.Results) {
+		return []*ostype.OmniSearchResult{}, nil
 	}
+	end := offset + pageSize
+	if end > len(response.Results) {
+		end = len(response.Results)
+	}
+	searchResult := response.Results[offset:end]
 
-	var res []*ostype.OmniSearchResult
+	res := make([]*ostype.OmniSearchResult, 0, len(searchResult))
 	for _, result := range searchResult {
 		res = append(res, &ostype.OmniSearchResult{
 			Title:   result.Title,
