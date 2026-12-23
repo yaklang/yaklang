@@ -98,7 +98,7 @@ func (ctx *tuExpandCtx) expandSource(lines []string, filePath string) []string {
 	defer func() { ctx.fromPath = prevFrom }()
 
 	var outLines []string
-	for _, line := range lines {
+	for i, line := range lines {
 		if ctx.expandEnv.err != nil {
 			return nil
 		}
@@ -138,6 +138,15 @@ func (ctx *tuExpandCtx) expandSource(lines []string, filePath string) []string {
 		}
 		switch directive {
 		case "define":
+			// Missing build configuration sometimes has a #error followed
+			// by a placeholder definition. Keep the identifier symbolic in
+			// expressions while preserving #ifdef and the original #error.
+			if i >= 2 && DirectiveName(lines[i-1]) == "error" && DirectiveName(lines[i-2]) == "ifndef" {
+				name := strings.TrimSpace(DirectiveRest(line))
+				if name != "" && ppFirstIdent(name) == name && strings.TrimSpace(DirectiveRest(lines[i-2])) == name {
+					line = "#define " + name + " " + name
+				}
+			}
 			if applyDefineLineIncremental(line, &ctx.localTables, ctx.expandEnv) {
 				continue
 			}

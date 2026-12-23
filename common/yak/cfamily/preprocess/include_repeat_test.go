@@ -21,6 +21,51 @@ func inlineProject(t *testing.T, cfg PreprocessConfig, headers map[string]string
 	return p
 }
 
+func TestMissingBuildDefineKeepsSymbol(t *testing.T) {
+	const src = `#ifndef SDK_PATH
+# error "SDK_PATH is required"
+# define SDK_PATH
+#endif
+#ifndef SDK_PATH
+int missing;
+#endif
+#define EMPTY
+#ifndef OTHER
+#error "OTHER missing"
+#define MARKER
+#endif
+#if 0
+#ifndef OFF
+#error "OFF missing"
+#define OFF
+#endif
+#endif
+const char *paths[] = { SDK_PATH, EMPTY MARKER "fallback" };
+#ifdef OFF
+int inactive;
+#endif`
+	for _, configured := range []bool{false, true} {
+		input := src
+		if configured {
+			input = "#define SDK_PATH \"configured\"\n" + src
+		}
+		p := inlineProject(t, PreprocessConfig{}, nil)
+		out, err := p.PreprocessTU("main.cpp", input)
+		require.NoError(t, err)
+		require.NotContains(t, out, "int missing")
+		require.NotContains(t, out, "int inactive")
+		require.NotContains(t, out, "EMPTY")
+		require.NotContains(t, out, "MARKER")
+		if configured {
+			require.Contains(t, out, `{ "configured",`)
+			require.NotContains(t, out, "SDK_PATH is required")
+		} else {
+			require.Contains(t, out, "{ SDK_PATH,")
+			require.Contains(t, out, "SDK_PATH is required")
+		}
+	}
+}
+
 func TestIncludeLifetime(t *testing.T) {
 	p := inlineProject(t, PreprocessConfig{Defines: map[string]string{"LOCK": "1"}}, map[string]string{
 		"once.h": `#if 0
