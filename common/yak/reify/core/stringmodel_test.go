@@ -203,6 +203,13 @@ func TestDecodeObjectiveCStrings(t *testing.T) {
 	if value, err := model.Decode(artifact, 0x1000); err != nil || value != "hello" {
 		t.Fatalf("relocated CFString decode = %q, %v", value, err)
 	}
+	// Chained fixups resolve into PointerFixups instead of code relocations.
+	makeDescriptor64(0, 5, descriptor)
+	artifact = build(64, LittleEndian, descriptor, []byte("hello\x00"))
+	artifact.Image.PointerFixups = map[uint64]uint64{0x1010: 0x1100}
+	if value, err := model.Decode(artifact, 0x1000); err != nil || value != "hello" {
+		t.Fatalf("fixup CFString decode = %q, %v", value, err)
+	}
 	makeDescriptor64(0, 5, descriptor)
 	artifact = build(64, LittleEndian, descriptor, []byte("hello\x00"))
 	if _, err := model.Decode(artifact, 0x1000); err == nil {

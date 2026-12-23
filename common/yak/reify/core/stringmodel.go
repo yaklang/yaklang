@@ -129,6 +129,9 @@ func (s Strings) decodeObjCCFString(a *Artifact, address uint64) (string, bool, 
 			pointer = reloc.Value
 		}
 	}
+	if fixed, found := a.Image.PointerFixupAt(pointerField); found {
+		pointer = fixed
+	}
 	length, err := readField(address + 3*uint64(word))
 	if err != nil {
 		return "", false, nil
