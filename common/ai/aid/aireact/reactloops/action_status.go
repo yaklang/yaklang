@@ -34,6 +34,9 @@ var actionStatusNames = map[string]actionStatusName{
 	schema.AI_REACT_LOOP_ACTION_QUERY_MCP_TOOLS:           {"查询 MCP 工具", "querying MCP tools"},
 	schema.AI_REACT_LOOP_ACTION_LIST_ASYNC_TASKS:          {"查看后台任务", "listing background tasks"},
 	schema.AI_REACT_LOOP_ACTION_DISPATCH_SUB_REACT_AGENTS: {"分派子任务", "dispatching subtasks"},
+	SubAgentInspectAction:                                 {"查看子任务", "checking subtasks"},
+	SubAgentWaitAction:                                    {"等待子任务", "waiting for subtasks"},
+	SubAgentCancelAction:                                  {"取消子任务", "cancelling subtasks"},
 }
 
 func statusNameForAction(name string) actionStatusName {

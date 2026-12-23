@@ -167,6 +167,7 @@ var nodeIdMapper = map[string]*I18n{
 		Zh: "子 Agent 执行汇报",
 		En: "Sub Agents Execution Report",
 	},
+	// Legacy wait stream node id retained for replaying older sessions.
 	"sub_react_agents_wait": {
 		Zh: "等待子 Agent",
 		En: "Waiting for Sub Agents",
