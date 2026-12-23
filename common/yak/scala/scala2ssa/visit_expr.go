@@ -231,7 +231,7 @@ func (b *singleFileBuilder) visitSimpleExprParts(primary scalaparser.ISimpleExpr
 	} else if m := b.methodTarget(name, rest); m.fn != nil {
 		value, suffixes = b.lowerMethodCall(m, nil, rest)
 	} else {
-		value = b.visitSimpleExprPrimary(primary)
+		value = b.visitSimpleExprPrimary(primary, len(suffixes) != 0)
 	}
 	for i := 0; i < len(suffixes); i++ {
 		suffix, ok := suffixes[i].(*scalaparser.SimpleExprSuffixContext)
@@ -323,7 +323,7 @@ func (b *singleFileBuilder) applyCall(callee ssa.Value, args []ssa.Value) ssa.Va
 	return call
 }
 
-func (b *singleFileBuilder) visitSimpleExprPrimary(raw scalaparser.ISimpleExprPrimaryContext) ssa.Value {
+func (b *singleFileBuilder) visitSimpleExprPrimary(raw scalaparser.ISimpleExprPrimaryContext, hasSuffix bool) ssa.Value {
 	simple, ok := raw.(*scalaparser.SimpleExprPrimaryContext)
 	if !ok || simple == nil {
 		return b.EmitConstInstNil()
@@ -344,6 +344,11 @@ func (b *singleFileBuilder) visitSimpleExprPrimary(raw scalaparser.ISimpleExprPr
 		}
 	case simple.BlockExpr() != nil:
 		if block, ok := simple.BlockExpr().(*scalaparser.BlockExprContext); ok && block != nil && block.Block() != nil {
+			// A suffix consumes the block result even inside a statement-level if.
+			if hasSuffix && b.suppressValueBlock {
+				b.suppressValueBlock = false
+				defer func() { b.suppressValueBlock = true }()
+			}
 			return b.blockValue(block.Block())
 		}
 	}
@@ -517,6 +522,7 @@ func (b *singleFileBuilder) lambda(params scalaparser.IFunParamsContext, body fu
 	} else if params.USCORE() != nil {
 		names = append(names, "_")
 	}
+	defer b.SetRange(params)()
 	return b.lambdaWithNames(names, body)
 }
 func (b *singleFileBuilder) lambdaWithNames(names []string, body func() ssa.Value) ssa.Value {
