@@ -194,6 +194,14 @@ func explicitCastText(to, from *CType, text string) string {
 	if to != nil && to.Kind == TypePointer && integerCType(from) && from.Bits > 0 && from.Bits < to.Size*8 {
 		return "(" + CTypeName(to) + ")(uintptr_t)(" + text + ")"
 	}
+	if to != nil && to.Kind == TypeFloat && from != nil {
+		if from.Kind == TypePointer || from.Kind == TypeArray {
+			return "(" + CTypeName(to) + ")(uintptr_t)(" + text + ")"
+		}
+		if from.Kind == TypeVec128 {
+			return "(" + CTypeName(to) + ")(__reify_v128_to_u64(" + text + "))"
+		}
+	}
 	return "(" + CTypeName(to) + ")(" + text + ")"
 }
 
@@ -908,6 +916,14 @@ func (e *ssaEmitter) bitwiseText(value ssa.Value, text string) string {
 			return e.uint64PointerText(text)
 		}
 	}
+	if call, ok := ssa.ToCall(value); ok {
+		if rt := e.callReturnCType(call); rt != nil && (rt.Kind == TypePointer || rt.Kind == TypeArray) {
+			return e.uint64PointerText(e.pointerBits(text))
+		}
+	}
+	if rt := e.renderedCallPointerCType(text); rt != nil {
+		return e.uint64PointerText(e.pointerBits(text))
+	}
 	typ := e.exprCType(value)
 	if typ == nil && value != nil {
 		// A coalesced select can lose its SSA type while its declaration still
@@ -926,6 +942,43 @@ func (e *ssaEmitter) bitwiseText(value ssa.Value, text string) string {
 		return text
 	}
 	return "(uint64_t)(" + text + ")"
+}
+
+func (e *ssaEmitter) renderedCallPointerCType(text string) *CType {
+	s := strings.TrimSpace(text)
+	for strings.HasPrefix(s, "(") && matchingParen(s, 0) == len(s)-1 {
+		s = strings.TrimSpace(s[1 : len(s)-1])
+	}
+	end := 0
+	for end < len(s) && (isIdentByte(s[end]) || s[end] == '_') {
+		end++
+	}
+	if end == 0 || end >= len(s) || s[end] != '(' {
+		return nil
+	}
+	callee := s[:end]
+	if e.functionByName != nil {
+		if fn := e.functionByName[callee]; fn != nil {
+			ret, _, _ := e.signature(fn)
+			if ret != nil && (ret.Kind == TypePointer || ret.Kind == TypeArray) {
+				return ret
+			}
+		}
+	}
+	if desc := e.modelExtern(callee); desc != nil && desc.Return != nil && (desc.Return.Kind == TypePointer || desc.Return.Kind == TypeArray) {
+		return desc.Return
+	}
+	if def, ok := symbol.Lookup(callee); ok {
+		if rt := csourceFuncFromDef(def, e.p).Return; rt != nil && (rt.Kind == TypePointer || rt.Kind == TypeArray) {
+			return rt
+		}
+	}
+	if stdlibExternPointerReturns[callee] || headerExterns[callee] {
+		if stdlibExternPointerReturns[callee] {
+			return e.p.pointerType()
+		}
+	}
+	return nil
 }
 
 func (e *ssaEmitter) pointerArithmeticText(text string) bool {

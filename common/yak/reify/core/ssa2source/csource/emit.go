@@ -2284,7 +2284,11 @@ func (e *emitter) formatString(register string) string {
 func isVoidExtern(name string) bool {
 	switch name {
 	case "free", "__stack_chk_fail", "abort", "exit", "_exit", "perror", "srand",
-		"rewind", "clearerr", "setbuf", "qsort":
+		"rewind", "clearerr", "setbuf", "qsort", "bzero", "bcopy", "explicit_bzero",
+		"__assert_fail", "__assert_perror_fail", "_Unwind_Resume", "longjmp", "siglongjmp",
+		"pthread_exit", "__cxa_throw", "__cxa_rethrow", "__cxa_pure_virtual", "__cxa_bad_cast",
+		"__cxa_bad_typeid", "__cxa_begin_catch", "__cxa_end_catch", "__cxa_free_exception",
+		"__cxa_guard_abort", "__cxa_call_unexpected", "_ZSt9terminatev", "_ZSt20__throw_length_error":
 		return true
 	}
 	return false

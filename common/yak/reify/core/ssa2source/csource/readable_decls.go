@@ -3,17 +3,22 @@ package csource
 import "strings"
 
 type renderedDeclInfo struct {
-	pointer bool
-	integer bool
-	bits    int64
-	signed  bool
-	v128    bool
+	pointer     bool
+	voidBase    bool
+	voidPointer bool
+	integer     bool
+	bits        int64
+	signed      bool
+	v128        bool
+	floatBits   int64
+	typeTag     string
 }
 
 type renderedDeclScope struct {
-	start int
-	end   int
-	decls map[string]renderedDeclInfo
+	start      int
+	end        int
+	decls      map[string]renderedDeclInfo
+	returnInfo renderedDeclInfo
 }
 
 // parseRenderedDeclScopes extracts generated C declarations from each function
@@ -42,7 +47,12 @@ func parseRenderedDeclScopes(text, masked string) []renderedDeclScope {
 		trimmedMasked := strings.TrimSpace(lineMasked)
 		trimmedText := strings.TrimSpace(lineText)
 		if depth == 0 && trimmedMasked != "" && strings.HasSuffix(trimmedMasked, "{") && strings.Contains(trimmedMasked, "(") {
-			scopes = append(scopes, renderedDeclScope{start: textOff, decls: map[string]renderedDeclInfo{}})
+			scope := renderedDeclScope{
+				start:      textOff,
+				decls:      map[string]renderedDeclInfo{},
+				returnInfo: parseRenderedReturnInfo(lineText),
+			}
+			scopes = append(scopes, scope)
 			cur = len(scopes) - 1
 			parseRenderedParams(scopes[cur].decls, lineText)
 		}
@@ -67,6 +77,37 @@ func parseRenderedDeclScopes(text, masked string) []renderedDeclScope {
 	return scopes
 }
 
+// parseRenderedReturnInfo extracts the return type of a rendered function
+// header such as "static uint64_t reify_sub_0x10(...) {".
+func parseRenderedReturnInfo(header string) renderedDeclInfo {
+	open := strings.IndexByte(header, '(')
+	if open <= 0 {
+		return renderedDeclInfo{}
+	}
+	prefix := strings.TrimSpace(header[:open])
+	if brace := strings.LastIndex(prefix, "{"); brace >= 0 {
+		prefix = strings.TrimSpace(prefix[brace+1:])
+	}
+	for _, keyword := range []string{"static ", "inline ", "extern "} {
+		for strings.HasPrefix(prefix, keyword) {
+			prefix = strings.TrimSpace(prefix[len(keyword):])
+		}
+	}
+	nameStart := len(prefix)
+	for nameStart > 0 && isIdentByte(prefix[nameStart-1]) {
+		nameStart--
+	}
+	typePrefix := strings.TrimSpace(prefix[:nameStart])
+	if typePrefix == "" {
+		return renderedDeclInfo{}
+	}
+	info, rest, ok := consumeRenderedTypePrefix(typePrefix)
+	if !ok || strings.TrimSpace(rest) != "" {
+		return renderedDeclInfo{}
+	}
+	return info
+}
+
 func parseRenderedParams(decls map[string]renderedDeclInfo, header string) {
 	open := strings.IndexByte(header, '(')
 	if open < 0 {
@@ -81,7 +122,7 @@ func parseRenderedParams(decls map[string]renderedDeclInfo, header string) {
 		if part == "" || part == "void" {
 			continue
 		}
-		base, rest, ok := consumeRenderedTypePrefix(part)
+		base, rest, ok := consumeRenderedBaseType(part)
 		if !ok {
 			continue
 		}
@@ -96,7 +137,7 @@ func parseRenderedDeclarations(decls map[string]renderedDeclInfo, line string) {
 		return
 	}
 	body := strings.TrimSuffix(strings.TrimSpace(line), ";")
-	base, rest, ok := consumeRenderedTypePrefix(body)
+	base, rest, ok := consumeRenderedBaseType(body)
 	if !ok || strings.TrimSpace(rest) == "" {
 		return
 	}
@@ -108,6 +149,24 @@ func parseRenderedDeclarations(decls map[string]renderedDeclInfo, line string) {
 }
 
 func consumeRenderedTypePrefix(s string) (renderedDeclInfo, string, bool) {
+	base, rest, ok := consumeRenderedBaseType(s)
+	if !ok {
+		return base, "", false
+	}
+	for strings.HasPrefix(rest, "*") {
+		base.pointer = true
+		base.integer = false
+		base.bits = 0
+		base.voidPointer = base.voidBase
+		rest = strings.TrimSpace(rest[1:])
+	}
+	return base, rest, true
+}
+
+// consumeRenderedBaseType consumes only the base type token. Pointer stars
+// belong to individual declarators, so "uint8_t *a, b" has one pointer and
+// one integer variable.
+func consumeRenderedBaseType(s string) (renderedDeclInfo, string, bool) {
 	var base renderedDeclInfo
 	s = strings.TrimSpace(s)
 	for {
@@ -127,11 +186,8 @@ func consumeRenderedTypePrefix(s string) (renderedDeclInfo, string, bool) {
 		if len(fields) < 3 {
 			return base, "", false
 		}
+		base.typeTag = fields[0] + " " + fields[1]
 		s = strings.TrimSpace(s[len(fields[0])+1+len(fields[1]):])
-		for strings.HasPrefix(s, "*") {
-			base.pointer = true
-			s = strings.TrimSpace(s[1:])
-		}
 		return base, s, true
 	}
 	fields := strings.Fields(s)
@@ -143,13 +199,8 @@ func consumeRenderedTypePrefix(s string) (renderedDeclInfo, string, bool) {
 		return base, "", false
 	}
 	base = scalar
+	base.typeTag = fields[0]
 	s = strings.TrimSpace(s[len(fields[0]):])
-	for strings.HasPrefix(s, "*") {
-		base.pointer = true
-		base.integer = false
-		base.bits = 0
-		s = strings.TrimSpace(s[1:])
-	}
 	return base, s, true
 }
 
@@ -173,7 +224,17 @@ func renderedBaseScalar(tok string) (renderedDeclInfo, bool) {
 		return renderedDeclInfo{integer: true, bits: 64, signed: true}, true
 	case "__reify_v128_t":
 		return renderedDeclInfo{v128: true}, true
-	case "void", "char", "uintptr_t", "intptr_t", "size_t", "__reify_alias_ptr":
+	case "double":
+		return renderedDeclInfo{floatBits: 64}, true
+	case "float":
+		return renderedDeclInfo{floatBits: 32}, true
+	case "void":
+		return renderedDeclInfo{voidBase: true}, true
+	case "char":
+		return renderedDeclInfo{integer: true, bits: 8}, true
+	case "uintptr_t", "intptr_t", "size_t":
+		return renderedDeclInfo{integer: true, bits: 64}, true
+	case "__reify_alias_ptr":
 		return renderedDeclInfo{}, true
 	}
 	return renderedDeclInfo{}, false
@@ -187,13 +248,10 @@ func parseRenderedDeclPart(base renderedDeclInfo, part string) (string, rendered
 		info.integer = false
 		part = strings.TrimSpace(part[1:])
 	}
-	start := 0
-	for start < len(part) && !isIdentByte(part[start]) {
-		start++
-	}
-	if start >= len(part) {
+	if part == "" || !isIdentByte(part[0]) {
 		return "", info, false
 	}
+	start := 0
 	end := start
 	for end < len(part) && isIdentByte(part[end]) {
 		end++
@@ -208,6 +266,7 @@ func parseRenderedDeclPart(base renderedDeclInfo, part string) (string, rendered
 	if info.pointer {
 		info.integer = false
 		info.bits = 0
+		info.voidPointer = info.voidBase
 	}
 	return name, info, name != ""
 }
