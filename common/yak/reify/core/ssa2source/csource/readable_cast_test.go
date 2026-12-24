@@ -94,3 +94,75 @@ func TestReadablePointerExpressionCastEdits(t *testing.T) {
 		}
 	}
 }
+
+func TestReadableV128IdentityCastEdits(t *testing.T) {
+	e := &ssaEmitter{p: &platform{pointerSize: 8, bits: 64}, readableC: true}
+	text := `void f(void) {
+    v1 = (__reify_v128_t)(__reify_v128_load((frame - 0x20)));
+    v2 = (__reify_v128_t)(__reify_v128_zero());
+    v3 = (__reify_v128_t)(__reify_v128_add_i32(v1, v2));
+    v4 = (__reify_v128_t)(__reify_v128_to_u32(v1));
+}
+`
+	edits := collectReadableCastEdits(e, text)
+	out := applyTextEdits(text, edits)
+	for _, want := range []string{
+		"v1 = __reify_v128_load((frame - 0x20));",
+		"v2 = __reify_v128_zero();",
+		"v3 = __reify_v128_add_i32(v1, v2);",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if !strings.Contains(out, "v4 = (__reify_v128_t)(__reify_v128_to_u32(v1));") {
+		t.Errorf("scalar lane cast must stay:\n%s", out)
+	}
+}
+
+func TestReadableWideningLoadAssignmentCastEdits(t *testing.T) {
+	e := &ssaEmitter{p: &platform{pointerSize: 8, bits: 64}, readableC: true}
+	text := `static void reify_sub_0x10(void) {
+    uint64_t v1 = 0;
+    uint32_t v2 = 0;
+    v1 = (uint64_t)(__reify_load_u8_at(p0, 207));
+    v2 = (uint32_t)(__reify_load_u8_at(p0, 183));
+    v1 = (uint64_t)(__reify_load_u32_at(p0, 3));
+    v2 = (uint32_t)(__reify_load_u64_at(p0, 1));
+    v1 = (uint64_t)((__reify_load_u8_at(p0, 1))) + 2;
+}
+`
+	edits := collectReadableCastEdits(e, text)
+	out := applyTextEdits(text, edits)
+	for _, want := range []string{
+		"v1 = __reify_load_u8_at(p0, 207);",
+		"v2 = __reify_load_u8_at(p0, 183);",
+		"v1 = __reify_load_u32_at(p0, 3);",
+		"v2 = (uint32_t)(__reify_load_u64_at(p0, 1));",
+		"v1 = (uint64_t)((__reify_load_u8_at(p0, 1))) + 2;",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}
+
+func TestReadableV128VariableLaneCast(t *testing.T) {
+	e := &ssaEmitter{p: &platform{pointerSize: 8, bits: 64}, readableC: true}
+	text := `static void reify_sub_0x10(void) {
+    __reify_v128_t v1 = __reify_v128_zero();
+    uint64_t v2 = (uint64_t)(v1);
+    int32_t v3 = (int32_t)(v1);
+}
+`
+	edits := collectReadableCastEdits(e, text)
+	out := applyTextEdits(text, edits)
+	for _, want := range []string{
+		"uint64_t v2 = __reify_v128_to_u64(v1);",
+		"int32_t v3 = __reify_v128_to_u32(v1);",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}
