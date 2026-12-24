@@ -31,6 +31,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/yaklang/yaklang/common/gmsm/gmtls"
+	gmx509 "github.com/yaklang/yaklang/common/gmsm/x509"
+	"github.com/yaklang/yaklang/common/netx"
 )
 
 // BoringFailDefaultPort is used when the target port is unknown.
@@ -190,8 +194,14 @@ func BuildBoringFailLeaf(host string, key *ecdsa.PrivateKey) ([]byte, error) {
 	return CorruptValidityTimes(raw)
 }
 
-// FetchGenuineCertificateChain dials host:port and returns the raw DER
-// certificate chain presented by the real upstream server.
+// GenuineChainFetcher fetches the raw DER certificate chain presented by the
+// upstream target host:port. The proxy installs one that reuses its upstream
+// dialer, downstream proxy and DNS/hosts routing.
+type GenuineChainFetcher func(host string, port int, timeout time.Duration) ([][]byte, error)
+
+// FetchGenuineCertificateChain dials host:port through the project netx dialer
+// and returns the raw DER certificate chain presented by the real upstream
+// server.
 func FetchGenuineCertificateChain(host string, port int, timeout time.Duration) ([][]byte, error) {
 	host = NormalizeBoringFailHost(host)
 	if host == "" {
@@ -203,22 +213,30 @@ func FetchGenuineCertificateChain(host string, port int, timeout time.Duration) 
 	if timeout <= 0 {
 		timeout = 20 * time.Second
 	}
-	dialer := &net.Dialer{Timeout: timeout}
-	conn, err := tls.DialWithDialer(dialer, "tcp", net.JoinHostPort(host, strconv.Itoa(port)), &tls.Config{
-		InsecureSkipVerify: true,
+	var chain [][]byte
+	tlsConfig := &gmtls.Config{
 		ServerName:         host,
-	})
+		InsecureSkipVerify: true,
+		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*gmx509.Certificate) error {
+			chain = make([][]byte, 0, len(rawCerts))
+			for _, raw := range rawCerts {
+				chain = append(chain, append([]byte(nil), raw...))
+			}
+			return nil
+		},
+	}
+	conn, err := netx.DialX(
+		net.JoinHostPort(host, strconv.Itoa(port)),
+		netx.DialX_WithTimeout(timeout),
+		netx.DialX_WithTLSTimeout(timeout),
+		netx.DialX_WithGMTLSConfig(tlsConfig),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("could not fetch certificate chain for %s: %w", host, err)
 	}
 	defer conn.Close()
-	state := conn.ConnectionState()
-	if len(state.PeerCertificates) == 0 {
+	if len(chain) == 0 {
 		return nil, fmt.Errorf("no certificate chain returned by %s", host)
-	}
-	chain := make([][]byte, 0, len(state.PeerCertificates))
-	for _, cert := range state.PeerCertificates {
-		chain = append(chain, append([]byte(nil), cert.Raw...))
 	}
 	return chain, nil
 }
@@ -230,6 +248,14 @@ func FetchGenuineCertificateChain(host string, port int, timeout time.Duration) 
 func (c *Config) SetBoringFail(enabled bool) {
 	c.boringMu.Lock()
 	c.boringFail = enabled
+	c.boringMu.Unlock()
+}
+
+// SetGenuineChainFetcher overrides how the genuine upstream certificate chain
+// is fetched when boringfail is enabled.
+func (c *Config) SetGenuineChainFetcher(fetcher GenuineChainFetcher) {
+	c.boringMu.Lock()
+	c.boringFetchChain = fetcher
 	c.boringMu.Unlock()
 }
 
@@ -276,6 +302,7 @@ func (c *Config) boringCert(host string, port int) (*tls.Certificate, error) {
 
 	c.boringMu.Lock()
 	key := c.boringKey
+	fetcher := c.boringFetchChain
 	c.boringMu.Unlock()
 	if key == nil {
 		generated, err := GenerateBoringFailAttackerKey()
@@ -290,7 +317,7 @@ func (c *Config) boringCert(host string, port int) (*tls.Certificate, error) {
 		c.boringMu.Unlock()
 	}
 
-	cert, err := buildBoringFailCert(host, port, key)
+	cert, err := buildBoringFailCert(host, port, key, fetcher)
 
 	c.boringMu.Lock()
 	if c.boringCerts == nil {
@@ -306,12 +333,15 @@ func (c *Config) boringCert(host string, port int) (*tls.Certificate, error) {
 	return cert, nil
 }
 
-func buildBoringFailCert(host string, port int, key *ecdsa.PrivateKey) (*tls.Certificate, error) {
+func buildBoringFailCert(host string, port int, key *ecdsa.PrivateKey, fetcher GenuineChainFetcher) (*tls.Certificate, error) {
 	leaf, err := BuildBoringFailLeaf(host, key)
 	if err != nil {
 		return nil, err
 	}
-	chain, err := FetchGenuineCertificateChain(host, port, 20*time.Second)
+	if fetcher == nil {
+		fetcher = FetchGenuineCertificateChain
+	}
+	chain, err := fetcher(host, port, 20*time.Second)
 	if err != nil {
 		return nil, err
 	}

@@ -249,6 +249,9 @@ func (p *Proxy) SetTimeout(timeout time.Duration) {
 // SetMITM sets the config to use for MITMing of CONNECT requests.
 func (p *Proxy) SetMITM(config *mitm.Config) {
 	p.mitm = config
+	if config != nil {
+		config.SetGenuineChainFetcher(p.fetchGenuineCertificateChain)
+	}
 }
 
 func (p *Proxy) SetMaxContentLength(i int) {
