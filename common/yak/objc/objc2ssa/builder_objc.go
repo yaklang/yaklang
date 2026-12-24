@@ -205,16 +205,26 @@ func (b *astbuilder) objcLinkHeader(bp *ssa.Blueprint, header *objcparser.ObjcCl
 	if bp == nil || header == nil {
 		return
 	}
-	if super := header.Identifier(1); header.Colon() != nil && super != nil {
-		name := strings.TrimSpace(super.GetText())
-		if name != "" && name != bp.Name {
-			parent := b.objcCreateBlueprint(name, false)
-			if parent != nil {
-				bp.AddParentBlueprintRelationOnly(parent)
-			}
+	superName := ""
+	if header.Colon() != nil {
+		if super := header.Identifier(1); super != nil {
+			superName = super.GetText()
 		}
 	}
-	for _, rawList := range header.AllObjcProtocolNameList() {
+	b.objcLinkSuperAndProtocols(bp, superName, header.AllObjcProtocolNameList())
+}
+
+func (b *astbuilder) objcLinkSuperAndProtocols(bp *ssa.Blueprint, superName string, protocolLists []objcparser.IObjcProtocolNameListContext) {
+	if bp == nil {
+		return
+	}
+	if name := strings.TrimSpace(superName); name != "" && name != bp.Name {
+		parent := b.objcCreateBlueprint(name, false)
+		if parent != nil {
+			bp.AddParentBlueprintRelationOnly(parent)
+		}
+	}
+	for _, rawList := range protocolLists {
 		list, _ := rawList.(*objcparser.ObjcProtocolNameListContext)
 		for _, proto := range b.objcProtoNameList(list) {
 			pb := b.GetBluePrint(proto)
@@ -758,14 +768,21 @@ func (b *astbuilder) objcPrebuildImplementation(decl *objcparser.ObjcImplementat
 		return
 	}
 	header, _ := decl.ObjcClassImplementationHeader().(*objcparser.ObjcClassImplementationHeaderContext)
-	if header == nil || header.Identifier() == nil {
+	if header == nil || header.Identifier(0) == nil {
 		return
 	}
-	className := header.Identifier().GetText()
+	className := header.Identifier(0).GetText()
 	bp := b.objcCreateBlueprint(className, false)
 	if bp == nil {
 		return
 	}
+	superName := ""
+	if header.Colon() != nil {
+		if super := header.Identifier(1); super != nil {
+			superName = super.GetText()
+		}
+	}
+	b.objcLinkSuperAndProtocols(bp, superName, header.AllObjcProtocolNameList())
 	if ivars, ok := decl.ObjcIvarBlock().(*objcparser.ObjcIvarBlockContext); ok && ivars != nil {
 		b.objcRegisterIvarBlock(bp, ivars)
 	}
@@ -955,6 +972,9 @@ func (b *astbuilder) buildObjcBoxedExpression(ctx *objcparser.ObjcBoxedExpressio
 	}
 	if c := ctx.Constant(); c != nil {
 		text := c.GetText()
+		if ctx.Minus() != nil {
+			text = "-" + text
+		}
 		if isCIntLiteral(text) {
 			if v, err := parseCInt(text); err == nil {
 				return b.EmitConstInst(v)

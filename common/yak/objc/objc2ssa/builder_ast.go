@@ -1749,8 +1749,15 @@ func (b *astbuilder) buildObjcForInStatement(ast *objcparser.ObjcForInStatementC
 	var iterableExpr objcparser.IExpressionContext
 	cond, _ := ast.ObjcForInCondition().(*objcparser.ObjcForInConditionContext)
 	if cond != nil {
-		if id := cond.Identifier(); id != nil {
-			name = id.GetText()
+		for _, id := range cond.AllIdentifier() {
+			if id.GetText() != "in" {
+				name = id.GetText()
+			}
+		}
+		if name == "" && cond.Declarator() != nil {
+			if d, ok := cond.Declarator().(*objcparser.DeclaratorContext); ok && d != nil {
+				name, _ = b.objcParseDeclarator(ssa.CreateAnyType(), d)
+			}
 		}
 		if ds := cond.DeclarationSpecifier(); ds != nil {
 			if c, ok := ds.(*objcparser.DeclarationSpecifierContext); ok && c != nil {
@@ -2022,7 +2029,8 @@ func (b *astbuilder) buildSwitchStatement(ast *objcparser.SelectionStatementCont
 
 	Switchbuilder.BuildCaseSize(len(casepList))
 	Switchbuilder.SetCase(func(i int) []ssa.Value {
-		e := casepList[i].Expression()
+		// TODO: model GNU case ranges (`case '0' ... '9'`) with both bounds.
+		e := casepList[i].Expression(0)
 		if e == nil {
 			return nil
 		}
