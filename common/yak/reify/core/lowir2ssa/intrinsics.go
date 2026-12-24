@@ -463,6 +463,11 @@ func (c *converter) lowerX86Div(instruction core.Instruction, signed, remainder 
 		return nil, false
 	}
 	res.SetType(resultType)
+	// Even without a source map, the renderer must know when a quotient
+	// and remainder are two results of the same trapping instruction.
+	if c.skipInstructionSource && c.machine != nil && instruction.ID != 0 && instruction.Size != 0 {
+		c.machine.InstructionSource[res.GetId()] = core.LocationOf(instruction)
+	}
 	return res, true
 }
 

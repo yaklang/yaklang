@@ -375,6 +375,38 @@ lift_entry:
 	}
 }
 
+// Cross the parallel rendering threshold. A single machine division
+// produces a quotient and an unused remainder for each function.
+func TestCLIRawSourceMatchesReport(t *testing.T) {
+	var asm strings.Builder
+	asm.WriteString(".text\n")
+	for i := 0; i < 36; i++ {
+		fmt.Fprintf(&asm, `.globl divide_%[1]d
+.type divide_%[1]d,@function
+divide_%[1]d:
+ movq %%rdi, %%rax
+ xorl %%edx, %%edx
+ divq %%rsi
+ ret
+.size divide_%[1]d, .-divide_%[1]d
+`, i)
+	}
+	path := assembleAddressFixture(t, "x86_64-linux-gnu", ".o", asm.String())
+	lift := func(flags ...string) string {
+		t.Helper()
+		args := append([]string{"lift", "--mode", "source", "--workers", "1"}, flags...)
+		code, out, stderr := runCLI(append(args, path)...)
+		require.Zero(t, code, "%s", stderr)
+		return out
+	}
+	var report liftReport
+	require.NoError(t, json.Unmarshal([]byte(lift("--raw", "--json")), &report))
+	require.GreaterOrEqual(t, strings.Count(report.Source, " / "), 32)
+	require.NotContains(t, report.Source, " % ")
+	require.Equal(t, report.Source, lift("--raw"))
+	require.Equal(t, lift("--c"), lift("--raw", "--c"))
+}
+
 func TestCLILiftsSSAIRAndSourceJSON(t *testing.T) {
 	path := "/bin/true"
 	file, err := elf.Open(path)

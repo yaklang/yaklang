@@ -64,8 +64,8 @@ type Options struct {
 	// needs. The SSA itself stays free of machine state, so only the renderer
 	// pays for it.
 	MachineModel bool
-	// SkipInstructionSource skips populating sourceByAddress and
-	// machine.InstructionSource when source maps are disabled.
+	// SkipInstructionSource omits the full location index. Keep the sparse
+	// origins needed to recognize paired division results.
 	SkipInstructionSource bool
 	// GuardCFDispatches holds the VAs of Windows Control Flow Guard / XFG
 	// indirect call dispatch pointers when present.
