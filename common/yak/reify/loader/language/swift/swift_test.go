@@ -145,14 +145,14 @@ func buildSwiftFixture(t *testing.T) (*core.Artifact, []byte) {
 func TestRecoverSwiftMetadata(t *testing.T) {
 	artifact, _ := buildSwiftFixture(t)
 	layer := Swift{}
-	symbols, report, err := layer.RecoverWithSwiftReport(artifact)
+	symbols, report, err := layer.RecoverWithReport(artifact)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if report == nil || len(report.Types) != 2 || len(report.Protocols) != 1 || len(report.Conformances) != 2 {
 		t.Fatalf("report = %+v", report)
 	}
-	var foo, bar *core.SwiftType
+	var foo, bar *Type
 	for index := range report.Types {
 		item := &report.Types[index]
 		switch item.Name {
@@ -233,7 +233,7 @@ func TestSwiftDetectAndMalformedMetadata(t *testing.T) {
 	binary.LittleEndian.PutUint32(buf[swTypesSection:], 0x7ffffff0)
 	binary.LittleEndian.PutUint32(buf[swFieldDesc+12:], 1<<20)
 	artifact.Reader, _ = core.NewByteReader("swift-fixture-mutated", bytes.NewReader(buf), int64(len(buf)))
-	_, badReport, err := (Swift{}).RecoverWithSwiftReport(artifact)
+	_, badReport, err := (Swift{}).RecoverWithReport(artifact)
 	if err != nil || badReport == nil {
 		t.Fatalf("malformed metadata: report=%+v err=%v", badReport, err)
 	}

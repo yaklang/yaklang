@@ -13,6 +13,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/yak/reify"
 	"github.com/yaklang/yaklang/common/yak/reify/core"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/language/swift"
 )
 
 func swiftRel32(field, target uint32) uint32 {
@@ -132,12 +133,15 @@ func TestSwiftInspectCheckStringsAndLift(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer artifact.Close()
-	if artifact.Language == nil || artifact.Language.Language != core.LanguageSwift ||
-		artifact.Language.Swift == nil || len(artifact.Language.Swift.Types) != 1 {
+	if artifact.Language == nil || artifact.Language.Language != core.LanguageSwift {
 		t.Fatalf("inspect language = %+v", artifact.Language)
 	}
-	if artifact.Language.Swift.Types[0].QualifiedName != "main.Foo" {
-		t.Fatalf("swift type = %+v", artifact.Language.Swift.Types[0])
+	metadata, ok := artifact.Language.Detail("swift").(*swift.Report)
+	if !ok || len(metadata.Types) != 1 {
+		t.Fatalf("inspect language detail = %+v", artifact.Language.Details)
+	}
+	if metadata.Types[0].QualifiedName != "main.Foo" {
+		t.Fatalf("swift type = %+v", metadata.Types[0])
 	}
 	symbol, ok := artifact.Image.SymbolByName("main.Foo.bar()")
 	if !ok || symbol.Source != "swift-demangle" || symbol.Address != 0x100000800 {
@@ -173,9 +177,12 @@ func TestSwiftInspectCheckStringsAndLift(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if check.Language == nil || check.Language.Language != core.LanguageSwift ||
-		check.Language.Swift == nil || len(check.Language.Swift.Types) != 1 {
+	if check.Language == nil || check.Language.Language != core.LanguageSwift {
 		t.Fatalf("check language = %+v", check.Language)
+	}
+	checked, ok := check.Language.Detail("swift").(*swift.Report)
+	if !ok || len(checked.Types) != 1 {
+		t.Fatalf("check language detail = %+v", check.Language.Details)
 	}
 
 	lifted, err := reify.Lift(ctx, path, reify.WithMode(reify.ModeASM), reify.WithFunction("main.Foo.bar()"))

@@ -8,17 +8,9 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 )
 
-// reportSection is implemented by a language layer that contributes structured
-// metadata beyond the common LanguageReport fields. WriteReport calls every
-// registered layer that implements it, so callers do not switch on
-// language-specific report fields.
-type reportSection interface {
-	WriteReportSection(io.Writer, *core.LanguageReport)
-}
-
 // WriteReport formats a LanguageReport for inspect text output. The common
-// fields are written first, then each language layer formats its own section
-// when the report carries that layer's structured data.
+// fields are written first, then each language-owned detail writes its own
+// section. Callers never switch on concrete language report types.
 func WriteReport(w io.Writer, report *core.LanguageReport) {
 	if report == nil || w == nil {
 		return
@@ -50,9 +42,9 @@ func WriteReport(w io.Writer, report *core.LanguageReport) {
 		}
 		fmt.Fprintf(w, "Strings: %s (%s, %s)\n", model.Layout, model.Encoding, termination)
 	}
-	for _, layer := range languages {
-		if section, ok := layer.(reportSection); ok {
-			section.WriteReportSection(w, report)
+	for _, detail := range report.Details {
+		if detail != nil {
+			detail.WriteText(w)
 		}
 	}
 	for _, note := range report.Notes {

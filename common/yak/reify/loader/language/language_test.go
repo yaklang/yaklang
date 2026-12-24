@@ -7,6 +7,8 @@ import (
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/language/objc"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/language/swift"
 )
 
 // metadataArtifact builds a minimal native artifact around one named section.
@@ -238,8 +240,8 @@ func TestSwiftLayerSelectedAndReported(t *testing.T) {
 	if report == nil || report.Language != core.LanguageSwift || report.Confidence != core.ConfidenceCertain {
 		t.Fatalf("Swift report = %+v", report)
 	}
-	if report.Swift == nil {
-		t.Fatalf("Swift metadata is nil: %+v", report)
+	if detail, ok := report.Detail("swift").(*swift.Report); !ok || detail == nil {
+		t.Fatalf("Swift metadata is nil: %+v", report.Details)
 	}
 	if report.Strings == nil || report.Strings.Layout != core.StringLayoutNulTerminated || report.Strings.Encoding != core.StringEncodingUTF8 {
 		t.Fatalf("Swift strings = %+v", report.Strings)
@@ -261,8 +263,9 @@ func TestObjectiveCLayerSelectedAndReported(t *testing.T) {
 	if report == nil || report.Language != core.LanguageObjectiveC || report.Confidence != core.ConfidenceCertain {
 		t.Fatalf("Objective-C report = %+v", report)
 	}
-	if report.ObjectiveC == nil || report.ObjectiveC.ImageInfo == nil || report.ObjectiveC.ImageInfo.Flags != 0 {
-		t.Fatalf("Objective-C metadata = %+v", report.ObjectiveC)
+	detail, ok := report.Detail("objc").(*objc.Report)
+	if !ok || detail.ImageInfo == nil || detail.ImageInfo.Flags != 0 {
+		t.Fatalf("Objective-C metadata = %+v", report.Details)
 	}
 	if report.Strings == nil || report.Strings.Layout != core.StringLayoutCFStringOrNul {
 		t.Fatalf("Objective-C strings = %+v", report.Strings)

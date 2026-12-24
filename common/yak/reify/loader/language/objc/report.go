@@ -4,26 +4,154 @@ import (
 	"fmt"
 	"io"
 	"strings"
-
-	"github.com/yaklang/yaklang/common/yak/reify/core"
 )
 
-// WriteReportSection formats Objective-C metadata carried by a LanguageReport.
-// It is called by language.WriteReport for the selected layer and for mixed
-// images that retain Objective-C evidence beside another primary language.
-func (ObjectiveC) WriteReportSection(w io.Writer, report *core.LanguageReport) {
-	if w == nil || report == nil || report.ObjectiveC == nil {
+// ReportKey returns the JSON field name under LanguageReport.
+func (Report) ReportKey() string { return "objc" }
+
+// WriteText formats the Objective-C metadata for inspect text output.
+func (r *Report) WriteText(w io.Writer) {
+	if w == nil || r == nil {
 		return
 	}
-	metadata := report.ObjectiveC
 	fmt.Fprintf(w, "Objective-C: %d classes, %d categories, %d protocols, %d selectors, %d msgSend stubs\n",
-		len(metadata.Classes), len(metadata.Categories), len(metadata.Protocols), len(metadata.Selectors), len(metadata.MsgSendStubs))
-	writeReport(w, metadata)
+		len(r.Classes), len(r.Categories), len(r.Protocols), len(r.Selectors), len(r.MsgSendStubs))
+	writeReport(w, r)
+}
+
+// ReportNotes returns LanguageReport notes for Objective-C warnings.
+func (r *Report) ReportNotes() []string {
+	if r == nil || len(r.Warnings) == 0 {
+		return nil
+	}
+	notes := make([]string, 0, len(r.Warnings))
+	for _, warning := range r.Warnings {
+		notes = append(notes, "objc metadata: "+warning)
+	}
+	return notes
+}
+
+// Report is the compiler-owned Objective-C runtime metadata recovered from
+// Mach-O sections. It is attached to core.LanguageReport as a ReportDetail so
+// callers read it through the language layer instead of parsing sections.
+// Every slice is ordered by name or address to keep JSON and text output
+// deterministic.
+type Report struct {
+	ImageInfo    *ImageInfo    `json:"image_info,omitempty"`
+	Classes      []Class       `json:"classes,omitempty"`
+	Categories   []Category    `json:"categories,omitempty"`
+	Protocols    []Protocol    `json:"protocols,omitempty"`
+	Selectors    []Selector    `json:"selectors,omitempty"`
+	MsgSendStubs []MsgSendStub `json:"msg_send_stubs,omitempty"`
+	ClassRefs    []string      `json:"class_refs,omitempty"`
+	Warnings     []string      `json:"warnings,omitempty"`
+}
+
+// ImageInfo is the payload of the __objc_imageinfo section.
+type ImageInfo struct {
+	Version uint32 `json:"version"`
+	Flags   uint32 `json:"flags"`
+}
+
+// Method is one method list entry. Address is the IMP; protocol
+// method lists normally leave it zero. Selector is the method name.
+type Method struct {
+	Name    string `json:"name"`
+	Types   string `json:"types,omitempty"`
+	Address uint64 `json:"address,omitempty"`
+}
+
+// Property is one property list entry.
+type Property struct {
+	Name       string `json:"name"`
+	Attributes string `json:"attributes,omitempty"`
+}
+
+// Ivar is one instance variable record. Offset is the byte offset
+// read through ivar_t.offset, and Alignment is the raw alignment field.
+type Ivar struct {
+	Name      string `json:"name"`
+	Type      string `json:"type,omitempty"`
+	Offset    uint32 `json:"offset,omitempty"`
+	Size      uint32 `json:"size,omitempty"`
+	Alignment uint32 `json:"alignment,omitempty"`
+}
+
+// Metaclass is the class object paired with an Class.
+// Class methods live on the class's ClassMethods field; this value records the
+// metaclass address, flags, size and superclass.
+type Metaclass struct {
+	Name          string `json:"name,omitempty"`
+	Address       uint64 `json:"address,omitempty"`
+	Superclass    string `json:"superclass,omitempty"`
+	Flags         uint32 `json:"flags,omitempty"`
+	InstanceStart uint32 `json:"instance_start,omitempty"`
+	InstanceSize  uint32 `json:"instance_size,omitempty"`
+}
+
+// Class is one class_t and its class_ro_t data.
+type Class struct {
+	Name              string     `json:"name"`
+	Address           uint64     `json:"address,omitempty"`
+	Superclass        string     `json:"superclass,omitempty"`
+	SuperclassAddress uint64     `json:"superclass_address,omitempty"`
+	Flags             uint32     `json:"flags,omitempty"`
+	InstanceStart     uint32     `json:"instance_start,omitempty"`
+	InstanceSize      uint32     `json:"instance_size,omitempty"`
+	Methods           []Method   `json:"methods,omitempty"`
+	ClassMethods      []Method   `json:"class_methods,omitempty"`
+	Properties        []Property `json:"properties,omitempty"`
+	ClassProperties   []Property `json:"class_properties,omitempty"`
+	Ivars             []Ivar     `json:"ivars,omitempty"`
+	Protocols         []string   `json:"protocols,omitempty"`
+	Metaclass         *Metaclass `json:"metaclass,omitempty"`
+}
+
+// Category is one category_t record. Class is the extended class
+// name and Name is the category name.
+type Category struct {
+	Name            string     `json:"name"`
+	Class           string     `json:"class"`
+	Address         uint64     `json:"address,omitempty"`
+	ClassAddress    uint64     `json:"class_address,omitempty"`
+	Methods         []Method   `json:"methods,omitempty"`
+	ClassMethods    []Method   `json:"class_methods,omitempty"`
+	Properties      []Property `json:"properties,omitempty"`
+	ClassProperties []Property `json:"class_properties,omitempty"`
+	Protocols       []string   `json:"protocols,omitempty"`
+}
+
+// Protocol is one protocol_t record.
+type Protocol struct {
+	Name                    string     `json:"name"`
+	Address                 uint64     `json:"address,omitempty"`
+	Protocols               []string   `json:"protocols,omitempty"`
+	InstanceMethods         []Method   `json:"instance_methods,omitempty"`
+	ClassMethods            []Method   `json:"class_methods,omitempty"`
+	OptionalInstanceMethods []Method   `json:"optional_instance_methods,omitempty"`
+	OptionalClassMethods    []Method   `json:"optional_class_methods,omitempty"`
+	Properties              []Property `json:"properties,omitempty"`
+	ClassProperties         []Property `json:"class_properties,omitempty"`
+}
+
+// Selector is one selector string referenced by the image. Address
+// is the selector string; RefAddress is the __objc_selrefs slot when known.
+type Selector struct {
+	Name       string `json:"name"`
+	Address    uint64 `json:"address,omitempty"`
+	RefAddress uint64 `json:"ref_address,omitempty"`
+}
+
+// MsgSendStub maps an __objc_stubs entry to its selector.
+type MsgSendStub struct {
+	Address  uint64 `json:"address"`
+	Selector string `json:"selector"`
 }
 
 // writeReport formats the recovered Objective-C metadata in human-readable
-// form. A caller that only wants counts reads LanguageReport.ObjectiveC fields.
-func writeReport(w io.Writer, report *core.ObjectiveCReport) {
+// form. A caller that only wants counts reads Report fields through
+// LanguageReport.Detail("objc").
+func writeReport(w io.Writer, report *Report) {
 	if w == nil || report == nil {
 		return
 	}
@@ -129,7 +257,7 @@ func writeReport(w io.Writer, report *core.ObjectiveCReport) {
 	}
 }
 
-func writeObjCMethods(w io.Writer, prefix, owner string, methods []core.ObjectiveCMethod) {
+func writeObjCMethods(w io.Writer, prefix, owner string, methods []Method) {
 	for _, method := range methods {
 		fmt.Fprintf(w, "  %s[%s %s] types=%q address=0x%x\n", prefix, owner, method.Name, method.Types, method.Address)
 	}

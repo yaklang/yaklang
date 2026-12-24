@@ -13,6 +13,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/yak/reify"
 	"github.com/yaklang/yaklang/common/yak/reify/core"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/language/objc"
 )
 
 func buildObjCFixture(t *testing.T) []byte {
@@ -155,11 +156,13 @@ func TestObjectiveCInspectCheckStringsAndLift(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer artifact.Close()
-	if artifact.Language == nil || artifact.Language.Language != core.LanguageObjectiveC ||
-		artifact.Language.ObjectiveC == nil {
+	if artifact.Language == nil || artifact.Language.Language != core.LanguageObjectiveC {
 		t.Fatalf("inspect language = %+v", artifact.Language)
 	}
-	metadata := artifact.Language.ObjectiveC
+	metadata, ok := artifact.Language.Detail("objc").(*objc.Report)
+	if !ok {
+		t.Fatalf("inspect language detail = %+v", artifact.Language.Details)
+	}
 	if len(metadata.Classes) != 1 || metadata.Classes[0].Name != "Demo" ||
 		len(metadata.Classes[0].Methods) != 1 || metadata.Classes[0].Methods[0].Name != "greet:" {
 		t.Fatalf("inspect metadata = %+v", metadata)
@@ -202,9 +205,12 @@ func TestObjectiveCInspectCheckStringsAndLift(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if check.Language == nil || check.Language.Language != core.LanguageObjectiveC ||
-		check.Language.ObjectiveC == nil || len(check.Language.ObjectiveC.Classes) != 1 {
+	if check.Language == nil || check.Language.Language != core.LanguageObjectiveC {
 		t.Fatalf("check language = %+v", check.Language)
+	}
+	checked, ok := check.Language.Detail("objc").(*objc.Report)
+	if !ok || len(checked.Classes) != 1 {
+		t.Fatalf("check language detail = %+v", check.Language.Details)
 	}
 
 	lifted, err := reify.Lift(ctx, path, reify.WithMode(reify.ModeASM), reify.WithFunction("-[Demo greet:]"))

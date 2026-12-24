@@ -4,24 +4,82 @@ import (
 	"fmt"
 	"io"
 	"strings"
-
-	"github.com/yaklang/yaklang/common/yak/reify/core"
 )
 
-// WriteReportSection formats Swift metadata carried by a LanguageReport. It is
-// called by language.WriteReport, keeping language-specific presentation out
-// of the command and the root API.
-func (Swift) WriteReportSection(w io.Writer, report *core.LanguageReport) {
-	if w == nil || report == nil || report.Swift == nil {
+// ReportKey returns the JSON field name under LanguageReport.
+func (Report) ReportKey() string { return "swift" }
+
+// WriteText formats Swift metadata for inspect text output.
+func (r *Report) WriteText(w io.Writer) {
+	if w == nil || r == nil {
 		return
 	}
-	metadata := report.Swift
 	fmt.Fprintf(w, "Swift: %d types, %d protocols, %d conformances\n",
-		len(metadata.Types), len(metadata.Protocols), len(metadata.Conformances))
-	writeReport(w, metadata)
+		len(r.Types), len(r.Protocols), len(r.Conformances))
+	writeReport(w, r)
 }
 
-func writeReport(w io.Writer, report *core.SwiftReport) {
+// ReportNotes returns LanguageReport notes for Swift warnings.
+func (r *Report) ReportNotes() []string {
+	if r == nil || len(r.Warnings) == 0 {
+		return nil
+	}
+	notes := make([]string, 0, len(r.Warnings))
+	for _, warning := range r.Warnings {
+		notes = append(notes, "swift metadata: "+warning)
+	}
+	return notes
+}
+
+// Report is the compiler-owned Swift ABI metadata recovered from Mach-O
+// __swift5_* sections. It is attached to core.LanguageReport as a ReportDetail
+// so consumers read Swift facts through the language layer.
+type Report struct {
+	Modules      []string      `json:"modules,omitempty"`
+	Types        []Type        `json:"types,omitempty"`
+	Protocols    []Protocol    `json:"protocols,omitempty"`
+	Conformances []Conformance `json:"conformances,omitempty"`
+	Warnings     []string      `json:"warnings,omitempty"`
+}
+
+// Type is one nominal type context descriptor (class, struct or enum).
+type Type struct {
+	Kind          string   `json:"kind"`
+	Name          string   `json:"name"`
+	QualifiedName string   `json:"qualified_name,omitempty"`
+	Module        string   `json:"module,omitempty"`
+	Address       uint64   `json:"address,omitempty"`
+	Superclass    string   `json:"superclass,omitempty"`
+	Fields        []Field  `json:"fields,omitempty"`
+	Protocols     []string `json:"protocols,omitempty"`
+}
+
+// Field is one field record from a type's field descriptor.
+type Field struct {
+	Name  string `json:"name"`
+	Type  string `json:"type,omitempty"`
+	Flags uint32 `json:"flags,omitempty"`
+}
+
+// Protocol is one Swift protocol descriptor.
+type Protocol struct {
+	Name                       string   `json:"name"`
+	QualifiedName              string   `json:"qualified_name,omitempty"`
+	Module                     string   `json:"module,omitempty"`
+	Address                    uint64   `json:"address,omitempty"`
+	AssociatedTypes            []string `json:"associated_types,omitempty"`
+	NumRequirements            uint32   `json:"num_requirements,omitempty"`
+	NumRequirementsInSignature uint32   `json:"num_requirements_in_signature,omitempty"`
+}
+
+// Conformance is one protocol conformance record from __swift5_proto.
+type Conformance struct {
+	Type     string `json:"type"`
+	Protocol string `json:"protocol"`
+	Address  uint64 `json:"address,omitempty"`
+}
+
+func writeReport(w io.Writer, report *Report) {
 	if w == nil || report == nil {
 		return
 	}

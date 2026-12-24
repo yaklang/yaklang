@@ -78,15 +78,24 @@ func (Swift) RecoveryEvidence(count int) core.LanguageEvidence {
 	}
 }
 
-// Recover returns the demangled symbols recovered by RecoverWithSwiftReport.
+// Recover returns the demangled symbols recovered by RecoverWithReport.
 func (layer Swift) Recover(a *core.Artifact) ([]symbol.Symbol, error) {
-	recovered, _, err := layer.RecoverWithSwiftReport(a)
+	recovered, _, err := layer.RecoverWithReport(a)
 	return recovered, err
 }
 
-// RecoverWithSwiftReport parses Swift metadata once and returns both the
+// RecoverWithDetail implements the generic detailed-recovery contract.
+func (layer Swift) RecoverWithDetail(a *core.Artifact) ([]symbol.Symbol, core.ReportDetail, error) {
+	recovered, report, err := layer.RecoverWithReport(a)
+	if err != nil || report == nil {
+		return recovered, nil, err
+	}
+	return recovered, report, nil
+}
+
+// RecoverWithReport parses Swift metadata once and returns both the
 // structured report and demangled Swift symbols.
-func (layer Swift) RecoverWithSwiftReport(a *core.Artifact) ([]symbol.Symbol, *core.SwiftReport, error) {
+func (layer Swift) RecoverWithReport(a *core.Artifact) ([]symbol.Symbol, *Report, error) {
 	if a == nil || a.Image == nil || a.Reader == nil {
 		return nil, nil, fmt.Errorf("swift: artifact has no readable image")
 	}

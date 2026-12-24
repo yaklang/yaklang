@@ -338,7 +338,7 @@ func TestRecoverObjectiveCMetadata(t *testing.T) {
 		report.MsgSendStubs[0].Selector != "doThing:" {
 		t.Fatalf("stubs = %+v", report.MsgSendStubs)
 	}
-	selectorNames := make(map[string]core.ObjectiveCSelector)
+	selectorNames := make(map[string]Selector)
 	for _, selector := range report.Selectors {
 		selectorNames[selector.Name] = selector
 	}

@@ -26,7 +26,7 @@ type metadataParser struct {
 	img    *core.Image
 	word   uint64
 	order  core.ByteOrder
-	report *core.SwiftReport
+	report *Report
 
 	sections        map[string][]*core.Section
 	lastFileSection *core.Section
@@ -88,8 +88,8 @@ func sectionBaseName(name string) string {
 	return name
 }
 
-func (p *metadataParser) parse() *core.SwiftReport {
-	p.report = &core.SwiftReport{}
+func (p *metadataParser) parse() *Report {
+	p.report = &Report{}
 	p.parseTypes()
 	p.parseProtocols()
 	p.parseConformances()
@@ -510,7 +510,7 @@ func (p *metadataParser) parseTypes() {
 					continue
 				}
 				p.seenTypes[target] = true
-				item := core.SwiftType{
+				item := Type{
 					Kind:          kindName,
 					Name:          info.name,
 					QualifiedName: info.qualified,
@@ -539,7 +539,7 @@ func (p *metadataParser) parseTypes() {
 	}
 }
 
-func (p *metadataParser) parseFieldDescriptor(address uint64) []core.SwiftField {
+func (p *metadataParser) parseFieldDescriptor(address uint64) []Field {
 	kind, ok1 := p.readUint16(address + 8)
 	recordSize, ok2 := p.readUint16(address + 10)
 	count, ok3 := p.readUint32(address + 12)
@@ -555,7 +555,7 @@ func (p *metadataParser) parseFieldDescriptor(address uint64) []core.SwiftField 
 		count = maxSwiftFieldsPerType
 	}
 	_ = kind
-	fields := make([]core.SwiftField, 0, minInt(int(count), 8))
+	fields := make([]Field, 0, minInt(int(count), 8))
 	for index := uint32(0); index < count; index++ {
 		record := address + 16 + uint64(index)*uint64(recordSize)
 		flags, ok := p.readUint32(record)
@@ -571,7 +571,7 @@ func (p *metadataParser) parseFieldDescriptor(address uint64) []core.SwiftField 
 		if decoded, ok := DemangleType(rawType); ok {
 			typ = decoded
 		}
-		fields = append(fields, core.SwiftField{Name: name, Type: typ, Flags: flags})
+		fields = append(fields, Field{Name: name, Type: typ, Flags: flags})
 	}
 	return fields
 }
@@ -613,7 +613,7 @@ func (p *metadataParser) parseProtocols() {
 					continue
 				}
 				p.seenProtocols[target] = true
-				item := core.SwiftProtocol{
+				item := Protocol{
 					Name:          info.name,
 					QualifiedName: info.qualified,
 					Module:        info.module,
@@ -756,7 +756,7 @@ func (p *metadataParser) parseConformances() {
 				continue
 			}
 			p.seenConformance[key] = true
-			p.report.Conformances = append(p.report.Conformances, core.SwiftConformance{
+			p.report.Conformances = append(p.report.Conformances, Conformance{
 				Type:     typeName,
 				Protocol: protocolName,
 				Address:  record,

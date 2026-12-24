@@ -44,17 +44,27 @@ type recoveryEvidence interface {
 	RecoveryEvidence(count int) core.LanguageEvidence
 }
 
-// detailedRecovery lets a language return structured metadata with its
-// recovered symbols in the same parse pass. Languages without compiler-owned
-// report data keep using Recover.
+// detailedRecovery lets a language return a language-owned report detail with
+// its recovered symbols in the same parse pass. Languages without structured
+// metadata keep using Recover.
 type detailedRecovery interface {
-	RecoverWithReport(*core.Artifact) ([]symbol.Symbol, *core.ObjectiveCReport, error)
+	RecoverWithDetail(*core.Artifact) ([]symbol.Symbol, core.ReportDetail, error)
 }
 
-// swiftRecovery mirrors detailedRecovery for the Swift layer, whose structured
-// report is core.SwiftReport.
-type swiftRecovery interface {
-	RecoverWithSwiftReport(*core.Artifact) ([]symbol.Symbol, *core.SwiftReport, error)
+// detailNotes is optionally implemented by a report detail that contributes
+// LanguageReport notes in addition to its text section.
+type detailNotes interface {
+	ReportNotes() []string
+}
+
+func attachDetail(report *core.LanguageReport, detail core.ReportDetail) {
+	if report == nil || detail == nil {
+		return
+	}
+	report.AddDetail(detail)
+	if notes, ok := detail.(detailNotes); ok {
+		report.Notes = append(report.Notes, notes.ReportNotes()...)
+	}
 }
 
 // languages lists every registered layer. The C layer is first and always
@@ -124,17 +134,13 @@ func Inspect(a *core.Artifact) *core.LanguageReport {
 		}
 	}
 	var (
-		recovered   []symbol.Symbol
-		objcReport  *core.ObjectiveCReport
-		swiftReport *core.SwiftReport
-		err         error
+		recovered []symbol.Symbol
+		detail    core.ReportDetail
+		err       error
 	)
-	switch detailed := chosen.(type) {
-	case detailedRecovery:
-		recovered, objcReport, err = detailed.RecoverWithReport(a)
-	case swiftRecovery:
-		recovered, swiftReport, err = detailed.RecoverWithSwiftReport(a)
-	default:
+	if detailed, ok := chosen.(detailedRecovery); ok {
+		recovered, detail, err = detailed.RecoverWithDetail(a)
+	} else {
 		recovered, err = chosen.Recover(a)
 	}
 	switch {
@@ -149,18 +155,7 @@ func Inspect(a *core.Artifact) *core.LanguageReport {
 			report.Notes = append(report.Notes, failure...)
 		}
 	default:
-		if objcReport != nil {
-			report.ObjectiveC = objcReport
-			for _, warning := range objcReport.Warnings {
-				report.Notes = append(report.Notes, "objc metadata: "+warning)
-			}
-		}
-		if swiftReport != nil {
-			report.Swift = swiftReport
-			for _, warning := range swiftReport.Warnings {
-				report.Notes = append(report.Notes, "swift metadata: "+warning)
-			}
-		}
+		attachDetail(report, detail)
 		if len(recovered) > 0 {
 			report.Confidence = core.ConfidenceCertain
 			if reporter, ok := chosen.(recoveryEvidence); ok {
@@ -175,13 +170,10 @@ func Inspect(a *core.Artifact) *core.LanguageReport {
 	// Swift images routinely expose classes and methods through the
 	// Objective-C runtime. Recover that metadata as mixed-language evidence
 	// without changing the Swift language label or ABI.
-	if report.Language == core.LanguageSwift && report.ObjectiveC == nil {
+	if report.Language == core.LanguageSwift && report.Detail("objc") == nil {
 		if (objc.ObjectiveC{}).Detect(a) != nil {
-			if foreign, foreignReport, foreignErr := (objc.ObjectiveC{}).RecoverWithReport(a); foreignErr == nil && foreignReport != nil {
-				report.ObjectiveC = foreignReport
-				for _, warning := range foreignReport.Warnings {
-					report.Notes = append(report.Notes, "objc metadata: "+warning)
-				}
+			if foreign, foreignDetail, foreignErr := (objc.ObjectiveC{}).RecoverWithDetail(a); foreignErr == nil && foreignDetail != nil {
+				attachDetail(report, foreignDetail)
 				if len(foreign) > 0 {
 					mergeSymbols(a, foreign)
 				}
@@ -284,34 +276,17 @@ func DetectForCheck(a *core.Artifact) *core.LanguageReport {
 	if chosen == nil || report == nil {
 		return nil
 	}
-	switch detailed := chosen.(type) {
-	case detailedRecovery:
-		_, objcReport, err := detailed.RecoverWithReport(a)
+	if detailed, ok := chosen.(detailedRecovery); ok {
+		_, detail, err := detailed.RecoverWithDetail(a)
 		if err != nil {
 			report.Notes = append(report.Notes, fmt.Sprintf("metadata recovery failed: %v", err))
-		} else if objcReport != nil {
-			report.ObjectiveC = objcReport
-			for _, warning := range objcReport.Warnings {
-				report.Notes = append(report.Notes, "objc metadata: "+warning)
-			}
-		}
-	case swiftRecovery:
-		_, swiftReport, err := detailed.RecoverWithSwiftReport(a)
-		if err != nil {
-			report.Notes = append(report.Notes, fmt.Sprintf("metadata recovery failed: %v", err))
-		} else if swiftReport != nil {
-			report.Swift = swiftReport
-			for _, warning := range swiftReport.Warnings {
-				report.Notes = append(report.Notes, "swift metadata: "+warning)
-			}
+		} else {
+			attachDetail(report, detail)
 		}
 	}
-	if report.Language == core.LanguageSwift && report.ObjectiveC == nil && (objc.ObjectiveC{}).Detect(a) != nil {
-		if _, objcReport, err := (objc.ObjectiveC{}).RecoverWithReport(a); err == nil && objcReport != nil {
-			report.ObjectiveC = objcReport
-			for _, warning := range objcReport.Warnings {
-				report.Notes = append(report.Notes, "objc metadata: "+warning)
-			}
+	if report.Language == core.LanguageSwift && report.Detail("objc") == nil && (objc.ObjectiveC{}).Detect(a) != nil {
+		if _, detail, err := (objc.ObjectiveC{}).RecoverWithDetail(a); err == nil && detail != nil {
+			attachDetail(report, detail)
 		}
 	}
 	model := chosen.Strings()

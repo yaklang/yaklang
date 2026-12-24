@@ -39,6 +39,7 @@ and `Recover`. Register the package in `language.go`. Keep the layer free of
 container-specific code: it receives `*core.Artifact` and returns
 `[]symbol.Symbol`. A layer that also supplies calling conventions can expose
 them through the optional interfaces in this package. A layer with structured
-metadata report data (for example Objective-C or Swift) implements
-`WriteReportSection` to format its own inspect text; callers do not switch on
-language-specific report fields.
+metadata implements `RecoverWithDetail`, returning a `core.ReportDetail`
+defined in its own package (for example `objc.Report` or `swift.Report`). The
+detail owns both its JSON key (`ReportKey`) and its inspect text (`WriteText`);
+callers do not switch on concrete language report types.

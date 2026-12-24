@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/language/objc"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/language/swift"
 )
 
 func TestWriteReportDispatchesLanguageSections(t *testing.T) {
@@ -14,11 +16,9 @@ func TestWriteReportDispatchesLanguageSections(t *testing.T) {
 		Confidence: core.ConfidenceCertain,
 		Runtime:    "Swift runtime",
 		Strings:    &core.Strings{Layout: core.StringLayoutCFStringOrNul, Encoding: core.StringEncodingBytes},
-		ObjectiveC: &core.ObjectiveCReport{
-			Classes: []core.ObjectiveCClass{{Name: "Demo", Address: 0x1000}},
-		},
-		Swift: &core.SwiftReport{
-			Types: []core.SwiftType{{Kind: "class", QualifiedName: "main.Foo", Address: 0x2000}},
+		Details: []core.ReportDetail{
+			&swift.Report{Types: []swift.Type{{Kind: "class", QualifiedName: "main.Foo", Address: 0x2000}}},
+			&objc.Report{Classes: []objc.Class{{Name: "Demo", Address: 0x1000}}},
 		},
 		Notes: []string{"mixed image"},
 	}

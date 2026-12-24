@@ -110,9 +110,18 @@ func (layer ObjectiveC) Recover(a *core.Artifact) ([]symbol.Symbol, error) {
 	return recovered, err
 }
 
+// RecoverWithDetail implements the generic detailed-recovery contract.
+func (layer ObjectiveC) RecoverWithDetail(a *core.Artifact) ([]symbol.Symbol, core.ReportDetail, error) {
+	recovered, report, err := layer.RecoverWithReport(a)
+	if err != nil || report == nil {
+		return recovered, nil, err
+	}
+	return recovered, report, nil
+}
+
 // RecoverWithReport parses the Objective-C metadata once and returns both the
 // structured report and the recovered method/stub symbols.
-func (layer ObjectiveC) RecoverWithReport(a *core.Artifact) ([]symbol.Symbol, *core.ObjectiveCReport, error) {
+func (layer ObjectiveC) RecoverWithReport(a *core.Artifact) ([]symbol.Symbol, *Report, error) {
 	if a == nil || a.Image == nil || a.Reader == nil {
 		return nil, nil, fmt.Errorf("objc: artifact has no readable image")
 	}

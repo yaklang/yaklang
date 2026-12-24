@@ -26,7 +26,7 @@ type metadataParser struct {
 	word   uint64
 	bits   uint16
 	order  core.ByteOrder
-	report *core.ObjectiveCReport
+	report *Report
 
 	sections map[string][]*core.Section
 
@@ -38,13 +38,13 @@ type metadataParser struct {
 	stringCache       map[uint64]string
 	classNameCache    map[uint64]string
 	protocolNameCache map[uint64]string
-	methodCache       map[uint64][]core.ObjectiveCMethod
-	propertyCache     map[uint64][]core.ObjectiveCProperty
-	ivarCache         map[uint64][]core.ObjectiveCIvar
-	protocolCache     map[uint64]*core.ObjectiveCProtocol
+	methodCache       map[uint64][]Method
+	propertyCache     map[uint64][]Property
+	ivarCache         map[uint64][]Ivar
+	protocolCache     map[uint64]*Protocol
 	seenClasses       map[uint64]bool
 	seenProtocols     map[uint64]bool
-	selectorMap       map[string]core.ObjectiveCSelector
+	selectorMap       map[string]Selector
 	classRefSet       map[string]bool
 	methodBudget      int
 }
@@ -65,13 +65,13 @@ func newMetadataParser(a *core.Artifact) *metadataParser {
 		stringCache:       make(map[uint64]string),
 		classNameCache:    make(map[uint64]string),
 		protocolNameCache: make(map[uint64]string),
-		methodCache:       make(map[uint64][]core.ObjectiveCMethod),
-		propertyCache:     make(map[uint64][]core.ObjectiveCProperty),
-		ivarCache:         make(map[uint64][]core.ObjectiveCIvar),
-		protocolCache:     make(map[uint64]*core.ObjectiveCProtocol),
+		methodCache:       make(map[uint64][]Method),
+		propertyCache:     make(map[uint64][]Property),
+		ivarCache:         make(map[uint64][]Ivar),
+		protocolCache:     make(map[uint64]*Protocol),
 		seenClasses:       make(map[uint64]bool),
 		seenProtocols:     make(map[uint64]bool),
-		selectorMap:       make(map[string]core.ObjectiveCSelector),
+		selectorMap:       make(map[string]Selector),
 		classRefSet:       make(map[string]bool),
 	}
 	for index := range a.Image.Sections {
@@ -82,8 +82,8 @@ func newMetadataParser(a *core.Artifact) *metadataParser {
 	return parser
 }
 
-func (p *metadataParser) parse() *core.ObjectiveCReport {
-	p.report = &core.ObjectiveCReport{}
+func (p *metadataParser) parse() *Report {
+	p.report = &Report{}
 	p.parseImageInfo()
 	p.parseClassLists()
 	p.parseCategoryLists()
@@ -117,7 +117,7 @@ func (p *metadataParser) finish() {
 		}
 		return p.report.Protocols[i].Address < p.report.Protocols[j].Address
 	})
-	selectors := make([]core.ObjectiveCSelector, 0, len(p.selectorMap))
+	selectors := make([]Selector, 0, len(p.selectorMap))
 	for _, selector := range p.selectorMap {
 		selectors = append(selectors, selector)
 	}
@@ -480,7 +480,7 @@ func (p *metadataParser) parseImageInfo() {
 		version, ok1 := p.readUint32(section.VirtualAddress)
 		flags, ok2 := p.readUint32(section.VirtualAddress + 4)
 		if ok1 && ok2 {
-			p.report.ImageInfo = &core.ObjectiveCImageInfo{Version: version, Flags: flags}
+			p.report.ImageInfo = &ImageInfo{Version: version, Flags: flags}
 			return
 		}
 	}
@@ -514,10 +514,10 @@ type classInfo struct {
 	flags      uint32
 	instStart  uint32
 	instSize   uint32
-	methods    []core.ObjectiveCMethod
+	methods    []Method
 	protocols  []string
-	ivars      []core.ObjectiveCIvar
-	properties []core.ObjectiveCProperty
+	ivars      []Ivar
+	properties []Property
 }
 
 func (p *metadataParser) classPointerAt(fieldAddr uint64) (string, uint64) {
@@ -603,12 +603,12 @@ func (p *metadataParser) readClassStruct(address uint64) *classInfo {
 	return info
 }
 
-func (p *metadataParser) parseClassAt(address uint64) *core.ObjectiveCClass {
+func (p *metadataParser) parseClassAt(address uint64) *Class {
 	info := p.readClassStruct(address)
 	if info == nil || info.name == "" {
 		return nil
 	}
-	class := &core.ObjectiveCClass{
+	class := &Class{
 		Name:              info.name,
 		Address:           address,
 		Superclass:        info.superName,
@@ -628,7 +628,7 @@ func (p *metadataParser) parseClassAt(address uint64) *core.ObjectiveCClass {
 			if metaName == "" {
 				metaName = info.name
 			}
-			class.Metaclass = &core.ObjectiveCMetaclass{
+			class.Metaclass = &Metaclass{
 				Name:          metaName,
 				Address:       info.isa,
 				Superclass:    meta.superName,
@@ -642,7 +642,7 @@ func (p *metadataParser) parseClassAt(address uint64) *core.ObjectiveCClass {
 	} else if info.isaSymbol != "" {
 		metaName := normalizeObjCClassSymbol(info.isaSymbol)
 		if metaName != "" {
-			class.Metaclass = &core.ObjectiveCMetaclass{Name: metaName}
+			class.Metaclass = &Metaclass{Name: metaName}
 		}
 	}
 	return class
@@ -666,10 +666,10 @@ func (p *metadataParser) parseCategoryLists() {
 	}
 }
 
-func (p *metadataParser) parseCategoryAt(address uint64) *core.ObjectiveCCategory {
+func (p *metadataParser) parseCategoryAt(address uint64) *Category {
 	name := p.readPointerString(address)
 	className, classAddr := p.classPointerAt(address + p.word)
-	category := &core.ObjectiveCCategory{
+	category := &Category{
 		Name:            name,
 		Class:           className,
 		Address:         address,
@@ -708,7 +708,7 @@ func (p *metadataParser) parseProtocolLists() {
 						return
 					}
 				}
-				p.report.Protocols = append(p.report.Protocols, core.ObjectiveCProtocol{Name: name})
+				p.report.Protocols = append(p.report.Protocols, Protocol{Name: name})
 			}
 		})
 	}
@@ -779,12 +779,12 @@ func (p *metadataParser) protocolNameAt(address uint64) string {
 	return name
 }
 
-func (p *metadataParser) parseProtocolAt(address uint64) *core.ObjectiveCProtocol {
+func (p *metadataParser) parseProtocolAt(address uint64) *Protocol {
 	if cached, ok := p.protocolCache[address]; ok {
 		return cached
 	}
 	p.protocolCache[address] = nil
-	protocol := &core.ObjectiveCProtocol{Address: address}
+	protocol := &Protocol{Address: address}
 	protocol.Name = p.protocolNameAt(address)
 	protocol.Protocols = p.protocolListPointer(address + 2*p.word)
 	protocol.InstanceMethods = p.methodListPointer(address + 3*p.word)
@@ -868,7 +868,7 @@ func (p *metadataParser) addMsgSendStub(stubAddr uint64, selector string, addr, 
 	if selector == "" || stubAddr == 0 {
 		return
 	}
-	p.report.MsgSendStubs = append(p.report.MsgSendStubs, core.ObjectiveCMsgSendStub{
+	p.report.MsgSendStubs = append(p.report.MsgSendStubs, MsgSendStub{
 		Address:  stubAddr,
 		Selector: selector,
 	})
@@ -933,7 +933,7 @@ func (p *metadataParser) parseAMD64ObjCStubs(base uint64, code []byte) {
 	}
 }
 
-func (p *metadataParser) methodListPointer(fieldAddr uint64) []core.ObjectiveCMethod {
+func (p *metadataParser) methodListPointer(fieldAddr uint64) []Method {
 	address, symbol, ok := p.resolveWord(fieldAddr)
 	if !ok || symbol != "" || address == 0 {
 		return nil
@@ -941,7 +941,7 @@ func (p *metadataParser) methodListPointer(fieldAddr uint64) []core.ObjectiveCMe
 	return p.readMethodList(address)
 }
 
-func (p *metadataParser) readMethodList(address uint64) []core.ObjectiveCMethod {
+func (p *metadataParser) readMethodList(address uint64) []Method {
 	if address == 0 {
 		return nil
 	}
@@ -968,7 +968,7 @@ func (p *metadataParser) readMethodList(address uint64) []core.ObjectiveCMethod 
 		p.warnf("method list at 0x%x has %d entries; ignored", address, count)
 		return nil
 	}
-	result := make([]core.ObjectiveCMethod, 0, minInt(int(count), 256))
+	result := make([]Method, 0, minInt(int(count), 256))
 	entries := address + 8
 	for index := uint64(0); index < uint64(count); index++ {
 		if p.methodBudget >= maxObjCMethodCount {
@@ -979,7 +979,7 @@ func (p *metadataParser) readMethodList(address uint64) []core.ObjectiveCMethod 
 		if entry < entries {
 			break
 		}
-		var method core.ObjectiveCMethod
+		var method Method
 		if relative {
 			name, addr, refAddr := p.relativeSelector(entry)
 			if name == "" {
@@ -1017,7 +1017,7 @@ func (p *metadataParser) readUint32OK(address uint64) bool {
 	return ok
 }
 
-func (p *metadataParser) propertyListPointer(fieldAddr uint64) []core.ObjectiveCProperty {
+func (p *metadataParser) propertyListPointer(fieldAddr uint64) []Property {
 	address, symbol, ok := p.resolveWord(fieldAddr)
 	if !ok || symbol != "" || address == 0 {
 		return nil
@@ -1025,7 +1025,7 @@ func (p *metadataParser) propertyListPointer(fieldAddr uint64) []core.ObjectiveC
 	return p.readPropertyList(address)
 }
 
-func (p *metadataParser) readPropertyList(address uint64) []core.ObjectiveCProperty {
+func (p *metadataParser) readPropertyList(address uint64) []Property {
 	if address == 0 {
 		return nil
 	}
@@ -1048,7 +1048,7 @@ func (p *metadataParser) readPropertyList(address uint64) []core.ObjectiveCPrope
 		p.warnf("property list at 0x%x has %d entries; ignored", address, count)
 		return nil
 	}
-	result := make([]core.ObjectiveCProperty, 0, minInt(int(count), 16))
+	result := make([]Property, 0, minInt(int(count), 16))
 	entries := address + 8
 	for index := uint64(0); index < uint64(count); index++ {
 		entry := entries + index*entsize
@@ -1063,13 +1063,13 @@ func (p *metadataParser) readPropertyList(address uint64) []core.ObjectiveCPrope
 			}
 			continue
 		}
-		result = append(result, core.ObjectiveCProperty{Name: name, Attributes: attrs})
+		result = append(result, Property{Name: name, Attributes: attrs})
 	}
 	p.propertyCache[address] = result
 	return result
 }
 
-func (p *metadataParser) ivarListPointer(fieldAddr uint64) []core.ObjectiveCIvar {
+func (p *metadataParser) ivarListPointer(fieldAddr uint64) []Ivar {
 	address, symbol, ok := p.resolveWord(fieldAddr)
 	if !ok || symbol != "" || address == 0 {
 		return nil
@@ -1077,7 +1077,7 @@ func (p *metadataParser) ivarListPointer(fieldAddr uint64) []core.ObjectiveCIvar
 	return p.readIvarList(address)
 }
 
-func (p *metadataParser) readIvarList(address uint64) []core.ObjectiveCIvar {
+func (p *metadataParser) readIvarList(address uint64) []Ivar {
 	if address == 0 {
 		return nil
 	}
@@ -1100,7 +1100,7 @@ func (p *metadataParser) readIvarList(address uint64) []core.ObjectiveCIvar {
 		p.warnf("ivar list at 0x%x has %d entries; ignored", address, count)
 		return nil
 	}
-	result := make([]core.ObjectiveCIvar, 0, minInt(int(count), 16))
+	result := make([]Ivar, 0, minInt(int(count), 16))
 	entries := address + 8
 	for index := uint64(0); index < uint64(count); index++ {
 		entry := entries + index*entsize
@@ -1126,7 +1126,7 @@ func (p *metadataParser) readIvarList(address uint64) []core.ObjectiveCIvar {
 		typ := p.pointerString(entry + 2*p.word)
 		align, _ := p.readUint32(entry + 3*p.word)
 		size, _ := p.readUint32(entry + 3*p.word + 4)
-		result = append(result, core.ObjectiveCIvar{
+		result = append(result, Ivar{
 			Name:      name,
 			Type:      typ,
 			Offset:    offset,
