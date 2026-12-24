@@ -114,8 +114,11 @@ func tailReturnEdits(body string) []textEdit {
 			jumps = jumps[1:]
 		}
 		// Removing the final jump does not rule out fallthrough from
-		// the preceding statement. In that case remove only the label.
-		end := t.start + len(t.name) + len(": ;\n")
+		// the preceding statement. In that case remove only the label line.
+		end := t.end
+		if nl := strings.IndexByte(body[t.start:], '\n'); nl >= 0 {
+			end = t.start + nl + 1
+		}
 		if t.start > 0 {
 			prev := body[:t.start-1]
 			prev = strings.TrimSpace(prev[strings.LastIndexByte(prev, '\n')+1:])
@@ -487,7 +490,12 @@ func invertGotoBranchEdits(body string) []textEdit {
 				i++
 				continue
 			}
-			cond := strings.TrimSpace(trimmed[len("if ("):k])
+			origTrimmed := strings.TrimSpace(raw)
+			if len(origTrimmed) < len(trimmed) {
+				i++
+				continue
+			}
+			cond := strings.TrimSpace(origTrimmed[len("if ("):k])
 			target, ok := gotoName(trimmed[k+2:])
 			if cond == "" || !ok || jumpCount[target] != 1 {
 				i++
@@ -531,16 +539,20 @@ func invertGotoBranchEdits(body string) []textEdit {
 				continue
 			}
 			closeIdx := -1
+			hasElse := false
 			for j := i + 1; j < len(lines); j++ {
 				if lines[j].depth < in {
 					break
+				}
+				if lines[j].depth == in+1 && strings.HasPrefix(strings.TrimSpace(lines[j].masked), "} else") {
+					hasElse = true
 				}
 				if lines[j].depth == in+1 && lines[j].depthAfter == in && strings.TrimSpace(lines[j].masked) == "}" {
 					closeIdx = j
 					break
 				}
 			}
-			if closeIdx <= i+1 || isBlank(closeIdx-1) {
+			if hasElse || closeIdx <= i+1 || isBlank(closeIdx-1) {
 				i++
 				continue
 			}

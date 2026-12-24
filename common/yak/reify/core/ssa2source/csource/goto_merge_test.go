@@ -62,6 +62,7 @@ func TestTailReturnEdits(t *testing.T) {
 	for _, tc := range []struct{ name, body, want string }{
 		{"fallthrough", "    if (x) {\n        goto L_x;\n    }\n    f();\nL_x: ;\n    return 1;\n", "    if (x) {\n        return 1;\n    }\n    f();\n    return 1;\n"},
 		{"chain", "    goto L_a;\nL_b: ;\n    return 7;\nL_a: ;\n    goto L_b;\n", "    return 7;\n"},
+		{"indented-chain", "    if (x) goto L_a;\n    f();\n    L_b: ;\n    return 7;\n    L_a: ;\n    goto L_b;\n", "    if (x) return 7;\n    f();\n    return 7;\n"},
 		{"mixed", "if (x) goto L_1;\n\tgoto L_1;\nL_1: ;\n    return;\n", "if (x) return;\n\treturn;\n"},
 		{"literal", "    goto L_x;\nL_x: ;\n    return \"$1\";\n", "    return \"$1\";\n"},
 		{"cycle", "L_x: ;\n    goto L_y;\nL_y: ;\n    goto L_x;\nL_z: ;\n    return;\n", "L_x: ;\n    goto L_y;\nL_y: ;\n    goto L_x;\nL_z: ;\n    return;\n"},
