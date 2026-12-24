@@ -22,15 +22,16 @@ const (
 // Symbol source values record which structure supplied a name. An empty source
 // means the container's own symbol table.
 const (
-	SourceSymtab       = "symtab"
-	SourceDynsym       = "dynsym"
-	SourceRelocation   = "relocation"
-	SourcePLT          = "plt"
-	SourceDebuglink    = "debuglink"
-	SourcePCLNTab      = "pclntab"
-	SourceRustDemangle = "rust-demangle"
-	SourceDotNetMeta   = "dotnet-metadata"
-	SourceObjCMetadata = "objc-metadata"
+	SourceSymtab        = "symtab"
+	SourceDynsym        = "dynsym"
+	SourceRelocation    = "relocation"
+	SourcePLT           = "plt"
+	SourceDebuglink     = "debuglink"
+	SourcePCLNTab       = "pclntab"
+	SourceRustDemangle  = "rust-demangle"
+	SourceDotNetMeta    = "dotnet-metadata"
+	SourceObjCMetadata  = "objc-metadata"
+	SourceSwiftDemangle = "swift-demangle"
 )
 
 // Convention records which calling convention a function follows. An empty

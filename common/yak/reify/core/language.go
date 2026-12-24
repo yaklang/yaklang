@@ -19,6 +19,7 @@ const (
 	LanguageJavaScript Language = "javascript"
 	LanguageDotNet     Language = "dotnet"
 	LanguageObjectiveC Language = "objective-c"
+	LanguageSwift      Language = "swift"
 )
 
 // Language confidence levels. Certain means a compiler-owned structure was
@@ -78,6 +79,8 @@ type LanguageReport struct {
 	// ObjectiveC carries the structured Objective-C runtime metadata when the
 	// Objective-C layer populated it. It is nil for every other language.
 	ObjectiveC *ObjectiveCReport `json:"objc,omitempty"`
+	// Swift carries Swift ABI metadata when the Swift layer populated it.
+	Swift *SwiftReport `json:"swift,omitempty"`
 	// Notes lists what the layer could not recover. A consumer must not read a
 	// missing capability as a working one.
 	Notes []string `json:"notes,omitempty"`
