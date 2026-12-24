@@ -44,7 +44,7 @@ func (e *ssaEmitter) planCountFields() {
 				continue
 			}
 			addresses[base.GetId()] = true
-			ptr := e.model.Recovered[base.GetId()]
+			ptr := e.recoveredType(base.GetId())
 			if ptr == nil || ptr.Elem == nil || ptr.Elem.Kind != TypeStruct {
 				continue
 			}

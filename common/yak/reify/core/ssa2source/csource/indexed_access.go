@@ -46,6 +46,15 @@ func (e *ssaEmitter) memoryLvalue(info addressInfo, access *CType) string {
 	return e.lvalue(info, access)
 }
 
+func (e *ssaEmitter) noteRawAccess(base string) {
+	// A byte copy uses the raw address, even if we tried a typed lvalue
+	// before choosing memcpy. Do not infer a pointee from that trial.
+	if use, ok := e.elementUses[base]; ok {
+		use.pointee = ""
+		e.elementUses[base] = use
+	}
+}
+
 // An array of pointers needs a pointer-to-pointer declaration.
 // Leave recovered aggregates to the existing member lookup.
 func (e *ssaEmitter) pointerArrayAccess(info addressInfo, t *CType) bool {
@@ -57,8 +66,8 @@ func (e *ssaEmitter) pointerArrayAccess(info addressInfo, t *CType) bool {
 		return false
 	}
 	base := info.baseType
-	if e.model != nil && e.model.Recovered[info.id] != nil {
-		base = e.model.Recovered[info.id]
+	if recovered := e.recoveredType(info.id); recovered != nil {
+		base = recovered
 	}
 	elem := elemType(base)
 	return elem == nil || elem.Kind != TypeStruct && elem.Kind != TypeArray

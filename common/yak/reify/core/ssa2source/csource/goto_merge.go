@@ -6,6 +6,41 @@ import (
 	"strings"
 )
 
+// statementMatches searches only lines containing a required literal.
+// Patterns are anchored at the start of input, span a fixed number of
+// lines and end at a line boundary. Return offsets in the original body
+// for text edits and source ranges, preserving absent submatches.
+func statementMatches(body, literal string, pattern *regexp.Regexp) [][]int {
+	var matches [][]int
+	for pos := 0; pos < len(body); {
+		i := strings.Index(body[pos:], literal)
+		if i < 0 {
+			break
+		}
+		i += pos
+		start := pos + strings.LastIndexByte(body[pos:i], '\n') + 1
+		if m := pattern.FindStringSubmatchIndex(body[start:]); m != nil {
+			for j, off := range m {
+				if off >= 0 {
+					m[j] += start
+				}
+			}
+			matches = append(matches, m)
+			pos = m[1]
+			if body[pos-1] == '\n' {
+				continue
+			}
+		}
+		// A second occurrence on this line cannot start another statement.
+		end := strings.IndexByte(body[i:], '\n')
+		if end < 0 {
+			break
+		}
+		pos = i + end + 1
+	}
+	return matches
+}
+
 // Consecutive one-arm branches that jump to the same label test a value for
 // several possible states and leave on a match. C's || evaluates left to right
 // and stops at the first true operand, so the run is one branch: the conditions
@@ -14,7 +49,7 @@ import (
 // The merge only touches branches that print nothing but a jump, which is what
 // the pattern matches: any statement between them would fail to match.
 var gotoArmPattern = regexp.MustCompile(
-	`(?m)^([ \t]*)if \((.+)\) \{\n[ \t]*goto (L_[A-Za-z0-9_]+);\n[ \t]*\}\n`)
+	`^([ \t]*)if \((.+)\) \{\n[ \t]*goto (L_[A-Za-z0-9_]+);\n[ \t]*\}\n`)
 
 // maxMergedConditionLine keeps the merged header inside the line width budget.
 const maxMergedConditionLine = 180
@@ -31,7 +66,7 @@ func (e *ssaEmitter) mergeGotoArms(firstRange int) {
 	}
 	var runs [][]arm
 	var current []arm
-	for _, loc := range gotoArmPattern.FindAllStringSubmatchIndex(body, -1) {
+	for _, loc := range statementMatches(body, "if (", gotoArmPattern) {
 		item := arm{
 			start:     loc[0],
 			end:       loc[1],

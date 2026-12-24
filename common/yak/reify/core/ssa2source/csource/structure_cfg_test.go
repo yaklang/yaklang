@@ -30,6 +30,30 @@ func loopGraph(succs [][]int) *cStructurer {
 	return s
 }
 
+func TestRenderAgainDropsPreviousLabels(t *testing.T) {
+	s := loopGraph([][]int{nil})
+	fn := &ssa.Function{}
+	s.e = &ssaEmitter{
+		fn:       fn,
+		blocks:   map[int64]*ssa.BasicBlock{1: s.rpo[0]},
+		sigCache: map[int64]cachedSignature{fn.GetId(): {ret: unsignedType(8)}},
+	}
+	s.emitted = make([]bool, s.n)
+	s.inProgress = make([]bool, s.n)
+	s.usedLabels = map[int64]bool{1: true}
+	s.emitFunction()
+	const body = "    return 0;\n"
+	if got := s.e.out.String(); got == body {
+		t.Fatal("first pass did not emit the requested label")
+	}
+	s.e.out.Reset()
+	s.resetEmission()
+	s.emitFunction()
+	if got := s.e.out.String(); got != body {
+		t.Fatalf("unexpected output after a second pass: %q", got)
+	}
+}
+
 func TestLoopExitPrefersFirstEqualJoin(t *testing.T) {
 	// Two private paths converge on block 5, two on 6. The earlier join
 	// must remain outside the loop regardless of map traversal order.

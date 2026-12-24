@@ -41,7 +41,7 @@ func (e *ssaEmitter) emitScalarMove(load *ssamachine.Effect, following []int64) 
 		return e.body.Len()
 	}
 	start := outLen()
-	e.writeStatement(fmt.Sprintf("%smemmove(%s, %s, %d);", e.pad(), dst, src, load.Width/8))
+	e.writeStatement(fmt.Sprintf("    memmove(%s, %s, %d);", dst, src, load.Width/8))
 	end := outLen()
 	e.markSource(start, end, id)
 	e.markSource(start, end, next)

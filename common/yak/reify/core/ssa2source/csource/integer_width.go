@@ -153,20 +153,6 @@ func signedComparisonOperand(v ssa.Value, text string) string {
 	return text
 }
 
-// A signed operation can read a uint64_t temporary or a literal with a
-// ULL suffix. In both cases the C operand needs its signed type back.
-func (e *ssaEmitter) signedOperand(v ssa.Value, text string, typ *CType) string {
-	if n, ok := constInt(v); ok {
-		n = signedConstant(uint64(n), int(typ.Bits))
-		if n >= -2147483647 && n <= 2147483647 {
-			return strconv.FormatInt(n, 10)
-		}
-	} else if sameCType(e.exprCType(v), typ) {
-		return text
-	}
-	return "(" + CTypeName(typ) + ")(" + text + ")"
-}
-
 // A narrow unsigned value in a 64-bit register is its low bits, zero
 // extended. State that operation once instead of nested narrowing and
 // widening casts. Keep arithmetic on the carrier unsigned and 64 bits wide.

@@ -22,7 +22,7 @@ func (e *ssaEmitter) rawPointerStore(info addressInfo, value string, bits uint16
 	if info.local != nil || info.isAbsolute || info.index != "" || !isVoidPointerCType(info.baseType) {
 		return "", false
 	}
-	if info.baseType.Alias != "" || e.model != nil && e.model.Recovered[info.id] != nil {
+	if info.baseType.Alias != "" || e.recoveredType(info.id) != nil {
 		return "", false
 	}
 	base := info.base
@@ -35,5 +35,6 @@ func (e *ssaEmitter) rawPointerStore(info addressInfo, value string, bits uint16
 			return "", false
 		}
 	}
+	e.noteRawAccess(base)
 	return fmt.Sprintf("memcpy(%s, (%s[]){ %s }, sizeof %s);", offsetExpression(base, info.disp), CTypeName(src), value, value), true
 }

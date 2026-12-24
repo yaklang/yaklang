@@ -92,11 +92,20 @@ type cStructurer struct {
 	megaCFG    bool
 }
 
-func (e *ssaEmitter) structureFunction(fn *ssa.Function, rangeStart int) []sourceRange {
-	s := newCStructurer(e, fn, rangeStart)
+// Type refinement can change the emitted text and labels, but it cannot
+// change the function's edges, dominator trees or natural loops.
+func (s *cStructurer) resetEmission() {
+	clear(s.emitted)
+	clear(s.inProgress)
+	clear(s.usedLabels)
+	s.labelSlots = s.labelSlots[:0]
+}
+
+func (s *cStructurer) emitFunction() {
 	if s.n == 0 {
-		return nil
+		return
 	}
+	e := s.e
 	terminated := s.emitRegion(s.rpo[0], 0, nil, "")
 	for i := 0; i < s.n; i++ {
 		if !s.emitted[i] {
@@ -118,7 +127,6 @@ func (e *ssaEmitter) structureFunction(fn *ssa.Function, rangeStart int) []sourc
 		}
 	}
 	s.applyUsedLabels()
-	return e.sourceRanges[rangeStart:]
 }
 
 func newCStructurer(e *ssaEmitter, fn *ssa.Function, rangeStart int) *cStructurer {
