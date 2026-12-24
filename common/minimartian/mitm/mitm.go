@@ -69,11 +69,12 @@ type Config struct {
 	certs  map[string]*tls.Certificate
 
 	// CVE-2026-114015 malformed-leaf trick state (mirrors mitmproxy --boringfail).
-	boringFail    bool
-	boringKey     *ecdsa.PrivateKey
-	boringCerts   map[string]*tls.Certificate
-	boringMu      sync.Mutex
-	boringBuildMu sync.Mutex
+	boringFail       bool
+	boringKey        *ecdsa.PrivateKey
+	boringCerts      map[string]*tls.Certificate
+	boringFetchChain GenuineChainFetcher
+	boringMu         sync.Mutex
+	boringBuildMu    sync.Mutex
 
 	obsoleteConfig *ObsoleteTLSConfig
 }
