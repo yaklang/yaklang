@@ -52,13 +52,10 @@ func pacInstruction(raw uint32) (arm64asm.Inst, bool) {
 	case 0xd65f0800:
 		return arm64asm.Inst{Op: arm64asm.RET, Args: [5]arm64asm.Arg{arm64asm.X30}}, true
 	case 0xd71f0800, 0xd73f0800, 0xd61f0800, 0xd63f0800:
-		branch := raw&0x300000 != 0
-		index := (raw >> pacKeyShift) & 0x1f
-		if branch {
-			index = raw & 0x1f
-		}
+		link := raw&0x200000 != 0
+		index := (raw >> pacKeyShift) & 0x1f // Rn is the branch target; Rm is the modifier.
 		kind := arm64asm.BR
-		if branch {
+		if link {
 			kind = arm64asm.BLR
 		}
 		return arm64asm.Inst{Op: kind, Args: [5]arm64asm.Arg{arm64Register(index)}}, true
@@ -91,18 +88,15 @@ func decodePAC(raw uint32, address uint64) (instruction, bool) {
 		}
 		return instruction{address: address, raw: raw, inst: arm64asm.Inst{Op: arm64asm.RET, Args: [5]arm64asm.Arg{arm64asm.X30}}, size: 4, text: text}, true
 	case 0xd71f0800, 0xd73f0800, 0xd61f0800, 0xd63f0800:
-		// BRAA/BRAB and BLRAA/BLRAB branch through a keyed pointer. The
-		// trailing Z forms authenticate with the implicit modifier only, so
-		// the register number in Rn is the target.
-		keyed := raw&0x200000 != 0
-		branch := raw&0x300000 != 0
+		// BRAA/BRAB and BLRAA/BLRAB branch through a keyed pointer. Bit 21
+		// selects link and bit 24 selects the keyed (Rm modifier) form; Rn
+		// (bits 9:5) is always the branch target register.
+		link := raw&0x200000 != 0
+		keyed := raw&0x01000000 != 0
 		index := (raw >> pacKeyShift) & 0x1f
-		if branch {
-			index = raw & 0x1f
-		}
 		name := "braa"
 		kind := arm64asm.BR
-		if branch {
+		if link {
 			name = "blraa"
 			kind = arm64asm.BLR
 		}
