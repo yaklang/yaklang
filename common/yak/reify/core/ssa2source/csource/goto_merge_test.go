@@ -139,3 +139,40 @@ func TestTailBlockGotoEdits(t *testing.T) {
 		t.Fatalf("unexpected tail-block inline:\ngot:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+func TestInvertGotoBranchEdits(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, want string
+	}{
+		{
+			name: "standalone",
+			body: "    if (p1 == 0) goto L_b3_3;\n    x = 1;\nL_b3_3: ;\n    y = 2;\n",
+			want: "    if (!(p1 == 0)) {\n        x = 1;\n    }\n    y = 2;\n",
+		},
+		{
+			name: "block-tail",
+			body: "    if (p0 == 0) {\n        x = 1;\n        goto L_b3_4;\n    }\n    y = 2;\nL_b3_4: ;\n    z = 3;\n",
+			want: "    if (p0 == 0) {\n        x = 1;\n    } else {\n        y = 2;\n    }\n    z = 3;\n",
+		},
+		{
+			name: "block-empty-gap",
+			body: "    if (p0 == 0) {\n        x = 1;\n        goto L_b3_4;\n    }\nL_b3_4: ;\n    z = 3;\n",
+			want: "    if (p0 == 0) {\n        x = 1;\n    }\n    z = 3;\n",
+		},
+	} {
+		got := applyTextEdits(tc.body, invertGotoBranchEdits(tc.body))
+		if got != tc.want {
+			t.Errorf("%s:\ngot:\n%s\nwant:\n%s", tc.name, got, tc.want)
+		}
+	}
+	shared := "    if (a) goto L_x;\n    b();\n    if (c) goto L_x;\nL_x: ;\n"
+	if edits := invertGotoBranchEdits(shared); len(edits) != 0 {
+		t.Fatalf("shared standalone guard must not add a line: %#v", edits)
+	}
+	multi := "    if (a) {\n        x = 1;\n        goto L_x;\n    }\n    y = 2;\n    if (c) goto L_x;\nL_x: ;\n    z = 3;\n"
+	got := applyTextEdits(multi, invertGotoBranchEdits(multi))
+	want := "    if (a) {\n        x = 1;\n    } else {\n        y = 2;\n        if (c) goto L_x;\n    }\nL_x: ;\n    z = 3;\n"
+	if got != want {
+		t.Fatalf("shared block-end jump:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}

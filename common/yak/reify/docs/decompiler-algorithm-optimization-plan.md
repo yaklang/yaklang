@@ -2,7 +2,7 @@
 
 > **文档状态**：实施中（D1–D4 已确认：方案 B 双档 / P0→P1→P2+P3→P4 / 全镜像预算内全函数 / 先采 Phase 0）  
 > **记录时间**：`2026-12-24T17:37:32+08:00`（CST）  
-> **状态更新**：`2026-12-24T22:08:44+08:00`（CST）  
+> **状态更新**：`2026-12-24T23:23:03+08:00`（CST）  
 > **基准分支**：`test/ga/reify`（HEAD `15e123de43`）  
 > **对比基线产物**：`/mnt/data/scan-outputs/reify-opt2-20261224-1607`（本轮 opt2）vs `/mnt/data/scan-outputs/reify-compare-20261224-1500`（基线 `1f208f718a`、t6 `8847c0b78a`、Ghidra 12.2、Zword v0.2.4）  
 > **目标读者**：Reify 加载器、IR/SSA、结构体恢复与 C 反编译后端研发人员  
@@ -309,6 +309,6 @@ flowchart LR
 | P0-1 pprof 基线（6 样本 CPU/Heap/goroutine） | 已完成 | （见下） | `/mnt/data/scan-outputs/reify-plan-20261224-2107/summary.md`、`profile-runs.json`、`cpu/`、`mem/`、`goroutine/` |
 | P0-2 一键回归脚本 | 已完成 | （见下） | `scripts/reify-bench-gate.sh`（隔离缓存/输出、全量单测、100 语料串行运行） |
 | P1 热点（boundindex/VTable/slice/profile/缓存/Euler） | 部分完成 | `215ed2c125`、`c70243127f`、后续提交 | p61 语料 100/100、`test-full-p59.log`；P0 发现 jump-table 26GB 分配，已修复 |
-| P2 结构化器（goto/lines） | 部分完成 | 本提交 | readable 模式加入 tail return 内联与 ≤3 语句 tail block 内联；R-Z gotos 均值 3.52→3.04、lines 61.61→58.89；目标 <1.3 未达 |
-| P3 类型/数据流/memcpy/cast | 部分完成 | `e7d8c5eae5`、`15e123de43`、`425514ba40`、`531f540117`、本提交 | readable 双档 + 恒等/嵌套 cast + 指针算术路径；当前样本 R-Z casts 均值 39.95→35.34（p61→s11），R-G +719→+763；clang 门禁与 P3-2/3-3 待实施 |
+| P2 结构化器（goto/lines） | 部分完成 | `4e194d08ef`、`3d5913838e`、本提交 | readable 模式 tail return/tail block 内联 + 守卫前向跳转/块尾跳转反转为 if/else（支持多引用标签保留）；全语料 gotos 121,919→112,878（-7.4%）、lines 2,753,123→2,752,226；R-Z gotos 均值 3.52→2.80（loss 340）；目标 <1.3 未达 |
+| P3 类型/数据流/memcpy/cast | 部分完成 | `e7d8c5eae5`、`15e123de43`、`425514ba40`、`531f540117`、`4e194d08ef`、本提交 | readable 双档 + 恒等/嵌套 cast + 指针算术路径；P3-4 直接标量/指针访问（alias/unused helpers）使全语料 memcpy 50,290→10,211（-79.7%）、lines 2,762,444→2,753,123；当前 R-Z casts 均值 39.95→34.99、score -2108→-2085；R-G +719→+766；P3-2/P3-3 与 clang 门禁待实施 |
 | P4 边界/覆盖/预算 | 已完成主体 | `215c8b1aa6`、`c70243127f` | p61 100/100；arm64 COFF/Mach-O 边界截断修复，跨平台单测全绿 |

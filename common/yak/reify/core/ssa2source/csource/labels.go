@@ -345,3 +345,241 @@ func (e *ssaEmitter) stripUnusedLabels(firstRange int) {
 	}
 	e.editBody(firstRange, edits)
 }
+
+func (e *ssaEmitter) invertGotoBranches(firstRange int) {
+	for round := 0; round < 32; round++ {
+		edits := invertGotoBranchEdits(e.body.String())
+		if len(edits) == 0 {
+			return
+		}
+		e.editBody(firstRange, edits)
+	}
+}
+
+// invertGotoBranchEdits rewrites guarded forward jumps into structured
+// blocks. Both a standalone jump and an if-block ending in a jump can skip a
+// suffix; when the target label has one reference, the label disappears and
+// the skipped region becomes the condition's false branch (or a following
+// empty continuation).
+func invertGotoBranchEdits(body string) []textEdit {
+	masked := maskRenderedC(body, codeSpans(body))
+	type lineInfo struct {
+		start, end int
+		text       string
+		masked     string
+		depth      int
+		depthAfter int
+	}
+	lines := make([]lineInfo, 0, strings.Count(body, "\n")+1)
+	depth := 0
+	pos := 0
+	for pos < len(body) {
+		end := len(body)
+		if nl := strings.IndexByte(body[pos:], '\n'); nl >= 0 {
+			end = pos + nl + 1
+		}
+		text := body[pos:end]
+		m := masked[pos:end]
+		next := depth
+		for i := 0; i < len(m); i++ {
+			switch m[i] {
+			case '{':
+				next++
+			case '}':
+				next--
+			}
+		}
+		lines = append(lines, lineInfo{start: pos, end: end, text: text, masked: m, depth: depth, depthAfter: next})
+		depth = next
+		pos = end
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	jumpCount := make(map[string]int)
+	for _, match := range regexp.MustCompile(`\bgoto\s+(L_[A-Za-z0-9_]+)\s*;`).FindAllStringSubmatch(masked, -1) {
+		jumpCount[match[1]]++
+	}
+	labelName := func(line string) (string, bool) {
+		t := strings.TrimSpace(line)
+		if !strings.HasPrefix(t, "L_") {
+			return "", false
+		}
+		rest := t[2:]
+		colon := strings.IndexByte(rest, ':')
+		if colon <= 0 {
+			return "", false
+		}
+		name := "L_" + rest[:colon]
+		if strings.TrimSpace(rest[colon+1:]) != ";" {
+			return "", false
+		}
+		return name, true
+	}
+	gotoName := func(line string) (string, bool) {
+		t := strings.TrimSpace(line)
+		if !strings.HasPrefix(t, "goto ") || !strings.HasSuffix(t, ";") {
+			return "", false
+		}
+		name := strings.TrimSpace(t[len("goto ") : len(t)-1])
+		if !strings.HasPrefix(name, "L_") {
+			return "", false
+		}
+		return name, true
+	}
+	indentOf := func(line string) string {
+		return line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+	}
+	declLike := regexp.MustCompile(`^(?:static\s+|const\s+|volatile\s+)*(?:u?int(?:8|16|32|64)_t|u?intptr_t|size_t|ssize_t|void|char|short|int|long|float|double|struct\s+\w+|union\s+\w+|__reify_\w+)\b`)
+	labelLine := make(map[string]int)
+	for i, ln := range lines {
+		if name, ok := labelName(ln.masked); ok {
+			labelLine[name] = i
+		}
+	}
+	findLabel := func(start, in int, target string) (int, bool) {
+		labelIdx, ok := labelLine[target]
+		if !ok || labelIdx < start || lines[labelIdx].depth != in {
+			return -1, false
+		}
+		for j := start; j < labelIdx; j++ {
+			lj := lines[j]
+			if lj.depth < in {
+				return -1, false
+			}
+			if lj.depth > in {
+				continue
+			}
+			mt := strings.TrimSpace(lj.masked)
+			if mt == "" {
+				continue
+			}
+			if strings.HasPrefix(mt, "}") {
+				return -1, false
+			}
+			if _, isLabel := labelName(lj.masked); isLabel {
+				return -1, false
+			}
+			if strings.HasPrefix(mt, "case ") || strings.HasPrefix(mt, "default:") || declLike.MatchString(mt) {
+				return -1, false
+			}
+		}
+		return labelIdx, true
+	}
+	isBlank := func(idx int) bool {
+		return strings.TrimSpace(lines[idx].text) == ""
+	}
+	var edits []textEdit
+	for i := 0; i < len(lines); {
+		line := lines[i]
+		raw := strings.TrimSuffix(strings.TrimSuffix(line.text, "\n"), "\r")
+		indent := indentOf(raw)
+		trimmed := strings.TrimSpace(line.masked)
+		in := line.depth
+		if in < 0 || trimmed == "" {
+			i++
+			continue
+		}
+		// Pattern 1: if (cond) goto L;
+		if strings.HasPrefix(trimmed, "if (") && strings.HasSuffix(trimmed, ";") {
+			k := strings.LastIndex(trimmed, ") goto ")
+			if k < len("if (")-1 {
+				i++
+				continue
+			}
+			cond := strings.TrimSpace(trimmed[len("if ("):k])
+			target, ok := gotoName(trimmed[k+2:])
+			if cond == "" || !ok || jumpCount[target] != 1 {
+				i++
+				continue
+			}
+			unique := true
+			labelIdx, ok := findLabel(i+1, in, target)
+			if !ok || lines[labelIdx].depthAfter != in {
+				i++
+				continue
+			}
+			if labelIdx == i+1 {
+				// Both outcomes reach the next label, but the condition may
+				// still have side effects, so keep evaluating it.
+				edits = append(edits, textEdit{start: line.start, end: line.end, text: indent + "if (" + cond + ") { }\n"})
+				if unique {
+					edits = append(edits, textEdit{start: lines[labelIdx].start, end: lines[labelIdx].end})
+				}
+				i = labelIdx + 1
+				continue
+			}
+			edits = append(edits, textEdit{start: line.start, end: line.end, text: indent + "if (!(" + cond + ")) {\n"})
+			for k := i + 1; k < labelIdx; k++ {
+				if !isBlank(k) {
+					edits = append(edits, textEdit{start: lines[k].start, end: lines[k].start, text: "    "})
+				}
+			}
+			if unique {
+				edits = append(edits, textEdit{start: lines[labelIdx].start, end: lines[labelIdx].end, text: indent + "}\n"})
+			} else {
+				edits = append(edits, textEdit{start: lines[labelIdx].start, end: lines[labelIdx].start, text: indent + "}\n"})
+			}
+			i = labelIdx + 1
+			continue
+		}
+		// Pattern 2: if (cond) { ...; goto L; } followed later by L:
+		if strings.HasPrefix(trimmed, "if (") && strings.HasSuffix(trimmed, " {") {
+			cond := strings.TrimSpace(strings.TrimSuffix(trimmed[len("if ("):], ") {"))
+			if cond == "" {
+				i++
+				continue
+			}
+			closeIdx := -1
+			for j := i + 1; j < len(lines); j++ {
+				if lines[j].depth < in {
+					break
+				}
+				if lines[j].depth == in+1 && lines[j].depthAfter == in && strings.TrimSpace(lines[j].masked) == "}" {
+					closeIdx = j
+					break
+				}
+			}
+			if closeIdx <= i+1 || isBlank(closeIdx-1) {
+				i++
+				continue
+			}
+			target, ok := gotoName(lines[closeIdx-1].masked)
+			if !ok || jumpCount[target] == 0 || strings.TrimSpace(lines[closeIdx].masked) != "}" {
+				i++
+				continue
+			}
+			unique := jumpCount[target] == 1
+			labelIdx, ok := findLabel(closeIdx+1, in, target)
+			if !ok || lines[labelIdx].depthAfter != in {
+				i++
+				continue
+			}
+			// Remove the jump that leaves the block.
+			edits = append(edits, textEdit{start: lines[closeIdx-1].start, end: lines[closeIdx-1].end})
+			if labelIdx == closeIdx+1 {
+				// No code is skipped; the label can go when this was its
+				// only reference.
+				if unique {
+					edits = append(edits, textEdit{start: lines[labelIdx].start, end: lines[labelIdx].end})
+				}
+			} else {
+				edits = append(edits, textEdit{start: lines[closeIdx].start, end: lines[closeIdx].end, text: indent + "} else {\n"})
+				for k := closeIdx + 1; k < labelIdx; k++ {
+					if !isBlank(k) {
+						edits = append(edits, textEdit{start: lines[k].start, end: lines[k].start, text: "    "})
+					}
+				}
+				if unique {
+					edits = append(edits, textEdit{start: lines[labelIdx].start, end: lines[labelIdx].end, text: indent + "}\n"})
+				} else {
+					edits = append(edits, textEdit{start: lines[labelIdx].start, end: lines[labelIdx].start, text: indent + "}\n"})
+				}
+			}
+			i = labelIdx + 1
+			continue
+		}
+		i++
+	}
+	return edits
+}
