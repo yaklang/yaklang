@@ -75,6 +75,9 @@ go test -timeout 2m ./common/yak/ssaapi/test/c
 echo "Start to Test C++"
 go test -timeout 5m ./common/yak/cpp/...
 
+echo "Start to Test Objective-C"
+go test -timeout 5m ./common/yak/objc/...
+
 echo "Start to Test Lua"
 go test -timeout 2m ./common/yak/lua/lua2ssa/test/...
 
