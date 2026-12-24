@@ -62,7 +62,7 @@ func TestTailReturnEdits(t *testing.T) {
 	for _, tc := range []struct{ name, body, want string }{
 		{"fallthrough", "    if (x) {\n        goto L_x;\n    }\n    f();\nL_x: ;\n    return 1;\n", "    if (x) {\n        return 1;\n    }\n    f();\n    return 1;\n"},
 		{"chain", "    goto L_a;\nL_b: ;\n    return 7;\nL_a: ;\n    goto L_b;\n", "    return 7;\n"},
-		{"mixed", "if (x) goto L_1;\n\tgoto L_1;\nL_1: ;\n    return;\n", "if (x) goto L_1;\n\treturn;\nL_1: ;\n    return;\n"},
+		{"mixed", "if (x) goto L_1;\n\tgoto L_1;\nL_1: ;\n    return;\n", "if (x) return;\n\treturn;\n"},
 		{"literal", "    goto L_x;\nL_x: ;\n    return \"$1\";\n", "    return \"$1\";\n"},
 		{"cycle", "L_x: ;\n    goto L_y;\nL_y: ;\n    goto L_x;\nL_z: ;\n    return;\n", "L_x: ;\n    goto L_y;\nL_y: ;\n    goto L_x;\nL_z: ;\n    return;\n"},
 		{"unrelated", "    goto L_10;\nL_1: ;\n    return;\n", "    goto L_10;\nL_1: ;\n    return;\n"},
@@ -114,5 +114,28 @@ func BenchmarkTailReturnLabels(b *testing.B) {
 				applyTextEdits(body.String(), tailReturnEdits(body.String()))
 			}
 		})
+	}
+}
+
+func TestTailBlockGotoEdits(t *testing.T) {
+	body := "    if (a == 0) goto L_done;\n" +
+		"    if (b == 0) goto L_clean;\n" +
+		"    use(a);\n" +
+		"L_clean: ;\n" +
+		"    save = b;\n" +
+		"L_done: ;\n" +
+		"    out = save;\n" +
+		"    return out;\n"
+	got := applyTextEdits(body, tailBlockGotoEdits(body))
+	want := "    if (a == 0) { out = save; return out; }\n" +
+		"    if (b == 0) { save = b; out = save; return out; }\n" +
+		"    use(a);\n" +
+		"L_clean: ;\n" +
+		"    save = b;\n" +
+		"L_done: ;\n" +
+		"    out = save;\n" +
+		"    return out;\n"
+	if got != want {
+		t.Fatalf("unexpected tail-block inline:\ngot:\n%s\nwant:\n%s", got, want)
 	}
 }

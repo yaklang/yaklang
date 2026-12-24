@@ -157,6 +157,7 @@ func newCLIApp(env *commandEnv) *cli.App {
 				cli.StringFlag{Name: "func", Usage: "Select a function by symbol name"},
 				cli.StringFlag{Name: "mode", Value: "asm", Usage: "Output mode: asm, lowir, ssair, source or all"},
 				cli.BoolFlag{Name: "raw", Usage: "Print only the rendered text, without the report header"},
+				cli.BoolFlag{Name: "compilable", Usage: "Source: keep strict overlap-safe C instead of the readable default"},
 				cli.StringFlag{Name: "section", Value: ".text", Usage: "Section to lift when no address is given"},
 				cli.StringFlag{Name: "address", Usage: "Start virtual address or symbol name"},
 				cli.StringFlag{Name: "size", Usage: "Region size in bytes"},
@@ -554,6 +555,9 @@ func liftOptions(c *cli.Context, mode reify.Mode) ([]reify.Option, error) {
 	}
 	if c.Bool("code-only") {
 		options = append(options, reify.WithCodeOnly())
+	}
+	if (mode == reify.ModeSource || mode == reify.ModeAll) && !c.Bool("compilable") {
+		options = append(options, reify.WithReadableC())
 	}
 	if c.Bool("class-scope") {
 		options = append(options, reify.WithClassScope(true))

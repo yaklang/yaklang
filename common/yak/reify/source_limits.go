@@ -81,3 +81,7 @@ func WithCodeOnly() Option { return func(c *Config) { c.CodeOnly = true } }
 
 // WithLineAddresses appends the machine address of each rendered source line.
 func WithLineAddresses() Option { return func(c *Config) { c.LineAddresses = true } }
+
+// WithReadableC enables the readable default source rendering used by
+// `reify lift --mode source` unless --compilable is requested.
+func WithReadableC() Option { return func(c *Config) { c.ReadableC = true } }

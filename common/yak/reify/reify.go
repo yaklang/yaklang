@@ -220,6 +220,10 @@ type Config struct {
 	// LineAddresses appends the first machine address of every rendered source
 	// line as a C comment.
 	LineAddresses bool
+	// ReadableC selects the readable default source rendering. Aligned frame
+	// byte accesses render as ordinary C assignments instead of byte memcpy
+	// staging. --compilable keeps the strict overlap-safe form.
+	ReadableC bool
 	// NoExterns omits the fixed include/extern prelude from a source render.
 	NoExterns bool
 	// EntryMain optionally identifies the lifted function name that should be
@@ -820,6 +824,7 @@ func finishLiftFromParsed(ctx context.Context, artifact *core.Artifact, parsed *
 			ExternalData: settings.ExternalData, CodeOnly: settings.CodeOnly,
 			LineAddresses: settings.LineAddresses, NoExterns: settings.NoExterns,
 			EntryMain: settings.EntryMain, SkipSourceMap: settings.SkipSourceMap,
+			ReadableC: settings.ReadableC,
 		}
 		if settings.Mode == ModeSource {
 			renderOptions.InlineDataLimit = settings.InlineDataLimit
