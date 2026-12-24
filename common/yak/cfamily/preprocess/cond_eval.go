@@ -173,6 +173,9 @@ func tokenizeIfExpr(expr string) []ifTok {
 			for j < len(expr) && isHexDigit(expr[j]) {
 				j++
 			}
+			for j < len(expr) && strings.ContainsRune("uUlL", rune(expr[j])) {
+				j++
+			}
 			out = append(out, ifTok{kind: ifTokNumber, text: expr[i:j]})
 			i = j
 			continue
@@ -180,6 +183,9 @@ func tokenizeIfExpr(expr string) []ifTok {
 		if isDigit(expr[i]) {
 			j := i
 			for j < len(expr) && isDigit(expr[j]) {
+				j++
+			}
+			for j < len(expr) && strings.ContainsRune("uUlL", rune(expr[j])) {
 				j++
 			}
 			out = append(out, ifTok{kind: ifTokNumber, text: expr[i:j]})
@@ -310,8 +316,17 @@ func (p *ifParser) parseUnary() (int64, bool) {
 		return 0, false
 	case ifTokNumber:
 		t := p.next()
-		v, err := strconv.ParseInt(t.text, 0, 64)
-		return v, err == nil
+		text := strings.TrimRight(t.text, "uUlL")
+		if text == "" {
+			return 0, false
+		}
+		if v, err := strconv.ParseInt(text, 0, 64); err == nil {
+			return v, true
+		}
+		if v, err := strconv.ParseUint(text, 0, 64); err == nil {
+			return int64(v), true
+		}
+		return 0, false
 	case ifTokOp:
 		op := p.next().text
 		switch op {

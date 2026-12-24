@@ -18,8 +18,9 @@ type HeaderEntry struct {
 
 // HeaderRegistry indexes project .h headers for include resolution.
 type HeaderRegistry struct {
-	byPath map[string]*HeaderEntry
-	byBase map[string]*HeaderEntry // nil marks an ambiguous basename
+	byPath   map[string]*HeaderEntry
+	byBase   map[string]*HeaderEntry // nil marks an ambiguous basename
+	bySuffix map[string]*HeaderEntry // unique multi-segment path suffix
 }
 
 // BuildHeaderRegistry walks fs and indexes .h files.
@@ -39,8 +40,9 @@ func BuildHeaderRegistryWithExtensions(filesystem fi.FileSystem, extensions []st
 		accepted[strings.ToLower(extension)] = true
 	}
 	reg := &HeaderRegistry{
-		byPath: make(map[string]*HeaderEntry),
-		byBase: make(map[string]*HeaderEntry),
+		byPath:   make(map[string]*HeaderEntry),
+		byBase:   make(map[string]*HeaderEntry),
+		bySuffix: make(map[string]*HeaderEntry),
 	}
 	_ = filesys.Recursive(".", filesys.WithFileSystem(filesystem), filesys.WithFileStat(func(filePath string, info fs.FileInfo) error {
 		if info.IsDir() {
@@ -67,13 +69,28 @@ func (r *HeaderRegistry) indexPath(filesystem fi.FileSystem, filePath string, ac
 	}
 	entry := &HeaderEntry{Path: rel, Content: data}
 	r.byPath[rel] = entry
-	// A basename is only a last resort for projects without build flags.
-	// Never let traversal order choose between different files.
+	// A basename or path suffix is only a last resort for projects without
+	// build flags. Never let traversal order choose between different files.
 	base := path.Base(rel)
 	if old, ok := r.byBase[base]; ok && (old == nil || old.Path != rel) {
 		r.byBase[base] = nil
 	} else {
 		r.byBase[base] = entry
+	}
+	for rest := rel; ; {
+		i := strings.IndexByte(rest, '/')
+		if i < 0 {
+			break
+		}
+		rest = rest[i+1:]
+		if !strings.Contains(rest, "/") {
+			continue
+		}
+		if old, ok := r.bySuffix[rest]; ok && (old == nil || old.Path != rel) {
+			r.bySuffix[rest] = nil
+		} else {
+			r.bySuffix[rest] = entry
+		}
 	}
 }
 
@@ -90,6 +107,10 @@ func (r *HeaderRegistry) Lookup(requested string) (*HeaderEntry, bool) {
 	}
 	if e := r.byPath["include/"+key]; e != nil {
 		return e, true
+	}
+	if strings.Contains(key, "/") {
+		e := r.bySuffix[key]
+		return e, e != nil
 	}
 	e := r.byBase[key]
 	return e, e != nil

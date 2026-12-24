@@ -54,6 +54,50 @@ func TestEmptyMacroArgument(t *testing.T) {
 	}
 }
 
+// TestGNUCommaVariadic covers `, ##__VA_ARGS__`: an empty tail removes the
+// comma, and a non-empty tail keeps it as a separator for nested expansions.
+func TestGNUCommaVariadic(t *testing.T) {
+	out, err := ExpandFunctionMacros(`
+#define LOG(fmt, ...) call(fmt, ##__VA_ARGS__)
+#define NLOG(fmt, args...) ncall(fmt, ## args)
+#define WRAP(...) call(@"" __VA_ARGS__)
+void f() {
+    LOG("a");
+    LOG("a %@", value);
+    NLOG("a");
+    NLOG("a %@", value);
+    NLOG("a %d %d", x, y);
+    WRAP(@"a %@", value);
+}
+`)
+	require.NoError(t, err)
+	require.Contains(t, out, `call("a")`)
+	require.NotContains(t, out, `call("a",)`)
+	require.Contains(t, out, `call("a %@",value)`)
+	require.Contains(t, out, `ncall("a")`)
+	require.Contains(t, out, `ncall("a %@",value)`)
+	require.Contains(t, out, `ncall("a %d %d",x, y)`)
+	require.Contains(t, out, `call(@"" @"a %@", value)`)
+	require.NotContains(t, out, `value,)`)
+}
+
+func TestGNUCommaVariadicTableRoundTrip(t *testing.T) {
+	tables := ScanMacroTablesFromSource(`#define NLOG(fmt, args...) ncall(fmt, ## args)`)
+	cloned := tables.Clone()
+	out := ExpandSourceWithTables(`NLOG("a"); NLOG("a %@", value); NLOG("a %d %d", x, y);`, cloned)
+	require.Contains(t, out, `ncall("a");`)
+	require.Contains(t, out, `ncall("a %@",value);`)
+	require.Contains(t, out, `ncall("a %d %d",x, y);`)
+	require.NotContains(t, out, "value,)")
+}
+
+func TestConditionalIntegerSuffix(t *testing.T) {
+	out, _, err := ExpandStandaloneWithMacros("#if 4294967295U > 0\nint ok;\n#else\nint bad;\n#endif\n", nil, nil)
+	require.NoError(t, err)
+	require.Contains(t, out, "int ok;")
+	require.NotContains(t, out, "int bad;")
+}
+
 // TestMacroPasteAfterStringify covers #x##suffix: the paste must apply to the
 // string literal produced by #, not leave the ## behind.
 func TestMacroPasteAfterStringify(t *testing.T) {
