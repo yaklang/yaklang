@@ -57,6 +57,16 @@ func collectReadableCastEdits(e *ssaEmitter, text string) []textEdit {
 				repl = "__reify_ptr_bits32(" + ident + ")"
 			}
 		}
+		if repl == "" && (cast == "uint64_t" || cast == "uint32_t") {
+			if isRenderedPointerExpr(operand, declScopes, i, e.declNameTypes) {
+				expr := stripOuterTextParens(strings.TrimSpace(operand))
+				macro := "__reify_ptr_bits"
+				if cast == "uint32_t" {
+					macro = "__reify_ptr_bits32"
+				}
+				repl = macro + "(" + wrapMacroArg(expr) + ")"
+			}
+		}
 		if repl == "" {
 			if width, ok := readableLoadHelperWidth(inner); ok && loadHelperMatchesCast(width, cast) {
 				repl = stripOuterTextParens(strings.TrimSpace(operand))
@@ -179,6 +189,7 @@ func readableLoadHelperWidth(operand string) (string, bool) {
 		{"__reify_load_u32", "32"}, {"__reify_load_u64", "64"},
 		{"__reify_load_u8_at", "8"}, {"__reify_load_u16_at", "16"},
 		{"__reify_load_u32_at", "32"}, {"__reify_load_u64_at", "64"},
+		{"__reify_v128_to_u32", "32"}, {"__reify_v128_to_u64", "64"},
 	} {
 		if !strings.HasPrefix(s, item.prefix) {
 			continue
@@ -199,4 +210,71 @@ func loadHelperMatchesCast(width, cast string) bool {
 		return true
 	}
 	return false
+}
+
+func isRenderedPointerExpr(operand string, scopes []renderedDeclScope, pos int, fallback map[string]*CType) bool {
+	s := strings.TrimSpace(operand)
+	for strings.HasPrefix(s, "(") && matchingParen(s, 0) == len(s)-1 {
+		s = strings.TrimSpace(s[1 : len(s)-1])
+	}
+	if s == "" {
+		return false
+	}
+	if strings.HasPrefix(s, "&") || strings.HasPrefix(s, "__reify_data_") ||
+		strings.HasPrefix(s, "__reify_ptr(") || strings.HasPrefix(s, "__reify_byte_ptr(") ||
+		strings.HasPrefix(s, "__reify_char_ptr(") || strings.HasPrefix(s, "__reify_ptr_load(") ||
+		strings.HasPrefix(s, "__reify_ptr_load_at(") {
+		return true
+	}
+	if s == "frame" || strings.HasPrefix(s, "frame ") || strings.HasPrefix(s, "frame)") ||
+		strings.HasPrefix(s, "frame +") || strings.HasPrefix(s, "frame -") {
+		if info, ok := renderedDeclByName(scopes, pos, "frame", fallback); ok && info.pointer {
+			return true
+		}
+	}
+	// Recovered pointer-typed fields carry the _ptr storage-class suffix.
+	if idx := strings.LastIndex(s, "->"); idx >= 0 {
+		field := s[idx+2:]
+		for _, stop := range []string{" ", ")", "+", "-", "*", "/", "&", "|", "?", ":"} {
+			if cut := strings.Index(field, stop); cut >= 0 {
+				field = field[:cut]
+			}
+		}
+		if strings.HasSuffix(field, "_ptr") {
+			return true
+		}
+	}
+	if idx := strings.LastIndexByte(s, '.'); idx >= 0 {
+		field := s[idx+1:]
+		for _, stop := range []string{" ", ")", "+", "-", "*", "/", "&", "|", "?", ":"} {
+			if cut := strings.Index(field, stop); cut >= 0 {
+				field = field[:cut]
+			}
+		}
+		if strings.HasSuffix(field, "_ptr") {
+			return true
+		}
+	}
+	return false
+}
+
+func renderedDeclByName(scopes []renderedDeclScope, pos int, name string, fallback map[string]*CType) (renderedDeclInfo, bool) {
+	for i := range scopes {
+		if pos < scopes[i].start || (scopes[i].end > 0 && pos >= scopes[i].end) {
+			continue
+		}
+		if info, ok := scopes[i].decls[name]; ok {
+			return info, true
+		}
+		break
+	}
+	if decl := fallback[name]; decl != nil {
+		return renderedDeclInfo{
+			pointer: decl.Kind == TypePointer || decl.Kind == TypeArray,
+			integer: decl.Kind == TypeInt || decl.Kind == TypeUInt,
+			bits:    decl.Bits,
+			signed:  decl.Signed,
+		}, true
+	}
+	return renderedDeclInfo{}, false
 }
