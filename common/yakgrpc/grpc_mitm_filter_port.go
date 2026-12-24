@@ -5,8 +5,10 @@ package yakgrpc
 import (
 	"net"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/yaklang/yaklang/common/log"
 )
@@ -17,8 +19,9 @@ type portRange struct {
 }
 
 // PortMatcher 根据端口表达式匹配端口。
-// 支持 "8000-9000" 范围、单个端口 "80"、逗号/分号/空白分隔的多端口
+// 支持闭区间 "8000-9000"、单个端口 "80"、逗号/分号/空白分隔的多端口
 // （如 "80,443,8080"），以及通配符 "*"（表示全部端口）。
+// 解析规则与前端端口校验保持一致，非法 token 会被忽略，不会扩展为全端口。
 type PortMatcher struct {
 	allowAll bool
 	ranges   []portRange
@@ -53,50 +56,74 @@ func NewPortMatcher(expressions []string) *PortMatcher {
 	return matcher
 }
 
-func splitPortExpression(expression string) []string {
-	return strings.FieldsFunc(expression, func(r rune) bool {
-		switch r {
-		case ',', ';', '\n', '\r', '\t', ' ':
-			return true
+var portRangeSpaceRe = regexp.MustCompile(` *- *`)
+
+// normalizePortExpression 与前端 normalizePortFilterValues 保持一致：
+// 统一全角分隔符与各类空白，并去掉端口区间 "-" 两侧的空白，
+// 避免 "8000 - 9000" 被空白拆出独立的 "-" token。
+func normalizePortExpression(expression string) string {
+	normalized := strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r):
+			return ' '
+		case r == '，':
+			return ','
+		case r == '；':
+			return ';'
 		default:
-			return false
+			return r
 		}
+	}, strings.TrimSpace(expression))
+	return portRangeSpaceRe.ReplaceAllString(normalized, "-")
+}
+
+func splitPortExpression(expression string) []string {
+	return strings.FieldsFunc(normalizePortExpression(expression), func(r rune) bool {
+		return r == ',' || r == ';' || r == ' '
 	})
 }
 
 func parsePortRange(token string) (portRange, bool) {
-	if !strings.Contains(token, "-") {
-		port, err := strconv.Atoi(token)
-		if err != nil || !isValidPort(port) {
+	startStr, endStr, hasRange := strings.Cut(token, "-")
+	if !hasRange {
+		port, ok := parsePortNumber(startStr)
+		if !ok {
 			return portRange{}, false
 		}
 		return portRange{start: port, end: port}, true
 	}
-
-	parts := strings.Split(token, "-")
-	if len(parts) != 2 {
+	// 仅接受闭区间 "start-end"，与前端校验一致：
+	// 拒绝 "-"、"80-"、"-80"、"1-2-3" 等写法。
+	if strings.Contains(endStr, "-") {
 		return portRange{}, false
 	}
-	start := 1
-	end := 65535
-	if startStr := strings.TrimSpace(parts[0]); startStr != "" {
-		value, err := strconv.Atoi(startStr)
-		if err != nil {
-			return portRange{}, false
-		}
-		start = value
+	start, ok := parsePortNumber(startStr)
+	if !ok {
+		return portRange{}, false
 	}
-	if endStr := strings.TrimSpace(parts[1]); endStr != "" {
-		value, err := strconv.Atoi(endStr)
-		if err != nil {
-			return portRange{}, false
-		}
-		end = value
-	}
-	if !isValidPort(start) || !isValidPort(end) || start > end {
+	end, ok := parsePortNumber(endStr)
+	if !ok || start > end {
 		return portRange{}, false
 	}
 	return portRange{start: start, end: end}, true
+}
+
+// parsePortNumber 仅接受 1-5 位 ASCII 数字且在 1-65535 之间，
+// 与前端 isValidPortToken 的校验规则保持一致。
+func parsePortNumber(token string) (int, bool) {
+	if len(token) == 0 || len(token) > 5 {
+		return 0, false
+	}
+	for i := 0; i < len(token); i++ {
+		if token[i] < '0' || token[i] > '9' {
+			return 0, false
+		}
+	}
+	port, err := strconv.Atoi(token)
+	if err != nil || !isValidPort(port) {
+		return 0, false
+	}
+	return port, true
 }
 
 func isValidPort(port int) bool {
