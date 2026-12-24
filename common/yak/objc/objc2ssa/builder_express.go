@@ -627,6 +627,9 @@ func (b *astbuilder) buildExpression(ast *objcparser.ExpressionContext, isLeft b
 		return b.buildStatementsExpression(s.(*objcparser.StatementsExpressionContext)), nil
 	}
 
+	// TODO: lower Objective-C++ lambda, new, typename and other C++ expression
+	// nodes to SSA values. Objective-C++ TUs parse them so mixed files compile;
+	// unconverted C++ expressions currently fall back to an unknown value.
 	return b.EmitConstInst(0), b.CreateVariable("")
 }
 
@@ -1246,6 +1249,12 @@ func (b *astbuilder) buildLeftExpression(ast *objcparser.LeftExpressionContext, 
 		}
 	}
 
+	// 4. C++ class-prvalue assignment target: build the call for side effects.
+	if p := ast.PostfixExpression(); p != nil {
+		val, _ := b.buildPostfixExpression(p.(*objcparser.PostfixExpressionContext), false)
+		return val, nil
+	}
+
 	return b.EmitConstInst(0), b.CreateVariable("")
 }
 
@@ -1311,6 +1320,11 @@ func (b *astbuilder) buildPrimaryExpression(ast *objcparser.PrimaryExpressionCon
 	if e := ast.ObjcEncodeExpression(); e != nil {
 		if c, ok := e.(*objcparser.ObjcEncodeExpressionContext); ok {
 			return b.buildObjcEncodeExpression(c), nil
+		}
+	}
+	if e := ast.ObjcProtocolExpression(); e != nil {
+		if c, ok := e.(*objcparser.ObjcProtocolExpressionContext); ok {
+			return b.buildObjcProtocolExpression(c), nil
 		}
 	}
 	if e := ast.ObjcArrayLiteral(); e != nil {
@@ -1410,6 +1424,22 @@ func (b *astbuilder) buildPrimaryExpression(ast *objcparser.PrimaryExpressionCon
 		}
 
 		return right, left
+	}
+	if raw := ast.CppRawStringLiteral(); raw != nil {
+		return b.EmitConstInst(raw.GetText()), nil
+	}
+	if scoped := ast.CppScopedIdentifier(); scoped != nil {
+		if c, ok := scoped.(*objcparser.CppScopedIdentifierContext); ok && c != nil {
+			text := ""
+			if id := c.Identifier(); id != nil {
+				text = id.GetText()
+			}
+			left := b.CreateVariable(text)
+			if v := b.PeekValue(text); v != nil {
+				return v, left
+			}
+			return b.EmitUndefined("::" + text), left
+		}
 	}
 	// 2. Constant
 	if c := ast.Constant(); c != nil {

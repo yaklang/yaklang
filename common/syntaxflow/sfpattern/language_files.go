@@ -28,7 +28,7 @@ var sourceLanguageExtensions = map[string][]string{
 	"swift":       {".swift"},
 	"kotlin":      {".kt", ".kts"},
 	"scala":       {".scala", ".sc"},
-	"objective-c": {".m", ".h"},
+	"objective-c": {".m", ".mm", ".h"},
 	"lua":         {".lua"},
 	"rust":        {".rs"},
 	"kubernetes":  {".yaml", ".yml"},

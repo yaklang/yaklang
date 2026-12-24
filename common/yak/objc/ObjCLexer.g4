@@ -523,6 +523,14 @@ BitInt
     : '_BitInt'
     ;
 
+Typename
+    : 'typename'
+    ;
+
+Decltype
+    : 'decltype'
+    ;
+
 Identifier
     : IdentifierNondigit (IdentifierNondigit | Digit)*
     ;
@@ -703,6 +711,13 @@ fragment HexadecimalEscapeSequence
     ;
 
 // --- String Literals ---
+// C++ raw string literal used by Objective-C++ translation units.
+// The delimiter is bounded and non-empty only in unusual code; matching the
+// closing delimiter plus quote keeps embedded newlines/characters opaque.
+CppRawStringLiteral
+    : 'R"' (~[()\\\r\n])* '(' .*? ')' (~[()\\\r\n])* '"'
+    ;
+
 StringLiteral
     : EncodingPrefix? '"' SCharSequence? '"'
     ;
@@ -798,4 +813,17 @@ EOS
 // unchanged.
 At
     : '@'
+    ;
+
+// Objective-C++ scope resolution and pointer-to-member operators.
+DColon
+    : '::'
+    ;
+
+ArrowStar
+    : '->*'
+    ;
+
+DotStar
+    : '.*'
     ;

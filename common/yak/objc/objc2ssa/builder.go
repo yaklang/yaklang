@@ -31,10 +31,12 @@ type SSABuilder struct {
 	headerUnits bool
 }
 
-// compiledExtensions are Objective-C translation units.
-// TODO: claim Objective-C++ (.mm) once C++ grammar support is available.
+// compiledExtensions are Objective-C and Objective-C++ translation units.
+// Objective-C++ files are parsed with the same frontend; C++ declarations are
+// tolerated while Objective-C declarations and message sends still lower.
 var compiledExtensions = map[string]bool{
-	".m": true,
+	".m":  true,
+	".mm": true,
 }
 
 var headerExtensions = map[string]bool{

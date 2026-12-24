@@ -83,6 +83,7 @@ func (tu *tuProcessor) run(src string) (string, error) {
 	out := strings.Join(outLines, "\n")
 	// Single collapse at end (logical lines already joined; macro bodies may reintroduce \\n).
 	out = CollapsePreprocessorContinuations(out)
+	out = StripPragmaOperator(out)
 	// Translation phase 6: join string literals that macro expansion placed side by side.
 	// Objective-C uses the same C-family token preparation (long long, strings).
 	if lower := strings.ToLower(tu.entryPath); strings.HasSuffix(lower, ".c") || strings.HasSuffix(lower, ".m") || strings.HasSuffix(lower, ".mm") {

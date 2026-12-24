@@ -17,7 +17,7 @@ langExts = {
     "yak":    ["yak"],
     "c":      ["c", "h"],
     "cpp":    ["cpp", "cc", "cxx", "hpp", "hxx", "hh", "h"],
-    "objective-c": ["m", "h"],
+    "objective-c": ["m", "mm", "h"],
     "csharp": ["cs"],
     "lua":    ["lua"],
     "rust":   ["rs"],

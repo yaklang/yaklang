@@ -93,11 +93,11 @@ func (b *astbuilder) objcSplitDeclSpec(ds *objcparser.DeclarationSpecifierContex
 		return nil, "", false
 	}
 	td, ok := tsCtx.TypedefName().(*objcparser.TypedefNameContext)
-	if !ok || td == nil || td.Identifier() == nil {
+	if !ok || td == nil || td.Identifier(0) == nil {
 		return nil, "", false
 	}
 	first := strings.TrimSpace(id.GetText())
-	second := strings.TrimSpace(td.Identifier().GetText())
+	second := strings.TrimSpace(td.Identifier(0).GetText())
 	if first == "" || second == "" {
 		return nil, "", false
 	}
@@ -987,19 +987,20 @@ func (b *astbuilder) buildObjcBoxedExpression(ctx *objcparser.ObjcBoxedExpressio
 		}
 		return b.EmitConstInst(text)
 	}
-	if id := ctx.Identifier(); id != nil {
-		switch id.GetText() {
-		case "YES", "true":
+	if idc := ctx.Identifier(); idc != nil {
+		idText := idc.GetText()
+		switch idText {
+		case "YES", "true", "TRUE":
 			return b.EmitConstInst(true)
-		case "NO", "false":
+		case "NO", "false", "FALSE":
 			return b.EmitConstInst(false)
 		case "nil", "Nil", "NULL":
 			return b.EmitConstInst(nil)
 		}
-		if v := b.PeekValue(id.GetText()); v != nil {
+		if v := b.PeekValue(idText); v != nil {
 			return v
 		}
-		return b.EmitUndefined(id.GetText())
+		return b.EmitUndefined(idText)
 	}
 	return b.EmitConstInst(0)
 }
@@ -1147,6 +1148,13 @@ func (b *astbuilder) buildObjcMessageExpression(ctx *objcparser.ObjcMessageExpre
 	if recvCtx != nil {
 		recvText = strings.TrimSpace(recvCtx.GetText())
 		recvVal, _ = b.buildExpression(recvCtx, false)
+	} else if cr, ok := ctx.ObjcCastMessageReceiver().(*objcparser.ObjcCastMessageReceiverContext); ok && cr != nil && cr.PostfixExpression() != nil {
+		// Casted receiver: `[(id)obj method]` / `[(id)(p) copy]`. Evaluate the
+		// postfix operand rather than treating the trailing selector as part of
+		// a nested cast expression.
+		pf := cr.PostfixExpression().(*objcparser.PostfixExpressionContext)
+		recvText = strings.TrimSpace(pf.GetText())
+		recvVal, _ = b.buildPostfixExpression(pf, false)
 	} else if gr, ok := ctx.ObjcGenericReceiver().(*objcparser.ObjcGenericReceiverContext); ok && gr != nil && gr.Identifier() != nil {
 		// Lightweight-generic class receiver: `[NSMutableArray<NSString *> array]`.
 		// The type arguments do not alter the runtime class receiver.
@@ -1458,4 +1466,18 @@ func (b *astbuilder) buildObjcAutoreleasepoolStatement(ctx *objcparser.ObjcAutor
 	if body, ok := ctx.CompoundStatement().(*objcparser.CompoundStatementContext); ok && body != nil {
 		b.buildCompoundStatement(body, true)
 	}
+}
+
+func (b *astbuilder) buildObjcProtocolExpression(ctx *objcparser.ObjcProtocolExpressionContext) ssa.Value {
+	if ctx == nil {
+		return b.EmitUndefined("@protocol")
+	}
+	name := ctx.GetText()
+	if ids := ctx.AllIdentifier(); len(ids) > 0 {
+		name = ids[len(ids)-1].GetText()
+	}
+	if v := b.PeekValue(name); v != nil {
+		return v
+	}
+	return b.EmitUndefined(name)
 }

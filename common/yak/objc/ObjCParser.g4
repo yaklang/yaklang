@@ -67,7 +67,14 @@ options {
 
 // --- Primary Expressions ---
 primaryExpression
-    : Identifier
+    : cppScopedIdentifier
+    | cppTypenameSpecifier
+    | cppNewExpression
+    | cppTemplateCallExpression
+    | cppTemplateBracedExpression
+    | Identifier
+    | CppRawStringLiteral
+    | Ellipsis
     | Constant
     | stringLiteralExpression
     | '(' eos* expression eos* ')'
@@ -81,12 +88,15 @@ primaryExpression
     | objcStringLiteralExpression
     | objcSelectorExpression
     | objcEncodeExpression
+    | objcProtocolExpression
     | objcArrayLiteral
     | objcDictionaryLiteral
     | objcBoxedExpression
     | objcBlockLiteral
+    | cppLambdaExpression
     | objcMessageExpression
     | objcAvailabilityExpression
+    | bracedInitializer
     ;
 
 // Adjacent literals can include unexpanded string macros, such as
@@ -129,9 +139,68 @@ postfixExpression
 postfixSuffix
     : '[' eos* expression eos* ']'
     | '(' eos* argumentExpressionList? eos* ')'
+    | ('.' | '->') '~' Identifier
+    | ('->*' | '.*') eos* postfixExpression
+    | ('.' | '->') Identifier cppTemplateArgumentSuffix
     | ('.' | '->') Identifier
+    | cppTemplateQualifiedSuffix
+    | DColon Identifier
+    | bracedInitializer
+    | Ellipsis
     | PlusPlus
     | MinusMinus
+    ;
+
+cppTemplateCallExpression
+    : Identifier '<' eos* cppTemplateArgumentList? eos* '>'
+      '(' eos* argumentExpressionList? eos* ')'
+    ;
+
+cppTemplateBracedExpression
+    : Identifier '<' eos* cppTemplateArgumentList? eos* '>' eos* bracedInitializer
+    ;
+
+cppTemplateIdentifierPrimary
+    : {p.isCppTemplateFunctionAhead()}? Identifier cppTemplateArgumentSuffix
+    ;
+
+cppTemplateQualifiedSuffix
+    : DColon Identifier cppTemplateArgumentSuffix
+    ;
+
+bracedInitializer
+    : '{' eos* initializerList? eos* ','? eos* '}'
+    ;
+
+cppTemplateArgumentSuffix
+    : {p.isCppTemplateArgsAhead()}? '<' eos* cppTemplateArgumentList? eos* '>'
+    ;
+
+cppTemplateArgumentList
+    : cppTemplateArgument (',' eos* cppTemplateArgument)* ','?
+    ;
+
+cppTemplateArgument
+    : typeName
+    | Constant
+    | cppTemplateNonTypeExpression
+    ;
+
+// Non-type template arguments must not let a top-level `>` be consumed as a
+// relational operator, because it also closes the template argument list.
+// Parenthesized subexpressions still use the full expression grammar.
+cppTemplateNonTypeExpression
+    : cppTemplateUnaryOperand (cppTemplateBinaryOp cppTemplateUnaryOperand)* ('?' eos* cppTemplateNonTypeExpression ':' eos* cppTemplateNonTypeExpression)?
+    ;
+
+cppTemplateUnaryOperand
+    : ('!' | '~' | '+' | '-') eos* cppTemplateUnaryOperand
+    | castExpression
+    ;
+
+cppTemplateBinaryOp
+    : '+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | '&&' | '||'
+    | Less | LeftShift | Equal | NotEqual | LessEqual | GreaterEqual
     ;
 
 // Postfix expression that can be used as lvalue (excluding function calls)
@@ -145,7 +214,11 @@ postfixExpressionLvalue
 postfixSuffixLvalue
     : '[' eos* expression eos* ']'
     | postfixSuffixLvalue ('.' | '->') Identifier
+    | postfixSuffixLvalue cppTemplateQualifiedSuffix
+    | postfixSuffixLvalue DColon Identifier
     | ('.' | '->') Identifier
+    | cppTemplateQualifiedSuffix
+    | DColon Identifier
     ;
 
 argumentExpressionList
@@ -165,17 +238,17 @@ macroArgument
     ;
 
 unaryExpression
-    : ('++' | '--') eos* leftExpression
-    | '*' eos* unaryExpression
-    | '&' eos* leftExpression
-    | ('sizeof' | '_Alignof') eos* unaryExpression
+    : ('++' | '--') ws* leftExpression
+    | '*' ws* unaryExpression
+    | '&' ws* leftExpression
+    | ('sizeof' | '_Alignof') ws* unaryExpression
     | ('sizeof' | '_Alignof') '(' eos* ('*'* eos* typeName | unaryExpression) eos* ')'
-    | '&&' eos* unaryExpression
+    | '&&' ws* unaryExpression
     | postfixExpression
     ;
 
 castExpression
-    : '__extension__'? '(' eos* typeName eos* ')' eos* castOperand
+    : '__extension__'? '(' eos* typeName eos* ')' ws* castOperand
     | unaryExpression
     | DigitSequence
     ;
@@ -184,7 +257,7 @@ castExpression
 // as `(zval*)-1`, `(zend_uchar)~*p` or `(int)!x` relies on it. Builtin-type
 // casts also reach `expression`, but a typedef or struct/union tag cannot.
 castOperand
-    : (Plus | Minus | Tilde | Not | Caret) eos* castOperand
+    : (Plus | Minus | Tilde | Not | Caret) ws* castOperand
     | castExpression
     ;
 
@@ -221,7 +294,7 @@ coreExpression 消歧 (SLL):
 assignPrefix 统一 cast 与 *cast 左值前缀，判别点后移到 assignmentOperator。
 */
 coreExpression
-    : '(' eos* builtinCastType eos* ')' eos* expression (assignmentOperator eos* expression)?
+    : '(' eos* builtinCastType eos* ')' ws* expression (assignmentOperator eos* expression)?
     | assignPrefix (assignmentOperator eos* expression)?
     | complexCoreExpression
     ;
@@ -271,23 +344,25 @@ leftExpression
     | '*' eos* castExpression
     | postfixExpressionLvalue
     | '(' eos* leftExpression eos* ')'
+    // C++ allows assignment to a class prvalue, e.g. `AssertHelper(...) = Message()`.
+    | {p.isCppAssignablePostfixAhead()}? postfixExpression
     ;
 
 expression
-    : unary_op = (Tilde | Plus | Minus | Not | Caret | Star | And) eos* expression
+    : unary_op = (Tilde | Plus | Minus | Not | Star | And) eos* expression
     | expression mul_op = (Star | Div | Mod | LeftShift | RightShift | And) eos* expression
     | expression shiftRightTokens eos* expression
     | expression add_op = (Plus | Minus | Or | Caret) eos* expression
     | expression rel_op = (Equal | NotEqual | Less | LessEqual | Greater | GreaterEqual) eos* expression
     | expression AndAnd eos* expression
     | expression OrOr eos* expression
+    | assignmentExpression
     | '(' eos* builtinCastType eos* ')' eos* expression
     | '(' eos* expression eos* ')'
     | '(' eos* coreExpressions eos* ')'
     | expression ('?' eos* expression ':' eos* expression)
     | expression ('?' eos* ':' eos* expression) // GNU/Clang ObjC elvis operator
     | castExpression
-    | assignmentExpression
     | statementsExpression
     // NOTE: do NOT allow declarationSpecifier here. Type keywords (int/void/…)
     // in expression FIRST make AdaptivePredict prefer statement for
@@ -320,20 +395,20 @@ declarationSpecifiers2
     ;
 
 declarationSpecifier
-    // Unexpanded declspec macros before a real type: `WEPOLL_EXPORT int foo()`
-    // and `WEPOLL_EXPORT HANDLE foo()`. One Identifier, not Identifier+:
-    // greedy Identifier+ would eat HANDLE and leave no typeSpecifier.
-    // Do not prefix typeSpecifier with optional structOrUnion: that steals
-    // `struct tag {` from structOrUnionSpecifier after SLL sees many `struct tag;`.
-    // An alignment specifier can accompany a storage class and type. It
-    // cannot stand in for the type or qualify an individual pointer.
-    : Identifier (storageClassSpecifier | typeQualifier | functionSpecifier | alignmentSpecifier)* typeSpecifier (typeQualifier | functionSpecifier | alignmentSpecifier)*
-    | (storageClassSpecifier | typeQualifier | functionSpecifier | alignmentSpecifier)* (
+    : cppAttributeSpecifier+ (storageClassSpecifier | typeQualifier | functionSpecifier | alignmentSpecifier | cppDeclSpecifier)* (
         typeSpecifier
         | macroCallExpression
         | Identifier
-    ) (typeQualifier | functionSpecifier | alignmentSpecifier)*
+      ) (typeQualifier | functionSpecifier | alignmentSpecifier | cppDeclSpecifier)*
+    | {!p.isTwoIdentifierFunctionAhead() && !p.isIdentifierText("typename") && !p.isIdentifierText("decltype")}? Identifier (storageClassSpecifier | typeQualifier | functionSpecifier | alignmentSpecifier | cppDeclSpecifier)* typeSpecifier (typeQualifier | functionSpecifier | alignmentSpecifier | cppDeclSpecifier)*
+    | {p.isCppDeclSpecMacroPrefixAhead()}? (storageClassSpecifier | typeQualifier | functionSpecifier | alignmentSpecifier | cppDeclSpecifier)+ Identifier (storageClassSpecifier | typeQualifier | functionSpecifier | alignmentSpecifier | cppDeclSpecifier)* typeSpecifier (typeQualifier | functionSpecifier | alignmentSpecifier | cppDeclSpecifier)*
+    | (storageClassSpecifier | typeQualifier | functionSpecifier | alignmentSpecifier | cppDeclSpecifier)* (
+        typeSpecifier
+        | macroCallExpression
+        | {!p.isIdentifierText("typename") && !p.isIdentifierText("decltype")}? Identifier
+    ) (typeQualifier | functionSpecifier | alignmentSpecifier | cppDeclSpecifier)*
     ;
+
 
 initDeclaratorList
     : initDeclarator (',' eos* initDeclarator)*
@@ -342,9 +417,9 @@ initDeclaratorList
 initDeclarator
     // More specific alts first so SLL sees LA(2)='*' for
     // `IMAGE_SYMBOL_EX, UNALIGNED *PIMAGE_SYMBOL_EX`.
-    : typeQualifier+ pointer directDeclarator ('=' initializer)?
-    | Identifier pointer directDeclarator ('=' initializer)?
-    | declarator ('=' initializer)?
+    : typeQualifier+ pointer directDeclarator ('=' eos* initializer | bracedInitializer)?
+    | Identifier pointer directDeclarator ('=' eos* initializer | bracedInitializer)?
+    | declarator ('=' eos* initializer | bracedInitializer)?
     ;
 
 storageClassSpecifier
@@ -352,12 +427,12 @@ storageClassSpecifier
     | 'extern'
     | 'static'
     | '_Thread_local'
-    | 'auto'
     | 'register'
     ;
 
 typeSpecifier
-    : 'unsigned' ('long' 'long' | 'long long') 'int'?
+    : ('signed' | 'unsigned') ('char' | 'short' | 'int' | 'long' | 'long long') 'int'?
+    | 'unsigned' ('long' 'long' | 'long long') 'int'?
     | 'unsigned' 'long' 'int'?
     | 'unsigned' 'short' 'int'?
     | 'signed' ('long' 'long' | 'long long') 'int'?
@@ -384,8 +459,11 @@ typeSpecifier
     | atomicTypeSpecifier
     | structOrUnionSpecifier
     | enumSpecifier
-    | typedefName
     | Typeof '(' expression ')'
+    | Auto
+    | cppDecltypeSpecifier
+    | cppTypenameSpecifier
+    | typedefName
     ;
 
 structOrUnionSpecifier
@@ -417,8 +495,17 @@ structDeclaration
     : {p.isAtKeyword("defs")}? At Identifier '(' eos* typeName? eos* ')' Semi?
     | Identifier '(' eos* vcSpecificModifer eos* pointer directDeclarator eos* ')' gccDeclaratorExtension* declaratorSuffix* eos* Semi
     | Identifier '(' eos* Identifier eos* pointer directDeclarator eos* ')' gccDeclaratorExtension* declaratorSuffix* eos* Semi
-    | specifierQualifierList eos* structDeclaratorList eos* Semi
-    | specifierQualifierList eos* Semi
+    | cppTemplateMemberDeclaration
+    | cppFriendDeclaration
+    | cppAccessSpecifier
+    | cppConstructorDeclaration
+    | cppDestructorDeclaration
+    | cppConversionOperatorDeclaration
+    | declarationSpecifier declarator cppFunctionQualifier* gccDeclaratorExtension* (compoundStatement | ('=' eos* initializer)? bracedInitializer? Semi)
+    | specifierQualifierList structDeclaratorList cppFunctionQualifier* gccDeclaratorExtension* Semi
+    | specifierQualifierList Semi
+    | {p.isBareMacroMemberAhead()}? Identifier eos*
+    | cppStructDeclaration
     | staticAssertDeclaration
     | macroCallExpression eos* structDeclaratorList eos* Semi
     // Unexpanded OLE/COM vtable wrappers around stdcall function-pointer members.
@@ -435,12 +522,13 @@ structDeclaratorList
     ;
 
 structDeclarator
-    : declarator
+    : declarator ('=' eos* initializer | bracedInitializer)?
     | declarator? ':' eos* expression
     ;
 
 enumSpecifier
-    : 'enum' eos* gccAttributeSpecifier* eos* Identifier ( '{' eos* enumeratorList eos* ','? eos* '}' )?
+    : 'enum' eos* gccAttributeSpecifier* eos* ({p.isIdentifierText("class")}? Identifier) eos* Identifier ( '{' eos* enumeratorList eos* ','? eos* '}' )?
+    | 'enum' eos* gccAttributeSpecifier* eos* Identifier ( '{' eos* enumeratorList eos* ','? eos* '}' )?
     | 'enum' eos* gccAttributeSpecifier* eos* '{' eos* enumeratorList eos* ','? eos* '}'
     // Clang/GNU fixed-underlying-type enum used heavily by Objective-C SDKs.
     | 'enum' eos* gccAttributeSpecifier* eos* Identifier? eos* ':' eos* typeName eos* ( '{' eos* enumeratorList eos* ','? eos* '}' )?
@@ -465,8 +553,6 @@ typeQualifier
     | 'restrict'
     | 'volatile'
     | Atomic
-    | 'signed'
-    | 'unsigned'
     | 'UNALIGNED'
     | '__unaligned'
     ;
@@ -491,7 +577,11 @@ declarator
 // Optimized: Use arraySuffix and functionSuffix to reduce recursion depth
 // This significantly improves performance for multi-dimensional arrays like int arr[2][32][32][2]
 directDeclarator
-    : Identifier ('.' Identifier)* declaratorSuffix*
+    : {p.isIdentifierText("operator")}? Identifier cppOperatorName? declaratorSuffix*
+    | {p.isCppQualifiedOperatorDeclaratorAhead()}? Identifier cppTypeArgumentList? (('.' | DColon) Identifier cppTypeArgumentList?)* DColon {p.isIdentifierText("operator")}? Identifier cppOperatorName? declaratorSuffix*
+    | {p.isCppQualifiedDestructorDeclaratorAhead()}? Identifier cppTypeArgumentList? (('.' | DColon) Identifier cppTypeArgumentList?)* DColon '~' Identifier declaratorSuffix*
+    | Identifier (DColon Identifier)* DColon '*' typeQualifier* Identifier cppTypeArgumentList? (DColon Identifier cppTypeArgumentList?)* declaratorSuffix*
+    | Identifier cppTypeArgumentList? (('.' | DColon) Identifier cppTypeArgumentList?)* declaratorSuffix*
     | macroCallExpression declaratorSuffix*  // Support macro calls as function names, e.g., ARRAY_RENAME(3d_array)(...)
     // MSVC calling-convention pointers must precede '(' declarator ')'.
     // Otherwise SLL treats `(__cdecl *_fn)` as '(' + vcSpecificModifer + Identifier
@@ -563,7 +653,7 @@ pointer
     ;
 
 pointerPart
-    : ('*' | '^') typeQualifierList?
+    : ('*' | '^' | '&' | '&&') typeQualifierList?
     ;
 
 typeQualifierList
@@ -579,8 +669,10 @@ parameterList
     ;
 
 parameterDeclaration
-    : declarationSpecifier declarator
-    | declarationSpecifier abstractDeclarator?
+    : macroCallExpression
+    | declarationSpecifier pointer? '...' directDeclarator ('=' eos* initializer)?
+    | declarationSpecifier declarator ('=' eos* initializer)?
+    | declarationSpecifier abstractDeclarator? '...'? ('=' eos* initializer)?
     ;
 
 identifierList
@@ -589,7 +681,7 @@ identifierList
 
 typeName
     : specifierQualifierList abstractDeclarator?
-    | typeName ('.' | '->') Identifier
+    | typeName ('.' | '->' | DColon) Identifier
     ;
 
 abstractDeclarator
@@ -600,9 +692,11 @@ abstractDeclarator
 
 // Optimized: Use abstractDeclaratorSuffix to reduce recursion depth
 directAbstractDeclarator
+    // C++ pointer-to-member abstract declarator: `bool (T::*)(int)`.
+    : '(' eos* Identifier (DColon Identifier)* DColon '*' typeQualifier* eos* ')' gccDeclaratorExtension* abstractDeclaratorSuffix*
     // MSVC/WINAPI function-pointer casts: `(NTSTATUS(__stdcall*) (HANDLE, ...))`
     // and unexpanded `(NTSTATUS(NTAPI*) (HANDLE, ...))`.
-    : '(' eos* vcSpecificModifer eos* abstractDeclarator eos* ')' gccDeclaratorExtension* abstractDeclaratorSuffix*
+    | '(' eos* vcSpecificModifer eos* abstractDeclarator eos* ')' gccDeclaratorExtension* abstractDeclaratorSuffix*
     | '(' eos* Identifier eos* pointer eos* ')' gccDeclaratorExtension* abstractDeclaratorSuffix*
     | '(' eos* abstractDeclarator eos* ')' gccDeclaratorExtension* abstractDeclaratorSuffix*
     | abstractDeclaratorSuffix+
@@ -628,15 +722,24 @@ abstractFunctionSuffix
     ;
 
 typedefName
-    // Identifier only. `struct tag` is structOrUnionSpecifier; an optional
-    // structOrUnion here uniquely predicts SLL on large TUs and then rejects `{`.
-    // The optional ObjC angle list supports `id<MyProtocol>` and simple
-    // lightweight generics such as `NSArray<NSString *>`.
-    : Identifier objcProtocolNameList?
+    : {!p.isIdentifierText("typename") && !p.isIdentifierText("decltype")}?
+      DColon? Identifier cppTypeArgumentList? (DColon Identifier cppTypeArgumentList?)*
+    ;
+
+
+cppTypeArgumentList
+    : '<' eos* cppTypeArgument? (',' eos* cppTypeArgument)* eos* '>'
+    ;
+
+cppTypeArgument
+    : typeName
+    | Constant
+    | cppTemplateNonTypeExpression
     ;
 
 initializer
     : expression
+    | 'default'
     | '{' eos* initializerList? eos* ','? eos* '}'
     ;
 
@@ -658,7 +761,8 @@ designator
     ;
 
 staticAssertDeclaration
-    : '_Static_assert' eos* '(' eos* expression eos* ',' eos* StringLiteral+ eos* ')' eos* Semi
+    : ('_Static_assert' | {p.isIdentifierText("static_assert")}? Identifier)
+      eos* '(' eos* expression eos* (',' eos* expression)? eos* ')' eos* Semi
     ;
 
 // --- Statements ---
@@ -668,8 +772,17 @@ statement
     // Only `(void)`, not builtinCastType: `(const struct T*)` would otherwise
     // train the `(` decision and later reject `(void) x;`.
     | '(' 'void' pointer? ')' expression eos* Semi
+    // Objective-C statements start with `@`; keep them ahead of expression
+    // statements so an `@keyword (...)` is never read as boxed-expression
+    // syntax followed by postfix suffixes.
+    | objcTryStatement
+    | objcThrowStatement
+    | objcSynchronizedStatement
+    | objcAutoreleasepoolStatement
+    | cppDeleteStatement
     | expressionStatement
     | statementsExpression
+    | cppConditionStatement
     | selectionStatement
     | {p.isObjcForInAhead()}? objcForInStatement
     | iterationStatement
@@ -677,11 +790,9 @@ statement
     | asmStatement
     | macroIterationStatement
     | macroCallStatement  // Support macro calls as statements (e.g., FF_DISABLE_DEPRECATION_WARNINGS)
-    // --- Objective-C statements ---
-    | objcTryStatement
-    | objcThrowStatement
-    | objcSynchronizedStatement
-    | objcAutoreleasepoolStatement
+    | cppTryStatement
+    | cppThrowStatement
+    | {p.isCppRangeForAhead()}? cppForRangeStatement
     | Semi
     ;
 
@@ -738,6 +849,11 @@ blockItemList
 blockItem
     // `(void) x;` first so SLL uses LA(2)=void even after `(const struct*)` casts.
     : '(' 'void' pointer? ')' expression eos* Semi
+    | staticAssertDeclaration
+    | {p.isCppQualifiedDeclarationAhead()}? declaration
+    | cppClassDeclaration
+    | cppUsingDeclaration
+    | {p.isDeclarationLookahead()}? declaration
     | statement
     | declaration
     ;
@@ -749,8 +865,9 @@ expressionStatement
     ;
 
 selectionStatement
-    : 'if' '(' eos* expression eos* ')' eos* statement ('else' eos* statement)?
+    : 'if' '(' eos* expression eos* ')' ws* statement ('else' ws* statement)?
     | 'switch' '(' eos* expression eos* ')' '{' eos* labeledStatement* eos* '}'
+    | 'switch' '(' eos* expression eos* ')' labeledStatement+
     ;
 
 iterationStatement
@@ -789,11 +906,12 @@ forDeclaration
     ;
 
 forExpression
-    : expression (',' eos* expression)*
+    : assignmentExpression (',' eos* assignmentExpression)*
+    | expression (',' eos* expression)*
     ;
 
 jumpStatement
-    : ('goto' '*'* Identifier | 'continue' | 'break' | 'return' eos* expression?) eos* Semi
+    : ('goto' '*'* Identifier | 'continue' | 'break' | 'return' expression?) eos* Semi
     ;
 
 compilationUnit
@@ -808,15 +926,23 @@ translationUnit
 // Otherwise `extern int foo(int);` is split into specifier `extern int` plus
 // leftover `foo(int)` (macroCallExpression) and never creates Function-foo.
 externalDeclaration
-    : functionOrDeclaration
+    : cppClassDeclaration
+    | {p.isCppStructWithBaseAhead()}? cppStructDeclaration
+    | cppTemplateDeclaration
+    | cppNamespaceDefinition
+    | cppUsingDeclaration
+    | staticAssertDeclaration
+    | cppConstructorDeclaration
+    | cppDestructorDeclaration
+    | functionOrDeclaration
     | '(' 'void' pointer? ')' expression eos* Semi
     | macroCallExpression  // Allow macro calls like FUN(fmin, double, <) at top level
     | macroCallStatement  // Allow macro calls without parentheses at top level (e.g., FF_DISABLE_DEPRECATION_WARNINGS)
     | Semi
-    | declarationSpecifier
+    | {p.isLoneDeclarationLineAhead()}? declarationSpecifier
     // Headers and dual-language sources may wrap C declarations in a linkage block.
     | 'extern' StringLiteral '{' ws* translationUnit? '}'
-    | staticAssertDeclaration
+    | 'extern' StringLiteral eos* (functionOrDeclaration | cppClassDeclaration | cppUsingDeclaration | cppNamespaceDefinition | cppTemplateDeclaration)
     // --- Objective-C top-level declarations ---
     | objcImportDeclaration
     | gccAttributeSpecifier* objcTopLevelDeclaration
@@ -836,13 +962,18 @@ objcTopLevelDeclaration
 // Competing functionDefinition/declaration alts share a long prefix and
 // SLL/LL would skip function bodies or demand `{` on prototypes.
 functionOrDeclaration
-    : declarationSpecifier? declarator functionOrDeclarationRest
-    | declarationSpecifier gccAttributeSpecifier* eos* Semi
+    : enumSpecifier ws* Semi
+    | declarationSpecifier? declarator functionOrDeclarationRest
+    | declarationSpecifier gccAttributeSpecifier* ws* Semi
     ;
 
 functionOrDeclarationRest
-    : declarationList? compoundStatement
-    | ('=' initializer)? (',' eos* initDeclarator)* eos* Semi
+    : cppFunctionQualifier* gccDeclaratorExtension* cppTrailingReturnType? gccDeclaratorExtension* declarationList? compoundStatement
+    | cppFunctionQualifier* gccDeclaratorExtension* cppTrailingReturnType? gccDeclaratorExtension* ('=' eos* initializer | bracedInitializer)? (',' eos* initDeclarator)* eos* Semi
+    ;
+
+cppTrailingReturnType
+    : '->' eos* typeName
     ;
 
 functionDefinition
@@ -902,10 +1033,8 @@ objcForInStatement
     ;
 
 objcForInCondition
-    : Identifier pointer? Identifier objcInKeyword expression
-    | Identifier pointer? Identifier Identifier objcInKeyword expression
-    | declarationSpecifier pointer? Identifier objcInKeyword expression
-    | declarationSpecifier pointer? Identifier Identifier objcInKeyword expression
+    : Identifier pointer? Identifier ({!p.isIdentifierText("in")}? Identifier)? objcInKeyword expression
+    | declarationSpecifier pointer? Identifier ({!p.isIdentifierText("in")}? Identifier)? objcInKeyword expression
     | declarationSpecifier declarator objcInKeyword expression
     | Identifier objcInKeyword expression
     ;
@@ -968,6 +1097,7 @@ objcInterfaceItem
     | objcOptionalRequiredDirective
     | objcSynthesizeDeclaration
     | objcDynamicDeclaration
+    | 'extern' StringLiteral eos* (functionOrDeclaration | cppClassDeclaration | cppUsingDeclaration | cppNamespaceDefinition | cppTemplateDeclaration)
     | functionOrDeclaration
     | Semi
     ;
@@ -981,7 +1111,9 @@ objcImplementationItem
     | objcSynthesizeDeclaration
     | objcDynamicDeclaration
     | objcPropertyDeclaration
-    // C declarations and helper functions may appear between methods.
+    // C/C++ declarations and helper functions may appear between methods.
+    | 'extern' StringLiteral eos* (functionOrDeclaration | cppClassDeclaration | cppUsingDeclaration | cppNamespaceDefinition | cppTemplateDeclaration)
+    | 'extern' StringLiteral '{' ws* translationUnit? '}'
     | functionOrDeclaration
     | Semi
     ;
@@ -1073,8 +1205,13 @@ objcMethodVariadic
     ;
 
 objcParameter
-    : '(' eos* declarationSpecifier abstractDeclarator? eos* ')' objcParameterName?
+    : '(' eos* objcParameterQualifier* declarationSpecifier abstractDeclarator? eos* ')' objcParameterName?
     | objcParameterName
+    ;
+
+objcParameterQualifier
+    : {p.isIdentifierText("in") || p.isIdentifierText("out") || p.isIdentifierText("inout") ||
+       p.isIdentifierText("bycopy") || p.isIdentifierText("byref") || p.isIdentifierText("oneway")}? Identifier
     ;
 
 objcParameterName
@@ -1085,6 +1222,10 @@ objcParameterName
 
 objcStringLiteralExpression
     : At StringLiteral (At? StringLiteral | Identifier ('(' (Identifier | Constant) ')')? (StringLiteral | At StringLiteral))* trailingStringMacro?
+    ;
+
+objcProtocolExpression
+    : {p.isAtKeyword("protocol")}? At Identifier '(' Identifier ')'
     ;
 
 objcSelectorExpression
@@ -1124,7 +1265,7 @@ objcDictionaryLiteral
 objcBoxedExpression
     : At '(' expression ')'
     | At ('+' | '-')? Constant
-    | At Identifier
+    | At {p.isObjcBoxedIdentifier()}? Identifier
     ;
 
 objcBlockLiteral
@@ -1140,8 +1281,13 @@ objcBlockParameterList
     ;
 
 objcMessageExpression
-    : '[' expression objcMessageSelector ']'
+    : '[' objcCastMessageReceiver objcMessageSelector ']'
+    | '[' expression objcMessageSelector ']'
     | '[' objcGenericReceiver objcMessageSelector ']'
+    ;
+
+objcCastMessageReceiver
+    : '(' eos* typeName eos* ')' ws* postfixExpression
     ;
 
 objcGenericReceiver
@@ -1258,6 +1404,243 @@ objcSynchronizedStatement
     : {p.isAtKeyword("synchronized")}? At Identifier '(' expression ')' compoundStatement
     ;
 
+cppDeleteStatement
+    : {p.isIdentifierText("delete")}? Identifier ('[' ']')? eos* expression eos* Semi
+    ;
+
 objcAutoreleasepoolStatement
     : {p.isAtKeyword("autoreleasepool")}? At Identifier compoundStatement
+    ;
+
+
+// --- Objective-C++ compatibility extensions ---
+// These rules accept the Objective-C++ syntax used when .mm translation units
+// mix Objective-C messages with C++ containers, classes, lambdas and casts.
+// They intentionally model C++ constructs conservatively; SSA lowering treats
+// opaque C++ wrappers as unknown values while retaining the embedded Objective-C.
+
+cppDecltypeSpecifier
+    : Decltype '(' eos* expression (',' eos* expression)* eos* ')'
+    ;
+
+cppTemplatePrefix
+    : {p.isIdentifierText("template")}? Identifier eos* '<' eos* cppTemplateParameterList? eos* '>' eos*
+    ;
+
+cppTemplateParameterList
+    : cppTemplateParameter (',' eos* cppTemplateParameter)* ','?
+    ;
+
+cppTemplateParameter
+    : Typename
+      ( '...' Identifier?
+      | typeName? ('=' eos* (typeName | expression))?
+      )
+    | typeName '...'? Identifier? ('=' eos* (typeName | expression))?
+    | Identifier '...'? Identifier? ('=' eos* (typeName | expression))?
+    ;
+
+cppDeclSpecifier
+    : {p.isOneOfIdentifierText("constexpr", "consteval", "constinit", "mutable", "thread_local", "virtual", "explicit", "friend", "inline")}? Identifier
+    | 'inline'
+    ;
+
+cppTypenameSpecifier
+    : Typename (typeQualifier | alignmentSpecifier | gccAttributeSpecifier)* typeSpecifier
+    ;
+
+cppTemplateDeclaration
+    : cppTemplatePrefix+ (cppClassDeclaration | cppStructDeclaration | cppUsingDeclaration | cppConstructorDeclaration | functionOrDeclaration)
+    ;
+
+cppNamespaceDefinition
+    : {p.isIdentifierText("namespace")}? Identifier eos* Identifier? eos* '{' eos* translationUnit? eos* '}'
+    ;
+
+cppUsingDeclaration
+    : {p.isIdentifierText("using")}? Identifier eos*
+      (
+          Identifier eos* Identifier (DColon Identifier)* eos* Semi
+        | Identifier cppTypeArgumentList? (DColon Identifier cppTypeArgumentList?)+ eos* Semi
+        | Identifier (DColon Identifier)* ('=' eos* typeName)? Semi
+      )
+    ;
+
+cppScopedIdentifier
+    : DColon Identifier
+    ;
+
+cppConversionOperatorDeclaration
+    : {p.isCppConversionOperatorAhead()}? ({p.isIdentifierText("explicit")}? Identifier eos*)?
+      {p.isIdentifierText("operator")}? Identifier eos*
+      cppConversionTypeName
+      '(' eos* parameterTypeList? eos* ')' cppFunctionQualifier* gccDeclaratorExtension*
+      (compoundStatement | '=' eos* initializer eos* Semi | Semi)
+    ;
+
+cppConversionTypeName
+    : specifierQualifierList pointer? ('&' | '&&')?
+    ;
+
+cppConditionStatement
+    : {p.isCppConditionDeclarationAhead()}? 'if' '(' eos* cppConditionDeclaration eos* ')' eos* statement ('else' eos* statement)?
+    | {p.isCppConditionDeclarationAhead()}? 'while' '(' eos* cppConditionDeclaration eos* ')' eos* statement
+    ;
+
+cppConditionDeclaration
+    : declarationSpecifier declarator ('=' eos* initializer)?
+    ;
+
+cppClassDeclaration
+    : {p.isIdentifierText("class")}? Identifier eos* ({p.isCppClassMacroAhead()}? Identifier eos*)? Identifier cppTypeArgumentList?
+      (DColon Identifier cppTypeArgumentList?)*
+      ({p.isIdentifierText("final")}? Identifier)?
+      cppClassBaseClause?
+      (
+          eos* '{' eos* cppClassMemberList? eos* '}' Identifier? Semi?
+        | Semi
+      )
+    ;
+
+cppStructDeclaration
+    : 'struct' eos* ({p.isCppClassMacroAhead()}? Identifier eos*)? Identifier cppTypeArgumentList?
+      (DColon Identifier cppTypeArgumentList?)*
+      ({p.isIdentifierText("final")}? Identifier)?
+      cppClassBaseClause?
+      (
+          eos* '{' eos* cppClassMemberList? eos* '}' Identifier? Semi?
+        | Semi
+      )
+    ;
+
+cppClassBaseClause
+    : ':' eos* cppBaseSpecifier (',' eos* cppBaseSpecifier)*
+    ;
+
+cppBaseSpecifier
+    : ({p.isIdentifierText("virtual")}? Identifier)? ({p.isOneOfIdentifierText("public", "private", "protected")}? Identifier)? typeName
+    ;
+
+cppClassMemberList
+    : (eos* cppClassMember)* eos*
+    ;
+
+cppClassMember
+    : staticAssertDeclaration
+    | cppAccessSpecifier
+    | cppClassDeclaration
+    | cppStructDeclaration
+    | cppUsingDeclaration
+    | cppTemplateMemberDeclaration
+    | cppFriendDeclaration
+    | {p.isBareMacroMemberAhead()}? Identifier eos*
+    | Semi
+    | cppConversionOperatorDeclaration
+    | cppConstructorDeclaration
+    | cppDestructorDeclaration
+    | functionOrDeclaration
+    ;
+
+cppTemplateMemberDeclaration
+    : cppTemplatePrefix (cppClassDeclaration | cppStructDeclaration | cppUsingDeclaration | cppConstructorDeclaration | cppDestructorDeclaration | cppConversionOperatorDeclaration | cppFriendDeclaration | functionOrDeclaration)
+    ;
+
+cppFriendDeclaration
+    : {p.isIdentifierText("friend")}? Identifier
+      (({p.isIdentifierText("class")}? Identifier | 'struct' | 'union') eos*)?
+      typeName eos* Semi
+    ;
+
+cppAttributeSpecifier
+    : '[' '[' (~']')* ']' ']'
+    ;
+
+cppOperatorName
+    : '=' | '==' | '!=' | '<=' | '>=' | '<' | '>' | '+' | '-' | '*' | '/' | '%'
+    | '+=' | '-=' | '*=' | '/=' | '%='
+    | '<<=' | '>>=' | '&=' | '|=' | '^='
+    | '&' | '&&' | '|' | '||' | '^' | '~' | '!' | LeftShift | RightShift
+    | PlusPlus | MinusMinus | '->' | ArrowStar
+    | '[' ']'
+    | '(' ')'
+    | Identifier
+    ;
+
+cppOperatorDeclaration
+    : cppConstructorPrefixOrReturn? {p.isIdentifierText("operator")}? Identifier cppOperatorName? '(' eos* parameterTypeList? eos* ')' cppFunctionQualifier*
+      (compoundStatement | '=' eos* initializer eos* Semi | Semi)
+    ;
+
+cppConstructorPrefixOrReturn
+    : declarationSpecifier? cppCtorPrefix*
+    ;
+
+cppAccessSpecifier
+    : {p.isOneOfIdentifierText("public", "private", "protected")}? Identifier ':' eos*
+    ;
+
+cppCtorPrefix
+    : {p.isOneOfIdentifierText("explicit", "virtual", "constexpr", "inline", "mutable")}? Identifier
+    | 'inline'
+    ;
+
+cppConstructorDeclaration
+    : {p.isCppConstructorAhead()}? cppCtorPrefix* Identifier cppTypeArgumentList? (DColon Identifier cppTypeArgumentList?)*
+      '(' eos* parameterTypeList? eos* ')' cppFunctionQualifier* gccDeclaratorExtension*
+      cppCtorInitializerList?
+      (compoundStatement | '=' eos* initializer eos* Semi | Semi)
+    ;
+
+cppDestructorDeclaration
+    : {p.isCppDestructorAhead()}? cppCtorPrefix* (Identifier cppTypeArgumentList? DColon)* '~' Identifier
+      '(' eos* ')' cppFunctionQualifier* gccDeclaratorExtension*
+      (compoundStatement | '=' eos* ('default' | {p.isIdentifierText("delete")}? Identifier) eos* Semi | Semi)
+    ;
+
+cppCtorInitializerList
+    : ':' eos* cppCtorInitializer (',' eos* cppCtorInitializer)*
+    ;
+
+cppCtorInitializer
+    : Identifier (DColon Identifier)* objcProtocolNameList?
+      eos* (bracedInitializer | '(' eos* argumentExpressionList? eos* ')')?
+    ;
+
+cppFunctionQualifier
+    : 'const'
+    | 'volatile'
+    | '&'
+    | '&&'
+    | {p.isOneOfIdentifierText("override", "final", "mutable", "noexcept")}? Identifier ('(' eos* expression? eos* ')')?
+    ;
+
+cppTryStatement
+    : {p.isIdentifierText("try")}? Identifier compoundStatement cppCatchClause*
+    ;
+
+cppCatchClause
+    : {p.isIdentifierText("catch")}? Identifier '(' eos* (parameterDeclaration | '...')? eos* ')' compoundStatement
+    ;
+
+cppThrowStatement
+    : {p.isIdentifierText("throw")}? Identifier expression? eos* Semi
+    ;
+
+cppForRangeStatement
+    : 'for' '(' eos* declarationSpecifier? declarator eos* ':' eos* expression eos* ')' eos* statement
+    ;
+
+cppLambdaExpression
+    : '[' eos* (~']')* eos* ']'
+      ( '(' eos* parameterTypeList? eos* ')' cppFunctionQualifier* ('->' eos* typeName)? )?
+      cppFunctionQualifier*
+      compoundStatement
+    ;
+
+
+cppNewExpression
+    : {p.isIdentifierText("new")}? Identifier
+      ('(' eos* argumentExpressionList? eos* ')')?
+      specifierQualifierList pointer?
+      ('(' eos* argumentExpressionList? eos* ')' | bracedInitializer | '[' eos* expression? eos* ']')?
     ;
