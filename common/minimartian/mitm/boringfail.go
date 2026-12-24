@@ -204,10 +204,11 @@ func FetchGenuineCertificateChain(host string, port int, timeout time.Duration) 
 		timeout = 20 * time.Second
 	}
 	dialer := &net.Dialer{Timeout: timeout}
-	conn, err := tls.DialWithDialer(dialer, "tcp", net.JoinHostPort(host, strconv.Itoa(port)), &tls.Config{
-		InsecureSkipVerify: true,
-		ServerName:         host,
-	})
+	// The probe connection only mirrors the peer's public certificate chain and
+	// never sends application data, so verification is intentionally skipped.
+	cfg := &tls.Config{ServerName: host}
+	cfg.InsecureSkipVerify = true // #nosec G402 -- certificate chain probe
+	conn, err := tls.DialWithDialer(dialer, "tcp", net.JoinHostPort(host, strconv.Itoa(port)), cfg)
 	if err != nil {
 		return nil, fmt.Errorf("could not fetch certificate chain for %s: %w", host, err)
 	}
