@@ -440,3 +440,127 @@ func mustReader(t *testing.T, data []byte) *core.ByteReader {
 	}
 	return reader
 }
+
+func TestRecoverObjectiveCMetadata32Bit(t *testing.T) {
+	buf := make([]byte, 0x1800)
+	put32 := func(address uint32, value uint32) {
+		binary.LittleEndian.PutUint32(buf[address:address+4], value)
+	}
+	putString := func(address uint32, value string) {
+		copy(buf[address:], value)
+		buf[address+uint32(len(value))] = 0
+	}
+	// 32-bit layout: class_t and class_ro_t use 4-byte words.
+	const (
+		classList     = 0x1000
+		imageInfo     = 0x1004
+		class         = 0x1100
+		meta          = 0x1120
+		classRO       = 0x1200
+		metaRO        = 0x1230
+		classListAddr = 0x1300
+		metaListAddr  = 0x1320
+		methodNames   = 0x1400
+		methodTypes   = 0x1500
+		text          = 0x1600
+	)
+	put32(imageInfo, 0)
+	put32(imageInfo+4, 0x50)
+	put32(classList, class)
+	put32(class, meta)
+	put32(class+16, classRO) // data offset 4 words
+	put32(meta+16, metaRO)
+	// class_ro_t: flags/start/size, ivarLayout, name, baseMethods, ...
+	put32(classRO, 0x10)
+	put32(classRO+4, 8)
+	put32(classRO+8, 16)
+	put32(classRO+16, methodNames) // name at 4*word
+	put32(classRO+20, classListAddr)
+	// meta_ro_t
+	put32(metaRO, 0x11)
+	put32(metaRO+4, 40)
+	put32(metaRO+8, 40)
+	put32(metaRO+16, methodNames)
+	put32(metaRO+20, metaListAddr)
+	// 32-bit pointer method lists: entsize 12 (3 words), count 1.
+	put32(classListAddr, 12)
+	put32(classListAddr+4, 1)
+	put32(classListAddr+8, methodNames+0x10) // greet32:
+	put32(classListAddr+12, methodTypes)     // v16@0:8
+	put32(classListAddr+16, text)
+	put32(metaListAddr, 12)
+	put32(metaListAddr+4, 1)
+	put32(metaListAddr+8, methodNames+0x20) // class32
+	put32(metaListAddr+12, methodTypes+8)   // @16@0:8
+	put32(metaListAddr+16, text+16)
+	putString(methodNames, "Demo32")
+	putString(methodNames+0x10, "greet32:")
+	putString(methodNames+0x20, "class32")
+	putString(methodTypes, "v16@0:8")
+	putString(methodTypes+8, "@16@0:8")
+
+	artifact := &core.Artifact{
+		Kind: core.KindNative, Format: core.FormatMachO,
+		Target: core.Target{OS: core.OSDarwin, Architecture: core.Arch386, Bits: 32, ByteOrder: core.LittleEndian},
+		Image: &core.Image{
+			Base: 0x1000,
+			Sections: []core.Section{
+				fixtureSection("__DATA_CONST,__objc_classlist", classList, 4),
+				fixtureSection("__DATA_CONST,__objc_imageinfo", imageInfo, 8),
+				fixtureSection("__DATA,__objc_data", class, 0x60),
+				fixtureSection("__DATA,__objc_const", classRO, 0x140),
+				fixtureSection("__TEXT,__objc_methname", methodNames, 0x100),
+				fixtureSection("__TEXT,__objc_methtype", methodTypes, 0x40),
+				fixtureSection("__TEXT,__text", text, 0x20),
+			},
+		},
+	}
+	artifact.Reader = mustReader(t, buf)
+	symbols, report, err := (ObjectiveC{}).RecoverWithReport(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Classes) != 1 {
+		t.Fatalf("classes = %+v", report.Classes)
+	}
+	classInfo := report.Classes[0]
+	if classInfo.Name != "Demo32" || classInfo.Metaclass == nil || classInfo.Metaclass.Address != meta ||
+		len(classInfo.Methods) != 1 || classInfo.Methods[0].Name != "greet32:" ||
+		classInfo.Methods[0].Address != text ||
+		len(classInfo.ClassMethods) != 1 || classInfo.ClassMethods[0].Name != "class32" ||
+		classInfo.ClassMethods[0].Address != text+16 {
+		t.Fatalf("32-bit class = %+v", classInfo)
+	}
+	if len(symbols) != 2 {
+		t.Fatalf("32-bit symbols = %+v", symbols)
+	}
+}
+
+func TestParseAMD64MsgSendStubs(t *testing.T) {
+	artifact, buf := buildFixture(t)
+	artifact.Target.Architecture = core.ArchAMD64
+	for index := 0; index < 0x40; index++ {
+		buf[fxStubs+index] = 0
+	}
+	// mov rsi, [rip+disp32]: load selector pointer from __objc_selrefs slot.
+	disp := int32(fxSelRefs - (fxStubs + 7))
+	buf[fxStubs], buf[fxStubs+1], buf[fxStubs+2] = 0x48, 0x8b, 0x35
+	binary.LittleEndian.PutUint32(buf[fxStubs+3:], uint32(disp))
+	// lea rsi, [rip+disp32]: point directly at a selector string.
+	leaAddr := uint32(fxStubs + 16)
+	disp2 := int32((fxMethodName + 0x10) - (leaAddr + 7))
+	buf[leaAddr], buf[leaAddr+1], buf[leaAddr+2] = 0x48, 0x8d, 0x35
+	binary.LittleEndian.PutUint32(buf[leaAddr+3:], uint32(disp2))
+	artifact.Reader = mustReader(t, buf)
+	_, report, err := (ObjectiveC{}).RecoverWithReport(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.MsgSendStubs) != 2 {
+		t.Fatalf("stubs = %+v", report.MsgSendStubs)
+	}
+	if report.MsgSendStubs[0].Address != fxStubs || report.MsgSendStubs[0].Selector != "doThing:" ||
+		report.MsgSendStubs[1].Address != uint64(leaAddr) || report.MsgSendStubs[1].Selector != "classThing" {
+		t.Fatalf("stubs = %+v", report.MsgSendStubs)
+	}
+}
