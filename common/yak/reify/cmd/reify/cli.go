@@ -781,6 +781,12 @@ func (e *commandEnv) lift(c *cli.Context) error {
 		return err
 	}
 
+	// Raw C consumes only the rendered text. The renderer already recovers
+	// the layouts it needs; the separate layout report is never printed.
+	rawSource := mode == reify.ModeSource && c.Bool("raw") && !c.Bool("json") && !c.Bool("c")
+	if rawSource {
+		options = append(options, reify.WithSkipSourceMap())
+	}
 	result, err := reify.Lift(e.ctx, c.Args().First(), options...)
 	if err != nil {
 		return err
@@ -801,7 +807,7 @@ func (e *commandEnv) lift(c *cli.Context) error {
 		BoundaryStats: result.BoundaryStats,
 	}
 	var layouts *recoveredLayouts
-	if wantStructs {
+	if wantStructs && !rawSource {
 		layouts, err = recoverLiftLayouts(e.ctx, result, c.String("language"), c.Int("min-fields"))
 		if err != nil {
 			return err
@@ -824,7 +830,7 @@ func (e *commandEnv) lift(c *cli.Context) error {
 		}
 		return bw.Flush()
 	}
-	if c.Bool("raw") && mode == reify.ModeSource {
+	if rawSource {
 		if _, err := io.WriteString(bw, result.Source); err != nil {
 			return err
 		}

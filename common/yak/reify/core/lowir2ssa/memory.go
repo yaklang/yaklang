@@ -900,6 +900,9 @@ func (c *converter) planMemoryJoins(function core.Function) {
 				continue
 			}
 			invalidJoins := computeIDF(rBlocks)
+			if invalidJoins == nil {
+				invalidJoins = make(map[core.BlockID]bool)
+			}
 			for _, rb := range rBlocks {
 				if rbPos, ok := blockPos[rb]; ok {
 					for _, pred := range c.predsOf[rb] {
