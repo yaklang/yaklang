@@ -96,6 +96,10 @@ func (p *ObjCParser) isDeclarationLookahead() bool {
 	if input.LA(1) != ObjCParserIdentifier {
 		return false
 	}
+	if text := input.LT(1).GetText(); text == "delete" || text == "new" {
+		// C++ delete/new start statements, not `delete name;` declarations.
+		return false
+	}
 	i := 2
 	// Skip qualified or template-instantiated type names: A<T>::B.
 	for {

@@ -2,9 +2,11 @@ package objc2ssa
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/log"
+	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/cfamily/cliteral"
 	objcparser "github.com/yaklang/yaklang/common/yak/objc/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
@@ -1480,4 +1482,89 @@ func (b *astbuilder) buildObjcProtocolExpression(ctx *objcparser.ObjcProtocolExp
 		return v
 	}
 	return b.EmitUndefined(name)
+}
+
+// GNU Objective-C `@defs(Class)` expands the class instance layout into the
+// enclosing struct.  `isa` starts the layout, followed by inherited and own
+// ivars.  The SSA model keeps fields by name, so ordering is deterministic
+// but does not change name-based member resolution.
+func (b *astbuilder) buildObjcDefsDeclaration(ast *objcparser.StructDeclarationContext, structTyp *ssa.ObjectType) bool {
+	if ast == nil || ast.At() == nil {
+		return false
+	}
+	if structTyp == nil {
+		return true
+	}
+	tn, _ := ast.TypeName().(*objcparser.TypeNameContext)
+	if tn == nil {
+		return true
+	}
+	className := strings.TrimSpace(tn.GetText())
+	className = strings.TrimPrefix(className, "::")
+	if i := strings.LastIndex(className, "::"); i >= 0 {
+		className = className[i+2:]
+	}
+	if className == "" {
+		return true
+	}
+	bp := b.GetBluePrint(className)
+	if bp == nil {
+		if typ := b.buildTypeName(tn); typ != nil {
+			if candidate, ok := ssa.ToBluePrintType(typ); ok {
+				bp = candidate
+			}
+		}
+	}
+	if bp == nil {
+		return true
+	}
+
+	// Collect the inheritance chain root-first without following cycles.
+	var chain []*ssa.Blueprint
+	seen := make(map[*ssa.Blueprint]bool)
+	var visit func(*ssa.Blueprint)
+	visit = func(cur *ssa.Blueprint) {
+		if cur == nil || seen[cur] {
+			return
+		}
+		seen[cur] = true
+		for _, parent := range cur.ParentBlueprints {
+			visit(parent)
+		}
+		chain = append(chain, cur)
+	}
+	visit(bp)
+
+	added := make(map[string]bool)
+	add := func(name string, typ ssa.Type) {
+		if name == "" || added[name] {
+			return
+		}
+		if typ == nil {
+			typ = ssa.CreateAnyType()
+		}
+		added[name] = true
+		structTyp.AddField(b.emitMemberKey(name), typ)
+	}
+	add("isa", ssa.CreateAnyType())
+	for _, cur := range chain {
+		var names []string
+		cur.NormalMember.ForEach(func(name string, values []ssa.Value) bool {
+			if len(values) > 0 && !utils.IsNil(values[len(values)-1]) {
+				if _, isFunc := ssa.ToFunction(values[len(values)-1]); !isFunc {
+					names = append(names, name)
+				}
+			}
+			return true
+		})
+		sort.Strings(names)
+		for _, name := range names {
+			member := cur.GetNormalMember(name)
+			if member == nil {
+				continue
+			}
+			add(name, member.GetType())
+		}
+	}
+	return true
 }

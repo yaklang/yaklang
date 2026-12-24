@@ -234,6 +234,13 @@ type astbuilder struct {
 	arrayStores     map[*ssa.Variable]ssa.Value
 	arrayAddresses  map[ssa.Value]*ssa.Variable
 	starAssignExtra map[*ssa.Variable]*ssa.Variable
+
+	// Objective-C++ lowering context captured into lazy function bodies.
+	cppNamespaces       []string
+	cppClassStack       []*ssa.Blueprint
+	cppTemplateTypes    map[string]ssa.Type
+	cppRegisteredBodies map[*ssa.Function]bool
+	cppLambdaSeq        int
 }
 
 // emitMemberKey returns a reused ConstInst for struct/union member names.
