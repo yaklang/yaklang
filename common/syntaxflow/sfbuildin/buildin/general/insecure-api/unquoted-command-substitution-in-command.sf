@@ -21,6 +21,7 @@ desc(
 源码模式正则匹配，检测代码或配置中符合该风险模式的位置。
 `[[ ... ]]` 条件表达式、`(( ... ))` 算术表达式和 `case ... in` 的关键字都不做词分割，这些位置上的命令替换不告警；普通命令参数里未加引号的命令替换仍会命中。
 `VAR=$(...)`、`local VAR=$(...)` 等赋值语句右侧不做词分割，命令替换结果不会被拆分，也不告警。
+`[ ... ]` 测试表达式、`for ... in` 循环列表和简单 `echo` 文案中的命令替换不告警。
 DESC
 	solution: <<<SOLUTION
 ### 修复建议
@@ -53,6 +54,9 @@ plain_assign=$(cd "$(dirname "$0")" && pwd)
 version=$(grep -F "version $ver" "$lockfile" | head -1)
 local build_id=$(git rev-parse --short HEAD)
 export release_dir=$(mktemp -d)
+echo $(date)
+for jar in $(find "$MODULE_LIB_DIR" -name "*.jar"); do echo "$jar"; done
+if [ -f $(pwd)/marker ]; then echo ok; fi
 NEG
 )
 
@@ -73,6 +77,15 @@ ${*.sh}.pattern_regex(/\(\([^\n]*\)\)/) as $carr_sh
 ${*.bash}.pattern_regex(/\(\([^\n]*\)\)/) as $carr_bash
 ${*.sh}.pattern_regex(/case[ \t]+[^\n;]*\bin\b/) as $case_sh
 ${*.bash}.pattern_regex(/case[ \t]+[^\n;]*\bin\b/) as $case_bash
+// `[ ... ]` 测试表达式里的命令替换不会进入命令执行。
+${*.sh}.pattern_regex(/\[[^\[\]\r\n]*\]/) as $bracket_sh
+${*.bash}.pattern_regex(/\[[^\[\]\r\n]*\]/) as $bracket_bash
+// `for x in $(...)` 的循环列表本来就按 IFS 拆分，属于预期语义。
+${*.sh}.pattern_regex(/(?m)^[ \t]*(?:for|select)[ \t]+[A-Za-z_]\w*[ \t]+in\b[^\n]*/) as $for_sh
+${*.bash}.pattern_regex(/(?m)^[ \t]*(?:for|select)[ \t]+[A-Za-z_]\w*[ \t]+in\b[^\n]*/) as $for_bash
+// 简单 echo 文案不进入命令执行；带管道/重定向/命令替换时仍按普通命令处理。
+${*.sh}.pattern_regex(/(?m)^[ \t]*echo(?:[ \t]+[^|&;<>`\r\n]*)?\r?$/) as $echo_sh
+${*.bash}.pattern_regex(/(?m)^[ \t]*echo(?:[ \t]+[^|&;<>`\r\n]*)?\r?$/) as $echo_bash
 // `name="$(...)"`：整行是双引号包裹的命令替换赋值。内层嵌套的 $()/反引号
 // 仍位于外层双引号内，不会发生词分割，因此整行按已加引号处理。
 ${*.sh}.pattern_regex(/(?m)^[ \t]*(?:export[ \t]+)?[A-Za-z_]\w*="\$\([^\r\n]*\)"[ \t]*;?[ \t]*\r?$/) as $qassign_sh
@@ -81,7 +94,7 @@ ${*.bash}.pattern_regex(/(?m)^[ \t]*(?:export[ \t]+)?[A-Za-z_]\w*="\$\([^\r\n]*\
 // 只匹配整行就是赋值的场景；赋值后同一行还有其它命令时仍按普通参数处理。
 ${*.sh}.pattern_regex(/(?m)^[ \t]*(?:(?:local|export|readonly|declare|typeset)(?:[ \t]+-[A-Za-z]+)*[ \t]+)?[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=\$\([^\r\n]*\)[ \t]*;?[ \t]*\r?$/) as $uassign_sh
 ${*.bash}.pattern_regex(/(?m)^[ \t]*(?:(?:local|export|readonly|declare|typeset)(?:[ \t]+-[A-Za-z]+)*[ \t]+)?[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=\$\([^\r\n]*\)[ \t]*;?[ \t]*\r?$/) as $uassign_bash
-$q_sh + $q_bash + $sq_sh + $sq_bash + $cm_sh + $cm_bash + $arith_sh + $arith_bash + $test_sh + $test_bash + $carr_sh + $carr_bash + $case_sh + $case_bash + $qassign_sh + $qassign_bash + $uassign_sh + $uassign_bash as $excluded
+$q_sh + $q_bash + $sq_sh + $sq_bash + $cm_sh + $cm_bash + $arith_sh + $arith_bash + $test_sh + $test_bash + $carr_sh + $carr_bash + $case_sh + $case_bash + $bracket_sh + $bracket_bash + $for_sh + $for_bash + $echo_sh + $echo_bash + $qassign_sh + $qassign_bash + $uassign_sh + $uassign_bash as $excluded
 $t not_inside $excluded as $hit
 alert $hit for {
 	level: "middle",

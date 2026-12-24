@@ -21,6 +21,7 @@ desc(
 源码模式正则匹配，检测代码或配置中符合该风险模式的位置。
 同一 Vue SFC 内，如果 `v-html` 绑定的变量由 `computed` + `sanitize-html` / `DOMPurify.sanitize`
 产出，并且文件内所有 `v-html` 都绑定同一个已净化变量，则不告警；混用已净化/未净化绑定时仍会告警。
+绑定值为静态字符串字面量、无插值模板字符串或 `$t(...)` / `i18n.t(...)` 本地词条时不告警。
 
 ### 参考
 - CWE-79
@@ -61,6 +62,18 @@ const safe = computed(() => DOMPurify.sanitize(props.html));
   <div v-html="safe"></div>
 </template>
 NEG
+	"safefile://static-binding.vue": <<<NEG
+<script setup>
+import { useI18n } from "vue-i18n";
+const { t } = useI18n();
+</script>
+<template>
+  <div v-html="'<b>static label</b>'"></div>
+  <div v-html="`<span>static template</span>`"></div>
+  <div v-html="$t('empty.description')"></div>
+  <div v-html="t('empty.description')"></div>
+</template>
+NEG
 	"file://mixed.vue": <<<POS
 <script setup>
 import sanitizeHtml from "sanitize-html";
@@ -80,7 +93,10 @@ ${*.vue}.pattern_regex(/<[^<>]*v-html=/) as $p0
 // 且该文件所有 v-html 都绑定同一个已净化变量，则视为已净化。
 // 文件里混用已净化/未净化绑定时不做排除，避免把未净化的绑定一起漏掉。
 ${*.vue}.pattern_regex(/(?s)\A(?=[\s\S]*?<[^<>]*v-html\s*=\s*"\s*(?<vh>[A-Za-z_$][\w$]*)\s*")(?=[\s\S]*?\b\k<vh>\s*=\s*computed\s*\([\s\S]{0,400}?(?:sanitize(?:Html|HTML)?|DOMPurify\s*\.\s*sanitize)\s*\()(?![\s\S]*?v-html\s*=\s*"\s*(?!\k<vh>\s*")[A-Za-z_$])[\s\S]*\z/) as $sanitized
-$p0 not_inside $sanitized as $hit
+// 静态字面量、无插值模板字符串和本地 i18n 词条不是用户输入，不告警。
+${*.vue}.pattern_regex(/<[^<>]*v-html\s*=\s*"\s*(?:'[^'\r\n]*'|`[^`$\r\n]*`|\$?t[cs]?\s*\([^)\r\n]*\)|[A-Za-z_$][\w$]*\s*\.\s*\$?t[cs]?\s*\([^)\r\n]*\))\s*"/) as $static
+$p0 not_inside $sanitized as $candidate
+$candidate not_inside $static as $hit
 alert $hit for {
 	level: "middle",
 	title: "检测到使用 v-html",
