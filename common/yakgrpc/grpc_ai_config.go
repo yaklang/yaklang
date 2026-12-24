@@ -264,7 +264,7 @@ func (s *Server) ProbeReasoningEffort(ctx context.Context, req *ypb.ProbeReasoni
 		}
 	}
 
-	resp, probeRes, err := probeReasoningEffort(ctx, req, ai.Chat)
+	resp, probeRes, err := probeReasoningEffort(ctx, req, ai.Chat, ai.WithParallelStages())
 	if err != nil {
 		return nil, err
 	}
@@ -276,7 +276,7 @@ func (s *Server) ProbeReasoningEffort(ctx context.Context, req *ypb.ProbeReasoni
 	return resp, nil
 }
 
-func probeReasoningEffort(ctx context.Context, req *ypb.ProbeReasoningEffortRequest, chat func(string, ...aispec.AIConfigOption) (string, error)) (*ypb.ProbeReasoningEffortResponse, ai.EffortProbeResult, error) {
+func probeReasoningEffort(ctx context.Context, req *ypb.ProbeReasoningEffortRequest, chat func(string, ...aispec.AIConfigOption) (string, error), opts ...ai.EffortProbeOption) (*ypb.ProbeReasoningEffortResponse, ai.EffortProbeResult, error) {
 	if err := validateProbeReasoningEffortRequest(req); err != nil {
 		return nil, ai.EffortProbeResult{}, err
 	}
@@ -285,7 +285,7 @@ func probeReasoningEffort(ctx context.Context, req *ypb.ProbeReasoningEffortRequ
 	probeRes := ai.ProbeModelReasoningEffortsWithChat(ctx, &ypb.AIModelConfig{
 		Provider:  cloneThirdPartyApplicationConfig(req.Config),
 		ModelName: model,
-	}, chat)
+	}, chat, opts...)
 
 	return buildProbeReasoningEffortResponse(probeRes), probeRes, nil
 }

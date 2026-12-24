@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -70,15 +71,21 @@ func TestProbeModelReasoningEfforts_StreamEarlyCancelSavesTokens(t *testing.T) {
 		if cfg.RawHTTPResponseHeaderCallback != nil {
 			cfg.RawHTTPResponseHeaderCallback(probeHTTPHeader(200))
 		}
-		if cfg.ReasonStreamHandler != nil {
+		handler := cfg.ReasonStreamHandler
+		payload := []byte("thinking")
+		if cfg.ThinkingLevel == "none" {
+			handler = cfg.StreamHandler
+			payload = []byte("ok")
+		}
+		if handler != nil {
 			pr, pw := io.Pipe()
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				cfg.ReasonStreamHandler(pr)
+				handler(pr)
 			}()
-			_, _ = pw.Write([]byte("thinking"))
-			// Wait for early cancel triggered by first reasoning chunk.
+			_, _ = pw.Write(payload)
+			// Wait for early cancel triggered by first accepted chunk.
 			<-cfg.Context.Done()
 			canceledAfterFirstChunk = true
 			_ = pw.Close()
@@ -256,4 +263,88 @@ func TestProbeModelReasoningEfforts_TransientAbortRecordsActualAbortError(t *tes
 	assert.False(t, res.Probed)
 	assert.True(t, res.Transient)
 	assert.Contains(t, res.AbortError, "rate limit exceeded")
+}
+
+func TestProbeModelReasoningEfforts_SilentIgnoreNoneEmittingReasoningRejected(t *testing.T) {
+	var seen []string
+	chat := func(msg string, opts ...aispec.AIConfigOption) (string, error) {
+		cfg := aispec.NewDefaultAIConfig(opts...)
+		seen = append(seen, cfg.ThinkingLevel)
+		if cfg.RawHTTPResponseHeaderCallback != nil {
+			cfg.RawHTTPResponseHeaderCallback(probeHTTPHeader(200))
+		}
+		// Simulate kimi-k2.7-code: HTTP 200 on effort="none", but still streams reasoning_content!
+		if cfg.ReasonStreamHandler != nil {
+			cfg.ReasonStreamHandler(strings.NewReader("The user said hi..."))
+		}
+		if cfg.StreamHandler != nil {
+			cfg.StreamHandler(strings.NewReader("Hello!"))
+		}
+		return "Hello!", nil
+	}
+
+	kimiModel := &ypb.AIModelConfig{
+		ModelName: "kimi-k2.7-code",
+		Provider: &ypb.ThirdPartyApplicationConfig{
+			Type:    "aibalance",
+			APIKey:  "k",
+			BaseURL: "https://aibalance.yaklang.com/v1",
+		},
+	}
+
+	res := ProbeModelReasoningEffortsWithChat(context.Background(), kimiModel, chat)
+	require.True(t, res.Probed)
+	assert.Equal(t, []string{"low", "medium", "high", "xhigh", "max"}, res.SupportedEfforts,
+		"model emitting reasoning_content when effort=none must NOT report none as supported")
+	assert.Contains(t, res.EffortErrors["none"], "reasoning tokens")
+	assert.Equal(t, []string{"none", "low"}, seen,
+		"identical wire thinking payloads for low/medium/high/xhigh/max must be deduplicated to 2 calls")
+}
+
+func TestProbeModelReasoningEfforts_SilentIgnoreNoneInlineThinkTagRejected(t *testing.T) {
+	chat := func(msg string, opts ...aispec.AIConfigOption) (string, error) {
+		cfg := aispec.NewDefaultAIConfig(opts...)
+		if cfg.RawHTTPResponseHeaderCallback != nil {
+			cfg.RawHTTPResponseHeaderCallback(probeHTTPHeader(200))
+		}
+		if cfg.StreamHandler != nil {
+			cfg.StreamHandler(strings.NewReader("<think>internal reasoning</think>hi"))
+		}
+		return "<think>internal reasoning</think>hi", nil
+	}
+
+	res := ProbeModelReasoningEffortsWithChat(context.Background(), testInternalModel(), chat)
+	require.True(t, res.Probed)
+	assert.NotContains(t, res.SupportedEfforts, "none")
+	assert.Equal(t, []string{"low", "medium", "high", "xhigh", "max"}, res.SupportedEfforts)
+}
+
+func TestProbeModelReasoningEfforts_ParallelStagesThreadSafe(t *testing.T) {
+	var mu sync.Mutex
+	var seen []string
+	chat := func(msg string, opts ...aispec.AIConfigOption) (string, error) {
+		cfg := aispec.NewDefaultAIConfig(opts...)
+		mu.Lock()
+		seen = append(seen, cfg.ThinkingLevel)
+		mu.Unlock()
+		if cfg.ThinkingLevel == "max" {
+			body := `{"error":{"message":"max not supported"}}`
+			if cfg.RawHTTPRequestResponseCallback != nil {
+				cfg.RawHTTPRequestResponseCallback(nil, probeHTTPHeader(400), []byte(body), nil)
+			}
+			return "", fmt.Errorf("AI provider returned HTTP 400: %s", body)
+		}
+		if cfg.RawHTTPResponseHeaderCallback != nil {
+			cfg.RawHTTPResponseHeaderCallback(probeHTTPHeader(200))
+		}
+		if cfg.StreamHandler != nil {
+			cfg.StreamHandler(strings.NewReader("ok"))
+		}
+		return "ok", nil
+	}
+
+	res := ProbeModelReasoningEffortsWithChat(context.Background(), testInternalModel(), chat, WithParallelStages())
+	require.True(t, res.Probed)
+	assert.Equal(t, []string{"none", "low", "medium", "high", "xhigh"}, res.SupportedEfforts)
+	assert.Len(t, seen, 6)
 }
