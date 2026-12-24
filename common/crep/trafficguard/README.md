@@ -1,6 +1,8 @@
 # TrafficGuard: 内置敏感信息实时检测引擎
 
-MITM 实时流量中敏感凭证/密钥泄漏的"超级正则组"检测引擎。默认随 MITM 开启、不可关闭,
+MITM 实时流量中敏感凭证/密钥泄漏的"超级正则组"检测引擎。默认随 MITM 开启, 可通过
+`MITMRequest` / `MITMV2Request` 的 `DisableTrafficGuard` 关闭(首条启动请求决定启动值,
+后续流式消息携带 `UpdateDisableTrafficGuard=true` 与新的 `DisableTrafficGuard` 可在运行中热更新),
 命中即把流量标红、按既有 MITM 规则机制标注(extracted_data 高亮 + flow.Payload)并生成一条
 Risk(每流量合并为一条, 严重度上限中危, 描述用 markdown 给出命中值与前后上下文以便人工判真假)。
 
@@ -61,7 +63,7 @@ URL 凭证参数、自定义鉴权头(X-API-Key/X-Auth-Token)。规则集以 `ru
 
 ## 关键设计
 
-- **默认开启、不可关闭**: 保证用户始终感知敏感信息泄漏线索。
+- **默认开启、可禁用**: 保证用户始终感知敏感信息泄漏线索; `DisableTrafficGuard` 支持启动值，流式消息携带 `UpdateDisableTrafficGuard=true` 时可在运行中热更新。
 - **每流量一条 Risk**: 一个请求+响应的全部命中合并为单条 Risk; 严重度统一受上限约束(最高中危,
   见 `SeverityCeiling`); 合并 Hash 基于 `host/path + 命中规则ID集合`(去掉 query), 同一接口的
   重复命中走 `CreateOrUpdateRisk` 去重更新而非反复新建, 显著降频。

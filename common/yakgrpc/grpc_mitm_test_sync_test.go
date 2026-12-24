@@ -98,6 +98,9 @@ func (c *mitmTestClient) sendAndWait(req *ypb.MITMRequest) error {
 		if req.GetSetYakScript() {
 			return msg.GetGetCurrentHook() && len(msg.GetHooks()) > 0
 		}
+		if req.GetGetCurrentHook() {
+			return msg.GetGetCurrentHook()
+		}
 		return false
 	})
 }
@@ -121,6 +124,9 @@ func (c *mitmV2TestClient) sendAndWait(req *ypb.MITMV2Request) error {
 		}
 		if req.GetSetYakScript() {
 			return msg.GetGetCurrentHook() && len(msg.GetHooks()) > 0
+		}
+		if req.GetGetCurrentHook() {
+			return msg.GetGetCurrentHook()
 		}
 		return false
 	})

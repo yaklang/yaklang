@@ -13,7 +13,8 @@ package trafficguard
 //  4. 危险度可衡量: 每条规则显式标注 Severity(critical/high/warning) 与类别; 但落库 Risk 的
 //     严重度统一受 SeverityCeiling 上限约束(最高中危), 因为本组定位是"辅助人工判真假的线索"。
 //
-// 该规则组默认随 MITM 开启,当前不提供关闭开关(见 scanner.go 的 DefaultScanner)。
+// 该规则组默认随 MITM 开启, 可通过 MITMRequest/MITMV2Request.DisableTrafficGuard 关闭
+// (流式消息携带 UpdateDisableTrafficGuard=true 可在运行中热更新, 见 scanner.go 的 DefaultScanner)。
 //
 // 误报治理(见 validators.go validateFinding 第三阶段校验): PCRE2 精确提取后, 还会按 host/方向/值形态
 // 做上下文校验, 剔除明显误报:
