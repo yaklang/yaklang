@@ -1036,8 +1036,9 @@ func (p *Proxy) TLSHandshake(ctx context.Context, conn net.Conn, serverUseH2 boo
 			// Keep the upstream port when supplied as host:port so features
 			// that need the real target (e.g. fetching the genuine certificate
 			// chain for CVE-2026-114015) dial the right endpoint.
-			if _, _, splitErr := net.SplitHostPort(trimmed); splitErr == nil {
-				fallbackTarget = trimmed
+			if parsedHost, parsedPort, parseErr := utils.ParseStringToHostPort(trimmed); parseErr == nil && parsedHost != "" && parsedPort > 0 {
+				fallbackHost = parsedHost
+				fallbackTarget = utils.HostPort(parsedHost, parsedPort)
 			} else {
 				fallbackTarget = host
 			}

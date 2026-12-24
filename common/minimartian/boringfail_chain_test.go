@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/yaklang/yaklang/common/minimartian/mitm"
+	"github.com/yaklang/yaklang/common/netx"
 )
 
 func startBoringFailUpstream(t *testing.T) string {
@@ -77,7 +78,7 @@ func TestMITMBoringFailFetchesChainThroughProxyDialer(t *testing.T) {
 	p := NewProxy()
 	p.SetDialer(func(timeout time.Duration, addr string) (net.Conn, error) {
 		dialed.Add(1)
-		return (&net.Dialer{Timeout: timeout}).Dial("tcp", addr)
+		return netx.DialX(addr, netx.DialX_WithTimeout(timeout), netx.DialX_WithDisableProxy(true))
 	})
 	p.SetMITM(mc)
 

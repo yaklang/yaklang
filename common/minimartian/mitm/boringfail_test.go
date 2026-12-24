@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yaklang/yaklang/common/netx"
 	"github.com/yaklang/yaklang/common/utils"
 )
 
@@ -280,10 +281,14 @@ func TestBoringFailTLSForHostHandshake(t *testing.T) {
 		_ = tlsConn.Close()
 	}()
 
-	_, err = tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", ln.Addr().String(), &tls.Config{
-		InsecureSkipVerify: true,
-		ServerName:         host,
-	})
+	_, err = netx.DialX(
+		ln.Addr().String(),
+		netx.DialX_WithTimeout(5*time.Second),
+		netx.DialX_WithTLSTimeout(5*time.Second),
+		netx.DialX_WithTLS(true),
+		netx.DialX_WithSNI(host),
+		netx.DialX_WithDisableProxy(true),
+	)
 	if err == nil {
 		t.Fatalf("client must reject the malformed leaf")
 	}
