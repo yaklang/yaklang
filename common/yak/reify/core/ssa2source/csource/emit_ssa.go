@@ -222,6 +222,13 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 			}
 			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
 		}
+		for pass := 0; pass < 8; pass++ {
+			edits := collectReadableStructPointerCastEdits(e, bodyText)
+			if len(edits) == 0 {
+				break
+			}
+			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
+		}
 	}
 	e.out = savedOut
 	e.out.Grow(len(bodyText) + 16<<10)
@@ -364,14 +371,15 @@ type ssaEmitter struct {
 	addrBudgetDiag     bool
 	exprFoldDiag       bool
 
-	partial        bool
-	noExterns      bool
-	readableC      bool
-	entryMain      string
-	skipSourceMap  bool
-	memberDiags    map[string]bool
-	hasVec128      bool
-	usedVecHelpers map[string]bool
+	partial                 bool
+	noExterns               bool
+	readableC               bool
+	entryMain               string
+	skipSourceMap           bool
+	memberDiags             map[string]bool
+	hasVec128               bool
+	usedVecHelpers          map[string]bool
+	readableStructPtrMacros map[string]string
 
 	fn             *ssa.Function
 	dfn            *Function
@@ -1092,6 +1100,7 @@ func (e *ssaEmitter) header() {
 	e.emitCppEHHeader()
 	e.emitBranchExitHeader()
 	e.emitDataDeclarations()
+	e.emitReadableStructPointerHelpers()
 	e.emitPtr32Helper()
 	e.writeCppEHRuntimeAfterData()
 }
