@@ -111,6 +111,9 @@ func (r *IncludeResolver) resolveProject(includePath string, system bool, includ
 			dir = path.Dir(dir)
 		}
 	}
+	if strings.Contains(key, "/") {
+		return r.registry.bySuffix[key]
+	}
 	return r.registry.byBase[key]
 }
 

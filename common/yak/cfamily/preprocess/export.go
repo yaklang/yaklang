@@ -10,9 +10,10 @@ type MacroTables struct {
 
 // FunctionMacro describes a function-like #define.
 type FunctionMacro struct {
-	Params   []string
-	Variadic bool
-	Body     string
+	Params        []string
+	Variadic      bool
+	VariadicParam string
+	Body          string
 }
 
 func NewMacroTables() MacroTables {
@@ -56,9 +57,10 @@ func exportToMacroTables(m MacroTables) macroTables {
 	out := newMacroTables()
 	for k, v := range m.Function {
 		out.function[k] = functionMacro{
-			params:   v.Params,
-			variadic: v.Variadic,
-			body:     v.Body,
+			params:        v.Params,
+			variadic:      v.Variadic,
+			variadicParam: v.VariadicParam,
+			body:          v.Body,
 		}
 	}
 	for k, v := range m.Object {
@@ -74,9 +76,10 @@ func macroTablesToExport(t macroTables) MacroTables {
 	}
 	for k, v := range t.function {
 		out.Function[k] = FunctionMacro{
-			Params:   v.params,
-			Variadic: v.variadic,
-			Body:     v.body,
+			Params:        v.params,
+			Variadic:      v.variadic,
+			VariadicParam: v.variadicParam,
+			Body:          v.body,
 		}
 	}
 	for k, v := range t.object {
@@ -145,9 +148,10 @@ func ApplyDefineLine(line string, tables *MacroTables, strip bool) bool {
 	case "define":
 		if name, fm, ok := parseFunctionDefineSafe(directive); ok {
 			tables.Function[name] = FunctionMacro{
-				Params:   fm.params,
-				Variadic: fm.variadic,
-				Body:     fm.body,
+				Params:        fm.params,
+				Variadic:      fm.variadic,
+				VariadicParam: fm.variadicParam,
+				Body:          fm.body,
 			}
 			delete(tables.Object, name)
 			return strip
@@ -193,9 +197,10 @@ func applyDefineLineIncremental(line string, tables *MacroTables, env *macroEnv)
 			tables.Function = make(map[string]FunctionMacro)
 		}
 		tables.Function[name] = FunctionMacro{
-			Params:   fm.params,
-			Variadic: fm.variadic,
-			Body:     fm.body,
+			Params:        fm.params,
+			Variadic:      fm.variadic,
+			VariadicParam: fm.variadicParam,
+			Body:          fm.body,
 		}
 		delete(tables.Object, name)
 		env.applyFunctionMacro(name, fm)

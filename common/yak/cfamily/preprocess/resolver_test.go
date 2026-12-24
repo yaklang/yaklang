@@ -59,6 +59,25 @@ func TestIncludeAliasesNeverOverwritePaths(t *testing.T) {
 	require.False(t, ok, "ambiguous fallback must not depend on registration order")
 }
 
+func TestIncludeResolvesUniqueProjectPathSuffix(t *testing.T) {
+	p := inlineProject(t, PreprocessConfig{SkipSystemIncludes: true}, map[string]string{
+		"Headers/GNUstepBase/GNUstep.h": "#define PICK(x) (x)\n",
+		"main.m":                        "#import \"GNUstepBase/GNUstep.h\"\nint v = PICK(1);\n",
+	})
+	out, err := p.PreprocessTU("main.m", "#import \"GNUstepBase/GNUstep.h\"\nint v = PICK(1);\n")
+	require.NoError(t, err)
+	require.Contains(t, out, "int v = (1);")
+
+	amb := inlineProject(t, PreprocessConfig{SkipSystemIncludes: true}, map[string]string{
+		"a/X/Y.h": "#define PICK(x) (x)\n",
+		"b/X/Y.h": "#define PICK(x) (x)\n",
+		"main.m":  "#import \"X/Y.h\"\nint v = PICK(1);\n",
+	})
+	out, err = amb.PreprocessTU("main.m", "#import \"X/Y.h\"\nint v = PICK(1);\n")
+	require.NoError(t, err)
+	require.Contains(t, out, "PICK(1)")
+}
+
 func TestInstalledHeaderIncludesSibling(t *testing.T) {
 	const main = "#include \"api/public.h\"\nint value = FROM_COMMON;\n"
 	const entry = "#include <sdk/common.h>\n"

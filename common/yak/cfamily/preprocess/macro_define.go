@@ -9,9 +9,18 @@ import (
 const vaArgsName = "__VA_ARGS__"
 
 type functionMacro struct {
-	params   []string
-	variadic bool
-	body     string
+	params        []string
+	variadic      bool
+	variadicParam string
+	body          string
+}
+
+func (fm functionMacro) fixedParamCount() int {
+	n := len(fm.params)
+	if fm.variadic && n > 0 && fm.variadicParam != "" && fm.variadicParam != vaArgsName && fm.params[n-1] == fm.variadicParam {
+		n--
+	}
+	return n
 }
 
 type collectResult struct {
@@ -174,7 +183,7 @@ func parseFunctionDefine(directive string) (name string, fm functionMacro, ok bo
 		return "", fm, false, fmt.Errorf("unbalanced parentheses in #define %s", name)
 	}
 	paramText := rest[i+1 : closeIdx]
-	params, variadic, err := parseMacroParams(paramText)
+	params, variadic, variadicParam, err := parseMacroParams(paramText)
 	if err != nil {
 		return "", fm, false, err
 	}
@@ -184,7 +193,7 @@ func parseFunctionDefine(directive string) (name string, fm functionMacro, ok bo
 		}
 	}
 	body := strings.TrimSpace(rest[closeIdx+1:])
-	fm = functionMacro{params: params, variadic: variadic, body: body}
+	fm = functionMacro{params: params, variadic: variadic, variadicParam: variadicParam, body: body}
 	return name, fm, true, nil
 }
 
@@ -247,33 +256,36 @@ func findMatchingParen(s string, open int) int {
 	return -1
 }
 
-func parseMacroParams(paramText string) ([]string, bool, error) {
+func parseMacroParams(paramText string) ([]string, bool, string, error) {
 	paramText = strings.TrimSpace(paramText)
 	if paramText == "" {
-		return nil, false, nil
+		return nil, false, "", nil
 	}
 	raw := splitMacroParamNames(paramText)
 	var params []string
 	variadic := false
+	variadicParam := ""
 	for _, p := range raw {
 		p = strings.TrimSpace(p)
 		if p == "..." {
 			variadic = true
+			variadicParam = vaArgsName
 			continue
 		}
 		if strings.HasPrefix(p, "...") {
-			return nil, false, fmt.Errorf("invalid variadic macro parameter: %q", p)
+			return nil, false, "", fmt.Errorf("invalid variadic macro parameter: %q", p)
 		}
 		if strings.HasSuffix(p, "...") {
 			variadic = true
 			p = strings.TrimSpace(strings.TrimSuffix(p, "..."))
+			variadicParam = p
 		}
 		if p == "" {
 			continue
 		}
 		params = append(params, p)
 	}
-	return params, variadic, nil
+	return params, variadic, variadicParam, nil
 }
 
 func isValidMacroParamName(p string) bool {

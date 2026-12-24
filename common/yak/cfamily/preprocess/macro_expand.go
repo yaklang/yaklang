@@ -361,7 +361,7 @@ func (e *macroEnv) parseMacroCallArgs(tokens []macroToken, start int, fm functio
 			}
 		case ",":
 			// Keep the original commas and whitespace within the variadic tail.
-			if depth == 1 && (!fm.variadic || len(args) < len(fm.params)) {
+			if depth == 1 && len(args) < fm.fixedParamCount() {
 				args = append(args, trimArgTokens(tokens[start:i]))
 				start = i + 1
 			}
@@ -393,20 +393,25 @@ func (e *macroEnv) substituteMacro(name string, fm functionMacro, args [][]macro
 	if !e.reserve(len(body)+len(fm.params), 0) {
 		return nil
 	}
-	params := make(map[string]*macroArgument, len(fm.params))
-	for i, p := range fm.params {
+	fixed := fm.fixedParamCount()
+	params := make(map[string]*macroArgument, len(fm.params)+1)
+	for i := 0; i < fixed; i++ {
 		arg := &macroArgument{}
 		if i < len(args) {
 			arg.raw = args[i]
 		}
-		params[p] = arg
+		params[fm.params[i]] = arg
 	}
 	if fm.variadic {
 		var va []macroToken
-		if len(fm.params) < len(args) {
-			va = args[len(fm.params)]
+		if fixed < len(args) {
+			va = args[fixed]
 		}
-		params[vaArgsName] = &macroArgument{raw: va}
+		vaName := fm.variadicParam
+		if vaName == "" {
+			vaName = vaArgsName
+		}
+		params[vaName] = &macroArgument{raw: va}
 	}
 	resolve := func(t macroToken, raw bool) []macroToken {
 		arg := params[t.text]
@@ -451,7 +456,22 @@ func (e *macroEnv) substituteMacro(name string, fm functionMacro, args [][]macro
 			if !e.reserveTokens(produced) || !e.reserveTokens(right) {
 				return nil
 			}
-			produced = pasteMacroTokens(produced, right)
+			// GNU `, ## __VA_ARGS__`: swallow the comma when the variadic tail
+			// is empty; otherwise keep the comma as a separate token so later
+			// rescans still see macro-call argument separators.
+			vaName := fm.variadicParam
+			if vaName == "" {
+				vaName = vaArgsName
+			}
+			if fm.variadic && body[rhs].text == vaName && len(produced) > 0 && produced[len(produced)-1].text == "," {
+				if len(right) == 0 {
+					produced = produced[:len(produced)-1]
+				} else {
+					produced = append(produced, right...)
+				}
+			} else {
+				produced = pasteMacroTokens(produced, right)
+			}
 			i = rhs + 1
 		}
 		if !e.reserveTokens(produced) {
