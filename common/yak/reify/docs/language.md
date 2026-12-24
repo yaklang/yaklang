@@ -41,7 +41,7 @@ path ── ByteReader ── Format ── Loader ── Artifact
 
 Objective-C 产物仍是 Mach-O，语言证据来自编译器写入的 `__objc_*` 节（如 `__objc_imageinfo`、`__objc_classlist`、`__objc_selrefs`）或导入的 `objc_msgSend` 等运行时符号。语言层读取 `class_t` / `class_ro_t`、方法列表（指针与相对两种编码）、`ivar`、`property`、`protocol`、`category`、selector 和 `__objc_stubs`，把结果写入 `LanguageReport.ObjectiveC`（`objc` JSON 字段）。`inspect` 文本输出类和元类的字段，`--json` 输出完整结构。
 
-Objective-C 方法实现按 `-[Class selector]`、`+[Class selector]`、`-[Class(Category) selector]` 恢复为 `symbol.SourceObjCMetadata` 函数符号；`__objc_stubs` 按 `objc_msgSend$selector` 恢复。字符串模型 `objc` 先尝试 `__cfstring` 常量描述符（isa、flags、字符指针、长度），否则按 NUL 结尾的 selector / C 字符串解码。Mach-O loader 把 chained fixup 的指针 rebase 目标保存在 `Image.PointerFixups`（`PointerFixupAt`），语言层通过它解析数据指针，不把它们混入代码重定位列表。
+Objective-C 方法实现按 `-[Class selector]`、`+[Class selector]`、`-[Class(Category) selector]` 恢复为 `symbol.SourceObjCMetadata` 函数符号；`__objc_stubs` 按 `objc_msgSend$selector` 恢复。字符串模型 `objc` 先尝试 `__cfstring` 常量描述符（isa、flags、字符指针、长度）：flags 指明 8 位字节或 UTF-16 码元编码，否则按 NUL 结尾的 selector / C 字符串解码。Mach-O loader 把 chained fixup 的指针 rebase 目标保存在 `Image.PointerFixups`（`PointerFixupAt`），语言层通过它解析数据指针，不把它们混入代码重定位列表。`check` 通过 `language.DetectForCheck` 报告原生语言证据与 Objective-C 结构，不合并符号。
 
 ## 插件接口
 

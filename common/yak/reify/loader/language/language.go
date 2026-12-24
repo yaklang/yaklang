@@ -214,6 +214,58 @@ func Detect(a *core.Artifact) *core.LanguageReport {
 	return report
 }
 
+// DetectForCheck reports language facts for a checked header without mutating
+// the artifact or recovering native symtab symbols. Detailed compiler metadata
+// (Objective-C) is still parsed so check JSON carries the same structural
+// summary without entering the full inspect pipeline.
+func DetectForCheck(a *core.Artifact) *core.LanguageReport {
+	if a == nil || a.Image == nil {
+		return nil
+	}
+	if a.Kind == core.KindBytecode {
+		return Detect(a)
+	}
+	if a.Kind != core.KindNative {
+		return nil
+	}
+	var (
+		chosen Language
+		report *core.LanguageReport
+	)
+	for _, candidate := range languages {
+		if candidate.Kind() == core.LanguageC {
+			continue
+		}
+		detected := candidate.Detect(a)
+		if detected == nil || detected.Language != candidate.Kind() {
+			continue
+		}
+		if detected.Confidence == "" || detected.Confidence == core.ConfidenceNone {
+			continue
+		}
+		if report == nil || confidenceRank(detected.Confidence) > confidenceRank(report.Confidence) {
+			report, chosen = detected, candidate
+		}
+	}
+	if chosen == nil || report == nil {
+		return nil
+	}
+	if detailed, ok := chosen.(detailedRecovery); ok {
+		_, objcReport, err := detailed.RecoverWithReport(a)
+		if err != nil {
+			report.Notes = append(report.Notes, fmt.Sprintf("metadata recovery failed: %v", err))
+		} else if objcReport != nil {
+			report.ObjectiveC = objcReport
+			for _, warning := range objcReport.Warnings {
+				report.Notes = append(report.Notes, "objc metadata: "+warning)
+			}
+		}
+	}
+	model := chosen.Strings()
+	report.Strings = &model
+	return report
+}
+
 // inspectBytecode runs only layers that declare bytecode support. A bytecode
 // image without a matching layer keeps its language unknown instead of being
 // mistaken for C.

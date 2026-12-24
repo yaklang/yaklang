@@ -210,7 +210,7 @@ func (c *Catalog) CheckAs(ctx context.Context, name string, src io.ReaderAt, siz
 		parserInfo, _, diagnostics = c.selectParser(checked.Target)
 	}
 	var languageReport *core.LanguageReport
-	if checked.Kind == core.KindBytecode && checked.Image != nil {
+	if checked.Image != nil && (checked.Kind == core.KindBytecode || checked.Kind == core.KindNative) {
 		probe := &core.Artifact{
 			Kind:   checked.Kind,
 			Format: checked.Format,
@@ -218,7 +218,11 @@ func (c *Catalog) CheckAs(ctx context.Context, name string, src io.ReaderAt, siz
 			Image:  checked.Image,
 			Reader: reader,
 		}
-		languageReport = language.Detect(probe)
+		if checked.Kind == core.KindBytecode {
+			languageReport = language.Detect(probe)
+		} else {
+			languageReport = language.DetectForCheck(probe)
+		}
 		checked.Image = nil
 	}
 	return &CheckResult{

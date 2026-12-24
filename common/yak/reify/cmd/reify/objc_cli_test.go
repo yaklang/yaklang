@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
+	"github.com/yaklang/yaklang/common/yak/reify/loader"
 )
 
 func buildObjCFixture(t *testing.T) []byte {
@@ -148,11 +149,33 @@ func TestCLIObjectiveCInspectStringsAndLift(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if code, _, errOut := runCLI("check", path); code != 0 || errOut != "" {
+	code, out, errOut := runCLI("check", path)
+	if code != 0 || errOut != "" {
 		t.Fatalf("check: %d %q", code, errOut)
 	}
+	code, out, errOut = runCLI("check", "--json", path)
+	if code != 0 || errOut != "" {
+		t.Fatalf("check json: %d %q", code, errOut)
+	}
+	var checked struct {
+		Check *loader.CheckResult `json:"check"`
+	}
+	if err := json.Unmarshal([]byte(out), &checked); err != nil {
+		t.Fatal(err)
+	}
+	if checked.Check == nil || checked.Check.Language == nil ||
+		checked.Check.Language.Language != core.LanguageObjectiveC ||
+		checked.Check.Language.ObjectiveC == nil ||
+		len(checked.Check.Language.ObjectiveC.Classes) != 1 {
+		t.Fatalf("check json language = %+v", checked.Check)
+	}
+	code, out, errOut = runCLI("check", path)
+	if code != 0 || errOut != "" || !strings.Contains(out, "Language: objective-c (certain)") ||
+		!strings.Contains(out, "Objective-C: 1 classes") {
+		t.Fatalf("check text: %d %q\n%s", code, errOut, out)
+	}
 
-	code, out, errOut := runCLI("inspect", path)
+	code, out, errOut = runCLI("inspect", path)
 	if code != 0 || errOut != "" {
 		t.Fatalf("inspect text: %d %q", code, errOut)
 	}

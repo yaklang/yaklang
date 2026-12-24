@@ -79,7 +79,7 @@ Mach-O 中的 Objective-C 二进制同样使用这一组命令：
 "$OUT/bin/reify" lift --mode source --func '-[Demo greet:]' "$RUN/objc_binary"
 ```
 
-`inspect` 报告 `Language: objective-c (certain)`、`__objc_*` 节证据、类/元类/方法/属性/ivar/协议/category/selector 与 `msgSend` stub；JSON 的 `artifact.language.objc` 给出完整结构。`strings` 的 `objc` 模型同时接受 `__cfstring` 常量描述符与 NUL 结尾字符串。`lift --func` 可直接使用恢复出的 `-[Class selector]`、`+[Class selector]`、`-[Class(Category) selector]` 或 `objc_msgSend$selector` 符号。
+`inspect` 报告 `Language: objective-c (certain)`、`__objc_*` 节证据、类/元类/方法/属性/ivar/协议/category/selector 与 `msgSend` stub；JSON 的 `artifact.language.objc` 给出完整结构。`strings` 的 `objc` 模型同时接受 `__cfstring` 常量描述符（8 位与 UTF-16 编码）与 NUL 结尾字符串。`lift --func` 可直接使用恢复出的 `-[Class selector]`、`+[Class selector]`、`-[Class(Category) selector]` 或 `objc_msgSend$selector` 符号。`check` 也会在 `check.language.objc` 输出同样的结构。
 
 Go 与 Rust 产物（容器仍是 ELF/PE/Mach-O）：
 
@@ -96,7 +96,7 @@ Go 与 Rust 产物（容器仍是 ELF/PE/Mach-O）：
 
 - C（`nul-terminated`）：`--at` 是字节地址，读到 NUL 为止。
 - Go/Rust（`pointer-length`）：`--at` 是描述符地址，读指针与长度后再读字节。
-- Objective-C（`objc`）：`--at` 指向 `__cfstring` 常量描述符时按 isa/flags/指针/长度解码，否则按 NUL 结尾字节解码（selector 与 C 字符串）。
+- Objective-C（`objc`）：`--at` 指向 `__cfstring` 常量描述符时按 isa/flags/指针/长度解码（支持 8 位与 UTF-16LE 常量），否则按 NUL 结尾字节解码（selector 与 C 字符串）。
 - `--at` 也接受符号名。Go 允许非法 UTF-8，Rust 模型会拒绝。
 
 ```text
@@ -214,7 +214,7 @@ JSON 结构：
 }
 ```
 
-文本输出末行固定为 `No instructions or SSA were checked.`。`check` 不解码方法体；字节码产物会在 `Language` 报告中填语言层识别的运行时、程序集与证据。
+文本输出末行固定为 `No instructions or SSA were checked.`。`check` 不解码方法体；字节码产物会在 `Language` 报告中填语言层识别的运行时、程序集与证据。native 产物也会运行轻量语言检测：Objective-C 在 `check` 文本中显示 `Language: objective-c` 与 `Objective-C: ...` 计数，`--json` 的 `check.language.objc` 包含完整元数据结构。
 
 ## .NET 程序集
 
