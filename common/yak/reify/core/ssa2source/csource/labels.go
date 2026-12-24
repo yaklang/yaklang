@@ -134,6 +134,69 @@ func tailReturnEdits(body string) []textEdit {
 	return append(edits, jumps...)
 }
 
+// precedingDeadReturn reports a return statement that cannot run because an
+// unconditional goto directly above it leaves no fallthrough path.
+func precedingDeadReturn(trimmed string) bool {
+	if !strings.HasPrefix(trimmed, "return") || !strings.HasSuffix(trimmed, ";") {
+		return false
+	}
+	if strings.Contains(trimmed, "/*") || strings.Contains(trimmed, "//") {
+		return false
+	}
+	return trimmed == "return;" || trimmed == "return 0;" || strings.HasPrefix(trimmed, "return ")
+}
+
+// fallthroughGotoEdits removes a standalone goto whose target label is the
+// next statement, optionally across dead return statements. Falling through
+// reaches the same label without the branch. stripUnusedLabels removes the
+// label afterwards when no other jump names it.
+func fallthroughGotoEdits(body string) []textEdit {
+	if !strings.Contains(body, "goto L_") {
+		return nil
+	}
+	var edits []textEdit
+	var jump labelJump
+	lastEnd := 0
+	for jump.next(body) {
+		if jump.start < lastEnd {
+			continue
+		}
+		lineStart := strings.LastIndexByte(body[:jump.start], '\n') + 1
+		lineEnd := strings.IndexByte(body[jump.start:], '\n')
+		if lineEnd < 0 {
+			continue
+		}
+		lineEnd += jump.start
+		if strings.TrimSpace(body[lineStart:lineEnd]) != "goto "+jump.name+";" {
+			continue
+		}
+		next := lineEnd + 1
+		target := jump.name + ": ;"
+		for next < len(body) {
+			end := strings.IndexByte(body[next:], '\n')
+			if end < 0 {
+				break
+			}
+			end += next
+			trimmed := strings.TrimSpace(body[next:end])
+			if trimmed == "" || precedingDeadReturn(trimmed) {
+				next = end + 1
+				continue
+			}
+			if trimmed == target {
+				edits = append(edits, textEdit{start: lineStart, end: next})
+				lastEnd = jump.end
+			}
+			break
+		}
+	}
+	return edits
+}
+
+func (e *ssaEmitter) stripFallthroughGotos(firstRange int) {
+	e.editBody(firstRange, fallthroughGotoEdits(e.body.String()))
+}
+
 // stripUnusedLabels removes the label lines no goto names and keeps the source
 // ranges pointing at the same text.
 func (e *ssaEmitter) stripUnusedLabels(firstRange int) {
