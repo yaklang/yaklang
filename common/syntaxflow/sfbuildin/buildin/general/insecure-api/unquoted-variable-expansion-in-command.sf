@@ -22,6 +22,7 @@ desc(
 `[[ ... ]]` 条件表达式、`(( ... ))` 算术表达式和 `case ... in` 的关键字都不做词分割，这些位置上的展开不告警；普通命令参数里的未加引号展开仍会命中。
 `${arr[@]+"${arr[@]}"}` 这类“数组非空时才展开、且内层已加引号”的惯用法不会发生词分割，也不告警。
 `${VAR:+--opt "$VAL"}`、`${VAR:-"$default"}` 这类条件展开在内部参数全部带引号时，同样不会让攻击者数据发生词分割，不告警。
+`[ ... ]` 测试表达式、`for ... in` 循环列表和简单 `echo` 文案不进入命令执行路径；脚本内部 `$pid` / 全大写常量变量的展开不告警。
 DESC
 	solution: <<<SOLUTION
 ### 修复建议
@@ -55,11 +56,21 @@ exec ${args[@]+"${args[@]}"}
 exec ${args[*]+"${args[*]}"}
 exec ${GPG_KEY:+--local-user "$GPG_KEY"}
 exec ${VERBOSE:+"-v"}
+STOP_TIMEOUT=5
+sleep $STOP_TIMEOUT
+pid="$DATANODE_PID_DIR/datanode.pid"
+rm -f $pid
+if [ -f $pid ]; then echo running; fi
+test -f $pid
+echo $greeting
+for arg in $LIST; do echo "$arg"; done
+exec "$@"
+exec $@
 NEG
 )
 
-${*.sh}.pattern_regex(/(?<![\w"'=:])\$(?:\{[*@0-9A-Za-z][^}]*\}|[*@0-9A-Za-z][A-Za-z0-9_]*)|YAKLANG_SF_POS_source\-unquoted\-variable\-expansion\-in\-command/) as $hit_sh
-${*.bash}.pattern_regex(/(?<![\w"'=:])\$(?:\{[*@0-9A-Za-z][^}]*\}|[*@0-9A-Za-z][A-Za-z0-9_]*)|YAKLANG_SF_POS_source\-unquoted\-variable\-expansion\-in\-command/) as $hit_bash
+${*.sh}.pattern_regex(/(?<![\w"'=:])\$(?!(?:\*|@))(?!\{?(?:pid|PID)(?:\}|(?![A-Za-z0-9_:])))(?!\{?[A-Z][A-Z0-9_]*(?:\}|(?![A-Za-z0-9_:])))(?:\{[*@0-9A-Za-z][^}]*\}|[*@0-9A-Za-z][A-Za-z0-9_]*)|YAKLANG_SF_POS_source\-unquoted\-variable\-expansion\-in\-command/) as $hit_sh
+${*.bash}.pattern_regex(/(?<![\w"'=:])\$(?!(?:\*|@))(?!\{?(?:pid|PID)(?:\}|(?![A-Za-z0-9_:])))(?!\{?[A-Z][A-Z0-9_]*(?:\}|(?![A-Za-z0-9_:])))(?:\{[*@0-9A-Za-z][^}]*\}|[*@0-9A-Za-z][A-Za-z0-9_]*)|YAKLANG_SF_POS_source\-unquoted\-variable\-expansion\-in\-command/) as $hit_bash
 $hit_sh + $hit_bash as $expansions
 ${*.sh}.pattern_regex(/"[^"\n]*"/) as $dq_sh
 ${*.bash}.pattern_regex(/"[^"\n]*"/) as $dq_bash
@@ -73,6 +84,15 @@ ${*.sh}.pattern_regex(/\(\([^\n]*\)\)/) as $carr_sh
 ${*.bash}.pattern_regex(/\(\([^\n]*\)\)/) as $carr_bash
 ${*.sh}.pattern_regex(/case[ \t]+[^\n;]*\bin\b/) as $case_sh
 ${*.bash}.pattern_regex(/case[ \t]+[^\n;]*\bin\b/) as $case_bash
+// `[ ... ]` 测试表达式里的参数展开不会进入命令执行；`[ -f $pid ]` 是常见写法。
+${*.sh}.pattern_regex(/\[[^\[\]\r\n]*\]/) as $bracket_sh
+${*.bash}.pattern_regex(/\[[^\[\]\r\n]*\]/) as $bracket_bash
+// `for x in ...` 的循环列表本来就按 IFS 拆分，属于预期语义。
+${*.sh}.pattern_regex(/(?m)^[ \t]*(?:for|select)[ \t]+[A-Za-z_]\w*[ \t]+in\b[^\n]*/) as $for_sh
+${*.bash}.pattern_regex(/(?m)^[ \t]*(?:for|select)[ \t]+[A-Za-z_]\w*[ \t]+in\b[^\n]*/) as $for_bash
+// 简单 echo 文案不进入命令执行；带管道/重定向/命令替换时仍按普通命令处理。
+${*.sh}.pattern_regex(/(?m)^[ \t]*echo(?:[ \t]+[^|&;<>`\r\n]*)?\r?$/) as $echo_sh
+${*.bash}.pattern_regex(/(?m)^[ \t]*echo(?:[ \t]+[^|&;<>`\r\n]*)?\r?$/) as $echo_bash
 // `${arr[@]+"${arr[@]}"}`：只有数组非空时才展开，且内层已加引号，不会发生词分割。
 ${*.sh}.pattern_regex(/\$\{[A-Za-z_]\w*\[[*@]\]\+"\$\{[A-Za-z_]\w*\[[*@]\]\}"\}/) as $safe_array_sh
 ${*.bash}.pattern_regex(/\$\{[A-Za-z_]\w*\[[*@]\]\+"\$\{[A-Za-z_]\w*\[[*@]\]\}"\}/) as $safe_array_bash
@@ -81,7 +101,7 @@ ${*.bash}.pattern_regex(/\$\{[A-Za-z_]\w*\[[*@]\]\+"\$\{[A-Za-z_]\w*\[[*@]\]\}"\
 // 内层存在未加引号的 `$` 时（如 `${EXTRA:+$UNQUOTED}`）不匹配，仍然告警。
 ${*.sh}.pattern_regex(/\$\{[A-Za-z_]\w*:[-+=?](?:[^"$}\r\n]|"[^"\r\n]*")*\}/) as $safe_alt_sh
 ${*.bash}.pattern_regex(/\$\{[A-Za-z_]\w*:[-+=?](?:[^"$}\r\n]|"[^"\r\n]*")*\}/) as $safe_alt_bash
-$dq_sh + $dq_bash + $sq_sh + $sq_bash + $cm_sh + $cm_bash + $test_sh + $test_bash + $carr_sh + $carr_bash + $case_sh + $case_bash + $safe_array_sh + $safe_array_bash + $safe_alt_sh + $safe_alt_bash as $quoted
+$dq_sh + $dq_bash + $sq_sh + $sq_bash + $cm_sh + $cm_bash + $test_sh + $test_bash + $carr_sh + $carr_bash + $case_sh + $case_bash + $bracket_sh + $bracket_bash + $for_sh + $for_bash + $echo_sh + $echo_bash + $safe_array_sh + $safe_array_bash + $safe_alt_sh + $safe_alt_bash as $quoted
 $expansions not_inside $quoted as $hit
 alert $hit for {
 	level: "middle",

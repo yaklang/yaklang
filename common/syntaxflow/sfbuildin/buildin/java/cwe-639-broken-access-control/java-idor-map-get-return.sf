@@ -11,7 +11,7 @@ desc(
 请求参数作为 map 键，取出的记录直接返回，没有校验归属。
 
 ### 检测方式
-源码正则匹配 `return map.get(key);`。
+源码正则匹配 `return recordMap.get(<id 参数>);`；接收者为缓存、线程池、配置或认证映射等内部容器时不告警。
 DESC
 	solution: <<<SOLUTION
 - 取出记录后校验 `owner` 是否等于当前用户。
@@ -20,7 +20,7 @@ SOLUTION
 	alert_min: 1
 	rule_id: "ab4462ba-23fd-43f7-a719-33cfd80d5bac"
 )
-${*.java}.pattern_regex(/return\s+\w+\.get\(\w*(?i:order|id)\w*\)\s*;/) as $hit
+${*.java}.pattern_regex(/return\s+(?!\w*(?i:cache|executor|worker|thread|pool|config|prop|auth|registry|session|holder)\w*\.)\w+\.get\(\w*(?i:order|id)\w*\)\s*;/) as $hit
 alert $hit for {
 	level: "middle",
 	title: "Java IDOR: request key returned from map",
@@ -372,6 +372,19 @@ public class WbSastJavaBrokenaccesscontrolSafe {
         }
     }
 
+}
+NEG
+	"safefile://InternalContainers.java": <<<NEG
+import java.util.Map;
+class InternalContainers {
+    private Map<String, Object> workflowCache;
+    private Map<String, Object> workers;
+    private Map<String, Object> configProps;
+    private Map<String, Object> authRegistry;
+    Object cacheLookup(String orderId) { return workflowCache.get(orderId); }
+    Object workerLookup(String taskId) { return workers.get(taskId); }
+    Object configLookup(String orderId) { return configProps.get(orderId); }
+    Object authLookup(String clientId) { return authRegistry.get(clientId); }
 }
 NEG
 )
