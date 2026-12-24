@@ -20,6 +20,9 @@ func TestDemangleSwiftSymbols(t *testing.T) {
 		{"$s10Foundation3URLV15fileURLWithPathACSSh_tcfC", "Foundation.URL.__allocating_init(fileURLWithPath:)", "Foundation", "URL"},
 		{"$ss23CustomStringConvertibleP11descriptionSSvgTj", "dispatch thunk of Swift.CustomStringConvertible.description.getter", "Swift", "CustomStringConvertible"},
 		{"$s4main16ListenerDelegateC8listener_25shouldAcceptNewConnectionSbSo13NSXPCListenerC_So15NSXPCConnectionCtF", "main.ListenerDelegate.listener(_, shouldAcceptNewConnection:)", "main", "ListenerDelegate"},
+		{"$s10Foundation4DateV026timeIntervalSinceReferenceB0Sdvg", "Foundation.Date.timeIntervalSinceReferenceDate.getter", "Foundation", "Date"},
+		{"$s10Foundation13__DataStorageC5bytes6lengthACSVSg_Sitcfc", "Foundation.__DataStorage.init(bytes:, length:)", "Foundation", "__DataStorage"},
+		{"$s10Foundation13__DataStorageC9_capacitySivM", "Foundation.__DataStorage._capacity.modify", "Foundation", "__DataStorage"},
 	} {
 		got, ok := Demangle(tc.name)
 		if !ok {

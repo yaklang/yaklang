@@ -94,19 +94,32 @@ func (p *manglingParser) readSubstitutedIdentifier() (string, bool) {
 	for !p.eof() {
 		ch := p.peek()
 		switch {
-		case ch >= '0' && ch <= '9':
-			length := 0
+		case ch == '0':
+			// A trailing 0 terminates the final word reference.
+			p.pos++
+			if out.Len() == 0 {
+				return "", false
+			}
+			return out.String(), true
+		case ch >= '1' && ch <= '9':
 			startDigits := p.pos
+			length := 0
 			for !p.eof() && p.peek() >= '0' && p.peek() <= '9' {
 				length = length*10 + int(p.peek()-'0')
 				p.pos++
 				if p.pos-startDigits > 7 {
-					return "", false
+					p.pos = startDigits
+					if out.Len() == 0 {
+						return "", false
+					}
+					return out.String(), true
 				}
 			}
 			if length <= 0 || p.pos+length > len(p.text) {
-				p.pos = startDigits
-				return "", false
+				if out.Len() == 0 {
+					return "", false
+				}
+				return out.String(), true
 			}
 			literal := p.text[p.pos : p.pos+length]
 			p.pos += length
@@ -115,36 +128,35 @@ func (p *manglingParser) readSubstitutedIdentifier() (string, bool) {
 		case ch >= 'a' && ch <= 'z':
 			index := int(ch - 'a')
 			if index >= len(p.words) {
-				if out.Len() > 0 {
-					return out.String(), true
+				if out.Len() == 0 {
+					return "", false
 				}
-				return "", false
+				return out.String(), true
 			}
 			out.WriteString(p.words[index])
 			p.pos++
 		case ch >= 'A' && ch <= 'Z':
 			index := int(ch - 'A')
 			if index >= len(p.words) {
-				if out.Len() > 0 {
-					return out.String(), true
+				// The letter is the next mangling kind, not part of this identifier.
+				if out.Len() == 0 {
+					return "", false
 				}
-				return "", false
+				return out.String(), true
 			}
 			out.WriteString(p.words[index])
 			p.pos++
 		default:
-			value := out.String()
-			if value == "" {
+			if out.Len() == 0 {
 				return "", false
 			}
-			return value, true
+			return out.String(), true
 		}
 	}
-	value := out.String()
-	if value == "" {
+	if out.Len() == 0 {
 		return "", false
 	}
-	return value, true
+	return out.String(), true
 }
 
 func (p *manglingParser) readIdentifier() (string, bool) {
@@ -661,7 +673,8 @@ func (p *manglingParser) parseDeclAfterContext(ctx contextResult) (DemangledName
 		if strings.HasSuffix(coreRest, "cfC") {
 			kind = "__allocating_init"
 		}
-		display := joinPath(ctx.path()) + "." + kind + "(" + declName + ":)"
+		labels := append([]string{declName}, p.readLabels()...)
+		display := joinPath(ctx.path()) + "." + kind + formatLabels(labels)
 		if initStatic {
 			display = "static " + display
 		}
@@ -714,6 +727,9 @@ func (p *manglingParser) parseDeclAfterContext(ctx contextResult) (DemangledName
 	}
 	if strings.HasSuffix(accessRest, "s") || strings.HasSuffix(accessRest, "vs") {
 		return DemangledName{Display: withAccessMods(basePath + ".setter"), Module: ctx.module, Receiver: identityReceiver, Function: declName + ".setter"}, true
+	}
+	if strings.HasSuffix(accessRest, "vM") || strings.HasSuffix(accessRest, "M") {
+		return DemangledName{Display: withAccessMods(basePath + ".modify"), Module: ctx.module, Receiver: identityReceiver, Function: declName + ".modify"}, true
 	}
 	if strings.HasSuffix(accessRest, "vp") || strings.HasSuffix(accessRest, "Wvd") || strings.HasSuffix(rest, "Wvd") {
 		return DemangledName{Display: withAccessMods(basePath), Module: ctx.module, Receiver: identityReceiver, Function: declName}, true
