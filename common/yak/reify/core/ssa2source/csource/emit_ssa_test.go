@@ -317,6 +317,9 @@ func TestFormatFloatLiteralsAndFPArgBits(t *testing.T) {
 	if got := fpArgBitsExpr(maskConst, "(0.0 / 0.0)", false); got != "0x7fffffffffffffffULL" {
 		t.Fatalf("fpArgBitsExpr(abs mask) = %q, want 0x7fffffffffffffffULL", got)
 	}
+	if got := fpArgBitsExpr(nil, "(double)(p0->field_0x28_ptr)", false); got != "(uint64_t)(uintptr_t)(p0->field_0x28_ptr)" {
+		t.Fatalf("fpArgBitsExpr(pointer float cast) = %q", got)
+	}
 }
 
 func TestSanitizeReservedMSVCKeywordsAndAnnexKExterns(t *testing.T) {

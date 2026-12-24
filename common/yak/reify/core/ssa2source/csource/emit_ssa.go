@@ -8431,8 +8431,16 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		(srcTyp == nil || integerCType(srcTyp)) {
 		if ref, ok := e.frameByteRef(info); ok {
 			byteTyp := &CType{Kind: TypeUInt, Bits: 8, Size: 1}
-			value := e.assignmentText(effect.Value, byteTyp)
-			e.writeStatement(fmt.Sprintf("    %s = %s;", ref, value))
+			byteValue := e.assignmentText(effect.Value, byteTyp)
+			if e.isPointerValueText(byteValue) || e.isPointerValueText(value) || strings.Contains(byteValue, "(uintptr_t)") {
+				expr := byteValue
+				if e.isPointerValueText(value) {
+					expr = strings.TrimSpace(value)
+				}
+				e.writeStatement(fmt.Sprintf("    __reify_store_u8(%s, %s);", offsetExpression("frame", info.disp), expr))
+				return
+			}
+			e.writeStatement(fmt.Sprintf("    %s = %s;", ref, byteValue))
 			return
 		}
 	}
@@ -8587,6 +8595,13 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		} else {
 			fmt.Fprintf(&e.out, "    %s = (%s)(uintptr_t)(%s);\n", target, CTypeName(targetType), value)
 		}
+		return
+	}
+	if valIsPtr && !dstIsPtr && (targetType == nil || integerCType(targetType)) &&
+		e.readableC && e.p != nil && e.p.bits == 64 && !e.isBigEndian() &&
+		(width == 1 || width == 2 || width == 4) &&
+		info.base == "frame" && info.index == "" && info.local == nil && !info.isAbsolute {
+		fmt.Fprintf(&e.out, "    __reify_store_u%d(%s, %s);\n", width*8, offsetExpression("frame", info.disp), value)
 		return
 	}
 	if info.local != nil {
@@ -9177,6 +9192,30 @@ func formatFloat64(value float64) string {
 	return text
 }
 
+// floatCastPointerOperand recognizes a numeric float cast whose operand is a
+// pointer expression. The emitter sometimes types a raw pointer-bit transfer
+// as a float conversion; reinterpreting pointer bits avoids invalid C casts.
+func floatCastPointerOperand(rendered string, is32 bool) (string, bool) {
+	prefix := "(double)("
+	closer := ")"
+	if is32 {
+		prefix = "(float)("
+	}
+	if !strings.HasPrefix(rendered, prefix) || !strings.HasSuffix(rendered, closer) {
+		return "", false
+	}
+	inner := strings.TrimSpace(rendered[len(prefix) : len(rendered)-1])
+	if inner == "" {
+		return "", false
+	}
+	inner = stripOuterTextParens(inner)
+	if strings.HasSuffix(inner, "_ptr") || strings.HasPrefix(inner, "__reify_ptr") || strings.HasPrefix(inner, "&") ||
+		strings.HasPrefix(inner, "__reify_data_") {
+		return inner, true
+	}
+	return "", false
+}
+
 func fpArgBitsExpr(val ssa.Value, rendered string, is32 bool) string {
 	if val != nil && val.GetType() != nil && val.GetType().String() == "v128" {
 		if is32 {
@@ -9221,6 +9260,24 @@ func fpArgBitsExpr(val ssa.Value, rendered string, is32 bool) string {
 			}
 			return fmt.Sprintf("0x%xULL", bits)
 		}
+	}
+	pointerExpr := val != nil && isPointerSSA(val.GetType())
+	pointerSource := rendered
+	if !pointerExpr {
+		trimmed := stripOuterTextParens(strings.TrimSpace(rendered))
+		if strings.HasSuffix(trimmed, "_ptr") || strings.HasPrefix(trimmed, "__reify_ptr") || strings.HasPrefix(trimmed, "&") {
+			pointerExpr = true
+			pointerSource = trimmed
+		} else if inner, ok := floatCastPointerOperand(trimmed, is32); ok {
+			pointerExpr = true
+			pointerSource = inner
+		}
+	}
+	if pointerExpr {
+		if is32 {
+			return fmt.Sprintf("(uint32_t)(uintptr_t)(%s)", pointerSource)
+		}
+		return fmt.Sprintf("(uint64_t)(uintptr_t)(%s)", pointerSource)
 	}
 	if is32 {
 		return fmt.Sprintf("((union { float f; uint32_t u; }){ .f = (float)(%s) }).u", rendered)
@@ -11944,6 +12001,22 @@ func (e *ssaEmitter) computePointerUsed32(function *ssa.Function) map[int64]bool
 	return used
 }
 
+// isPointerValueText checks a rendered operand against the emitted pointer
+// declarations. An SSA alias can have no pointer type while its output name is
+// declared as a pointer local, so a pointer store must still avoid assigning
+// it directly to an integer byte lvalue.
+func (e *ssaEmitter) isPointerValueText(text string) bool {
+	name := stripOuterTextParens(strings.TrimSpace(text))
+	if !isSimpleOperandToken(name) {
+		return strings.HasPrefix(name, "__reify_ptr(") || strings.HasPrefix(name, "__reify_char_ptr(") ||
+			strings.HasPrefix(name, "__reify_byte_ptr(") || strings.HasPrefix(name, "__reify_ptr_load(")
+	}
+	if t := e.declNameTypes[name]; t != nil && (t.Kind == TypePointer || t.Kind == TypeArray) {
+		return true
+	}
+	return false
+}
+
 func (e *ssaEmitter) isPointerOperand(val ssa.Value) bool {
 	if val == nil {
 		return false
@@ -11958,6 +12031,9 @@ func (e *ssaEmitter) isPointerOperand(val ssa.Value) bool {
 		return true
 	}
 	if e.fn != nil {
+		if t := e.declNameTypes[e.valueName(val.GetId())]; t != nil && (t.Kind == TypePointer || t.Kind == TypeArray) {
+			return true
+		}
 		if pname, ok := e.paramNames[val.GetId()]; ok && pname != "" {
 			for _, p := range e.params {
 				if p != nil && p.Name == pname && p.Type != nil && (p.Type.Kind == TypePointer || p.Type.Kind == TypeArray) {

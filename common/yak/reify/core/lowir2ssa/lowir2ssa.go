@@ -1685,7 +1685,19 @@ func (c *converter) bindParameters() {
 	if len(entryFloatArgs) > 0 {
 		intUsed = c.detectEntryIntArgs(argRegs)
 	}
-	for index, name := range argRegs {
+	paramRegs := argRegs
+	// Objective-C msgSend stubs set x1 themselves and preserve the receiver
+	// in x0 together with method arguments in x2.... Bind those registers as
+	// contiguous source parameters so the stub forwards its method arguments
+	// instead of dropping them.
+	if stubColons, ok := objcMsgSendStubSelector(functionName(c.sourceFunction)); ok && len(argRegs) >= 2 {
+		paramRegs = make([]string, 0, stubColons+1)
+		paramRegs = append(paramRegs, argRegs[0])
+		for index := 0; index < stubColons && index+2 < len(argRegs); index++ {
+			paramRegs = append(paramRegs, argRegs[index+2])
+		}
+	}
+	for index, name := range paramRegs {
 		parameter := ssa.NewParam(fmt.Sprintf("arg%d", index), false, c.builder)
 		if parameter == nil {
 			continue
@@ -3082,7 +3094,8 @@ func (c *converter) emitCall(instruction core.Instruction) {
 		directParams = true
 	}
 	args := c.operandValues(instruction.Operands[1:])
-	if !c.calledInPath && len(args) == 0 {
+	stubColons, isMsgSendStub := objcMsgSendStubSelector(calleeName)
+	if !isMsgSendStub && !c.calledInPath && len(args) == 0 {
 		switch operand.Kind {
 		case core.OperandSymbol, core.OperandConstant:
 			c.forwardCallInputs(calleeName, c.argumentRegisters())
@@ -3092,7 +3105,19 @@ func (c *converter) emitCall(instruction core.Instruction) {
 	}
 	c.callHadPrior = c.calledInPath
 	c.calledInPath = true
-	args = append(args, c.captureArguments(calleeName, directParams)...)
+	if isMsgSendStub {
+		args = append(args, c.objcMsgSendStubArgs(stubColons)...)
+	} else {
+		args = append(args, c.captureArguments(calleeName, directParams)...)
+	}
+	// When lifting a msgSend stub itself, its tail call to objc_msgSend also
+	// forwards the explicit method arguments in x2... unchanged.
+	if curColons, ok := objcMsgSendStubSelector(functionName(c.sourceFunction)); ok && curColons > 0 {
+		names := c.argumentRegisters()
+		for index := 0; index < curColons && index+2 < len(names); index++ {
+			args = append(args, c.registerValue(c.registerView(names[index+2], 0)))
+		}
+	}
 	if c.facts.Registers.StackArguments {
 		// Prefer exact [esp+off] slot matching when the callee expects 64-bit
 		// or floating-point cdecl arguments; otherwise use recent store order.
@@ -3165,6 +3190,15 @@ func (c *converter) emitCall(instruction core.Instruction) {
 		}
 	}
 	c.assignRegister(c.returnRegister(), call)
+	// A call writes its integer result into the return register. On targets
+	// where that register is also the first argument register (aarch64 x0,
+	// arm r0, riscv a0), a directly following call consumes this result as
+	// its first argument even when no explicit mov/copy was emitted.
+	if retReg := c.returnRegister(); retReg != "" {
+		if bit := c.argumentBitFor(retReg); bit != 0 {
+			c.arguments |= bit
+		}
+	}
 	c.retLive.raxUnread = true
 	c.retLive.lastIsFP = false
 	if retCanonical := c.registerView(c.returnRegister(), 0).canonical; retCanonical != "" {
@@ -3332,6 +3366,42 @@ func runtimeCallRequiresArgs(name string) bool {
 		return true
 	}
 	return false
+}
+
+// objcMsgSendStubSelector recognizes a recovered Objective-C message-send
+// stub symbol (objc_msgSend$selector) and returns the selector's colon count.
+func objcMsgSendStubSelector(name string) (int, bool) {
+	const marker = "objc_msgSend$"
+	index := strings.Index(name, marker)
+	if index < 0 {
+		return 0, false
+	}
+	selector := name[index+len(marker):]
+	if selector == "" {
+		return 0, false
+	}
+	return strings.Count(selector, ":"), true
+}
+
+// objcMsgSendStubArgs collects the receiver and explicit method arguments of a
+// call to a synthetic msgSend stub. The selector in x1 is supplied by the stub
+// itself, so the explicit arguments live in x2... and must remain contiguous.
+func (c *converter) objcMsgSendStubArgs(colons int) []ssa.Value {
+	names := c.argumentRegisters()
+	indices := []int{0}
+	for index := 1; index <= colons && index+1 < len(names); index++ {
+		indices = append(indices, index+1)
+	}
+	args := make([]ssa.Value, 0, len(indices))
+	for _, index := range indices {
+		if index < 32 {
+			c.arguments &^= uint32(1) << uint(index)
+		}
+		args = append(args, c.registerValue(c.registerView(names[index], 0)))
+	}
+	c.clearUnconsumedAfterCall("", names, 0)
+	c.xmmArguments = 0
+	return args
 }
 
 func (c *converter) captureArguments(calleeName string, directPrefix ...bool) []ssa.Value {
@@ -7765,6 +7835,15 @@ func (c *converter) emitTailCall(instruction core.Instruction, target ssa.Value)
 	clear(c.win64StackArgs)
 	if fa := c.functionArguments(); len(args) == 0 {
 		args = fa
+	}
+	// A msgSend stub forwards its explicit method arguments from x2... to the
+	// tail-called objc_msgSend. They are bound as contiguous source parameters
+	// at setup, so include them after the receiver and selector.
+	if curColons, ok := objcMsgSendStubSelector(functionName(c.sourceFunction)); ok && curColons > 0 {
+		names := c.argumentRegisters()
+		for index := 0; index < curColons && index+2 < len(names); index++ {
+			args = append(args, c.registerValue(c.registerView(names[index+2], 0)))
+		}
 	}
 	call := c.builder.EmitCall(c.builder.NewCall(target, args))
 	if call == nil {

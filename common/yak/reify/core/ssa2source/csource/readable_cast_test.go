@@ -72,3 +72,25 @@ func TestReadableCastEditsFromRenderedDecls(t *testing.T) {
 		}
 	}
 }
+
+func TestReadablePointerExpressionCastEdits(t *testing.T) {
+	e := &ssaEmitter{p: &platform{pointerSize: 8, bits: 64}, readableC: true}
+	text := `static uint64_t reify_sub_0x10(struct recovered_0x8 *p0, uint8_t *frame) {
+    uint64_t v1 = 0, v2 = 0;
+    v1 = (uint64_t)(p0->field_0x18_ptr);
+    v2 = (uint32_t)(frame + 0x10);
+    v3 = (uint32_t)(&p0->field_0x8);
+}
+`
+	edits := collectReadableCastEdits(e, text)
+	out := applyTextEdits(text, edits)
+	for _, want := range []string{
+		"v1 = __reify_ptr_bits(p0->field_0x18_ptr);",
+		"v2 = __reify_ptr_bits32(frame + 0x10);",
+		"v3 = __reify_ptr_bits32(&p0->field_0x8);",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}
