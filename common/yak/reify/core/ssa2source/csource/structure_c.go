@@ -68,28 +68,30 @@ type labelSlot struct {
 }
 
 type cStructurer struct {
-	e          *ssaEmitter
-	fn         *ssa.Function
-	n          int
-	rpo        []*ssa.BasicBlock
-	rpoIdx     map[int64]int
-	succsIdx   [][]int
-	predsIdx   [][]int
-	idom       []int
-	domIn      []int
-	domOut     []int
-	pdomIn     []int
-	pdomOut    []int
-	ipdomID    map[int64]int64
-	loops      map[int64]*cLoopInfo
-	loopList   []*cLoopInfo
-	emitted    []bool
-	inProgress []bool
-	usedLabels map[int64]bool
-	labelSlots []labelSlot
-	stmtTmp    bytes.Buffer
-	rangeStart int
-	megaCFG    bool
+	e              *ssaEmitter
+	fn             *ssa.Function
+	n              int
+	rpo            []*ssa.BasicBlock
+	rpoIdx         map[int64]int
+	succsIdx       [][]int
+	predsIdx       [][]int
+	idom           []int
+	domIn          []int
+	domOut         []int
+	pdomIn         []int
+	pdomOut        []int
+	ipdomID        map[int64]int64
+	loops          map[int64]*cLoopInfo
+	loopList       []*cLoopInfo
+	emitted        []bool
+	inProgress     []bool
+	usedLabels     map[int64]bool
+	labelSlots     []labelSlot
+	stmtTmp        bytes.Buffer
+	rangeStart     int
+	megaCFG        bool
+	tailCopy       map[int64]bool
+	tailCopyBudget int
 }
 
 // Type refinement can change the emitted text and labels, but it cannot
@@ -109,6 +111,10 @@ func (s *cStructurer) emitFunction() {
 	terminated := s.emitRegion(s.rpo[0], 0, nil, "")
 	for i := 0; i < s.n; i++ {
 		if !s.emitted[i] {
+			if s.tailCopy[s.rpo[i].GetId()] && !s.usedLabels[s.rpo[i].GetId()] {
+				s.emitted[i] = true
+				continue
+			}
 			if !terminated {
 				if e.signatureReturnVoid() {
 					e.out.WriteString("    return;\n")
@@ -137,6 +143,7 @@ func newCStructurer(e *ssaEmitter, fn *ssa.Function, rangeStart int) *cStructure
 		ipdomID:    make(map[int64]int64, len(fn.Blocks)),
 		loops:      make(map[int64]*cLoopInfo),
 		usedLabels: make(map[int64]bool),
+		tailCopy:   make(map[int64]bool),
 		rangeStart: rangeStart,
 	}
 	if len(fn.Blocks) == 0 {
@@ -211,7 +218,86 @@ func newCStructurer(e *ssaEmitter, fn *ssa.Function, rangeStart int) *cStructure
 		s.computePostDom()
 	}
 	s.findNaturalLoops()
+	s.findTailCopyBlocks()
 	return s
+}
+
+// findTailCopyBlocks marks small pure return blocks that multiple paths share.
+// Cloning such terminals avoids leaving a goto and label on every branch while
+// the instruction budget keeps code growth bounded.
+func (s *cStructurer) findTailCopyBlocks() {
+	if s.megaCFG {
+		return
+	}
+	const maxTailInsts = 4
+	for i, blk := range s.rpo {
+		if i == 0 || blk == nil || s.loops[blk.GetId()] != nil || len(blk.Phis) > 0 ||
+			len(s.predsIdx[i]) < 2 || len(blk.Insts) == 0 || len(blk.Insts) > maxTailInsts {
+			continue
+		}
+		if len(s.e.blockStartEffects[blk.GetId()]) > 0 || len(s.e.effects[blk.GetId()]) > 0 {
+			continue
+		}
+		last, ok := s.e.getInst(blk.Insts[len(blk.Insts)-1])
+		if !ok {
+			continue
+		}
+		if _, isReturn := last.(*ssa.Return); !isReturn {
+			continue
+		}
+		pure := true
+		for _, id := range blk.Insts[:len(blk.Insts)-1] {
+			inst, ok := s.e.getInst(id)
+			if !ok || inst == nil {
+				pure = false
+				break
+			}
+			val, ok := inst.(ssa.Value)
+			if !ok {
+				pure = false
+				break
+			}
+			switch val.(type) {
+			case *ssa.ConstInst, *ssa.TypeCast, *ssa.BinOp, *ssa.UnOp:
+			default:
+				pure = false
+			}
+			if !pure {
+				break
+			}
+		}
+		if pure {
+			s.tailCopy[blk.GetId()] = true
+			s.tailCopyBudget = 128
+		}
+	}
+}
+
+// emitTailCopy emits a marked tiny return block directly at an edge instead of
+// jumping to a shared label. It returns true when the caller's path terminates.
+func (s *cStructurer) emitTailCopy(block *ssa.BasicBlock, indent string) bool {
+	if block == nil || s.tailCopyBudget <= 0 || !s.tailCopy[block.GetId()] {
+		return false
+	}
+	cost := len(block.Insts)
+	if cost == 0 || cost > s.tailCopyBudget {
+		return false
+	}
+	ti, ok := s.rpoIdx[block.GetId()]
+	if !ok || s.inProgress[ti] {
+		return false
+	}
+	s.tailCopyBudget -= cost
+	term, branchExit := s.emitBlockBodyStmts(block, indent)
+	if branchExit {
+		return true
+	}
+	ret, ok := term.(*ssa.Return)
+	if !ok {
+		return false
+	}
+	s.emitReturnStmt(indent, ret)
+	return true
 }
 
 func (s *cStructurer) blockSuccs(block *ssa.BasicBlock, reachable map[int64]bool) []int64 {
@@ -1032,6 +1118,9 @@ func (s *cStructurer) emitEdgeJumpOrContinue(from, to *ssa.BasicBlock, indent st
 			return s.emitRegion(to, stop, loopCtx, indent)
 		}
 	}
+	if s.emitTailCopy(to, indent) {
+		return true
+	}
 	s.usedLabels[tid] = true
 	fmt.Fprintf(&s.e.out, "    %sgoto L_%s;\n", indent, sanitize(to.GetName()))
 	return true
@@ -1107,6 +1196,9 @@ func (s *cStructurer) emitRegion(block *ssa.BasicBlock, stop int64, loopCtx *cLo
 			return true
 		}
 		if s.emitted[ci] || s.inProgress[ci] {
+			if s.emitTailCopy(cur, indent) {
+				return true
+			}
 			s.usedLabels[cid] = true
 			fmt.Fprintf(&s.e.out, "    %sgoto L_%s;\n", indent, sanitize(cur.GetName()))
 			return true
@@ -1177,6 +1269,9 @@ func (s *cStructurer) emitRegion(block *ssa.BasicBlock, stop int64, loopCtx *cLo
 						continue
 					}
 				}
+			}
+			if s.emitTailCopy(to, indent) {
+				return true
 			}
 			s.usedLabels[tid] = true
 			fmt.Fprintf(&s.e.out, "    %sgoto L_%s;\n", indent, sanitize(to.GetName()))
@@ -1531,6 +1626,9 @@ func (s *cStructurer) afterLoop(lp *cLoopInfo, exitBlk, followBlk *ssa.BasicBloc
 		fmt.Fprintf(&s.e.out, "    %sbreak;\n", indent)
 		return nil, true
 	}
+	if s.emitTailCopy(next, indent) {
+		return nil, true
+	}
 	s.usedLabels[next.GetId()] = true
 	fmt.Fprintf(&s.e.out, "    %sgoto L_%s;\n", indent, sanitize(next.GetName()))
 	return nil, true
@@ -1783,8 +1881,11 @@ func (s *cStructurer) continueAtMerge(ownerID, mergeID, stop int64, loopCtx *cLo
 		return nil, false
 	}
 	if s.emitted[mi] || s.inProgress[mi] {
-		s.usedLabels[mergeID] = true
 		blk, _ := s.e.getBlock(mergeID)
+		if blk != nil && s.emitTailCopy(blk, indent) {
+			return nil, true
+		}
+		s.usedLabels[mergeID] = true
 		if blk != nil {
 			fmt.Fprintf(&s.e.out, "    %sgoto L_%s;\n", indent, sanitize(blk.GetName()))
 			return nil, true
@@ -1796,8 +1897,11 @@ func (s *cStructurer) continueAtMerge(ownerID, mergeID, stop int64, loopCtx *cLo
 			fmt.Fprintf(&s.e.out, "    %sbreak;\n", indent)
 			return nil, true
 		}
-		s.usedLabels[mergeID] = true
 		blk, _ := s.e.getBlock(mergeID)
+		if blk != nil && s.emitTailCopy(blk, indent) {
+			return nil, true
+		}
+		s.usedLabels[mergeID] = true
 		if blk != nil {
 			fmt.Fprintf(&s.e.out, "    %sgoto L_%s;\n", indent, sanitize(blk.GetName()))
 			return nil, true
@@ -1809,8 +1913,11 @@ func (s *cStructurer) continueAtMerge(ownerID, mergeID, stop int64, loopCtx *cLo
 		blk, _ := s.e.getBlock(mergeID)
 		return blk, false
 	}
-	s.usedLabels[mergeID] = true
 	blk, _ := s.e.getBlock(mergeID)
+	if blk != nil && s.emitTailCopy(blk, indent) {
+		return nil, true
+	}
+	s.usedLabels[mergeID] = true
 	if blk != nil {
 		fmt.Fprintf(&s.e.out, "    %sgoto L_%s;\n", indent, sanitize(blk.GetName()))
 		return nil, true
