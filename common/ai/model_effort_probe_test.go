@@ -348,3 +348,86 @@ func TestProbeModelReasoningEfforts_ParallelStagesThreadSafe(t *testing.T) {
 	assert.Equal(t, []string{"none", "low", "medium", "high", "xhigh"}, res.SupportedEfforts)
 	assert.Len(t, seen, 6)
 }
+
+func TestProbeModelReasoningEfforts_ParallelWaveDedupCancelAndBaseline(t *testing.T) {
+	t.Run("deduplicates identical wire payloads into 2 parallel calls", func(t *testing.T) {
+		var mu sync.Mutex
+		var seen []string
+		chat := func(msg string, opts ...aispec.AIConfigOption) (string, error) {
+			cfg := aispec.NewDefaultAIConfig(opts...)
+			mu.Lock()
+			seen = append(seen, cfg.ThinkingLevel)
+			mu.Unlock()
+			if cfg.RawHTTPResponseHeaderCallback != nil {
+				cfg.RawHTTPResponseHeaderCallback(probeHTTPHeader(200))
+			}
+			if cfg.ThinkingLevel == "none" && cfg.ReasonStreamHandler != nil {
+				cfg.ReasonStreamHandler(strings.NewReader("still reasoning"))
+			}
+			if cfg.StreamHandler != nil {
+				cfg.StreamHandler(strings.NewReader("ok"))
+			}
+			return "ok", nil
+		}
+		kimiModel := &ypb.AIModelConfig{
+			ModelName: "kimi-k2.7-code",
+			Provider: &ypb.ThirdPartyApplicationConfig{
+				Type:    "aibalance",
+				APIKey:  "k",
+				BaseURL: "https://aibalance.yaklang.com/v1",
+			},
+		}
+		res := ProbeModelReasoningEffortsWithChat(context.Background(), kimiModel, chat, WithParallelStages())
+		require.True(t, res.Probed)
+		assert.Equal(t, []string{"low", "medium", "high", "xhigh", "max"}, res.SupportedEfforts)
+		assert.ElementsMatch(t, []string{"none", "low"}, seen)
+	})
+
+	t.Run("cancels peer goroutines immediately on transient error", func(t *testing.T) {
+		chat := func(msg string, opts ...aispec.AIConfigOption) (string, error) {
+			cfg := aispec.NewDefaultAIConfig(opts...)
+			if cfg.ThinkingLevel == "low" {
+				body := `{"error":{"message":"rate limit exceeded"}}`
+				if cfg.RawHTTPRequestResponseCallback != nil {
+					cfg.RawHTTPRequestResponseCallback(nil, probeHTTPHeader(429), []byte(body), nil)
+				}
+				return "", fmt.Errorf("AI provider returned HTTP 429: %s", body)
+			}
+			<-cfg.Context.Done()
+			return "", cfg.Context.Err()
+		}
+		res := ProbeModelReasoningEffortsWithChat(context.Background(), testInternalModel(), chat, WithParallelStages())
+		assert.False(t, res.Probed)
+		assert.True(t, res.Transient)
+		assert.Contains(t, res.AbortError, "rate limit exceeded")
+	})
+
+	t.Run("verifies baseline when all efforts reject in parallel wave", func(t *testing.T) {
+		var mu sync.Mutex
+		var baselineCalled bool
+		chat := func(msg string, opts ...aispec.AIConfigOption) (string, error) {
+			cfg := aispec.NewDefaultAIConfig(opts...)
+			if cfg.ThinkingLevel == "" {
+				mu.Lock()
+				baselineCalled = true
+				mu.Unlock()
+				if cfg.RawHTTPResponseHeaderCallback != nil {
+					cfg.RawHTTPResponseHeaderCallback(probeHTTPHeader(200))
+				}
+				if cfg.StreamHandler != nil {
+					cfg.StreamHandler(strings.NewReader("ok"))
+				}
+				return "ok", nil
+			}
+			body := `{"error":{"message":"unrecognized request argument supplied: reasoning_effort"}}`
+			if cfg.RawHTTPRequestResponseCallback != nil {
+				cfg.RawHTTPRequestResponseCallback(nil, probeHTTPHeader(400), []byte(body), nil)
+			}
+			return "", fmt.Errorf("AI provider returned HTTP 400: %s", body)
+		}
+		res := ProbeModelReasoningEffortsWithChat(context.Background(), testInternalModel(), chat, WithParallelStages())
+		require.True(t, res.Probed)
+		assert.Empty(t, res.SupportedEfforts)
+		assert.True(t, baselineCalled)
+	})
+}

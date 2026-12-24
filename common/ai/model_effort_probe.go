@@ -55,8 +55,8 @@ type effortProbeConfig struct {
 // EffortProbeOption customizes ProbeModelReasoningEfforts behavior.
 type EffortProbeOption func(*effortProbeConfig)
 
-// WithParallelStages enables concurrent probing within independent effort
-// stages (medium/high and xhigh/max). Callers must supply a thread-safe chat
+// WithParallelStages enables single-wave concurrent probing across all
+// deduplicated reasoning effort groups. Callers must supply a thread-safe chat
 // function (such as ai.Chat).
 func WithParallelStages() EffortProbeOption {
 	return func(c *effortProbeConfig) {
@@ -190,10 +190,10 @@ func ProbeModelReasoningEffortsWithChat(
 	var payloadMu sync.Mutex
 	payloadCache := make(map[string]probeOutcomeMsg)
 
-	probeAttempt := func(effort string) (outcome singleEffortOutcome, msg string, attemptTimedOut bool) {
+	probeAttempt := func(runCtx context.Context, effort string) (outcome singleEffortOutcome, msg string, attemptTimedOut bool) {
 		cloned := proto.Clone(baseCloned).(*ypb.AIModelConfig)
 
-		attemptCtx, attemptCancel := context.WithTimeout(ctx, defaultEffortProbePerCallTimeout)
+		attemptCtx, attemptCancel := context.WithTimeout(runCtx, defaultEffortProbePerCallTimeout)
 		defer attemptCancel()
 
 		var mu sync.Mutex
@@ -302,8 +302,8 @@ func ProbeModelReasoningEffortsWithChat(
 				body = result
 			}
 		}
-		if ctx.Err() != nil {
-			return effortOutcomeTransient, ctx.Err().Error(), false
+		if runCtx.Err() != nil {
+			return effortOutcomeTransient, runCtx.Err().Error(), false
 		}
 		if attemptCtx.Err() == context.DeadlineExceeded {
 			return effortOutcomeTransient, attemptCtx.Err().Error(), true
@@ -321,7 +321,7 @@ func ProbeModelReasoningEffortsWithChat(
 		return classifyToOutcome(aispec.ClassifyThinkingEffortError(sc, body, err), err != nil), msg, false
 	}
 
-	probeOne := func(effort string) (singleEffortOutcome, string) {
+	probeOneWithCtx := func(runCtx context.Context, effort string) (singleEffortOutcome, string) {
 		if effort != "" {
 			if seeded, ok := cfg.preRejected[effort]; ok {
 				return classifyToOutcome(seeded.kind, true), seeded.msg
@@ -337,9 +337,9 @@ func ProbeModelReasoningEffortsWithChat(
 			}
 		}
 
-		outcome, msg, timedOut := probeAttempt(effort)
-		if timedOut && ctx.Err() == nil {
-			outcome, msg, _ = probeAttempt(effort)
+		outcome, msg, timedOut := probeAttempt(runCtx, effort)
+		if timedOut && runCtx.Err() == nil {
+			outcome, msg, _ = probeAttempt(runCtx, effort)
 		}
 		if sig != "" && outcome != effortOutcomeTransient {
 			payloadMu.Lock()
@@ -348,27 +348,8 @@ func ProbeModelReasoningEffortsWithChat(
 		}
 		return outcome, msg
 	}
-
-	probeBatch := func(efforts ...string) []probeOutcomeMsg {
-		results := make([]probeOutcomeMsg, len(efforts))
-		if !cfg.parallelStages || len(efforts) <= 1 {
-			for i, effort := range efforts {
-				o, m := probeOne(effort)
-				results[i] = probeOutcomeMsg{outcome: o, msg: m}
-			}
-			return results
-		}
-		var wg sync.WaitGroup
-		for i, effort := range efforts {
-			wg.Add(1)
-			go func(idx int, level string) {
-				defer wg.Done()
-				o, m := probeOne(level)
-				results[idx] = probeOutcomeMsg{outcome: o, msg: m}
-			}(i, effort)
-		}
-		wg.Wait()
-		return results
+	probeOne := func(effort string) (singleEffortOutcome, string) {
+		return probeOneWithCtx(ctx, effort)
 	}
 
 	supported := make([]string, 0, len(aispec.CanonicalReasoningEfforts))
@@ -399,6 +380,83 @@ func ProbeModelReasoningEffortsWithChat(
 		}
 	}
 
+	// Parallel 1-wave mode (used by live ProbeModelReasoningEfforts & gRPC):
+	// deduplicate identical wire thinking payloads first, then probe all unique
+	// levels concurrently in a single wave (~1x TTFT instead of 4 sequential rounds).
+	if cfg.parallelStages {
+		type probeGroup struct {
+			rep     string
+			members []string
+			res     probeOutcomeMsg
+		}
+		sigToGroup := make(map[string]int)
+		groups := make([]*probeGroup, 0, len(aispec.CanonicalReasoningEfforts))
+		seededResults := make(map[string]probeOutcomeMsg)
+		for _, effort := range aispec.CanonicalReasoningEfforts {
+			if seeded, ok := cfg.preRejected[effort]; ok {
+				seededResults[effort] = probeOutcomeMsg{outcome: classifyToOutcome(seeded.kind, true), msg: seeded.msg}
+				continue
+			}
+			sig := thinkingPayloadSignature(baseAICfg, effort)
+			if sig != "" {
+				if idx, exists := sigToGroup[sig]; exists {
+					groups[idx].members = append(groups[idx].members, effort)
+					continue
+				}
+				sigToGroup[sig] = len(groups)
+			}
+			groups = append(groups, &probeGroup{rep: effort, members: []string{effort}})
+		}
+
+		waveCtx, cancelWave := context.WithCancel(ctx)
+		defer cancelWave()
+		var abortOnce sync.Once
+		var abortEffort, abortMsg string
+		var wg sync.WaitGroup
+		for _, g := range groups {
+			wg.Add(1)
+			go func(grp *probeGroup) {
+				defer wg.Done()
+				o, m := probeOneWithCtx(waveCtx, grp.rep)
+				grp.res = probeOutcomeMsg{outcome: o, msg: m}
+				if o == effortOutcomeTransient || o == effortOutcomeOtherClientError {
+					abortOnce.Do(func() {
+						abortEffort, abortMsg = grp.rep, m
+						cancelWave()
+					})
+				}
+			}(g)
+		}
+		wg.Wait()
+
+		if abortMsg != "" || abortEffort != "" {
+			return abortTransient(abortEffort, abortMsg)
+		}
+
+		byEffort := make(map[string]probeOutcomeMsg, len(aispec.CanonicalReasoningEfforts))
+		for k, v := range seededResults {
+			byEffort[k] = v
+		}
+		for _, g := range groups {
+			for _, member := range g.members {
+				byEffort[member] = g.res
+			}
+		}
+		for _, effort := range aispec.CanonicalReasoningEfforts {
+			r := byEffort[effort]
+			record(effort, r.outcome, r.msg)
+		}
+		if len(supported) == 0 && !ensureBaseline() {
+			return abortTransient("", baselineErr)
+		}
+		return EffortProbeResult{
+			Probed:           true,
+			SupportedEfforts: aispec.NormalizeSupportedEfforts(supported),
+			EffortErrors:     effortErrors,
+		}
+	}
+
+	// Sequential pruned mode (default for deterministic mock chat unit tests).
 	// Step 1: Probe "none".
 	noneOutcome, noneMsg := probeOne("none")
 	if noneOutcome == effortOutcomeTransient || noneOutcome == effortOutcomeOtherClientError {
@@ -436,31 +494,29 @@ func ProbeModelReasoningEffortsWithChat(
 		}
 	}
 
-	// Step 3: Probe "medium" and "high" (in parallel when enabled). Only probe "xhigh"/"max" if "high" succeeded.
-	midEfforts := []string{"medium", "high"}
-	midResults := probeBatch(midEfforts...)
-	for i, effort := range midEfforts {
-		if midResults[i].outcome == effortOutcomeTransient {
-			return abortTransient(effort, midResults[i].msg)
+	// Step 3: Probe "medium" and "high". Only probe "xhigh"/"max" if "high" succeeded.
+	for _, effort := range []string{"medium", "high"} {
+		outcome, msg := probeOne(effort)
+		if outcome == effortOutcomeTransient {
+			return abortTransient(effort, msg)
 		}
-		record(effort, midResults[i].outcome, midResults[i].msg)
-	}
-	if midResults[1].outcome != effortOutcomeSupported {
-		return EffortProbeResult{
-			Probed:           true,
-			SupportedEfforts: aispec.NormalizeSupportedEfforts(supported),
-			EffortErrors:     effortErrors,
-			AbortError:       midResults[1].msg,
+		record(effort, outcome, msg)
+		if effort == "high" && outcome != effortOutcomeSupported {
+			return EffortProbeResult{
+				Probed:           true,
+				SupportedEfforts: aispec.NormalizeSupportedEfforts(supported),
+				EffortErrors:     effortErrors,
+				AbortError:       msg,
+			}
 		}
 	}
 
-	extEfforts := []string{"xhigh", "max"}
-	extResults := probeBatch(extEfforts...)
-	for i, effort := range extEfforts {
-		if extResults[i].outcome == effortOutcomeTransient {
-			return abortTransient(effort, extResults[i].msg)
+	for _, effort := range []string{"xhigh", "max"} {
+		outcome, msg := probeOne(effort)
+		if outcome == effortOutcomeTransient {
+			return abortTransient(effort, msg)
 		}
-		record(effort, extResults[i].outcome, extResults[i].msg)
+		record(effort, outcome, msg)
 	}
 
 	return EffortProbeResult{
