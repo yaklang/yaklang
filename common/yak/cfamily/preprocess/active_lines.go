@@ -47,7 +47,14 @@ func MaskInactiveLines(src string, defines map[string]string) string {
 }
 
 func walkSourceLines(src string, defines map[string]string, visit func(int, int, string, bool), inactive func(int, int), expansions *sourceExpansion) (bool, error) {
+	return walkSourceLinesWithPredefined(src, defines, nil, visit, inactive, expansions)
+}
+
+func walkSourceLinesWithPredefined(src string, defines map[string]string, predefined []string, visit func(int, int, string, bool), inactive func(int, int), expansions *sourceExpansion) (bool, error) {
 	tables := NewMacroTables()
+	for _, line := range predefined {
+		ApplyDefineLine(line, &tables, true)
+	}
 	if inactive != nil {
 		// Seed a private table so #undef and later #define also apply
 		// to the initial configuration without mutating the caller.

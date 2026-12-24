@@ -328,7 +328,7 @@ func (c *Config) resolveCompileProjectGCPercent(totalMemory int64) compileProjec
 	}
 	decision.percent = defaultLargeProjectGC
 	switch c.GetLanguage() {
-	case ssaconfig.C:
+	case ssaconfig.C, ssaconfig.OBJC:
 		decision.percent = 80
 	case ssaconfig.JAVA:
 		decision.percent = 40

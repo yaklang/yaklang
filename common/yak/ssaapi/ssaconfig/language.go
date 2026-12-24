@@ -27,6 +27,7 @@ const (
 	RUST    Language = "rust"
 	KOTLIN  Language = "kotlin"
 	SCALA   Language = "scala"
+	OBJC    Language = "objective-c"
 	General Language = "general"
 )
 
@@ -60,6 +61,8 @@ func (l Language) GetFileExt() string {
 		return ".kt"
 	case SCALA:
 		return ".scala"
+	case OBJC:
+		return ".m"
 	default:
 		return ""
 	}
@@ -98,6 +101,7 @@ func GetAllSupportedLanguages() []string {
 		string(RUST),
 		string(KOTLIN),
 		string(SCALA),
+		string(OBJC),
 	}
 }
 
@@ -133,6 +137,8 @@ func ValidateLanguage(language string) (Language, error) {
 		return KOTLIN, nil
 	case "scala", "sc":
 		return SCALA, nil
+	case "objc", "objective-c", "objectivec", "objective_c", "obj-c":
+		return OBJC, nil
 	case "general":
 		return General, nil
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/java/java2ssa"
 	"github.com/yaklang/yaklang/common/yak/kotlin/kotlin2ssa"
 	"github.com/yaklang/yaklang/common/yak/lua/lua2ssa"
+	"github.com/yaklang/yaklang/common/yak/objc/objc2ssa"
 	"github.com/yaklang/yaklang/common/yak/php/php2ssa"
 	"github.com/yaklang/yaklang/common/yak/rust/rust2ssa"
 	"github.com/yaklang/yaklang/common/yak/scala/scala2ssa"
@@ -39,6 +40,7 @@ var LanguageBuilderCreater = map[ssaconfig.Language]ssa.CreateBuilder{
 	ssaconfig.RUST:   rust2ssa.CreateBuilder,
 	ssaconfig.KOTLIN: kotlin2ssa.CreateBuilder,
 	ssaconfig.SCALA:  scala2ssa.CreateBuilder,
+	ssaconfig.OBJC:   objc2ssa.CreateBuilder,
 }
 
 // BuilderCreatorFor returns the frontend factory for a language. Aliases are
