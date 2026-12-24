@@ -81,6 +81,16 @@ Mach-O 中的 Objective-C 二进制同样使用这一组命令：
 
 `inspect` 报告 `Language: objective-c (certain)`、`__objc_*` 节证据、类/元类/方法/属性/ivar/协议/category/selector 与 `msgSend` stub；JSON 的 `artifact.language.objc` 给出完整结构。`strings` 的 `objc` 模型同时接受 `__cfstring` 常量描述符（8 位与 UTF-16 编码）与 NUL 结尾字符串。`lift --func` 可直接使用恢复出的 `-[Class selector]`、`+[Class selector]`、`-[Class(Category) selector]` 或 `objc_msgSend$selector` 符号。`check` 也会在 `check.language.objc` 输出同样的结构。
 
+Swift 二进制使用同一组命令：
+
+```bash
+"$OUT/bin/reify" inspect --json "$RUN/swift_binary"
+"$OUT/bin/reify" strings --at 0x100000a00 "$RUN/swift_binary"
+"$OUT/bin/reify" lift --mode asm --func 'main.Foo.bar()' "$RUN/swift_binary"
+```
+
+`inspect` 报告 `Language: swift (certain)`、`__swift5_*` 节证据、类型/字段/协议/遵从与反混淆符号；JSON 的 `artifact.language.swift` 给出完整结构。Swift 与 ObjC 混合镜像保持 `Language: swift`，同时在 `artifact.language.objc` 保留 ObjC 类与方法符号。`check --json` 同样输出 `check.language.swift`。`lift --func` 接受反混淆后的名称，也接受原始 `Mangled` 名称。
+
 Go 与 Rust 产物（容器仍是 ELF/PE/Mach-O）：
 
 ```bash
@@ -97,6 +107,7 @@ Go 与 Rust 产物（容器仍是 ELF/PE/Mach-O）：
 - C（`nul-terminated`）：`--at` 是字节地址，读到 NUL 为止。
 - Go/Rust（`pointer-length`）：`--at` 是描述符地址，读指针与长度后再读字节。
 - Objective-C（`objc`）：`--at` 指向 `__cfstring` 常量描述符时按 isa/flags/指针/长度解码（支持 8 位与 UTF-16LE 常量），否则按 NUL 结尾字节解码（selector 与 C 字符串）。
+- Swift（NUL 结尾 UTF-8）：`--at` 是字符串字面量或 `__swift5_reflstr` 中的字节地址。
 - `--at` 也接受符号名。Go 允许非法 UTF-8，Rust 模型会拒绝。
 
 ```text

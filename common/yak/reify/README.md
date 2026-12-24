@@ -61,6 +61,7 @@ common/yak/reify/
 │   │   ├── dotnet/        # .NET 语言层：运行时/程序集证据与 Type::Method Identity
 │   │   ├── golang/        # Go pclntab 恢复、ABI 与字符串模型
 │   │   ├── objc/          # Objective-C Mach-O 元数据、符号与字符串模型
+│   │   ├── swift/         # Swift ABI 元数据、类型/协议/遵从与符号反混淆
 │   │   └── rust/          # Rust v0/legacy 解码器、恢复与字符串模型
 │   ├── internal/
 │   │   └── dotnetmeta/    # BSJB 元数据、表流、签名与 COR20 公共模型

@@ -216,7 +216,7 @@ func TestEveryLanguageHasOneLayer(t *testing.T) {
 		}
 		seen[layer.Kind()] = true
 	}
-	for _, want := range []core.Language{core.LanguageC, core.LanguageCpp, core.LanguageGo, core.LanguageRust, core.LanguageJavaScript, core.LanguageObjectiveC, core.LanguageDotNet} {
+	for _, want := range []core.Language{core.LanguageC, core.LanguageCpp, core.LanguageGo, core.LanguageRust, core.LanguageJavaScript, core.LanguageObjectiveC, core.LanguageSwift, core.LanguageDotNet} {
 		if !seen[want] {
 			t.Fatalf("no layer for %s", want)
 		}
@@ -226,6 +226,26 @@ func TestEveryLanguageHasOneLayer(t *testing.T) {
 	}
 	if got := languageFor(core.LanguageUnknown); got.Kind() != core.LanguageC {
 		t.Fatalf("unknown kind resolved to %s, want the default C layer", got.Kind())
+	}
+}
+
+func TestSwiftLayerSelectedAndReported(t *testing.T) {
+	a := metadataArtifact(t, "__swift5_types", make([]byte, 4))
+	a.Format = core.FormatMachO
+	a.Target.OS = core.OSDarwin
+	a.Target.Architecture = core.ArchARM64
+	report := Inspect(a)
+	if report == nil || report.Language != core.LanguageSwift || report.Confidence != core.ConfidenceCertain {
+		t.Fatalf("Swift report = %+v", report)
+	}
+	if report.Swift == nil {
+		t.Fatalf("Swift metadata is nil: %+v", report)
+	}
+	if report.Strings == nil || report.Strings.Layout != core.StringLayoutNulTerminated || report.Strings.Encoding != core.StringEncodingUTF8 {
+		t.Fatalf("Swift strings = %+v", report.Strings)
+	}
+	if got := Inspect(a); got != report {
+		t.Fatalf("language inspection is not idempotent: %+v != %+v", got, report)
 	}
 }
 

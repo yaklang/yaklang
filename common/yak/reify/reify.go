@@ -905,6 +905,10 @@ func WriteLanguage(w io.Writer, report *core.LanguageReport) {
 		fmt.Fprintf(w, "Objective-C: %d classes, %d categories, %d protocols, %d selectors, %d msgSend stubs\n",
 			len(objc.Classes), len(objc.Categories), len(objc.Protocols), len(objc.Selectors), len(objc.MsgSendStubs))
 	}
+	if swiftReport := report.Swift; swiftReport != nil {
+		fmt.Fprintf(w, "Swift: %d types, %d protocols, %d conformances\n",
+			len(swiftReport.Types), len(swiftReport.Protocols), len(swiftReport.Conformances))
+	}
 	for _, note := range report.Notes {
 		fmt.Fprintf(w, "Language note: %s\n", note)
 	}

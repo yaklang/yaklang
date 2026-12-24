@@ -43,6 +43,12 @@ Objective-C 产物仍是 Mach-O，语言证据来自编译器写入的 `__objc_*
 
 Objective-C 方法实现按 `-[Class selector]`、`+[Class selector]`、`-[Class(Category) selector]` 恢复为 `symbol.SourceObjCMetadata` 函数符号；`__objc_stubs` 按 `objc_msgSend$selector` 恢复。字符串模型 `objc` 先尝试 `__cfstring` 常量描述符（isa、flags、字符指针、长度）：flags 指明 8 位字节或 UTF-16 码元编码，否则按 NUL 结尾的 selector / C 字符串解码。Mach-O loader 把 chained fixup 的指针 rebase 目标保存在 `Image.PointerFixups`（`PointerFixupAt`），语言层通过它解析数据指针，不把它们混入代码重定位列表。`check` 通过 `language.DetectForCheck` 报告原生语言证据与 Objective-C 结构，不合并符号。
 
+## Swift
+
+Swift 二进制仍是 Mach-O，编译器写入 `__swift5_*` 节（`__swift5_types`、`__swift5_protos`、`__swift5_proto`、`__swift5_fieldmd`、`__swift5_reflstr` 等）以及 `__swift_as_*` 节，并保留 `$s` 前缀的 Swift mangled 符号。`swift` 语言层读取单级相对指针（signed int32）构造的上下文描述符、类型描述符（class/struct/enum）、字段描述符、协议描述符与协议遵从记录，结果写入 `LanguageReport.Swift`（JSON 字段 `swift`）：模块、类型与字段、协议与关联类型、协议遵从。`Meta` 一类嵌套/匿名上下文目前只提取可读名称，不保证完整模块路径。
+
+Swift 符号按 `$s`/`$S`/`_T0` 等前缀识别并做常用稳定 mangling 子集反混淆（模块、名义类型、方法/属性/访问器、metadata/descriptor 与常见 thunk），无法归类的复杂泛型/重抽象符号保留原编码名并写入 `SwiftReport.Warnings`。符号合并后 `Source` 为 `swift-demangle`，`Mangled` 保留原编码名，`Identity` 填 `Package`/`Receiver`/`Function`。Swift 与 Objective-C 混合镜像以 `swift` 作为主语言，同时保留 `ObjectiveCReport` 作为混合语言证据；`inspect` 文本输出 `WriteSwift`，`--json` 的 `artifact.language.swift` 给完整结构，`check` 也通过 `check.language.swift` 报告同一结构。Swift 字符串模型使用 NUL 结尾 UTF-8（Swift 字面量与 `__swift5_reflstr` 都是 UTF-8 C 字符串）。Swift 调用约定、值类型布局、泛型 witness table 和 async 运行时语义不建模。
+
 ## 插件接口
 
 定义：[core/language.go](../core/language.go)、[loader/language/language.go](../loader/language/language.go)。
@@ -77,6 +83,7 @@ C 层始终以最低置信度命中，因此原生 `Inspect` 一定返回一个�
 - Rust：识别 v0（`_R`）与 legacy（`_ZN...17h...E`）；`Recover` 把符号表里的编码名改写为可读名，原始名保留在 `Symbol.Mangled`。剥离符号表的 Rust 产物没有名字可恢复，只保留 `.comment` 证据。
 - .NET：PE loader 在 `KindBytecode` 产物上放置只读 `.dotnet.meta` / `.dotnet.cli` 节；`dotnet` 层读取 COR20 头与 BSJB 元数据，报告 `CLR <runtime> / <metadata version>`、模块/程序集/类型/方法计数与限制，并为每个 IL 方法恢复 `Type::Method` 或 `Type::Method@0xRVA` 符号和 `Identity`。
 - Objective-C：识别 `__objc_*` 节或 Objective-C 运行时导入，读取 Mach-O 中的 ObjC 元数据，恢复类/元类/方法/属性/ivar/协议/category/selector 与方法符号；不覆盖平台 ABI。
+- Swift：识别 `__swift5_*`/`__swift_as_*` 节或 Swift mangled 符号，读取类型/字段/协议/遵从记录并反混淆常用符号；Swift 与 ObjC 混合镜像同时保留 ObjC 元数据。
 
 `Recover` 返回的符号按 `(名字, 地址)` 合并：
 

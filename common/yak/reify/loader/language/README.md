@@ -12,6 +12,7 @@ registers a file format; the container loader hands it an artifact.
 | `rust` | Rust | Detection, both Rust symbol manglings, string and plugin models. |
 | `golang` | Go | `pclntab` and `moduledata` parsing, function names, ABI facts. |
 | `objc` | Objective-C | `__objc_*` Mach-O metadata, class/method/selector/msgSend recovery, method symbols. |
+| `swift` | Swift | `__swift5_*` ABI metadata, types/fields/protocols/conformances, Swift symbol demangling. |
 
 ## References and provenance
 
