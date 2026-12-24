@@ -208,6 +208,20 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 			}
 			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
 		}
+		for pass := 0; pass < 8; pass++ {
+			edits := collectReadablePointerCastEdits(e, bodyText)
+			if len(edits) == 0 {
+				break
+			}
+			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
+		}
+		for pass := 0; pass < 8; pass++ {
+			edits := collectReadableCastEdits(e, bodyText)
+			if len(edits) == 0 {
+				break
+			}
+			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
+		}
 	}
 	e.out = savedOut
 	e.out.Grow(len(bodyText) + 16<<10)
@@ -970,6 +984,10 @@ func (e *ssaEmitter) header() {
 		e.out.WriteString("#ifndef __REIFY_READABLE_HELPERS_DEFINED\n#define __REIFY_READABLE_HELPERS_DEFINED\n")
 		e.out.WriteString("typedef void *__reify_alias_ptr __attribute__((__aligned__(1), __may_alias__));\n")
 		e.out.WriteString("#define __reify_byte_ptr(base) ((uint8_t *)(uintptr_t)(base))\n")
+		e.out.WriteString("#define __reify_ptr(value) ((void *)(uintptr_t)(value))\n")
+		e.out.WriteString("#define __reify_char_ptr(value) ((char *)(uintptr_t)(value))\n")
+		e.out.WriteString("#define __reify_ptr_bits(value) ((uint64_t)(uintptr_t)(value))\n")
+		e.out.WriteString("#define __reify_ptr_bits32(value) ((uint32_t)(uintptr_t)(value))\n")
 		e.out.WriteString("static inline __reify_alias_ptr __reify_ptr_load_raw(uintptr_t addr) { return *(const __reify_alias_ptr *)addr; }\n")
 		e.out.WriteString("#define __reify_ptr_load(addr) __reify_ptr_load_raw((uintptr_t)(addr))\n")
 		e.out.WriteString("static inline void __reify_ptr_store_raw(uintptr_t addr, __reify_alias_ptr value) { *(__reify_alias_ptr *)addr = value; }\n")
