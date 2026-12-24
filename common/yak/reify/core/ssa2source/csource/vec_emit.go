@@ -29,12 +29,14 @@ var vec128HelperDefs = map[string]string{
 	"__reify_v128_allones": `static inline __reify_v128_t __reify_v128_allones(void) {
     __reify_v128_t r; r.u64[0] = ~0ULL; r.u64[1] = ~0ULL; return r;
 }`,
-	"__reify_v128_load": `static inline __reify_v128_t __reify_v128_load(uintptr_t addr) {
+	"__reify_v128_load": `static inline __reify_v128_t __reify_v128_load_raw(uintptr_t addr) {
     __reify_v128_t r; memcpy(&r, (const void *)addr, 16); return r;
-}`,
-	"__reify_v128_store": `static inline void __reify_v128_store(uintptr_t addr, __reify_v128_t v) {
+}
+#define __reify_v128_load(addr) __reify_v128_load_raw((uintptr_t)(addr))`,
+	"__reify_v128_store": `static inline void __reify_v128_store_raw(uintptr_t addr, __reify_v128_t v) {
     memcpy((void *)addr, &v, 16);
-}`,
+}
+#define __reify_v128_store(addr, value) __reify_v128_store_raw((uintptr_t)(addr), (value))`,
 	"__reify_v128_from_u32": `static inline __reify_v128_t __reify_v128_from_u32(uint32_t x) {
     __reify_v128_t r = {{0}}; r.u32[0] = x; return r;
 }`,
@@ -422,26 +424,26 @@ func (e *ssaEmitter) vecAddrExpr(v ssa.Value, expr string) string {
 		info := e.analyze(v, 0)
 		if info.isAbsolute && info.absolute != 0 {
 			if blob, off, ok := e.data.ensure(info.absolute); ok {
-				return fmt.Sprintf("(uintptr_t)(%s)", e.data.pointerExpr(blob, off))
+				return e.data.pointerExpr(blob, off)
 			}
 		}
 		if !info.failed {
 			if info.base == "frame" && info.index == "" {
-				return fmt.Sprintf("(uintptr_t)(%s)", offsetExpression("(uintptr_t)(frame)", info.disp))
+				return offsetExpression("(frame)", info.disp)
 			}
 			if addr, ok := e.addressExpression(v, info); ok {
-				return fmt.Sprintf("(uintptr_t)(%s)", addr)
+				return addr
 			}
 		}
 		if c, ok := ssa.ToConstInst(v); ok {
 			if addr, ok := constAddress(c); ok && addr != 0 {
 				if blob, off, ok := e.data.ensure(addr); ok {
-					return fmt.Sprintf("(uintptr_t)(%s)", e.data.pointerExpr(blob, off))
+					return e.data.pointerExpr(blob, off)
 				}
 			}
 		}
 	}
-	return fmt.Sprintf("(uintptr_t)(%s)", expr)
+	return expr
 }
 
 func (e *ssaEmitter) emitVecCall(rawName string, args []string, argVals []ssa.Value) (string, bool) {
@@ -486,7 +488,7 @@ func (e *ssaEmitter) emitVecCall(rawName string, args []string, argVals []ssa.Va
 			if len(argVals) > 0 {
 				v = argVals[0]
 			}
-			return fmt.Sprintf("__reify_v128_load(%s)", e.vecAddrExpr(v, args[0])), true
+			return fmt.Sprintf("__reify_v128_load(%s)", wrapMacroArg(e.vecAddrExpr(v, args[0]))), true
 		}
 	case "__reify_v128_store":
 		if len(args) >= 2 {
@@ -494,7 +496,7 @@ func (e *ssaEmitter) emitVecCall(rawName string, args []string, argVals []ssa.Va
 			if len(argVals) > 0 {
 				v = argVals[0]
 			}
-			return fmt.Sprintf("__reify_v128_store(%s, %s)", e.vecAddrExpr(v, args[0]), vecArg(1)), true
+			return fmt.Sprintf("__reify_v128_store(%s, %s)", wrapMacroArg(e.vecAddrExpr(v, args[0])), vecArg(1)), true
 		}
 	case "__reify_v128_from_u32", "__reify_v128_splat_u32":
 		return fmt.Sprintf("%s(%s)", rawName, scalarArg(0, "uint32_t")), true
