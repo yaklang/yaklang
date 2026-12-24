@@ -406,13 +406,6 @@ func (c *converter) decideLoadForward(instruction core.Instruction, address core
 		if c.reusesLoadMarker(val) {
 			return loadDecision{Kind: loadReload, Reason: "load-marker-forward"}
 		}
-		if width > 0 && storedWidth > 0 && width != storedWidth {
-			// Keep the established 32-to-16 subword forwarding; other width
-			// changes require a fresh read of the requested width.
-			if !(storedWidth == 4 && width == 2 && byteOffset >= 0 && byteOffset < storedWidth) {
-				return loadDecision{Kind: loadReload, Reason: "width-mismatch"}
-			}
-		}
 		if width > 0 && storedWidth > 0 && width > storedWidth {
 			return loadDecision{Kind: loadReload, Reason: "narrow-write-wide-read"}
 		}

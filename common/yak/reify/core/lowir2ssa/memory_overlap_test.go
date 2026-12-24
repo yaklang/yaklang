@@ -39,18 +39,25 @@ block b1 @ 0x1000
 }
 
 func TestMemoryReloadWidth(t *testing.T) {
-	for _, widths := range [][2]string{{"i8", "i64"}, {"i64", "i8"}} {
-		t.Run(widths[0]+" to "+widths[1], func(t *testing.T) {
+	for _, tc := range []struct {
+		store, load string
+		forward     bool
+	}{
+		{"i8", "i64", false},
+		{"i64", "i8", true},
+	} {
+		t.Run(tc.store+" to "+tc.load, func(t *testing.T) {
 			text, _, _ := convertAndRender(t, x86Header+`function update @ 0x1000
 block b1 @ 0x1000
   0x1000  v1:ptr64 = read_register %rdi
-  0x1001  v2:`+widths[0]+` = constant 0x7
+  0x1001  v2:`+tc.store+` = constant 0x7
   0x1002  store v1, v2 [write_memory]
-  0x1003  v3:`+widths[1]+` = load v1 [read_memory]
+  0x1003  v3:`+tc.load+` = load v1 [read_memory]
   0x1004  return v3
 `)
-			if !strings.Contains(text, "ret <"+widths[1]+">") || strings.Contains(text, "ret <"+widths[1]+"> 7") {
-				t.Fatalf("load reused a different width:\n%s", text)
+			got := strings.Contains(text, "ret <"+tc.load+"> 7")
+			if !strings.Contains(text, "ret <"+tc.load+">") || got != tc.forward {
+				t.Fatalf("forward=%v load reused a different width:\n%s", tc.forward, text)
 			}
 		})
 	}
