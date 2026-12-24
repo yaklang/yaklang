@@ -101,6 +101,46 @@ func TestMITMFilterPortAndHostnameMatching(t *testing.T) {
 		require.False(t, filter.IsPassed("GET", "example.com", "https://example.com/", ""))
 	})
 
+	t.Run("port range with spaces and full-width separators", func(t *testing.T) {
+		for _, expr := range []string{"8000 - 9000", "8000 -9000", "8000- 9000", "\t8000\t-\t9000\t"} {
+			matcher := NewPortMatcher([]string{expr})
+			require.NotNil(t, matcher, expr)
+			require.True(t, matcher.Match(8000), expr)
+			require.True(t, matcher.Match(8500), expr)
+			require.True(t, matcher.Match(9000), expr)
+			require.False(t, matcher.Match(7999), expr)
+			require.False(t, matcher.Match(9001), expr)
+		}
+
+		filter := NewMITMFilter(&ypb.MITMFilterData{IncludePorts: []string{"8000 - 9000"}})
+		require.True(t, filter.IsPassed("GET", "example.com:8500", "http://example.com:8500/", ""))
+		require.False(t, filter.IsPassed("GET", "example.com:22", "http://example.com:22/", ""))
+
+		exclude := NewMITMFilter(&ypb.MITMFilterData{ExcludePorts: []string{"8000 - 9000"}})
+		require.False(t, exclude.IsPassed("GET", "example.com:8500", "http://example.com:8500/", ""))
+		require.True(t, exclude.IsPassed("GET", "example.com:443", "https://example.com/", ""))
+
+		multi := NewPortMatcher([]string{"80，443；8080 8443"})
+		require.NotNil(t, multi)
+		for _, port := range []int{80, 443, 8080, 8443} {
+			require.True(t, multi.Match(port), port)
+		}
+		require.False(t, multi.Match(8000))
+	})
+
+	t.Run("malformed range tokens never match all ports", func(t *testing.T) {
+		for _, expr := range []string{"-", "80-", "-80", "1-2-3", "8000 - - 9000"} {
+			require.Nil(t, NewPortMatcher([]string{expr}), expr)
+		}
+
+		// 合法端口旁混入非法 token 时，只保留合法端口，不产生全端口规则
+		matcher := NewPortMatcher([]string{"8000", "80-", "-", "-80"})
+		require.NotNil(t, matcher)
+		require.True(t, matcher.Match(8000))
+		require.False(t, matcher.Match(22))
+		require.False(t, matcher.Match(65000))
+	})
+
 	t.Run("invalid port expressions do not filter everything", func(t *testing.T) {
 		require.Nil(t, NewPortMatcher([]string{"not-a-port", "99999", "9000-8000"}))
 		filter := NewMITMFilter(&ypb.MITMFilterData{IncludePorts: []string{"invalid"}})
