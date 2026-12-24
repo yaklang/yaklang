@@ -630,3 +630,33 @@ func TestDeclaredIntegerArgumentKeepsItsWidth(t *testing.T) {
 		t.Fatalf("argument conversion must not narrow the other use:\n%s", text)
 	}
 }
+
+func TestEmitExternalCallTrimsCppRuntimeShimArgs(t *testing.T) {
+	e := &ssaEmitter{
+		p:            &platform{pointerSize: 8, bits: 64},
+		model:        &Model{Externs: map[string]*Function{}},
+		typedExterns: map[string]*Function{},
+		cNames:       map[string]string{},
+	}
+	got := e.emitExternalCall("_Znwm", []string{"0x18ULL", "0", "0", "0"}, []*CType{unsignedType(8), unsignedType(8), unsignedType(8), unsignedType(8)}, 0)
+	if strings.Contains(got, ",") {
+		t.Fatalf("alloc shim kept extra arguments: %s", got)
+	}
+	got = e.emitExternalCall("_ZdlPvm", []string{"0x18ULL", "0", "0", "0"}, []*CType{unsignedType(8), unsignedType(8), unsignedType(8), unsignedType(8)}, 0)
+	if strings.Count(got, ",") != 1 {
+		t.Fatalf("sized delete shim arg count wrong: %s", got)
+	}
+}
+
+func TestIsRenderedStringLiteral(t *testing.T) {
+	for _, text := range []string{`"hello"`, `("x")`, `  "a;b"  `} {
+		if !isRenderedStringLiteral(text) {
+			t.Fatalf("isRenderedStringLiteral(%q) = false", text)
+		}
+	}
+	for _, text := range []string{`v1`, `__reify_ptr("x")`, `"" + x`} {
+		if isRenderedStringLiteral(text) {
+			t.Fatalf("isRenderedStringLiteral(%q) = true", text)
+		}
+	}
+}
