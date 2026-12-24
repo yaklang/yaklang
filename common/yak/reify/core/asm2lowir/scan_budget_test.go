@@ -51,3 +51,25 @@ func TestTruncateBoundariesUnlimitedKeepsAll(t *testing.T) {
 	require.Equal(t, boundaries, kept)
 	require.Zero(t, truncated)
 }
+
+func TestTruncateBoundariesKeepsPrimaryBeforeScanSample(t *testing.T) {
+	boundaries := make([]core.FunctionBoundary, 0, 40)
+	for i := 0; i < 10; i++ {
+		boundaries = append(boundaries, core.FunctionBoundary{Address: uint64(0x1000 + i*0x80), Size: 0x40, Source: core.BoundaryFunctionStart})
+	}
+	// Interleave scan boundaries at the start so uniform sampling would drop
+	// metadata functions if they were merged.
+	for i := 0; i < 30; i++ {
+		boundaries = append(boundaries, core.FunctionBoundary{Address: uint64(0x3000 + i*0x40), Size: 0x20, Source: core.BoundaryScan})
+	}
+	kept, truncated := truncateBoundaries(boundaries, 15, 0)
+	require.Len(t, kept, 15)
+	require.Equal(t, 25, truncated)
+	primaryKept := 0
+	for _, b := range kept {
+		if b.Source == core.BoundaryFunctionStart {
+			primaryKept++
+		}
+	}
+	require.Equal(t, 10, primaryKept)
+}

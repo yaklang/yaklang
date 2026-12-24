@@ -780,6 +780,48 @@ func truncateBoundaries(boundaries []core.FunctionBoundary, maxFunctions int, ma
 			return kept, truncated
 		}
 	}
+	// Tail-scan boundaries are secondary evidence: when no call boundaries
+	// were split out and the metadata-backed boundaries fit the budget, keep
+	// them all and sample only the scan remainder.
+	if len(callBoundaries) == 0 && maxFunctions > 0 {
+		var scanBoundaries, metaBoundaries []core.FunctionBoundary
+		for _, boundary := range boundaries {
+			if boundary.Source == core.BoundaryScan {
+				scanBoundaries = append(scanBoundaries, boundary)
+			} else {
+				metaBoundaries = append(metaBoundaries, boundary)
+			}
+		}
+		if len(scanBoundaries) > 0 && len(metaBoundaries) > 0 && len(metaBoundaries) <= maxFunctions {
+			kept := make([]core.FunctionBoundary, 0, min(maxFunctions, len(boundaries)))
+			var bytes uint64
+			for _, boundary := range metaBoundaries {
+				if maxBytes > 0 && boundary.Size > maxBytes-bytes {
+					continue
+				}
+				kept = append(kept, boundary)
+				bytes += boundary.Size
+			}
+			remaining := maxFunctions - len(kept)
+			if remaining > len(scanBoundaries) {
+				remaining = len(scanBoundaries)
+			}
+			for i := 0; i < remaining; i++ {
+				index := i * len(scanBoundaries) / remaining
+				if index >= len(scanBoundaries) {
+					index = len(scanBoundaries) - 1
+				}
+				boundary := scanBoundaries[index]
+				if maxBytes > 0 && boundary.Size > maxBytes-bytes {
+					continue
+				}
+				kept = append(kept, boundary)
+				bytes += boundary.Size
+			}
+			sort.Slice(kept, func(i, j int) bool { return kept[i].Address < kept[j].Address })
+			return kept, len(boundaries) - len(kept)
+		}
+	}
 	// When metadata supplies only a handful of real functions and the tail
 	// scan supplies thousands, keep every metadata boundary and sample the
 	// scan remainder. Otherwise the uniform stride can skip an EH-frame entry.
