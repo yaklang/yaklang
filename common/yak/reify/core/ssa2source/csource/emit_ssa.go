@@ -926,6 +926,61 @@ var stdlibExterns = []struct{ name, decl string }{
 	{"atol", "long atol(const char *);"},
 	{"atoll", "long long atoll(const char *);"},
 	{"getenv", "char *getenv(const char *);"},
+	{"unlink", "int unlink(const char *);"},
+	{"__overflow", "int __overflow(FILE *, int);"},
+	{"__uflow", "int __uflow(FILE *);"},
+	{"__underflow", "int __underflow(FILE *);"},
+	{"clearerr_unlocked", "void clearerr_unlocked(FILE *);"},
+	{"fflush_unlocked", "int fflush_unlocked(FILE *);"},
+	{"fputs_unlocked", "int fputs_unlocked(const char *, FILE *);"},
+	{"fputc_unlocked", "int fputc_unlocked(int, FILE *);"},
+	{"fgetc_unlocked", "int fgetc_unlocked(FILE *);"},
+	{"putc_unlocked", "int putc_unlocked(int, FILE *);"},
+	{"getc_unlocked", "int getc_unlocked(FILE *);"},
+	{"fread_unlocked", "size_t fread_unlocked(void *, size_t, size_t, FILE *);"},
+	{"fwrite_unlocked", "size_t fwrite_unlocked(const void *, size_t, size_t, FILE *);"},
+	{"strchrnul", "char *strchrnul(const char *, int);"},
+	{"wcslen", "size_t wcslen(const wchar_t *);"},
+	{"wcscmp", "int wcscmp(const wchar_t *, const wchar_t *);"},
+	{"wcsncmp", "int wcsncmp(const wchar_t *, const wchar_t *, size_t);"},
+	{"wcscpy", "wchar_t *wcscpy(wchar_t *, const wchar_t *);"},
+	{"wcsncpy", "wchar_t *wcsncpy(wchar_t *, const wchar_t *, size_t);"},
+	{"wcscat", "wchar_t *wcscat(wchar_t *, const wchar_t *);"},
+	{"wcsncat", "wchar_t *wcsncat(wchar_t *, const wchar_t *, size_t);"},
+	{"wcschr", "wchar_t *wcschr(const wchar_t *, wchar_t);"},
+	{"wcsrchr", "wchar_t *wcsrchr(const wchar_t *, wchar_t);"},
+	{"wcsstr", "wchar_t *wcsstr(const wchar_t *, const wchar_t *);"},
+	{"wcscoll", "int wcscoll(const wchar_t *, const wchar_t *);"},
+	{"wcsxfrm", "size_t wcsxfrm(wchar_t *, const wchar_t *, size_t);"},
+	{"mbsinit", "int mbsinit(const void *);"},
+	{"mbsrtowcs", "size_t mbsrtowcs(wchar_t *, const char **, size_t, void *);"},
+	{"wcsrtombs", "size_t wcsrtombs(char *, const wchar_t **, size_t, void *);"},
+	{"__printf_chk", "int __printf_chk(int, const char *, ...);"},
+	{"__fprintf_chk", "int __fprintf_chk(FILE *, int, const char *, ...);"},
+	{"__sprintf_chk", "int __sprintf_chk(char *, int, size_t, const char *, ...);"},
+	{"__snprintf_chk", "int __snprintf_chk(char *, size_t, int, size_t, const char *, ...);"},
+	{"__vprintf_chk", "int __vprintf_chk(int, const char *, void *);"},
+	{"__vfprintf_chk", "int __vfprintf_chk(FILE *, int, const char *, void *);"},
+	{"__vsprintf_chk", "int __vsprintf_chk(char *, int, size_t, const char *, void *);"},
+	{"__vsnprintf_chk", "int __vsnprintf_chk(char *, size_t, int, size_t, const char *, void *);"},
+	{"__strcpy_chk", "char *__strcpy_chk(char *, const char *, size_t);"},
+	{"__strncpy_chk", "char *__strncpy_chk(char *, const char *, size_t, size_t);"},
+	{"__strcat_chk", "char *__strcat_chk(char *, const char *, size_t);"},
+	{"__strncat_chk", "char *__strncat_chk(char *, const char *, size_t, size_t);"},
+	{"__memcpy_chk", "void *__memcpy_chk(void *, const void *, size_t, size_t);"},
+	{"__memmove_chk", "void *__memmove_chk(void *, const void *, size_t, size_t);"},
+	{"__memset_chk", "void *__memset_chk(void *, int, size_t, size_t);"},
+	{"__isoc23_strtol", "long __isoc23_strtol(const char *, char **, int);"},
+	{"__isoc23_strtoul", "unsigned long __isoc23_strtoul(const char *, char **, int);"},
+	{"__isoc23_strtoll", "long long __isoc23_strtoll(const char *, char **, int);"},
+	{"__isoc23_strtoull", "unsigned long long __isoc23_strtoull(const char *, char **, int);"},
+	{"__isoc23_sscanf", "int __isoc23_sscanf(const char *, const char *, ...);"},
+	{"__isoc99_sscanf", "int __isoc99_sscanf(const char *, const char *, ...);"},
+	{"_stricmp", "int _stricmp(const char *, const char *);"},
+	{"strcpy_s", "int strcpy_s(char *, size_t, const char *);"},
+	{"strncpy_s", "int strncpy_s(char *, size_t, const char *, size_t);"},
+	{"__acrt_iob_func", "FILE *__acrt_iob_func(unsigned);"},
+	{"_Unwind_Resume", "void _Unwind_Resume(void *);"},
 	// Extension prototypes may be hidden by the target header's feature macros.
 	{"strdup", "char *strdup(const char *);"},
 	{"strndup", "char *strndup(const char *, size_t);"},
@@ -986,6 +1041,7 @@ func (e *ssaEmitter) header() {
 			continue
 		}
 		e.out.WriteString(entry.decl + "\n")
+		e.declaredExterns[entry.name] = true
 	}
 	e.out.WriteString("#include <string.h>\n")
 	if e.readableC {
@@ -2382,6 +2438,21 @@ func (e *ssaEmitter) isEntryMainFunction(function *ssa.Function) bool {
 	return fnName == e.entryMain || emitted == e.entryMain || emitted == wantPrefixed
 }
 
+// cppRuntimeShimArity returns the fixed parameter count of an emitted C++
+// runtime shim, or -1 when the shim keeps an empty unprototyped declarator.
+func cppRuntimeShimArity(name string) int {
+	switch name {
+	case "_Znwm", "_Znwj", "_Znam", "_Znaj",
+		"_ZdlPv", "_ZdaPv":
+		return 1
+	case "_ZdlPvm", "_ZdlPvj", "_ZdaPvm", "_ZdaPvj":
+		return 2
+	case "__cxa_pure_virtual":
+		return 0
+	}
+	return -1
+}
+
 func isCppRuntimeNoopShim(name string) bool {
 	switch name {
 	case "_Znwm", "_Znwj", "_Znam", "_Znaj",
@@ -3599,6 +3670,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	fmt.Fprintf(&e.out, "static %s %s(%s) {\n", CTypeName(ret), name, e.paramDecls(params))
 	frameStart := e.out.Len()
 	emittedDecl := false
+	frameDeclared := false
 	if e.frameSize > 0 {
 		frameArrName := fmt.Sprintf("__reify_frame_%d", e.frameID)
 		total := e.frameSize + e.frameAbove
@@ -3615,6 +3687,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 			fmt.Fprintf(&e.out, " } %s = {0};\n", e.frameStorage)
 			if usedFrame {
 				fmt.Fprintf(&e.out, "    uint8_t *frame = %s.bytes + %d;\n", e.frameStorage, e.frameSize)
+				frameDeclared = true
 			}
 			emittedDecl = true
 		} else if e.frameUsed && (usedFrame || usedArr) {
@@ -3626,14 +3699,36 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 				fmt.Fprintf(&e.out, "    if (%s != %s_fb) __reify_sp32 += %d;\n", frameArrName, frameArrName, aligned)
 				fmt.Fprintf(&e.out, "    memset(%s, 0, %d);\n", frameArrName, total)
 				fmt.Fprintf(&e.out, "    uint8_t *frame = %s + %d;\n", frameArrName, e.frameSize)
+				frameDeclared = true
 			} else if e.p != nil && e.p.bits == 64 && usedFrame {
 				fmt.Fprintf(&e.out, "    uint8_t *frame = (uint8_t[%d]){0} + %d;\n", total, e.frameSize)
+				frameDeclared = true
 			} else {
 				fmt.Fprintf(&e.out, "    uint8_t %s[%d] = {0};\n", frameArrName, total)
 				fmt.Fprintf(&e.out, "    uint8_t *frame = %s + %d;\n", frameArrName, e.frameSize)
+				frameDeclared = true
 			}
 			emittedDecl = true
 		}
+	}
+	if !frameDeclared && isUsedIdent("frame") {
+		total := e.frameSize + e.frameAbove
+		if total < 4096 {
+			total = 4096
+		}
+		if e.p != nil && e.p.bits == 32 && !e.noExterns {
+			frameArrName := fmt.Sprintf("__reify_frame_%d", e.frameID)
+			aligned := (total + 15) &^ 15
+			fmt.Fprintf(&e.out, "    __attribute__((cleanup(__reify_sp32_restore))) size_t __reify_sp_save_%d = __reify_sp32;\n", e.frameID)
+			fmt.Fprintf(&e.out, "    uint8_t %s_fb[%d];\n", frameArrName, total)
+			fmt.Fprintf(&e.out, "    uint8_t *%s = (__reify_sp32 + %d <= sizeof(__reify_stack32)) ? (__reify_stack32 + __reify_sp32) : %s_fb;\n", frameArrName, aligned, frameArrName)
+			fmt.Fprintf(&e.out, "    if (%s != %s_fb) __reify_sp32 += %d;\n", frameArrName, frameArrName, aligned)
+			fmt.Fprintf(&e.out, "    memset(%s, 0, %d);\n", frameArrName, total)
+			fmt.Fprintf(&e.out, "    uint8_t *frame = %s + %d;\n", frameArrName, e.frameSize)
+		} else {
+			fmt.Fprintf(&e.out, "    uint8_t *frame = (uint8_t[%d]){0} + %d;\n", total, e.frameSize)
+		}
+		emittedDecl = true
 	}
 	frameEnd := e.out.Len()
 	for _, local := range e.locals {
@@ -7108,7 +7203,11 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 		}
 	case "__reify_select":
 		if len(args) >= 3 {
-			if dt := e.cType(call.GetType()); dt != nil && dt.Kind != TypeVoid {
+			dt := e.materializedType(call.GetId())
+			if dt == nil {
+				dt = e.cType(call.GetType())
+			}
+			if dt != nil && dt.Kind != TypeVoid {
 				ct := CTypeName(dt)
 				if dt.Kind == TypePointer {
 					var from1, from2 *CType
@@ -7257,8 +7356,10 @@ func (e *ssaEmitter) emitExternalCall(rawName string, args []string, argTypes []
 	}
 	variadic := isVariadic(base) || isVariadic(name) || (description != nil && (description.Variadic || funcdefIsVariadic(rawName, base)))
 	var call *ssa.Call
-	if v, ok := e.fn.GetValueById(callID); ok {
-		call, _ = ssa.ToCall(v)
+	if e.fn != nil {
+		if v, ok := e.fn.GetValueById(callID); ok {
+			call, _ = ssa.ToCall(v)
+		}
 	}
 	var calleeFn *ssa.Function
 	if call != nil {
@@ -7275,6 +7376,14 @@ func (e *ssaEmitter) emitExternalCall(rawName string, args []string, argTypes []
 		args = e.callArguments(call, calleeFn, name, params, variadic, args, argTypes)
 	} else if variadic && len(args) > 0 {
 		args[0] = fmt.Sprintf("(char *)(uintptr_t)(%s)", args[0])
+	}
+	if shimArgs := cppRuntimeShimArity(lookup); shimArgs >= 0 && !variadic {
+		if len(args) > shimArgs {
+			args = args[:shimArgs]
+		}
+		for len(args) < shimArgs {
+			args = append(args, "0")
+		}
 	}
 	args = e.codeOnlyCallArgs(args)
 	callText := fmt.Sprintf("%s(%s)", name, strings.Join(args, ", "))
@@ -8419,6 +8528,7 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		return
 	}
 	if !aggregate && e.readableC && !swapBE && !e.isPointerOperand(effect.Value) &&
+		!isRenderedStringLiteral(value) &&
 		(width == 2 || width == 4 || width == 8) &&
 		(typ == nil || integerCType(typ)) && (targetType == nil || integerCType(targetType)) &&
 		(srcTyp == nil || integerCType(srcTyp)) {
@@ -8559,7 +8669,10 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 	if targetType == nil || targetType.Kind == TypeVoid {
 		targetType = typ
 	}
-	valIsPtr := (srcTyp != nil && srcTyp.Kind == TypePointer) || e.isPointerOperand(effect.Value)
+	valIsPtr := (srcTyp != nil && srcTyp.Kind == TypePointer) || e.isPointerOperand(effect.Value) || isRenderedStringLiteral(value)
+	if valIsPtr && (targetType == nil || targetType.Kind == TypeVoid) && effect.Width > 0 && effect.Width <= 64 {
+		targetType = unsignedType(int64(effect.Width / 8))
+	}
 	dstIsPtr := targetType != nil && targetType.Kind == TypePointer
 	dstIsInt := targetType != nil && (targetType.Kind == TypeInt || targetType.Kind == TypeUInt || targetType.Kind == TypeBool || targetType.Kind == TypeChar)
 	dstIs32StructPtr := e.p != nil && e.p.bits == 32 && dstIsPtr && (strings.Contains(target, "->") || strings.Contains(target, "."))
@@ -8599,7 +8712,13 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		return
 	}
 	if dstIsInt && valIsPtr {
-		if e.p != nil && e.p.bits == 64 && targetType.Bits == 64 {
+		if e.readableC {
+			macro := "__reify_ptr_bits"
+			if targetType.Bits <= 32 {
+				macro = "__reify_ptr_bits32"
+			}
+			fmt.Fprintf(&e.out, "    %s = %s(%s);\n", target, macro, wrapMacroArg(strings.TrimSpace(value)))
+		} else if e.p != nil && e.p.bits == 64 && targetType.Bits == 64 {
 			fmt.Fprintf(&e.out, "    %s = (%s)(%s);\n", target, CTypeName(targetType), value)
 		} else {
 			fmt.Fprintf(&e.out, "    %s = (%s)(uintptr_t)(%s);\n", target, CTypeName(targetType), value)
@@ -12008,6 +12127,11 @@ func (e *ssaEmitter) computePointerUsed32(function *ssa.Function) map[int64]bool
 		}
 	}
 	return used
+}
+
+func isRenderedStringLiteral(text string) bool {
+	s := stripOuterTextParens(strings.TrimSpace(text))
+	return len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"'
 }
 
 // isPointerValueText checks a rendered operand against the emitted pointer
