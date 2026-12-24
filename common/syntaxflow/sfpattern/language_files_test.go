@@ -26,6 +26,9 @@ func TestLanguageAllowsPath(t *testing.T) {
 	require.True(t, languageAllowsPath("ecmascript", "App.jsx"))
 	require.True(t, languageAllowsPath("go", "main.go"))
 	require.False(t, languageAllowsPath("golang", "main.c"))
+	require.True(t, languageAllowsPath("objective-c", "AppDelegate.m"))
+	require.True(t, languageAllowsPath("objc", "ViewController.h"))
+	require.False(t, languageAllowsPath("objective-c", "main.c"))
 
 	// Name-based languages have no extension to check.
 	require.True(t, languageAllowsPath("dockerfile", "Dockerfile"))
