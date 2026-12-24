@@ -2126,8 +2126,8 @@
   {
     "rule_id": "source-insecure-api-avoid-v-html",
     "rule_name": "检测到使用 v-html",
-    "hash": "029bf6ae24018a57abeb9edb23a445c6ba36b5e3b9b27b19c2bb71c1bd9142a4",
-    "version": "20261216.0001"
+    "hash": "ee5ae307b746b5d64748713cfbea049e41739cc9dc3eb011cadb193720d5c9b2",
+    "version": "20261224.0001"
   },
   {
     "rule_id": "source-insecure-api-debug-template-tag",
@@ -2294,8 +2294,8 @@
   {
     "rule_id": "source-secret-password-assignment",
     "rule_name": "检测硬编码密码赋值",
-    "hash": "a81b6f7c9f10900b458c76669d2a9d075f60b9a725d99f3f78061fccf452846e",
-    "version": "20261207.0001"
+    "hash": "9101b3a38325010586e3224f9e19218714c6114590418443889aae4f2adf3dce",
+    "version": "20261224.0001"
   },
   {
     "rule_id": "source-secret-stripe",
@@ -3938,8 +3938,8 @@
   {
     "rule_id": "source-java-ldap-anonymous",
     "rule_name": "源码匹配：检测 Java LDAP 匿名绑定",
-    "hash": "877f0b753d323e5f715a168b69626a349b0b177f21bd8b25261ddd726cbba8a4",
-    "version": "20261109.0001"
+    "hash": "7d12895be37e12c8ee128533cc4789707375bb4c7f9cfcb7932fcccd9d97781d",
+    "version": "20261224.0001"
   },
   {
     "rule_id": "source-java-plain-socket",
@@ -5564,8 +5564,8 @@
   {
     "rule_id": "ab4462ba-23fd-43f7-a719-33cfd80d5bac",
     "rule_name": "源码匹配：Java 越权：请求键直接返回记录",
-    "hash": "4728712118fe72635145ac58896b81bb143802ee899f131a525c12aa860470ab",
-    "version": "20261109.0001"
+    "hash": "853677111d3d399f1f6aeca69254f9295fa3dfc2d7923171d62de41a60f2f77b",
+    "version": "20261224.0001"
   },
   {
     "rule_id": "af8f2ca0-0cf3-418c-8bf6-d59a1c80e767",
@@ -5582,8 +5582,8 @@
   {
     "rule_id": "c5ac9430-7f7b-4ca3-9078-6d9f1c3de141",
     "rule_name": "源码匹配：Go 日志记录敏感信息",
-    "hash": "d5fe26bedf289ba83e6e9b5296cdad24dd03c5aad422b4a520c5228768fc2157",
-    "version": "20261109.0001"
+    "hash": "cbaa8f09da9674e9582757b3441738aee794177e51433536c148d3f9f59cd3e6",
+    "version": "20261224.0001"
   },
   {
     "rule_id": "cf914a21-475f-4840-98af-65d845cbdef9",
@@ -5942,14 +5942,14 @@
   {
     "rule_id": "source-unquoted-command-substitution-in-command-regexp",
     "rule_name": "检测到命令中未加引号的命令替换",
-    "hash": "8d38e5c5075fb09d18c6ca479bbc5d51ca68dce0d6e0085aeea39f9abb0f52f2",
-    "version": "20261216.0001"
+    "hash": "cd805955028748ce896ae87d17b250b96ec03b33cb8915175241a2e998581b62",
+    "version": "20261224.0001"
   },
   {
     "rule_id": "source-unquoted-variable-expansion-in-command-regexp",
     "rule_name": "检测到命令中未加引号的变量展开",
-    "hash": "47a99f3c1ebca7715a6856acefd77649a152a54f73014573e458f99322fce699",
-    "version": "20261216.0001"
+    "hash": "96f9c90f8fafd3f4c7cc7208c655978f2678c67fef38d6532691c57900bfc2f9",
+    "version": "20261224.0001"
   },
   {
     "rule_id": "source-c-alloca-overflow",
