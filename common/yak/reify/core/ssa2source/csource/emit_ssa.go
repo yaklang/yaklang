@@ -52,6 +52,10 @@ type RenderOptions struct {
 	// SkipSourceMap skips recording per-instruction byte ranges and building the
 	// SourceMap slice when the caller needs neither SourceMap nor LineAddresses.
 	SkipSourceMap bool
+	// ReadableC favors readable C over strict overlap-safe staging: naturally
+	// framed byte stores/loads use frame[disp] instead of memcpy temporaries.
+	// The --compilable CLI mode leaves this false.
+	ReadableC bool
 }
 
 // DataBlobOutput is one data section the rendered source refers to.
@@ -117,6 +121,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 	}
 	e.data.codeOnly = options.CodeOnly
 	e.noExterns = options.NoExterns
+	e.readableC = options.ReadableC
 	e.entryMain = options.EntryMain
 	e.skipSourceMap = options.SkipSourceMap && !options.LineAddresses
 	e.inlineDataLimit = options.InlineDataLimit
@@ -180,7 +185,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 	}
 	e.wrapper()
 	bodyText := e.out.String()
-	bodyText, e.sourceRanges = simplifyRenderedC(bodyText, e.sourceRanges, e.p.bits)
+	bodyText, e.sourceRanges = simplifyRenderedCWithReadable(bodyText, e.sourceRanges, e.p.bits, e.readableC)
 	e.out = savedOut
 	e.out.Grow(len(bodyText) + 16<<10)
 	// Decide after all data blobs (including late ensures) are known, before
@@ -196,7 +201,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 	}
 	e.header()
 	headerText := e.out.String()
-	headerText, _ = simplifyRenderedC(headerText, nil, e.p.bits)
+	headerText, _ = simplifyRenderedCWithReadable(headerText, nil, e.p.bits, e.readableC)
 	e.out.Reset()
 	e.out.WriteString(headerText)
 	headerLen := e.out.Len()
@@ -324,6 +329,7 @@ type ssaEmitter struct {
 
 	partial        bool
 	noExterns      bool
+	readableC      bool
 	entryMain      string
 	skipSourceMap  bool
 	memberDiags    map[string]bool
@@ -3459,6 +3465,10 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	}
 	e.initializedTemps = e.initializeTemps(rangeStart, object != "")
 	e.inlineFrameAddress(rangeStart)
+	if e.readableC {
+		e.editBody(rangeStart, tailBlockGotoEdits(e.body.String()))
+		e.stripUnusedLabels(rangeStart)
+	}
 	bodyText = e.body.String()
 	e.body.Reset()
 	e.out = savedOut
@@ -6309,8 +6319,24 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 				// (uint8_t *)+offset, which invokes strict pointer-overflow /
 				// null-pointer UB under -O1/-O2 whenever a void*-typed value
 				// holds an integer (e.g. LEA arithmetic like `len - 16` where
-				// len == 16 wraps through 0).
-				if e.p.bits == 32 && leftPtr && !rightPtr {
+				// len == 16 wraps through 0). Readable C mode prefers the
+				// byte-pointer form for readability; --compilable keeps the
+				// strict integer form.
+				readableHandled := false
+				if e.readableC && e.p != nil && e.p.bits == 64 {
+					readableLeftPtr := e.readableCPointer(left, leftText)
+					readableRightPtr := e.readableCPointer(right, rightText)
+					if readableLeftPtr && !readableRightPtr {
+						leftText = e.readableBytePointerOperand(left, leftText)
+						rightText = e.integerOperandText(right, rightText)
+						readableHandled = true
+					} else if readableRightPtr && !readableLeftPtr && binop.Op == ssa.OpAdd {
+						return fmt.Sprintf("(%s + %s)", e.readableBytePointerOperand(right, rightText), e.integerOperandText(left, leftText))
+					}
+				}
+				if readableHandled {
+					// kept the byte-pointer base and integer offset
+				} else if e.p.bits == 32 && leftPtr && !rightPtr {
 					leftText = fmt.Sprintf("((uintptr_t)(%s))", leftText)
 					rightText = fmt.Sprintf("((uintptr_t)(intptr_t)(int32_t)(%s))", rightText)
 				} else if e.p.bits == 32 && rightPtr && !leftPtr {
@@ -7606,6 +7632,7 @@ func (e *ssaEmitter) renderFunctionsParallel(ctx context.Context) error {
 				callReturns:          e.callReturns,
 				programEffectUsedIDs: e.programEffectUsedIDs,
 				noExterns:            e.noExterns,
+				readableC:            e.readableC,
 				entryMain:            e.entryMain,
 				skipSourceMap:        e.skipSourceMap,
 			}
@@ -7960,6 +7987,13 @@ func (e *ssaEmitter) loadText(info addressInfo, typ *CType, effect *ssamachine.E
 	}
 	targetType := e.lvalueType(info, typ)
 	from := targetType
+	if e.readableC && effect.Width == 8 && integerCType(declared) {
+		if ref, ok := e.frameByteRef(info); ok {
+			value = ref
+			from = &CType{Kind: TypeUInt, Bits: 8, Size: 1}
+			targetType = from
+		}
+	}
 	if info.isAbsolute && (targetType == nil || (targetType.Kind != TypeStruct && targetType.Kind != TypeArray)) {
 		if imported, ok := e.importSlotValue(info.absolute); ok {
 			value = imported
@@ -8042,6 +8076,15 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		}
 		targetType := e.lvalueType(info, typ)
 		from := targetType
+		directByte := false
+		if e.readableC && integerCType(e.valueType(effect.Result.GetId())) && (typ == nil || integerCType(typ)) {
+			if ref, scalarTyp, ok := e.readableFrameScalarRef(info, int64(effect.Width/8)); ok {
+				value = ref
+				from = scalarTyp
+				targetType = from
+				directByte = true
+			}
+		}
 		isImportedSlot := false
 		if info.isAbsolute && (targetType == nil || (targetType.Kind != TypeStruct && targetType.Kind != TypeArray)) {
 			if imported, ok := e.importSlotValue(info.absolute); ok {
@@ -8069,7 +8112,7 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 			(wantBytes == 2 || wantBytes == 4 || wantBytes == 8) &&
 			(resType == nil || (resType.Kind != TypeStruct && resType.Kind != TypeArray && resType.Kind != TypeVec128))
 		typedFrame := info.base == "frame" && e.frameStorage != "" && strings.HasPrefix(value, e.frameStorage+".")
-		if !typedFrame && (e.overlappingFrameOps[effect] || e.maybeUnalignedAccess(info, wantBytes)) {
+		if !directByte && !typedFrame && (e.overlappingFrameOps[effect] || e.maybeUnalignedAccess(info, wantBytes)) {
 			if rawPtr, ok := e.overlapAddressExpr(info, "const void *"); ok {
 				loadTyp := typ
 				if resType != nil && resType.Kind == TypeFloat {
@@ -8272,6 +8315,25 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		fmt.Fprintf(&e.out, "    { %s __reify_fv = (%s)(%s); memcpy((void *)&(%s), (const void *)&__reify_fv, %d); }\n",
 			CTypeName(typ), CTypeName(typ), value, target, typ.SizeBytes())
 		return
+	}
+	if !aggregate && e.readableC && !swapBE && !e.isPointerOperand(effect.Value) &&
+		(width == 2 || width == 4 || width == 8) &&
+		(typ == nil || integerCType(typ)) && (targetType == nil || integerCType(targetType)) &&
+		(srcTyp == nil || integerCType(srcTyp)) {
+		if ref, _, ok := e.readableFrameScalarRef(info, int64(width)); ok {
+			e.writeStatement(fmt.Sprintf("    %s = %s;", ref, value))
+			return
+		}
+	}
+	if !aggregate && effect.Width == 8 && !e.isPointerOperand(effect.Value) &&
+		(typ == nil || integerCType(typ)) && (targetType == nil || integerCType(targetType)) &&
+		(srcTyp == nil || integerCType(srcTyp)) {
+		if ref, ok := e.frameByteRef(info); ok {
+			byteTyp := &CType{Kind: TypeUInt, Bits: 8, Size: 1}
+			value := e.assignmentText(effect.Value, byteTyp)
+			e.writeStatement(fmt.Sprintf("    %s = %s;", ref, value))
+			return
+		}
 	}
 	if !aggregate && (e.overlappingFrameOps[effect] || e.maybeUnalignedAccess(info, int64(width))) {
 		if rawPtr, ok := e.overlapAddressExpr(info, "void *"); ok {
@@ -8619,6 +8681,72 @@ func (e *ssaEmitter) rawPointerAddressExpr(info addressInfo) (string, bool) {
 		expr = offsetExpression(expr, info.disp)
 	}
 	return expr, true
+}
+
+// readableCPointer reports whether the rendered operand is a declared C
+// pointer expression. SSA pointer inference can mark integer loop counters as
+// pointers, so only a pointer declaration or the frame array qualifies.
+func (e *ssaEmitter) readableCPointer(v ssa.Value, text string) bool {
+	_ = v
+	if e == nil || text == "" {
+		return false
+	}
+	if text == "frame" {
+		return true
+	}
+	if t := e.declNameTypes[text]; t != nil && pointerCType(t) {
+		return true
+	}
+	if e.frameStorage != "" && text == e.frameStorage {
+		return true
+	}
+	return false
+}
+
+// readableBytePointerOperand casts a pointer arithmetic base to byte
+// addressing only when its pointee is not already one byte wide.
+func (e *ssaEmitter) readableBytePointerOperand(v ssa.Value, text string) string {
+	if t := e.exprCType(v); t != nil && pointerCType(t) {
+		if t.Kind == TypePointer && t.Elem != nil && t.Elem.Kind == TypeVoid {
+			return text
+		}
+		if t.Kind == TypePointer && t.Elem != nil && t.Elem.SizeBytes() == 1 {
+			return text
+		}
+	}
+	return "((uint8_t *)(" + text + "))"
+}
+
+// frameByteRef renders a direct uint8_t lvalue for a frame-relative byte
+// access when readable mode can skip overlap-safe memcpy staging.
+func (e *ssaEmitter) frameByteRef(info addressInfo) (string, bool) {
+	if e == nil || !e.readableC || info.failed || info.base != "frame" || info.local != nil ||
+		info.isAbsolute || info.index != "" || info.stride != 0 {
+		return "", false
+	}
+	return fmt.Sprintf("frame[%d]", info.disp), true
+}
+
+// readableFrameScalarRef returns a direct naturally aligned scalar lvalue for
+// a frame access in readable mode. It never applies to big-endian targets.
+func (e *ssaEmitter) readableFrameScalarRef(info addressInfo, width int64) (string, *CType, bool) {
+	if e == nil || !e.readableC || e.isBigEndian() || info.failed || info.base != "frame" ||
+		info.local != nil || info.isAbsolute || info.index != "" || info.stride != 0 {
+		return "", nil, false
+	}
+	switch width {
+	case 1:
+		return fmt.Sprintf("frame[%d]", info.disp), &CType{Kind: TypeUInt, Bits: 8, Size: 1}, true
+	case 2, 4, 8:
+	default:
+		return "", nil, false
+	}
+	offset := e.frameSize + info.disp
+	if offset < 0 || offset%width != 0 {
+		return "", nil, false
+	}
+	typ := &CType{Kind: TypeUInt, Bits: width * 8, Size: width}
+	return fmt.Sprintf("*(%s *)(%s)", uintTypeName(width), offsetExpression("frame", info.disp)), typ, true
 }
 
 func (e *ssaEmitter) overlapAddressExpr(info addressInfo, targetType string) (string, bool) {

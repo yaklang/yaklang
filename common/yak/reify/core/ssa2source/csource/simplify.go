@@ -341,6 +341,21 @@ func maskRenderedC(text string, spans []codeSpan) string {
 }
 
 func simplifyRenderedC(text string, ranges []sourceRange, pointerBits int) (string, []sourceRange) {
+	return simplifyRenderedCWithReadable(text, ranges, pointerBits, true)
+}
+
+func simplifyRenderedCWithReadable(text string, ranges []sourceRange, pointerBits int, readable bool) (string, []sourceRange) {
+	for pass := 0; pass < 4; pass++ {
+		next, nextRanges := simplifyRenderedCPass(text, ranges, pointerBits, readable)
+		if next == text {
+			return text, ranges
+		}
+		text, ranges = next, nextRanges
+	}
+	return text, ranges
+}
+
+func simplifyRenderedCPass(text string, ranges []sourceRange, pointerBits int, readable bool) (string, []sourceRange) {
 	spans := codeSpans(text)
 	if len(spans) == 0 {
 		return text, ranges
@@ -368,9 +383,54 @@ func simplifyRenderedC(text string, ranges []sourceRange, pointerBits int) (stri
 	}
 	// Redundant repeated uintptr_t casts appear on both pointer widths.
 	edits = append(edits, collectNestedCastEdits(text, spans, "(uintptr_t)", "(uintptr_t)", "(uintptr_t)")...)
-	edits = append(edits, collectDeclCastEdits(text, masked, spans, pointerBits)...)
+	edits = append(edits, collectDeclCastEdits(text, masked, spans, pointerBits, readable)...)
 	edits = append(edits, collectSimpleCastEdits(text, masked, spans, pointerBits)...)
+	edits = append(edits, collectByteAssignCastEdits(text, masked, spans)...)
 	return applySimplifyEdits(text, ranges, edits)
+}
+
+var frameByteAssignPattern = regexp.MustCompile(`frame\[-?[0-9]+\]\s*=\s*`)
+
+// collectByteAssignCastEdits drops an explicit integer cast around the whole
+// right-hand side of a uint8_t frame byte store. Assignment to the byte
+// element performs the same modulo-256 conversion implicitly.
+func collectByteAssignCastEdits(text, masked string, spans []codeSpan) []textEdit {
+	var edits []textEdit
+	for _, loc := range frameByteAssignPattern.FindAllStringIndex(masked, -1) {
+		pos := cSkipSpaces(masked, loc[1], len(masked))
+		if pos >= len(masked) || masked[pos] != '(' {
+			continue
+		}
+		close := matchingParen(masked, pos)
+		if close <= pos || close >= len(masked) {
+			continue
+		}
+		token := strings.TrimSpace(masked[pos+1 : close])
+		if !cCastTypeToken(token) {
+			continue
+		}
+		target := compactCType(token)
+		if !integerCastTarget(target) || cFloatDecl(target) {
+			continue
+		}
+		op := cSkipSpaces(masked, close+1, len(masked))
+		if op >= len(masked) || masked[op] != '(' {
+			continue
+		}
+		opClose := matchingParen(masked, op)
+		if opClose <= op || opClose >= len(masked) {
+			continue
+		}
+		after := cSkipSpaces(masked, opClose+1, len(masked))
+		if after >= len(masked) || masked[after] != ';' {
+			continue
+		}
+		if !spanContains(spans, pos, opClose+1) {
+			continue
+		}
+		edits = append(edits, textEdit{start: pos, end: close + 1})
+	}
+	return edits
 }
 
 // cTypeDecls maps an identifier inside one rendered C function to its
@@ -380,13 +440,12 @@ type cTypeDecls map[string]string
 
 func compactCType(text string) string {
 	var b strings.Builder
-	for _, r := range text {
-		switch r {
-		case ' ', '\t', '\r', '\n':
+	for _, field := range strings.Fields(text) {
+		switch field {
+		case "const", "volatile", "restrict", "__restrict", "__restrict__":
 			continue
-		default:
-			b.WriteRune(r)
 		}
+		b.WriteString(field)
 	}
 	return b.String()
 }
@@ -449,6 +508,98 @@ func integerCastTarget(norm string) bool {
 		return norm != "void" && norm != "float" && norm != "double"
 	}
 	return strings.HasSuffix(norm, "_t")
+}
+
+func cIntegerBits(norm string) int {
+	switch strings.TrimSpace(norm) {
+	case "bool", "_Bool", "char", "signed char", "unsigned char", "int8_t", "uint8_t":
+		return 8
+	case "short", "unsigned short", "int16_t", "uint16_t":
+		return 16
+	case "int", "unsigned", "unsigned int", "int32_t", "uint32_t":
+		return 32
+	case "long long", "unsigned long long", "int64_t", "uint64_t", "intptr_t", "uintptr_t", "size_t", "ssize_t", "int64", "uint64":
+		return 64
+	}
+	return 0
+}
+
+func cFloatDecl(norm string) bool {
+	if strings.Contains(norm, "*") {
+		return false
+	}
+	if norm == "float" || norm == "double" || norm == "longdouble" || strings.HasPrefix(norm, "__fp") {
+		return true
+	}
+	return false
+}
+
+// cCastOperandIntegral conservatively checks that dropping an integer cast
+// around an integer cast of operand cannot cross a floating-point conversion
+// or a function call whose result type is unknown.
+func cCastOperandIntegral(masked string, pos, end int, decls cTypeDecls) bool {
+	pos = cSkipSpaces(masked, pos, end)
+	if pos >= end {
+		return false
+	}
+	if masked[pos] == '(' {
+		close := matchingParen(masked, pos)
+		if close > pos && close < end {
+			token := strings.TrimSpace(masked[pos+1 : close])
+			if cCastTypeToken(token) {
+				norm := compactCType(token)
+				if cFloatDecl(norm) {
+					return false
+				}
+				if integerCastTarget(norm) {
+					return true
+				}
+				if strings.HasPrefix(norm, "__reify_v128") || strings.Contains(norm, "struct") || strings.Contains(norm, "union") {
+					return false
+				}
+			}
+		}
+	}
+	limit := min(end, pos+1024)
+	depth := 0
+	for i := pos; i < limit; i++ {
+		ch := masked[i]
+		if ch == '(' {
+			depth++
+			continue
+		}
+		if ch == ')' {
+			if depth == 0 {
+				break
+			}
+			depth--
+			continue
+		}
+		if ch == ';' || ch == '{' || ch == '}' || (ch == ',' && depth == 0) {
+			break
+		}
+		if ch == '_' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' {
+			start := i
+			for i+1 < limit && (masked[i+1] == '_' || masked[i+1] >= 'a' && masked[i+1] <= 'z' || masked[i+1] >= 'A' && masked[i+1] <= 'Z' || masked[i+1] >= '0' && masked[i+1] <= '9') {
+				i++
+			}
+			name := masked[start : i+1]
+			if t, ok := decls[name]; ok {
+				if cFloatDecl(t) {
+					return false
+				}
+			} else if name == "float" || name == "double" {
+				return false
+			}
+			if name != "sizeof" {
+				j := cSkipSpaces(masked, i+1, limit)
+				if j < limit && masked[j] == '(' && !cTypeBuiltin[name] {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 func scalarCType(norm string) bool {
@@ -880,7 +1031,7 @@ func collectSimpleCastEdits(text, masked string, spans []codeSpan, pointerBits i
 // type and removes an intermediate 64-bit bridge around an operand already
 // known to be 64-bit or integer. It only rewrites identifiers inside rendered
 // function bodies on a 64-bit target.
-func collectDeclCastEdits(text, masked string, spans []codeSpan, pointerBits int) []textEdit {
+func collectDeclCastEdits(text, masked string, spans []codeSpan, pointerBits int, readable bool) []textEdit {
 	if pointerBits != 64 {
 		return nil
 	}
@@ -951,30 +1102,54 @@ func collectDeclCastEdits(text, masked string, spans []codeSpan, pointerBits int
 					}
 				}
 				// Chain: (outer)(bridge)(operand), possibly with grouping parens.
-				if masked[pos] != '(' {
+				innerPos := pos
+				innerClose := -1
+				innerTarget := ""
+				operandEnd := end
+				if masked[innerPos] == '(' {
+					if c := matchingParen(masked, innerPos); c > innerPos && c < end {
+						tok := strings.TrimSpace(masked[innerPos+1 : c])
+						if cCastTypeToken(tok) {
+							innerClose = c
+							innerTarget = compactCType(tok)
+						} else {
+							// (outer)((inner)(operand)) groups the whole operand.
+							cand := cSkipSpaces(masked, innerPos+1, c)
+							if cand < c && masked[cand] == '(' {
+								if cc := matchingParen(masked, cand); cc > cand && cc < c {
+									tok2 := strings.TrimSpace(masked[cand+1 : cc])
+									if cCastTypeToken(tok2) {
+										innerPos, innerClose, innerTarget = cand, cc, compactCType(tok2)
+										operandEnd = c
+									}
+								}
+							}
+						}
+					}
+				}
+				if innerClose < 0 || innerTarget == "" {
 					continue
 				}
-				innerClose := matchingParen(masked, pos)
-				if innerClose <= pos || innerClose >= end {
-					continue
-				}
-				innerToken := strings.TrimSpace(masked[pos+1 : innerClose])
-				if !cCastTypeToken(innerToken) {
-					continue
-				}
-				innerTarget := compactCType(innerToken)
 				if innerTarget == target {
 					edits = append(edits, textEdit{start: i, end: close + 1})
-					continue
-				}
-				if !wide64CType(innerTarget) {
 					continue
 				}
 				next := innerClose + 1
 				for next < end && (masked[next] == ' ' || masked[next] == '\t' || masked[next] == '\n' || masked[next] == '\r') {
 					next++
 				}
-				if next >= end {
+				if integerCastTarget(target) && integerCastTarget(innerTarget) {
+					outerBits := cIntegerBits(target)
+					innerBits := cIntegerBits(innerTarget)
+					if outerBits > 0 && innerBits >= outerBits && cCastOperandIntegral(masked, next, operandEnd, decls) {
+						edits = append(edits, textEdit{start: innerPos, end: innerClose + 1})
+						continue
+					}
+				}
+				if !wide64CType(innerTarget) {
+					continue
+				}
+				if next >= operandEnd {
 					continue
 				}
 				// An integer target keeps the explicit outer cast, so dropping
@@ -982,7 +1157,7 @@ func collectDeclCastEdits(text, masked string, spans []codeSpan, pointerBits int
 				// conversion. Low bits of the result are the same on a 64-bit
 				// target for every integer or pointer operand.
 				if integerCastTarget(target) {
-					edits = append(edits, textEdit{start: pos, end: innerClose + 1})
+					edits = append(edits, textEdit{start: innerPos, end: innerClose + 1})
 					continue
 				}
 				// A pointer cast around a zero or 64-bit-suffixed literal keeps its
@@ -1010,7 +1185,7 @@ func collectDeclCastEdits(text, masked string, spans []codeSpan, pointerBits int
 						literal := strings.TrimSpace(masked[litStart:litEnd])
 						if m := cIntLiteralPattern.FindStringSubmatch(literal); m != nil {
 							if cLiteralIsZero(m[1]) || cLiteralWide64Suffix(m[2]) {
-								edits = append(edits, textEdit{start: pos, end: innerClose + 1})
+								edits = append(edits, textEdit{start: innerPos, end: innerClose + 1})
 								continue
 							}
 						}
@@ -1052,16 +1227,166 @@ func collectDeclCastEdits(text, masked string, spans []codeSpan, pointerBits int
 				operandPtr := strings.Contains(declType, "*")
 				if operandPtr {
 					if outerWide || strings.Contains(target, "*") {
-						edits = append(edits, textEdit{start: pos, end: innerClose + 1})
+						edits = append(edits, textEdit{start: innerPos, end: innerClose + 1})
 					}
 				} else if !strings.Contains(target, "*") {
-					edits = append(edits, textEdit{start: pos, end: innerClose + 1})
+					edits = append(edits, textEdit{start: innerPos, end: innerClose + 1})
 				} else if wide64CType(declType) {
-					edits = append(edits, textEdit{start: pos, end: innerClose + 1})
+					edits = append(edits, textEdit{start: innerPos, end: innerClose + 1})
 				}
 			}
 		}
+		if readable {
+			edits = append(edits, collectIdentityUnsigned64CastEdits(text, masked, spans, decls, pointerBits, braceOpen+1, braceClose)...)
+		}
 		processBody(braceOpen+1, braceClose)
+	}
+	return edits
+}
+
+// unsigned64CType reports unsigned 64-bit C integer spellings whose values
+// and arithmetic are interchangeable on a 64-bit target.
+func unsigned64CType(norm string) bool {
+	if strings.Contains(norm, "*") {
+		return false
+	}
+	switch norm {
+	case "uint64_t", "uintptr_t", "size_t", "uint64", "ulong":
+		return true
+	}
+	return false
+}
+
+// unsigned64Expression conservatively proves that an integer expression is
+// evaluated at unsigned 64-bit width and has no pointer, call, comparison or
+// branch operator that depends on a narrower type.
+func unsigned64Expression(masked string, start, end int, decls cTypeDecls) bool {
+	saw64 := false
+	for i := start; i < end; {
+		ch := masked[i]
+		switch {
+		case ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '(' || ch == ')':
+			i++
+		case ch >= '0' && ch <= '9':
+			j := i
+			for j < end && (masked[j] >= '0' && masked[j] <= '9' || masked[j] >= 'a' && masked[j] <= 'f' || masked[j] >= 'A' && masked[j] <= 'F' || masked[j] == 'x' || masked[j] == 'X' || masked[j] == 'u' || masked[j] == 'U' || masked[j] == 'l' || masked[j] == 'L') {
+				j++
+			}
+			tok := masked[i:j]
+			if strings.Contains(tok, ".") {
+				return false
+			}
+			// A hex digit sequence is fine; a decimal exponent marker e/E
+			// would be a floating literal.
+			if cIntLiteralPattern.FindStringSubmatch(tok) == nil {
+				return false
+			}
+			if strings.ContainsAny(tok, "lL") {
+				saw64 = true
+			}
+			i = j
+		case ch == '_' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z':
+			j := i
+			for j < end && (masked[j] == '_' || masked[j] >= 'a' && masked[j] <= 'z' || masked[j] >= 'A' && masked[j] <= 'Z' || masked[j] >= '0' && masked[j] <= '9') {
+				j++
+			}
+			name := masked[i:j]
+			if cTypeBuiltin[name] || emptyCTypeAlias(name) {
+				return false
+			}
+			declType, ok := decls[name]
+			if !ok || !unsigned64CType(declType) {
+				return false
+			}
+			saw64 = true
+			i = j
+			if j < end && (masked[j] == ' ' || masked[j] == '\t') {
+				k := cSkipSpaces(masked, j, end)
+				if k < end && masked[k] == '(' {
+					return false
+				}
+			}
+		case ch == '+' || ch == '-' || ch == '*' || ch == '/' || ch == '%' || ch == '&' || ch == '|' || ch == '^' || ch == '~':
+			if i+1 < end && masked[i+1] == '=' {
+				return false
+			}
+			i++
+		case ch == '<' || ch == '>':
+			if i+1 < end && masked[i+1] == ch {
+				i += 2
+			} else {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return saw64
+}
+
+func emptyCTypeAlias(name string) bool {
+	switch name {
+	case "const", "volatile", "restrict", "sizeof", "return", "if", "else", "while", "for":
+		return true
+	}
+	return false
+}
+
+// collectIdentityUnsigned64CastEdits removes casts to uintptr_t/uint64_t when
+// their operand is already an unsigned 64-bit integer expression. It never
+// touches pointer expressions or narrower signed values.
+func collectIdentityUnsigned64CastEdits(text, masked string, spans []codeSpan, decls cTypeDecls, pointerBits, start, end int) []textEdit {
+	_ = text
+	if pointerBits != 64 || len(decls) == 0 {
+		return nil
+	}
+	var edits []textEdit
+	for i := start; i < end; i++ {
+		if masked[i] != '(' {
+			continue
+		}
+		close := matchingParen(masked, i)
+		if close <= i+1 || close >= end {
+			continue
+		}
+		token := strings.TrimSpace(masked[i+1 : close])
+		if !cCastTypeToken(token) {
+			continue
+		}
+		target := compactCType(token)
+		if target != "uintptr_t" && target != "uint64_t" {
+			continue
+		}
+		pos := close + 1
+		for pos < end && (masked[pos] == ' ' || masked[pos] == '\t' || masked[pos] == '\n' || masked[pos] == '\r') {
+			pos++
+		}
+		if pos >= end {
+			continue
+		}
+		opEnd := pos
+		if masked[pos] == '(' {
+			pc := matchingParen(masked, pos)
+			if pc <= pos || pc >= end {
+				continue
+			}
+			opEnd = pc + 1
+		} else {
+			for opEnd < end && (masked[opEnd] == '_' || masked[opEnd] >= 'a' && masked[opEnd] <= 'z' || masked[opEnd] >= 'A' && masked[opEnd] <= 'Z' || opEnd > pos && masked[opEnd] >= '0' && masked[opEnd] <= '9') {
+				opEnd++
+			}
+		}
+		if opEnd <= pos {
+			continue
+		}
+		if !unsigned64Expression(masked, pos, opEnd, decls) {
+			continue
+		}
+		if !spanContains(spans, i, close+1) {
+			continue
+		}
+		edits = append(edits, textEdit{start: i, end: close + 1})
+		i = close
 	}
 	return edits
 }

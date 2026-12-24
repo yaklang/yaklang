@@ -10,7 +10,7 @@ import (
 var (
 	labelLinePattern   = regexp.MustCompile(`^[ \t]*(L_[A-Za-z0-9_]+): ;[ \t]*\n`)
 	labelTargetPattern = regexp.MustCompile(`\bgoto (L_[A-Za-z0-9_]+);`)
-	tailLabelPattern   = regexp.MustCompile(`^(L_[A-Za-z0-9_]+): ;\n    (return(?: [^;\n]+)?;|goto (L_[A-Za-z0-9_]+);)\n`)
+	tailLabelPattern   = regexp.MustCompile(`^[ \t]*(L_[A-Za-z0-9_]+): ;[ \t]*\n[ \t]*(return(?: [^;\n]+)?;|goto (L_[A-Za-z0-9_]+);)\n`)
 )
 
 // labelJump recognizes the emitter's goto syntax, including inline jumps.
@@ -54,7 +54,7 @@ func tailReturnEdits(body string) []textEdit {
 	type tail struct {
 		start, end int
 		name, ret  string
-		used, keep bool
+		used       bool
 	}
 	matches := statementMatches(body, ": ;", tailLabelPattern)
 	tails := make([]tail, len(matches))
@@ -96,9 +96,7 @@ func tailReturnEdits(body string) []textEdit {
 		if t == nil || t.ret == "" {
 			continue
 		}
-		before := strings.TrimRight(body[:jump.start], " \t")
-		if (before != "" && !strings.HasSuffix(before, "\n")) || jump.end == len(body) || body[jump.end] != '\n' {
-			t.keep = true
+		if strings.Contains(t.ret, "\n") {
 			continue
 		}
 		t.used = true
@@ -108,7 +106,7 @@ func tailReturnEdits(body string) []textEdit {
 	// removes its jump, so do not emit a second edit inside that interval.
 	var edits []textEdit
 	for _, t := range tails {
-		if !t.used || t.keep {
+		if !t.used {
 			continue
 		}
 		for len(jumps) > 0 && jumps[0].start < t.start {
@@ -132,6 +130,139 @@ func tailReturnEdits(body string) []textEdit {
 		}
 	}
 	return append(edits, jumps...)
+}
+
+var labelLineOnlyPattern = regexp.MustCompile(`^[ \t]*(L_[A-Za-z0-9_]+): ;[ \t]*$`)
+
+type tailBlockInfo struct {
+	inline string
+	start  int
+	ok     bool
+}
+
+func simpleTailStatement(trimmed string) bool {
+	if trimmed == "" || !strings.HasSuffix(trimmed, ";") || strings.HasPrefix(trimmed, "return") && trimmed == "return;" || strings.HasPrefix(trimmed, "return ") {
+		return trimmed != "" && strings.HasSuffix(trimmed, ";")
+	}
+	for _, kw := range []string{"if ", "if(", "else ", "else\t", "else{", "else;", "for ", "for(", "while ", "while(", "do ", "do{", "switch ", "switch(", "case ", "default:", "goto ", "break;", "continue;", "struct ", "union ", "enum ", "typedef "} {
+		if strings.HasPrefix(trimmed, kw) {
+			return false
+		}
+	}
+	if trimmed == "{" || trimmed == "}" || strings.HasPrefix(trimmed, "}") || strings.HasSuffix(trimmed, "{") {
+		return false
+	}
+	// One-line block openers/closers that contain nested control flow.
+	if strings.Contains(trimmed, "} else") || strings.Contains(trimmed, "goto L_") {
+		return false
+	}
+	// Local declarations cannot be copied into an earlier statement list.
+	for _, decl := range []string{"uint8_t ", "uint16_t ", "uint32_t ", "uint64_t ", "int8_t ", "int16_t ", "int32_t ", "int64_t ", "uintptr_t ", "intptr_t ", "void *", "void  *", "struct ", "size_t ", "char *", "volatile "} {
+		if strings.HasPrefix(trimmed, decl) {
+			return false
+		}
+	}
+	// Braces must balance inside the one-line statement (compound literals are fine).
+	depth := 0
+	for i := 0; i < len(trimmed); i++ {
+		switch trimmed[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth < 0 {
+				return false
+			}
+		}
+	}
+	return depth == 0
+}
+
+// tailBlockGotoEdits inlines a forward jump to a small straight-line tail block
+// (up to three simple statements ending in return) as a braced compound
+// statement. Jumps are statements, so insertion stays on the same source line
+// and stripUnusedLabels removes the now-unreferenced labels.
+func tailBlockGotoEdits(body string) []textEdit {
+	if !strings.Contains(body, "goto L_") {
+		return nil
+	}
+	lines := strings.SplitAfter(body, "\n")
+	starts := make([]int, len(lines))
+	off := 0
+	for i, ln := range lines {
+		starts[i] = off
+		off += len(ln)
+	}
+	type lineRec struct {
+		start, textEnd int
+		line           string
+	}
+	recs := make([]lineRec, len(lines))
+	for i, ln := range lines {
+		trimmed := strings.TrimSuffix(ln, "\n")
+		recs[i] = lineRec{start: starts[i], textEnd: starts[i] + len(trimmed), line: strings.TrimSuffix(trimmed, "\r")}
+	}
+	labelIndex := make(map[string]int)
+	for i, rec := range recs {
+		m := labelLineOnlyPattern.FindStringSubmatch(rec.line)
+		if m != nil {
+			labelIndex[m[1]] = i
+		}
+	}
+	if len(labelIndex) == 0 {
+		return nil
+	}
+	cache := make(map[string]tailBlockInfo, len(labelIndex))
+	tailFor := func(name string) tailBlockInfo {
+		if info, ok := cache[name]; ok {
+			return info
+		}
+		li, ok := labelIndex[name]
+		if !ok {
+			cache[name] = tailBlockInfo{}
+			return tailBlockInfo{}
+		}
+		info := tailBlockInfo{start: recs[li].start}
+		var stmts []string
+		valid := false
+		for k := li + 1; k < len(recs) && len(stmts) < 3; k++ {
+			trimmed := strings.TrimSpace(recs[k].line)
+			if trimmed == "" {
+				continue
+			}
+			if labelLineOnlyPattern.MatchString(recs[k].line) {
+				continue
+			}
+			if !simpleTailStatement(trimmed) {
+				break
+			}
+			stmts = append(stmts, trimmed)
+			if strings.HasPrefix(trimmed, "return") {
+				valid = true
+				break
+			}
+		}
+		if valid && len(stmts) > 0 && strings.HasPrefix(stmts[len(stmts)-1], "return") {
+			if len(stmts) == 1 && !strings.Contains(stmts[0], "{") {
+				info.inline = stmts[0]
+			} else {
+				info.inline = "{ " + strings.Join(stmts, " ") + " }"
+			}
+			info.ok = true
+		}
+		cache[name] = info
+		return info
+	}
+	var edits []textEdit
+	var jump labelJump
+	for jump.next(body) {
+		info := tailFor(jump.name)
+		if !info.ok || info.start <= jump.start {
+			continue
+		}
+		edits = append(edits, textEdit{start: jump.start, end: jump.end, text: info.inline})
+	}
+	return edits
 }
 
 // precedingDeadReturn reports a return statement that cannot run because an
