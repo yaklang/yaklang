@@ -132,7 +132,10 @@ func TestLoadedAddressElementViews(t *testing.T) {
 	info := addressInfo{base: "v8", baseType: voidPointerCType(), disp: 16}
 	counts := map[string]*valueNameUse{"v8": {all: 2, writes: 1}}
 	for pass := 0; pass < 3; pass++ {
-		clear(e.elementUses)
+		if pass > 0 {
+			e.resetEmissionPass(0)
+			e.written[8] = "v8"
+		}
 		expr := e.memoryLvalue(info, word)
 		e.planDerefPointees(counts, nil)
 		if e.derefPointees["v8"] != "uint64_t" || pass > 0 && expr != "v8[2]" {
@@ -145,5 +148,39 @@ func TestLoadedAddressElementViews(t *testing.T) {
 	e.planDerefPointees(counts, nil)
 	if len(e.derefPointees) != 0 {
 		t.Fatal("mixed-width reads changed the address type")
+	}
+}
+
+func TestCursorViewLeavesSharedRecoveryIntact(t *testing.T) {
+	aggregate := &CType{Kind: TypePointer, Elem: &CType{Kind: TypeStruct, Name: "record"}}
+	model := &Model{Recovered: map[int64]*CType{7: aggregate, 8: aggregate}}
+	a, b := &ssaEmitter{model: model}, &ssaEmitter{model: model}
+	a.markByteCursor(7)
+	if a.recoveredType(7) != nil || a.recoveredType(8) != aggregate || b.recoveredType(7) != aggregate {
+		t.Fatal("a local byte cursor changed another value or renderer")
+	}
+}
+
+func TestOnlyActualDereferencesInferElementType(t *testing.T) {
+	for _, test := range []struct {
+		body string
+		raw  bool
+	}{
+		{"v1 = p0;\nif (v1 == 0) return;\nx = *v1;", false},
+		{"v1 = p0;\nmemcpy(&x, v1, 8);", true},
+	} {
+		e := &ssaEmitter{p: &platform{pointerSize: 8}, model: &Model{}, written: map[int64]string{1: "v1"},
+			declNameTypes: map[string]*CType{"v1": voidPointerCType()}, loadResultIDs: map[int64]bool{1: true}}
+		info := addressInfo{base: "v1", baseType: voidPointerCType()}
+		e.memoryLvalue(info, unsignedType(8))
+		if test.raw {
+			e.rawAddressExpr(info)
+		} else {
+			e.memoryLvalue(info, unsignedType(8))
+		}
+		e.planIntegerViews(test.body)
+		if e.derefPointees["v1"] != "" {
+			t.Fatalf("inferred an element type from %q", test.body)
+		}
 	}
 }

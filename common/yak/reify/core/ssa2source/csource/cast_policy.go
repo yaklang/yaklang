@@ -682,15 +682,6 @@ func (e *ssaEmitter) integerOperandText(value ssa.Value, text string) string {
 	return "(uint64_t)(" + inner + ")"
 }
 
-// pointerOperand reports that the operand is an SSA pointer.
-func (e *ssaEmitter) pointerOperand(id int64) bool {
-	if e == nil || e.fn == nil {
-		return false
-	}
-	value, _ := e.fn.GetValueById(id)
-	return value != nil && isPointerSSA(value.GetType())
-}
-
 // callReturnCType reports the return type of the callee as the emitted C
 // declares it. The SSA type of the call result can differ from it, for example
 // an integer carrier for a function whose signature returns a structure
@@ -930,30 +921,6 @@ func (e *ssaEmitter) pointerArithmeticText(text string) bool {
 // unlike uint8_t * it counts as a typed C type.
 func (e *ssaEmitter) bytePointerType() *CType {
 	return &CType{Kind: TypePointer, Elem: &CType{Kind: TypeChar, Bits: 8, Size: 1}, Size: e.p.pointerSize}
-}
-
-// bytePointerText renders a value that is added to a byte offset. LowIR adds
-// bytes, so a pointer operand becomes a uint8_t pointer; one that already is a
-// byte pointer keeps its spelling.
-func (e *ssaEmitter) bytePointerText(value ssa.Value, text string) string {
-	if typ := e.exprCType(value); typ != nil {
-		if isVoidPointerCType(typ) {
-			// void * arithmetic is byte arithmetic in the C dialects the
-			// generated file targets (gcc, clang); the pointer keeps its
-			// honest type and the offset needs no byte-pointer cast.
-			return text
-		}
-		if typ.Kind == TypePointer || typ.Kind == TypeArray {
-			elem := typ.Elem
-			if elem != nil && (elem.Kind == TypeChar || (elem.Kind == TypeUInt && elem.Bits <= 8)) {
-				return text
-			}
-		}
-	}
-	if strings.HasPrefix(text, "((uint8_t *)(") || strings.HasPrefix(text, "(uint8_t *)(") {
-		return text
-	}
-	return "((uint8_t *)(" + text + "))"
 }
 
 // derefText renders an lvalue of type pointee at address. The cast is written

@@ -10,7 +10,7 @@ import (
 // Only the two assignments may appear between the braces. In particular,
 // no jump target or instruction with a separate effect may disappear.
 var conditionalAssignment = regexp.MustCompile(
-	`(?m)^ +if (\(.+\)) \{\n +(v[0-9]+) = ([^;\n]+);\n +\} else \{\n +(v[0-9]+) = ([^;\n]+);\n +\}\n`)
+	`^ +if (\(.+\)) \{\n +(v[0-9]+) = ([^;\n]+);\n +\} else \{\n +(v[0-9]+) = ([^;\n]+);\n +\}\n`)
 
 // One operand must already have the destination type. The other must
 // convert to it in the conditional just as it did in the assignment.
@@ -71,7 +71,7 @@ func (e *ssaEmitter) canSelect(dst *CType, a, b string) bool {
 func (e *ssaEmitter) selectAssignments(firstRange int) {
 	body := e.body.String()
 	var edits []textEdit
-	for _, p := range conditionalAssignment.FindAllStringSubmatchIndex(body, -1) {
+	for _, p := range statementMatches(body, "if (", conditionalAssignment) {
 		name := body[p[4]:p[5]]
 		if name != body[p[8]:p[9]] || !e.canSelect(e.declNameTypes[name], body[p[6]:p[7]], body[p[10]:p[11]]) {
 			continue
@@ -93,7 +93,7 @@ func (e *ssaEmitter) selectAssignments(firstRange int) {
 // A top-level default selection can update a by-value parameter
 // directly. Without jumps it dominates subsequent uses. Require the
 // parameter to be private and its original value to be dead.
-var parameterDefault = regexp.MustCompile(`(?m)^    (v[0-9]+) = \((p[0-9]+) == 0\) \? (0x[0-9a-f]+ULL) : (p[0-9]+);\n`)
+var parameterDefault = regexp.MustCompile(`^    (v[0-9]+) = \((p[0-9]+) == 0\) \? (0x[0-9a-f]+ULL) : (p[0-9]+);\n`)
 var parameterUse = regexp.MustCompile(`\bp[0-9]+\b`)
 
 func (e *ssaEmitter) defaultParameters(firstRange int) {
@@ -101,7 +101,7 @@ func (e *ssaEmitter) defaultParameters(firstRange int) {
 	if e.model == nil || e.model.HasDWARF || !strings.Contains(body, " == 0) ? ") || strings.Contains(body, "goto ") {
 		return
 	}
-	matches := parameterDefault.FindAllStringSubmatchIndex(body, -1)
+	matches := statementMatches(body, " == 0) ? ", parameterDefault)
 	if len(matches) == 0 {
 		return
 	}

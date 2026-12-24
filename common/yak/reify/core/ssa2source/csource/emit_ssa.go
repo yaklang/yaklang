@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"math"
 	"math/big"
 	"math/bits"
@@ -155,7 +156,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 	var bodyBuf bytes.Buffer
 	savedOut := e.out
 	e.out = bodyBuf
-	if e.skipSourceMap && len(e.functions) >= 32 {
+	if e.skipSourceMap && len(e.functions) >= 32 && runtime.GOMAXPROCS(0) > 1 {
 		if err := e.renderFunctionsParallel(ctx); err != nil {
 			return nil, err
 		}
@@ -294,6 +295,7 @@ type ssaEmitter struct {
 	funcValByAddr      map[uint64]*ssa.Function
 	recoveredCache     map[recoveredLookup]int64
 	recoveredByID      map[int64]int64
+	byteCursors        map[int64]bool
 	analyzeCache       map[int64]cachedAnalyze
 	analyzeDepthCache  map[recoveredLookup]addressInfo
 	sigCache           map[int64]cachedSignature
@@ -349,32 +351,14 @@ type ssaEmitter struct {
 	dedupPairs     int
 	activeExpr     map[int64]int
 	resolving      map[int64]bool
-	blockNext      map[int64]int64
-	blockRefs      map[int64]bool
-	layout         []*flowBlock
-	// order is the block emission order used by the structured driver.
-	order []int64
-	// emitted marks the blocks the structured driver already wrote.
-	emitted map[int64]bool
-	// regions is the brace stack of the structured driver.
-	regions []*region
-	// runtimeLabels marks a block a goto written during emission names.
-	runtimeLabels map[int64]bool
-	// preds caches the predecessor lists the structured driver reads.
-	preds map[int64][]int64
-	// indent is the brace depth the next statement is written at.
-	indent int
-	// tailReturn marks a block the renderer folds into the jumps that reach
-	// it: the block holds nothing but a return.
-	tailReturn    map[int64]bool
-	referencedIDs map[int64]bool
-	frameUsed     bool
-	locals        []*ssaLocal
-	valueNames    map[int64]string
-	nameToID      map[string]int64
-	valCache      map[int64]ssa.Value
-	instCache     map[int64]ssa.Instruction
-	valueTypes    map[int64]*CType
+	referencedIDs  map[int64]bool
+	frameUsed      bool
+	locals         []*ssaLocal
+	valueNames     map[int64]string
+	nameToID       map[string]int64
+	valCache       map[int64]ssa.Value
+	instCache      map[int64]ssa.Instruction
+	valueTypes     map[int64]*CType
 	// Collect assignment targets while emitting the body once. SSA use lists
 	// do not include writes performed by an edge transfer or a memory effect.
 	written   map[int64]string
@@ -824,82 +808,6 @@ func (e *ssaEmitter) discoverTransitiveDataBlobs() {
 			break
 		}
 	}
-}
-
-// pruneDeadDeclarations drops a name nothing reads after aliasing and inlining
-// settled. Such a value still rendered a declaration, and a hoisted copy of it
-// would be a statement without a reader.
-func (e *ssaEmitter) pruneDeadDeclarations() {
-	aliasTarget := make(map[int64]bool, len(e.aliasIDs))
-	for _, target := range e.aliasIDs {
-		aliasTarget[e.resolveAlias(target)] = true
-	}
-	for id := range e.named {
-		if !e.named[id] || e.referencedIDs[id] || aliasTarget[id] || e.loadResultIDs[id] {
-			continue
-		}
-		value, ok := e.fn.GetValueById(id)
-		if !ok || value == nil {
-			continue
-		}
-		if len(value.GetUsers()) != 0 {
-			continue
-		}
-		if _, isCall := value.(*ssa.Call); isCall {
-			continue
-		}
-		e.named[id] = false
-	}
-}
-
-// needsPrototype reports that a selected function is called from a function
-// defined before it. A definition declares its own name, and a recursive call
-// inside the body is after the declarator, so no other prototype is needed.
-func (e *ssaEmitter) needsPrototype(target *ssa.Function) bool {
-	if target == nil {
-		return false
-	}
-	name := target.GetName()
-	for _, function := range e.functions {
-		if function == nil {
-			continue
-		}
-		if function.GetName() == name {
-			return false
-		}
-		if e.functionCallsName(function, name) {
-			return true
-		}
-	}
-	return false
-}
-
-// functionCallsName reports a direct call to the named selected function.
-func (e *ssaEmitter) functionCallsName(function *ssa.Function, name string) bool {
-	for _, blockID := range function.Blocks {
-		block, ok := function.GetBasicBlockByID(blockID)
-		if !ok || block == nil {
-			continue
-		}
-		for _, id := range block.Insts {
-			value, ok := function.GetValueById(id)
-			if !ok || value == nil {
-				continue
-			}
-			call, ok := ssa.ToCall(value)
-			if !ok || call == nil {
-				continue
-			}
-			callee, ok := call.GetValueById(call.Method)
-			if !ok || callee == nil {
-				continue
-			}
-			if callee.GetName() == name {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // stdlibExterns lists the libc entries the generated file may call. <stdlib.h>
@@ -1590,7 +1498,7 @@ func (e *ssaEmitter) ssaParams(function *ssa.Function) []*Local {
 			continue
 		}
 		typ := e.cType(value.GetType())
-		if recovered := e.model.Recovered[value.GetId()]; recovered != nil {
+		if recovered := e.recoveredType(value.GetId()); recovered != nil {
 			typ = recovered
 		} else if e.paramViews[id] {
 			typ = integerViewType()
@@ -3304,6 +3212,9 @@ func reuseMap[K comparable, V any](m map[K]V, hint int) map[K]V {
 
 func (e *ssaEmitter) function(function *ssa.Function) {
 	e.fn = function
+	e.byteCursors = nil
+	clear(e.elementUses)
+	e.frameAccesses = [len(frameViews)]bool{}
 	e.edgeTemps = e.edgeTemps[:0]
 	e.savedFrameSlot = false
 	e.recoveredCache = nil
@@ -3326,16 +3237,6 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.dedupPairs = 0
 	e.activeExpr = reuseMap(e.activeExpr, 0)
 	e.resolving = reuseMap(e.resolving, 0)
-	e.blockNext = nil
-	e.blockRefs = nil
-	e.layout = nil
-	e.order = nil
-	e.emitted = nil
-	e.regions = nil
-	e.runtimeLabels = nil
-	e.preds = nil
-	e.indent = 0
-	e.tailReturn = nil
 	e.referencedIDs = nil
 	e.frameUsed = false
 	e.valueNames = reuseMap(e.valueNames, 0)
@@ -3408,7 +3309,6 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.planPhiEdgeNames()
 	e.planTemporaryReuse()
 	e.planIndexCounters()
-	e.planBlockLayout()
 	e.planFrame()
 	if e.p != nil && e.p.bits == 32 {
 		e.frameStorage = ""
@@ -3427,12 +3327,13 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	// TypeCasts into e.valueNames; clear it so block emission never reads stale names.
 	e.clearAnalyzeCache()
 	e.planNumericTemporaries()
-	e.planDeclNameTypes()
+	declIDs := e.planDeclNameTypes()
 	if e.data != nil && e.data.codeOnly {
 		e.absoluteUses = make(map[absoluteAccess]int)
 	}
 	rangeStart := len(e.sourceRanges)
 	plannedPairs := e.dedupPairs
+	structurer := newCStructurer(e, function, rangeStart)
 	var bodyBuf bytes.Buffer
 	savedOut := e.out
 	e.out = bodyBuf
@@ -3445,18 +3346,22 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 			}
 			e.out.Grow(grow)
 		}
-		e.structureFunction(function, rangeStart)
+		structurer.emitFunction()
 		return e.out.String()
 	}
 	bodyText := renderBody()
 	for round := 0; round < 6; round++ {
 		before := e.viewCount()
-		beforeNames := e.derefSignature()
+		// planDerefPointees builds a new map each round. Compare its entries
+		// directly: equal counts alone can hide a change in assigned names.
+		beforeNames := e.derefPointees
 		e.planIntegerViews(bodyText)
-		if e.viewCount() == before && e.derefSignature() == beforeNames {
+		if e.viewCount() == before && maps.Equal(e.derefPointees, beforeNames) {
 			break
 		}
 		e.resetEmissionPass(rangeStart)
+		e.assignDeclNameTypes(declIDs)
+		structurer.resetEmission()
 		e.dedupPairs = plannedPairs
 		bodyText = renderBody()
 	}
@@ -4931,10 +4836,7 @@ func (e *ssaEmitter) valueType(id int64) *CType {
 		if typ := e.typeSlots[off]; typ != nil {
 			return typ
 		}
-		var typ *CType
-		if e.model != nil && e.model.Recovered != nil {
-			typ = e.model.Recovered[id]
-		}
+		typ := e.recoveredType(id)
 		if typ == nil {
 			if value, ok := e.getValue(id); ok && value != nil {
 				typ = e.cType(value.GetType())
@@ -4962,11 +4864,9 @@ func (e *ssaEmitter) valueType(id int64) *CType {
 	if typ, ok := e.valueTypes[id]; ok {
 		return typ
 	}
-	if e.model != nil && e.model.Recovered != nil {
-		if typ := e.model.Recovered[id]; typ != nil {
-			e.valueTypes[id] = typ
-			return typ
-		}
+	if typ := e.recoveredType(id); typ != nil {
+		e.valueTypes[id] = typ
+		return typ
 	}
 	var typ *CType
 	if value, ok := e.getValue(id); ok && value != nil {
@@ -5025,30 +4925,6 @@ func (e *ssaEmitter) assignmentName(id int64) string {
 	}
 	e.written[id] = name
 	return name
-}
-
-func (e *ssaEmitter) tailReturnText(block *ssa.BasicBlock) (string, bool) {
-	ret, ok := e.returnOnlyBlock(block)
-	if !ok {
-		return "", false
-	}
-	e.pendingSource = append(e.pendingSource, ret.GetId())
-	if e.signatureReturnVoid() {
-		return "return;", true
-	}
-	if len(ret.Results) == 0 {
-		return "return 0;", true
-	}
-	value, ok := e.fn.GetValueById(ret.Results[0])
-	if !ok || value == nil {
-		return "return 0;", true
-	}
-	retType, _, _ := e.signature(e.fn)
-	text := e.assignmentText(value, retType)
-	if retType.Kind == TypeStruct || retType.Kind == TypeArray {
-		return "return " + text + ";", true
-	}
-	return "return " + assignText(retType, e.exprCType(value), text) + ";", true
 }
 
 func (e *ssaEmitter) edgeCopyText(phiID int64, incoming ssa.Value) string {
@@ -5518,15 +5394,11 @@ func (e *ssaEmitter) uniqueLocal(name string) string {
 }
 
 func (e *ssaEmitter) block(block *ssa.BasicBlock) {
-	if e.tailReturn[block.GetId()] {
-		return
-	}
-	e.curBlock = block.GetId()
 	e.activeStorePlan = e.buildBlockStoreCoalescePlan(block)
 	defer func() { e.activeStorePlan = nil }()
-	if e.blockRefs[block.GetId()] {
-		e.writeStatement(fmt.Sprintf("L_%s: ;", sanitize(block.GetName())))
-	}
+	e.out.WriteString("L_")
+	e.out.WriteString(sanitize(block.GetName()))
+	e.out.WriteString(": ;\n")
 	// Emit block-less entry effects once at function entry, and emit each
 	// block's own unanchored effects strictly at the head of that block so a
 	// conditional store (`if (p) *p = v;`) is never hoisted past its guard.
@@ -5539,7 +5411,6 @@ func (e *ssaEmitter) block(block *ssa.BasicBlock) {
 	for _, effect := range e.blockStartEffects[block.GetId()] {
 		e.effect(effect)
 	}
-	e.emitEffects(block.GetId())
 	terminatedByBranchExit := false
 	for _, id := range block.Insts {
 		if e.ctx.Err() != nil {
@@ -5550,23 +5421,17 @@ func (e *ssaEmitter) block(block *ssa.BasicBlock) {
 			continue
 		}
 		e.lineNotes = e.lineNotes[:0]
-		if isTerminator(instruction) {
-			e.flushHoisted(block)
-		}
 		start := e.out.Len()
 		switch inst := instruction.(type) {
 		case *ssa.If:
 			e.emitEffects(id)
 			e.branch(block, inst)
-			terminatedByBranchExit = true
 		case *ssa.Jump:
 			e.emitEffects(id)
 			e.jump(block, inst)
-			terminatedByBranchExit = true
 		case *ssa.Switch:
 			e.emitEffects(id)
 			e.emitSwitch(block, inst)
-			terminatedByBranchExit = true
 		case *ssa.Return:
 			if terminatedByBranchExit {
 				e.flushLineNotes()
@@ -5574,7 +5439,6 @@ func (e *ssaEmitter) block(block *ssa.BasicBlock) {
 			}
 			e.emitEffects(id)
 			e.returnValue(inst)
-			terminatedByBranchExit = true
 		case ssa.Value:
 			e.emitValue(inst)
 			e.emitEffects(id)
@@ -5593,81 +5457,13 @@ func (e *ssaEmitter) block(block *ssa.BasicBlock) {
 		e.markSource(start, e.out.Len(), id)
 	}
 	if terminatedByBranchExit {
-		e.flushHoisted(block)
 		return
 	}
-	e.flushHoisted(block)
 	if e.signatureReturnVoid() {
 		e.out.WriteString("    return;\n")
 	} else {
 		e.out.WriteString("    return 0;\n")
 	}
-}
-
-func (e *ssaEmitter) pad() string {
-	if e.indent <= 0 {
-		return "    "
-	}
-	return strings.Repeat("    ", e.indent+1)
-}
-
-func (e *ssaEmitter) emitBlockContents(block *ssa.BasicBlock) ssa.Instruction {
-	if e.tailReturn[block.GetId()] {
-		return nil
-	}
-	e.curBlock = block.GetId()
-	if e.blockRefs[block.GetId()] || e.runtimeLabels[block.GetId()] {
-		e.writeStatement(fmt.Sprintf("L_%s: ;", sanitize(block.GetName())))
-	}
-	if !e.startEmitted {
-		for _, effect := range e.startEffect {
-			e.effect(effect)
-		}
-		e.startEmitted = true
-	}
-	copiedStore := e.emitEffects(block.GetId(), block.Insts)
-	var terminator ssa.Instruction
-	var foldedRemainder int64
-	for i, id := range block.Insts {
-		if e.ctx.Err() != nil {
-			return nil
-		}
-		instruction, ok := e.fn.GetInstructionById(id)
-		if !ok || instruction == nil {
-			continue
-		}
-		if panicInst, ok := instruction.(*ssa.Panic); ok {
-			info, _ := e.fn.GetValueById(panicInst.Info)
-			if c, ok := info.(*ssa.ConstInst); ok && c.GetRawValue() == "noreturn" {
-				e.flushHoisted(block)
-				e.writeStatement(e.pad() + "__builtin_unreachable();")
-				return nil
-			}
-		}
-		if isTerminator(instruction) {
-			terminator = instruction
-			e.flushHoisted(block)
-			continue
-		}
-		e.lineNotes = e.lineNotes[:0]
-		start := e.body.Len()
-		if value, ok := instruction.(ssa.Value); ok {
-			if id != foldedRemainder && e.emitValue(value) && i+1 < len(block.Insts) {
-				if quot, ok := value.(*ssa.BinOp); ok && quot.Op == ssa.OpDiv && e.pairedDeadRemainder(quot, block.Insts[i+1]) {
-					foldedRemainder = block.Insts[i+1]
-					e.pendingSource = append(e.pendingSource, foldedRemainder)
-				}
-			}
-			if id == copiedStore {
-				copiedStore = 0
-			} else if len(e.effects[id]) != 0 {
-				copiedStore = e.emitEffects(id, block.Insts[i+1:])
-			}
-		}
-		e.flushLineNotes()
-		e.markSource(start, e.body.Len(), id)
-	}
-	return terminator
 }
 
 // A single machine division produces both results. Once its quotient
@@ -5684,140 +5480,6 @@ func (e *ssaEmitter) pairedDeadRemainder(quot *ssa.BinOp, next int64) bool {
 	v, _ := e.fn.GetValueById(next)
 	rem, ok := ssa.ToBinOp(v)
 	return ok && rem.Op == ssa.OpMod && quot.X == rem.X && quot.Y == rem.Y
-}
-
-// planBlockLayout records the emission order and the blocks a goto targets.
-// A jump to the block emitted next is a fallthrough and needs no goto; a block
-// no goto names needs no label.
-func (e *ssaEmitter) planBlockLayout() {
-	e.blockNext = make(map[int64]int64, len(e.fn.Blocks))
-	e.blockRefs = make(map[int64]bool, len(e.fn.Blocks))
-	var previous int64
-	for _, blockID := range e.fn.Blocks {
-		block, ok := e.fn.GetBasicBlockByID(blockID)
-		if !ok || block == nil {
-			continue
-		}
-		if previous != 0 {
-			e.blockNext[previous] = blockID
-		}
-		previous = blockID
-	}
-	for _, blockID := range e.fn.Blocks {
-		block, ok := e.fn.GetBasicBlockByID(blockID)
-		if !ok || block == nil {
-			continue
-		}
-		for _, id := range block.Insts {
-			instruction, ok := e.fn.GetInstructionById(id)
-			if !ok || instruction == nil {
-				continue
-			}
-			switch typed := instruction.(type) {
-			case *ssa.If:
-				e.markEdge(blockID, typed.True)
-				e.markEdge(blockID, typed.False)
-			case *ssa.Jump:
-				e.markEdge(blockID, typed.To)
-			case *ssa.Switch:
-				for _, label := range typed.Label {
-					e.markEdge(blockID, label.Dest)
-				}
-				if typed.DefaultBlock != nil {
-					e.markEdge(blockID, typed.DefaultBlock.GetId())
-				}
-			}
-		}
-	}
-	e.planTailReturns()
-	e.layout = e.planRegion(e.planEmissionOrder(), 0)
-}
-
-// successorsInEmission lists successors in the order the branch prints them.
-func (e *ssaEmitter) successorsInEmission(block *ssa.BasicBlock) []int64 {
-	for _, id := range block.Insts {
-		instruction, ok := e.fn.GetInstructionById(id)
-		if !ok || instruction == nil {
-			continue
-		}
-		switch typed := instruction.(type) {
-		case *ssa.If:
-			return []int64{typed.False, typed.True}
-		case *ssa.Jump:
-			return []int64{typed.To}
-		case *ssa.Return:
-			return nil
-		}
-	}
-	return nil
-}
-
-// planTailReturns marks blocks that hold nothing but a return and no fallthrough.
-func (e *ssaEmitter) planTailReturns() {
-	e.tailReturn = make(map[int64]bool)
-	var work []int64
-	for _, id := range e.fn.Blocks {
-		if id == e.fn.Blocks[0] {
-			continue
-		}
-		if ret, ok := e.returnOnlyBlock(e.blocks[id]); ok && len(ret.Results) <= 1 {
-			e.tailReturn[id] = true
-			work = append(work, id)
-		}
-	}
-	// A join can forward its phi values through a silent jump to the
-	// return. Collect such paths backwards so a cycle cannot qualify.
-	for len(work) > 0 {
-		to := work[len(work)-1]
-		work = work[:len(work)-1]
-		for _, id := range e.predecessorsOf(to) {
-			if e.tailReturn[id] || id == e.fn.Blocks[0] {
-				continue
-			}
-			if jump, ok := e.silentTerminator(e.blocks[id]).(*ssa.Jump); ok && jump.To == to {
-				e.tailReturn[id] = true
-				work = append(work, id)
-			}
-		}
-	}
-}
-
-// markEdge records that a goto names the target, unless the target is the
-// block emitted next.
-func (e *ssaEmitter) markEdge(from, to int64) {
-	if to == 0 || e.blockNext[from] == to {
-		return
-	}
-	e.blockRefs[to] = true
-}
-
-// isFallthrough reports that the target is the block emitted right after from.
-func (e *ssaEmitter) isFallthrough(from, to *ssa.BasicBlock) bool {
-	if from == nil || to == nil {
-		return false
-	}
-	return e.blockNext[from.GetId()] == to.GetId()
-}
-
-func (e *ssaEmitter) edgeLinesFor(from, to int64) []string {
-	fromBlock, ok := e.fn.GetBasicBlockByID(from)
-	if !ok || fromBlock == nil {
-		return nil
-	}
-	toBlock, ok := e.fn.GetBasicBlockByID(to)
-	if !ok || toBlock == nil {
-		return nil
-	}
-	return e.edgeLines(fromBlock, toBlock)
-}
-
-// isTerminator reports an instruction that ends its block.
-func isTerminator(instruction ssa.Instruction) bool {
-	switch instruction.(type) {
-	case *ssa.If, *ssa.Jump, *ssa.Return:
-		return true
-	}
-	return false
 }
 
 // flushHoisted emits the computations value numbering moved into this block.
@@ -5889,7 +5551,7 @@ func (e *ssaEmitter) emitValue(value ssa.Value) bool {
 		// Keep the operation at its original site without creating a
 		// temporary for an unused quotient or remainder.
 		if expr := e.definitionText(value, e.valueType(id)); expr != "" {
-			e.writeStatement(e.pad() + "(void)(" + stripOuterParens(expr) + ");")
+			e.writeStatement("    (void)(" + stripOuterParens(expr) + ");")
 		}
 		return false
 	}
@@ -5988,36 +5650,11 @@ func (e *ssaEmitter) branch(block *ssa.BasicBlock, instruction *ssa.If) {
 		}
 		return
 	}
-	trueLines := e.edgeLines(block, trueBlock)
-	falseLines := e.edgeLines(block, falseBlock)
-	conditionText := e.expression(condition)
-	// An arm that only falls through is an empty branch. Invert the condition
-	// and keep the other arm alone instead of writing an empty pair of braces.
-	if len(trueLines) == 0 && len(falseLines) > 0 {
-		e.writeStatement("    if (!(" + conditionText + ")) {")
-		for _, line := range falseLines {
-			e.writeStatement(line)
-		}
-		e.writeStatement("    }")
-		return
-	}
-	if len(falseLines) == 0 {
-		e.writeStatement("    if (" + conditionText + ") {")
-		for _, line := range trueLines {
-			e.writeStatement(line)
-		}
-		e.writeStatement("    }")
-		return
-	}
-	e.writeStatement("    if (" + conditionText + ") {")
-	for _, line := range trueLines {
-		e.writeStatement(line)
-	}
-	e.writeStatement("    } else {")
-	for _, line := range falseLines {
-		e.writeStatement(line)
-	}
-	e.writeStatement("    }")
+	fmt.Fprintf(&e.out, "    if (%s) {\n", e.expression(condition))
+	e.edge(block, trueBlock)
+	e.out.WriteString("    } else {\n")
+	e.edge(block, falseBlock)
+	e.out.WriteString("    }\n")
 }
 
 func (e *ssaEmitter) jump(block *ssa.BasicBlock, instruction *ssa.Jump) {
@@ -6191,16 +5828,6 @@ func (e *ssaEmitter) edge(from, to *ssa.BasicBlock) {
 			e.out.WriteString("        }\n")
 		}
 	}
-	if e.tailReturn[to.GetId()] {
-		if text, ok := e.tailReturnText(to); ok {
-			e.writeStatement("        " + text)
-			return
-		}
-	}
-	if e.isFallthrough(from, to) {
-		// Falling out of the block reaches the same label.
-		return
-	}
 	e.writeStatement(fmt.Sprintf("        goto L_%s;", sanitize(to.GetName())))
 }
 
@@ -6220,29 +5847,6 @@ func selfCastText(text, name string) bool {
 		}
 		return true
 	}
-}
-
-// edgeLines renders one block transfer: the phi copies this path needs, then
-// the jump unless the target is the block emitted next.
-func (e *ssaEmitter) edgeCopies(from, to *ssa.BasicBlock) []string {
-	return e.edgeLines(from, to)
-}
-
-func (e *ssaEmitter) edgeLines(from, to *ssa.BasicBlock) []string {
-	saved := e.out
-	var buf bytes.Buffer
-	e.out = buf
-	e.edge(from, to)
-	rendered := e.out.String()
-	e.out = saved
-	if rendered == "" {
-		return nil
-	}
-	rendered = strings.TrimSuffix(rendered, "\n")
-	if rendered == "" {
-		return nil
-	}
-	return strings.Split(rendered, "\n")
 }
 
 func (e *ssaEmitter) returnValue(instruction *ssa.Return) {
@@ -7840,9 +7444,6 @@ func (e *ssaEmitter) renderFunctionsParallel(ctx context.Context) error {
 	if workers > 8 {
 		workers = 8
 	}
-	if workers < 2 {
-		workers = 2
-	}
 	if workers > n {
 		workers = n
 	}
@@ -7860,6 +7461,15 @@ func (e *ssaEmitter) renderFunctionsParallel(ctx context.Context) error {
 	syscallHelpers := make([]map[string]bool, n)
 	relocSymbols := make([]map[string]bool, n)
 
+	// Schedule the costliest functions first, but always merge their text
+	// and diagnostics in program order.
+	order := make([]int, n)
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(i, j int) bool {
+		return len(e.functions[order[i]].Blocks) > len(e.functions[order[j]].Blocks)
+	})
 	var nextIdx atomic.Int64
 	var wg sync.WaitGroup
 	wg.Add(workers)
@@ -7887,6 +7497,10 @@ func (e *ssaEmitter) renderFunctionsParallel(ctx context.Context) error {
 				p:                    e.p,
 				model:                e.model,
 				data:                 &dataView,
+				differenceBases:      e.differenceBases,
+				paramViews:           e.paramViews,
+				typedExterns:         e.typedExterns,
+				wordExterns:          e.wordExterns,
 				inlineDataLimit:      e.inlineDataLimit,
 				importNames:          impClone,
 				importKinds:          e.importKinds,
@@ -7901,6 +7515,7 @@ func (e *ssaEmitter) renderFunctionsParallel(ctx context.Context) error {
 				funcValByAddr:        e.funcValByAddr,
 				sigCache:             sigClone,
 				callParams:           e.callParams,
+				callReturns:          e.callReturns,
 				programEffectUsedIDs: e.programEffectUsedIDs,
 				noExterns:            e.noExterns,
 				entryMain:            e.entryMain,
@@ -7914,6 +7529,7 @@ func (e *ssaEmitter) renderFunctionsParallel(ctx context.Context) error {
 				if idx >= n {
 					return
 				}
+				idx = order[idx]
 				dataView.missed = false
 				worker.out.Reset()
 				worker.frameID = idx
@@ -8523,7 +8139,7 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 			value = saved
 		}
 		if text, ok := e.rawPointerStore(info, value, effect.Width); ok {
-			e.writeStatement(e.pad() + text)
+			e.writeStatement("    " + text)
 			return
 		}
 	}
@@ -8777,6 +8393,7 @@ func (e *ssaEmitter) rawAddressExpr(info addressInfo) (string, bool) {
 	if base == "" {
 		return "", false
 	}
+	e.noteRawAccess(base)
 	baseExpr := fmt.Sprintf("((uintptr_t)(%s))", base)
 	if e.p != nil && e.p.bits == 32 && !e.noExterns && base != "frame" && !strings.HasPrefix(base, "__reify_data_") {
 		baseExpr = fmt.Sprintf("__reify_p32((uintptr_t)(%s))", base)
@@ -9684,13 +9301,13 @@ func (e *ssaEmitter) recoveredID(value ssa.Value, depth int) int64 {
 		if prevVal <= -2 && depth >= int(-prevVal-2) {
 			return 0
 		}
-		if _, ok := e.model.Recovered[id]; ok {
+		if e.recoveredType(id) != nil {
 			e.recoveredDense[off] = id
 			return id
 		}
 		e.recoveredDense[off] = -1
 	} else {
-		if _, ok := e.model.Recovered[id]; ok {
+		if e.recoveredType(id) != nil {
 			return id
 		}
 		prevVal, hadPrev := e.recoveredByID[id]
@@ -9770,7 +9387,7 @@ func (e *ssaEmitter) recoveredTypeAt(info addressInfo) *CType {
 	if e.model == nil {
 		return nil
 	}
-	return e.model.Recovered[info.id]
+	return e.recoveredType(info.id)
 }
 
 func (e *ssaEmitter) withRecoveredType(info addressInfo, id int64) addressInfo {
@@ -9784,7 +9401,7 @@ func (e *ssaEmitter) withRecoveredType(info addressInfo, id int64) addressInfo {
 	if e.model == nil || e.model.Recovered == nil {
 		return info
 	}
-	if typ := e.model.Recovered[id]; typ != nil {
+	if typ := e.recoveredType(id); typ != nil {
 		info.baseType = typ
 	}
 	return info
@@ -12271,18 +11888,6 @@ func expressionTraps(value ssa.Value) bool {
 	return binop.Op == ssa.OpDiv || binop.Op == ssa.OpMod
 }
 
-// rawAddressInfo answers an address whose base is the value's own text, with an
-// optional scaled index. An inlined value spells its expression instead of a
-// temporary name.
-func (e *ssaEmitter) rawAddressInfo(value ssa.Value, index string, stride int64) addressInfo {
-	text := e.valueOrExprText(value)
-	if text == "" {
-		return addressInfo{failed: true}
-	}
-	info := addressInfo{raw: text, index: index, stride: stride}
-	return e.withRecoveredType(info, value.GetId())
-}
-
 // bytePointerBase renders base as a uint8_t pointer for a byte offset. A base
 // whose declaration is already a byte pointer keeps its spelling; one cast is
 // enough for any other pointer, and C builds a pointer from an integer with a
@@ -12303,66 +11908,6 @@ func (e *ssaEmitter) bytePointerBase(base string, baseType *CType) string {
 		}
 	}
 	return "((uint8_t *)(" + base + "))"
-}
-
-func (e *ssaEmitter) silentTerminator(block *ssa.BasicBlock) ssa.Instruction {
-	if block == nil || len(e.hoisted[block.GetId()]) != 0 || len(block.Insts) == 0 || len(e.effects[block.GetId()]) != 0 {
-		return nil
-	}
-	last := len(block.Insts) - 1
-	for i, id := range block.Insts {
-		instruction, ok := e.fn.GetInstructionById(id)
-		if !ok || instruction == nil {
-			return nil
-		}
-		if i == last {
-			return instruction
-		}
-		if e.writesMemory(id) {
-			return nil
-		}
-		for _, fx := range e.effects[id] {
-			if fx != nil && fx.Result != nil && !e.deadLoads[fx.Result.GetId()] && !e.inlineLoads[fx.Result.GetId()] {
-				return nil
-			}
-		}
-		if e.loadResultIDs[id] && !isUndefinedValue(instruction) {
-			return nil
-		}
-		if !e.silentValue(id) {
-			return nil
-		}
-		switch instruction.(type) {
-		case *ssa.BinOp, *ssa.UnOp, *ssa.TypeCast, *ssa.ConstInst, *ssa.Undefined,
-			*ssa.Parameter, *ssa.Phi, *ssa.Function, *ssa.ExternLib:
-		default:
-			return nil
-		}
-	}
-	return nil
-}
-
-func (e *ssaEmitter) silentValue(id int64) bool {
-	if e.aliasIDs[id] != 0 || e.inlineIDs[id] {
-		return true
-	}
-	return !e.named[id]
-}
-
-func isUndefinedValue(instruction ssa.Instruction) bool {
-	switch instruction.(type) {
-	case *ssa.Undefined:
-		return true
-	}
-	return false
-}
-
-// returnOnlyBlock reports a block whose only effect is its return. A return
-// can be preceded by the widening casts and literal loads LowIR inserts for
-// the ABI; they need no statement when the return folds into its predecessor.
-func (e *ssaEmitter) returnOnlyBlock(block *ssa.BasicBlock) (*ssa.Return, bool) {
-	ret, ok := e.silentTerminator(block).(*ssa.Return)
-	return ret, ok
 }
 
 // sameAddress compares the address expressions before propagating one across

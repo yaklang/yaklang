@@ -4,7 +4,6 @@ import (
 	"regexp"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/ssa"
@@ -12,10 +11,11 @@ import (
 
 // valueNameUse counts the occurrences of one value name in a rendered body.
 type valueNameUse struct {
-	all     int
-	integer int
-	pointer int
-	writes  int
+	all      int
+	integer  int
+	pointer  int
+	writes   int
+	compared bool
 }
 
 // valueNameScanner visits temporary and stack-slot names without collecting
@@ -51,21 +51,6 @@ func (s *valueNameScanner) next(text string) bool {
 		}
 	}
 	return false
-}
-
-// derefSignature spells the name-keyed vote. The names a pass hands out can
-// shift when a vote changes which values the body renders, so a stable count
-// alone does not mean the vote settled.
-func (e *ssaEmitter) derefSignature() string {
-	if len(e.derefPointees) == 0 {
-		return ""
-	}
-	names := make([]string, 0, len(e.derefPointees))
-	for name, pointee := range e.derefPointees {
-		names = append(names, name+"="+pointee)
-	}
-	sort.Strings(names)
-	return strings.Join(names, ",")
 }
 
 // viewCount reports how many declarations the votes have changed.
@@ -122,12 +107,15 @@ func (e *ssaEmitter) planIntegerViews(body string) {
 			count.integer++
 		case pointerCastAround(body, match.start, match.end):
 			count.pointer++
+		case strings.HasPrefix(body[match.end:], " == ") || strings.HasPrefix(body[match.end:], " != "):
+			// A direct comparison is not a dereference. A trial expression
+			// may have visited a memory operand more than once.
+			count.compared = true
 		case assignedAt(body, match.end):
 			count.writes++
 		}
 	}
-	for id := range e.written {
-		name := e.written[id]
+	for id, name := range e.written {
 		count := counts[name]
 		if count != nil && count.all == 2 && count.writes == 1 && count.integer <= 1 && !shared[name] {
 			e.planNarrowIntegerRead(id)
@@ -204,15 +192,42 @@ func (e *ssaEmitter) planDerefPointees(counts map[string]*valueNameUse, shared m
 			continue
 		}
 		count := counts[name]
-		if use.pointee == "" || count == nil || count.all-count.writes != use.count {
+		if use.pointee == "" || count == nil || count.compared || count.all-count.writes != use.count {
 			continue
 		}
 		decl := e.declNameTypes[name]
 		if decl != nil && decl.Kind == TypePointer && decl.Elem != nil && decl.Elem.Kind != TypeVoid {
 			continue
 		}
+		// A recovered field can supply a concrete pointer even when the
+		// register holding the load is still declared as void *.
+		if fx := e.loadResults[id]; fx != nil && fx.Address != nil {
+			info := e.analyze(fx.Address, 0)
+			if t := e.lvalueType(info, nil); t != nil && t.Kind == TypePointer && t.Elem != nil && t.Elem.Kind != TypeVoid {
+				continue
+			}
+		}
 		e.derefPointees[name] = use.pointee
 	}
+}
+
+// A cursor's inferred stride overrides aggregate recovery in this function
+// only. The model is shared by all renderers, including concurrent ones.
+func (e *ssaEmitter) markByteCursor(id int64) {
+	if e.model == nil || e.model.Recovered[id] == nil {
+		return
+	}
+	if e.byteCursors == nil {
+		e.byteCursors = make(map[int64]bool)
+	}
+	e.byteCursors[id] = true
+}
+
+func (e *ssaEmitter) recoveredType(id int64) *CType {
+	if e.model == nil || e.byteCursors[id] {
+		return nil
+	}
+	return e.model.Recovered[id]
 }
 
 // Repeated byte accesses through a loop cursor establish its stride.
@@ -244,18 +259,14 @@ func (e *ssaEmitter) planByteCursor(id int64, shared map[string]bool, pointee st
 	}
 	e.derefPointees[e.valueName(id)] = pointee
 	e.derefViews[id] = pointee
-	if e.model != nil && e.model.Recovered != nil {
-		delete(e.model.Recovered, id)
-	}
+	e.markByteCursor(id)
 	for _, name := range steps {
 		e.derefPointees[name] = pointee
 	}
 	for _, edge := range phi.Edge {
 		if op, ok := ssa.ToBinOp(e.instructionValue(edge)); ok && op.Op == ssa.OpAdd && op.X == id {
 			e.derefViews[edge] = pointee
-			if e.model != nil && e.model.Recovered != nil {
-				delete(e.model.Recovered, edge)
-			}
+			e.markByteCursor(edge)
 		}
 	}
 }
@@ -264,16 +275,16 @@ func (e *ssaEmitter) planByteCursor(id int64, shared map[string]bool, pointee st
 // a pointer does not need an integer declaration. The pointer type is what the
 // readers state, and an integer declaration would keep one cast per reader.
 func (e *ssaEmitter) planPointerViews(counts map[string]*valueNameUse, shared map[string]bool) {
-	for id := range e.written {
-		if shared[e.written[id]] {
+	for id, name := range e.written {
+		if shared[name] {
 			continue
 		}
-		if _, dereferenced := e.derefPointees[e.written[id]]; dereferenced {
+		if _, dereferenced := e.derefPointees[name]; dereferenced {
 			// The dereference states the pointee type; a void pointer would
 			// leave the access untyped.
 			continue
 		}
-		count := counts[e.written[id]]
+		count := counts[name]
 		if count == nil || count.pointer < 1 {
 			continue
 		}
@@ -324,7 +335,7 @@ var integerCastPattern = regexp.MustCompile(`\((?:u?int(?:8|16|32|64|128)_t)\)\(
 // integer cast: the reader converts the value to an integer, so the value can
 // carry that width itself.
 func integerCastBefore(body string, start int) bool {
-	if start <= 0 {
+	if start < len("(int8_t)(") || !strings.HasSuffix(body[:start], "_t)(") {
 		return false
 	}
 	from := start - 32
@@ -349,45 +360,6 @@ func derefViewType(pointee string) *CType {
 	return &CType{Kind: TypePointer, Bits: 64, Size: 8, Alias: pointee + " *"}
 }
 
-func parseValueID(name string) (int64, bool) {
-	if len(name) < 2 || name[0] != 'v' {
-		return 0, false
-	}
-	id, err := strconv.ParseInt(name[1:], 10, 64)
-	if err != nil {
-		return 0, false
-	}
-	return id, true
-}
-
-// emitBodyWithIntegerViews renders the body twice: the first pass records the
-// values only integers read, the second declares those values at that width.
-// The two passes are identical otherwise, and a function without such a value
-// rerenders the same text.
-func (e *ssaEmitter) emitBodyWithIntegerViews() {
-	if len(e.blocks) == 0 || e.integerViews == nil {
-		e.planDeclNameTypes()
-		e.emitStructuredBody()
-		return
-	}
-	firstRange := len(e.sourceRanges)
-	plannedPairs := e.dedupPairs
-	e.planDeclNameTypes()
-	e.emitStructuredBody()
-	for round := 0; round < 6; round++ {
-		before := e.viewCount()
-		beforeNames := e.derefSignature()
-		e.planIntegerViews(e.body.String())
-		if e.viewCount() == before && e.derefSignature() == beforeNames {
-			// The last pass already used every view the body reveals.
-			return
-		}
-		e.resetEmissionPass(firstRange)
-		e.dedupPairs = plannedPairs
-		e.emitStructuredBody()
-	}
-}
-
 // resetEmissionPass retires everything one body pass registers. The planning
 // tables stay: names, types, inlining and layouts are answers for the whole
 // function, not for one pass.
@@ -397,13 +369,14 @@ func (e *ssaEmitter) resetEmissionPass(sourceRanges int) {
 	// Cached names refer to assignments in the discarded body. Reusing
 	// one at its own definition would turn the assignment into x = x.
 	clear(e.cseValues)
-	e.written = make(map[int64]string)
-	e.indent = 0
+	// Both sides of the access count comparison must describe this pass.
+	// Discard reads from the previous body along with its assignments.
+	clear(e.elementUses)
+	clear(e.written)
 	e.lineNotes = nil
 	e.pendingSource = nil
 	e.startEmitted = false
 	e.edgeTemps = e.edgeTemps[:0]
-	e.planDeclNameTypes()
 	// Cached addresses include expression text from the old declarations.
 	e.resetAddrCache()
 	if len(e.sourceRanges) > sourceRanges {
@@ -419,7 +392,7 @@ func voidPointerCType() *CType {
 
 // planDeclNameTypes records one declaration per spelling. Parameters and
 // locals take precedence, then the lowest value ID owns a shared spelling.
-func (e *ssaEmitter) planDeclNameTypes() {
+func (e *ssaEmitter) planDeclNameTypes() []int64 {
 	// The plan already needs sorted IDs. Compact adjacent duplicates instead
 	// of building a second map for each rendering pass.
 	ids := make([]int64, 0, len(e.named)+len(e.valueNames))
@@ -442,6 +415,13 @@ func (e *ssaEmitter) planDeclNameTypes() {
 	}
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
+	e.assignDeclNameTypes(ids)
+	return ids
+}
+
+// Declaration owners and their order are fixed by SSA and coalescing.
+// Subsequent passes can change their types without sorting the IDs again.
+func (e *ssaEmitter) assignDeclNameTypes(ids []int64) {
 	e.declNameTypes = reuseMap(e.declNameTypes, len(ids)+len(e.params)+len(e.locals))
 	for _, param := range e.params {
 		if param != nil && param.Name != "" && param.Type != nil {

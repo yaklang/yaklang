@@ -6,9 +6,9 @@ import (
 	"strings"
 )
 
-var cellPointerCall = regexp.MustCompile(`(?m)^ +(v[0-9]+) = \((void) \*\)\(([a-zA-Z_][a-zA-Z_0-9]*)\(\)\);$`)
-var cellPointerSave = regexp.MustCompile(`(?m)^ +memcpy\(\(frame [+-] 0x[0-9a-f]+\), \(void \*\[\]\)\{ (v[0-9]+) \}, sizeof (v[0-9]+)\);$`)
-var cellPointerAccess = regexp.MustCompile(`(?m)^ +(v[0-9]+ = )?(\(\*\(\((u?int(?:8|16|32|64)_t) \*\)\((v[0-9]+)\)\)\))( = v[0-9]+)?;$`)
+var cellPointerCall = regexp.MustCompile(`(?m)\A +(v[0-9]+) = \((void) \*\)\(([a-zA-Z_][a-zA-Z_0-9]*)\(\)\);$`)
+var cellPointerSave = regexp.MustCompile(`(?m)\A +memcpy\(\(frame [+-] 0x[0-9a-f]+\), \(void \*\[\]\)\{ (v[0-9]+) \}, sizeof (v[0-9]+)\);$`)
+var cellPointerAccess = regexp.MustCompile(`(?m)\A +(v[0-9]+ = )?(\(\*\(\((u?int(?:8|16|32|64)_t) \*\)\((v[0-9]+)\)\)\))( = v[0-9]+)?;$`)
 
 // After coalescing, one register can denote multiple results of a
 // parameterless accessor. Infer a cell type only if all its named
@@ -30,7 +30,7 @@ func (e *ssaEmitter) recoverCellPointers(firstRange int) {
 	}
 	groups := make(map[string]*group)
 	owners := make(map[string]*group)
-	for _, m := range cellPointerCall.FindAllStringSubmatchIndex(body, -1) {
+	for _, m := range statementMatches(body, " = (void *)(", cellPointerCall) {
 		name, callee := body[m[2]:m[3]], body[m[6]:m[7]]
 		g := groups[callee]
 		if g == nil {
@@ -56,14 +56,15 @@ func (e *ssaEmitter) recoverCellPointers(firstRange int) {
 	// A snapshot mentions the same pointer twice. A copy to an
 	// arbitrary destination may escape and must count as another use.
 	snapshots := make(map[string]int)
-	for _, m := range cellPointerSave.FindAllStringSubmatch(body, -1) {
-		if m[1] == m[2] {
-			snapshots[m[1]]++
+	for _, m := range statementMatches(body, "memcpy((frame ", cellPointerSave) {
+		name := body[m[2]:m[3]]
+		if name == body[m[4]:m[5]] {
+			snapshots[name]++
 		}
 	}
 	writes := make(map[string]int)
 	reads := make(map[string]int)
-	for _, m := range cellPointerAccess.FindAllStringSubmatchIndex(body, -1) {
+	for _, m := range statementMatches(body, "(*((", cellPointerAccess) {
 		name, elem := body[m[8]:m[9]], body[m[6]:m[7]]
 		g := owners[name]
 		if g == nil {

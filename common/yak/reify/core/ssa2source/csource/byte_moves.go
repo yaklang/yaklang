@@ -73,7 +73,7 @@ func (e *ssaEmitter) emitByteMove(fx *ssamachine.Effect, info addressInfo) {
 		return
 	}
 	if fx.Bytes.Zero {
-		e.writeStatement(fmt.Sprintf("%smemset(%s, 0, %d);", e.pad(), address, width))
+		e.writeStatement(fmt.Sprintf("    memset(%s, 0, %d);", address, width))
 		return
 	}
 	name := e.byteNames[fx.Bytes]
@@ -84,5 +84,5 @@ func (e *ssaEmitter) emitByteMove(fx *ssamachine.Effect, info addressInfo) {
 	if fx.Kind == ssamachine.Load {
 		dst, src = src, dst
 	}
-	e.writeStatement(fmt.Sprintf("%smemcpy(%s, %s, %d);", e.pad(), dst, src, width))
+	e.writeStatement(fmt.Sprintf("    memcpy(%s, %s, %d);", dst, src, width))
 }

@@ -18,7 +18,7 @@ func (e *ssaEmitter) planParamViews() {
 		}
 		var addresses map[int64]bool
 		for _, id := range fn.Params {
-			if e.model.Recovered[id] != nil {
+			if e.recoveredType(id) != nil {
 				continue
 			}
 			param, _ := fn.GetValueById(id)

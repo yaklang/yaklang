@@ -8,10 +8,41 @@ import (
 // Label every block before rendering. A jump to a block that has already
 // been emitted needs its label just as much as a forward jump does.
 var (
-	labelLinePattern   = regexp.MustCompile(`(?m)^[ \t]*(L_[A-Za-z0-9_]+): ;[ \t]*\n`)
+	labelLinePattern   = regexp.MustCompile(`^[ \t]*(L_[A-Za-z0-9_]+): ;[ \t]*\n`)
 	labelTargetPattern = regexp.MustCompile(`\bgoto (L_[A-Za-z0-9_]+);`)
-	tailLabelPattern   = regexp.MustCompile(`(?m)^(L_[A-Za-z0-9_]+): ;\n    (return(?: [^;\n]+)?;|goto (L_[A-Za-z0-9_]+);)\n`)
+	tailLabelPattern   = regexp.MustCompile(`^(L_[A-Za-z0-9_]+): ;\n    (return(?: [^;\n]+)?;|goto (L_[A-Za-z0-9_]+);)\n`)
 )
+
+// labelJump recognizes the emitter's goto syntax, including inline jumps.
+// Keep the word boundary so "mygoto L_x;" does not keep L_x alive.
+type labelJump struct {
+	start, end int
+	name       string
+}
+
+func (j *labelJump) next(body string) bool {
+	for pos := j.end; pos < len(body); {
+		offset := strings.Index(body[pos:], "goto L_")
+		if offset < 0 {
+			return false
+		}
+		start := pos + offset
+		pos = start + len("goto L_")
+		if start > 0 && isIdentifierByte(body[start-1]) {
+			continue
+		}
+		end := pos
+		for end < len(body) && isIdentifierByte(body[end]) {
+			end++
+		}
+		if end > pos && end < len(body) && body[end] == ';' {
+			j.start, j.end = start, end+1
+			j.name = body[start+len("goto ") : end]
+			return true
+		}
+	}
+	return false
+}
 
 // Propagate returns backwards over labels whose sole statement is a jump.
 // Each label has at most one successor. Cycles never reach a return and
@@ -25,7 +56,7 @@ func tailReturnEdits(body string) []textEdit {
 		name, ret  string
 		used, keep bool
 	}
-	matches := tailLabelPattern.FindAllStringSubmatchIndex(body, -1)
+	matches := statementMatches(body, ": ;", tailLabelPattern)
 	tails := make([]tail, len(matches))
 	byName := make(map[string]*tail, len(matches))
 	var queue []*tail
@@ -59,18 +90,19 @@ func tailReturnEdits(body string) []textEdit {
 	// Replace only complete jump statements. An inline reference still
 	// needs the original label. Preserve the return text literally.
 	var jumps []textEdit
-	for _, m := range labelTargetPattern.FindAllStringSubmatchIndex(body, -1) {
-		t := byName[body[m[2]:m[3]]]
+	var jump labelJump
+	for jump.next(body) {
+		t := byName[jump.name]
 		if t == nil || t.ret == "" {
 			continue
 		}
-		before := strings.TrimRight(body[:m[0]], " \t")
-		if (before != "" && !strings.HasSuffix(before, "\n")) || m[1] == len(body) || body[m[1]] != '\n' {
+		before := strings.TrimRight(body[:jump.start], " \t")
+		if (before != "" && !strings.HasSuffix(before, "\n")) || jump.end == len(body) || body[jump.end] != '\n' {
 			t.keep = true
 			continue
 		}
 		t.used = true
-		jumps = append(jumps, textEdit{start: m[0], end: m[1], text: t.ret})
+		jumps = append(jumps, textEdit{start: jump.start, end: jump.end, text: t.ret})
 	}
 	// Merge the two ordered edit lists. Deleting a forwarding label also
 	// removes its jump, so do not emit a second edit inside that interval.
@@ -107,32 +139,15 @@ func tailReturnEdits(body string) []textEdit {
 func (e *ssaEmitter) stripUnusedLabels(firstRange int) {
 	body := e.body.String()
 	named := make(map[string]bool)
-	for _, match := range labelTargetPattern.FindAllStringSubmatch(body, -1) {
-		named[match[1]] = true
+	var jump labelJump
+	for jump.next(body) {
+		named[jump.name] = true
 	}
 	var edits []textEdit
-	for _, loc := range labelLinePattern.FindAllStringSubmatchIndex(body, -1) {
+	for _, loc := range statementMatches(body, ": ;", labelLinePattern) {
 		if !named[body[loc[2]:loc[3]]] {
 			edits = append(edits, textEdit{start: loc[0], end: loc[1]})
 		}
 	}
 	e.editBody(firstRange, edits)
-}
-
-// remapRemoved maps a byte offset of the old body onto the body with the
-// removed intervals cut out. An offset inside a removed interval lands on the
-// first byte that used to follow it.
-func remapRemoved(offset int, removals [][2]int) int {
-	shift := 0
-	for _, interval := range removals {
-		if offset >= interval[1] {
-			shift += interval[1] - interval[0]
-			continue
-		}
-		if offset > interval[0] {
-			return interval[0] - shift
-		}
-		break
-	}
-	return offset - shift
 }

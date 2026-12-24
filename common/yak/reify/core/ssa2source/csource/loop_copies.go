@@ -221,7 +221,7 @@ func (e *ssaEmitter) shareLoopSetup(firstRange int) {
 	}
 }
 
-var guardedStep = regexp.MustCompile(`(?m)^( +)(v[0-9]+) = \((v[0-9]+) ([-+]) 0x1ULL\);\n( +)if \(([^;\n]+)\) (?:goto L_[A-Za-z0-9_]+|break|continue);\n( +)(v[0-9]+) = (v[0-9]+);\n`)
+var guardedStep = regexp.MustCompile(`^( +)(v[0-9]+) = \((v[0-9]+) ([-+]) 0x1ULL\);\n( +)if \(([^;\n]+)\) (?:goto L_[A-Za-z0-9_]+|break|continue);\n( +)(v[0-9]+) = (v[0-9]+);\n`)
 
 // A branch may need the current index even though the next index was
 // already computed. Delay a private unsigned step until the fallthrough
@@ -231,7 +231,7 @@ func (e *ssaEmitter) guardedSteps(firstRange int) {
 	if e.model == nil || e.model.HasDWARF || !strings.Contains(body, " 0x1ULL);\n") {
 		return
 	}
-	matches := guardedStep.FindAllStringSubmatchIndex(body, -1)
+	matches := statementMatches(body, " 0x1ULL);", guardedStep)
 	if len(matches) == 0 {
 		return
 	}

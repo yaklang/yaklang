@@ -6,7 +6,7 @@ const maxGuardLine = 120
 
 // Only an exit without an else is a guard. Ignore wrapped expressions,
 // comments and labels; these need the original block for clarity.
-var shortExit = regexp.MustCompile(`(?m)^ *if (\(.+\)) \{\n +((?:return(?: [^;\n]+)?|goto L_[A-Za-z0-9_]+|break|continue);)\n +\}\n`)
+var shortExit = regexp.MustCompile(`^ *if (\(.+\)) \{\n +((?:return(?: [^;\n]+)?|goto L_[A-Za-z0-9_]+|break|continue);)\n +\}\n`)
 
 // Keep the two operands independently parenthesized. The right side
 // of || runs only after a false test, even for calls or comma expressions.
@@ -15,7 +15,7 @@ var commonExit = regexp.MustCompile(`^(?:return(?: [a-zA-Z0-9_]+)?|goto L_[A-Za-
 
 func (e *ssaEmitter) compactGuards(firstRange int) {
 	body := e.body.String()
-	guards := shortExit.FindAllStringSubmatchIndex(body, -1)
+	guards := statementMatches(body, "if (", shortExit)
 	type guard struct{ start, end, open, close, exit, stop int }
 	at := func(i int) guard {
 		m := guards[i]

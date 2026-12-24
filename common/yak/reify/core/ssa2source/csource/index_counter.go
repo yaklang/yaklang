@@ -144,7 +144,7 @@ func (e *ssaEmitter) planIndexOffset(counter, start int64) {
 		}
 		seen[id] = true
 		t := e.valueType(id)
-		if !counterType(t) || t.Alias != "" || t.SizeBytes() != 8 || e.aliasIDs[id] != 0 || e.paramNames[id] != "" || e.model.Recovered[id] != nil {
+		if !counterType(t) || t.Alias != "" || t.SizeBytes() != 8 || e.aliasIDs[id] != 0 || e.paramNames[id] != "" || e.recoveredType(id) != nil {
 			return
 		}
 		if phi, ok := ssa.ToPhi(e.instructionValue(id)); ok {

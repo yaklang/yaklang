@@ -50,7 +50,7 @@ func (e *ssaEmitter) descriptorResults() {
 			continue
 		}
 		f, _ := call.GetValueById(call.Method)
-		if _, ok := f.(*ssa.Function); !ok || e.model.Recovered[id] != nil {
+		if _, ok := f.(*ssa.Function); !ok || e.recoveredType(id) != nil {
 			continue
 		}
 		switch f.GetName() {

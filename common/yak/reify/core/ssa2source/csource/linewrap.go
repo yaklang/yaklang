@@ -121,10 +121,3 @@ func isSelfAssignment(text string) bool {
 	return strings.TrimSpace(line[:equal]) == strings.TrimSpace(line[equal+3:]) &&
 		validIdentifier(strings.TrimSpace(line[:equal]))
 }
-
-func writeWrapped(out *strings.Builder, text string) {
-	for _, line := range wrapStatement(text) {
-		out.WriteString(line)
-		out.WriteByte('\n')
-	}
-}
