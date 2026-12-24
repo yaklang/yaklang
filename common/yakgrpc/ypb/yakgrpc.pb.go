@@ -56983,12 +56983,16 @@ type MITMRequest struct {
 	// hijack filter
 	HijackFilterData   *MITMFilterData `protobuf:"bytes,65,opt,name=HijackFilterData,proto3" json:"HijackFilterData,omitempty"`
 	UpdateHijackFilter bool            `protobuf:"varint,66,opt,name=updateHijackFilter,proto3" json:"updateHijackFilter,omitempty"`
-	// disable built-in TrafficGuard sensitive-info scanning
+	// disable built-in TrafficGuard sensitive-info scanning.
+	// The first request sets the startup value; later stream messages can
+	// hot-update it by setting UpdateDisableTrafficGuard = true.
 	DisableTrafficGuard bool `protobuf:"varint,69,opt,name=DisableTrafficGuard,proto3" json:"DisableTrafficGuard,omitempty"`
 	// Startup limits for this MITM session.
 	ConnectionLimits *MITMConnectionLimits `protobuf:"bytes,70,opt,name=ConnectionLimits,proto3" json:"ConnectionLimits,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Runtime update trigger for DisableTrafficGuard on the MITM stream.
+	UpdateDisableTrafficGuard bool `protobuf:"varint,71,opt,name=UpdateDisableTrafficGuard,proto3" json:"UpdateDisableTrafficGuard,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *MITMRequest) Reset() {
@@ -57453,6 +57457,13 @@ func (x *MITMRequest) GetConnectionLimits() *MITMConnectionLimits {
 		return x.ConnectionLimits
 	}
 	return nil
+}
+
+func (x *MITMRequest) GetUpdateDisableTrafficGuard() bool {
+	if x != nil {
+		return x.UpdateDisableTrafficGuard
+	}
+	return false
 }
 
 type FilterDataItem struct {
@@ -74005,7 +74016,9 @@ type MITMV2Request struct {
 	// When non-empty, the server will listen on Port (primary) and all ExtraPorts.
 	// All ports share the same MITM server instance and configuration.
 	ExtraPorts []uint32 `protobuf:"varint,57,rep,packed,name=ExtraPorts,proto3" json:"ExtraPorts,omitempty"`
-	// disable built-in TrafficGuard sensitive-info scanning
+	// disable built-in TrafficGuard sensitive-info scanning.
+	// The first request sets the startup value; later stream messages can
+	// hot-update it by setting UpdateDisableTrafficGuard = true.
 	DisableTrafficGuard bool `protobuf:"varint,58,opt,name=DisableTrafficGuard,proto3" json:"DisableTrafficGuard,omitempty"`
 	// Opt in to the compromised eMudhra CA for TLS trust testing. Default: false.
 	UseEMudhra bool `protobuf:"varint,59,opt,name=UseEMudhra,proto3" json:"UseEMudhra,omitempty"`
@@ -74014,9 +74027,11 @@ type MITMV2Request struct {
 	// CVE-2026-114015 "boringfail": serve a malformed leaf certificate followed by
 	// the genuine upstream certificate chain. This intentionally breaks certificate
 	// validation for non-vulnerable clients and does not affect HTTP/3.
-	BoringFail    bool `protobuf:"varint,61,opt,name=BoringFail,proto3" json:"BoringFail,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	BoringFail bool `protobuf:"varint,61,opt,name=BoringFail,proto3" json:"BoringFail,omitempty"`
+	// Runtime update trigger for DisableTrafficGuard on the MITMV2 stream.
+	UpdateDisableTrafficGuard bool `protobuf:"varint,62,opt,name=UpdateDisableTrafficGuard,proto3" json:"UpdateDisableTrafficGuard,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *MITMV2Request) Reset() {
@@ -74472,6 +74487,13 @@ func (x *MITMV2Request) GetConnectionLimits() *MITMConnectionLimits {
 func (x *MITMV2Request) GetBoringFail() bool {
 	if x != nil {
 		return x.BoringFail
+	}
+	return false
+}
+
+func (x *MITMV2Request) GetUpdateDisableTrafficGuard() bool {
+	if x != nil {
+		return x.UpdateDisableTrafficGuard
 	}
 	return false
 }
@@ -91260,7 +91282,7 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\n" +
 	"FilterData\x18\x01 \x01(\v2\x13.ypb.MITMFilterDataR\n" +
 	"FilterData\"\x17\n" +
-	"\x15SetMITMFilterResponse\"\xaa\x14\n" +
+	"\x15SetMITMFilterResponse\"\xe8\x14\n" +
 	"\vMITMRequest\x12\x18\n" +
 	"\arequest\x18\x01 \x01(\fR\arequest\x12\x1a\n" +
 	"\bresponse\x18o \x01(\fR\bresponse\x12\x12\n" +
@@ -91336,7 +91358,8 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\x10HijackFilterData\x18A \x01(\v2\x13.ypb.MITMFilterDataR\x10HijackFilterData\x12.\n" +
 	"\x12updateHijackFilter\x18B \x01(\bR\x12updateHijackFilter\x120\n" +
 	"\x13DisableTrafficGuard\x18E \x01(\bR\x13DisableTrafficGuard\x12E\n" +
-	"\x10ConnectionLimits\x18F \x01(\v2\x19.ypb.MITMConnectionLimitsR\x10ConnectionLimits\"d\n" +
+	"\x10ConnectionLimits\x18F \x01(\v2\x19.ypb.MITMConnectionLimitsR\x10ConnectionLimits\x12<\n" +
+	"\x19UpdateDisableTrafficGuard\x18G \x01(\bR\x19UpdateDisableTrafficGuard\"d\n" +
 	"\x0eFilterDataItem\x12 \n" +
 	"\vMatcherType\x18\x01 \x01(\tR\vMatcherType\x12\x14\n" +
 	"\x05Group\x18\x02 \x03(\tR\x05Group\x12\x1a\n" +
@@ -92666,7 +92689,7 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\x14WatchProcessResponse\x12\x16\n" +
 	"\x06Action\x18\x01 \x01(\tR\x06Action\x12*\n" +
 	"\aProcess\x18\x02 \x01(\v2\x10.ypb.ProcessInfoR\aProcess\x125\n" +
-	"\vConnections\x18\x03 \x03(\v2\x13.ypb.ConnectionInfoR\vConnections\"\xbf\x15\n" +
+	"\vConnections\x18\x03 \x03(\v2\x13.ypb.ConnectionInfoR\vConnections\"\xfd\x15\n" +
 	"\rMITMV2Request\x12\x12\n" +
 	"\x04Host\x18\x01 \x01(\tR\x04Host\x12\x12\n" +
 	"\x04Port\x18\x02 \x01(\rR\x04Port\x12(\n" +
@@ -92743,7 +92766,8 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\x10ConnectionLimits\x18< \x01(\v2\x19.ypb.MITMConnectionLimitsR\x10ConnectionLimits\x12\x1e\n" +
 	"\n" +
 	"BoringFail\x18= \x01(\bR\n" +
-	"BoringFail\"\xe3\x05\n" +
+	"BoringFail\x12<\n" +
+	"\x19UpdateDisableTrafficGuard\x18> \x01(\bR\x19UpdateDisableTrafficGuard\"\xe3\x05\n" +
 	"\x0eMITMV2Response\x12\x1e\n" +
 	"\n" +
 	"JustFilter\x18\x01 \x01(\bR\n" +

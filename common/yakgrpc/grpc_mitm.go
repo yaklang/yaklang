@@ -238,7 +238,7 @@ func (s *Server) MITM(stream ypb.Yak_MITMServer) error {
 		disableCACertPage                              = firstReq.GetDisableCACertPage()
 		disableWebsocketCompression                    = firstReq.GetDisableWebsocketCompression()
 		randomJA3                                      = firstReq.GetRandomJA3()
-		disableTrafficGuard                            = firstReq.GetDisableTrafficGuard()
+		disableTrafficGuard                            = utils.NewBool(firstReq.GetDisableTrafficGuard())
 	)
 
 	if firstReq.GetHost() != "" {
@@ -672,6 +672,13 @@ func (s *Server) MITM(stream ypb.Yak_MITMServer) error {
 			// 是否过滤ws
 			if reqInstance.GetUpdateFilterWebsocket() {
 				filterWebSocket.SetTo(reqInstance.GetFilterWebsocket())
+				continue
+			}
+
+			// 运行中热更新内置 TrafficGuard 扫描开关
+			if reqInstance.GetUpdateDisableTrafficGuard() {
+				disableTrafficGuard.SetTo(reqInstance.GetDisableTrafficGuard())
+				log.Infof("MITM update DisableTrafficGuard to %v", reqInstance.GetDisableTrafficGuard())
 				continue
 			}
 
@@ -1694,9 +1701,9 @@ func (s *Server) MITM(stream ypb.Yak_MITMServer) error {
 		// 与早期实现不同: 命中敏感信息的流量"不再"强制取消过滤进入 MITM History(避免污染 MITM TAB),
 		// 而是当它本应被过滤时, 改以"插件流量"(source_type=scan + FromPlugin)形式保存到插件输出,
 		// 既留存证据, 又不混入手动劫持/镜像列表。一次扫描, 复用结果, 不二次开销。
-		// 用户可通过 MITMRequest.DisableTrafficGuard 禁用内置规则。
+		// 用户可通过 MITMRequest.DisableTrafficGuard 禁用内置规则, 并在运行中通过 UpdateDisableTrafficGuard 热更新。
 		var tgFindings []trafficguard.Finding
-		if !disableTrafficGuard {
+		if !disableTrafficGuard.IsSet() {
 			tgFindings = trafficguard.ScanFindings(reqUrl, plainRequest, plainResponse)
 		}
 		// tgSaveAsPlugin: 本应被过滤、但命中了敏感信息 -> 以插件流量形式保留(不进 MITM TAB)。
@@ -1906,8 +1913,8 @@ func (s *Server) MITM(stream ypb.Yak_MITMServer) error {
 			if len(userTags) > 0 {
 				flow.AddTagToFirst(userTags...)
 			}
-			// 内置高危凭证检测(TrafficGuard): 默认随 MITM 开启, 不可关闭。复用上面过滤前已扫描的
-			// tgFindings(命中即把流量标红并生成"高危/中危" Risk), 避免二次扫描。
+			// 内置高危凭证检测(TrafficGuard): 默认随 MITM 开启, 可通过 DisableTrafficGuard 关闭(运行中支持热更新)。
+			// 复用上面过滤前已扫描的 tgFindings(命中即把流量标红并生成"高危/中危" Risk), 避免二次扫描。
 			trafficguard.ApplyToFlow(s.GetProjectDatabase(), flow, tgFindings, plainRequest, plainResponse)
 			if identity, ok := httpctx.GetBrowserInstance(req); ok {
 				yakit.ApplyBrowserInstanceToHTTPFlow(flow, identity)

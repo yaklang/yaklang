@@ -155,7 +155,8 @@ func SaveRisksForHTTPFlow(db *gorm.DB, url string, request, response []byte) {
 //     并打上 trafficguard 内置 TAG, 让用户在 HTTP History 第一眼就看到红色高危流量;
 //  2. 同时为每个命中生成"高危/中危" Risk(标题含 Host/Path), 写入漏洞库。
 //
-// 关键: 该检测不受 MITM 过滤影响(在 flow 保存路径上无条件执行), 且默认开启不可关闭。
+// 关键: 该检测不受 MITM 过滤影响(在 flow 保存路径上无条件执行); MITM 集成点默认开启,
+// 可通过 MITMRequest/MITMV2Request.DisableTrafficGuard 关闭(运行中支持热更新), 本便捷入口本身不读取该开关。
 // 任何异常都 fail-open(仅记日志、绝不阻断代理流量)。
 func MarkAndSaveRisksForFlow(db *gorm.DB, flow *schema.HTTPFlow, request, response []byte) {
 	if flow == nil {
