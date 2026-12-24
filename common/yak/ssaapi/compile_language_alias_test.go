@@ -20,6 +20,8 @@ func TestCompileLanguageAlias(t *testing.T) {
 		{"ts", ssaconfig.TS, "const value: number = 1;"},
 		{"c++", ssaconfig.CPP, "int main() { return 0; }"},
 		{"py", ssaconfig.PYTHON, "value = 1\n"},
+		{"objc", ssaconfig.OBJC, "@interface Demo : NSObject\n@end\n@implementation Demo\n@end\n"},
+		{"objective-c", ssaconfig.OBJC, "int main() { return 0; }"},
 	} {
 		t.Run(string(tc.input), func(t *testing.T) {
 			flow.WithProgram(t, tc.input, func(t *testing.T, opts ...ssaconfig.Option) (*ssaapi.Program, error) {

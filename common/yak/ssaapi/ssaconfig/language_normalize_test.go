@@ -40,6 +40,9 @@ func TestJSONConfigNormalizesNewLanguageAliases(t *testing.T) {
 		{alias: "sc", want: SCALA},
 		{alias: "cpp", want: CPP},
 		{alias: "c++", want: CPP},
+		{alias: "objc", want: OBJC},
+		{alias: "objective-c", want: OBJC},
+		{alias: "objectivec", want: OBJC},
 	}
 	for _, tt := range tests {
 		t.Run(tt.alias, func(t *testing.T) {
