@@ -132,3 +132,80 @@ func TestModelEffortConnectionKey_NormalizesEquivalentConfigs(t *testing.T) {
 	assert.Equal(t, key1, ModelEffortConnectionKey(migrated), "SetAIGlobalConfig BaseURL migration must preserve the exact connection key")
 	assert.Equal(t, key1, ModelEffortConnectionKey(baseURLOnly), "equivalent BaseURL and APIType forms must share one key")
 }
+
+func TestModelEffortCapability_CleansUpOrphanBucketsOnConfigSave(t *testing.T) {
+	db := setupAIGlobalConfigTestDB(t)
+	ClearModelEffortCapabilityCache()
+	t.Cleanup(ClearModelEffortCapabilityCache)
+
+	providerA := &ypb.ThirdPartyApplicationConfig{
+		Type:    "openai",
+		APIKey:  "token-a",
+		BaseURL: "http://10.9.0.1:8000/v1",
+	}
+	providerB := &ypb.ThirdPartyApplicationConfig{
+		Type:    "openai",
+		APIKey:  "token-b",
+		BaseURL: "http://10.9.0.2:8000/v1",
+	}
+	providerUnsaved := &ypb.ThirdPartyApplicationConfig{
+		Type:    "openai",
+		APIKey:  "token-unsaved",
+		BaseURL: "http://10.9.0.3:8000/v1",
+	}
+
+	// Save initial config using providerA in both Intelligent and Lightweight tiers.
+	_, err := SetAIGlobalConfig(db, &ypb.AIGlobalConfig{
+		IntelligentModels: []*ypb.AIModelConfig{{Provider: providerA, ModelName: "m-a"}},
+		LightweightModels: []*ypb.AIModelConfig{{Provider: providerA, ModelName: "m-a-lite"}},
+	})
+	require.NoError(t, err)
+	require.NoError(t, SaveModelEffortCapability(db, providerA, "m-a", []string{"low", "medium", "high"}))
+	require.NoError(t, SaveModelEffortCapability(db, providerUnsaved, "m-new", []string{"low"}))
+
+	// 1. Removing providerA from LightweightModels only (still referenced by IntelligentModels)
+	//    and toggling RetryForever must keep BOTH providerA and the unsaved pre-probed bucket.
+	_, err = SetAIGlobalConfig(db, &ypb.AIGlobalConfig{
+		RetryForever:      true,
+		IntelligentModels: []*ypb.AIModelConfig{{Provider: providerA, ModelName: "m-a"}},
+	})
+	require.NoError(t, err)
+	_, ok := GetModelEffortCapability(db, providerA, "m-a")
+	assert.True(t, ok, "shared connection still referenced by IntelligentModels must be retained")
+	_, ok = GetModelEffortCapability(db, providerUnsaved, "m-new")
+	assert.True(t, ok, "unsaved pre-probed bucket not in previous config must not be wiped")
+
+	// 2. Switching IntelligentModels from providerA to pre-probed providerB must
+	//    delete providerA's orphan bucket from BOTH memory cache and SQLite, while preserving providerB.
+	require.NoError(t, SaveModelEffortCapability(db, providerB, "m-b", []string{"none", "low"}))
+	_, err = SetAIGlobalConfig(db, &ypb.AIGlobalConfig{
+		IntelligentModels: []*ypb.AIModelConfig{{Provider: providerB, ModelName: "m-b"}},
+	})
+	require.NoError(t, err)
+
+	_, ok = GetModelEffortCapability(db, providerA, "m-a")
+	assert.False(t, ok, "orphaned providerA bucket must be evicted from memory cache immediately")
+	ClearModelEffortCapabilityCache()
+	_, ok = GetModelEffortCapability(db, providerA, "m-a")
+	assert.False(t, ok, "orphaned providerA bucket must be deleted from SQLite GeneralStorage")
+
+	capB, ok := GetModelEffortCapability(db, providerB, "m-b")
+	require.True(t, ok, "active providerB bucket must be retained")
+	assert.Equal(t, []string{"none", "low"}, capB.SupportedEfforts)
+
+	// 3. If deleting the orphan bucket fails inside the transaction, rollback must
+	//    keep providerB's DB record AND in-memory cache intact.
+	require.NoError(t, db.Exec(`CREATE TRIGGER reject_effort_delete BEFORE DELETE ON general_storages
+		WHEN OLD.key LIKE '"ai-model-efforts:%'
+		BEGIN SELECT RAISE(ABORT, 'test effort delete failure'); END`).Error)
+	_, err = SetAIGlobalConfig(db, &ypb.AIGlobalConfig{})
+	require.ErrorContains(t, err, "test effort delete failure")
+
+	capBAfterRollback, ok := GetModelEffortCapability(db, providerB, "m-b")
+	require.True(t, ok, "rolled-back config save must not evict providerB from memory cache")
+	assert.Equal(t, []string{"none", "low"}, capBAfterRollback.SupportedEfforts)
+	ClearModelEffortCapabilityCache()
+	capBAfterDBReload, ok := GetModelEffortCapability(db, providerB, "m-b")
+	require.True(t, ok, "rolled-back config save must preserve providerB in SQLite")
+	assert.Equal(t, []string{"none", "low"}, capBAfterDBReload.SupportedEfforts)
+}
