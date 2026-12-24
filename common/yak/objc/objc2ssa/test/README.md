@@ -25,6 +25,7 @@
 - `TestAllObjCFixturesLowerToSSA`：语料级 SSA lowering。
 - `TestObjCClassMessageAndProperties`、`TestObjCBlocksLiteralsAndExceptionSyntax`、`TestObjCHeaderImportAndMacroProject`：OOP、消息发送、block、异常、导入与宏。
 - `TestObjCModernSyntaxLowering`、`TestObjCAttributesBeforeTopLevelDeclarations`：泛型、fast enumeration、`@import`、`@available`、属性空槽、顶层属性。
+- `TestObjCAdditionalCompatibilitySyntax`：`$` 标识符、block 类型 fast enumeration、`@defs`、`case ...`、负数字面量装箱与 Quick/Specta 测试宏。
 - `TestObjCCheckPrintln*`：控制流 phi、函数调用、消息发送的 SSA 值断言。
 - `TestObjCSyntaxFlow*`：参数、返回值、跨函数调用和多文件数据流。
 
@@ -32,5 +33,6 @@
 
 - `.mm`（Objective-C++）未声明为翻译单元，需要 C++ 语法支持后另开改动。
 - `@import` 只解析，不建立模块依赖图。
-- 系统 SDK 头缺失时依赖 `objcPredefinedMacros`；Quick/Specta 等第三方测试宏仍可能残留。
+- 系统 SDK 头缺失时依赖 `objcPredefinedMacros`；已内建 Quick/Specta 包装宏，但 GNUstep `ObjectTesting.h` 等未生成测试头中的 DSL 宏仍会残留。
+- GNU `case` 范围与 `@defs` 仅支持解析；SSA 暂只建模 `case` 下界并忽略 `@defs` 展开。
 - 仅 `.h` 的工程按 header-only 单元编译；含 `.m` 时 `.h` 只作为导入内联，避免与 C/C++ 争抢归属。

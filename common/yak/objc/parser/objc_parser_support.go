@@ -1,6 +1,10 @@
 package objcparser
 
-import "github.com/yaklang/antlr/v4"
+import (
+	"strings"
+
+	"github.com/yaklang/antlr/v4"
+)
 
 // isAtKeyword reports whether the parser is positioned at `@<kw>`.
 func (p *ObjCParser) isAtKeyword(kw string) bool {
@@ -15,6 +19,13 @@ func (p *ObjCParser) isAtKeyword(kw string) bool {
 // selector part (`part:(type)arg other:(type)arg`) from being consumed as the
 // preceding parameter's name.
 func (p *ObjCParser) canTakeMethodParameterName() bool {
+	input := p.GetTokenStream()
+	return input.LA(1) == ObjCParserIdentifier && input.LA(2) != ObjCParserColon
+}
+
+// canTakeTrailingStringMacro accepts an unresolved macro identifier directly
+// after a string literal while leaving the next keyword selector part intact.
+func (p *ObjCParser) canTakeTrailingStringMacro() bool {
 	input := p.GetTokenStream()
 	return input.LA(1) == ObjCParserIdentifier && input.LA(2) != ObjCParserColon
 }
@@ -58,6 +69,29 @@ func (p *ObjCParser) isObjcForInAhead() bool {
 		}
 	}
 	return false
+}
+
+// isBareMacroStatement keeps a function-like call such as PASS(...) from
+// being split into a bare identifier statement followed by a parenthesized
+// expression statement.
+func (p *ObjCParser) isBareMacroStatement() bool {
+	input := p.GetTokenStream()
+	if input.LA(1) != ObjCParserIdentifier {
+		return false
+	}
+	for i := 2; i <= 6; i++ {
+		switch input.LA(i) {
+		case ObjCParserEOS:
+			if strings.Contains(input.LT(i).GetText(), "\n") {
+				return true
+			}
+		case ObjCParserLeftParen:
+			return false
+		default:
+			return true
+		}
+	}
+	return true
 }
 
 // A function-like macro can expand to a complete statement. Accept a missing

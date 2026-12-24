@@ -245,6 +245,93 @@ __attribute__((deprecated("old")))
 	require.NotNil(t, bp.GetNormalMember("note"))
 }
 
+func TestObjCAdditionalCompatibilitySyntax(t *testing.T) {
+	progs := compileObjCProject(t, map[string]string{
+		"compat.m": `
+@import Foundation;
+@import Foundation.NSObject;
+
+@interface BaseCompat : NSObject
+@end
+
+@implementation BaseCompat
+@end
+
+@protocol CompatProtocol <NSObject>
+- (void)legacy;
+@end
+
+@interface DerivedCompat : BaseCompat <CompatProtocol>
+@end
+
+@implementation DerivedCompat : BaseCompat
+- (void)legacy {
+    NSString *format = @"value: %" PRIuPTR;
+    id boxed = @-20;
+    (void)format;
+    (void)boxed;
+}
+@end
+
+void CompatCalls(id proxy, id target) {
+    [proxy manyArgs:1 :2 :3];
+}
+
+NSString *const kDollarToken = $BUILD_VALUE;
+
+typedef struct _CompatDefsStruct {
+    @defs(DerivedCompat)
+} CompatDefsStruct_t;
+
+void CompatForIn(id items) {
+    void (^handler)(id) = ^(id value) {
+        (void)value;
+    };
+    for (id entry in items) {
+        handler(entry);
+    }
+    for (id __unused child in items) {
+        handler(child);
+    }
+    for (void (^step)(id) in @[handler]) {
+        step(items);
+    }
+    NSString *message = [NSString stringWithFormat:@"message 0x%" PRIxPTR
+        @" (tail)"];
+    (void)message;
+    switch ((int)items) {
+    case '0' ... '9':
+        break;
+    default:
+        break;
+    }
+}
+
+QuickSpecBegin(CompatQuickSpec)
+describe(@"compat", ^{
+    it(@"runs", ^{
+        expect(@-20).to(equal(@-20));
+    });
+});
+QuickSpecEnd
+
+SpecBegin(CompatSpecta)
+{
+    id value;
+}
+- (void)setUp {
+    value = [value new];
+}
+SpecEnd
+`,
+	})
+	bp := progs[0].Program.GetBluePrint("DerivedCompat")
+	require.NotNil(t, bp)
+	require.NotNil(t, bp.GetNormalMethod("legacy"))
+	require.NotNil(t, progs[0].Program.GetBluePrint("CompatQuickSpecSpec"))
+	require.NotNil(t, progs[0].Program.GetBluePrint("CompatSpectaSpec"))
+}
+
 func TestObjCSyntaxFlowMethodReturnToNextCall(t *testing.T) {
 	ssatest.CheckSyntaxFlow(t, `
 #import <Foundation/Foundation.h>

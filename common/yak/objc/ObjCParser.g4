@@ -92,7 +92,13 @@ primaryExpression
 // Adjacent literals can include unexpanded string macros, such as
 // TEST_DIR_PATH "%s", "%" PRId64, and "limit: " STRINGIFY(LIMIT) " bytes".
 stringLiteralExpression
-    : Identifier? StringLiteral (StringLiteral | Identifier ('(' (Identifier | Constant) ')')? StringLiteral)* Identifier?
+    : Identifier? StringLiteral (StringLiteral | At StringLiteral | Identifier ('(' (Identifier | Constant) ')')? (StringLiteral | At StringLiteral))* trailingStringMacro?
+    ;
+
+// An unresolved format/annotation macro after a string: `@"%" PRIuPTR`.
+// The predicate keeps a message keyword selector (`foo:@"x" bar:y`) separate.
+trailingStringMacro
+    : {p.canTakeTrailingStringMacro()}? Identifier
     ;
 
 genericSelection
@@ -408,7 +414,8 @@ structDeclarationList
 structDeclaration
     // COM vtable members must beat macroCallExpression: after many
     // LIST_ENTRY(foo) fields, SLL uniquely predicts HRESULT(...) as a macro.
-    : Identifier '(' eos* vcSpecificModifer eos* pointer directDeclarator eos* ')' gccDeclaratorExtension* declaratorSuffix* eos* Semi
+    : {p.isAtKeyword("defs")}? At Identifier '(' eos* typeName? eos* ')' Semi?
+    | Identifier '(' eos* vcSpecificModifer eos* pointer directDeclarator eos* ')' gccDeclaratorExtension* declaratorSuffix* eos* Semi
     | Identifier '(' eos* Identifier eos* pointer directDeclarator eos* ')' gccDeclaratorExtension* declaratorSuffix* eos* Semi
     | specifierQualifierList eos* structDeclaratorList eos* Semi
     | specifierQualifierList eos* Semi
@@ -698,7 +705,7 @@ macroIterationStatement
 // This handles cases like FF_DISABLE_DEPRECATION_WARNINGS which are macros that expand to nothing or pragmas
 // Note: These macros typically don't have semicolons and are followed by other statements
 macroCallStatement
-    : Identifier eos*
+    : {p.isBareMacroStatement()}? Identifier eos*
     | {p.macroStatementBeforeBoundary()}? Identifier '(' eos* macroArgumentList? eos* ')'
     ;
 
@@ -715,7 +722,7 @@ asmExprList
 labeledStatement
     // Keep statements as direct children of the label. This also avoids the
     // duplicate (void) expression alternative in blockItem.
-    : 'case' expression ':' eos* (statement | declaration)*
+    : 'case' expression ('...' eos* expression)? ':' eos* (statement | declaration)*
     | 'default' ':' eos* (statement | declaration)*
     | macroCallExpression eos* Semi?
     ;
@@ -895,7 +902,11 @@ objcForInStatement
     ;
 
 objcForInCondition
-    : declarationSpecifier pointer? Identifier objcInKeyword expression
+    : Identifier pointer? Identifier objcInKeyword expression
+    | Identifier pointer? Identifier Identifier objcInKeyword expression
+    | declarationSpecifier pointer? Identifier objcInKeyword expression
+    | declarationSpecifier pointer? Identifier Identifier objcInKeyword expression
+    | declarationSpecifier declarator objcInKeyword expression
     | Identifier objcInKeyword expression
     ;
 
@@ -936,7 +947,7 @@ objcImplementationDeclaration
     ;
 
 objcClassImplementationHeader
-    : Identifier (objcProtocolNameList | objcCategory)*
+    : Identifier (objcProtocolNameList | objcCategory)* (':' Identifier objcProtocolNameList*)?
     ;
 
 objcProtocolDeclaration
@@ -1073,7 +1084,7 @@ objcParameterName
 // --- Objective-C expressions ---
 
 objcStringLiteralExpression
-    : At StringLiteral (At? StringLiteral | Identifier ('(' (Identifier | Constant) ')')? StringLiteral)*
+    : At StringLiteral (At? StringLiteral | Identifier ('(' (Identifier | Constant) ')')? (StringLiteral | At StringLiteral))* trailingStringMacro?
     ;
 
 objcSelectorExpression
@@ -1112,7 +1123,7 @@ objcDictionaryLiteral
 
 objcBoxedExpression
     : At '(' expression ')'
-    | At Constant
+    | At ('+' | '-')? Constant
     | At Identifier
     ;
 
@@ -1143,7 +1154,7 @@ objcMessageSelector
     ;
 
 objcSelectorPart
-    : objcSelectorPartName ':' expression
+    : objcSelectorPartName? ':' expression
     ;
 
 objcVarargList
