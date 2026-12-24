@@ -3,6 +3,7 @@ package ai
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"strings"
 	"sync"
@@ -16,8 +17,9 @@ import (
 )
 
 const (
-	defaultEffortProbeTotalTimeout   = 30 * time.Second
-	defaultEffortProbePerCallTimeout = 12 * time.Second
+	defaultEffortProbeTotalTimeout   = 45 * time.Second
+	defaultEffortProbePerCallTimeout = 20 * time.Second
+	effortSilentIgnoreNoneMsg        = "model still emitted reasoning tokens when effort=none"
 )
 
 // EffortProbeResult captures the outcome of probing which reasoning effort
@@ -46,11 +48,21 @@ type preRejectedEffort struct {
 }
 
 type effortProbeConfig struct {
-	preRejected map[string]preRejectedEffort
+	preRejected    map[string]preRejectedEffort
+	parallelStages bool
 }
 
 // EffortProbeOption customizes ProbeModelReasoningEfforts behavior.
 type EffortProbeOption func(*effortProbeConfig)
+
+// WithParallelStages enables concurrent probing within independent effort
+// stages (medium/high and xhigh/max). Callers must supply a thread-safe chat
+// function (such as ai.Chat).
+func WithParallelStages() EffortProbeOption {
+	return func(c *effortProbeConfig) {
+		c.parallelStages = true
+	}
+}
 
 // WithPreRejectedEffort seeds an effort level already observed to fail on the
 // triggering call (such as LiteCall Attempt 1 rejecting "none"), avoiding a
@@ -71,7 +83,39 @@ func WithPreRejectedEffort(effort string, kind aispec.ThinkingEffortErrorKind, m
 // ProbeModelReasoningEfforts probes which reasoning effort levels are supported
 // by model using the live ai.Chat client.
 func ProbeModelReasoningEfforts(ctx context.Context, model *ypb.AIModelConfig, opts ...EffortProbeOption) EffortProbeResult {
-	return ProbeModelReasoningEffortsWithChat(ctx, model, Chat, opts...)
+	liveOpts := make([]EffortProbeOption, 0, len(opts)+1)
+	liveOpts = append(liveOpts, WithParallelStages())
+	liveOpts = append(liveOpts, opts...)
+	return ProbeModelReasoningEffortsWithChat(ctx, model, Chat, liveOpts...)
+}
+
+type probeOutcomeMsg struct {
+	outcome singleEffortOutcome
+	msg     string
+}
+
+func thinkingPayloadSignature(baseCfg *aispec.AIConfig, effort string) string {
+	if baseCfg == nil || effort == "" || effort == "none" || strings.EqualFold(baseCfg.Type, "gemini") {
+		return ""
+	}
+	apiType := baseCfg.APIType
+	if strings.Contains(strings.ToLower(baseCfg.BaseURL), "/responses") {
+		apiType = "responses"
+	}
+	extra := aispec.ThinkingExtraBodyForProvider(baseCfg.Type, baseCfg.Model, baseCfg.BaseURL, baseCfg.Domain, apiType, effort)
+	if len(extra) == 0 {
+		return ""
+	}
+	raw, err := json.Marshal(extra)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+func hasThinkingTagPrefix(sample string) bool {
+	lower := strings.ToLower(strings.TrimSpace(sample))
+	return strings.HasPrefix(lower, "<think>") || strings.HasPrefix(lower, "<thought>")
 }
 
 type singleEffortOutcome int
@@ -135,19 +179,19 @@ func ProbeModelReasoningEffortsWithChat(
 		defer cancel()
 	}
 
-	probeOne := func(effort string) (singleEffortOutcome, string) {
-		if effort != "" {
-			if seeded, ok := cfg.preRejected[effort]; ok {
-				return classifyToOutcome(seeded.kind, true), seeded.msg
-			}
-		}
+	baseCloned := proto.Clone(model).(*ypb.AIModelConfig)
+	baseCloned.Provider.ReasoningEffort = nil
+	baseCloned.Provider.EnableThinkingOpt = nil
+	baseCloned.Provider.EnableThinking = false
+	baseCloned.ProbedExtendedEfforts = nil
+	baseCloned.EffortProbed = false
+	baseAICfg := aispec.NewDefaultAIConfig(aispec.BuildOptionsFromConfig(baseCloned)...)
 
-		cloned := proto.Clone(model).(*ypb.AIModelConfig)
-		cloned.Provider.ReasoningEffort = nil
-		cloned.Provider.EnableThinkingOpt = nil
-		cloned.Provider.EnableThinking = false
-		cloned.ProbedExtendedEfforts = nil
-		cloned.EffortProbed = false
+	var payloadMu sync.Mutex
+	payloadCache := make(map[string]probeOutcomeMsg)
+
+	probeAttempt := func(effort string) (outcome singleEffortOutcome, msg string, attemptTimedOut bool) {
+		cloned := proto.Clone(baseCloned).(*ypb.AIModelConfig)
 
 		attemptCtx, attemptCancel := context.WithTimeout(ctx, defaultEffortProbePerCallTimeout)
 		defer attemptCancel()
@@ -155,7 +199,7 @@ func ProbeModelReasoningEffortsWithChat(
 		var mu sync.Mutex
 		var statusCode int
 		var errBody, streamErrBody string
-		var streamAccepted atomic.Bool
+		var streamAccepted, reasonEmitted atomic.Bool
 
 		isOKStatus := func() bool {
 			mu.Lock()
@@ -163,7 +207,7 @@ func ProbeModelReasoningEffortsWithChat(
 			mu.Unlock()
 			return sc == 0 || (sc >= 200 && sc < 300)
 		}
-		inspectStream := func(r io.Reader, checkJSONError bool) {
+		inspectStream := func(r io.Reader, checkJSONError bool, isReasonStream bool) {
 			defer io.Copy(io.Discard, r)
 			buf := make([]byte, 512)
 			for {
@@ -175,6 +219,9 @@ func ProbeModelReasoningEffortsWithChat(
 						if checkJSONError && chunk[0] == '{' {
 							rest, _ := io.ReadAll(io.LimitReader(r, 2048))
 							sample = string(append(chunk, rest...))
+						} else if effort == "none" && !isReasonStream && chunk[0] == '<' && len(chunk) < 16 {
+							rest, _ := io.ReadAll(io.LimitReader(r, 32))
+							sample = string(append(chunk, rest...))
 						}
 						if aispec.IsLikelyErrorResponseBody(sample) {
 							mu.Lock()
@@ -183,6 +230,13 @@ func ProbeModelReasoningEffortsWithChat(
 							return
 						}
 						if isOKStatus() {
+							// When probing effort="none" (thinking OFF), any reasoning token
+							// proves the upstream silently ignored the disable parameter.
+							if effort == "none" && (isReasonStream || hasThinkingTagPrefix(sample)) {
+								reasonEmitted.Store(true)
+								attemptCancel()
+								return
+							}
 							streamAccepted.Store(true)
 							attemptCancel()
 						}
@@ -218,13 +272,16 @@ func ProbeModelReasoningEffortsWithChat(
 				}
 				mu.Unlock()
 			}),
-			aispec.WithReasonStreamHandler(func(r io.Reader) { inspectStream(r, false) }),
-			aispec.WithStreamHandler(func(r io.Reader) { inspectStream(r, true) }),
+			aispec.WithReasonStreamHandler(func(r io.Reader) { inspectStream(r, false, true) }),
+			aispec.WithStreamHandler(func(r io.Reader) { inspectStream(r, true, false) }),
 		)
 
 		result, err := chat("hi", opts...)
+		if effort == "none" && reasonEmitted.Load() {
+			return effortOutcomeUnsupportedValue, effortSilentIgnoreNoneMsg, false
+		}
 		if streamAccepted.Load() {
-			return effortOutcomeSupported, ""
+			return effortOutcomeSupported, "", false
 		}
 
 		mu.Lock()
@@ -236,26 +293,82 @@ func ProbeModelReasoningEffortsWithChat(
 
 		if err == nil && sc >= 200 && sc < 300 {
 			if strings.TrimSpace(result) != "" && !aispec.IsLikelyErrorResponseBody(result) {
-				return effortOutcomeSupported, ""
+				if effort == "none" && (hasThinkingTagPrefix(result) || strings.Contains(strings.ToLower(result), "<think>")) {
+					return effortOutcomeUnsupportedValue, effortSilentIgnoreNoneMsg, false
+				}
+				return effortOutcomeSupported, "", false
 			}
 			if body == "" {
 				body = result
 			}
 		}
 		if ctx.Err() != nil {
-			return effortOutcomeTransient, ctx.Err().Error()
+			return effortOutcomeTransient, ctx.Err().Error(), false
+		}
+		if attemptCtx.Err() == context.DeadlineExceeded {
+			return effortOutcomeTransient, attemptCtx.Err().Error(), true
 		}
 		if body == "" && strings.TrimSpace(result) != "" {
 			body = result
 		}
-		msg := strings.TrimSpace(body)
+		msg = strings.TrimSpace(body)
 		if msg == "" && err != nil {
 			msg = err.Error()
 		}
 		if msg == "" {
 			msg = "empty response"
 		}
-		return classifyToOutcome(aispec.ClassifyThinkingEffortError(sc, body, err), err != nil), msg
+		return classifyToOutcome(aispec.ClassifyThinkingEffortError(sc, body, err), err != nil), msg, false
+	}
+
+	probeOne := func(effort string) (singleEffortOutcome, string) {
+		if effort != "" {
+			if seeded, ok := cfg.preRejected[effort]; ok {
+				return classifyToOutcome(seeded.kind, true), seeded.msg
+			}
+		}
+		sig := thinkingPayloadSignature(baseAICfg, effort)
+		if sig != "" {
+			payloadMu.Lock()
+			cached, ok := payloadCache[sig]
+			payloadMu.Unlock()
+			if ok {
+				return cached.outcome, cached.msg
+			}
+		}
+
+		outcome, msg, timedOut := probeAttempt(effort)
+		if timedOut && ctx.Err() == nil {
+			outcome, msg, _ = probeAttempt(effort)
+		}
+		if sig != "" && outcome != effortOutcomeTransient {
+			payloadMu.Lock()
+			payloadCache[sig] = probeOutcomeMsg{outcome: outcome, msg: msg}
+			payloadMu.Unlock()
+		}
+		return outcome, msg
+	}
+
+	probeBatch := func(efforts ...string) []probeOutcomeMsg {
+		results := make([]probeOutcomeMsg, len(efforts))
+		if !cfg.parallelStages || len(efforts) <= 1 {
+			for i, effort := range efforts {
+				o, m := probeOne(effort)
+				results[i] = probeOutcomeMsg{outcome: o, msg: m}
+			}
+			return results
+		}
+		var wg sync.WaitGroup
+		for i, effort := range efforts {
+			wg.Add(1)
+			go func(idx int, level string) {
+				defer wg.Done()
+				o, m := probeOne(level)
+				results[idx] = probeOutcomeMsg{outcome: o, msg: m}
+			}(i, effort)
+		}
+		wg.Wait()
+		return results
 	}
 
 	supported := make([]string, 0, len(aispec.CanonicalReasoningEfforts))
@@ -288,7 +401,7 @@ func ProbeModelReasoningEffortsWithChat(
 
 	// Step 1: Probe "none".
 	noneOutcome, noneMsg := probeOne("none")
-	if noneOutcome == effortOutcomeTransient {
+	if noneOutcome == effortOutcomeTransient || noneOutcome == effortOutcomeOtherClientError {
 		return abortTransient("none", noneMsg)
 	}
 	record("none", noneOutcome, noneMsg)
@@ -323,29 +436,31 @@ func ProbeModelReasoningEffortsWithChat(
 		}
 	}
 
-	// Step 3: Probe "medium" and "high". Only probe "xhigh"/"max" if "high" succeeded.
-	for _, effort := range []string{"medium", "high"} {
-		outcome, msg := probeOne(effort)
-		if outcome == effortOutcomeTransient {
-			return abortTransient(effort, msg)
+	// Step 3: Probe "medium" and "high" (in parallel when enabled). Only probe "xhigh"/"max" if "high" succeeded.
+	midEfforts := []string{"medium", "high"}
+	midResults := probeBatch(midEfforts...)
+	for i, effort := range midEfforts {
+		if midResults[i].outcome == effortOutcomeTransient {
+			return abortTransient(effort, midResults[i].msg)
 		}
-		record(effort, outcome, msg)
-		if effort == "high" && outcome != effortOutcomeSupported {
-			return EffortProbeResult{
-				Probed:           true,
-				SupportedEfforts: aispec.NormalizeSupportedEfforts(supported),
-				EffortErrors:     effortErrors,
-				AbortError:       msg,
-			}
+		record(effort, midResults[i].outcome, midResults[i].msg)
+	}
+	if midResults[1].outcome != effortOutcomeSupported {
+		return EffortProbeResult{
+			Probed:           true,
+			SupportedEfforts: aispec.NormalizeSupportedEfforts(supported),
+			EffortErrors:     effortErrors,
+			AbortError:       midResults[1].msg,
 		}
 	}
 
-	for _, effort := range []string{"xhigh", "max"} {
-		outcome, msg := probeOne(effort)
-		if outcome == effortOutcomeTransient {
-			return abortTransient(effort, msg)
+	extEfforts := []string{"xhigh", "max"}
+	extResults := probeBatch(extEfforts...)
+	for i, effort := range extEfforts {
+		if extResults[i].outcome == effortOutcomeTransient {
+			return abortTransient(effort, extResults[i].msg)
 		}
-		record(effort, outcome, msg)
+		record(effort, extResults[i].outcome, extResults[i].msg)
 	}
 
 	return EffortProbeResult{
