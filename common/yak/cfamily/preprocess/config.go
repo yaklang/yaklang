@@ -17,8 +17,12 @@ type PreprocessConfig struct {
 	// any .zip files in it). Put downloaded C header packs there.
 	ExternalIncludeDirs []string
 	// ExternalIncludeFS is additional include roots (tests, in-memory packs).
-	ExternalIncludeFS  []fi.FileSystem
-	Defines            map[string]string
+	ExternalIncludeFS []fi.FileSystem
+	Defines           map[string]string
+	// PredefinedMacros are "#define ..." lines installed before any source
+	// line. Unlike Defines (conditionals only), these participate in macro
+	// expansion, e.g. Apple NS_ENUM/NS_OPTIONS shims for Objective-C.
+	PredefinedMacros   []string
 	SkipSystemIncludes bool
 	// ResolveProjectAngleIncludes makes angle-bracket includes search the
 	// project registry, including the including file's directory, before the

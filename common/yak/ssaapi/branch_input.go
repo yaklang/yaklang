@@ -20,7 +20,7 @@ func branchTruth(v ssa.Value) (bool, bool) {
 		if c, ok := ssa.ReachingConstant(v); ok {
 			return c.GetRawValue() != nil && c.GetRawValue() != false, true
 		}
-	case ssaconfig.C, ssaconfig.CPP, ssaconfig.PHP:
+	case ssaconfig.C, ssaconfig.CPP, ssaconfig.OBJC, ssaconfig.PHP:
 		if c, ok := ssa.ReachingConstant(v); ok && c.IsInteger() {
 			if n, ok := ssa.EvalConstIntValue(c); ok {
 				return n != 0, true
@@ -321,7 +321,7 @@ func (a *AnalyzeContext) joinTruth(p *ssa.Phi) (bool, bool) {
 			}
 			if prog := cond.GetProgram(); prog != nil {
 				switch prog.Language {
-				case ssaconfig.TS, ssaconfig.LUA, ssaconfig.C, ssaconfig.Yak:
+				case ssaconfig.TS, ssaconfig.LUA, ssaconfig.C, ssaconfig.OBJC, ssaconfig.Yak:
 					return i == 0, true
 				}
 			}

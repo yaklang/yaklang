@@ -9,10 +9,18 @@ import (
 // No files are read. Unresolved conditions are left intact just as in
 // MaskInactiveLines. A project preprocessor has already removed its defines.
 func ExpandStandalone(src string, defines map[string]string) (string, SourceMap, error) {
+	return ExpandStandaloneWithMacros(src, defines, nil)
+}
+
+// ExpandStandaloneWithMacros behaves like ExpandStandalone after installing
+// predefined function-like/object-like macro definitions (for example
+// Foundation's NS_ENUM). The definitions are not emitted into the source or
+// its source map.
+func ExpandStandaloneWithMacros(src string, defines map[string]string, predefined []string) (string, SourceMap, error) {
 	// Remove splices before recognizing comments, identifiers or macro
 	// invocations. A split identifier can itself be a macro name.
 	logical, splices := spliceSource(src)
-	expanded, edits, err := expandLogicalSource(logical, defines)
+	expanded, edits, err := expandLogicalSourceWithPredefined(logical, defines, predefined)
 	if err != nil {
 		return "", nil, err
 	}
@@ -20,13 +28,17 @@ func ExpandStandalone(src string, defines map[string]string) (string, SourceMap,
 }
 
 func expandLogicalSource(src string, defines map[string]string) (string, SourceMap, error) {
-	if !strings.Contains(src, "#") || !strings.Contains(src, "define") {
+	return expandLogicalSourceWithPredefined(src, defines, nil)
+}
+
+func expandLogicalSourceWithPredefined(src string, defines map[string]string, predefined []string) (string, SourceMap, error) {
+	if (len(predefined) == 0) && (!strings.Contains(src, "#") || !strings.Contains(src, "define")) {
 		return MaskInactiveLines(src, defines), nil, nil
 	}
 	x := &sourceExpansion{src: src}
 	x.original.line = 1
 	x.expanded.line = 1
-	ok, err := walkSourceLines(src, defines, nil, x.mask, x)
+	ok, err := walkSourceLinesWithPredefined(src, defines, predefined, nil, x.mask, x)
 	if err != nil {
 		return "", nil, err
 	}

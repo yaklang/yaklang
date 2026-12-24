@@ -37,6 +37,9 @@ type tuExpandCtx struct {
 	// pendingExpand holds a macro invocation split over several source lines.
 	pendingExpand []string
 	pendingScan   macroParenScan
+	// pendingNeedParen remembers a line ending in a function-like macro name;
+	// the opening '(' may appear on a following line after whitespace.
+	pendingNeedParen bool
 }
 
 func (tu *tuProcessor) run(src string) (string, error) {
@@ -44,6 +47,9 @@ func (tu *tuProcessor) run(src string) (string, error) {
 	// holds it, so the TU can mutate it directly. Cloning it here copied the
 	// whole macro table (three map passes) only to be mutated immediately.
 	localTables := tu.base
+	for _, line := range tu.project.config.PredefinedMacros {
+		ApplyDefineLine(line, &localTables, true)
+	}
 	env := &MacroEnvironment{tables: localTables}
 	// An #undef in an included file also affects the parent, but not other TUs.
 	if len(tu.defs) != 0 {
@@ -78,7 +84,8 @@ func (tu *tuProcessor) run(src string) (string, error) {
 	// Single collapse at end (logical lines already joined; macro bodies may reintroduce \\n).
 	out = CollapsePreprocessorContinuations(out)
 	// Translation phase 6: join string literals that macro expansion placed side by side.
-	if strings.HasSuffix(tu.entryPath, ".c") {
+	// Objective-C uses the same C-family token preparation (long long, strings).
+	if lower := strings.ToLower(tu.entryPath); strings.HasSuffix(lower, ".c") || strings.HasSuffix(lower, ".m") || strings.HasSuffix(lower, ".mm") {
 		return PrepareCParserSource(out), nil
 	}
 	return ConcatAdjacentStringLiterals(out), nil
@@ -152,16 +159,45 @@ func (ctx *tuExpandCtx) expandSource(lines []string, filePath string) []string {
 				continue
 			}
 			if len(ctx.pendingExpand) > 0 {
-				ctx.pendingExpand = append(ctx.pendingExpand, line)
-				ctx.pendingScan.feed(line)
-				if ctx.pendingScan.depth == 0 {
+				if ctx.pendingNeedParen {
+					trimmed := strings.TrimSpace(line)
+					if trimmed == "" {
+						ctx.pendingExpand = append(ctx.pendingExpand, line)
+						continue
+					}
+					if trimmed[0] == '(' {
+						ctx.pendingExpand = append(ctx.pendingExpand, line)
+						ctx.pendingScan.feed(line)
+						ctx.pendingNeedParen = false
+						if ctx.pendingScan.depth == 0 {
+							joined := strings.Join(ctx.pendingExpand, "\n")
+							expanded := ctx.expandEnv.expandSourceWithState(joined, ctx.commentState)
+							outLines = append(outLines, strings.Split(expanded, "\n")...)
+							ctx.pendingExpand = nil
+							ctx.pendingScan = macroParenScan{}
+						}
+						continue
+					}
+					// The next non-blank line did not start a function-like
+					// invocation. Publish the buffered line and process this one.
 					joined := strings.Join(ctx.pendingExpand, "\n")
 					expanded := ctx.expandEnv.expandSourceWithState(joined, ctx.commentState)
 					outLines = append(outLines, strings.Split(expanded, "\n")...)
 					ctx.pendingExpand = nil
 					ctx.pendingScan = macroParenScan{}
+					ctx.pendingNeedParen = false
+				} else {
+					ctx.pendingExpand = append(ctx.pendingExpand, line)
+					ctx.pendingScan.feed(line)
+					if ctx.pendingScan.depth == 0 {
+						joined := strings.Join(ctx.pendingExpand, "\n")
+						expanded := ctx.expandEnv.expandSourceWithState(joined, ctx.commentState)
+						outLines = append(outLines, strings.Split(expanded, "\n")...)
+						ctx.pendingExpand = nil
+						ctx.pendingScan = macroParenScan{}
+					}
+					continue
 				}
-				continue
 			}
 			if !ctx.expandEnv.lineMayNeedExpand(line) {
 				outLines = append(outLines, line)
@@ -174,6 +210,15 @@ func (ctx *tuExpandCtx) expandSource(lines []string, filePath string) []string {
 				// Join until the parentheses balance, then expand once.
 				ctx.pendingExpand = []string{line}
 				ctx.pendingScan = scan
+				ctx.pendingNeedParen = false
+				continue
+			}
+			if trailingFunctionMacro(line, ctx.expandEnv) {
+				// A newline is whitespace between a function-like macro name
+				// and its opening parenthesis (SHADER_STRING\n(...)).
+				ctx.pendingExpand = []string{line}
+				ctx.pendingScan = scan
+				ctx.pendingNeedParen = true
 				continue
 			}
 			expanded := ctx.expandEnv.expandSourceWithState(line, ctx.commentState)
@@ -181,10 +226,17 @@ func (ctx *tuExpandCtx) expandSource(lines []string, filePath string) []string {
 		}
 	}
 	if len(ctx.pendingExpand) > 0 {
-		// Unbalanced to EOF: keep the original text instead of dropping code.
-		outLines = append(outLines, ctx.pendingExpand...)
+		if ctx.pendingNeedParen {
+			joined := strings.Join(ctx.pendingExpand, "\n")
+			expanded := ctx.expandEnv.expandSourceWithState(joined, ctx.commentState)
+			outLines = append(outLines, strings.Split(expanded, "\n")...)
+		} else {
+			// Unbalanced to EOF: keep the original text instead of dropping code.
+			outLines = append(outLines, ctx.pendingExpand...)
+		}
 		ctx.pendingExpand = nil
 		ctx.pendingScan = macroParenScan{}
+		ctx.pendingNeedParen = false
 	}
 	if ctx.collectOnly > 0 {
 		if _, lines, keep := ctx.typeAcc.flush(); keep {
@@ -192,6 +244,24 @@ func (ctx *tuExpandCtx) expandSource(lines []string, filePath string) []string {
 		}
 	}
 	return outLines
+}
+
+// trailingFunctionMacro reports whether the final token on a line names a
+// function-like macro. Its opening parenthesis may follow on later lines.
+func trailingFunctionMacro(line string, env *macroEnv) bool {
+	if env == nil || len(env.tables.function) == 0 {
+		return false
+	}
+	tokens := tokenizeMacroSource(line)
+	i := len(tokens) - 1
+	for i >= 0 && isMacroWhitespaceToken(tokens[i]) {
+		i--
+	}
+	if i < 0 || tokens[i].kind != macroTokIdent {
+		return false
+	}
+	_, ok := env.tables.function[tokens[i].text]
+	return ok
 }
 
 func (ctx *tuExpandCtx) takeHeaderTypeLines(line string) []string {

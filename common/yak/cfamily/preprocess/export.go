@@ -241,19 +241,25 @@ func macroDirectiveText(line string) (string, bool) {
 	return directive, true
 }
 
-// ParseIncludePath extracts the path from #include "..." or #include <...>.
+// ParseIncludePath extracts the path from #include "..." / #include <...>
+// and the Objective-C equivalent #import "..." / #import <...>.
 func ParseIncludePath(line string) (path string, system bool, ok bool) {
 	trimmed := trimDirectiveLine(line)
 	if trimmed == "" {
 		return "", false, false
 	}
-	if len(trimmed) < 7 || !strings.HasPrefix(trimmed, "include") {
+	keyword := ""
+	switch {
+	case strings.HasPrefix(trimmed, "include") &&
+		(len(trimmed) == 7 || trimmed[7] == ' ' || trimmed[7] == '\t'):
+		keyword = "include"
+	case strings.HasPrefix(trimmed, "import") &&
+		(len(trimmed) == 6 || trimmed[6] == ' ' || trimmed[6] == '\t'):
+		keyword = "import"
+	default:
 		return "", false, false
 	}
-	if len(trimmed) > 7 && trimmed[7] != ' ' && trimmed[7] != '\t' {
-		return "", false, false
-	}
-	rest := trimSpace(trimmed[7:])
+	rest := trimSpace(trimmed[len(keyword):])
 	if len(rest) >= 2 && rest[0] == '"' {
 		end := strings.Index(rest[1:], `"`)
 		if end >= 0 {
