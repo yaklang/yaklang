@@ -7,6 +7,7 @@ type renderedDeclInfo struct {
 	integer bool
 	bits    int64
 	signed  bool
+	v128    bool
 }
 
 type renderedDeclScope struct {
@@ -170,7 +171,9 @@ func renderedBaseScalar(tok string) (renderedDeclInfo, bool) {
 		return renderedDeclInfo{integer: true, bits: 64}, true
 	case "int64_t":
 		return renderedDeclInfo{integer: true, bits: 64, signed: true}, true
-	case "void", "char", "uintptr_t", "intptr_t", "size_t", "__reify_alias_ptr", "__reify_v128_t":
+	case "__reify_v128_t":
+		return renderedDeclInfo{v128: true}, true
+	case "void", "char", "uintptr_t", "intptr_t", "size_t", "__reify_alias_ptr":
 		return renderedDeclInfo{}, true
 	}
 	return renderedDeclInfo{}, false

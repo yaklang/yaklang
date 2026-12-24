@@ -30,7 +30,8 @@ func collectReadableCastEdits(e *ssaEmitter, text string) []textEdit {
 			continue
 		}
 		cast := strings.ReplaceAll(strings.TrimSpace(masked[i+1:close]), " ", "")
-		if !isReadableScalarCast(cast) {
+		v128Cast := cast == "__reify_v128_t"
+		if !v128Cast && !isReadableScalarCast(cast) {
 			continue
 		}
 		q := close + 1
@@ -45,19 +46,44 @@ func collectReadableCastEdits(e *ssaEmitter, text string) []textEdit {
 			continue
 		}
 		operand := strings.TrimSpace(text[q:end])
+		if v128Cast {
+			if !isV128ValueHelper(inner) {
+				continue
+			}
+			edits = append(edits, textEdit{start: i, end: end, text: stripOuterTextParens(strings.TrimSpace(operand))})
+			lastEnd = end
+			continue
+		}
 		repl := ""
-		if ident, ok := simpleParenthesizedIdent(inner); ok {
-			info, found := lookupRenderedDecl(declScopes, i, ident, e.declNameTypes)
-			switch {
-			case found && declInfoMatchesCast(info, cast):
-				repl = ident
-			case cast == "uint64_t" && found && info.pointer:
-				repl = "__reify_ptr_bits(" + ident + ")"
-			case cast == "uint32_t" && found && info.pointer:
-				repl = "__reify_ptr_bits32(" + ident + ")"
+		if (cast == "uint64_t" || cast == "uint32_t" || cast == "uint16_t" || cast == "uint8_t") && castNotNarrowerThanLoad(cast, inner) {
+			if name, ok := simpleAssignmentTarget(masked, i); ok {
+				if info, found := lookupRenderedDecl(declScopes, i, name, e.declNameTypes); found && info.integer && !info.pointer {
+					if next, _ := nextNonSpace(masked, end); next < len(masked) && masked[next] == ';' {
+						repl = stripOuterTextParens(strings.TrimSpace(operand))
+					}
+				}
 			}
 		}
-		if repl == "" && (cast == "uint64_t" || cast == "uint32_t") {
+		if repl == "" {
+			if ident, ok := simpleParenthesizedIdent(inner); ok {
+				info, found := lookupRenderedDecl(declScopes, i, ident, e.declNameTypes)
+				switch {
+				case found && info.v128 && (cast == "uint64_t" || cast == "int64_t" || cast == "uintptr_t" || cast == "intptr_t"):
+					repl = "__reify_v128_to_u64(" + ident + ")"
+				case found && info.v128 && (cast == "uint32_t" || cast == "int32_t"):
+					repl = "__reify_v128_to_u32(" + ident + ")"
+				case found && declInfoMatchesCast(info, cast):
+					repl = ident
+				case cast == "uint64_t" && found && info.pointer:
+					repl = "__reify_ptr_bits(" + ident + ")"
+				case cast == "uint32_t" && found && info.pointer:
+					repl = "__reify_ptr_bits32(" + ident + ")"
+				case cast == "uintptr_t" && found && info.pointer:
+					repl = "__reify_ptr_bits(" + ident + ")"
+				}
+			}
+		}
+		if repl == "" && (cast == "uint64_t" || cast == "uint32_t" || cast == "uintptr_t") {
 			if isRenderedPointerExpr(operand, declScopes, i, e.declNameTypes) {
 				expr := stripOuterTextParens(strings.TrimSpace(operand))
 				macro := "__reify_ptr_bits"
@@ -103,10 +129,108 @@ func lookupRenderedDecl(scopes []renderedDeclScope, pos int, name string, fallba
 	return renderedDeclInfo{}, false
 }
 
+func simpleAssignmentTarget(masked string, castStart int) (string, bool) {
+	j := castStart - 1
+	for j >= 0 && (masked[j] == ' ' || masked[j] == '\t') {
+		j--
+	}
+	if j < 0 || masked[j] != '=' {
+		return "", false
+	}
+	if j > 0 {
+		switch masked[j-1] {
+		case '=', '!', '<', '>', '+', '-', '*', '/', '%', '&', '|', '^':
+			return "", false
+		}
+	}
+	j--
+	for j >= 0 && (masked[j] == ' ' || masked[j] == '\t') {
+		j--
+	}
+	end := j + 1
+	for j >= 0 && isIdentByte(masked[j]) {
+		j--
+	}
+	if j+1 >= end || !isCIdentifier(masked[j+1:end]) {
+		return "", false
+	}
+	if j >= 0 {
+		switch masked[j] {
+		case '.', '>', ']', ')':
+			return "", false
+		}
+	}
+	return masked[j+1 : end], true
+}
+
+func nextNonSpace(s string, pos int) (int, bool) {
+	for pos < len(s) && (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\n' || s[pos] == '\r') {
+		pos++
+	}
+	return pos, pos < len(s)
+}
+
+func castNotNarrowerThanLoad(cast, inner string) bool {
+	width, ok := readableLoadHelperWidth(inner)
+	if !ok {
+		return false
+	}
+	loadBits := 0
+	switch width {
+	case "8":
+		loadBits = 8
+	case "16":
+		loadBits = 16
+	case "32":
+		loadBits = 32
+	case "64":
+		loadBits = 64
+	}
+	castBits := 0
+	switch cast {
+	case "uint8_t":
+		castBits = 8
+	case "uint16_t":
+		castBits = 16
+	case "uint32_t":
+		castBits = 32
+	case "uint64_t":
+		castBits = 64
+	}
+	return loadBits > 0 && castBits >= loadBits
+}
+
+// isV128ValueHelper reports whether operand names a vector helper whose
+// result already has type __reify_v128_t. Casts around these calls are pure
+// noise; helpers returning scalar lanes or void are excluded.
+func isV128ValueHelper(operand string) bool {
+	s := strings.TrimSpace(operand)
+	for strings.HasPrefix(s, "(") && matchingParen(s, 0) == len(s)-1 {
+		s = strings.TrimSpace(s[1 : len(s)-1])
+	}
+	if !strings.HasPrefix(s, "__reify_v128_") {
+		return false
+	}
+	open := strings.IndexByte(s, '(')
+	if open <= 0 || matchingParen(s, open) != len(s)-1 {
+		return false
+	}
+	name := s[:open]
+	switch name {
+	case "__reify_v128_store", "__reify_v128_store_raw",
+		"__reify_v128_to_u32", "__reify_v128_to_u64",
+		"__reify_v128_addv_i8", "__reify_v128_addv_i16", "__reify_v128_addv_i32",
+		"__reify_v128_movmskb", "__reify_v128_pextr_u8", "__reify_v128_pextr_u16",
+		"__reify_v128_pextr_u32", "__reify_v128_pextr_u64":
+		return false
+	}
+	return true
+}
+
 func isReadableScalarCast(cast string) bool {
 	switch cast {
 	case "uint8_t", "int8_t", "uint16_t", "int16_t",
-		"uint32_t", "int32_t", "uint64_t", "int64_t":
+		"uint32_t", "int32_t", "uint64_t", "int64_t", "uintptr_t", "intptr_t":
 		return true
 	}
 	return false
