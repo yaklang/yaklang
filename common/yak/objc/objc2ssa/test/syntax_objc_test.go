@@ -29,7 +29,8 @@ func TestAllSyntaxForObjC_G4(t *testing.T) {
 	require.NoError(t, err)
 	count := 0
 	for _, entry := range entries {
-		if entry.IsDir() || path.Ext(entry.Name()) != ".m" {
+		ext := path.Ext(entry.Name())
+		if entry.IsDir() || (ext != ".m" && ext != ".mm") {
 			continue
 		}
 		count++
@@ -48,5 +49,5 @@ func TestAllSyntaxForObjC_G4(t *testing.T) {
 			}
 		})
 	}
-	require.Positive(t, count, "no .m fixtures found in code/")
+	require.Positive(t, count, "no Objective-C fixtures found in code/")
 }

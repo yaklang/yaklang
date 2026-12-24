@@ -1,6 +1,7 @@
 package test
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -18,7 +19,8 @@ func TestAllObjCFixturesLowerToSSA(t *testing.T) {
 	require.NoError(t, err)
 	count := 0
 	for _, entry := range entries {
-		if entry.IsDir() || len(entry.Name()) < 3 || entry.Name()[len(entry.Name())-2:] != ".m" {
+		ext := filepath.Ext(entry.Name())
+		if entry.IsDir() || (ext != ".m" && ext != ".mm") {
 			continue
 		}
 		count++

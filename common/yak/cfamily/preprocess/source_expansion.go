@@ -43,10 +43,10 @@ func expandLogicalSourceWithPredefined(src string, defines map[string]string, pr
 		return "", nil, err
 	}
 	if !ok || x.last == 0 {
-		return src, nil, nil
+		return StripPragmaOperator(src), nil, nil
 	}
 	x.out.WriteString(src[x.last:])
-	return x.out.String(), x.mapping, nil
+	return StripPragmaOperator(x.out.String()), x.mapping, nil
 }
 
 type sourceExpansion struct {

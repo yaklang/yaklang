@@ -27,6 +27,7 @@ func TestLanguageAllowsPath(t *testing.T) {
 	require.True(t, languageAllowsPath("go", "main.go"))
 	require.False(t, languageAllowsPath("golang", "main.c"))
 	require.True(t, languageAllowsPath("objective-c", "AppDelegate.m"))
+	require.True(t, languageAllowsPath("objective-c", "Bridge.mm"))
 	require.True(t, languageAllowsPath("objc", "ViewController.h"))
 	require.False(t, languageAllowsPath("objective-c", "main.c"))
 

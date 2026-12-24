@@ -98,9 +98,14 @@ func (b *astbuilder) buildExternalDeclaration(ast *objcparser.ExternalDeclaratio
 		return
 	}
 	if ast.ObjcImportDeclaration() != nil {
-		// TODO: link @import modules into the project dependency graph.
+		// @import is compiled at the project dependency-graph layer
+		// (CompileUnitDependencies); the TU body has no local SSA work.
 		return
 	}
+	// TODO: lower C++ namespaces, classes, templates and free functions parsed
+	// from Objective-C++ (.mm) translation units. They are currently accepted
+	// by the grammar and ignored here, while Objective-C declarations and
+	// message sends in the same TU still lower normally.
 	if unit := ast.TranslationUnit(); unit != nil {
 		b.buildTranslationUnit(unit.(*objcparser.TranslationUnitContext))
 	} else if fod := ast.FunctionOrDeclaration(); fod != nil {
@@ -119,6 +124,11 @@ func (b *astbuilder) buildExternalDeclaration(ast *objcparser.ExternalDeclaratio
 func (b *astbuilder) buildFunctionOrDeclaration(ast *objcparser.FunctionOrDeclarationContext) {
 	recoverRange := b.SetRange(&ast.BaseParserRuleContext)
 	defer recoverRange()
+
+	if es := ast.EnumSpecifier(); es != nil {
+		b.buildEnumSpecifier(es.(*objcparser.EnumSpecifierContext))
+		return
+	}
 
 	rest, _ := ast.FunctionOrDeclarationRest().(*objcparser.FunctionOrDeclarationRestContext)
 	if rest != nil && rest.CompoundStatement() != nil {
@@ -792,6 +802,14 @@ func (b *astbuilder) buildParameterDeclaration(ast *objcparser.ParameterDeclarat
 	recoverRange := b.SetRange(&ast.BaseParserRuleContext)
 	defer recoverRange()
 
+	if mce := ast.MacroCallExpression(); mce != nil {
+		value := b.buildMacroCallExpression(mce.(*objcparser.MacroCallExpressionContext))
+		if value == nil {
+			value = b.EmitConstInst(0)
+		}
+		return value, ssa.CreateAnyType()
+	}
+
 	if d := ast.DeclarationSpecifier(); d != nil {
 		var param ssa.Value
 		ssatyp := b.buildDeclarationSpecifier(d.(*objcparser.DeclarationSpecifierContext))
@@ -1031,7 +1049,7 @@ func (b *astbuilder) buildStaticAssertDeclaration(ast *objcparser.StaticAssertDe
 	recoverRange := b.SetRange(&ast.BaseParserRuleContext)
 	defer recoverRange()
 
-	if c := ast.Expression(); c != nil {
+	if c := ast.Expression(0); c != nil {
 		right, _ := b.buildExpression(c.(*objcparser.ExpressionContext), false)
 		_ = right
 	}
@@ -1315,7 +1333,7 @@ func (b *astbuilder) buildTypedefName(ast *objcparser.TypedefNameContext) ssa.Ty
 	recoverRange := b.SetRange(&ast.BaseParserRuleContext)
 	defer recoverRange()
 
-	if id := ast.Identifier(); id != nil {
+	if id := ast.Identifier(0); id != nil {
 		name := id.GetText()
 		if typ := b.lookupTypedef(name); typ != nil {
 			return typ
@@ -1336,8 +1354,10 @@ func (b *astbuilder) buildEnumSpecifier(ast *objcparser.EnumSpecifierContext) {
 
 	// 澶勭悊鏋氫妇鏍囪瘑绗︼紙濡傛灉鏈夛級
 	var enumName string
-	if id := ast.Identifier(); id != nil {
-		enumName = id.GetText()
+	ids := ast.AllIdentifier()
+	if len(ids) > 0 {
+		// `enum class Name` has both the contextual `class` and the tag name.
+		enumName = ids[len(ids)-1].GetText()
 	}
 
 	// 澶勭悊鏋氫妇鍒楄〃
@@ -1710,6 +1730,14 @@ func (b *astbuilder) buildStatement(ast *objcparser.StatementContext) {
 		if c, ok := o.(*objcparser.ObjcAutoreleasepoolStatementContext); ok {
 			b.buildObjcAutoreleasepoolStatement(c)
 		}
+	} else if d := ast.CppDeleteStatement(); d != nil {
+		if c, ok := d.(*objcparser.CppDeleteStatementContext); ok {
+			if e := c.Expression(); e != nil {
+				if exprCtx, ok := e.(*objcparser.ExpressionContext); ok {
+					b.buildExpression(exprCtx, false)
+				}
+			}
+		}
 	} else if id := ast.Identifier(); id != nil {
 		b.buildLabeledStatement(ast, id.GetText())
 	}
@@ -2029,18 +2057,25 @@ func (b *astbuilder) buildSwitchStatement(ast *objcparser.SelectionStatementCont
 
 	Switchbuilder.BuildCaseSize(len(casepList))
 	Switchbuilder.SetCase(func(i int) []ssa.Value {
-		// TODO: model GNU case ranges (`case '0' ... '9'`) with both bounds.
-		e := casepList[i].Expression(0)
-		if e == nil {
+		exprs := casepList[i].AllExpression()
+		if len(exprs) == 0 {
 			return nil
 		}
-		value, _ := b.buildExpression(e.(*objcparser.ExpressionContext), false)
-		if utils.IsNil(value) {
-			// Keep the label and its body even when an expression such as
-			// sizeof("item") - 1 cannot be evaluated by this frontend.
-			value = b.EmitUndefined(e.GetText())
+		values := make([]ssa.Value, 0, len(exprs))
+		for _, raw := range exprs {
+			e, _ := raw.(*objcparser.ExpressionContext)
+			if e == nil {
+				continue
+			}
+			value, _ := b.buildExpression(e, false)
+			if utils.IsNil(value) {
+				// Keep the label and its body even when an expression such as
+				// sizeof("item") - 1 cannot be evaluated by this frontend.
+				value = b.EmitUndefined(e.GetText())
+			}
+			values = append(values, value)
 		}
-		return ssa.Values{value}
+		return values
 	})
 
 	buildBody := func(label *objcparser.LabeledStatementContext) {

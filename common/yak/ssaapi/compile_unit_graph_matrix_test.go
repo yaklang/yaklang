@@ -21,6 +21,7 @@ var entryReachabilitySupportedLanguages = map[ssaconfig.Language]string{
 	ssaconfig.PYTHON: "python2ssa: module + import graph",
 	ssaconfig.PHP:    "php2ssa: include/require graph with a dynamic-all edge",
 	ssaconfig.C:      "c2ssa: #include graph",
+	ssaconfig.OBJC:   "objc2ssa: #import/#include + @import module graph",
 	ssaconfig.CSHARP: "csharp2ssa: namespace + using graph",
 	ssaconfig.TS:     "ts2ssa: module + import/export graph (also serves JavaScript)",
 }
