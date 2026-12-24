@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -90,8 +91,9 @@ func (s Strings) decodeObjectiveC(a *Artifact, address uint64) (string, error) {
 }
 
 // decodeObjCCFString decodes the constant string layout emitted in a Mach-O
-// __cfstring section: isa, flags (+padding), character pointer, length. The
-// pointer field can carry a resolved relocation from the container loader.
+// __cfstring section: isa, flags (+padding), character pointer, length. Flags
+// select eight-bit bytes or UTF-16 code units; the pointer field can carry a
+// resolved relocation from the container loader.
 func (s Strings) decodeObjCCFString(a *Artifact, address uint64) (string, bool, error) {
 	word := a.Target.Bits / 8
 	if word != 4 && word != 8 {
@@ -142,14 +144,44 @@ func (s Strings) decodeObjCCFString(a *Artifact, address uint64) (string, bool, 
 	if length > maxStringBytes || pointer == 0 {
 		return "", false, nil
 	}
-	value, err := readImageBytes(a, pointer, length)
+	flagsRaw, err := readImageBytes(a, address+uint64(word), 4)
 	if err != nil {
 		return "", false, nil
 	}
-	if s.ValidateUTF8 && !utf8.Valid(value) {
+	flags, err := ReadImage(flagsRaw, a.Target.ByteOrder, 32)
+	if err != nil {
+		return "", false, nil
+	}
+	const (
+		cfStringFlagEightBit = 0x00000008
+		cfStringFlagUnicode  = 0x00000010
+	)
+	utf16Encoded := flags&cfStringFlagUnicode != 0 && flags&cfStringFlagEightBit == 0
+	rawLength := length
+	if utf16Encoded {
+		if length > maxStringBytes/2 {
+			return "", false, nil
+		}
+		rawLength = length * 2
+	}
+	raw, err := readImageBytes(a, pointer, rawLength)
+	if err != nil {
+		return "", false, nil
+	}
+	if utf16Encoded {
+		units := make([]uint16, length)
+		for index := range units {
+			units[index] = uint16(raw[index*2]) | uint16(raw[index*2+1])<<8
+			if a.Target.ByteOrder == BigEndian {
+				units[index] = uint16(raw[index*2])<<8 | uint16(raw[index*2+1])
+			}
+		}
+		return string(utf16.Decode(units)), true, nil
+	}
+	if s.ValidateUTF8 && !utf8.Valid(raw) {
 		return "", true, fmt.Errorf("string: invalid UTF-8 at 0x%x", pointer)
 	}
-	return string(value), true, nil
+	return string(raw), true, nil
 }
 
 func (s Strings) decodeNulTerminated(a *Artifact, address uint64) (string, error) {

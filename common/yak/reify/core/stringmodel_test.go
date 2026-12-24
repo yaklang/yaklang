@@ -231,6 +231,17 @@ func TestDecodeObjectiveCStrings(t *testing.T) {
 	if _, err := strict.Decode(artifact, 0x1000); err == nil {
 		t.Fatal("strict Objective-C model accepted invalid UTF-8")
 	}
+	// Unicode constant strings store flags 0x7d0 and count UTF-16 code units.
+	utf16Data := make([]byte, 0x40)
+	utf16Order := testByteOrder(LittleEndian)
+	utf16Order.PutUint64(utf16Data[0:8], 0)
+	utf16Order.PutUint64(utf16Data[8:16], 0x7d0)
+	utf16Order.PutUint64(utf16Data[16:24], 0x1100)
+	utf16Order.PutUint64(utf16Data[24:32], 3)
+	artifact = build(64, LittleEndian, utf16Data, []byte{'A', 0, 'd', 0, 'd', 0, ' ', 0, 'C', 0, 0, 0})
+	if value, err := model.Decode(artifact, 0x1000); err != nil || value != "Add" {
+		t.Fatalf("UTF-16 CFString decode = %q, %v", value, err)
+	}
 	// 32-bit descriptor: isa, flags, pointer, length, each one word.
 	order := testByteOrder(LittleEndian)
 	descriptor32 := make([]byte, 0x40)
