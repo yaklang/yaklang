@@ -19,6 +19,7 @@ package mitm
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/rand"
 	"crypto/rsa"
@@ -31,7 +32,6 @@ import (
 	"math/big"
 	"net"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -42,6 +42,8 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 
 	"github.com/yaklang/yaklang/common/log"
+
+	"golang.org/x/sync/singleflight"
 )
 
 // MaxSerialNumber is the upper boundary that is used to create unique serial
@@ -73,8 +75,8 @@ type Config struct {
 	boringKey        *ecdsa.PrivateKey
 	boringCerts      map[string]*tls.Certificate
 	boringFetchChain GenuineChainFetcher
+	boringFlight     singleflight.Group
 	boringMu         sync.Mutex
-	boringBuildMu    sync.Mutex
 
 	obsoleteConfig *ObsoleteTLSConfig
 }
@@ -301,7 +303,7 @@ func (c *Config) TLS() *tls.Config {
 			if err != nil {
 				return nil, err
 			}
-			return c.cert(host)
+			return c.cert(clientHello.Context(), host)
 		},
 		NextProtos: []string{"http/1.1"},
 	}
@@ -328,18 +330,15 @@ func (c *Config) TLSForHost(hostname string, h2Verify bool) *tls.Config {
 			if err != nil {
 				return nil, err
 			}
-			return c.certWithPort(host, upstreamPort)
+			return c.certWithPort(clientHello.Context(), host, upstreamPort)
 		},
 		NextProtos: nextProtos,
 	}
 }
 
 func portFromHostPort(raw string) int {
-	raw = strings.TrimSpace(raw)
-	if _, p, err := net.SplitHostPort(raw); err == nil {
-		if n, convErr := strconv.Atoi(p); convErr == nil && n > 0 {
-			return n
-		}
+	if host, port, err := utils.ParseStringToHostPort(strings.TrimSpace(raw)); err == nil && host != "" && port > 0 {
+		return port
 	}
 	return BoringFailDefaultPort
 }
@@ -394,33 +393,32 @@ func (c *Config) h2AllowedHost(host string) bool {
 }
 
 func (c *Config) GetCertificateByHostname(hostname string) (*tls.Certificate, error) {
-	return c.cert(hostname)
+	return c.cert(context.Background(), hostname)
 }
 
-func (c *Config) cert(hostname string) (*tls.Certificate, error) {
-	// Remove the port if it exists.
+func (c *Config) cert(ctx context.Context, hostname string) (*tls.Certificate, error) {
 	port := BoringFailDefaultPort
-	host, portStr, err := net.SplitHostPort(hostname)
-	if err == nil {
+	if host, parsedPort, err := utils.ParseStringToHostPort(hostname); host != "" {
 		hostname = host
-		if n, convErr := strconv.Atoi(portStr); convErr == nil && n > 0 {
-			port = n
+		if err == nil && parsedPort > 0 {
+			port = parsedPort
 		}
 	}
-	return c.certWithPort(hostname, port)
+	return c.certWithPort(ctx, hostname, port)
 }
 
 // certWithPort returns the inbound (client facing) certificate for hostname.
 // When the CVE-2026-114015 malformed-leaf trick is enabled, a malformed leaf
 // followed by the genuine upstream certificate chain is served; otherwise the
 // regular MITM CA leaf is minted.
-func (c *Config) certWithPort(hostname string, port int) (*tls.Certificate, error) {
+func (c *Config) certWithPort(ctx context.Context, hostname string, port int) (*tls.Certificate, error) {
 	if c.boringFailEnabled() {
-		cert, err := c.boringCert(hostname, port)
-		if err != nil {
-			log.Warnf("mitm: CVE-2026-114015 setup failed for %s: %v", hostname, err)
-		} else if cert != nil {
+		cert, err := c.boringCert(ctx, hostname, port)
+		if err == nil && cert != nil {
 			return cert, nil
+		}
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
 	}
 

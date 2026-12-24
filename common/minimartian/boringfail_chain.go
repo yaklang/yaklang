@@ -2,7 +2,6 @@ package minimartian
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/yaklang/yaklang/common/gmsm/gmtls"
@@ -18,7 +17,7 @@ import (
 func (p *Proxy) fetchGenuineCertificateChain(host string, port int, timeout time.Duration) ([][]byte, error) {
 	host = mitm.NormalizeBoringFailHost(host)
 	if host == "" {
-		return nil, fmt.Errorf("empty host name")
+		return nil, utils.Error("empty host name")
 	}
 	if port <= 0 {
 		port = mitm.BoringFailDefaultPort
@@ -26,13 +25,17 @@ func (p *Proxy) fetchGenuineCertificateChain(host string, port int, timeout time
 	if timeout <= 0 {
 		timeout = 20 * time.Second
 	}
+	if p.limits.UpstreamDialTimeout > 0 && timeout > p.limits.UpstreamDialTimeout {
+		timeout = p.limits.UpstreamDialTimeout
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
 	var chain [][]byte
 	tlsConfig := &gmtls.Config{
-		ServerName: host,
+		ServerName:         host,
+		InsecureSkipVerify: true,
 		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
 			chain = make([][]byte, 0, len(rawCerts))
 			for _, raw := range rawCerts {
@@ -41,23 +44,21 @@ func (p *Proxy) fetchGenuineCertificateChain(host string, port int, timeout time
 			return nil
 		},
 	}
-	tlsConfig.InsecureSkipVerify = true
 
 	conn, err := p.dialTunnel(
 		ctx,
 		utils.HostPort(host, port),
 		host,
 		"",
-		netx.DialX_WithTimeout(timeout),
 		netx.DialX_WithTLSTimeout(timeout),
 		netx.DialX_WithGMTLSConfig(tlsConfig),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("could not fetch certificate chain for %s: %w", host, err)
+		return nil, utils.Wrapf(err, "could not fetch certificate chain for %s", host)
 	}
 	defer conn.Close()
 	if len(chain) == 0 {
-		return nil, fmt.Errorf("no certificate chain returned by %s", host)
+		return nil, utils.Errorf("no certificate chain returned by %s", host)
 	}
 	return chain, nil
 }

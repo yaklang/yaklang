@@ -18,6 +18,7 @@ package mitm
 // unaffected.
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -34,7 +35,9 @@ import (
 
 	"github.com/yaklang/yaklang/common/gmsm/gmtls"
 	gmx509 "github.com/yaklang/yaklang/common/gmsm/x509"
+	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/netx"
+	"github.com/yaklang/yaklang/common/utils"
 )
 
 // BoringFailDefaultPort is used when the target port is unknown.
@@ -225,8 +228,11 @@ func FetchGenuineCertificateChain(host string, port int, timeout time.Duration) 
 			return nil
 		},
 	}
+	dialCtx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
 	conn, err := netx.DialX(
-		net.JoinHostPort(host, strconv.Itoa(port)),
+		utils.HostPort(host, port),
+		netx.DialX_WithContext(dialCtx),
 		netx.DialX_WithTimeout(timeout),
 		netx.DialX_WithTLSTimeout(timeout),
 		netx.DialX_WithGMTLSConfig(tlsConfig),
@@ -267,7 +273,7 @@ func (c *Config) boringFailEnabled() bool {
 
 // boringCert returns the cached malformed-leaf + genuine-chain certificate for
 // host:port. Failed hosts are negatively cached, matching mitmproxy's addon.
-func (c *Config) boringCert(host string, port int) (*tls.Certificate, error) {
+func (c *Config) boringCert(ctx context.Context, host string, port int) (*tls.Certificate, error) {
 	host = NormalizeBoringFailHost(host)
 	if host == "" {
 		return nil, errors.New("empty host name")
@@ -283,54 +289,76 @@ func (c *Config) boringCert(host string, port int) (*tls.Certificate, error) {
 		cert, ok := c.boringCerts[cacheKey]
 		return cert, ok
 	}
-
-	if cert, ok := lookup(); ok {
+	cachedResult := func(cert *tls.Certificate) (*tls.Certificate, error) {
 		if cert == nil {
 			return nil, fmt.Errorf("boringfail: setup previously failed for %s", cacheKey)
 		}
 		return cert, nil
 	}
 
-	c.boringBuildMu.Lock()
-	defer c.boringBuildMu.Unlock()
 	if cert, ok := lookup(); ok {
-		if cert == nil {
-			return nil, fmt.Errorf("boringfail: setup previously failed for %s", cacheKey)
-		}
-		return cert, nil
+		return cachedResult(cert)
 	}
-
-	c.boringMu.Lock()
-	key := c.boringKey
-	fetcher := c.boringFetchChain
-	c.boringMu.Unlock()
-	if key == nil {
-		generated, err := GenerateBoringFailAttackerKey()
-		if err != nil {
-			return nil, err
-		}
-		c.boringMu.Lock()
-		if c.boringKey == nil {
-			c.boringKey = generated
-		}
-		key = c.boringKey
-		c.boringMu.Unlock()
+	if ctx == nil {
+		ctx = context.Background()
 	}
-
-	cert, err := buildBoringFailCert(host, port, key, fetcher)
-
-	c.boringMu.Lock()
-	if c.boringCerts == nil {
-		c.boringCerts = make(map[string]*tls.Certificate)
-	}
-	if err != nil {
-		c.boringCerts[cacheKey] = nil
-		c.boringMu.Unlock()
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	c.boringCerts[cacheKey] = cert
-	c.boringMu.Unlock()
-	return cert, nil
+
+	// A slow host must not block certificate minting for other hosts, so build
+	// concurrently per host:port and share only the in-flight result.
+	flight := c.boringFlight.DoChan(cacheKey, func() (interface{}, error) {
+		if cert, ok := lookup(); ok {
+			return cachedResult(cert)
+		}
+		c.boringMu.Lock()
+		key := c.boringKey
+		fetcher := c.boringFetchChain
+		c.boringMu.Unlock()
+		if key == nil {
+			generated, err := GenerateBoringFailAttackerKey()
+			if err != nil {
+				return nil, err
+			}
+			c.boringMu.Lock()
+			if c.boringKey == nil {
+				c.boringKey = generated
+			}
+			key = c.boringKey
+			c.boringMu.Unlock()
+		}
+
+		cert, err := buildBoringFailCert(host, port, key, fetcher)
+
+		c.boringMu.Lock()
+		if c.boringCerts == nil {
+			c.boringCerts = make(map[string]*tls.Certificate)
+		}
+		if err != nil {
+			c.boringCerts[cacheKey] = nil
+			c.boringMu.Unlock()
+			log.Warnf("mitm: CVE-2026-114015 setup failed for %s: %v", cacheKey, err)
+			return nil, err
+		}
+		c.boringCerts[cacheKey] = cert
+		c.boringMu.Unlock()
+		return cert, nil
+	})
+
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case result := <-flight:
+		if result.Err != nil {
+			return nil, result.Err
+		}
+		cert, ok := result.Val.(*tls.Certificate)
+		if !ok || cert == nil {
+			return nil, fmt.Errorf("boringfail: invalid setup result for %s", cacheKey)
+		}
+		return cert, nil
+	}
 }
 
 func buildBoringFailCert(host string, port int, key *ecdsa.PrivateKey, fetcher GenuineChainFetcher) (*tls.Certificate, error) {
