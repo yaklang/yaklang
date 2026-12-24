@@ -54,3 +54,18 @@ func TestRawPointerStorePreservesTypedAndPartialWrites(t *testing.T) {
 		}
 	}
 }
+
+func TestReadablePointerSlotUsesAliasHelper(t *testing.T) {
+	ptr := voidPointerCType()
+	e := &ssaEmitter{p: &platform{pointerSize: 8, bits: 64}, readableC: true, declNameTypes: map[string]*CType{
+		"next": ptr, "dst": ptr,
+	}}
+	info := addressInfo{base: "dst", baseType: ptr, disp: 8}
+	if got, ok := e.rawPointerStore(info, "next", 64); !ok || got != "__reify_ptr_store((dst + 0x8), next);" {
+		t.Fatalf("readable pointer slot: %q", got)
+	}
+	info.disp = 1
+	if got, ok := e.rawPointerStore(info, "next", 64); !ok || !strings.Contains(got, "memcpy(") {
+		t.Fatalf("unaligned pointer slot must keep byte copy: %q", got)
+	}
+}

@@ -36,5 +36,8 @@ func (e *ssaEmitter) rawPointerStore(info addressInfo, value string, bits uint16
 		}
 	}
 	e.noteRawAccess(base)
+	if e.readableC && e.p.bits == 64 && !e.isBigEndian() && info.index == "" && info.disp%int64(e.p.pointerSize) == 0 {
+		return fmt.Sprintf("__reify_ptr_store(%s, %s);", offsetExpression(base, info.disp), value), true
+	}
 	return fmt.Sprintf("memcpy(%s, (%s[]){ %s }, sizeof %s);", offsetExpression(base, info.disp), CTypeName(src), value, value), true
 }

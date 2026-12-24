@@ -943,6 +943,21 @@ func (e *ssaEmitter) header() {
 		e.out.WriteString(entry.decl + "\n")
 	}
 	e.out.WriteString("#include <string.h>\n")
+	if e.readableC {
+		e.out.WriteString("#ifndef __REIFY_READABLE_HELPERS_DEFINED\n#define __REIFY_READABLE_HELPERS_DEFINED\n")
+		e.out.WriteString("typedef void *__reify_alias_ptr __attribute__((__aligned__(1), __may_alias__));\n")
+		e.out.WriteString("static inline __reify_alias_ptr __reify_ptr_load(const void *addr) { return *(const __reify_alias_ptr *)addr; }\n")
+		e.out.WriteString("static inline void __reify_ptr_store(void *addr, __reify_alias_ptr value) { *(__reify_alias_ptr *)addr = value; }\n")
+		for _, h := range []struct {
+			bits int
+			c    string
+		}{{8, "uint8_t"}, {16, "uint16_t"}, {32, "uint32_t"}, {64, "uint64_t"}} {
+			e.out.WriteString(fmt.Sprintf("typedef %s __reify_u%d __attribute__((__aligned__(1), __may_alias__));\n", h.c, h.bits))
+			e.out.WriteString(fmt.Sprintf("static inline %s __reify_load_u%d(const void *addr) { return *(const __reify_u%d *)addr; }\n", h.c, h.bits, h.bits))
+			e.out.WriteString(fmt.Sprintf("static inline void __reify_store_u%d(void *addr, %s value) { *(__reify_u%d *)addr = value; }\n", h.bits, h.c, h.bits))
+		}
+		e.out.WriteString("#endif\n")
+	}
 	if used["__stack_chk_fail"] {
 		e.out.WriteString("extern void __stack_chk_fail(void);\n")
 	}
@@ -3467,6 +3482,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.inlineFrameAddress(rangeStart)
 	if e.readableC {
 		e.editBody(rangeStart, tailBlockGotoEdits(e.body.String()))
+		e.invertGotoBranches(rangeStart)
 		e.stripUnusedLabels(rangeStart)
 	}
 	bodyText = e.body.String()
@@ -8098,6 +8114,14 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		if wantBytes <= 0 && typ != nil {
 			wantBytes = typ.SizeBytes()
 		}
+		if !directByte && e.readableC && e.p.bits == 64 && resType != nil && resType.Kind == TypePointer && wantBytes == int64(e.p.pointerSize) {
+			if addr, ok := e.readableFramePointerAddr(info, wantBytes); ok {
+				value = fmt.Sprintf("__reify_ptr_load(%s)", addr)
+				from = resType
+				targetType = resType
+				directByte = true
+			}
+		}
 		targetSize := int64(0)
 		if targetType != nil {
 			targetSize = targetType.SizeBytes()
@@ -8124,6 +8148,21 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 				copyBytes := wantBytes
 				if loadTyp != nil && loadTyp.SizeBytes() > 0 && loadTyp.SizeBytes() < copyBytes {
 					copyBytes = loadTyp.SizeBytes()
+				}
+				if e.readableC && !e.isBigEndian() && copyBytes > 0 && (copyBytes == 1 || copyBytes == 2 || copyBytes == 4 || copyBytes == 8) &&
+					(loadTyp == nil || (!isAggregateCType(loadTyp) && loadTyp.Kind != TypeFloat && loadTyp.Kind != TypeVec128)) &&
+					(resType == nil || (!isAggregateCType(resType) && resType.Kind != TypeFloat && resType.Kind != TypeVec128)) {
+					if resType != nil && resType.Kind == TypePointer && copyBytes == int64(e.p.pointerSize) && e.p.bits == 64 {
+						fmt.Fprintf(&e.out, "    %s = __reify_ptr_load(%s);\n", e.valueName(effect.Result.GetId()), rawPtr)
+						return
+					}
+					helper := fmt.Sprintf("__reify_load_u%d", copyBytes*8)
+					expr := fmt.Sprintf("%s(%s)", helper, rawPtr)
+					if resType != nil && resType.Kind != TypeVoid && CTypeName(resType) != uintTypeName(copyBytes) {
+						expr = fmt.Sprintf("(%s)%s", CTypeName(resType), expr)
+					}
+					fmt.Fprintf(&e.out, "    %s = %s;\n", e.valueName(effect.Result.GetId()), expr)
+					return
 				}
 				if loadTyp != nil && loadTyp.Kind != TypeVoid && copyBytes > 0 {
 					if swapBE && resType != nil && resType.Kind == TypeFloat && (wantBytes == 4 || wantBytes == 8) && copyBytes == wantBytes {
@@ -8325,6 +8364,14 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 			return
 		}
 	}
+	if !aggregate && e.readableC && e.p.bits == 64 && !e.isBigEndian() && int64(width) == e.p.pointerSize &&
+		((srcTyp != nil && srcTyp.Kind == TypePointer) || e.isPointerOperand(effect.Value)) &&
+		(typ == nil || pointerCType(typ)) && (targetType == nil || pointerCType(targetType)) {
+		if addr, ok := e.readableFramePointerAddr(info, int64(width)); ok {
+			e.writeStatement(fmt.Sprintf("    __reify_ptr_store(%s, %s);", addr, value))
+			return
+		}
+	}
 	if !aggregate && effect.Width == 8 && !e.isPointerOperand(effect.Value) &&
 		(typ == nil || integerCType(typ)) && (targetType == nil || integerCType(targetType)) &&
 		(srcTyp == nil || integerCType(srcTyp)) {
@@ -8342,6 +8389,19 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 				storeTyp = targetType
 			}
 			if storeTyp != nil && storeTyp.Kind != TypeVoid && width > 0 {
+				if e.readableC && !e.isBigEndian() && width > 0 && (width == 1 || width == 2 || width == 4 || width == 8) &&
+					(typ == nil || (!isAggregateCType(typ) && typ.Kind != TypeFloat && typ.Kind != TypeVec128)) &&
+					(srcTyp == nil || (!isAggregateCType(srcTyp) && srcTyp.Kind != TypeFloat && srcTyp.Kind != TypeVec128)) {
+					if (typ != nil && typ.Kind == TypePointer) || (srcTyp != nil && srcTyp.Kind == TypePointer) {
+						if e.p.bits == 64 && width == int(e.p.pointerSize) && (typ == nil || typ.Kind == TypePointer || integerCType(typ)) && (targetType == nil || targetType.Kind == TypePointer || integerCType(targetType)) {
+							fmt.Fprintf(&e.out, "    __reify_ptr_store(%s, %s);\n", rawPtr, value)
+							return
+						}
+					} else {
+						fmt.Fprintf(&e.out, "    __reify_store_u%d(%s, (%s)(%s));\n", width*8, rawPtr, uintTypeName(int64(width)), value)
+						return
+					}
+				}
 				if swapBE {
 					if typ != nil && typ.Kind == TypeFloat && int64(width) == typ.SizeBytes() {
 						uName := uintTypeName(int64(width))
@@ -8747,6 +8807,21 @@ func (e *ssaEmitter) readableFrameScalarRef(info addressInfo, width int64) (stri
 	}
 	typ := &CType{Kind: TypeUInt, Bits: width * 8, Size: width}
 	return fmt.Sprintf("*(%s *)(%s)", uintTypeName(width), offsetExpression("frame", info.disp)), typ, true
+}
+
+// readableFramePointerAddr returns a naturally aligned pointer-slot address
+// for a frame access in readable mode.
+func (e *ssaEmitter) readableFramePointerAddr(info addressInfo, width int64) (string, bool) {
+	if e == nil || !e.readableC || e.isBigEndian() || info.failed || info.base != "frame" ||
+		info.local != nil || info.isAbsolute || info.index != "" || info.stride != 0 ||
+		width != int64(e.p.pointerSize) {
+		return "", false
+	}
+	offset := e.frameSize + info.disp
+	if offset < 0 || offset%width != 0 {
+		return "", false
+	}
+	return offsetExpression("frame", info.disp), true
 }
 
 func (e *ssaEmitter) overlapAddressExpr(info addressInfo, targetType string) (string, bool) {
