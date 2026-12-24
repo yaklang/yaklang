@@ -1,18 +1,18 @@
-package main
+package test
 
 import (
 	"bytes"
+	"context"
 	"debug/macho"
 	"encoding/binary"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/yaklang/yaklang/common/yak/reify"
 	"github.com/yaklang/yaklang/common/yak/reify/core"
-	"github.com/yaklang/yaklang/common/yak/reify/loader"
 )
 
 func swiftRel32(field, target uint32) uint32 {
@@ -120,77 +120,70 @@ func buildSwiftFixture(t *testing.T) []byte {
 	return raw
 }
 
-func TestCLISwiftInspectCheckStringsAndLift(t *testing.T) {
+func TestSwiftInspectCheckStringsAndLift(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "swift_fixture")
 	if err := os.WriteFile(path, buildSwiftFixture(t), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	code, out, errOut := runCLI("inspect", path)
-	if code != 0 || errOut != "" {
-		t.Fatalf("inspect text: %d %q", code, errOut)
+	ctx := context.Background()
+
+	artifact, _, err := reify.Inspect(ctx, path)
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer artifact.Close()
+	if artifact.Language == nil || artifact.Language.Language != core.LanguageSwift ||
+		artifact.Language.Swift == nil || len(artifact.Language.Swift.Types) != 1 {
+		t.Fatalf("inspect language = %+v", artifact.Language)
+	}
+	if artifact.Language.Swift.Types[0].QualifiedName != "main.Foo" {
+		t.Fatalf("swift type = %+v", artifact.Language.Swift.Types[0])
+	}
+	symbol, ok := artifact.Image.SymbolByName("main.Foo.bar()")
+	if !ok || symbol.Source != "swift-demangle" || symbol.Address != 0x100000800 {
+		t.Fatalf("demangled Swift symbol missing: %+v", artifact.Image.Symbols)
+	}
+	if artifact.Language.Strings == nil {
+		t.Fatalf("missing string model: %+v", artifact.Language)
+	}
+	if value, err := artifact.Language.Strings.Decode(artifact, 0x100000a00); err != nil || value != "swift-hello" {
+		t.Fatalf("Swift string decode = %q, %v", value, err)
+	}
+	var text bytes.Buffer
+	reify.WriteLanguage(&text, artifact.Language)
 	for _, want := range []string{
 		"Language: swift (certain)",
 		"Swift: 1 types, 0 protocols, 0 conformances",
 		"Swift modules: main",
 		"Class main.Foo",
 	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("inspect text missing %q:\n%s", want, out)
+		if !strings.Contains(text.String(), want) {
+			t.Fatalf("inspect text missing %q:\n%s", want, text.String())
 		}
 	}
-
-	code, out, errOut = runCLI("inspect", "--json", path)
-	if code != 0 || errOut != "" {
-		t.Fatalf("inspect json: %d %q", code, errOut)
-	}
-	var report struct {
-		Artifact *core.Artifact `json:"artifact"`
-	}
-	if err := json.Unmarshal([]byte(out), &report); err != nil {
+	encoded, err := json.Marshal(artifact.Language)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Artifact == nil || report.Artifact.Language == nil ||
-		report.Artifact.Language.Language != core.LanguageSwift ||
-		report.Artifact.Language.Swift == nil || len(report.Artifact.Language.Swift.Types) != 1 {
-		t.Fatalf("inspect json language = %+v", report.Artifact.Language)
-	}
-	if report.Artifact.Language.Swift.Types[0].QualifiedName != "main.Foo" {
-		t.Fatalf("swift type = %+v", report.Artifact.Language.Swift.Types[0])
-	}
-	foundSymbol := false
-	for _, item := range report.Artifact.Image.Symbols {
-		if item.Name == "main.Foo.bar()" && item.Source == "swift-demangle" && item.Address == 0x100000800 {
-			foundSymbol = true
-			break
-		}
-	}
-	if !foundSymbol {
-		t.Fatalf("demangled Swift symbol missing: %+v", report.Artifact.Image.Symbols)
+	if !strings.Contains(string(encoded), `"swift"`) || !strings.Contains(string(encoded), `"layout":"nul-terminated"`) {
+		t.Fatalf("language JSON = %s", encoded)
 	}
 
-	code, out, errOut = runCLI("check", "--json", path)
-	if code != 0 || errOut != "" {
-		t.Fatalf("check json: %d %q", code, errOut)
-	}
-	var checked struct {
-		Check *loader.CheckResult `json:"check"`
-	}
-	if err := json.Unmarshal([]byte(out), &checked); err != nil {
+	check, err := reify.Check(ctx, path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if checked.Check == nil || checked.Check.Language == nil ||
-		checked.Check.Language.Language != core.LanguageSwift ||
-		checked.Check.Language.Swift == nil || len(checked.Check.Language.Swift.Types) != 1 {
-		t.Fatalf("check json language = %+v", checked.Check)
+	if check.Language == nil || check.Language.Language != core.LanguageSwift ||
+		check.Language.Swift == nil || len(check.Language.Swift.Types) != 1 {
+		t.Fatalf("check language = %+v", check.Language)
 	}
 
-	code, out, errOut = runCLI("strings", "--at", fmt.Sprintf("0x%x", uint64(0x100000a00)), path)
-	if code != 0 || errOut != "" || !strings.Contains(out, `Value: "swift-hello"`) {
-		t.Fatalf("strings: %d %q\n%s", code, errOut, out)
+	lifted, err := reify.Lift(ctx, path, reify.WithMode(reify.ModeASM), reify.WithFunction("main.Foo.bar()"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	code, out, errOut = runCLI("lift", "--mode", "asm", "--func", "main.Foo.bar()", path)
-	if code != 0 || errOut != "" || !strings.Contains(out, "mov w0, #0x1") {
-		t.Fatalf("lift asm by Swift symbol: %d %q\n%s", code, errOut, out)
+	defer lifted.Close()
+	if !strings.Contains(lifted.Assembly, "mov w0, #0x1") {
+		t.Fatalf("lift asm by Swift symbol = %q", lifted.Assembly)
 	}
 }

@@ -1,18 +1,18 @@
-package main
+package test
 
 import (
 	"bytes"
+	"context"
 	"debug/macho"
 	"encoding/binary"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/yaklang/yaklang/common/yak/reify"
 	"github.com/yaklang/yaklang/common/yak/reify/core"
-	"github.com/yaklang/yaklang/common/yak/reify/loader"
 )
 
 func buildObjCFixture(t *testing.T) []byte {
@@ -143,42 +143,42 @@ func buildObjCFixture(t *testing.T) []byte {
 	return raw
 }
 
-func TestCLIObjectiveCInspectStringsAndLift(t *testing.T) {
+func TestObjectiveCInspectCheckStringsAndLift(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "objc_fixture")
 	if err := os.WriteFile(path, buildObjCFixture(t), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	ctx := context.Background()
 
-	code, out, errOut := runCLI("check", path)
-	if code != 0 || errOut != "" {
-		t.Fatalf("check: %d %q", code, errOut)
-	}
-	code, out, errOut = runCLI("check", "--json", path)
-	if code != 0 || errOut != "" {
-		t.Fatalf("check json: %d %q", code, errOut)
-	}
-	var checked struct {
-		Check *loader.CheckResult `json:"check"`
-	}
-	if err := json.Unmarshal([]byte(out), &checked); err != nil {
+	artifact, _, err := reify.Inspect(ctx, path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if checked.Check == nil || checked.Check.Language == nil ||
-		checked.Check.Language.Language != core.LanguageObjectiveC ||
-		checked.Check.Language.ObjectiveC == nil ||
-		len(checked.Check.Language.ObjectiveC.Classes) != 1 {
-		t.Fatalf("check json language = %+v", checked.Check)
+	defer artifact.Close()
+	if artifact.Language == nil || artifact.Language.Language != core.LanguageObjectiveC ||
+		artifact.Language.ObjectiveC == nil {
+		t.Fatalf("inspect language = %+v", artifact.Language)
 	}
-	code, out, errOut = runCLI("check", path)
-	if code != 0 || errOut != "" || !strings.Contains(out, "Language: objective-c (certain)") ||
-		!strings.Contains(out, "Objective-C: 1 classes") {
-		t.Fatalf("check text: %d %q\n%s", code, errOut, out)
+	metadata := artifact.Language.ObjectiveC
+	if len(metadata.Classes) != 1 || metadata.Classes[0].Name != "Demo" ||
+		len(metadata.Classes[0].Methods) != 1 || metadata.Classes[0].Methods[0].Name != "greet:" {
+		t.Fatalf("inspect metadata = %+v", metadata)
 	}
-
-	code, out, errOut = runCLI("inspect", path)
-	if code != 0 || errOut != "" {
-		t.Fatalf("inspect text: %d %q", code, errOut)
+	if item, ok := artifact.Image.SymbolByName("-[Demo greet:]"); !ok || item.Address != 0x100000800 {
+		t.Fatalf("Objective-C method symbol missing: %+v", artifact.Image.Symbols)
 	}
+	// NSConstantString and a selector both decode through the string model.
+	if artifact.Language.Strings == nil {
+		t.Fatalf("missing string model: %+v", artifact.Language)
+	}
+	if value, err := artifact.Language.Strings.Decode(artifact, 0x100000a40); err != nil || value != "hello" {
+		t.Fatalf("CFString decode = %q, %v", value, err)
+	}
+	if value, err := artifact.Language.Strings.Decode(artifact, 0x100000860); err != nil || value != "greet:" {
+		t.Fatalf("selector decode = %q, %v", value, err)
+	}
+	var text bytes.Buffer
+	reify.WriteLanguage(&text, artifact.Language)
 	for _, want := range []string{
 		"Language: objective-c (certain)",
 		"Objective-C: 1 classes",
@@ -186,48 +186,33 @@ func TestCLIObjectiveCInspectStringsAndLift(t *testing.T) {
 		"-[Demo greet:]",
 		"Selectors (1): greet:",
 	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("inspect text missing %q:\n%s", want, out)
+		if !strings.Contains(text.String(), want) {
+			t.Fatalf("inspect text missing %q:\n%s", want, text.String())
 		}
 	}
-
-	code, out, errOut = runCLI("inspect", "--json", path)
-	if code != 0 || errOut != "" {
-		t.Fatalf("inspect json: %d %q", code, errOut)
-	}
-	var report struct {
-		Artifact *core.Artifact `json:"artifact"`
-	}
-	if err := json.Unmarshal([]byte(out), &report); err != nil {
+	encoded, err := json.Marshal(artifact.Language)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Artifact == nil || report.Artifact.Language == nil ||
-		report.Artifact.Language.Language != core.LanguageObjectiveC ||
-		report.Artifact.Language.ObjectiveC == nil {
-		t.Fatalf("inspect json language = %+v", report.Artifact.Language)
-	}
-	metadata := report.Artifact.Language.ObjectiveC
-	if len(metadata.Classes) != 1 || metadata.Classes[0].Name != "Demo" ||
-		len(metadata.Classes[0].Methods) != 1 || metadata.Classes[0].Methods[0].Name != "greet:" {
-		t.Fatalf("inspect json metadata = %+v", metadata)
-	}
-	if _, ok := report.Artifact.Image.SymbolByName("-[Demo greet:]"); !ok {
-		t.Fatalf("Objective-C method symbol missing: %+v", report.Artifact.Image.Symbols)
+	if !strings.Contains(string(encoded), `"objc"`) || !strings.Contains(string(encoded), `"layout":"cfstring-or-nul"`) {
+		t.Fatalf("language JSON = %s", encoded)
 	}
 
-	// NSConstantString and a selector both decode through the Objective-C model.
-	if code, out, errOut = runCLI("strings", "--at", fmt.Sprintf("0x%x", uint64(0x100000a40)), path); code != 0 || errOut != "" || !strings.Contains(out, `Value: "hello"`) {
-		t.Fatalf("strings CFString: %d %q\n%s", code, errOut, out)
+	check, err := reify.Check(ctx, path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if code, out, errOut = runCLI("strings", "--at", fmt.Sprintf("0x%x", uint64(0x100000860)), path); code != 0 || errOut != "" || !strings.Contains(out, `Value: "greet:"`) {
-		t.Fatalf("strings selector: %d %q\n%s", code, errOut, out)
+	if check.Language == nil || check.Language.Language != core.LanguageObjectiveC ||
+		check.Language.ObjectiveC == nil || len(check.Language.ObjectiveC.Classes) != 1 {
+		t.Fatalf("check language = %+v", check.Language)
 	}
 
-	code, out, errOut = runCLI("lift", "--mode", "asm", "--func", "-[Demo greet:]", path)
-	if code != 0 || errOut != "" {
-		t.Fatalf("lift asm: %d %q", code, errOut)
+	lifted, err := reify.Lift(ctx, path, reify.WithMode(reify.ModeASM), reify.WithFunction("-[Demo greet:]"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(out, "mov w0, #0x1") || !strings.Contains(out, "0x100000800") {
-		t.Fatalf("lift asm output = %q", out)
+	defer lifted.Close()
+	if !strings.Contains(lifted.Assembly, "mov w0, #0x1") || !strings.Contains(lifted.Assembly, "0x100000800") {
+		t.Fatalf("lift asm output = %q", lifted.Assembly)
 	}
 }
