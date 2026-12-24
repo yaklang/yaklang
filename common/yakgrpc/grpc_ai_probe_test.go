@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -74,6 +75,9 @@ func TestProbeReasoningEffort_BothSupported(t *testing.T) {
 	assert.True(t, probeRes.Probed)
 	assert.Equal(t, aispec.CanonicalReasoningEfforts, probeRes.SupportedEfforts)
 	assert.Equal(t, aispec.CanonicalReasoningEfforts, seen)
+	assert.True(t, resp.GetProbed())
+	assert.Equal(t, aispec.CanonicalReasoningEfforts, resp.GetSupportedEfforts())
+	assert.Empty(t, resp.GetErrorMessage())
 	assert.True(t, resp.GetXhighSupported())
 	assert.True(t, resp.GetMaxSupported())
 	assert.Empty(t, resp.GetXhighErrorMessage())
@@ -122,6 +126,9 @@ func TestProbeReasoningEffort_NeitherSupported(t *testing.T) {
 	assert.True(t, probeRes.Probed)
 	assert.Empty(t, probeRes.SupportedEfforts)
 	assert.Equal(t, []string{"none", ""}, seen, "unknown parameter must prune after none + baseline")
+	assert.True(t, resp.GetProbed())
+	assert.Empty(t, resp.GetSupportedEfforts())
+	assert.Empty(t, resp.GetErrorMessage())
 	assert.False(t, resp.GetXhighSupported())
 	assert.False(t, resp.GetMaxSupported())
 	assert.Contains(t, resp.GetXhighErrorMessage(), "Unknown parameter")
@@ -167,6 +174,9 @@ func TestProbeReasoningEffort_OnlyLowToXhighSupported(t *testing.T) {
 	assert.True(t, probeRes.Probed)
 	assert.Equal(t, []string{"low", "medium", "high", "xhigh"}, probeRes.SupportedEfforts)
 	assert.Equal(t, []string{"none", "low", "medium", "high", "xhigh", "max"}, seen)
+	assert.True(t, resp.GetProbed())
+	assert.Equal(t, []string{"low", "medium", "high", "xhigh"}, resp.GetSupportedEfforts())
+	assert.Empty(t, resp.GetErrorMessage())
 	assert.True(t, resp.GetXhighSupported())
 	assert.False(t, resp.GetMaxSupported())
 	assert.Empty(t, resp.GetXhighErrorMessage())
@@ -203,6 +213,9 @@ func TestProbeReasoningEffort_TransientAbortDoesNotMisreportNoneError(t *testing
 	}, chat)
 	require.NoError(t, err)
 	assert.False(t, probeRes.Probed)
+	assert.False(t, resp.GetProbed())
+	assert.Empty(t, resp.GetSupportedEfforts())
+	assert.Contains(t, resp.GetErrorMessage(), "429 rate limit exceeded")
 	assert.Contains(t, resp.GetXhighErrorMessage(), "429 rate limit exceeded")
 	assert.NotContains(t, resp.GetXhighErrorMessage(), "none is not supported")
 }
@@ -312,6 +325,144 @@ func TestServerProbeReasoningEffort_PersistsAcrossDomainToBaseURLMigrationAndSki
 	yakit.ClearModelEffortCapabilityCache()
 	_, found := yakit.GetModelEffortCapability(db, badCfg, "broken-502-model")
 	assert.False(t, found, "502 transient failure in Server.ProbeReasoningEffort must not persist dirty empty capabilities")
+}
+
+func TestServerProbeReasoningEffort_CacheOnlyCacheHitAndForceRefresh(t *testing.T) {
+	yakit.GuardConfigurationForTest(t)
+	yakit.ClearModelEffortCapabilityCache()
+	t.Cleanup(yakit.ClearModelEffortCapabilityCache)
+
+	var hits atomic.Int32
+	var mode atomic.Int32 // 0=low..high, 1=502 transient, 2=none..xhigh upgraded
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if mode.Load() == 1 {
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = fmt.Fprint(w, "bad gateway")
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		var payload map[string]any
+		_ = json.Unmarshal(raw, &payload)
+		effort, _ := payload["reasoning_effort"].(string)
+
+		accepted := false
+		if mode.Load() == 0 {
+			accepted = effort == "low" || effort == "medium" || effort == "high"
+		} else {
+			accepted = effort == "none" || effort == "low" || effort == "medium" || effort == "high" || effort == "xhigh"
+		}
+		if accepted {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = fmt.Fprintf(w, `{"error":{"message":"effort %q is not supported"}}`, effort)
+	}))
+	defer server.Close()
+
+	srv := &Server{}
+	cfg := &ypb.ThirdPartyApplicationConfig{
+		Type:    "openai",
+		APIKey:  "frontend-probe-key",
+		BaseURL: server.URL + "/v1",
+	}
+
+	// 1. CacheOnly on unprobed model returns Probed=false with zero upstream requests.
+	missResp, err := srv.ProbeReasoningEffort(context.Background(), &ypb.ProbeReasoningEffortRequest{
+		Config:    cfg,
+		Model:     "ui-model",
+		CacheOnly: true,
+	})
+	require.NoError(t, err)
+	assert.False(t, missResp.GetProbed())
+	assert.Empty(t, missResp.GetSupportedEfforts())
+	assert.Empty(t, missResp.GetErrorMessage())
+	assert.Equal(t, int32(0), hits.Load(), "CacheOnly must never hit upstream on cache miss")
+
+	// 2. Default request probes once, persists ["low","medium","high"], and returns full efforts.
+	firstResp, err := srv.ProbeReasoningEffort(context.Background(), &ypb.ProbeReasoningEffortRequest{
+		Config: cfg,
+		Model:  "ui-model",
+	})
+	require.NoError(t, err)
+	assert.True(t, firstResp.GetProbed())
+	assert.Equal(t, []string{"low", "medium", "high"}, firstResp.GetSupportedEfforts())
+	assert.False(t, firstResp.GetXhighSupported())
+	assert.Empty(t, firstResp.GetErrorMessage())
+	hitsAfterFirst := hits.Load()
+	require.Greater(t, hitsAfterFirst, int32(0))
+
+	// 3. Subsequent default call AND CacheOnly after simulated restart hit DB/memory with 0 upstream requests.
+	cachedResp, err := srv.ProbeReasoningEffort(context.Background(), &ypb.ProbeReasoningEffortRequest{
+		Config: cfg,
+		Model:  "ui-model",
+	})
+	require.NoError(t, err)
+	assert.True(t, cachedResp.GetProbed())
+	assert.Equal(t, []string{"low", "medium", "high"}, cachedResp.GetSupportedEfforts())
+	assert.Equal(t, hitsAfterFirst, hits.Load(), "default call must serve from cache without re-probing")
+
+	yakit.ClearModelEffortCapabilityCache()
+	reloadedResp, err := srv.ProbeReasoningEffort(context.Background(), &ypb.ProbeReasoningEffortRequest{
+		Config:    cfg,
+		Model:     "ui-model",
+		CacheOnly: true,
+	})
+	require.NoError(t, err)
+	assert.True(t, reloadedResp.GetProbed())
+	assert.Equal(t, []string{"low", "medium", "high"}, reloadedResp.GetSupportedEfforts())
+	assert.Equal(t, hitsAfterFirst, hits.Load(), "CacheOnly must reload persisted record from SQLite with 0 upstream requests")
+
+	// 4. ForceRefresh during a transient 502 returns Probed=false + ErrorMessage without clobbering stored cache.
+	mode.Store(1)
+	failRefresh, err := srv.ProbeReasoningEffort(context.Background(), &ypb.ProbeReasoningEffortRequest{
+		Config:       cfg,
+		Model:        "ui-model",
+		ForceRefresh: true,
+	})
+	require.NoError(t, err)
+	assert.False(t, failRefresh.GetProbed())
+	assert.Empty(t, failRefresh.GetSupportedEfforts())
+	assert.NotEmpty(t, failRefresh.GetErrorMessage())
+
+	stillCached, err := srv.ProbeReasoningEffort(context.Background(), &ypb.ProbeReasoningEffortRequest{
+		Config:    cfg,
+		Model:     "ui-model",
+		CacheOnly: true,
+	})
+	require.NoError(t, err)
+	assert.True(t, stillCached.GetProbed())
+	assert.Equal(t, []string{"low", "medium", "high"}, stillCached.GetSupportedEfforts(), "transient ForceRefresh failure must preserve previous cache")
+
+	// 5. ForceRefresh after backend upgrade refreshes persisted capabilities to ["none","low","medium","high","xhigh"].
+	mode.Store(2)
+	upgradedResp, err := srv.ProbeReasoningEffort(context.Background(), &ypb.ProbeReasoningEffortRequest{
+		Config:       cfg,
+		Model:        "ui-model",
+		ForceRefresh: true,
+	})
+	require.NoError(t, err)
+	assert.True(t, upgradedResp.GetProbed())
+	assert.Equal(t, []string{"none", "low", "medium", "high", "xhigh"}, upgradedResp.GetSupportedEfforts())
+	assert.True(t, upgradedResp.GetXhighSupported())
+	assert.False(t, upgradedResp.GetMaxSupported())
+	assert.Empty(t, upgradedResp.GetErrorMessage())
+
+	hitsAfterUpgrade := hits.Load()
+	yakit.ClearModelEffortCapabilityCache()
+	afterUpgradeCached, err := srv.ProbeReasoningEffort(context.Background(), &ypb.ProbeReasoningEffortRequest{
+		Config: cfg,
+		Model:  "ui-model",
+	})
+	require.NoError(t, err)
+	assert.True(t, afterUpgradeCached.GetProbed())
+	assert.Equal(t, []string{"none", "low", "medium", "high", "xhigh"}, afterUpgradeCached.GetSupportedEfforts())
+	assert.Equal(t, hitsAfterUpgrade, hits.Load())
 }
 
 func TestProbeReasoningEffort_NilConfig(t *testing.T) {

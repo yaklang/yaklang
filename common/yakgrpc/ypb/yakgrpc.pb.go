@@ -72145,9 +72145,14 @@ func (x *AIConfigHealthCheckResponse) GetSuccess() bool {
 }
 
 type ProbeReasoningEffortRequest struct {
-	state         protoimpl.MessageState       `protogen:"open.v1"`
-	Config        *ThirdPartyApplicationConfig `protobuf:"bytes,1,opt,name=Config,proto3" json:"Config,omitempty"`
-	Model         string                       `protobuf:"bytes,2,opt,name=Model,proto3" json:"Model,omitempty"`
+	state  protoimpl.MessageState       `protogen:"open.v1"`
+	Config *ThirdPartyApplicationConfig `protobuf:"bytes,1,opt,name=Config,proto3" json:"Config,omitempty"`
+	Model  string                       `protobuf:"bytes,2,opt,name=Model,proto3" json:"Model,omitempty"`
+	// false (default): return cached probed capability if present, probing upstream only on cache miss.
+	// true: bypass cache and force a fresh upstream probe, overwriting the persisted record on success.
+	ForceRefresh bool `protobuf:"varint,3,opt,name=ForceRefresh,proto3" json:"ForceRefresh,omitempty"`
+	// true: read persisted/cached capability only without issuing any upstream probe requests (ignored when ForceRefresh=true).
+	CacheOnly     bool `protobuf:"varint,4,opt,name=CacheOnly,proto3" json:"CacheOnly,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -72196,14 +72201,36 @@ func (x *ProbeReasoningEffortRequest) GetModel() string {
 	return ""
 }
 
+func (x *ProbeReasoningEffortRequest) GetForceRefresh() bool {
+	if x != nil {
+		return x.ForceRefresh
+	}
+	return false
+}
+
+func (x *ProbeReasoningEffortRequest) GetCacheOnly() bool {
+	if x != nil {
+		return x.CacheOnly
+	}
+	return false
+}
+
 type ProbeReasoningEffortResponse struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
 	XhighSupported    bool                   `protobuf:"varint,1,opt,name=XhighSupported,proto3" json:"XhighSupported,omitempty"`
 	MaxSupported      bool                   `protobuf:"varint,2,opt,name=MaxSupported,proto3" json:"MaxSupported,omitempty"`
 	XhighErrorMessage string                 `protobuf:"bytes,3,opt,name=XhighErrorMessage,proto3" json:"XhighErrorMessage,omitempty"`
 	MaxErrorMessage   string                 `protobuf:"bytes,4,opt,name=MaxErrorMessage,proto3" json:"MaxErrorMessage,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// true when capability was successfully probed or served from persisted cache;
+	// false when cache missed (CacheOnly=true) or upstream probe aborted transiently.
+	Probed bool `protobuf:"varint,5,opt,name=Probed,proto3" json:"Probed,omitempty"`
+	// Ordered supported reasoning effort levels (none < low < medium < high < xhigh < max).
+	// Probed=true with an empty list means the model works without thinking params but rejects all effort levels.
+	SupportedEfforts []string `protobuf:"bytes,6,rep,name=SupportedEfforts,proto3" json:"SupportedEfforts,omitempty"`
+	// Diagnostic error message when an upstream probe failed transiently (Probed=false).
+	ErrorMessage  string `protobuf:"bytes,7,opt,name=ErrorMessage,proto3" json:"ErrorMessage,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ProbeReasoningEffortResponse) Reset() {
@@ -72260,6 +72287,27 @@ func (x *ProbeReasoningEffortResponse) GetXhighErrorMessage() string {
 func (x *ProbeReasoningEffortResponse) GetMaxErrorMessage() string {
 	if x != nil {
 		return x.MaxErrorMessage
+	}
+	return ""
+}
+
+func (x *ProbeReasoningEffortResponse) GetProbed() bool {
+	if x != nil {
+		return x.Probed
+	}
+	return false
+}
+
+func (x *ProbeReasoningEffortResponse) GetSupportedEfforts() []string {
+	if x != nil {
+		return x.SupportedEfforts
+	}
+	return nil
+}
+
+func (x *ProbeReasoningEffortResponse) GetErrorMessage() string {
+	if x != nil {
+		return x.ErrorMessage
 	}
 	return ""
 }
@@ -90999,15 +91047,20 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\fErrorMessage\x18\x06 \x01(\tR\fErrorMessage\x12 \n" +
 	"\vRawResponse\x18\a \x01(\tR\vRawResponse\x12J\n" +
 	"\x0fRecommendConfig\x18\b \x01(\v2 .ypb.ThirdPartyApplicationConfigR\x0fRecommendConfig\x12\x18\n" +
-	"\aSuccess\x18\t \x01(\bR\aSuccess\"m\n" +
+	"\aSuccess\x18\t \x01(\bR\aSuccess\"\xaf\x01\n" +
 	"\x1bProbeReasoningEffortRequest\x128\n" +
 	"\x06Config\x18\x01 \x01(\v2 .ypb.ThirdPartyApplicationConfigR\x06Config\x12\x14\n" +
-	"\x05Model\x18\x02 \x01(\tR\x05Model\"\xc2\x01\n" +
+	"\x05Model\x18\x02 \x01(\tR\x05Model\x12\"\n" +
+	"\fForceRefresh\x18\x03 \x01(\bR\fForceRefresh\x12\x1c\n" +
+	"\tCacheOnly\x18\x04 \x01(\bR\tCacheOnly\"\xaa\x02\n" +
 	"\x1cProbeReasoningEffortResponse\x12&\n" +
 	"\x0eXhighSupported\x18\x01 \x01(\bR\x0eXhighSupported\x12\"\n" +
 	"\fMaxSupported\x18\x02 \x01(\bR\fMaxSupported\x12,\n" +
 	"\x11XhighErrorMessage\x18\x03 \x01(\tR\x11XhighErrorMessage\x12(\n" +
-	"\x0fMaxErrorMessage\x18\x04 \x01(\tR\x0fMaxErrorMessage\"V\n" +
+	"\x0fMaxErrorMessage\x18\x04 \x01(\tR\x0fMaxErrorMessage\x12\x16\n" +
+	"\x06Probed\x18\x05 \x01(\bR\x06Probed\x12*\n" +
+	"\x10SupportedEfforts\x18\x06 \x03(\tR\x10SupportedEfforts\x12\"\n" +
+	"\fErrorMessage\x18\a \x01(\tR\fErrorMessage\"V\n" +
 	"\n" +
 	"AIProvider\x12\x0e\n" +
 	"\x02Id\x18\x01 \x01(\x03R\x02Id\x128\n" +

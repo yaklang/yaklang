@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/ai"
 	"github.com/yaklang/yaklang/common/ai/aispec"
 	"github.com/yaklang/yaklang/common/log"
@@ -195,39 +196,26 @@ func (s *Server) UpdateApiKey(ctx context.Context, req *ypb.UpdateApiKeyRequest)
 	return &ypb.Empty{}, nil
 }
 
-func (s *Server) ProbeReasoningEffort(ctx context.Context, req *ypb.ProbeReasoningEffortRequest) (*ypb.ProbeReasoningEffortResponse, error) {
-	resp, probeRes, err := probeReasoningEffort(ctx, req, ai.Chat)
-	if err != nil {
-		return nil, err
-	}
-	if probeRes.Probed && s != nil && req != nil {
-		if saveErr := yakit.SaveModelEffortCapability(s.GetProfileDatabase(), req.GetConfig(), req.GetModel(), probeRes.SupportedEfforts); saveErr != nil {
-			log.Warnf("save probed reasoning effort capability failed for model %q: %v", req.GetModel(), saveErr)
-		}
-	}
-	return resp, nil
-}
-
-func probeReasoningEffort(ctx context.Context, req *ypb.ProbeReasoningEffortRequest, chat func(string, ...aispec.AIConfigOption) (string, error)) (*ypb.ProbeReasoningEffortResponse, ai.EffortProbeResult, error) {
+func validateProbeReasoningEffortRequest(req *ypb.ProbeReasoningEffortRequest) error {
 	if req == nil || req.Config == nil {
-		return nil, ai.EffortProbeResult{}, utils.Error("config is nil")
+		return utils.Error("config is nil")
 	}
 	if strings.TrimSpace(req.Config.GetType()) == "" {
-		return nil, ai.EffortProbeResult{}, utils.Error("config.type is empty")
+		return utils.Error("config.type is empty")
 	}
 	if !ai.HaveAI(req.Config.GetType()) {
-		return nil, ai.EffortProbeResult{}, utils.Errorf("unsupported ai type: %s", req.Config.GetType())
+		return utils.Errorf("unsupported ai type: %s", req.Config.GetType())
 	}
+	return nil
+}
 
-	model := strings.TrimSpace(req.GetModel())
-	probeRes := ai.ProbeModelReasoningEffortsWithChat(ctx, &ypb.AIModelConfig{
-		Provider:  cloneThirdPartyApplicationConfig(req.Config),
-		ModelName: model,
-	}, chat)
-
+func buildProbeReasoningEffortResponse(probeRes ai.EffortProbeResult) *ypb.ProbeReasoningEffortResponse {
+	supported := aispec.NormalizeSupportedEfforts(probeRes.SupportedEfforts)
 	resp := &ypb.ProbeReasoningEffortResponse{
-		XhighSupported: slices.Contains(probeRes.SupportedEfforts, "xhigh"),
-		MaxSupported:   slices.Contains(probeRes.SupportedEfforts, "max"),
+		XhighSupported:   slices.Contains(supported, "xhigh"),
+		MaxSupported:     slices.Contains(supported, "max"),
+		Probed:           probeRes.Probed,
+		SupportedEfforts: supported,
 	}
 	fallbackErr := func(effort string) string {
 		if msg := probeRes.EffortErrors[effort]; msg != "" {
@@ -241,8 +229,65 @@ func probeReasoningEffort(ctx context.Context, req *ypb.ProbeReasoningEffortRequ
 	if !resp.MaxSupported {
 		resp.MaxErrorMessage = fallbackErr("max")
 	}
+	if !probeRes.Probed {
+		resp.ErrorMessage = probeRes.AbortError
+		if resp.ErrorMessage == "" {
+			for _, effort := range aispec.CanonicalReasoningEfforts {
+				if msg := probeRes.EffortErrors[effort]; msg != "" {
+					resp.ErrorMessage = msg
+					break
+				}
+			}
+		}
+	}
+	return resp
+}
 
-	return resp, probeRes, nil
+func (s *Server) ProbeReasoningEffort(ctx context.Context, req *ypb.ProbeReasoningEffortRequest) (*ypb.ProbeReasoningEffortResponse, error) {
+	if err := validateProbeReasoningEffortRequest(req); err != nil {
+		return nil, err
+	}
+	var db *gorm.DB
+	if s != nil {
+		db = s.GetProfileDatabase()
+	}
+	model := strings.TrimSpace(req.GetModel())
+	if !req.GetForceRefresh() {
+		if stored, ok := yakit.GetModelEffortCapability(db, req.GetConfig(), model); ok && stored != nil && stored.Probed {
+			return buildProbeReasoningEffortResponse(ai.EffortProbeResult{
+				Probed:           true,
+				SupportedEfforts: stored.SupportedEfforts,
+			}), nil
+		}
+		if req.GetCacheOnly() {
+			return &ypb.ProbeReasoningEffortResponse{}, nil
+		}
+	}
+
+	resp, probeRes, err := probeReasoningEffort(ctx, req, ai.Chat)
+	if err != nil {
+		return nil, err
+	}
+	if probeRes.Probed {
+		if saveErr := yakit.SaveModelEffortCapability(db, req.GetConfig(), model, probeRes.SupportedEfforts); saveErr != nil {
+			log.Warnf("save probed reasoning effort capability failed for model %q: %v", model, saveErr)
+		}
+	}
+	return resp, nil
+}
+
+func probeReasoningEffort(ctx context.Context, req *ypb.ProbeReasoningEffortRequest, chat func(string, ...aispec.AIConfigOption) (string, error)) (*ypb.ProbeReasoningEffortResponse, ai.EffortProbeResult, error) {
+	if err := validateProbeReasoningEffortRequest(req); err != nil {
+		return nil, ai.EffortProbeResult{}, err
+	}
+
+	model := strings.TrimSpace(req.GetModel())
+	probeRes := ai.ProbeModelReasoningEffortsWithChat(ctx, &ypb.AIModelConfig{
+		Provider:  cloneThirdPartyApplicationConfig(req.Config),
+		ModelName: model,
+	}, chat)
+
+	return buildProbeReasoningEffortResponse(probeRes), probeRes, nil
 }
 
 func isLikelyErrorResponse(result string) bool {
