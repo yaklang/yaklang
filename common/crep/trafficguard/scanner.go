@@ -28,7 +28,8 @@ import (
 // 这正是任务书要求的"existence-only 快速候选扫描 -> 命中后再精确定位"模型,
 // 保证 MITM 实时热路径: 纯净流量一次扫描快速排除, 命中流量额外只付出极少定位开销。
 //
-// 该功能默认随 MITM 开启, 当前不提供关闭开关 —— 详见 DefaultScanner 与 grpc_mitm 集成点。
+// 该功能默认随 MITM 开启, 可通过 MITMRequest/MITMV2Request.DisableTrafficGuard 关闭
+// (流式消息携带 UpdateDisableTrafficGuard=true 可在运行中热更新) —— 详见 DefaultScanner 与 grpc_mitm/grpc_mitm_v2 集成点。
 type Scanner struct {
 	// exist scans mandatory literals only. candidateRuleIndexes maps each
 	// existence pattern back to the exact PCRE2 rule it gates.
