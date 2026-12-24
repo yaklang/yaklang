@@ -38,4 +38,7 @@ Implement `language.Language` in a new package: `Kind`, `Strings`, `Detect`
 and `Recover`. Register the package in `language.go`. Keep the layer free of
 container-specific code: it receives `*core.Artifact` and returns
 `[]symbol.Symbol`. A layer that also supplies calling conventions can expose
-them through the optional interfaces in this package.
+them through the optional interfaces in this package. A layer with structured
+metadata report data (for example Objective-C or Swift) implements
+`WriteReportSection` to format its own inspect text; callers do not switch on
+language-specific report fields.

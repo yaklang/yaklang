@@ -21,11 +21,11 @@ type ObjectiveC struct{}
 
 func (ObjectiveC) Kind() core.Language { return core.LanguageObjectiveC }
 
-// Strings registers a hybrid model: an address in a __cfstring section is a
-// constant CFString descriptor; every other address is NUL-terminated C bytes
-// used for selectors, class names and C string literals.
+// Strings registers the composite CFString-or-NUL representation: an address in
+// a __cfstring section is a constant CFString descriptor; every other address
+// is NUL-terminated C bytes used for selectors, class names and C literals.
 func (ObjectiveC) Strings() core.Strings {
-	return core.Strings{Layout: core.StringLayoutObjectiveC, Encoding: core.StringEncodingBytes}
+	return core.Strings{Layout: core.StringLayoutCFStringOrNul, Encoding: core.StringEncodingBytes}
 }
 
 func sectionBaseName(name string) string {

@@ -1,4 +1,4 @@
-package reify
+package objc
 
 import (
 	"fmt"
@@ -8,10 +8,22 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 )
 
-// WriteObjectiveC formats the recovered Objective-C metadata in human-readable
-// form. It is called by inspect after WriteLanguage; a caller that only wants
-// counts should read the LanguageReport.ObjectiveC fields directly.
-func WriteObjectiveC(w io.Writer, report *core.ObjectiveCReport) {
+// WriteReportSection formats Objective-C metadata carried by a LanguageReport.
+// It is called by language.WriteReport for the selected layer and for mixed
+// images that retain Objective-C evidence beside another primary language.
+func (ObjectiveC) WriteReportSection(w io.Writer, report *core.LanguageReport) {
+	if w == nil || report == nil || report.ObjectiveC == nil {
+		return
+	}
+	metadata := report.ObjectiveC
+	fmt.Fprintf(w, "Objective-C: %d classes, %d categories, %d protocols, %d selectors, %d msgSend stubs\n",
+		len(metadata.Classes), len(metadata.Categories), len(metadata.Protocols), len(metadata.Selectors), len(metadata.MsgSendStubs))
+	writeReport(w, metadata)
+}
+
+// writeReport formats the recovered Objective-C metadata in human-readable
+// form. A caller that only wants counts reads LanguageReport.ObjectiveC fields.
+func writeReport(w io.Writer, report *core.ObjectiveCReport) {
 	if w == nil || report == nil {
 		return
 	}

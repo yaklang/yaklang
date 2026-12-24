@@ -7,10 +7,10 @@ import (
 	"unicode/utf8"
 )
 
-// StringLayout is how a language stores a string value. The layouts need
-// different reads: a C string is bytes behind a pointer, Go and Rust pass a
-// pointer and a length, and Objective-C strings are either NUL-terminated C
-// bytes or a constant CFString descriptor.
+// StringLayout is how an artifact stores a string value. The layouts need
+// different reads: a C string is NUL-terminated bytes, Go and Rust pass a
+// pointer and a length, and an Objective-C image mixes NUL-terminated C bytes
+// with constant CFString descriptors.
 type StringLayout string
 
 const (
@@ -18,9 +18,13 @@ const (
 	StringLayoutNulTerminated StringLayout = "nul-terminated"
 	// StringLayoutPointerLength is a pointer word followed by a length word.
 	StringLayoutPointerLength StringLayout = "pointer-length"
-	// StringLayoutObjectiveC accepts a constant CFString descriptor at address
-	// and falls back to NUL-terminated bytes for selectors and C strings.
-	StringLayoutObjectiveC StringLayout = "objc"
+	// StringLayoutCFStringOrNul decodes a constant CFString descriptor when the
+	// address is inside a __cfstring section, and NUL-terminated bytes
+	// otherwise (selectors, class names and C string literals).
+	//
+	// This is a composite representation, not a language tag: Objective-C
+	// images carry both representations, while C images carry only the NUL form.
+	StringLayoutCFStringOrNul StringLayout = "cfstring-or-nul"
 )
 
 // StringEncoding is the byte interpretation the language promises.
@@ -51,7 +55,7 @@ type Strings struct {
 func (s Strings) Valid() bool {
 	return s.Layout == StringLayoutNulTerminated ||
 		s.Layout == StringLayoutPointerLength ||
-		s.Layout == StringLayoutObjectiveC
+		s.Layout == StringLayoutCFStringOrNul
 }
 
 // Decode reads one value from the image:
@@ -59,8 +63,8 @@ func (s Strings) Valid() bool {
 //   - nul-terminated: address points at the first byte; the read stops at NUL.
 //   - pointer-length: address points at the descriptor; its words use the
 //     artifact's byte order and word size, and the pointed bytes are read.
-//   - objc: address points at a __cfstring constant descriptor when the
-//     containing section is __cfstring, otherwise at NUL-terminated bytes.
+//   - cfstring-or-nul: address points at a __cfstring constant descriptor when
+//     the containing section is __cfstring, otherwise at NUL-terminated bytes.
 //
 // A missing terminator, an oversized length, an unreadable address, or invalid
 // UTF-8 in a validating model is an error.
@@ -73,14 +77,14 @@ func (s Strings) Decode(a *Artifact, address uint64) (string, error) {
 		return s.decodeNulTerminated(a, address)
 	case StringLayoutPointerLength:
 		return s.decodePointerLength(a, address)
-	case StringLayoutObjectiveC:
-		return s.decodeObjectiveC(a, address)
+	case StringLayoutCFStringOrNul:
+		return s.decodeCFStringOrNul(a, address)
 	}
 	return "", fmt.Errorf("string: unsupported layout %q", s.Layout)
 }
 
-func (s Strings) decodeObjectiveC(a *Artifact, address uint64) (string, error) {
-	if value, ok, err := s.decodeObjCCFString(a, address); ok || err != nil {
+func (s Strings) decodeCFStringOrNul(a *Artifact, address uint64) (string, error) {
+	if value, ok, err := s.decodeCFString(a, address); ok || err != nil {
 		return value, err
 	}
 	if section, found := a.Image.SectionAt(address); found &&
@@ -90,11 +94,11 @@ func (s Strings) decodeObjectiveC(a *Artifact, address uint64) (string, error) {
 	return s.decodeNulTerminated(a, address)
 }
 
-// decodeObjCCFString decodes the constant string layout emitted in a Mach-O
+// decodeCFString decodes the constant string layout emitted in a Mach-O
 // __cfstring section: isa, flags (+padding), character pointer, length. Flags
 // select eight-bit bytes or UTF-16 code units; the pointer field can carry a
 // resolved relocation from the container loader.
-func (s Strings) decodeObjCCFString(a *Artifact, address uint64) (string, bool, error) {
+func (s Strings) decodeCFString(a *Artifact, address uint64) (string, bool, error) {
 	word := a.Target.Bits / 8
 	if word != 4 && word != 8 {
 		return "", false, nil

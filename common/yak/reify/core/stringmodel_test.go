@@ -181,7 +181,7 @@ func TestDecodeObjectiveCStrings(t *testing.T) {
 		order.PutUint64(target[16:24], pointer)
 		order.PutUint64(target[24:32], length)
 	}
-	model := Strings{Layout: StringLayoutObjectiveC, Encoding: StringEncodingBytes}
+	model := Strings{Layout: StringLayoutCFStringOrNul, Encoding: StringEncodingBytes}
 	if !model.Valid() {
 		t.Fatal("Objective-C string model is not valid")
 	}
@@ -227,7 +227,7 @@ func TestDecodeObjectiveCStrings(t *testing.T) {
 	}
 	makeDescriptor64(0x1100, 2, descriptor)
 	artifact = build(64, LittleEndian, descriptor, []byte{0xff, 0xfe, 0})
-	strict := Strings{Layout: StringLayoutObjectiveC, Encoding: StringEncodingUTF8, ValidateUTF8: true}
+	strict := Strings{Layout: StringLayoutCFStringOrNul, Encoding: StringEncodingUTF8, ValidateUTF8: true}
 	if _, err := strict.Decode(artifact, 0x1000); err == nil {
 		t.Fatal("strict Objective-C model accepted invalid UTF-8")
 	}

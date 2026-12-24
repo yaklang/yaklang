@@ -41,13 +41,13 @@ path ── ByteReader ── Format ── Loader ── Artifact
 
 Objective-C 产物仍是 Mach-O，语言证据来自编译器写入的 `__objc_*` 节（如 `__objc_imageinfo`、`__objc_classlist`、`__objc_selrefs`）或导入的 `objc_msgSend` 等运行时符号。语言层读取 `class_t` / `class_ro_t`、方法列表（指针与相对两种编码）、`ivar`、`property`、`protocol`、`category`、selector 和 `__objc_stubs`，把结果写入 `LanguageReport.ObjectiveC`（`objc` JSON 字段）。`inspect` 文本输出类和元类的字段，`--json` 输出完整结构。
 
-Objective-C 方法实现按 `-[Class selector]`、`+[Class selector]`、`-[Class(Category) selector]` 恢复为 `symbol.SourceObjCMetadata` 函数符号；`__objc_stubs` 按 `objc_msgSend$selector` 恢复。字符串模型 `objc` 先尝试 `__cfstring` 常量描述符（isa、flags、字符指针、长度）：flags 指明 8 位字节或 UTF-16 码元编码，否则按 NUL 结尾的 selector / C 字符串解码。Mach-O loader 把 chained fixup 的指针 rebase 目标保存在 `Image.PointerFixups`（`PointerFixupAt`），语言层通过它解析数据指针，不把它们混入代码重定位列表。`check` 通过 `language.DetectForCheck` 报告原生语言证据与 Objective-C 结构，不合并符号。
+Objective-C 方法实现按 `-[Class selector]`、`+[Class selector]`、`-[Class(Category) selector]` 恢复为 `symbol.SourceObjCMetadata` 函数符号；`__objc_stubs` 按 `objc_msgSend$selector` 恢复。字符串模型 `cfstring-or-nul` 先尝试 `__cfstring` 常量描述符（isa、flags、字符指针、长度）：flags 指明 8 位字节或 UTF-16 码元编码，否则按 NUL 结尾的 selector / C 字符串解码。Mach-O loader 把 chained fixup 的指针 rebase 目标保存在 `Image.PointerFixups`（`PointerFixupAt`），语言层通过它解析数据指针，不把它们混入代码重定位列表。`check` 通过 `language.DetectForCheck` 报告原生语言证据与 Objective-C 结构，不合并符号。
 
 ## Swift
 
 Swift 二进制仍是 Mach-O，编译器写入 `__swift5_*` 节（`__swift5_types`、`__swift5_protos`、`__swift5_proto`、`__swift5_fieldmd`、`__swift5_reflstr` 等）以及 `__swift_as_*` 节，并保留 `$s` 前缀的 Swift mangled 符号。`swift` 语言层读取单级相对指针（signed int32）构造的上下文描述符、类型描述符（class/struct/enum）、字段描述符、协议描述符与协议遵从记录，结果写入 `LanguageReport.Swift`（JSON 字段 `swift`）：模块、类型与字段、协议与关联类型、协议遵从。`Meta` 一类嵌套/匿名上下文目前只提取可读名称，不保证完整模块路径。
 
-Swift 符号按 `$s`/`$S`/`_T0` 等前缀识别并做常用稳定 mangling 子集反混淆（模块、名义类型、方法/属性/访问器、metadata/descriptor 与常见 thunk），无法归类的复杂泛型/重抽象符号保留原编码名并写入 `SwiftReport.Warnings`。符号合并后 `Source` 为 `swift-demangle`，`Mangled` 保留原编码名，`Identity` 填 `Package`/`Receiver`/`Function`。Swift 与 Objective-C 混合镜像以 `swift` 作为主语言，同时保留 `ObjectiveCReport` 作为混合语言证据；`inspect` 文本输出 `WriteSwift`，`--json` 的 `artifact.language.swift` 给完整结构，`check` 也通过 `check.language.swift` 报告同一结构。Swift 字符串模型使用 NUL 结尾 UTF-8（Swift 字面量与 `__swift5_reflstr` 都是 UTF-8 C 字符串）。Swift 调用约定、值类型布局、泛型 witness table 和 async 运行时语义不建模。
+Swift 符号按 `$s`/`$S`/`_T0` 等前缀识别并做常用稳定 mangling 子集反混淆（模块、名义类型、方法/属性/访问器、metadata/descriptor 与常见 thunk），无法归类的复杂泛型/重抽象符号保留原编码名并写入 `SwiftReport.Warnings`。符号合并后 `Source` 为 `swift-demangle`，`Mangled` 保留原编码名，`Identity` 填 `Package`/`Receiver`/`Function`。Swift 与 Objective-C 混合镜像以 `swift` 作为主语言，同时保留 `ObjectiveCReport` 作为混合语言证据；Swift 层通过语言层的 `WriteReportSection` 机制输出 `inspect` 文本，`--json` 的 `artifact.language.swift` 给完整结构，`check` 也通过 `check.language.swift` 报告同一结构。Swift 字符串模型使用 NUL 结尾 UTF-8（Swift 字面量与 `__swift5_reflstr` 都是 UTF-8 C 字符串）。Swift 调用约定、值类型布局、泛型 witness table 和 async 运行时语义不建模。
 
 ## 插件接口
 
@@ -70,12 +70,19 @@ type BytecodeSupport interface {
 
 ```go
 var languages = []Language{
-    c.C{}, objc.ObjectiveC{}, javascript.JavaScript{}, dotnet.DotNet{},
+    c.C{}, swift.Swift{}, objc.ObjectiveC{}, javascript.JavaScript{}, dotnet.DotNet{},
     golang.Golang{}, rust.Rust{}, cppLayer{},
+}
+
+// 可选：拥有结构化元数据的语言层实现自己的 inspect 文本。
+type reportSection interface {
+    WriteReportSection(io.Writer, *core.LanguageReport)
 }
 ```
 
 C 层始终以最低置信度命中，因此原生 `Inspect` 一定返回一个语言；未知的 kind 也回退到 C 层。字节码 `Inspect` 只遍历实现 `BytecodeSupport` 且声明支持的语言，无命中时 `Language` 保持 nil。置信度排序为 certain > likely > none。
+
+`language.WriteReport`（由 `reify.WriteLanguage` 转发）统一输出公共字段，再按注册顺序调用实现了 `reportSection` 的语言层。Objective-C 与 Swift 的元数据明细由各自包格式化，CLI 不判断具体语言字段。
 
 `Inspect` 在 `Catalog.OpenAs` 校验 Artifact 之后调用，位置见 [loader/catalog.go](../loader/catalog.go)。它先选置信度最高的检测结果，再调用该层的 `Recover`：
 

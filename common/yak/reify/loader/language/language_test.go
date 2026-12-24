@@ -264,7 +264,7 @@ func TestObjectiveCLayerSelectedAndReported(t *testing.T) {
 	if report.ObjectiveC == nil || report.ObjectiveC.ImageInfo == nil || report.ObjectiveC.ImageInfo.Flags != 0 {
 		t.Fatalf("Objective-C metadata = %+v", report.ObjectiveC)
 	}
-	if report.Strings == nil || report.Strings.Layout != core.StringLayoutObjectiveC {
+	if report.Strings == nil || report.Strings.Layout != core.StringLayoutCFStringOrNul {
 		t.Fatalf("Objective-C strings = %+v", report.Strings)
 	}
 	if got := Inspect(a); got != report {

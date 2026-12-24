@@ -18,6 +18,7 @@ import (
 	ssapass "github.com/yaklang/yaklang/common/yak/reify/core/ssa2source/pass"
 	sym "github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 	"github.com/yaklang/yaklang/common/yak/reify/loader"
+	reifylanguage "github.com/yaklang/yaklang/common/yak/reify/loader/language"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
@@ -870,48 +871,10 @@ func applySSAPasses(ctx context.Context, program *ssa.Program, artifact *core.Ar
 }
 
 // WriteLanguage formats recovered language metadata into w.
+// WriteLanguage formats a LanguageReport for inspect text output. The language
+// layer owns common fields and each language's own metadata sections.
 func WriteLanguage(w io.Writer, report *core.LanguageReport) {
-	if report == nil || w == nil {
-		return
-	}
-	fmt.Fprintf(w, "Language: %s (%s)\n", report.Language, report.Confidence)
-	if report.Runtime != "" {
-		fmt.Fprintf(w, "Compiler: %s\n", report.Runtime)
-	}
-	for _, evidence := range report.Evidence {
-		fmt.Fprintf(w, "Evidence [%s]: %s\n", evidence.Source, evidence.Detail)
-	}
-	if abi := report.ABI; abi != nil {
-		parts := []string{fmt.Sprintf("%d argument registers", len(abi.Registers.Arguments))}
-		if abi.Registers.Return != "" {
-			parts = append(parts, "return "+abi.Registers.Return)
-		}
-		if abi.NoCalleeSave {
-			parts = append(parts, "no callee-saved")
-		}
-		fmt.Fprintf(w, "ABI: language override (%s)\n", strings.Join(parts, ", "))
-	}
-	if model := report.Strings; model != nil {
-		termination := "length-delimited"
-		switch model.Layout {
-		case core.StringLayoutNulTerminated:
-			termination = "nul-terminated"
-		case core.StringLayoutObjectiveC:
-			termination = "CFString or NUL-terminated"
-		}
-		fmt.Fprintf(w, "Strings: %s (%s, %s)\n", model.Layout, model.Encoding, termination)
-	}
-	if objc := report.ObjectiveC; objc != nil {
-		fmt.Fprintf(w, "Objective-C: %d classes, %d categories, %d protocols, %d selectors, %d msgSend stubs\n",
-			len(objc.Classes), len(objc.Categories), len(objc.Protocols), len(objc.Selectors), len(objc.MsgSendStubs))
-	}
-	if swiftReport := report.Swift; swiftReport != nil {
-		fmt.Fprintf(w, "Swift: %d types, %d protocols, %d conformances\n",
-			len(swiftReport.Types), len(swiftReport.Protocols), len(swiftReport.Conformances))
-	}
-	for _, note := range report.Notes {
-		fmt.Fprintf(w, "Language note: %s\n", note)
-	}
+	reifylanguage.WriteReport(w, report)
 }
 
 // WriteBoundaryStats formats boundary discovery statistics into w.

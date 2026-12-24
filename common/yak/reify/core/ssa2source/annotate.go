@@ -159,7 +159,7 @@ func decodeLanguageStringDescriptor(artifact *core.Artifact, address uint64) (st
 		return "", false
 	}
 	model := artifact.Language.Strings
-	if model.Layout != core.StringLayoutPointerLength && model.Layout != core.StringLayoutObjectiveC {
+	if model.Layout != core.StringLayoutPointerLength && model.Layout != core.StringLayoutCFStringOrNul {
 		return "", false
 	}
 	sec, ok := artifact.Image.SectionAt(address)
@@ -169,7 +169,7 @@ func decodeLanguageStringDescriptor(artifact *core.Artifact, address uint64) (st
 	// Only probe symbol-backed descriptors in read-only data so arbitrary pointers
 	// are not speculatively interpreted as {ptr, len} headers. Constant CFString
 	// descriptors are identified by their compiler-owned section instead.
-	isCFString := model.Layout == core.StringLayoutObjectiveC && strings.HasSuffix(sec.Name, "__cfstring")
+	isCFString := model.Layout == core.StringLayoutCFStringOrNul && strings.HasSuffix(sec.Name, "__cfstring")
 	if !isCFString {
 		s, ok := artifact.Image.SymbolAt(address)
 		if !ok || s.Kind != sym.SymbolObject {

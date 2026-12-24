@@ -1,4 +1,4 @@
-package reify
+package swift
 
 import (
 	"fmt"
@@ -8,8 +8,20 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 )
 
-// WriteSwift formats recovered Swift ABI metadata for inspect text output.
-func WriteSwift(w io.Writer, report *core.SwiftReport) {
+// WriteReportSection formats Swift metadata carried by a LanguageReport. It is
+// called by language.WriteReport, keeping language-specific presentation out
+// of the command and the root API.
+func (Swift) WriteReportSection(w io.Writer, report *core.LanguageReport) {
+	if w == nil || report == nil || report.Swift == nil {
+		return
+	}
+	metadata := report.Swift
+	fmt.Fprintf(w, "Swift: %d types, %d protocols, %d conformances\n",
+		len(metadata.Types), len(metadata.Protocols), len(metadata.Conformances))
+	writeReport(w, metadata)
+}
+
+func writeReport(w io.Writer, report *core.SwiftReport) {
 	if w == nil || report == nil {
 		return
 	}
@@ -17,7 +29,11 @@ func WriteSwift(w io.Writer, report *core.SwiftReport) {
 		fmt.Fprintf(w, "Swift modules: %s\n", strings.Join(report.Modules, ", "))
 	}
 	for _, item := range report.Types {
-		fmt.Fprintf(w, "%s %s (0x%x)", strings.ToUpper(item.Kind[:1])+item.Kind[1:], item.QualifiedName, item.Address)
+		kind := item.Kind
+		if kind != "" {
+			kind = strings.ToUpper(kind[:1]) + kind[1:]
+		}
+		fmt.Fprintf(w, "%s %s (0x%x)", kind, item.QualifiedName, item.Address)
 		if item.Module != "" {
 			fmt.Fprintf(w, " module=%s", item.Module)
 		}

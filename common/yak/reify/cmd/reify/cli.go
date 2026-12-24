@@ -319,12 +319,6 @@ func (e *commandEnv) inspect(c *cli.Context) error {
 	fmt.Fprintf(&text, "Target: %s\n", targetSummary(artifact.Target))
 	fmt.Fprintf(&text, "Parser: %s\n", parserSummary(parser))
 	reify.WriteLanguage(&text, artifact.Language)
-	if artifact.Language != nil && artifact.Language.ObjectiveC != nil {
-		reify.WriteObjectiveC(&text, artifact.Language.ObjectiveC)
-	}
-	if artifact.Language != nil && artifact.Language.Swift != nil {
-		reify.WriteSwift(&text, artifact.Language.Swift)
-	}
 	if image := artifact.Image; image != nil {
 		fmt.Fprintf(&text, "Object: %s\n", image.ObjectType)
 		if entry, present := image.EntryPoint(); present {
