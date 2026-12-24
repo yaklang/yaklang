@@ -47,10 +47,38 @@ func collectReadableCastEdits(e *ssaEmitter, text string) []textEdit {
 		}
 		operand := strings.TrimSpace(text[q:end])
 		if v128Cast {
-			if !isV128ValueHelper(inner) {
+			if isV128ValueHelper(inner) {
+				edits = append(edits, textEdit{start: i, end: end, text: stripOuterTextParens(strings.TrimSpace(operand))})
+				lastEnd = end
 				continue
 			}
-			edits = append(edits, textEdit{start: i, end: end, text: stripOuterTextParens(strings.TrimSpace(operand))})
+			if strings.HasPrefix(strings.TrimSpace(stripOuterTextParens(inner)), "__reify_v128_") {
+				continue
+			}
+			if ident, ok := simpleParenthesizedIdent(inner); ok {
+				if info, found := lookupRenderedDecl(declScopes, i, ident, e.declNameTypes); found && info.v128 {
+					edits = append(edits, textEdit{start: i, end: end, text: ident})
+					lastEnd = end
+					continue
+				}
+			}
+			expr := strings.TrimSpace(stripOuterTextParens(strings.TrimSpace(operand)))
+			if expr == "" {
+				continue
+			}
+			var repl string
+			ptrLike := isRenderedPointerExpr(expr, declScopes, i, e.declNameTypes)
+			if ident, ok := readableSimpleIdent(expr); ok {
+				if info, found := lookupRenderedDecl(declScopes, i, ident, e.declNameTypes); found && info.pointer {
+					ptrLike = true
+				}
+			}
+			if ptrLike {
+				repl = "__reify_v128_from_u64(__reify_ptr_bits(" + wrapMacroArg(expr) + "))"
+			} else {
+				repl = "__reify_v128_from_u64(" + wrapMacroArg(expr) + ")"
+			}
+			edits = append(edits, textEdit{start: i, end: end, text: repl})
 			lastEnd = end
 			continue
 		}

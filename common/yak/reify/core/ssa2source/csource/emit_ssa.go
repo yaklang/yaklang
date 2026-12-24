@@ -229,6 +229,83 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 			}
 			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
 		}
+		for pass := 0; pass < 2; pass++ {
+			edits := collectReadableFpBitOperandEdits(e, bodyText)
+			if len(edits) == 0 {
+				break
+			}
+			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
+		}
+		for pass := 0; pass < 2; pass++ {
+			edits := collectReadableV128MacroArgEdits(e, bodyText)
+			if len(edits) == 0 {
+				break
+			}
+			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
+		}
+		for pass := 0; pass < 2; pass++ {
+			edits := collectReadablePointerConversionEdits(e, bodyText)
+			if len(edits) == 0 {
+				break
+			}
+			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
+		}
+		for pass := 0; pass < 2; pass++ {
+			edits := collectReadablePointerFieldAccessEdits(e, bodyText)
+			if len(edits) == 0 {
+				break
+			}
+			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
+		}
+		for pass := 0; pass < 2; pass++ {
+			edits := collectReadablePointerMacroArithmeticEdits(e, bodyText)
+			if len(edits) == 0 {
+				break
+			}
+			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
+		}
+		for pass := 0; pass < 2; pass++ {
+			edits := collectReadablePointerArithmeticEdits(e, bodyText)
+			if len(edits) == 0 {
+				break
+			}
+			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
+		}
+		for pass := 0; pass < 2; pass++ {
+			edits := collectReadableCallArgumentEdits(e, bodyText)
+			if len(edits) == 0 {
+				break
+			}
+			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
+		}
+		for pass := 0; pass < 2; pass++ {
+			edits := collectReadablePointerConversionEdits(e, bodyText)
+			if len(edits) == 0 {
+				break
+			}
+			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
+		}
+		for pass := 0; pass < 2; pass++ {
+			edits := collectReadableCallArgumentEdits(e, bodyText)
+			if len(edits) == 0 {
+				break
+			}
+			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
+		}
+		for pass := 0; pass < 2; pass++ {
+			edits := collectReadablePointerMacroArithmeticEdits(e, bodyText)
+			if len(edits) == 0 {
+				break
+			}
+			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
+		}
+		for pass := 0; pass < 2; pass++ {
+			edits := collectReadableFpBitOperandEdits(e, bodyText)
+			if len(edits) == 0 {
+				break
+			}
+			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
+		}
 	}
 	e.out = savedOut
 	e.out.Grow(len(bodyText) + 16<<10)
@@ -940,6 +1017,11 @@ var stdlibExterns = []struct{ name, decl string }{
 	{"fread_unlocked", "size_t fread_unlocked(void *, size_t, size_t, FILE *);"},
 	{"fwrite_unlocked", "size_t fwrite_unlocked(const void *, size_t, size_t, FILE *);"},
 	{"strchrnul", "char *strchrnul(const char *, int);"},
+	{"strtok_r", "char *strtok_r(char *, const char *, char **);"},
+	{"putchar_unlocked", "int putchar_unlocked(int);"},
+	{"getchar_unlocked", "int getchar_unlocked(void);"},
+	{"feof_unlocked", "int feof_unlocked(FILE *);"},
+	{"ferror_unlocked", "int ferror_unlocked(FILE *);"},
 	{"wcslen", "size_t wcslen(const wchar_t *);"},
 	{"wcscmp", "int wcscmp(const wchar_t *, const wchar_t *);"},
 	{"wcsncmp", "int wcsncmp(const wchar_t *, const wchar_t *, size_t);"},
@@ -1043,6 +1125,7 @@ func (e *ssaEmitter) header() {
 		e.out.WriteString(entry.decl + "\n")
 		e.declaredExterns[entry.name] = true
 	}
+	e.out.WriteString("void *calloc(size_t, size_t);\n")
 	e.out.WriteString("#include <string.h>\n")
 	if e.readableC {
 		e.out.WriteString("#ifndef __REIFY_READABLE_HELPERS_DEFINED\n#define __REIFY_READABLE_HELPERS_DEFINED\n")
@@ -1052,6 +1135,8 @@ func (e *ssaEmitter) header() {
 		e.out.WriteString("#define __reify_char_ptr(value) ((char *)(uintptr_t)(value))\n")
 		e.out.WriteString("#define __reify_ptr_bits(value) ((uint64_t)(uintptr_t)(value))\n")
 		e.out.WriteString("#define __reify_ptr_bits32(value) ((uint32_t)(uintptr_t)(value))\n")
+		e.out.WriteString("static inline uint64_t __reify_fp_bits64(double x) { union { double d; uint64_t u; } v; v.d = x; return v.u; }\n")
+		e.out.WriteString("static inline uint32_t __reify_fp_bits32(float x) { union { float f; uint32_t u; } v; v.f = x; return v.u; }\n")
 		e.out.WriteString("static inline __reify_alias_ptr __reify_ptr_load_raw(uintptr_t addr) { return *(const __reify_alias_ptr *)addr; }\n")
 		e.out.WriteString("#define __reify_ptr_load(addr) __reify_ptr_load_raw((uintptr_t)(addr))\n")
 		e.out.WriteString("static inline void __reify_ptr_store_raw(uintptr_t addr, __reify_alias_ptr value) { *(__reify_alias_ptr *)addr = value; }\n")
@@ -5380,7 +5465,7 @@ func stripUint64OuterCast(expr string) string {
 	}
 }
 
-var directJoinReturnPattern = regexp.MustCompile(`(?ms)^    if \((.+)\) \{\n        (v[0-9]+) = (.+);\n    \} else \{\n        (v[0-9]+) = (.+);\n    \}\n    return (v[0-9]+);`)
+var directJoinReturnPattern = regexp.MustCompile(`(?m)^    if \((.+)\) \{\n        (v[0-9]+) = ([^\n]+);\n    \} else \{\n        (v[0-9]+) = ([^\n]+);\n    \}\n    return (v[0-9]+);`)
 
 func directJoinReturnEdits(body string) []textEdit {
 	// Most functions have no matching tail. Avoid a multiline regexp
@@ -7463,19 +7548,32 @@ func (e *ssaEmitter) externArguments(call *ssa.Call, name string, args []string,
 	base := debugName(name)
 	var params []*Local
 	variadic := false
-	if desc := e.modelExtern(name); desc != nil {
+	if desc := e.modelExtern(name); desc != nil && len(desc.Params) > 0 {
 		params = desc.Params
 		variadic = desc.Variadic
 	}
 	if len(params) == 0 {
-		params = e.callParams[name]
+		if fallback := e.p.fallbackExterns(); fallback != nil {
+			params = fallback[base]
+			if len(params) == 0 {
+				params = fallback[name]
+			}
+		}
 	}
 	if len(params) == 0 {
-		params = e.p.fallbackExterns()[base]
+		if def, ok := symbol.Lookup(name); ok {
+			params = csourceFuncFromDef(def, e.p).Params
+		} else if def, ok := symbol.Lookup(base); ok {
+			params = csourceFuncFromDef(def, e.p).Params
+		}
+	}
+	if len(params) == 0 {
+		params = e.callParams[name]
 	}
 	if len(params) == 0 || isVariadic(base) {
 		return args
 	}
+	variadic = variadic || isVariadic(base)
 	return e.callArguments(call, nil, name, params, variadic, args, argTypes)
 }
 
@@ -7537,7 +7635,23 @@ func (e *ssaEmitter) indirectCall(call *ssa.Call, callee ssa.Value, args []strin
 		if name := e.importNameAt(address); name != "" {
 			e.noteLine("import " + name)
 			rendered := e.emittedName(name)
-			text := fmt.Sprintf("%s(%s)", rendered, strings.Join(e.externArguments(call, name, args, argTypes), ", "))
+			callArgs := e.externArguments(call, name, args, argTypes)
+			shimArgs := cppRuntimeShimArity(name)
+			if shimArgs < 0 {
+				shimArgs = cppRuntimeShimArity(debugName(name))
+			}
+			if shimArgs < 0 {
+				shimArgs = cppRuntimeShimArity(rendered)
+			}
+			if shimArgs >= 0 && !isVariadic(name) && !isVariadic(debugName(name)) {
+				if len(callArgs) > shimArgs {
+					callArgs = callArgs[:shimArgs]
+				}
+				for len(callArgs) < shimArgs {
+					callArgs = append(callArgs, "0")
+				}
+			}
+			text := fmt.Sprintf("%s(%s)", rendered, strings.Join(callArgs, ", "))
 			if isVoidExtern(debugName(rendered)) && !e.bareCalls[call.GetId()] {
 				return fmt.Sprintf("((void)(%s), 0)", text)
 			}
@@ -8669,7 +8783,11 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 	if targetType == nil || targetType.Kind == TypeVoid {
 		targetType = typ
 	}
-	valIsPtr := (srcTyp != nil && srcTyp.Kind == TypePointer) || e.isPointerOperand(effect.Value) || isRenderedStringLiteral(value)
+	if targetType != nil && targetType.Kind == TypePointer && e.p != nil && effect.Width > 0 && int(effect.Width)*8 < e.p.bits {
+		targetType = unsignedType(int64(effect.Width))
+	}
+	valIsPtr := (srcTyp != nil && srcTyp.Kind == TypePointer) || e.isPointerOperand(effect.Value) || isRenderedStringLiteral(value) ||
+		(e.readableC && targetType != nil && targetType.Kind != TypePointer && strings.Contains(value, "__reify_p32("))
 	if valIsPtr && (targetType == nil || targetType.Kind == TypeVoid) && effect.Width > 0 && effect.Width <= 64 {
 		targetType = unsignedType(int64(effect.Width / 8))
 	}
@@ -10661,6 +10779,29 @@ func constInt(value ssa.Value) (int64, bool) {
 	return 0, false
 }
 
+// indexOperandText renders an address index operand as an integer. A pointer
+// type cast around a loaded field describes what the register is later used
+// as, not the stride arithmetic itself; emitting that cast inside a multiply
+// or subscript makes the generated C invalid.
+func (e *ssaEmitter) indexOperandText(value ssa.Value) string {
+	for depth := 0; depth < 8 && value != nil; depth++ {
+		cast, ok := ssa.ToTypeCast(value)
+		if !ok {
+			break
+		}
+		typ := e.cType(cast.GetType())
+		if typ == nil || (typ.Kind != TypePointer && typ.Kind != TypeVoid) {
+			break
+		}
+		inner, ok := e.getValue(cast.Value)
+		if !ok || inner == nil {
+			break
+		}
+		value = inner
+	}
+	return e.expression(value)
+}
+
 func (e *ssaEmitter) indexInfo(value ssa.Value) (string, int64, bool) {
 	if value == nil {
 		return "", 0, false
@@ -10687,13 +10828,13 @@ func (e *ssaEmitter) indexInfo(value ssa.Value) (string, int64, bool) {
 		if !ok || shift < 0 || shift > 20 {
 			return "", 0, false
 		}
-		return e.expression(left), int64(1) << uint(shift), true
+		return e.indexOperandText(left), int64(1) << uint(shift), true
 	case ssa.OpMul:
 		if stride, ok := constInt(right); ok {
-			return e.expression(left), stride, true
+			return e.indexOperandText(left), stride, true
 		}
 		if stride, ok := constInt(left); ok {
-			return e.expression(right), stride, true
+			return e.indexOperandText(right), stride, true
 		}
 	}
 	return "", 0, false
