@@ -905,14 +905,82 @@ func (b *astbuilder) buildPostfixExpression(ast *objcparser.PostfixExpressionCon
 		}
 		return suffixes[next].PlusPlus() != nil || suffixes[next].MinusMinus() != nil
 	}
+
+	// Objective-C++ qualified calls (`demo::Twice(x)`) must not first turn the
+	// namespace name into an unrelated local value.
+	if r, l, consumed, ok := b.cppTryQualifiedPostfix(ast, isLeft); ok {
+		right, left = r, l
+		for i := consumed; i < len(suffixes); i++ {
+			sf, _ := suffixes[i].(*objcparser.PostfixSuffixContext)
+			if sf == nil {
+				continue
+			}
+			if id, ok := cppPostfixMemberName(sf); ok && i+1 < len(suffixes) {
+				if callSuffix, ok := suffixes[i+1].(*objcparser.PostfixSuffixContext); ok && cppPostfixIsCall(callSuffix) {
+					if fn, recv, ok := b.cppResolveMemberCall(right, id); ok {
+						args := b.cppEvalCallSuffix(callSuffix)
+						callArgs := args
+						if recv != nil {
+							callArgs = append(ssa.Values{recv}, args...)
+						}
+						right = b.EmitCall(b.NewCall(fn, callArgs))
+						left = nil
+						i++
+						continue
+					}
+				}
+			}
+			right, left = b.buildPostfixSuffix(sf, right, left, wantPlace(i+1))
+		}
+		return right, left
+	}
+
+	start := 0
 	if p := ast.PrimaryExpression(); p != nil {
-		right, left = b.buildPrimaryExpression(p.(*objcparser.PrimaryExpressionContext), wantPlace(0))
+		pCtx, _ := p.(*objcparser.PrimaryExpressionContext)
+		// Unqualified method call inside a C++ member body.
+		if pCtx != nil && pCtx.Identifier() != nil && len(suffixes) > 0 {
+			if callSuffix, ok := suffixes[0].(*objcparser.PostfixSuffixContext); ok && cppPostfixIsCall(callSuffix) {
+				if fn, recv, ok := b.cppResolveUnqualifiedMethodCall(pCtx.Identifier().GetText()); ok {
+					args := b.cppEvalCallSuffix(callSuffix)
+					callArgs := args
+					if recv != nil {
+						callArgs = append(ssa.Values{recv}, args...)
+					}
+					right = b.EmitCall(b.NewCall(fn, callArgs))
+					left = nil
+					start = 1
+				}
+			}
+		}
+		if start == 0 {
+			right, left = b.buildPrimaryExpression(p.(*objcparser.PrimaryExpressionContext), wantPlace(0))
+		}
 	} else if t := ast.TypeName(); t != nil && ast.InitializerList() != nil {
 		typ := b.buildTypeName(t.(*objcparser.TypeNameContext))
 		right = b.buildInitializerList(ast.InitializerList().(*objcparser.InitializerListContext), typ)
 	}
-	for i, suffix := range suffixes {
-		right, left = b.buildPostfixSuffix(suffix.(*objcparser.PostfixSuffixContext), right, left, wantPlace(i+1))
+	for i := start; i < len(suffixes); i++ {
+		sf, _ := suffixes[i].(*objcparser.PostfixSuffixContext)
+		if sf == nil {
+			continue
+		}
+		if id, ok := cppPostfixMemberName(sf); ok && i+1 < len(suffixes) {
+			if callSuffix, ok := suffixes[i+1].(*objcparser.PostfixSuffixContext); ok && cppPostfixIsCall(callSuffix) {
+				if fn, recv, ok := b.cppResolveMemberCall(right, id); ok {
+					args := b.cppEvalCallSuffix(callSuffix)
+					callArgs := args
+					if recv != nil {
+						callArgs = append(ssa.Values{recv}, args...)
+					}
+					right = b.EmitCall(b.NewCall(fn, callArgs))
+					left = nil
+					i++
+					continue
+				}
+			}
+		}
+		right, left = b.buildPostfixSuffix(sf, right, left, wantPlace(i+1))
 	}
 	return right, left
 }
@@ -1357,6 +1425,29 @@ func (b *astbuilder) buildPrimaryExpression(ast *objcparser.PrimaryExpressionCon
 		// availability check boolean and continue building the guarded code.
 		return b.EmitConstInst(true), nil
 	}
+	if e := ast.CppLambdaExpression(); e != nil {
+		if c, ok := e.(*objcparser.CppLambdaExpressionContext); ok {
+			return b.buildCppLambdaExpression(c), nil
+		}
+	}
+	if e := ast.CppNewExpression(); e != nil {
+		if c, ok := e.(*objcparser.CppNewExpressionContext); ok {
+			return b.buildCppNewExpression(c), nil
+		}
+	}
+	if e := ast.CppTemplateCallExpression(); e != nil {
+		if c, ok := e.(*objcparser.CppTemplateCallExpressionContext); ok {
+			return b.buildCppTemplateCallExpression(c), nil
+		}
+	}
+	if e := ast.CppTemplateBracedExpression(); e != nil {
+		if c, ok := e.(*objcparser.CppTemplateBracedExpressionContext); ok {
+			return b.buildCppTemplateBracedExpression(c), nil
+		}
+	}
+	if e := ast.CppTypenameSpecifier(); e != nil {
+		return b.EmitUndefined("typename"), nil
+	}
 
 	// 1. Identifier
 	if id := ast.Identifier(); id != nil {
@@ -1386,7 +1477,7 @@ func (b *astbuilder) buildPrimaryExpression(ast *objcparser.PrimaryExpressionCon
 		}
 		// Class names evaluate to their blueprint container in message
 		// receivers and static member access (`[Foo new]`).
-		if bp := b.GetBluePrint(text); bp != nil {
+		if bp := b.cppLookupBlueprint(text); bp != nil {
 			if container := bp.Container(); container != nil {
 				return container, left
 			}
@@ -1400,23 +1491,32 @@ func (b *astbuilder) buildPrimaryExpression(ast *objcparser.PrimaryExpressionCon
 			return b.EmitConstInst(nil), left
 		}
 		// Bare ivar/property access inside an instance method resolves
-		// against `self`.
+		// against `self` or C++ `this`.
 		if bp := b.MarkedThisClassBlueprint; bp != nil {
-			if self := b.PeekValue("self"); self != nil {
+			receiver := b.PeekValue("self")
+			if receiver == nil {
+				receiver = b.PeekValue("this")
+			}
+			if receiver != nil {
 				container := bp.Container()
-				if container == nil || self.GetId() != container.GetId() {
+				if container == nil || receiver.GetId() != container.GetId() {
 					if member := bp.GetNormalMember(text); member != nil {
-						if v, mv := b.memberAccess(self, b.emitMemberKey(text), false, isLeft); v != nil {
+						if v, mv := b.memberAccess(receiver, b.emitMemberKey(text), false, isLeft); v != nil {
 							if mv != nil {
 								left = mv
 							}
 							return v, left
 						}
 					}
+					if staticMember := bp.GetStaticMember(text); staticMember != nil {
+						return staticMember, left
+					}
 				}
 			}
 		}
 		if fun, ok := b.GetFunc(text, ""); ok {
+			right = fun
+		} else if fun := b.cppLookupFunction(text); fun != nil {
 			right = fun
 		} else {
 			b.NewError(ssa.Warn, TAG, fmt.Sprintf("not find variable %s in current scope", text))

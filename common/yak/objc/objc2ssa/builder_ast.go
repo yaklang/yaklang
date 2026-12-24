@@ -102,10 +102,48 @@ func (b *astbuilder) buildExternalDeclaration(ast *objcparser.ExternalDeclaratio
 		// (CompileUnitDependencies); the TU body has no local SSA work.
 		return
 	}
-	// TODO: lower C++ namespaces, classes, templates and free functions parsed
-	// from Objective-C++ (.mm) translation units. They are currently accepted
-	// by the grammar and ignored here, while Objective-C declarations and
-	// message sends in the same TU still lower normally.
+	if ast.CppNamespaceDefinition() != nil {
+		if ns, ok := ast.CppNamespaceDefinition().(*objcparser.CppNamespaceDefinitionContext); ok {
+			b.cppBuildNamespaceDefinition(ns)
+		}
+		return
+	}
+	if ast.CppClassDeclaration() != nil {
+		if c, ok := ast.CppClassDeclaration().(*objcparser.CppClassDeclarationContext); ok {
+			b.cppBuildClassDeclaration(c)
+		}
+		return
+	}
+	if ast.CppStructDeclaration() != nil {
+		if c, ok := ast.CppStructDeclaration().(*objcparser.CppStructDeclarationContext); ok {
+			b.cppBuildStructDeclaration(c)
+		}
+		return
+	}
+	if ast.CppTemplateDeclaration() != nil {
+		if t, ok := ast.CppTemplateDeclaration().(*objcparser.CppTemplateDeclarationContext); ok {
+			b.cppBuildTemplateDeclaration(t)
+		}
+		return
+	}
+	if ast.CppUsingDeclaration() != nil {
+		if u, ok := ast.CppUsingDeclaration().(*objcparser.CppUsingDeclarationContext); ok {
+			b.cppBuildUsingDeclaration(u)
+		}
+		return
+	}
+	if ast.CppConstructorDeclaration() != nil {
+		if c, ok := ast.CppConstructorDeclaration().(*objcparser.CppConstructorDeclarationContext); ok {
+			b.cppBuildOutOfClassConstructor(c)
+		}
+		return
+	}
+	if ast.CppDestructorDeclaration() != nil {
+		if c, ok := ast.CppDestructorDeclaration().(*objcparser.CppDestructorDeclarationContext); ok {
+			b.cppBuildOutOfClassDestructor(c)
+		}
+		return
+	}
 	if unit := ast.TranslationUnit(); unit != nil {
 		b.buildTranslationUnit(unit.(*objcparser.TranslationUnitContext))
 	} else if fod := ast.FunctionOrDeclaration(); fod != nil {
@@ -144,7 +182,11 @@ func (b *astbuilder) buildFunctionOrDeclaration(ast *objcparser.FunctionOrDeclar
 				kind = FUNC_KIND
 			}
 			if kind == FUNC_KIND {
-				name := decl.DirectDeclarator().Identifier(0).GetText()
+				name := cppQualifiedContextText(decl.DirectDeclarator())
+				if name == "" && decl.DirectDeclarator() != nil {
+					name = decl.DirectDeclarator().Identifier(0).GetText()
+				}
+				name = b.cppQualifyDeclName(name)
 				fn := b.fileFunction(ds, name, false)
 				b.AssignVariable(b.CreateLocalVariable(name), fn)
 			} else {
@@ -222,11 +264,17 @@ func (b *astbuilder) buildFunctionFromDeclarator(
 	if !ok || decl == nil {
 		return
 	}
+	if b.cppTryOutOfClassMethod(ds, decl, body) {
+		return
+	}
 	name, retType, pointerParam := b.pointerParamDefinition(ds, decl)
 	var valueParam string
 	var valueType ssa.Type
 	if name == "" && body != nil {
 		name, retType, valueParam, valueType = b.groupedValueParameter(ds, decl)
+	}
+	if name != "" {
+		name = b.cppQualifyDeclName(name)
 	}
 	var newFunc *ssa.Function
 	if name != "" {
@@ -236,7 +284,12 @@ func (b *astbuilder) buildFunctionFromDeclarator(
 			retType = b.buildDeclarationSpecifier(spec)
 		}
 		if cIsFunctionPrototypeDeclarator(decl) {
-			newFunc = b.fileFunction(ds, decl.DirectDeclarator().Identifier(0).GetText(), true)
+			fnName := cppQualifiedContextText(decl.DirectDeclarator())
+			if fnName == "" && decl.DirectDeclarator() != nil && decl.DirectDeclarator().Identifier(0) != nil {
+				fnName = decl.DirectDeclarator().Identifier(0).GetText()
+			}
+			fnName = b.cppQualifyDeclName(fnName)
+			newFunc = b.fileFunction(ds, fnName, true)
 		} else {
 			_, base, _ := b.buildDeclarator(decl, FUNC_KIND)
 			if newFunc, ok = ssa.ToFunction(base); !ok {
@@ -274,11 +327,23 @@ func (b *astbuilder) buildFunctionFromDeclarator(
 	capturedDecl := ssa.DetachAST(decl)
 	capturedDL := ssa.DetachAST(dl)
 	capturedBody := ssa.DetachAST(body)
+	capturedNS := cppCloneStrings(b.cppNamespaces)
+	capturedClasses := cppCloneBlueprints(b.cppClassStack)
+	capturedTemplates := cppCloneTypes(b.cppTemplateTypes)
 	log.Debugf("add function funcName = %s", funcName)
 	newFunc.AddLazyBuilder(func() {
 		log.Debugf("build function funcName = %s", funcName)
 		switchHandler := b.SwitchFunctionBuilder(store)
+		prevNS := b.cppNamespaces
+		prevClasses := b.cppClassStack
+		prevTemplates := b.cppTemplateTypes
+		b.cppNamespaces = cppCloneStrings(capturedNS)
+		b.cppClassStack = cppCloneBlueprints(capturedClasses)
+		b.cppTemplateTypes = cppCloneTypes(capturedTemplates)
 		defer func() {
+			b.cppNamespaces = prevNS
+			b.cppClassStack = prevClasses
+			b.cppTemplateTypes = prevTemplates
 			switchHandler()
 			if tph := b.tpHandler[newFunc.GetName()]; tph != nil {
 				tph()
@@ -352,7 +417,10 @@ func (b *astbuilder) buildDirectDeclarator(ast *objcparser.DirectDeclaratorConte
 	if id := ast.Identifier(0); id != nil {
 		// Identifier 鏈韩鍙槸涓€涓悕瀛楋紝涓嶆牴鎹?kind 鍒涘缓鍊?
 		// 鏍规嵁 declaratorSuffix 鐨勭被鍨嬫潵鍐冲畾濡備綍鏋勫缓
-		identifierName := id.GetText()
+		identifierName := cppQualifiedContextText(ast)
+		if identifierName == "" {
+			identifierName = id.GetText()
+		}
 		var variable *ssa.Variable
 		var value ssa.Value
 
@@ -494,6 +562,7 @@ func (b *astbuilder) buildIdentifierDeclarator(name string, kind ConstKind) (*ss
 	case PARAM_KIND:
 		return nil, b.NewParam(name), nil
 	case FUNC_KIND:
+		name = b.cppQualifyDeclName(name)
 		// Re-entering the declarator to lower parameters must not create
 		// another empty function in the program symbol table.
 		if b.Function != nil && b.Function.GetName() == name {
@@ -1179,6 +1248,19 @@ func (b *astbuilder) buildDeclarationSpecifier(ast *objcparser.DeclarationSpecif
 	if typ, _, ok := b.objcSplitDeclSpec(ast); ok && typ != nil {
 		return typ
 	}
+	// `demo::Counter` can be split by the C declaration grammar into a leading
+	// Identifier (`demo`) plus a scoped TypeSpecifier (`::Counter`). Rejoin
+	// the qualification before resolving the type.
+	if id := ast.Identifier(); id != nil {
+		if ts := ast.TypeSpecifier(); ts != nil {
+			tsText := strings.TrimSpace(ts.GetText())
+			if strings.HasPrefix(tsText, "::") || strings.Contains(tsText, "::") {
+				if typ := b.cppLookupTypeName(id.GetText() + tsText); typ != nil {
+					return typ
+				}
+			}
+		}
+	}
 
 	// log.Infof("exp = %s\n", ast.GetText())
 
@@ -1211,20 +1293,14 @@ func (b *astbuilder) buildDeclarationSpecifier(ast *objcparser.DeclarationSpecif
 	} else if id := ast.Identifier(); id != nil {
 		// Identifier may be a typedef name when no typeSpecifier is present.
 		name := id.GetText()
-		if typ := b.lookupTypedef(name); typ != nil {
-			return typ
-		}
-		if bp := b.GetBluePrint(name); bp != nil {
-			ret = bp
+		if typ := b.cppLookupTypeName(name); typ != nil {
+			ret = typ
 		} else if alias := objcBuiltinAliasType(name); alias != nil {
 			ret = alias
+		} else if ssatyp := ssa.GetTypeByStr(name); ssatyp != nil {
+			ret = ssatyp
 		} else {
-			// 濡傛灉鎵句笉鍒?typedef锛屽皾璇曚粠鐗规畩绫诲瀷涓煡鎵?
-			if ssatyp := ssa.GetTypeByStr(name); ssatyp != nil {
-				ret = ssatyp
-			} else {
-				ret = ssa.CreateAnyType()
-			}
+			ret = ssa.CreateAnyType()
 		}
 	} else if mce := ast.MacroCallExpression(); mce != nil {
 		_ = b.buildMacroCallExpression(mce.(*objcparser.MacroCallExpressionContext))
@@ -1320,6 +1396,13 @@ func (b *astbuilder) buildTypeSpecifier(ast *objcparser.TypeSpecifierContext) ss
 		b.buildEnumSpecifier(e.(*objcparser.EnumSpecifierContext))
 	} else if t := ast.TypedefName(); t != nil {
 		return b.buildTypedefName(t.(*objcparser.TypedefNameContext))
+	} else if t := ast.CppTypenameSpecifier(); t != nil {
+		if c, ok := t.(*objcparser.CppTypenameSpecifierContext); ok && c != nil && c.TypeSpecifier() != nil {
+			return b.buildTypeSpecifier(c.TypeSpecifier().(*objcparser.TypeSpecifierContext))
+		}
+		return ssa.CreateAnyType()
+	} else if ast.CppDecltypeSpecifier() != nil {
+		return ssa.CreateAnyType()
 	} else {
 		name := ast.GetText()
 		if ssatyp := ssa.GetTypeByStr(name); ssatyp != nil {
@@ -1333,13 +1416,13 @@ func (b *astbuilder) buildTypedefName(ast *objcparser.TypedefNameContext) ssa.Ty
 	recoverRange := b.SetRange(&ast.BaseParserRuleContext)
 	defer recoverRange()
 
-	if id := ast.Identifier(0); id != nil {
-		name := id.GetText()
-		if typ := b.lookupTypedef(name); typ != nil {
-			return typ
+	if ast != nil {
+		name := cppQualifiedContextText(ast)
+		if name == "" && ast.Identifier(0) != nil {
+			name = ast.Identifier(0).GetText()
 		}
-		if bp := b.GetBluePrint(name); bp != nil {
-			return bp
+		if typ := b.cppLookupTypeName(name); typ != nil {
+			return typ
 		}
 		if alias := objcBuiltinAliasType(name); alias != nil {
 			return alias
@@ -1466,15 +1549,24 @@ func (b *astbuilder) buildStructOrUnionSpecifier(ast *objcparser.StructOrUnionSp
 		return typ
 	}
 	if id := ast.Identifier(); id != nil {
+		qname := b.cppQualifyDeclName(id.GetText())
 		if s := ast.StructDeclarationList(); s != nil {
 			structTyp := ssa.NewStructType()
 			structTyp.IsUnion = isUnion
-			bp := b.CreateBlueprintAndSetConstruct(id.GetText())
+			bp := b.CreateBlueprintAndSetConstruct(qname)
+			// Struct methods/ivars can resolve implicit members while their
+			// declaration list is lowered.
+			b.cppClassStack = append(b.cppClassStack, bp)
 			b.buildStructDeclarationList(s.(*objcparser.StructDeclarationListContext), structTyp)
+			b.cppClassStack = b.cppClassStack[:len(b.cppClassStack)-1]
 			c := bp.Container()
 			c.SetType(structTyp)
 		}
-		if bp := b.GetBluePrint(id.GetText()); bp != nil {
+		if bp := b.GetBluePrint(qname); bp != nil {
+			container := bp.Container()
+			return container.GetType()
+		}
+		if bp := b.cppLookupBlueprint(id.GetText()); bp != nil {
 			container := bp.Container()
 			return container.GetType()
 		}
@@ -1492,10 +1584,20 @@ func (b *astbuilder) buildStructDeclarationList(ast *objcparser.StructDeclaratio
 	}
 }
 
+func (b *astbuilder) cppCurrentClassBlueprint() *ssa.Blueprint {
+	if len(b.cppClassStack) == 0 {
+		return nil
+	}
+	return b.cppClassStack[len(b.cppClassStack)-1]
+}
+
 func (b *astbuilder) buildStructDeclaration(ast *objcparser.StructDeclarationContext, structTyp *ssa.ObjectType) {
 	recoverRange := b.SetRange(&ast.BaseParserRuleContext)
 	defer recoverRange()
 
+	if b.buildObjcDefsDeclaration(ast, structTyp) {
+		return
+	}
 	if sq := ast.SpecifierQualifierList(); sq != nil {
 		ssatype := b.buildSpecifierQualifierList(sq.(*objcparser.SpecifierQualifierListContext))
 		if sd := ast.StructDeclaratorList(); sd != nil {
@@ -1511,6 +1613,9 @@ func (b *astbuilder) buildStructDeclaration(ast *objcparser.StructDeclarationCon
 				}
 				key := b.EmitConstInst(l.GetName())
 				structTyp.AddField(key, fieldType)
+				if bp := b.cppCurrentClassBlueprint(); bp != nil {
+					b.objcRegisterField(bp, l.GetName(), fieldType)
+				}
 				if structTyp.IsUnion && sc.Expression() == nil && sc.Declarator() != nil && sc.Declarator().GetText() == l.GetName() {
 					b.bindUnionInteger(structTyp, sq, l.GetName(), key)
 				}
@@ -1518,6 +1623,30 @@ func (b *astbuilder) buildStructDeclaration(ast *objcparser.StructDeclarationCon
 		}
 	} else if sa := ast.StaticAssertDeclaration(); sa != nil {
 		b.buildStaticAssertDeclaration(sa.(*objcparser.StaticAssertDeclarationContext))
+	} else if ds := ast.DeclarationSpecifier(); ds != nil {
+		if decl, ok := ast.Declarator().(*objcparser.DeclaratorContext); ok && decl != nil {
+			bp := b.cppCurrentClassBlueprint()
+			if bp != nil && (ast.CompoundStatement() != nil || cIsFunctionPrototypeDeclarator(decl)) {
+				var body objcparser.ICompoundStatementContext
+				if cb, ok := ast.CompoundStatement().(*objcparser.CompoundStatementContext); ok {
+					body = cb
+				}
+				if !b.cppBuildMethodFromParts(bp, ds.(*objcparser.DeclarationSpecifierContext), decl, body) {
+					if ast.CompoundStatement() == nil {
+						b.objcRegisterField(bp, cppSimpleName(cppQualifiedContextText(decl.DirectDeclarator())), ssa.CreateAnyType())
+					}
+				}
+			} else {
+				baseType := b.buildDeclarationSpecifier(ds.(*objcparser.DeclarationSpecifierContext))
+				name, fieldType := b.objcParseDeclarator(baseType, decl)
+				if name != "" {
+					structTyp.AddField(b.emitMemberKey(name), fieldType)
+					if bp != nil {
+						b.objcRegisterField(bp, name, fieldType)
+					}
+				}
+			}
+		}
 	} else if mce := ast.MacroCallExpression(); mce != nil {
 		_ = b.buildMacroCallExpression(mce.(*objcparser.MacroCallExpressionContext))
 		if sd := ast.StructDeclaratorList(); sd != nil {
@@ -1732,11 +1861,7 @@ func (b *astbuilder) buildStatement(ast *objcparser.StatementContext) {
 		}
 	} else if d := ast.CppDeleteStatement(); d != nil {
 		if c, ok := d.(*objcparser.CppDeleteStatementContext); ok {
-			if e := c.Expression(); e != nil {
-				if exprCtx, ok := e.(*objcparser.ExpressionContext); ok {
-					b.buildExpression(exprCtx, false)
-				}
-			}
+			b.buildCppDeleteStatement(c)
 		}
 	} else if id := ast.Identifier(); id != nil {
 		b.buildLabeledStatement(ast, id.GetText())
