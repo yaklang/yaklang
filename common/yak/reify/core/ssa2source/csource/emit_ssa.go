@@ -481,6 +481,25 @@ func (e *ssaEmitter) selectFunctions() []*ssa.Function {
 		ordered = append(ordered, function)
 		return true
 	})
+	// Whole-image lift emits every decoded function. Reachability from main
+	// and _start silently discarded complete functions whenever the entry stub
+	// could not prove its callee chain (stripped binaries, ObjC/Swift tables,
+	// or a truncated direct-call scan).
+	if len(byName) > 0 {
+		all := make([]*ssa.Function, 0, len(byName))
+		added := make(map[*ssa.Function]bool, len(byName))
+		for _, fn := range ordered {
+			best := byName[fn.GetName()]
+			if best == nil || added[best] {
+				continue
+			}
+			added[best] = true
+			all = append(all, best)
+		}
+		if len(all) > 0 {
+			return all
+		}
+	}
 	start := byName["main"]
 	if start == nil && e.entryMain != "" {
 		start = byName[e.entryMain]
@@ -3073,6 +3092,7 @@ func (e *ssaEmitter) initDenseCaches() {
 			maxID = id
 		}
 	}
+	countIDs := int64(len(e.fn.Params))
 	for _, id := range e.fn.Params {
 		update(id)
 	}
@@ -3081,6 +3101,7 @@ func (e *ssaEmitter) initDenseCaches() {
 		if !ok || block == nil {
 			continue
 		}
+		countIDs += int64(len(block.Phis) + len(block.Insts))
 		for _, id := range block.Phis {
 			update(id)
 		}
@@ -3092,7 +3113,16 @@ func (e *ssaEmitter) initDenseCaches() {
 		return
 	}
 	span := maxID - minID + 1
-	if span <= 0 || span > 2_000_000 {
+	const maxDenseSpan = 1 << 20
+	// A wide value-ID range with few real values turns the dense tables into
+	// large zeroed allocations per worker. Fall back to the existing sparse
+	// caches and release the dense capacity.
+	if span <= 0 || span > maxDenseSpan || (span > 65536 && span > 8*countIDs) {
+		if cap(e.valSlots) > 65536 {
+			e.valSlots, e.valSeen, e.instSlots, e.instSeen = nil, nil, nil, nil
+			e.typeSlots, e.recoveredDense = nil, nil
+			e.analyzeIdx, e.analyzeMarks = nil, nil
+		}
 		return
 	}
 	n := int(span)
@@ -6100,6 +6130,11 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 			return "0"
 		}
 		target := e.cType(value.GetType())
+		if constant, ok := ssa.ToConstInst(inner); ok && target.Kind == TypePointer {
+			if text, ok := e.dataPointerAssignment(constant, target); ok {
+				return text
+			}
+		}
 		base := inner
 		if target.Kind == TypeInt || target.Kind == TypeUInt {
 			base = e.lowBitsSource(inner, target.Bits)
@@ -8422,9 +8457,33 @@ func (e *ssaEmitter) maybeUnalignedAccess(info addressInfo, width int64) bool {
 	if info.isAbsolute || info.base == "frame" || (info.base == "" && info.raw == "") {
 		return false
 	}
+	// A known pointer/array base type establishes the element type and natural
+	// alignment. unalignedRawAccess above already rejected offsets or strides
+	// that are not multiples of the access width. Scalar elements and resolved
+	// members can therefore use a direct typed access instead of staging every
+	// word through memcpy.
 	if info.baseType != nil && (info.baseType.Kind == TypePointer || info.baseType.Kind == TypeArray) {
-		if suffix, _, ok := e.resolveMember(elemType(info.baseType), info.disp); ok && suffix != "" {
+		elem := elemType(info.baseType)
+		if elem == nil || (elem.Kind != TypeStruct && elem.Kind != TypeArray) {
 			return false
+		}
+		if suffix, _, ok := e.resolveMember(elem, info.disp); ok && suffix != "" {
+			return false
+		}
+	}
+	base := info.base
+	if base == "" {
+		base = info.raw
+	}
+	if base != "" {
+		if decl := e.declaredType(base); decl != nil && (decl.Kind == TypePointer || decl.Kind == TypeArray) {
+			elem := elemType(decl)
+			if elem == nil || (elem.Kind != TypeStruct && elem.Kind != TypeArray) {
+				return false
+			}
+			if suffix, _, ok := e.resolveMember(elem, info.disp); ok && suffix != "" {
+				return false
+			}
 		}
 	}
 	return true

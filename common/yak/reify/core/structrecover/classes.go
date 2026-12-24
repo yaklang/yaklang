@@ -2,6 +2,7 @@ package structrecover
 
 import (
 	"encoding/binary"
+	"io"
 	"strconv"
 	"strings"
 
@@ -323,48 +324,44 @@ func readPointer(artifact *core.Artifact, address uint64) (uint64, bool) {
 		return relocation.Value, true
 	}
 	pw := ptrWidth(artifact)
-	data, ok := readImageBytes(artifact, address, pw)
-	if !ok {
+	var buf [8]byte
+	if !readImageInto(artifact, address, buf[:pw]) {
 		return 0, false
 	}
 	if pw == 4 {
 		if artifact.Target.ByteOrder == core.BigEndian {
-			return uint64(binary.BigEndian.Uint32(data)), true
+			return uint64(binary.BigEndian.Uint32(buf[:4])), true
 		}
-		return uint64(binary.LittleEndian.Uint32(data)), true
+		return uint64(binary.LittleEndian.Uint32(buf[:4])), true
 	}
 	if artifact.Target.ByteOrder == core.BigEndian {
-		return binary.BigEndian.Uint64(data), true
+		return binary.BigEndian.Uint64(buf[:8]), true
 	}
-	return binary.LittleEndian.Uint64(data), true
+	return binary.LittleEndian.Uint64(buf[:8]), true
 }
 
 func readUint32(artifact *core.Artifact, address uint64) (uint32, bool) {
-	data, ok := readImageBytes(artifact, address, 4)
-	if !ok {
+	var buf [4]byte
+	if !readImageInto(artifact, address, buf[:]) {
 		return 0, false
 	}
 	if artifact.Target.ByteOrder == core.BigEndian {
-		return binary.BigEndian.Uint32(data), true
+		return binary.BigEndian.Uint32(buf[:]), true
 	}
-	return binary.LittleEndian.Uint32(data), true
+	return binary.LittleEndian.Uint32(buf[:]), true
 }
 
-func readImageBytes(artifact *core.Artifact, address, size uint64) ([]byte, bool) {
+func readImageInto(artifact *core.Artifact, address uint64, dst []byte) bool {
 	section, ok := artifact.Image.SectionAt(address)
 	if !ok || section.VirtualAddress == 0 {
-		return nil, false
+		return false
 	}
 	delta := address - section.VirtualAddress
-	if delta+size > section.FileSize {
-		return nil, false
+	if delta+uint64(len(dst)) > section.FileSize {
+		return false
 	}
-	data := make([]byte, size)
-	n, err := artifact.Reader.ReadAt(data, int64(section.FileOffset+delta))
-	if err != nil || n != int(size) {
-		return nil, false
-	}
-	return data, true
+	n, err := artifact.Reader.ReadAt(dst, int64(section.FileOffset+delta))
+	return (err == nil || (err == io.EOF && n == len(dst))) && n == len(dst)
 }
 
 // ClassBasesFromIR returns the class hierarchy a class-scope lift recorded in
@@ -445,17 +442,64 @@ type VTableInfo struct {
 // VTableIndex pre-indexes vtable, construction-vtable, VTT and thunk symbols
 // once in O(|S|) so per-class lookups never linearly re-scan the symbol table.
 type VTableIndex struct {
-	artifact *core.Artifact
-	ztc      []string
-	ztt      map[string]bool
-	thunks   []string
+	artifact       *core.Artifact
+	ztcByDerived   map[string][]string
+	ztcByBase      map[string]bool
+	ztcUnparsed    []string
+	ztt            map[string]bool
+	thunksByBody   map[string][]int64
+	thunksUnparsed []string
+}
+
+// splitLeadingClassType splits a length-prefixed Itanium class type encoding
+// from the remainder of a symbol name.
+func splitLeadingClassType(s string) (string, string, bool) {
+	if s == "" {
+		return "", "", false
+	}
+	if s[0] == 'N' {
+		i := 1
+		components := 0
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			length := 0
+			for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+				length = length*10 + int(s[i]-'0')
+				i++
+			}
+			if length <= 0 || length > len(s)-i {
+				return "", "", false
+			}
+			i += length
+			components++
+		}
+		if components > 0 && i < len(s) && s[i] == 'E' {
+			return s[:i+1], s[i+1:], true
+		}
+		return "", "", false
+	}
+	if s[0] >= '0' && s[0] <= '9' {
+		i := 0
+		length := 0
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			length = length*10 + int(s[i]-'0')
+			i++
+		}
+		if length <= 0 || length > len(s)-i {
+			return "", "", false
+		}
+		return s[:i+length], s[i+length:], true
+	}
+	return "", "", false
 }
 
 // NewVTableIndex builds a single-pass symbol index for VTableInfo lookups.
 func NewVTableIndex(artifact *core.Artifact) *VTableIndex {
 	idx := &VTableIndex{
-		artifact: artifact,
-		ztt:      make(map[string]bool),
+		artifact:     artifact,
+		ztcByDerived: make(map[string][]string),
+		ztcByBase:    make(map[string]bool),
+		ztt:          make(map[string]bool),
+		thunksByBody: make(map[string][]int64),
 	}
 	if artifact == nil || artifact.Image == nil {
 		return idx
@@ -471,13 +515,58 @@ func NewVTableIndex(artifact *core.Artifact) *VTableIndex {
 		}
 		switch {
 		case strings.HasPrefix(name, "_ZTC"), strings.HasPrefix(name, "__ZTC"):
-			idx.ztc = append(idx.ztc, name)
+			prefix := "_ZTC"
+			if strings.HasPrefix(name, "__ZTC") {
+				prefix = "__ZTC"
+			}
+			body := name[len(prefix):]
+			if derived, rest, ok := splitLeadingClassType(body); ok {
+				idx.ztcByDerived[derived] = append(idx.ztcByDerived[derived], rest)
+				if underscore := strings.LastIndexByte(body, '_'); underscore >= 0 && underscore+1 < len(body) {
+					idx.ztcByBase[body[underscore+1:]] = true
+				}
+			} else {
+				idx.ztcUnparsed = append(idx.ztcUnparsed, name)
+			}
 		case strings.HasPrefix(name, "_ZTT"):
 			idx.ztt[name[4:]] = true
 		case strings.HasPrefix(name, "__ZTT"):
 			idx.ztt[name[5:]] = true
-		case strings.HasPrefix(name, "_ZTh"), strings.HasPrefix(name, "__ZTh"):
-			idx.thunks = append(idx.thunks, name)
+		case strings.HasPrefix(name, "_ZThn"), strings.HasPrefix(name, "__ZThn"):
+			prefix := "_ZThn"
+			if strings.HasPrefix(name, "__ZThn") {
+				prefix = "__ZThn"
+			}
+			rest := name[len(prefix):]
+			underscore := strings.IndexByte(rest, '_')
+			if underscore <= 0 {
+				idx.thunksUnparsed = append(idx.thunksUnparsed, name)
+				continue
+			}
+			offset, err := strconv.ParseInt(rest[:underscore], 10, 64)
+			encoded := rest[underscore+1:]
+			if err != nil || offset <= 0 || len(encoded) < 2 || encoded[0] != 'N' {
+				idx.thunksUnparsed = append(idx.thunksUnparsed, name)
+				continue
+			}
+			i := 1
+			parsed := false
+			for i < len(encoded) && encoded[i] >= '0' && encoded[i] <= '9' {
+				length := 0
+				for i < len(encoded) && encoded[i] >= '0' && encoded[i] <= '9' {
+					length = length*10 + int(encoded[i]-'0')
+					i++
+				}
+				if length <= 0 || length > len(encoded)-i {
+					break
+				}
+				i += length
+				idx.thunksByBody[encoded[1:i]] = append(idx.thunksByBody[encoded[1:i]], offset)
+				parsed = true
+			}
+			if !parsed {
+				idx.thunksUnparsed = append(idx.thunksUnparsed, name)
+			}
 		}
 	}
 	return idx
@@ -510,7 +599,16 @@ func (idx *VTableIndex) InfoOf(class string) VTableInfo {
 	if idx.ztt[suffix] {
 		info.Polymorphic = true
 	}
-	for _, name := range idx.ztc {
+	for _, rest := range idx.ztcByDerived[suffix] {
+		info.Polymorphic = true
+		if offset, ok := constructionVTableOffset(rest); ok {
+			info.BaseOffsets[offset] = true
+		}
+	}
+	if idx.ztcByBase[suffix] {
+		info.Polymorphic = true
+	}
+	for _, name := range idx.ztcUnparsed {
 		for _, prefix := range []string{"_ZTC", "__ZTC"} {
 			if strings.HasPrefix(name, prefix+suffix) {
 				info.Polymorphic = true
@@ -525,7 +623,11 @@ func (idx *VTableIndex) InfoOf(class string) VTableInfo {
 			}
 		}
 	}
-	for _, name := range idx.thunks {
+	for _, offset := range idx.thunksByBody[body] {
+		info.Polymorphic = true
+		info.BaseOffsets[offset] = true
+	}
+	for _, name := range idx.thunksUnparsed {
 		if offset, ok := thunkOffset(name, body); ok {
 			info.Polymorphic = true
 			info.BaseOffsets[offset] = true

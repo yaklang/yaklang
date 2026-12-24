@@ -398,7 +398,7 @@ func (e *ssaEmitter) dataPointerAssignment(c *ssa.ConstInst, destination *CType)
 	if e.data.codeOnly {
 		return assignText(destination, unsignedType(8), text), true
 	}
-	return text, true
+	return assignText(destination, e.bytePointerType(), text), true
 }
 
 // definitionText expands this value, not a name for its as-yet unwritten result.
@@ -406,6 +406,17 @@ func (e *ssaEmitter) definitionText(value ssa.Value, destination *CType) string 
 	if cast, ok := ssa.ToTypeCast(value); ok {
 		target := e.cType(value.GetType())
 		if inner, ok := e.fn.GetValueById(cast.Value); ok && inner != nil {
+			if constant, ok := ssa.ToConstInst(inner); ok {
+				dest := destination
+				if dest == nil || dest.Kind != TypePointer {
+					dest = target
+				}
+				if dest != nil && dest.Kind == TypePointer {
+					if text, ok := e.dataPointerAssignment(constant, dest); ok {
+						return text
+					}
+				}
+			}
 			from := e.exprCType(inner)
 			if absorbsCast(destination, target, from) {
 				text := e.expressionAt(inner, 0)

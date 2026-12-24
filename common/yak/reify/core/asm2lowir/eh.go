@@ -3,6 +3,7 @@ package asm2lowir
 import (
 	"encoding/binary"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -13,6 +14,7 @@ type artifactEHIndex struct {
 	fdesByStart map[uint64]ehframe.Entry
 	allFDEs     []ehframe.Entry
 	hasEHFrame  bool
+	fdesSorted  bool
 }
 
 func buildArtifactEHIndex(artifact *core.Artifact) *artifactEHIndex {
@@ -48,17 +50,33 @@ func buildArtifactEHIndex(artifact *core.Artifact) *artifactEHIndex {
 			}
 		}
 	}
+	install := func(data []byte, address uint64) bool {
+		if len(data) == 0 {
+			return false
+		}
+		entries := ehframe.EntriesWithOrder(data, address, order, ptrSize)
+		if len(entries) == 0 {
+			return false
+		}
+		sort.Slice(entries, func(i, j int) bool { return entries[i].Location < entries[j].Location })
+		idx.hasEHFrame = true
+		idx.allFDEs = entries
+		idx.fdesSorted = true
+		idx.fdesByStart = make(map[uint64]ehframe.Entry, len(entries))
+		for _, e := range entries {
+			idx.fdesByStart[e.Location] = e
+		}
+		return true
+	}
+	if artifact.Hints != nil && len(artifact.Hints.EHFrame) > 0 {
+		if install(artifact.Hints.EHFrame, artifact.Hints.EHFrameAddr) {
+			return idx
+		}
+	}
 	if sec != nil && sec.FileSize > 0 {
 		data, err := artifact.Reader.Bytes(sec.FileOffset, sec.FileSize)
 		if err == nil && len(data) > 0 {
-			entries := ehframe.EntriesWithOrder(data, sec.VirtualAddress, order, ptrSize)
-			if len(entries) > 0 {
-				idx.hasEHFrame = true
-				idx.allFDEs = entries
-				idx.fdesByStart = make(map[uint64]ehframe.Entry, len(entries))
-				for _, e := range entries {
-					idx.fdesByStart[e.Location] = e
-				}
+			if install(data, sec.VirtualAddress) {
 				return idx
 			}
 		}
@@ -68,8 +86,10 @@ func buildArtifactEHIndex(artifact *core.Artifact) *artifactEHIndex {
 		if err == nil && len(data) >= 28 {
 			entries := parseMachOCompactUnwindLSDA(data, textBase, order)
 			if len(entries) > 0 {
+				sort.Slice(entries, func(i, j int) bool { return entries[i].Location < entries[j].Location })
 				idx.hasEHFrame = true
 				idx.allFDEs = entries
+				idx.fdesSorted = true
 				idx.fdesByStart = make(map[uint64]ehframe.Entry, len(entries))
 				for _, e := range entries {
 					idx.fdesByStart[e.Location] = e
@@ -124,9 +144,21 @@ func (idx *artifactEHIndex) lookupFDE(address uint64) (ehframe.Entry, bool) {
 	if e, ok := idx.fdesByStart[address]; ok {
 		return e, true
 	}
-	for _, e := range idx.allFDEs {
-		if address >= e.Location && address < e.Location+e.Range {
+	if len(idx.allFDEs) == 0 {
+		return ehframe.Entry{}, false
+	}
+	if !idx.fdesSorted {
+		sort.Slice(idx.allFDEs, func(i, j int) bool { return idx.allFDEs[i].Location < idx.allFDEs[j].Location })
+		idx.fdesSorted = true
+	}
+	pos := sort.Search(len(idx.allFDEs), func(i int) bool { return idx.allFDEs[i].Location > address })
+	for i := pos - 1; i >= 0; i-- {
+		e := idx.allFDEs[i]
+		if e.Range > 0 && address-e.Location < e.Range {
 			return e, true
+		}
+		if pos-1-i > 8 {
+			break
 		}
 	}
 	return ehframe.Entry{}, false

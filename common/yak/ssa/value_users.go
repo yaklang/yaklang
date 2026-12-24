@@ -24,6 +24,20 @@ func (n *anValue) GetUsers() Users {
 	return n.GetUsersByIDs(ids)
 }
 
+// UserIDs returns the immutable published snapshot of a value's direct user
+// instruction IDs. Callers that only classify callers by ID avoid resolving
+// every user object, which is expensive for widely used constants.
+func UserIDs(value Value) []int64 {
+	if utils.IsNil(value) {
+		return nil
+	}
+	n := value.getAnValue()
+	if n == nil {
+		return nil
+	}
+	return n.snapshotUserIDs()
+}
+
 // HasUserID checks one use in the value's own instruction store. Avoid
 // resolving the whole list for each call consuming the same receiver.
 func HasUserID(value Value, id int64) bool {

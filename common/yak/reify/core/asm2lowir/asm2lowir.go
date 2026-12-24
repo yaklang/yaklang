@@ -58,6 +58,10 @@ type Config struct {
 	// Context cancels boundary discovery between functions and during the
 	// tail scan, so a signal does not wait for a whole-image walk.
 	Context context.Context
+	// fullBoundaries keeps the complete boundary list before the decode budget
+	// samples it. Cold-fragment splitting uses it to find neighboring starts.
+	fullBoundaries []core.FunctionBoundary
+	noTruncate     bool
 }
 
 // Option customizes Parse.
@@ -176,12 +180,34 @@ func Parse(ctx context.Context, artifact *core.Artifact, options ...Option) (*Re
 	if ctx != nil {
 		config.Context = ctx
 	}
-	boundaries, stats, err := discover(config.Context, artifact, config)
-	if err != nil {
-		return nil, err
-	}
-	if len(boundaries) == 0 {
-		return nil, fmt.Errorf("asm2lowir: no function boundaries")
+	var boundaries []core.FunctionBoundary
+	var stats core.BoundaryStats
+	var err error
+	if config.All {
+		fullConfig := config
+		fullConfig.noTruncate = true
+		fullBoundaries, fullStats, discoverErr := discover(config.Context, artifact, fullConfig)
+		if discoverErr != nil {
+			return nil, discoverErr
+		}
+		var truncated int
+		boundaries, truncated = truncateBoundaries(fullBoundaries, config.MaxFunctions, config.MaxBytes)
+		stats = fullStats
+		stats.Truncated += truncated
+		config.fullBoundaries = fullBoundaries
+		if len(boundaries) == 0 {
+			return nil, fmt.Errorf("asm2lowir: no function boundaries")
+		}
+		err = nil
+	} else {
+		boundaries, stats, err = discover(config.Context, artifact, config)
+		if err != nil {
+			return nil, err
+		}
+		config.fullBoundaries = boundaries
+		if len(boundaries) == 0 {
+			return nil, fmt.Errorf("asm2lowir: no function boundaries")
+		}
 	}
 
 	result, err := parseRange(ctx, artifact, config, boundaries, 0, len(boundaries), 1, stats, true)
@@ -219,6 +245,7 @@ func ParseBatch(ctx context.Context, artifact *core.Artifact, boundaries []core.
 		end = len(boundaries)
 	}
 	config := settings(options)
+	config.fullBoundaries = boundaries
 	result, err := parseRange(ctx, artifact, config, boundaries, start, end, nextID, core.BoundaryStats{}, false)
 	if err != nil {
 		return nil, err
@@ -696,6 +723,119 @@ func truncateBoundaries(boundaries []core.FunctionBoundary, maxFunctions int, ma
 	if (maxFunctions <= 0 || len(boundaries) <= maxFunctions) && (maxBytes <= 0 || totalBytes <= maxBytes) {
 		return boundaries, 0
 	}
+	// Direct-call discovery adds targets beside the metadata and prologue
+	// boundaries. Keep metadata-backed boundaries first when the budget is
+	// exceeded, so an extra call target cannot evict an EH-frame function.
+	var callBoundaries []core.FunctionBoundary
+	var primary []core.FunctionBoundary
+	for _, boundary := range boundaries {
+		if boundary.Source == core.BoundaryCall {
+			callBoundaries = append(callBoundaries, boundary)
+		} else {
+			primary = append(primary, boundary)
+		}
+	}
+	if len(callBoundaries) > 0 {
+		if maxFunctions > 0 && len(primary) > maxFunctions {
+			// The metadata-backed boundaries already fill the budget. Adding
+			// call targets here would only change the stable address sample.
+			boundaries = primary
+			totalBytes = 0
+			for _, boundary := range boundaries {
+				totalBytes += boundary.Size
+			}
+		} else if len(primary) > 0 && len(primary) <= maxFunctions && (maxFunctions > 0) {
+			kept := make([]core.FunctionBoundary, 0, min(maxFunctions, len(boundaries)))
+			var bytes uint64
+			for _, boundary := range primary {
+				if maxBytes > 0 && boundary.Size > maxBytes-bytes {
+					continue
+				}
+				kept = append(kept, boundary)
+				bytes += boundary.Size
+			}
+			remaining := maxFunctions - len(kept)
+			if remaining > 0 {
+				step := float64(len(callBoundaries)) / float64(remaining)
+				seen := make(map[int]bool, remaining)
+				for i := 0; i < remaining; i++ {
+					index := int(float64(i) * step)
+					if index >= len(callBoundaries) {
+						index = len(callBoundaries) - 1
+					}
+					if seen[index] {
+						continue
+					}
+					seen[index] = true
+					boundary := callBoundaries[index]
+					if maxBytes > 0 && boundary.Size > maxBytes-bytes {
+						continue
+					}
+					kept = append(kept, boundary)
+					bytes += boundary.Size
+				}
+			}
+			sort.Slice(kept, func(i, j int) bool { return kept[i].Address < kept[j].Address })
+			truncated := len(boundaries) - len(kept)
+			return kept, truncated
+		}
+	}
+	// When metadata supplies only a handful of real functions and the tail
+	// scan supplies thousands, keep every metadata boundary and sample the
+	// scan remainder. Otherwise the uniform stride can skip an EH-frame entry.
+	if maxFunctions > 0 {
+		trusted := make([]core.FunctionBoundary, 0, 64)
+		for _, boundary := range boundaries {
+			if boundary.Size < 32 || boundary.Source == core.BoundaryScan || boundary.Source == core.BoundaryCall {
+				continue
+			}
+			trusted = append(trusted, boundary)
+		}
+		if len(trusted) > 0 && len(trusted) <= 64 {
+			kept := append([]core.FunctionBoundary(nil), trusted...)
+			remaining := maxFunctions - len(kept)
+			if remaining > 0 {
+				var rest []core.FunctionBoundary
+				for _, boundary := range boundaries {
+					if boundary.Size >= 32 && boundary.Source != core.BoundaryScan && boundary.Source != core.BoundaryCall {
+						continue
+					}
+					if boundary.Size < 32 {
+						continue
+					}
+					rest = append(rest, boundary)
+				}
+				for i := 0; i < remaining && i < len(rest); i++ {
+					index := i * len(rest) / remaining
+					if index >= len(rest) {
+						index = len(rest) - 1
+					}
+					kept = append(kept, rest[index])
+				}
+			}
+			sort.Slice(kept, func(i, j int) bool { return kept[i].Address < kept[j].Address })
+			var bytes uint64
+			out := kept[:0]
+			for _, boundary := range kept {
+				if maxBytes > 0 && boundary.Size > maxBytes-bytes {
+					continue
+				}
+				bytes += boundary.Size
+				out = append(out, boundary)
+			}
+			truncated := len(boundaries) - len(out)
+			skippedSmall := 0
+			for _, boundary := range boundaries {
+				if boundary.Size < 32 {
+					skippedSmall++
+				}
+			}
+			if truncated <= skippedSmall {
+				truncated = 0
+			}
+			return out, truncated
+		}
+	}
 	// A budgeted scan skips thunks and one-instruction symbol stubs first. On
 	// a PE image with tens of thousands of exports the low addresses are all
 	// stubs, and keeping them would spend the whole budget without decoding a
@@ -742,8 +882,9 @@ func truncateBoundaries(boundaries []core.FunctionBoundary, maxFunctions int, ma
 		// startup code. A contiguous prefix of a large PE is all runtime
 		// plumbing; struct evidence lives throughout the text section.
 		boundary := sampleAt(index, limit)
-		if maxBytes > 0 && len(kept) > 0 && bytes+boundary.Size > maxBytes {
-			break
+		if maxBytes > 0 && (boundary.Size > maxBytes || bytes+boundary.Size > maxBytes) {
+			// One oversized function must not cut off every later sample.
+			continue
 		}
 		bytes += boundary.Size
 		kept = append(kept, boundary)
@@ -776,21 +917,41 @@ func discover(ctx context.Context, artifact *core.Artifact, config Config) ([]co
 			return nil, core.BoundaryStats{}, err
 		}
 	}
-	if config.Budgeted || config.MaxFunctions > 0 || config.MaxBytes > 0 {
+	if config.Budgeted {
 		hints.Budgeted = true
 	} else if artifact.Image != nil && (artifact.Image.ObjectType == "ET_REL" || artifact.Image.ObjectType == "Obj" || artifact.Image.ObjectType == "COFF") {
 		// Relocatable objects already declare all functions in their symbol table,
 		// while raw direct-call displacements are unresolved relocation placeholders.
 		hints.Budgeted = true
-	} else if config.MaxBytes > 0 {
+	} else if config.MaxFunctions > 0 || config.MaxBytes > 0 {
+		// The decode budget limits how many functions are decoded; it must not
+		// disable boundary discovery on every binary with a budget. Only large
+		// images with an overwhelming function table skip the direct-call walk.
 		var totalExecBytes uint64
 		if artifact.Hints != nil {
 			for _, sec := range artifact.Hints.ExecSections {
 				totalExecBytes += sec.Size
 			}
 		}
-		if totalExecBytes > config.MaxBytes {
+		funcCount := 0
+		if artifact.Image != nil {
+			for _, s := range artifact.Image.Symbols {
+				if s.Kind == sym.SymbolFunction && !s.Imported {
+					funcCount++
+				}
+			}
+		}
+		if config.MaxFunctions > 0 && funcCount > config.MaxFunctions {
 			hints.Budgeted = true
+		}
+		if config.MaxBytes > 0 {
+			threshold := config.MaxBytes * 8
+			if threshold < 4<<20 {
+				threshold = 4 << 20
+			}
+			if totalExecBytes > threshold {
+				hints.Budgeted = true
+			}
 		}
 	}
 	if config.Function != "" {
@@ -916,8 +1077,11 @@ func discover(ctx context.Context, artifact *core.Artifact, config Config) ([]co
 			return nil, core.BoundaryStats{}, err
 		}
 		if len(boundaries) > 0 {
-			boundaries, truncated := truncateBoundaries(boundaries, config.MaxFunctions, config.MaxBytes)
-			stats.Truncated += truncated
+			if !config.noTruncate {
+				var truncated int
+				boundaries, truncated = truncateBoundaries(boundaries, config.MaxFunctions, config.MaxBytes)
+				stats.Truncated += truncated
+			}
 			return boundaries, stats, nil
 		}
 		return execSectionBoundaries(artifact), core.BoundaryStats{}, nil

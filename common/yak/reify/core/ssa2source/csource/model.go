@@ -243,22 +243,32 @@ func (m *Model) loadRecovered(ctx context.Context, artifact *core.Artifact, ir *
 		}
 		options = append(options, structrecover.WithRelocationHints(hints))
 		typeInfo := structrecover.TypeInfoScopes(artifact)
+		basesCache := make(map[string][]structrecover.ClassBase)
 		options = append(options, structrecover.WithClassBases(func(class string) []structrecover.ClassBase {
-			if bases := structrecover.ClassBases(artifact, class); len(bases) > 0 {
+			if bases, ok := basesCache[class]; ok {
 				return bases
 			}
-			// RTTI is authoritative: a class with typeinfo keeps exactly the
-			// bases the typeinfo names, and a leaf keeps none.
-			if typeInfo[class] {
-				return nil
+			bases := structrecover.ClassBases(artifact, class)
+			if len(bases) == 0 && !typeInfo[class] {
+				// RTTI is authoritative: a class with typeinfo keeps exactly the
+				// bases the typeinfo names, and a leaf keeps none.
+				bases = structrecover.ClassBasesFromIR(ir, class)
 			}
-			return structrecover.ClassBasesFromIR(ir, class)
+			basesCache[class] = bases
+			return bases
 		}))
 		options = append(options, structrecover.WithHasTypeInfo(func(class string) bool {
 			return typeInfo[class]
 		}))
+		vtableIndex := structrecover.NewVTableIndex(artifact)
+		vtableCache := make(map[string]structrecover.VTableInfo)
 		options = append(options, structrecover.WithVTableInfo(func(class string) structrecover.VTableInfo {
-			return structrecover.VTableInfoOf(artifact, class)
+			if info, ok := vtableCache[class]; ok {
+				return info
+			}
+			info := vtableIndex.InfoOf(class)
+			vtableCache[class] = info
+			return info
 		}))
 		knownClasses := symbol.KnownClassScopes(image.Symbols)
 		options = append(options, structrecover.WithKnownClass(func(scope string) bool {

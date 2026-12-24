@@ -44,6 +44,7 @@ type metadataParser struct {
 	protocolCache     map[uint64]*Protocol
 	seenClasses       map[uint64]bool
 	seenProtocols     map[uint64]bool
+	protocolNames     map[string]bool
 	selectorMap       map[string]Selector
 	classRefSet       map[string]bool
 	methodBudget      int
@@ -71,6 +72,7 @@ func newMetadataParser(a *core.Artifact) *metadataParser {
 		protocolCache:     make(map[uint64]*Protocol),
 		seenClasses:       make(map[uint64]bool),
 		seenProtocols:     make(map[uint64]bool),
+		protocolNames:     make(map[string]bool),
 		selectorMap:       make(map[string]Selector),
 		classRefSet:       make(map[string]bool),
 	}
@@ -692,22 +694,19 @@ func (p *metadataParser) parseProtocolLists() {
 				}
 				p.seenProtocols[value] = true
 				protocol := p.parseProtocolAt(value)
-				if protocol == nil || protocol.Name == "" {
+				if protocol == nil || protocol.Name == "" || p.protocolNames[protocol.Name] {
 					return
 				}
+				p.protocolNames[protocol.Name] = true
 				p.report.Protocols = append(p.report.Protocols, *protocol)
 				return
 			}
 			if symbol != "" {
 				name := normalizeProtocolSymbol(symbol)
-				if name == "" {
+				if name == "" || p.protocolNames[name] {
 					return
 				}
-				for index := range p.report.Protocols {
-					if p.report.Protocols[index].Name == name {
-						return
-					}
-				}
+				p.protocolNames[name] = true
 				p.report.Protocols = append(p.report.Protocols, Protocol{Name: name})
 			}
 		})

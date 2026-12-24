@@ -125,6 +125,12 @@ func Inspect(a *core.Artifact) *core.LanguageReport {
 	chosen := Language(c.C{})
 	report := chosen.Detect(a)
 	for _, candidate := range languages {
+		// No later layer can outrank certain evidence: equal ranks keep the
+		// earlier layer and lower ranks never replace it. Skipping the rest
+		// avoids unrelated buildinfo and rodata probes on Swift/ObjC/JS images.
+		if report != nil && report.Confidence == core.ConfidenceCertain && report.Language != candidate.Kind() {
+			break
+		}
 		detected := candidate.Detect(a)
 		if detected == nil || detected.Language != candidate.Kind() {
 			continue
@@ -262,6 +268,9 @@ func DetectForCheck(a *core.Artifact) *core.LanguageReport {
 		if candidate.Kind() == core.LanguageC {
 			continue
 		}
+		if report != nil && report.Confidence == core.ConfidenceCertain && report.Language != candidate.Kind() {
+			break
+		}
 		detected := candidate.Detect(a)
 		if detected == nil || detected.Language != candidate.Kind() {
 			continue
@@ -366,6 +375,7 @@ func mergeSymbols(a *core.Artifact, recovered []symbol.Symbol) {
 		}
 		if ok {
 			existing := &a.Image.Symbols[index]
+			existing.Container = true
 			if s.Name != "" && s.Name != existing.Name {
 				if existing.Mangled == "" {
 					existing.Mangled = existing.Name
@@ -393,6 +403,7 @@ func mergeSymbols(a *core.Artifact, recovered []symbol.Symbol) {
 				keptSize := existing.Size
 				keptKind := existing.Kind
 				*existing = s
+				existing.Container = true
 				if keptSize != 0 {
 					existing.Size = keptSize
 				}

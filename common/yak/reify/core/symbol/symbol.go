@@ -5,6 +5,8 @@ package symbol
 import (
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core/symbol/funcdefs"
 	"github.com/yaklang/yaklang/common/yak/reify/loader/language/cpp"
@@ -83,6 +85,10 @@ type Symbol struct {
 	Source     string     `json:"source,omitempty"`
 	Convention Convention `json:"convention,omitempty"`
 	Identity   *Identity  `json:"identity,omitempty"`
+	// Container reports that the symbol was already present in the container
+	// before a language layer rewrote its name or provenance. It is internal
+	// bookkeeping and does not change the inspect JSON shape.
+	Container bool `json:"-"`
 }
 
 // DemangledName returns the readable form of an encoded C++ symbol. ok is
@@ -230,6 +236,13 @@ func operatorName(rest string) bool {
 	return len(rest) > 0 && rest[0] >= 'a' && rest[0] <= 'z'
 }
 
+var (
+	classSpellingCache sync.Map
+	classSpellingCount atomic.Int64
+)
+
+const maxClassSpellingCache = 8192
+
 // ClassSpelling returns the C++ spelling of a mangled class scope, such as
 // "_ZN4node11Environment" to "node::Environment". A scope that does not
 // demangle keeps an empty spelling.
@@ -237,17 +250,22 @@ func ClassSpelling(scope string) string {
 	if scope == "" || !cpp.Encoded(scope) {
 		return ""
 	}
+	if cached, ok := classSpellingCache.Load(scope); ok {
+		return cached.(string)
+	}
 	const probe = "reifySpellingProbe"
 	decoded := cpp.Demangle(scope + strconv.Itoa(len(probe)) + probe + "Ev")
-	if decoded == "" {
-		return ""
-	}
+	spelling := ""
 	const marker = "::reifySpellingProbe()"
-	index := strings.Index(decoded, marker)
-	if index <= 0 {
-		return ""
+	if index := strings.Index(decoded, marker); index > 0 {
+		spelling = nameKey(decoded[:index])
 	}
-	return nameKey(decoded[:index])
+	if classSpellingCount.Load() < maxClassSpellingCache {
+		if _, loaded := classSpellingCache.LoadOrStore(scope, spelling); !loaded {
+			classSpellingCount.Add(1)
+		}
+	}
+	return spelling
 }
 
 // PointerParameter reports the C++ type of one parameter when the parameter is

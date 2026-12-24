@@ -78,7 +78,7 @@ func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
 }
 
 func (Loader) CheckProfile(r *core.ByteReader, options core.LoadOptions) (*core.CheckResult, error) {
-	image, target, _, diagnostics, _, err := inspectMachO(r, options.Target)
+	image, target, _, diagnostics, _, err := inspectMachO(r, options)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, err
 }
 
 func (Loader) LoadProfile(ctx context.Context, r *core.ByteReader, options core.LoadOptions) (*core.Artifact, error) {
-	image, target, hints, diagnostics, debug, err := inspectMachO(r, options.Target)
+	image, target, hints, diagnostics, debug, err := inspectMachO(r, options)
 	if err != nil {
 		return nil, err
 	}
@@ -103,8 +103,8 @@ func (Loader) LoadProfile(ctx context.Context, r *core.ByteReader, options core.
 	return artifact, nil
 }
 
-func inspectMachO(reader *core.ByteReader, targetOverrides core.TargetOverrides) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, *dwarf.Data, error) {
-	file, sliceOffset, diagnostics, err := openMachO(reader, targetOverrides)
+func inspectMachO(reader *core.ByteReader, options core.LoadOptions) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, *dwarf.Data, error) {
+	file, sliceOffset, diagnostics, err := openMachO(reader, options.Target)
 	if err != nil {
 		return nil, core.Target{}, nil, nil, nil, err
 	}
@@ -122,7 +122,10 @@ func inspectMachO(reader *core.ByteReader, targetOverrides core.TargetOverrides)
 		Machine:      fmt.Sprintf("%s/subcpu-0x%x", file.Cpu, file.SubCpu),
 	}
 	image := &core.Image{ObjectType: file.Type.String(), Sections: make([]core.Section, 0, len(file.Sections))}
-	hints := &core.BoundaryHints{}
+	var hints *core.BoundaryHints
+	if !options.SkipHints {
+		hints = &core.BoundaryHints{}
+	}
 	textAddress, textOffset := uint64(0), uint64(0)
 	var entry *uint64
 	// Pass 1: locate __TEXT first so LC_MAIN, LC_FUNCTION_STARTS and chained
@@ -150,7 +153,7 @@ func inspectMachO(reader *core.ByteReader, targetOverrides core.TargetOverrides)
 				}
 			}
 		case machoCommandFunctionStarts:
-			if len(raw) >= 16 {
+			if hints != nil && len(raw) >= 16 {
 				dataOffset := file.ByteOrder.Uint32(raw[8:12])
 				dataSize := file.ByteOrder.Uint32(raw[12:16])
 				if data, err := reader.Bytes(sliceOffset+uint64(dataOffset), uint64(dataSize)); err == nil {
@@ -181,13 +184,13 @@ func inspectMachO(reader *core.ByteReader, targetOverrides core.TargetOverrides)
 		if fileSize == 0 {
 			continue
 		}
-		if section.Seg == machoSegmentText && section.Name == "__eh_frame" && len(hints.EHFrame) == 0 {
+		if hints != nil && section.Seg == machoSegmentText && section.Name == "__eh_frame" && len(hints.EHFrame) == 0 {
 			if data, err := reader.Bytes(sliceOffset+uint64(section.Offset), fileSize); err == nil {
 				hints.EHFrame = data
 				hints.EHFrameAddr = section.Addr
 			}
 		}
-		if section.Flags&(machoAttrPureInstructions|machoAttrSomeInstructions) != 0 {
+		if hints != nil && section.Flags&(machoAttrPureInstructions|machoAttrSomeInstructions) != 0 {
 			hints.ExecSections = append(hints.ExecSections, core.Region{
 				Address: section.Addr,
 				Offset:  sliceOffset + uint64(section.Offset),
@@ -195,7 +198,7 @@ func inspectMachO(reader *core.ByteReader, targetOverrides core.TargetOverrides)
 			})
 		}
 	}
-	if file.Symtab != nil {
+	if !options.SkipSymbols && file.Symtab != nil {
 		for _, item := range file.Symtab.Syms {
 			if item.Type&machoSymbolDebugMask != 0 || item.Type&machoSymbolTypeMask != machoSymbolSection {
 				continue
@@ -233,24 +236,34 @@ func inspectMachO(reader *core.ByteReader, targetOverrides core.TargetOverrides)
 			})
 		}
 	}
-	if imported, err := file.ImportedSymbols(); err == nil {
-		for _, name := range imported {
-			image.Symbols = append(image.Symbols, sym.Symbol{
-				Name:     strings.TrimPrefix(name, "_"),
-				Kind:     sym.SymbolUnknown,
-				Imported: true,
-			})
+	if !options.SkipSymbols {
+		if imported, err := file.ImportedSymbols(); err == nil {
+			for _, name := range imported {
+				image.Symbols = append(image.Symbols, sym.Symbol{
+					Name:     strings.TrimPrefix(name, "_"),
+					Kind:     sym.SymbolUnknown,
+					Imported: true,
+				})
+			}
 		}
 	}
-	resolveMachOImportsAndStubs(file, reader, sliceOffset, target, image)
-	image.Relocations = append(image.Relocations, machoCodeRelocations(file, image.Sections)...)
+	if !options.SkipRelocations || !options.SkipSymbols {
+		resolveMachOImportsAndStubs(file, reader, sliceOffset, target, image, !options.SkipSymbols, !options.SkipRelocations)
+	}
+	if !options.SkipRelocations {
+		image.Relocations = append(image.Relocations, machoCodeRelocations(file, image.Sections)...)
+	}
 	if entry == nil {
 		diagnostics = append(diagnostics, core.Diagnostic{
 			Code:    "entry-point-unavailable",
 			Message: "Mach-O LC_MAIN did not provide a usable entry point",
 		})
 	}
-	return image, target, hints, diagnostics, dwarfSections(file), nil
+	var debug *dwarf.Data
+	if !options.SkipDebug {
+		debug = dwarfSections(file)
+	}
+	return image, target, hints, diagnostics, debug, nil
 }
 
 // machoCodeRelocations records the relocations that rewrite an executable
@@ -330,27 +343,114 @@ func isAssemblerTempSymbol(item macho.Symbol) bool {
 // openMachO opens a thin or a universal image. A universal image exposes one
 // slice per architecture; the loader picks ARM64 first, then AMD64, then the
 // first slice, and returns the slice's file offset for all later reads.
+type fatSlice struct {
+	cpu    macho.Cpu
+	offset uint64
+	size   uint64
+}
+
+// readFatSlices parses only the universal header table. Reading every slice
+// through debug/macho's FatFile parses all symbol tables and load commands,
+// which is wasted work when only one architecture is selected.
+func readFatSlices(reader *core.ByteReader) ([]fatSlice, error) {
+	header, err := reader.Bytes(0, 8)
+	if err != nil {
+		return nil, err
+	}
+	magic := binary.BigEndian.Uint32(header[:4])
+	count := binary.BigEndian.Uint32(header[4:8])
+	entrySize := uint64(20)
+	if magic == 0xcafebabf {
+		entrySize = 32
+	} else if magic != 0xcafebabe {
+		return nil, fmt.Errorf("invalid universal Mach-O magic 0x%x", magic)
+	}
+	if count == 0 || count > 32 {
+		return nil, fmt.Errorf("universal Mach-O has invalid slice count %d", count)
+	}
+	if err := reader.CheckRange(8, uint64(count)*entrySize); err != nil {
+		return nil, err
+	}
+	table, err := reader.Bytes(8, uint64(count)*entrySize)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]fatSlice, 0, count)
+	for i := uint32(0); i < count; i++ {
+		base := uint64(i) * entrySize
+		cpu := macho.Cpu(binary.BigEndian.Uint32(table[base : base+4]))
+		var offset, size uint64
+		if entrySize == 32 {
+			offset = binary.BigEndian.Uint64(table[base+8 : base+16])
+			size = binary.BigEndian.Uint64(table[base+16 : base+24])
+		} else {
+			offset = uint64(binary.BigEndian.Uint32(table[base+8 : base+12]))
+			size = uint64(binary.BigEndian.Uint32(table[base+12 : base+16]))
+		}
+		if err := reader.CheckRange(offset, size); err != nil {
+			return nil, err
+		}
+		out = append(out, fatSlice{cpu: cpu, offset: offset, size: size})
+	}
+	return out, nil
+}
+
+func selectFatSlice(slices []fatSlice, target core.TargetOverrides) (fatSlice, error) {
+	if len(slices) == 0 {
+		return fatSlice{}, fmt.Errorf("universal Mach-O image has no slices")
+	}
+	if wantCPU, requested := normalizeRequestedMachOCPU(target.Arch); requested {
+		for _, slice := range slices {
+			if slice.cpu == wantCPU {
+				return slice, nil
+			}
+		}
+		return fatSlice{}, fmt.Errorf("universal Mach-O image has no slice matching requested arch %q", target.Arch)
+	}
+	var arm64, amd64 *fatSlice
+	for i := range slices {
+		slice := &slices[i]
+		switch slice.cpu {
+		case macho.CpuArm64:
+			if arm64 == nil {
+				arm64 = slice
+			}
+		case macho.CpuAmd64:
+			if amd64 == nil {
+				amd64 = slice
+			}
+		}
+	}
+	if arm64 != nil {
+		return *arm64, nil
+	}
+	if amd64 != nil {
+		return *amd64, nil
+	}
+	return slices[0], nil
+}
+
 func openMachO(reader *core.ByteReader, target core.TargetOverrides) (*macho.File, uint64, []core.Diagnostic, error) {
 	if core.CheckFormat(prefixOf(reader)) != core.FormatMachO {
-		fat, err := macho.NewFatFile(reader)
+		slices, err := readFatSlices(reader)
 		if err != nil {
 			return nil, 0, nil, err
 		}
-		arch, err := selectFatArch(fat, target)
+		arch, err := selectFatSlice(slices, target)
 		if err != nil {
-			_ = fat.Close()
 			return nil, 0, nil, err
 		}
-		chosen := arch.File
-		offset, cpu := uint64(arch.Offset), arch.Cpu
-		count := len(fat.Arches)
-		// FatFile.Close closes every slice. Detach the chosen one so the
-		// caller's defer still closes it exactly once.
-		arch.File = nil
-		_ = fat.Close()
-		return chosen, offset, []core.Diagnostic{{
+		view, err := reader.Slice(arch.offset, arch.size)
+		if err != nil {
+			return nil, 0, nil, err
+		}
+		file, err := macho.NewFile(view)
+		if err != nil {
+			return nil, 0, nil, err
+		}
+		return file, arch.offset, []core.Diagnostic{{
 			Code:    "fat-slice-selected",
-			Message: fmt.Sprintf("selected the %s slice at file offset 0x%x from %d slices", cpu, offset, count),
+			Message: fmt.Sprintf("selected the %s slice at file offset 0x%x from %d slices", arch.cpu, arch.offset, len(slices)),
 		}}, nil
 	}
 	file, err := macho.NewFile(reader)

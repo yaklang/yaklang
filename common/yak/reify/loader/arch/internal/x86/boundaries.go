@@ -100,6 +100,11 @@ func discoverBoundaries(profile Profile, reader *core.ByteReader, hints core.Bou
 		execBytes += region.Size
 	}
 	largeWellIndexed := execBytes > 16<<20 && scanner.stats.EHFrame+scanner.stats.Symbol+scanner.stats.FunctionStart >= 4096
+	if !largeWellIndexed && !hints.MetadataOnly {
+		if err := scanner.addTailScan(); err != nil {
+			return core.BoundaryResult{}, err
+		}
+	}
 	if !hints.Budgeted && !largeWellIndexed && !hints.MetadataOnly {
 		if err := scanner.walkDirectCalls(); err != nil {
 			return core.BoundaryResult{}, err
@@ -107,15 +112,6 @@ func discoverBoundaries(profile Profile, reader *core.ByteReader, hints core.Bou
 	}
 	scanner.finishRanges(!hints.MetadataOnly)
 	if !largeWellIndexed && !hints.MetadataOnly {
-		beforeScan := len(scanner.entries)
-		if err := scanner.addTailScan(); err != nil {
-			return core.BoundaryResult{}, err
-		}
-		if !hints.Budgeted && len(scanner.entries) > beforeScan {
-			if err := scanner.walkDirectCalls(); err != nil {
-				return core.BoundaryResult{}, err
-			}
-		}
 		scanner.finishRanges(true)
 	}
 	// Release temporary scan buffers before returning.
@@ -159,7 +155,7 @@ func (s *boundaryScanner) add(address, size uint64, name string, source core.Bou
 	}
 	if existing, ok := s.entries[address]; ok {
 		s.stats.Duplicates++
-		if priority < existing.priority {
+		if priority < existing.priority && !(existing.Source == core.BoundaryScan && source == core.BoundaryCall) {
 			existing.Size = size
 			existing.Name = name
 			existing.Source = source

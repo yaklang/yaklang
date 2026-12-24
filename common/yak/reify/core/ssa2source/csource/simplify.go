@@ -228,15 +228,15 @@ func removableStagingCast(decl, cast string) bool {
 }
 
 func spanContains(spans []codeSpan, start, end int) bool {
-	for _, span := range spans {
-		if start >= span.start && end <= span.end {
-			return true
-		}
-		if span.start > start {
-			break
-		}
+	if len(spans) == 0 || start < 0 || end > spans[len(spans)-1].end {
+		return false
 	}
-	return false
+	idx := sort.Search(len(spans), func(i int) bool { return spans[i].start > start })
+	if idx == 0 {
+		return false
+	}
+	span := spans[idx-1]
+	return start >= span.start && end <= span.end
 }
 
 func collectStagingCastEdits(text string, spans []codeSpan) []textEdit {
@@ -325,41 +325,31 @@ func collectDataPointerCastEdits(text string, spans []codeSpan) []textEdit {
 // whose intermediate type is identical to the target on a 64-bit pointer
 // target. It leaves every 32-bit pointer bridge intact.
 func simplifyRenderedC(text string, ranges []sourceRange, pointerBits int) (string, []sourceRange) {
+	spans := codeSpans(text)
+	if len(spans) == 0 {
+		return text, ranges
+	}
 	// memcpy/memmove parameters already convert any object pointer to void *.
 	memCall := func(pos int) bool {
 		lineStart := strings.LastIndexByte(text[:pos], '\n') + 1
 		line := text[lineStart:pos]
 		return strings.Contains(line, "memcpy(") || strings.Contains(line, "memmove(") || strings.Contains(line, "memset(")
 	}
+	var edits []textEdit
 	for _, pattern := range []string{"(const void *)&", "(void *)&"} {
-		spans := codeSpans(text)
-		edits := collectLiteralEdits(text, spans, pattern, "&", memCall)
-		text, ranges = applySimplifyEdits(text, ranges, edits)
+		edits = append(edits, collectLiteralEdits(text, spans, pattern, "&", memCall)...)
 	}
-	{
-		spans := codeSpans(text)
-		edits := collectStagingCastEdits(text, spans)
-		text, ranges = applySimplifyEdits(text, ranges, edits)
-	}
+	edits = append(edits, collectStagingCastEdits(text, spans)...)
 	if pointerBits == 64 {
 		// On LP64/LLP64, uintptr_t and uint64_t are both 64-bit. Converting
 		// through uintptr_t before uint64_t is the same as a direct cast.
-		spans := codeSpans(text)
-		edits := collectLiteralEdits(text, spans, "(uint64_t)(uintptr_t)", "(uint64_t)", nil)
-		text, ranges = applySimplifyEdits(text, ranges, edits)
-		spans = codeSpans(text)
-		edits = collectDataPointerCastEdits(text, spans)
-		text, ranges = applySimplifyEdits(text, ranges, edits)
-
+		edits = append(edits, collectLiteralEdits(text, spans, "(uint64_t)(uintptr_t)", "(uint64_t)", nil)...)
+		edits = append(edits, collectDataPointerCastEdits(text, spans)...)
 		// (uint64_t)((uintptr_t)(x)) -> (uint64_t)(x): uintptr_t is an
 		// identity step before the same-width uint64_t conversion.
-		spans = codeSpans(text)
-		edits = collectNestedCastEdits(text, spans, "(uint64_t)", "(uintptr_t)", "(uint64_t)")
-		text, ranges = applySimplifyEdits(text, ranges, edits)
+		edits = append(edits, collectNestedCastEdits(text, spans, "(uint64_t)", "(uintptr_t)", "(uint64_t)")...)
 	}
 	// Redundant repeated uintptr_t casts appear on both pointer widths.
-	spans := codeSpans(text)
-	edits := collectNestedCastEdits(text, spans, "(uintptr_t)", "(uintptr_t)", "(uintptr_t)")
-	text, ranges = applySimplifyEdits(text, ranges, edits)
-	return text, ranges
+	edits = append(edits, collectNestedCastEdits(text, spans, "(uintptr_t)", "(uintptr_t)", "(uintptr_t)")...)
+	return applySimplifyEdits(text, ranges, edits)
 }

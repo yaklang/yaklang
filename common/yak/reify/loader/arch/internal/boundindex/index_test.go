@@ -1,6 +1,28 @@
 package boundindex
 
-import "testing"
+import (
+	"testing"
+)
+
+func TestIndexBuffersBulkInsertUntilQuery(t *testing.T) {
+	var idx Index
+	const n = 200000
+	for i := uint64(0); i < n; i++ {
+		idx.Add(0x100000 + ((i * 7919) % n))
+	}
+	if len(idx.sorted) != 0 {
+		t.Fatalf("insertions flushed eagerly: sorted=%d pending=%d", len(idx.sorted), len(idx.pending))
+	}
+	if got := idx.Next(0x100000); got != 0x100001 {
+		t.Fatalf("Next = 0x%x, want 0x100001", got)
+	}
+	if len(idx.sorted) != n || len(idx.pending) != 0 {
+		t.Fatalf("query did not compact once: sorted=%d pending=%d", len(idx.sorted), len(idx.pending))
+	}
+	if got, ok := idx.PreviousOrEqual(0x100001); !ok || got != 0x100001 {
+		t.Fatalf("PreviousOrEqual = 0x%x, %v", got, ok)
+	}
+}
 
 func TestIndexNextAndFlush(t *testing.T) {
 	var idx Index

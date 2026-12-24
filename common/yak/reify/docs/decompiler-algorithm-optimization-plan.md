@@ -1,0 +1,298 @@
+# Reify 反编译引擎算法审计与全量优化计划
+
+> **文档状态**：草案（待团队评审确认决策点后启动分阶段实施）  
+> **记录时间**：`2026-12-24T17:37:32+08:00`（CST）  
+> **基准分支**：`test/ga/reify`（HEAD `15e123de43`）  
+> **对比基线产物**：`/mnt/data/scan-outputs/reify-opt2-20261224-1607`（本轮 opt2）vs `/mnt/data/scan-outputs/reify-compare-20261224-1500`（基线 `1f208f718a`、t6 `8847c0b78a`、Ghidra 12.2、Zword v0.2.4）  
+> **目标读者**：Reify 加载器、IR/SSA、结构体恢复与 C 反编译后端研发人员  
+> **文档目的**：完整记录当前反编译质量/性能/内存/覆盖度现状、从算法角度定位的全流水线瓶颈，以及覆盖全部缺陷的分阶段修复与验证计划（作为后续实施的唯一事实来源）。
+
+---
+
+## 1. 执行摘要（Executive Summary）
+
+当前 `test/ga/reify` 分支在默认口径（`reify lift --mode source --raw`）下完成了两轮以 64 位指针 cast 简化与 fallthrough goto 清理为主的优化，100 个可对比二进制 **100/100 成功、0 超时**，匹配函数评分相比本轮起点累计提升 **+179（R-Z）**、**+188（R-G）**。但深度审计表明，**纯文本后处理已触及收益天花板**，引擎在 **反编译质量、运行耗时、峰值内存与函数覆盖度** 四个维度均存在明显的底层算法瓶颈：
+
+1. **反编译质量**：对 Ghidra 总体领先（`+722`），但仅赢在 macOS Mach-O，在 **所有 ELF / PE 分类均落后于 Ghidra**；对 Zword 仍落后 **`-2145`**，核心差距集中在 **casts（44.17 vs 16.00，2.76×）**、**gotos（3.52 vs 0.83，4.24×）** 与 **lines（61.91 vs 49.08，+26%）**。
+2. **CPU 性能**：仅输出 32–512 个函数的大 Mach-O（Swift/ObjC）耗时高达 **14–36s**（`swift-frontend` 35.81s、`iterm2` 26.51s、`sourcekit-lsp` 20.91s、`otty` 16.66s、`The_Unarchiver` 16.34s），根源在于多处 $O(N^2)$ / $O(C \times S)$ / $O(I^2)$ / $O(D \log R)$ 退化、无缓存全符号表 C++ Demangle、单函数最多 **7 轮完整 C 重渲染**、**25+ 趟单函数文本重写** 以及 opt2 新增的 **7 趟全翻译单元扫描**。
+3. **内存占用**：`macho-objc/Dictionary` 仅产出 2.68 万行 C 却消耗 **2,022 MiB RSS**，多个样本突破 1 GiB，根源在于 LowIR 未及时释放、8 并发 worker 稠密缓存放大、全镜像 Fixups/语言报告常驻、`boundindex` 1.58 GiB 归并分配以及 `cold_split` 针对稀疏截断边界的越界合并。
+4. **函数覆盖度**：`elf-arm64/busybox`（4/783）、`macho-objc/pbcopy`（1/36）、`macho-arm64/jq`（6/76）、`app-bundles/Chrome`（2/5）、`swift-frontend`（32/159,080）覆盖塌缩，源自 `selectFunctions` 静默裁剪、无条件 `Budgeted=true`、`finishRanges` 先于 `addTailScan` 吞并 `.text` 及 `truncateBoundaries` 提前 `break`。
+
+### 总体目标（End-State Targets）
+
+本计划的目标是将上述全部问题按阶段彻底修完，达成以下量化指标：
+
+| 维度 | 当前基线（opt2） | 目标值 | 核心手段 |
+|---|---:|---:|---|
+| **R-Z 总分（1,661 函数）** | `-2145`（166W/154T/1341L） | **`≥ -400` 甚至转正** | Phase 2 结构化 + Phase 3 类型/数据流重构 |
+| **R-Z 均值：casts / gotos / lines** | `44.17` / `3.52` / `61.91` | **`< 20` / `< 1.3` / `≤ 52`** | 统一 SSA 类型约束、整治 `memcpy`、升级 `cStructurer` |
+| **R-G 总分（980 函数）** | `+722`（518W/81T/381L） | **`≥ +1200` 且 ELF/PE 全分类转正** | 消除 `memcpy` 噪声 + 补齐 ELF/PE 外部符号解析 |
+| **大 Mach-O 最慢单文件耗时** | `35.81s`（`swift-frontend`） | **`< 8s`**（常规大样本 `< 5s`） | Phase 1 根除 $O(N^2)$/$O(C\times S)$/$O(D\log R)$ 与 7× 重渲染 |
+| **100 文件峰值 RSS** | `2,022 MiB`（`Dictionary`） | **`< 700 MiB`** | `WithDiscardIR`、稀疏缓存回退、释放全镜像临时结构 |
+| **覆盖塌缩样本恢复** | `busybox` 4、`jq` 6、`swift-frontend` 32 | **在 512 函数预算内稳定饱满输出** | Phase 4 修复边界发现、`selectFunctions` 与预算采样 |
+| **正确性与稳定性** | 100/100 成功，0 超时，单测全绿 | **保持 100/100 成功、0 超时、单测与 clang 编译测试全绿** | 每 Phase 强门禁回归 |
+
+---
+
+## 2. 对比基线数据与现状诊断
+
+### 2.1 三分对比演进（Scorecard Metrics v4）
+
+| 对比 | 阶段 | 匹配函数 `n` | 总分 `score` | 胜/平/负（W/T/L） | `deficit` 均值 | `lines` | `gotos` | `casts` | `untyped` | `unknowns` |
+|---|---|---:|---:|---|---:|---:|---:|---:|---:|---:|
+| R-Z | 基线（`1f208f718a`） | 1,661 | `-2324` | 152 / 127 / 1382 | 11.368 | 62.78 | 3.99 | 67.87 | 5.00 | 0 |
+| R-Z | t6（`8847c0b78a`） | 1,661 | `-2266` | 158 / 130 / 1373 | 10.178 | 62.40 | 3.99 | 59.53 | — | 0 |
+| **R-Z** | **opt2（`15e123de43`）** | **1,661** | **`-2145`** | **166 / 154 / 1341** | **7.801** | **61.91** | **3.52** | **44.17** | **4.98** | **0** |
+| Zword 参考 | 同批 1,661 样本 | 1,661 | — | — | — | 49.08 | 0.83 | 16.00 | 13.04 | 1.31 |
+| R-G | 基线 | 980 | `+534` | 493 / 72 / 415 | 9.104 | 54.32 | 3.06 | 50.09 | 4.87 | 0 |
+| R-G | t6 | 980 | `+607` | 500 / 88 / 392 | 8.000 | 53.97 | 3.06 | 43.96 | — | 0 |
+| **R-G** | **opt2** | **980** | **`+722`** | **518 / 81 / 381** | **6.321** | **53.58** | **2.70** | **32.59** | **4.87** | **0** |
+| Ghidra 参考 | 同批 980 样本 | 980 | — | — | — | 144.58 | 3.30 | 42.18 | 16.97 | 1.60 |
+| Z-G | 基线未变 | 980 | `+1539` | 685 / 100 / 195 | 3.454 | 38.41/144.58 | 0.59/3.30 | 10.30/42.18 | 11.10/16.97 | 0.73/1.60 |
+
+### 2.2 分目录平台拆解（opt2）
+
+| 分类 | R-G (`n`, `score`, W/T/L) | R-G 失分主因 | R-Z (`n`, `score`, W/T/L) | R-Z 失分主因 |
+|---|---:|---|---:|---|
+| `macho-objc` | 386, **`+468`** (237/27/122) | 全面领先 | 534, `-778` (30/42/462) | casts `-463`, lines `-422`, gotos `-123` |
+| `macho-swift` | 357, **`+413`** (222/15/120) | gotos `-2` | 563, `-610` (88/57/418) | casts `-352`, lines `-342`, gotos `-93` |
+| `macho-universal` | 41, **`+86`** (30/3/8) | 全面领先 | 62, `-96` (5/2/55) | casts `-51`, lines `-45`, gotos `-30` |
+| `elf-arm64` | 74, **`-96`** (6/24/44) | casts `-50`, untyped `-30`, gotos `-18` | 103, `-155` (6/11/86) | casts `-69`, lines `-60`, gotos `-28` |
+| `pe-x86` | 29, **`-71`** (0/1/28) | casts `-28`, lines `-27`, gotos `-14`, untyped `-11` | 49, `-73` (2/7/40) | casts `-47`, lines `-44`, gotos `-23` |
+| `pe-x86_64` | 40, **`-49`** (8/5/27) | casts `-33`, lines `-16`, gotos `-13` | 80, `-117` (6/2/72) | lines `-62`, casts `-58`, gotos `-22` |
+| `app-bundles` | 21, **`-19`** (6/0/15) | casts `-17`, gotos `-12` | 22, `-41` (2/1/19) | lines `-18`, casts `-18`, gotos `-12` |
+| `macho-arm64` | 6, **`-7`** (0/1/5) | casts `-5`, gotos `-2` | 46, `-76` (3/5/38) | casts `-44`, lines `-34`, gotos `-26` |
+| `elf-x86_64` | 26, **`-3`** (9/5/12) | casts `-19`, gotos `-7` | 122, `-129` (11/17/94) | casts `-92`, lines `-78`, gotos `-59` |
+| `elf-x86` | —（Ghidra 超时） | — | 20, `-8` (8/1/11) | casts `-12`, lines `-8`, gotos `-8` |
+| `pe-packed` | —（Ghidra 超时） | — | 60, `-62` (5/9/46) | casts `-43`, lines `-39`, gotos `-10` |
+
+### 2.3 典型函数对比剖析（`elf-arm64/cat` `0x22d4`）
+
+直接对照 `reify-final2-out/elf-arm64__cat.c` 与 Zword 输出中的同一函数 `0x22d4`（GNU coreutils `error_tail`）：
+
+- **Zword 输出**：26 行、**2 个 cast**、0 `goto`、0 `memcpy`、0 死 spill；完整还原参数类型 `(uint32_t x0, uint32_t x1, const char *x2, uint128_t *x3)`、结构体成员读写 `v3->field_28`/`v3->field_30` 及外部符号 `__vfprintf_chk`/`__overflow`/`fflush_unlocked`/`exit`/`error_message_count`。
+- **Reify 输出**：存在 5 类典型算法级噪声：
+  1. **强行 `memcpy` staging**：`{ void * __reify_lv = 0; memcpy(&__reify_lv, (((uint8_t *)(v2145)) + 0x28), 8); v2149 = (__reify_lv); }`；
+  2. **死 callee-saved prologue spill**：`(*(uint64_t *)((frame - 0x50))) = v2052; (*(uint64_t *)((frame - 0x48))) = v2053;`（`v2052`/`v2053` 仅为 `0` 初始化）；
+  3. **32 位掩码与未折叠位测试**：`(p1 & 0xffffffffULL) == 0`，以及相邻函数 `0x2380` 中的 `(!((((((uint64_t)((uint64_t)((int32_t)(v2239)))) >> 0x1fULL) & 0x1ULL) == 0)))`（本质是 `(int32_t)v2239 < 0`）；
+  4. **指针↔整数域乒乓**：`if ((uint64_t)(v2149) < (uint64_t)(v2152))`、`(*(uint8_t *)(uintptr_t)(v2149)) = 0xaU;`、`__reify_v128_load((uintptr_t)((((uintptr_t)(p3)) + 0x10ULL)))`；
+  5. **外部 PLT/GOT 符号未还原与同构结构体冗余**：调用输出为 `sub_0x1e48`/`sub_0x1f68`/`sub_0x1c38`；文件头部输出 12 份字段完全相同的 `recovered_stack_0x20_5..15`。
+
+对 5 个代表性样本（`elf-x86_64/ls`、`elf-arm64/cat`、`pe-x86_64/cmd.exe`、`macho-objc/launchd`、`macho-swift/iterm2`，合计 16.2 万行）做剩余 cast 分布统计，前 7 名几乎完全由**类型域失配 + 原始字节指针算术**驱动：`(uint64_t)` 15,814、`(uintptr_t)` 14,508、`(uint64_t *)` 6,860、`(uint32_t)` 6,038、`(uint8_t *)` 5,515、`(int32_t)` 2,677、`(uint32_t *)` 2,096，同时含 **8,126 次 `memcpy(`** 与 **6,834 个 `goto`**。
+
+### 2.4 性能、内存与覆盖度 Top 异常样本（opt2）
+
+> 注：`reify-final2-out` 运行期间宿主机并发存在其他重负载（`loadavg≈12`），因此总墙钟 `181.4s (t6) → 278.6s (final2)` 不可直接等价为 opt2 回归，但以下单文件耗时与 RSS 异常由算法与内存模型本身主导（t6 空闲期同批样本峰值 RSS 同样为 `2,051.9 MiB`，`sourcekit-lsp` 16.78s、`swift-package` 10.19s、`iterm2` 10.05s）。
+
+| 样本 | t6 耗时 | opt2 耗时 | opt2 RSS | 输出行数 | 输出/总函数数 | 主导瓶颈 |
+|---|---:|---:|---:|---:|---:|---|
+| `macho-swift/swift-frontend` | 6.97s | **35.81s** | **1,227.4 MiB** | 107,804 | **32 / 159,080** | `boundindex` $O(N^2)$、全符号表 C++ Demangle + $O(C\times S)$ VTable、Swift/ObjC 全解析、预算截断 |
+| `macho-swift/iterm2` | 10.05s | **26.51s** | 817.5 MiB | 25,485 | 507 / 136,019 | `boundindex` $O(N^2)$、Mach-O Fixups、Swift+ObjC 双解析、7× C 重渲染 |
+| `macho-swift/sourcekit-lsp` | 16.78s | **20.91s** | 459.7 MiB | 26,074 | 512 / 136,872 | 同上 + 全符号表 RTTI Demangle |
+| `macho-swift/otty` | 7.64s | **16.66s** | 740.1 MiB | 56,728 | 510 / 81,230 | 同上 + 7 趟 `simplifyRenderedC` |
+| `macho-objc/The_Unarchiver` | 4.37s | **16.34s** | 694.4 MiB | 16,976 | 512 / 3,794 | ObjC 全量解析 + `structrecover` + 25+ 文本 pass |
+| `macho-objc/Dictionary` | 4.9s | 4.81s | **2,022.3 MiB** | 26,832 | 512 / 2,090 | LowIR+SSA+Machine+8×Worker 稠密缓存 + `__DATA_CONST` 抓取 + `cold_split` 越界合并 |
+| `elf-arm64/busybox` | — | 0.20s | 108.1 MiB | 91 | **4 / 783** | `Budgeted=true` + `finishRanges` 吞并 `.text` + `selectFunctions` 丢弃表驱动函数 |
+| `macho-arm64/jq` | — | 0.15s | 131.3 MiB | 2,121 | **6 / 76** | `selectFunctions` 丢弃间接回调/分发表函数 |
+| `macho-objc/pbcopy` | — | 0.20s | 100.7 MiB | 237 | **1 / 36** | `finishRanges` 吞并 + `isARM64LeafCandidate` 漏 `BR` stub + `selectFunctions` |
+
+### 2.5 执行链路与瓶颈分布总览
+
+```mermaid
+flowchart TD
+    A["CLI: reify lift --mode source --raw"] --> B["Layer 1: Loader + Language + Boundary\n(Mach-O Fixups / 8x Detect / Swift+ObjC / boundindex O(N^2) / arm64 tailScan)"]
+    B --> C["Layer 2a: asm2lowir\n(cold_split 越界合并 / eh.go 重解析+线性FDE / truncateBoundaries)"]
+    C --> D["Layer 2b: LowIR Passes + lowir2ssa\n(stackcanary O(I^2) / AVL+O(D)支配 / pPartitionIndex O(K^2) / FIFO中断 / 子字转发受限)"]
+    D --> E["Layer 3: structrecover + ssa2source/pass\n(VTableInfoOf O(C*S) / KnownClassScopes 3xDemangle / offset-0冲突 / 1-bit InferTypes)"]
+    E --> F["Layer 4: csource Structurer + C Emitter\n(cStructurer while/do-while硬伤 / maybeUnalignedAccess强memcpy / 7轮重渲染 / 25+文本pass / 7趟simplifyRenderedC)"]
+    F --> G["Raw C Output\n(高casts / 高gotos / 2GiB峰值RSS / 低覆盖)"]
+```
+
+---
+
+## 3. 全流水线算法瓶颈详细清单
+
+### 3.1 Layer 1：加载器、语言元数据与函数边界发现
+
+| 编号 | 位置 | 符号 / 逻辑 | 复杂度 / 行为 | 影响 |
+|---|---|---|---|---|
+| **L1-1** | `loader/arch/internal/boundindex/index.go:21-56` | `(*Index).Add`, `Flush` | 每 64 次插入触发全量分配并线性归并，**$O(N^2)$** 时间与分配 | 15.9 万函数 ARM64 镜像（`swift-frontend`）归并 2,485 次，产生约 **1.58 GiB** 堆分配抖动 |
+| **L1-2** | `core/ssa2source/csource/model.go:260-263`<br>`core/structrecover/classes.go:567`<br>`core/symbol/symbol.go:499-550` | `loadRecovered` → `VTableInfoOf`<br>`KnownClassScopes` → `metadataScope` | 回调内每次重建 `NewVTableIndex` 扫全符号表：**$O(|Classes| \times |Symbols|)$**；无缓存对全量 `_ZTV`/`_ZTI`/`_ZTS` 调 `cpp.Demangle`（每类 3×） | `swift-frontend`/`sourcekit-lsp` 等 C++/Swift 大镜像数秒级纯浪费 CPU |
+| **L1-3** | `core/ssa2source/csource/model.go:192-238`<br>`core/ssa2source/csource/emit_ssa.go:228-238` | `loadRecovered` 重定位提示<br>`syntheticIR` | `len(Functions) > 64` 时将全镜像 `Relocations` 拷贝 2–3 份并建 3 套索引；`<= 64` 时因 `syntheticIR` 留空 `Size`/`Blocks` 导致窗口过滤得 0 条 | 512 函数 lift 下巨量内存与 CPU；≤64 函数丢失重定位提示 |
+| **L1-4** | `loader/arch/arm64/boundaries.go:53-171, 370-377, 563-678` | `DiscoverBoundaries`, `addTailScan`, `regionData`, `isInsideKnownFunction` | 无视 `MetadataOnly`/`largeWellIndexed`；遇间隙将整块 `__TEXT`（100–250 MiB）拷贝入堆并每 4B 试解码最多 32 条指令；非预算模式线性扫 `s.entries`（**$O(I \times N)$**） | 大 ARM64 Mach-O 100–250 MiB 额外堆占用与无谓解码 |
+| **L1-5** | `loader/fileformat/macho/macho.go:99, 171, 335`<br>`loader/fileformat/macho/fixups.go:205-212, 296-470` | `LoadProfile`, `NewFatFile`, `parseChainedFixupsDetailed` | 忽略 `Skip*`；Fat 二进制加载全部架构 slice；逐 8B 读全数据段（8 MiB `pageCache` 抖动）并双份保留 `PointerFixups`（64–200+ MiB 永不释放） | 启动慢 + 持续抬高 RSS |
+| **L1-6** | `loader/language/language.go:112-200`<br>`loader/language/objc/parse.go:714`<br>`loader/language/golang/golang.go:53`<br>`loader/language/rust/plugin.go:22-90` | `language.Inspect`, 8× `Detect`, `Swift/ObjC RecoverWithDetail` | 命中 `ConfidenceCertain` 仍跑完 8 个探测器（含对非 Go 调 `debug/buildinfo.Read`、Rust 读 4 MiB rodata）；全量解析并永久持有 `*swift.Report`/`*objc.Report`；`parseProtocolLists` $O(P^2)$ 去重 | 大 Swift/ObjC 镜像启动延迟与永久 RSS 占用 |
+| **L1-7** | `cmd/reify/cli.go:786-790`<br>`core/asm2lowir/cold_split.go:467-512`<br>`core/ssa2source/csource/emit_ssa.go:3050-3123, 7474`<br>`core/asm2lowir/eh.go:19-74, 116-127` | `lift`（未设 `WithDiscardIR`）<br>`coldFragmentRegion`<br>`initDenseCaches`<br>`buildArtifactEHIndex`/`lookupFDE` | LowIR+SSA+Machine+StructRecover+8 并发 worker 稠密缓存（58B×span，上限 930 MiB）同时驻留；`cold_split` 用截断边界误合并最多 16×64 KiB 代码；`eh.go` 重复解析且 `lookupFDE` 回退 $O(F)$ 线性扫描 | **2,022 MiB RSS**（`Dictionary`）的直接成因 |
+| **L1-8** | `core/ssa2source/csource/emit_ssa.go:461-667`<br>`core/asm2lowir/asm2lowir.go:686-795`<br>`loader/arch/arm64/boundaries.go:87-94, 635-656` | `selectFunctions`, `discover`, `truncateBoundaries`, `finishRanges` | `selectFunctions` 只要从 `main` 命中 ≥2 函数就静默丢弃所有表驱动/ObjC 函数；`asm2lowir.go:779` 无条件 `Budgeted=true` 使下方阈值判断成死代码；`finishRanges` 在 `addTailScan` 前拉长吞并 `.text`；`truncateBoundaries` 按比例缩放且遇超大函数直接 `break` | `busybox`(4/783)、`pbcopy`(1/36)、`jq`(6/76)、`Chrome`(2/5)、`swift-frontend`(32/159k) 覆盖塌缩 |
+
+### 3.2 Layer 2：Lifting（`asm2lowir`）与 LowIR → SSA（`lowir2ssa`）
+
+| 编号 | 位置 | 符号 / 逻辑 | 复杂度 / 行为 | 影响 |
+|---|---|---|---|---|
+| **L2-1** | `core/lowir2ssa/lowir2ssa.go:6004-6021`<br>`core/lowir2ssa/memory_index.go:723-744`<br>`core/lowir2ssa/loops.go:51-138, 228-239` | `blockDominates`, `combineAnchorBlock`, `analyzeLoops` | `blockDominates` 线性沿 `idom` 上爬 **$O(D)$**，在每次持久化 AVL `makeRegNode` 中最多调 4 次，将 $O(\log R)$ 放大为 **$O(D \log R)$**；`loops.go` 同样 **$O(E \cdot D) + O(L \cdot V)$** | 大 CFG 函数内存数据流与循环分析急剧变慢 |
+| **L2-2** | `core/lowir2ssa/memory_index.go:371-473, 920-965` | `pPartitionIndex.insert/delete`, `queryMayOverlap`, `equalPRegMap` | 每次增删整表克隆 `buckets` map（**$O(K^2)$**）；不同基址时遍历全部其他桶（$O(R)$）；树形不一致时展平为两切片比较 | 指针基址多的函数出现二次方拷贝与大量 GC 分配 |
+| **L2-3** | `core/lowir2ssa/memory_forward.go:45-70, 256-274`<br>`core/lowir2ssa/memory.go:774-863` | `hasOverlappingWrite`, `hasOverlappingStackArgWrite`, `planMemoryJoins` | 每次 load 线性扫全函数所有 `BlockEffects`（**$O(I^2)$**）；`planMemoryJoins` 对每个循环携带键线性扫 `Regions` 与 `BlockEffects` | 大函数负载转发二次方耗时 |
+| **L2-4** | `core/lowir2ssa/pass/stackcanary.go:19-34, 194-352, 931-971, 1066-1220`<br>`core/lowir2ssa/pass/stackframe.go:85, 97, 381-403`<br>`core/lowir2ssa/pass/valuekey.go:15-31` | `RemoveStackCanary`, `scanGlobal`, `singleUserIntrinsic`, `branchOn`, `deadCodeElimination`, `blockUsesFrameBase`, `valueKey` | 无 canary 仍跑完整 `scanGlobal`；`singleUserIntrinsic`/`branchOn`/`deadCodeElimination` 均为 **$O(I^2)$**，`blockIndex` 为 $O(V)$ 线性扫描；`blockUsesFrameBase` 每块调两遍且内部 **$O(G^2 \cdot I_g)$**；`valueKey` 每次新建 2 个 map 无复用 | 每个函数必经的 LowIR 热点 |
+| **L2-5** | `core/lowir2ssa/memory_df.go:548-680`<br>`core/lowir2ssa/memory_addr.go:478-643`<br>`core/lowir2ssa/lowir2ssa.go:7016-7684`<br>`core/lowir2ssa/phi_opt.go:438-823` | `solveMemoryDataflowIndexed`, `computeStaticFrameOffsets`, `propagateInterproceduralArity`, `simplifyFunctionPhis` | 内存数据流用 FIFO 而非 RPO，易打爆 `16V+256` 触发 **`Aborted=true`** 放弃全函数转发；静态帧偏移、跨过程 arity 均为无工作表全扫 **$O(V\cdot I)$** / **$O(F\cdot|\text{Calls}|)$**；PHI 化简外层循环重跑 Tarjan 且递归存在深栈风险（**$O(P^2)$**） | 性能劣化 + 触发 `Aborted` 后 C 输出暴增栈重载 |
+| **L2-6** | `core/lowir2ssa/lowir2ssa.go:1340-1444, 2544, 2987, 5766` | `resetFunctionState`, `recordStoreFact`, `castType`, `sameRegisterInput` | `memoryReadIDs`/`scalarMemReadIDs` 跨函数永不重置；`valueKeyMemo` 用 `clear` 保留峰值桶；每条 `OpStore` 发射死 `ConstInst(0)`；热路径用 `.String()==.String()` 判类型相等 | 内存泄漏 + 无谓指令膨胀 + 字符串分配 |
+| **L2-7** | `core/lowir2ssa/lowir2ssa.go:224-237, 590-600`<br>`plan.go:199` | `PreparePart`（`NativeSelect` 失效）、`PassDropDeadFlags` 顺序 | `PreparePart` 忽略 `NativeSelect`，使流式路径把 `cmov`/`csel` 拆为 3 块 + 1 PHI；`PassDropDeadFlags` 排在 `SplitSelect`/`DuplicateReturns` 之后导致死标志 select 被拆成死控制流菱形 | 直接制造冗余 `if/else`、`goto` 与死临时变量 |
+| **L2-8** | `core/lowir2ssa/memory_forward.go:380-405`<br>`core/lowir2ssa/lowir2ssa.go:5360-5372`<br>`core/lowir2ssa/memory_df.go:635`<br>`core/lowir2ssa/phi_opt.go:220-231` | `decideLoadForward`, `reusesLoadMarker`, `frameAddressEscapes`, `computeRegisterLiveness` | 除 `4→2` 外禁用所有子字转发（`extractSubword` 已支持 `<=8B`）；禁用 int/float 位转换转发与 C 模式 load-marker 转发；`frameAddressEscapes` 单布尔导致任意局部变量取址就清空全部调用点栈转发；`OpCall` 处不 kill caller-saved | 直接推高栈重载、staging `memcpy`、冗余 PHI 与行数 |
+| **L2-9** | `core/lowir2ssa/pass/stackframe.go`<br>`core/asm2lowir/annotate.go` & loader PLT/GOT 符号解析 | Callee-saved 死 spill、ELF ARM64/PE 外部符号 | prologue/epilogue callee-saved 寄存器（如 ARM64 `x29`/`x30`/`x19`）写栈未识别清除；部分 ELF ARM64/PE 外部调用未映射为符号名（`sub_0x1e48` 而非 `__vfprintf_chk`） | 直接导致 `elf-arm64`/`pe-x86` 在 R-G 和 R-Z 上大失分 |
+
+### 3.3 Layer 3：结构体恢复与类型推断
+
+| 编号 | 位置 | 符号 / 逻辑 | 复杂度 / 行为 | 影响 |
+|---|---|---|---|---|
+| **L3-1** | `core/structrecover/recover.go:1205-1333, 3695-3806, 4588-4848`<br>`core/structrecover/refine.go:59-145, 284-379`<br>`core/structrecover/stack.go:248-326` | 候选合并、`trimArrayBase`、`splitOverlaps`、`indexCallSiteBases`、`buildStack` | `byOffset[0]` 几乎碰撞全部结构体，退化为 **$O(C \cdot M \cdot (F \log F + |M_L||M_R|))$**；`trimArrayBase` **$O(F^2)$**（上限 4096 项）；`splitOverlaps` 8 趟 $O(F^2)$；循环内反复拼 `Signature()` 字符串；`buildStack` 重复排序 | 大程序 `structrecover` CPU 与分配热点 |
+| **L3-2** | `core/ssa2source/csource/emit_ssa.go:8378-8394`<br>`core/ssa2source/csource/indexed_access.go:46-52` | `maybeUnalignedAccess`, `noteRawAccess` | 对非结构体、非帧且 `width >= 2` 的几乎全部指针访问返回 `true`（即使自然对齐 offset 0），强行生成 `{ T __reify_lv; memcpy(...); }`；且 `noteRawAccess` **主动清空 `elementUses[base].pointee`**，阻止指针收敛为 `T *` | **Casts（44.17）与 `memcpy` 膨胀的头号根因** |
+| **L3-3** | `core/ssa2source/pass/infer.go`<br>`core/ssa2source/pass/return_types.go:48-57` | `InferTypes`, `RefineReturnTypes` | 仅做 1-bit `ptr` vs `non-ptr` 推断；返回值强收口到 4 个粗桶（`null`/`ptr64`/`i64`/`any`），不传播整数宽度（`i8/i16/i32/i64`）、有符号性、浮点、具体 `T*`/结构体指针 | 指针↔整数域失配、`uint64_t` 兜底与 `(p0 & 0xffffffffULL)` 泛滥 |
+| **L3-4** | `core/ssa2source/csource/emit_ssa.go:6230-6250`<br>`core/ssa2source/csource/cast_policy.go:304-318`<br>`core/ssa2source/csource/structure_c.go:1933, 2117` | 指针算术、`callArgText`、`switch` 表达式、位测试输出 | 指针加减/比较/位运算普遍包 `(uintptr_t)`/`(uint64_t)`；`switch ((uint64_t)(...))` 无条件强转；符号位移位测试与双否定未折叠 | 剩余 `(uint64_t)`/`(uintptr_t)` 占总 cast 近半 |
+| **L3-5** | `core/structrecover/stack.go` & `render.go` | 栈结构体命名与输出 | 多个完全同构的 `recovered_stack_0x20_5..15` 重复定义输出，未做结构等价去重 | 抬高文件头部冗余与结构体引用类型分裂（引入不必要指针强转） |
+
+### 3.4 Layer 4：控制流结构化、C 代码发射与文本后处理
+
+| 编号 | 位置 | 符号 / 逻辑 | 复杂度 / 行为 | 影响 |
+|---|---|---|---|---|
+| **L4-1** | `core/ssa2source/csource/emit_ssa.go:3354-3386`<br>`core/ssa2source/csource/integer_view.go:93-164` | `e.function` 6 轮重渲染循环、`planIntegerViews` | 用“渲染完整 C 文本 → 正则扫文本投票 → 重置重渲染”替代 IR 级类型推断，单函数最多执行 **7 遍完整 C 代码生成** | 极大放大 `csource` CPU 与临时字符串内存 |
+| **L4-2** | `core/ssa2source/csource/emit_ssa.go:3391-3425`<br>`core/ssa2source/csource/copy_liveness.go:27-276`<br>`guards.go:46-53`, `crossed_arms.go:100-116`, `share_join.go:99-171`, `dead_copies.go:196-203` | 25+ 趟单函数文本重写、`mergeCopyNames`、`remapSourceRanges` | 每函数串行 25+ 次字符串扫描/编辑/重建；4 处二次方扫描 `sourceRanges`；`copy_liveness` 在文本上重建行级 CFG 做 **$O(|CopyVars|\cdot|Lines| + |CopyVars|^2)$** 活跃分析 | 大函数发射与清洗耗时高且规则脆弱难维护 |
+| **L4-3** | `core/ssa2source/csource/simplify.go:243-263, 327-365`<br>`core/ssa2source/csource/emit_ssa.go:183, 199, 213` | `simplifyRenderedC`, `collectStagingCastEdits`, `spanContains` | 对整份 5+ MB 翻译单元连续执行 **7 趟** `codeSpans` + 全量字符串拷贝；`spanContains` 线性扫描 spans 导致 **$O(\text{Matches} \times \text{Spans})$** | 整文件后处理退化为显著 CPU + 内存峰 |
+| **L4-4** | `core/ssa2source/csource/inline_policy.go:33`<br>`core/ssa2source/csource/structure_c.go:207`<br>`core/ssa2source/csource/phi_coalesce.go:278-584` | `dominance.Build` vs `computeCHKDom`<br>`planPhiEdgeNames` (`phiRenameBlocked`) | 每函数重复计算 2 次支配树；`planPhiEdgeNames` 嵌套遍历同块所有 PHI 边，复杂度 **$O(|Phis|^2 \cdot |Preds|^2) + O(|Phis|\cdot|Preds|\cdot|Insts|)$** | 大汇聚块函数性能退化 |
+| **L4-5** | `core/ssa2source/csource/structure_c.go:206, 1024-1070, 1168-1450, 1595-1645`<br>`core/ssa2source/csource/inline_policy.go:186-239`<br>`core/ssa2source/csource/live_uses.go:166` | `cStructurer` (`emitLoop`, `isCleanHeaderBlock`, `canContinueAtMerge`, `megaCFG`)<br>`planSimpleLoadInlining`, `canInlineAtUses` | ① `while(cond)` 要求 `len(header.Phis)==0`（几乎全退化为 `while(1)+break`）；② `do-while` 只查 `latch==header` 却又要求 `len(blocks)>1`（自相矛盾，1 块与多块全漏）；③ `isCleanHeaderBlock` 禁 load 阻止 `p && p->x` 折叠；④ 严格单前驱/`idom==owner` 门控 + 无小块尾复制；⑤ `>2048` 块关闭 `computePostDom`；⑥ 保守内联物化大量单次 load 临时变量 | **Gotos（3.52 vs 0.83）与 Lines（61.91 vs 49.08）差距的核心根因** |
+
+---
+
+## 4. 全量分阶段修复计划（Master Implementation Plan）
+
+> **原则**：遵循仓库 `docs/performance.md` 正确性优先门禁——不靠跳过解码、删诊断或压低覆盖换性能；每一 Phase 均可独立提交、独立测试、独立出基准对比报告。
+
+```mermaid
+flowchart LR
+    P0["Phase 0\n纯净基线与 pprof 剖析"] --> P1["Phase 1\n纯算法复杂度与 RSS 热点清零\n(零语义风险)"]
+    P1 --> P2["Phase 2\n控制流结构化器升级\n(主攻 Gotos & Lines)"]
+    P1 --> P3["Phase 3\nSSA 数据流与统一类型系统重构\n(主攻 Casts & 消除 7x 重渲染)"]
+    P2 --> P4["Phase 4\n边界发现与覆盖度策略修复"]
+    P3 --> P4
+    P4 --> FV["Final Gate\n100 语料全跑 + 评分 + clang 验证 + 文档回填"]
+```
+
+---
+
+### Phase 0：纯净性能基线与 pprof 热点量化
+
+| 任务 ID | 工作内容 | 输出与验收标准 |
+|---|---|---|
+| **P0-1** | 在宿主机空闲条件下，采集 6 个代表性样本（`swift-frontend`、`iterm2`、`The_Unarchiver`、`Dictionary`、`elf-x86_64/ls`、`elf-arm64/cat`）的 CPU pprof、Heap inuse/alloc_space pprof、wall time 与 RSS；输出写入 `/mnt/data/scan-outputs/<run-id>/{cpu,mem,goroutine}/`。 | 产出基线 `summary.md`，量化 L1/L2/L3/L4 实际 CPU 与内存占比，锁定各 Phase 预期收益权重。 |
+| **P0-2** | 固化自动化回归脚本（在空闲态复用 `score_compare.py` + `scripts/ssa-test.sh` + clang 编译测试），作为后续 Phase 1–4 的统一门禁。 | 脚本一键可复现，无残留后台进程。 |
+
+---
+
+### Phase 1：纯算法复杂度与内存热点全面修复（零语义变更）
+
+**目标**：在不改变反编译逻辑语义的前提下，彻底清零所有 $O(N^2)$ / $O(C\times S)$ / $O(I^2)$ / $O(D\log R)$ 退化与主要 RSS 放大器，把大 Mach-O 耗时降至现状的 25–40%，峰值 RSS 从 `2,022 MiB` 压至 `< 700 MiB`。
+
+| 任务 ID | 对应缺陷 | 目标文件与改造方案 | 验收与单测 |
+|---|---|---|---|
+| **P1-1** | L1-1 | `loader/arch/internal/boundindex/index.go`：`Add()` 仅追加至 `pending`，移除每 64 次插入自动 `Flush()`；仅在 `Next()`/`Contains()`/`Flush()` 等查询边界按需排序去重归并（对齐 x86 策略）。 | 新增 20 万地址基准单测，alloc 降 >95%，结果位级等价。 |
+| **P1-2** | L1-2, L1-3 | `core/ssa2source/csource/model.go` + `core/structrecover/classes.go` + `core/symbol/symbol.go`：<br>1. `NewVTableIndex(artifact)` 提到 `loadRecovered` 闭包外一次构建，并在 `VTableIndex` 内按类名后缀建 map（消除 `ztc`/`thunks` 线性扫与 `virtualBaseOffset` 全符号扫）；<br>2. `KnownClassScopes`/`ClassSpelling` 加 `scope -> spelling` memo 缓存，并按需仅对当前 lifted 函数引用到的 RTTI/符号触发 `cpp.Demangle`；<br>3. `syntheticIR` 补齐函数地址区间，放宽/统一窗口化重定位传递，消除 >64 函数时的 3× 全表拷贝。 | 单测覆盖 C++ 虚表/多继承恢复结果一致；`swift-frontend` 模型构建耗时下降 >80%。 |
+| **P1-3** | L1-4 | `loader/arch/arm64/boundaries.go`：对 `MetadataOnly || largeWellIndexed`（如含完整 `LC_FUNCTION_STARTS` 的大 Mach-O）跳过 `addTailScan` 与全 `__TEXT` 堆拷贝；`isInsideKnownFunction` 改用有序切片二分查找替代线性遍历 `s.entries`。 | 新增 ARM64 大索引边界单测；确认大 Mach-O 不再整段复制 `__TEXT`。 |
+| **P1-4** | L1-5, L1-6 | `loader/fileformat/macho/{macho,fixups}.go` + `loader/language/language.go` + `objc/parse.go`：<br>1. `macho.LoadProfile` 正确透传 `Skip*`；Fat 二进制仅解析目标架构 slice 的 symtab/load commands；<br>2. `parseChainedFixupsDetailed` 按页块批量读取（减少 8B `ReadAt` 与锁抖动），直接写入单一结构避免双份 `PointerFixups` 拷贝，在 `language.Inspect` 完成后按需释放无用临时映射；<br>3. `language.Inspect` 命中 `ConfidenceCertain` 后跳过不兼容探测（非 Go 不调 `debug/buildinfo.Read`、非 Rust 不读 4 MiB rodata）；`objc/parse.go:714` 协议去重改为 map；`--mode source --raw` 释放不需要的完整 `*swift.Report`/`*objc.Report` 明细。 | 全量 `loader/...` 单测通过；验证 Swift/ObjC 符号恢复与 `inspect` 输出不变。 |
+| **P1-5** | L1-7 | `cmd/reify/cli.go` + `core/asm2lowir/eh.go` + `core/ssa2source/csource/emit_ssa.go`：<br>1. `reify lift --mode source --raw` 开启 `WithDiscardIR()`，SSA 构建后立即释放 LowIR；<br>2. `eh.go` 复用 `artifact.Hints.EHFrame` 并对 `allFDEs` 排序后改二分查找 `lookupFDE`；<br>3. `initDenseCaches` 在 `span > maxDenseSpan` 或极稀疏（`span > 8*count && span > 65536`）时自动回退至紧凑 map，且不保留超大切片容量，避免 8 worker 乘数爆 RSS；<br>4. `--raw` 跳过无用的 `Result.Data` 字节拷贝，且提前评估 `InlineDataLimit` 避免先全量抓进内存再转 external。 | `Dictionary` 峰值 RSS 实测下降 >50%；全量 `reify/...` 单测通过。 |
+| **P1-6** | L2-1 | `core/lowir2ssa/{lowir2ssa,loops,memory_index}.go`：在 `converter` 上基于 `c.idom` 一次性构建 Euler tour `(domIn, domOut)`（复用 `phi_opt.go:863` 算法），使 `blockDominates` 降为 **$O(1)$**；`loops.go` 复用 $O(1)$ 支配检查，并用局部排序替代每循环 $O(V)$ 全块扫描。 | `lowir2ssa` 支配/循环/内存索引单测全绿；大 CFG 基准显著提速。 |
+| **P1-7** | L2-2, L2-3 | `core/lowir2ssa/{memory_index,memory_forward,memory}.go`：<br>1. `pPartitionIndex` 用持久化树或按桶 COW 切片/只读共享索引替代每次整表克隆 `buckets` map；<br>2. 为 `BlockEffects` 建立按空间/槽位区间的倒排索引，消除 `hasOverlappingWrite` / `hasOverlappingStackArgWrite` 的 $O(I^2)$ 全块扫描与 `planMemoryJoins` 线性扫描；<br>3. `equalPRegMap` 改为流式迭代器/栈式遍历比较，零切片分配。 | `memory_*_test.go` 全部通过，大函数内存数据流时间与分配数显著下降。 |
+| **P1-8** | L2-4 | `core/lowir2ssa/pass/{stackcanary,stackframe,valuekey}.go`：<br>1. `stackcanary.go` 快速预检是否含任何 TLS/canary/stack_chk 特征再跑 `scanGlobal`；构建 `blockID -> index` map、单趟 def-use 索引替换 `singleUserIntrinsic`/`branchOn`，并将 `deadCodeElimination` 改为 worklist；<br>2. `valuekey.go` 支持单 pass 内共享/复用 `valueKeyer` 缓存；<br>3. `stackframe.go` 合并重复的 `blockUsesFrameBase` 调用，并用倒排 `slot -> loads` 替代 $O(G^2 \cdot I_g)$ 扫描。 | `stackcanary_test.go`、`stackframe*_test.go` 全通过，无回归。 |
+| **P1-9** | L2-5, L2-6 | `core/lowir2ssa/{memory_df,memory_addr,lowir2ssa,phi_opt}.go`：<br>1. `solveMemoryDataflowIndexed` 改为 **RPO 优先级工作表**（替代 FIFO），显著减少迭代次数并避免误触发 `Aborted=true`；<br>2. `computeStaticFrameOffsets` 与 `propagateInterproceduralArity` 改为 RPO 工作表 + 预计算每块 kill 掩码 + 反向调用图工作表；<br>3. `simplifyFunctionPhis` 改为单工作表增量触发 + 迭代版 Tarjan + 批量压缩 `blk.Phis`；<br>4. `resetFunctionState` 重置 `memoryReadIDs`/`scalarMemReadIDs` 并按上限缩容 `valueKeyMemo`；`recordStoreFact` 改用块指令位置索引，停止每条 `OpStore` 发射死 `ConstInst(0)`；类型判等增加指针相等快路径，地址解析加 memo。 | `lowir2ssa` 全量单测通过；验证复杂函数 `df.Aborted` 次数归零或大幅下降。 |
+| **P1-10** | L3-1 | `core/structrecover/{recover,refine,stack}.go`：<br>1. 候选合并改用多特征签名/尺寸+非零偏移优先分桶，消除 offset-0 全表退化，缓存 `Members` 集合避免双循环；<br>2. `trimArrayBase` 改为基于偏移差频率/哈希表或步长聚类，消除 $O(F^2)$（4096 项）；<br>3. `refine.go` 缓存 `Signature()`，`indexCallSiteBases` 外提 `classesOf`，`buildStack` 合并单次排序。 | `structrecover/...` 全单测通过；大程序恢复耗时下降。 |
+| **P1-11** | L4-3, L4-4 | `core/ssa2source/csource/{simplify,inline_policy,structure_c,phi_coalesce,guards,crossed_arms,share_join,dead_copies}.go`：<br>1. `simplifyRenderedC` 合并为**单趟词法扫描 + 单次 edit 合并应用**（7 趟 → 1 趟），`spanContains` 改二分查找（$O(\log|\text{Spans}|)$）；<br>2. `planInlining` 与 `cStructurer` 共享同一份支配树；<br>3. `planPhiEdgeNames` 预建 `block` 级 PHI 边使用计数 map 消除 $O(|Phis|^2 \cdot |Preds|^2)$；<br>4. `sourceRanges` 相关查找改用有序二分定位（消除 `guards`/`crossed_arms`/`share_join`/`dead_copies` 4 处二次方扫描）。 | `csource/...` 全单测通过，`simplify_test.go` 与 SourceMap 测试全绿；`otty`/`swift-frontend` C 发射阶段显著提速。 |
+
+---
+
+### Phase 2：控制流结构化器升级（主攻 Gotos `3.52 → <1.3`、Lines `61.9 → ~50`）
+
+**目标**：从 CFG 算法层面替代脆弱的文本补丁，系统性降低 `goto`、冗余 `while(1)` 与控制流样板行数。
+
+| 任务 ID | 对应缺陷 | 改造方案 | 验收与量化目标 |
+|---|---|---|---|
+| **P2-1** | L4-5 (循环) | **修复 `while (cond)` 与 `do-while` 恢复**（`csource/structure_c.go:1282-1450`）：<br>1. 放宽 `while (cond)` 对 `len(header.Phis) == 0` 的硬限制：当 header 仅含循环条件表达式与可在入口前/latch 末尾安全发射的 PHI 边赋值时，直接生成 `while (cond) { ... }`（必要时支持 `for (init; cond; step)` 识别）；<br>2. 修复 `do-while` 判定中 `latch == header` 与 `len(lp.blocks) > 1` 的自相矛盾 bug，同时支持 **1 块自环** 与 **多块单入口单出口 `do { ... } while (cond);`**（header 无条件进循环体、latch 末尾条件跳回 header）；<br>3. 循环体内未随主路径输出的块按支配/拓扑序结构化嵌套，避免一律平铺到 `while(1)` 尾部加 label。 | 新增 1-block/multi-block `do-while`、带 PHI `while` 与嵌套循环单测；全语料 `while(1)` 与循环 `goto` 大幅下降。 |
+| **P2-2** | L4-5 (短路) | **支持含安全只读 load 的短路 `&&`/`||` 折叠**（`structure_c.go:1213-1280, 1595-1645`）：<br>放宽 `isCleanHeaderBlock`，允许包含无副作用纯只读内存加载（且不跨越任何 store/call，长度受控）的条件块参与短路条件合成，直接恢复 `if (p != NULL && p->flag == 0)` 与多条件链。 | 新增 `p && p->field` 短路折叠与副作用隔离单测（保证不会提升跨 store 的 load 或引发空指针提前解引用）。 |
+| **P2-3** | L4-5 (区域精化) | **受控 CFG 级小块尾复制 + 广义提前退出 / 共享清理块结构化**：<br>1. 在结构化前/中对仅含 1–3 条语句（如 `return expr;`、简单赋值+`return`、无副作用清理）且无循环回边的共享汇合块做 CFG 级尾复制（受总复制预算约束，防代码膨胀），直接消除大量共享 `return`/`error` 的 `goto`；<br>2. 放宽 `canContinueAtMerge` 对 `idom[merge] == block` 的僵化要求：允许一侧分支终止（`return`/`break`/`continue`/`noreturn`）时另一侧自然顺序直落（消除 `else` 缩进与 `goto`）；<br>3. 对多出口循环引入结构化 `break` 路由或出口状态精化（参考 DREAM/Phoenix 区域归约思想）。 | 匹配函数 R-Z `gotos` 均值从 `3.52` 降至 **`< 1.5`**，R-G `gotos` 稳定领先 Ghidra；不引入不可约 CFG 死循环（含模糊/回归验证）。 |
+| **P2-4** | L4-5 (大 CFG) | **消除 `megaCFG > 2048` 一刀切放弃后支配**：将后支配计算替换为高效 Lengauer-Tarjan 或分区域/带上限的高效实现，并消除 `ssa2source/structure.go:828` `reachesJoin` 的 $O(V(V+E))$ DFS。 | 2048+ 块大型状态机函数恢复正常 `if/else`/`switch` 结构且无超时。 |
+| **P2-5** | L4-2 | **收敛与退役冗余文本后处理 pass**：随着 P2-1~P2-4 在 CFG 层原生生成干净控制流，逐步把 `mergeGotoArms`、`flattenElse`、`shareJoin`、`joinCrossedArms`、`recoverCountedLoop`、`recoverPointerLoop`、`copy_liveness` 等易碎且耗时的文本级正则重写下沉到结构化 IR/AST 层或精简合并，降低每函数 25+ 趟字符串重写开销。 | 单函数文本 pass 数量减少 ≥50%，C 发射耗时进一步下降，全量 `csource` 回归测试通过。 |
+
+---
+
+### Phase 3：SSA 数据流完善、统一类型系统与可读性跃升（主攻 Casts `44.17 → <20`、消除 7 轮 C 重渲染）
+
+**目标**：从根源解决 casts 2.76×、lines +26%、7 轮 C 重渲染，以及 ELF/PE 对 Ghidra 的全面落后。
+
+| 任务 ID | 对应缺陷 | 改造方案 | 验收与量化目标 |
+|---|---|---|---|
+| **P3-1** | L2-7 | **修复 `PreparePart` 忽略 `NativeSelect` + 调整 `PassDropDeadFlags` 顺序**：<br>1. `PreparePart` 正确遵守 `settings.NativeSelect`，停止在流式路径提前将 `cmov`/`csel` 拆成 3 块 + PHI；<br>2. 在 `plan.go:199` 中将 `PassDropDeadFlags` 前移至 `SplitSelect` 与 `DuplicateReturns` 之前，确保死标志 select 在分裂前即被消除。 | 新增流式 `NativeSelect` 与移位标志死代码消除单测；验证流式与非流式路径 CFG 块数一致。 |
+| **P3-2** | L2-8 | **解锁 SSA 精确内存转发与细粒度逃逸分析**：<br>1. 放开 `memory_forward.go:380-405` 中 `extractSubword` 对全部 `<= 8B` 子字读取的转发（`8→4/2/1`、`4→1`、`2→1`），并允许 int↔float 位转换转发；<br>2. 在 `memory_df.go:635` 引入按栈偏移粒度的 `escapedOffsets`（对齐发射阶段已有逻辑），仅在调用点失效已逃逸偏移，保留所有私有栈槽跨调用转发；<br>3. 评估在安全前提下恢复单次/无别名冲突的 load-marker 栈转发，并细化 `computeRegisterLiveness` 在已知 ABI 调用点的 caller-saved 寄存器 kill。 | `memory_*_test.go` + 跨平台行为测试全通过；栈重载与临时变量数量显著下降。 |
+| **P3-3** | L3-3, L4-1 | **构建统一 SSA 双向类型约束求解器，消灭 7 轮 C 重渲染**：<br>1. 升级 `core/ssa2source/pass/infer.go` 与 `return_types.go`：将 1-bit `ptr` 格扩展为完整类型格（`Top` / `i8,u8,i16,u16,i32,u32,i64,u64` / `f32,f64` / `ptr(T)` / `struct*` / `Bottom`），结合已知库函数签名、内存读写宽度、比较/算术有符号性、结构体恢复结果与跨函数实参/返回值做工作表双向传播；<br>2. 将 `planIntegerViews` / `planPointerViews` / `planDerefPointees` 的决策完全前移到 SSA 阶段（不再扫描已渲染的 C 字符串投票），将 `e.function()` 的渲染固定为 **1 轮**（最多 1 次轻量校验），彻底省掉 6 轮冗余完整 codegen。 | `e.function()` 渲染轮次从最多 7 轮降至 **1 轮**；`casts` 均值显著下降；跨函数参数如 `uint32_t`/`const char *`/`struct *` 准确传播，大幅减少 `(p0 & 0xffffffffULL)` 与 `(uint64_t)`。 |
+| **P3-4** | L3-2, L3-4 | **整治 `maybeUnalignedAccess` 与指针算术强制 cast（关联决策点 D1）**：<br>1. 不再对所有非结构体、非帧的 `≥2B` 指针访问一刀切生成 `{ T __reify_lv; memcpy(...); }`；对已知对齐/基址类型明确/offset 为自然对齐倍数的指针访问直接生成 `*(T *)p` / `p->field` / `p[i]`（保留严格可编译模式下对真实未对齐/字节重叠访问的 `memcpy` 保护）；<br>2. 修复 `noteRawAccess` 不应清空已有合法的 `elementUses[base].pointee`；<br>3. 指针已具具体类型 `T *` 时，算术/比较/索引直接使用指针语义，去掉冗余 `(uintptr_t)`/`(uint64_t)` 中转与 `switch ((uint64_t)(...))`。 | `memcpy(` 总量下降 **>70%**；R-Z `casts` 均值降至 **`< 20`**；所有 clang `-Werror` 语义测试（或对应模式门禁）通过。 |
+| **P3-5** | L2-9, L3-4, L3-5 | **清理残留代码噪声（Spill / 位惯用法 / 外部符号 / 重复结构体）**：<br>1. 完善 `pass/stackframe.go` 与 `csource` 死 spill 清理：识别并消除各架构（尤其 ARM64 `x19-x30`、x86_64 `rbx/rbp/r12-r15`）仅在 prologue 保存、epilogue 恢复且从未取址逃逸的 callee-saved 栈槽读写；<br>2. 在 SSA/发射层增加常见位运算与比较惯用法折叠：`((int32_t)x >> 31) & 1 != 0` → `(int32_t)x < 0`、`!((x == 0))` → `x != 0`、无意义重复宽转 `(uint64_t)((uint64_t)(...))`；<br>3. 修复 ELF ARM64 / PE 的 PLT/GOT 外部符号解析链路（确保 `elf-arm64/cat` 中 `__vfprintf_chk`/`__overflow`/`fflush_unlocked`/`exit` 等正确解析，不再输出 `sub_0x1e48`）；<br>4. 在 `structrecover` 输出阶段对字段布局完全同构的匿名栈结构体（如 `recovered_stack_0x20_5..15`）做结构哈希去重合并。 | `elf-arm64` / `pe-x86` / `pe-x86_64` 对 Ghidra 评分全部显著回升并力争转正；匿名同构结构体数量归零。 |
+| **P3-6** | L4-5 (内联) | **放宽安全表达式与单次使用 load 内联策略**（`inline_policy.go`, `live_uses.go`）：<br>在严格保持内存副作用顺序（不跨越可别名 store/call）与表达式复杂度上限的前提下，允许单次使用 load 直接内联到算术、比较与函数实参中，并允许安全的同块/支配域内 PHI-derived 纯表达式内联，减少无意义临时变量声明与行膨胀。 | R-Z `lines` 均值降至 **`≤ 52`**；所有求值顺序测试（`call_order_test.go` 等）全通过。 |
+
+---
+
+### Phase 4：边界发现、冷块合并与覆盖度策略修复
+
+**目标**：在不突破默认预算护栏的前提下，根除因逻辑缺陷造成的函数覆盖塌缩与错误冷块合并。
+
+| 任务 ID | 对应缺陷 | 改造方案 | 验收与量化目标 |
+|---|---|---|---|
+| **P4-1** | L1-8 (`Budgeted` + `finishRanges`) | 1. 修复 `core/asm2lowir/asm2lowir.go:779-795`：仅在总可执行代码字节数或已知函数数**真正超过预算**时才置 `hints.Budgeted = true`（恢复死代码分支），小/中型二进制（如 `busybox`、`jq`、`pbcopy`）允许正常运行 `walkDirectCalls` 与代码指针目标发现；<br>2. 调整 `loader/arch/arm64/boundaries.go:87-94` 顺序：在 `addTailScan()` 之后再对剩余无界尾部做 `finishRanges()`，或仅将已知有大小符号标记已覆盖，避免最后一个零大小入口提前吞并整段 `.text`；同时在 `isARM64LeafCandidate` 中补充识别 `BR x16`/`BR x17` stub 终止符。 | `elf-arm64/busybox`、`macho-objc/pbcopy` 等样本边界发现数显著恢复，无超时。 |
+| **P4-2** | L1-8 (`selectFunctions`) | 重构 `core/ssa2source/csource/emit_ssa.go:461-667` `selectFunctions()`（关联决策点 D3）：全镜像 `lift` 模式下不再仅凭 `main`/`_start` 的 256B 直接调用 BFS 静默丢弃其他已解码函数（改为保留全部非 PLT 已解码函数，或将导出符号/ObjC 方法/大函数表纳入根集），仅在用户显式指定 `--func` 时按单函数/调用图裁剪。 | `busybox`、`jq`、`Chrome`、ObjC 应用不再静默丢失已解码函数；全语料有效对比覆盖大幅提升。 |
+| **P4-3** | L1-8 (`truncateBoundaries`) & L1-7 (`cold_split`) | 1. 改进 `asm2lowir.go:686-758` `truncateBoundaries`：遇到单个超大函数导致 `bytes + size > maxBytes` 时**跳过继续选取后续函数**而非直接 `break`；引入单函数字节软上限或合理分桶采样，避免 `swift-frontend` 因个别超大函数将 512 预算压垮到 32；<br>2. 修复 `cold_split.go:467-512`：冷分支边界查询传入**截断前的完整已知边界索引**（而非仅 512 函数的稀疏切片），杜绝将 64 KiB–1 MiB 无关邻近函数误并入冷块。 | `swift-frontend` 输出函数数恢复合理区间（不再因单一大函数提前中止）；冷块误合并归零，进一步压低 RSS。 |
+
+---
+
+## 5. 待确认的关键设计决策（ADRs）
+
+以下 4 项设计权衡直接影响 Phase 2–4 的接口契约与实现细节，需在编码前对齐确认：
+
+| 决策 ID | 议题 | 推荐方案 | 备选方案 | 状态 |
+|---|---|---|---|---|
+| **D1** | **C 输出契约：严格可编译（`-Werror -O2` 无 UB）vs 高可读反编译** | **方案 B（双档解耦）**：默认 `--mode source` 面向逆向阅读与安全审计（允许自然对齐直接解引用 `*(T *)p` / `p->field`、减少防御性 `memcpy` 与全量零初始化，直接对标 Zword/Ghidra）；保留 `--compilable`（或测试专用开关）保持严格别名安全与可重编译语义。 | **方案 A（单路径保守）**：继续强制默认输出通过 `clang -Werror -O2` 执行，仅在严格 C 合法前提下优化（casts 降幅预计比方案 B 少 ~25–35%）。 | `[待确认]` |
+| **D2** | **实施顺序** | **P0 → P1 → P2 + P3 → P4**：先用 P0 拿到纯净 pprof，再用 P1 零风险把耗时/RSS 压下来（加快后续每轮 100 样本迭代验证 3–4×），随后集中攻克 P2（goto/lines）与 P3（casts/类型/7×重渲染），最后收口 P4（覆盖度）。 | 先做 P2+P3 冲 R-Z 评分，后做 P1 性能（但每轮 100 样本验证仍需 4–5 分钟且 7 轮重渲染与 P3 强耦合）。 | `[待确认]` |
+| **D3** | **全镜像 `selectFunctions` 默认行为** | 全镜像 `lift`（未指定 `--func`）默认**输出预算内全部已解码非 PLT 函数**（取消仅保留 `main` 直接可达函数的静默裁剪），保持 512 函数 / 512 KiB 默认预算不变。 | 保留 `main` BFS 裁剪，但扩大数据表扫描上限并把 ObjC/导出符号加入根集。 | `[待确认]` |
+| **D4** | **Phase 0 立即启动采样** | 先基于当前 HEAD 采一轮空闲态 CPU/Heap pprof（6 样本，约 2 分钟），把各热点精确百分比填入本计划后立刻启动 Phase 1。 | 跳过 Phase 0 直接按静态复杂度清单开始 Phase 1。 | `[待确认]` |
+
+---
+
+## 6. 统一验证门禁与操作规范
+
+所有阶段实施与测量必须严格遵守工作区 `AGENTS.md` 与 `docs/performance.md`：
+
+1. **磁盘与缓存隔离（强制）**：
+   - Go 构建缓存与临时文件固定在 NVMe：
+     ```sh
+     export GOCACHE=/mnt/work/cache/go-build
+     export GOMODCACHE=/mnt/work/cache/go-mod
+     mkdir -p /mnt/work/cache/go-tmp
+     export GOTMPDIR=/mnt/work/cache/go-tmp
+     export TMPDIR="$GOTMPDIR"
+     ```
+   - 所有二进制产物、pprof、测试日志、100 样本 C 输出与 `YAKIT_HOME` 统一落盘至 `/mnt/data/scan-outputs/<run-id>/`，禁止写入 worktree、`/tmp` 或家目录。
+2. **禁止直接运行 `go test`**：统一使用 worktree 内 `scripts/ssa-test.sh`：
+   ```sh
+   scripts/ssa-test.sh -count=1 -timeout 300s ./common/yak/reify/...
+   ```
+3. **无孤儿后台进程**：每轮测试/采样结束前检查并清理残留重进程，确认无后台泄露。
+4. **每 Phase 必过四重门禁**：
+   - **编译与单测门禁**：`go build` 与 `scripts/ssa-test.sh ./common/yak/reify/...` 100% 通过，且为每个修复点补充针对性单元/回归测试；
+   - **语义正确性门禁**：`reify/test` 与 `csource` 中的 clang 编译执行测试（含 32 位地址截断、struct recovery、求值顺序、无 debuginfo 行为测试）全部通过；
+   - **100 语料库对比门禁**：在可比负载下重跑 100 文件，100/100 `code=0`、0 超时、无新增 panic，用同口径 `score_compare.py`（v4）输出 R-Z / R-G 对比分与全语料 casts/gotos/lines 计数；
+   - **性能与内存门禁**：对比同 6 个代表性样本的 CPU 时间中位数、墙钟耗时、峰值 RSS 与 pprof 热点消退情况，确认无性能/内存回归。
+
+---
+
+## 7. 风险登记簿与缓解措施
+
+| 风险 | 严重度 | 触发场景 | 缓解措施 |
+|---|---|---|---|
+| **32 位指针截断 / 严格别名语义回归** | 高 | P3-4 精简 `memcpy` 与 `(uintptr_t)` 时误伤 32 位目标或真实未对齐/跨类型别名读写 | 保留 32 位 `wrapPtr32`/`__reify_p32` 独立路径；仅对明确对齐且无重叠的访问去 `memcpy`；若采纳 D1 方案 B，严格模式独立门禁回归 |
+| **结构化器改动引发不可约 CFG 死循环或语义错位** | 高 | P2-1/P2-3 修改 `cStructurer` 循环与尾复制时处理复杂多入口循环/异常流 | 强制保留 `visited`/`inProgress` 环路保护与尾复制块数/指令数硬上限；补充不可约 CFG 与真实 C 算法（RC4/XTEA/SHA256/二分）反编译→重编译等价验证 |
+| **SSA 统一类型推断振荡不收敛** | 中 | P3-3 双向约束求解遇到 union/多态槽位或自引用指针环 | 设计单调有限高类型格（每个值格高度 ≤ 4，保证最坏线性步数收敛），冲突一律单调降格至 `Bottom`（保守退回 `uint64_t`/`void *`），配工作表迭代上限 |
+| **边界与覆盖度放开后触发单样本预算/内存反弹** | 中 | P4-1/P4-2 放开 `selectFunctions` 与 `Budgeted` 后，某些大二进制输出更多函数导致单文件变慢或 RSS 升高 | 必须将 P4 安排在 P1（RSS/性能修复）之后落地；严格维持 512 函数 / 512 KiB 默认上限，并在 100 样本全量重跑中校验最大耗时与峰值 RSS |
+| **现有快照/字符串匹配类单测预期漂移** | 低 | P2/P3 改善生成 C 形态（去掉多余 `while(1)`/`memcpy`/cast）导致强绑定旧文本格式的测试失败 | 区分“语义正确但更简洁”与真实回归：语义类断言升级为结构/行为验证，并在 PR 中明确列出更新的黄金快照单测 |

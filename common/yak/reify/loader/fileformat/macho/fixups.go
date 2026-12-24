@@ -45,6 +45,8 @@ func resolveMachOImportsAndStubs(
 	sliceOffset uint64,
 	target core.Target,
 	image *core.Image,
+	emitSymbols bool,
+	emitRelocations bool,
 ) {
 	if file == nil || reader == nil || image == nil {
 		return
@@ -185,49 +187,53 @@ func resolveMachOImportsAndStubs(
 			existingSym[s.Address] = true
 		}
 	}
-	boundAddrs := make([]uint64, 0, len(boundBySlot))
-	for slotAddr := range boundBySlot {
-		boundAddrs = append(boundAddrs, slotAddr)
+	if emitRelocations {
+		boundAddrs := make([]uint64, 0, len(boundBySlot))
+		for slotAddr := range boundBySlot {
+			boundAddrs = append(boundAddrs, slotAddr)
+		}
+		sort.Slice(boundAddrs, func(i, j int) bool { return boundAddrs[i] < boundAddrs[j] })
+		for _, slotAddr := range boundAddrs {
+			reloc := core.Relocation{
+				Address: slotAddr,
+				Symbol:  boundBySlot[slotAddr],
+			}
+			if chainedBound[slotAddr] {
+				reloc.Type = "chained-bind"
+			}
+			image.Relocations = append(image.Relocations, reloc)
+		}
+		if len(rebasedBySlot) > 0 {
+			if image.PointerFixups == nil {
+				image.PointerFixups = make(map[uint64]uint64, len(rebasedBySlot))
+			}
+			for slotAddr, target := range rebasedBySlot {
+				if _, bound := boundBySlot[slotAddr]; bound {
+					continue
+				}
+				image.PointerFixups[slotAddr] = target
+			}
+		}
 	}
-	sort.Slice(boundAddrs, func(i, j int) bool { return boundAddrs[i] < boundAddrs[j] })
-	for _, slotAddr := range boundAddrs {
-		reloc := core.Relocation{
-			Address: slotAddr,
-			Symbol:  boundBySlot[slotAddr],
+	if emitSymbols {
+		stubAddrs := make([]uint64, 0, len(stubSyms))
+		for stubAddr := range stubSyms {
+			stubAddrs = append(stubAddrs, stubAddr)
 		}
-		if chainedBound[slotAddr] {
-			reloc.Type = "chained-bind"
-		}
-		image.Relocations = append(image.Relocations, reloc)
-	}
-	if len(rebasedBySlot) > 0 {
-		if image.PointerFixups == nil {
-			image.PointerFixups = make(map[uint64]uint64, len(rebasedBySlot))
-		}
-		for slotAddr, target := range rebasedBySlot {
-			if _, bound := boundBySlot[slotAddr]; bound {
+		sort.Slice(stubAddrs, func(i, j int) bool { return stubAddrs[i] < stubAddrs[j] })
+		for _, stubAddr := range stubAddrs {
+			name := stubSyms[stubAddr]
+			if existingSym[stubAddr] {
 				continue
 			}
-			image.PointerFixups[slotAddr] = target
+			existingSym[stubAddr] = true
+			image.Symbols = append(image.Symbols, sym.Symbol{
+				Name:     name,
+				Address:  stubAddr,
+				Kind:     sym.SymbolFunction,
+				Imported: true,
+			})
 		}
-	}
-	stubAddrs := make([]uint64, 0, len(stubSyms))
-	for stubAddr := range stubSyms {
-		stubAddrs = append(stubAddrs, stubAddr)
-	}
-	sort.Slice(stubAddrs, func(i, j int) bool { return stubAddrs[i] < stubAddrs[j] })
-	for _, stubAddr := range stubAddrs {
-		name := stubSyms[stubAddr]
-		if existingSym[stubAddr] {
-			continue
-		}
-		existingSym[stubAddr] = true
-		image.Symbols = append(image.Symbols, sym.Symbol{
-			Name:     name,
-			Address:  stubAddr,
-			Kind:     sym.SymbolFunction,
-			Imported: true,
-		})
 	}
 }
 

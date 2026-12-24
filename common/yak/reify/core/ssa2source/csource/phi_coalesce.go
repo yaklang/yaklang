@@ -282,6 +282,7 @@ func (e *ssaEmitter) planPhiEdgeNames() {
 		if !ok || block == nil || len(block.Phis) == 0 {
 			continue
 		}
+		blocked := e.phiRenameBlockedSet(block)
 		for _, phiID := range block.Phis {
 			if e.deadPhis[phiID] || e.aliasIDs[phiID] != 0 || !e.named[phiID] {
 				continue
@@ -309,7 +310,7 @@ func (e *ssaEmitter) planPhiEdgeNames() {
 					_, call := ssa.ToCall(input)
 					callEdge = callEdge || call
 				}
-				if !e.edgeNameIsFree(block, phiID, index, incoming, callEdge) {
+				if !e.edgeNameIsFree(block, phiID, index, incoming, callEdge, blocked) {
 					continue
 				}
 				if callEdge {
@@ -334,7 +335,7 @@ func (e *ssaEmitter) planPhiEdgeNames() {
 
 // edgeNameIsFree reports whether incoming may write the phi's variable on the
 // edge block.Preds[index].
-func (e *ssaEmitter) edgeNameIsFree(block *ssa.BasicBlock, phiID int64, index int, incoming int64, callEdge bool) bool {
+func (e *ssaEmitter) edgeNameIsFree(block *ssa.BasicBlock, phiID int64, index int, incoming int64, callEdge bool, blocked map[int64]bool) bool {
 	if index < 0 || index >= len(block.Preds) {
 		return false
 	}
@@ -353,7 +354,7 @@ func (e *ssaEmitter) edgeNameIsFree(block *ssa.BasicBlock, phiID int64, index in
 			}
 		}
 	}
-	if e.phiRenameBlocked(block, phiID) {
+	if blocked[phiID] {
 		return false
 	}
 	value, ok := e.fn.GetValueById(incoming)
@@ -453,8 +454,8 @@ func (e *ssaEmitter) edgeNameIsFree(block *ssa.BasicBlock, phiID int64, index in
 		if len(uses) != 1 || !uses[0].edge || uses[0].at != phiID || uses[0].block != pred.GetId() {
 			return false
 		}
-		for _, user := range value.GetUsers() {
-			if user == nil || (user.GetId() != phiID && !e.deadPhis[user.GetId()]) {
+		for _, userID := range ssa.UserIDs(value) {
+			if userID != phiID && !e.deadPhis[userID] {
 				return false
 			}
 		}
@@ -475,25 +476,28 @@ func (e *ssaEmitter) edgeNameIsFree(block *ssa.BasicBlock, phiID int64, index in
 			return false
 		}
 	}
-	for _, user := range value.GetUsers() {
-		if user == nil {
-			return false
+	users := ssa.UserIDs(value)
+	var afterIDs map[int64]bool
+	if len(users) > 1 {
+		afterIDs = make(map[int64]bool, len(pred.Insts)-position)
+		for _, id := range pred.Insts[position+1:] {
+			afterIDs[id] = true
 		}
-		if user.GetId() == phiID {
+	}
+	for _, userID := range users {
+		if userID == phiID {
 			continue
 		}
-		userBlock := user.GetBlock()
-		if userBlock == nil || userBlock.GetId() != definition.GetId() || position < 0 {
+		if position < 0 {
 			return false
 		}
-		after := false
-		for _, id := range pred.Insts[position+1:] {
-			if id == user.GetId() {
-				after = true
-				break
+		if afterIDs != nil {
+			if !afterIDs[userID] {
+				return false
 			}
+			continue
 		}
-		if !after {
+		if len(pred.Insts) == 0 || pred.Insts[len(pred.Insts)-1] != userID {
 			return false
 		}
 	}
@@ -536,20 +540,13 @@ func (e *ssaEmitter) blockReadsAfter(block *ssa.BasicBlock, incoming, phiID int6
 // phiRenameBlocked reports a phi that cannot take another value's name: a self
 // edge keeps its previous value, and a sibling phi that copies this one on the
 // same edge would read the new value instead of the old one.
-func (e *ssaEmitter) phiRenameBlocked(block *ssa.BasicBlock, phiID int64) bool {
-	if phiValue, ok := e.fn.GetValueById(phiID); ok && phiValue != nil {
-		if phi, isPhi := phiValue.(*ssa.Phi); isPhi {
-			for _, edge := range phi.Edge {
-				if e.resolveAlias(edge) == phiID {
-					return true
-				}
-			}
-		}
+func (e *ssaEmitter) phiRenameBlockedSet(block *ssa.BasicBlock) map[int64]bool {
+	blocked := make(map[int64]bool)
+	phiIDs := make(map[int64]bool, len(block.Phis))
+	for _, id := range block.Phis {
+		phiIDs[id] = true
 	}
 	for _, otherID := range block.Phis {
-		if otherID == phiID {
-			continue
-		}
 		other, ok := e.fn.GetValueById(otherID)
 		if !ok || other == nil {
 			continue
@@ -559,12 +556,12 @@ func (e *ssaEmitter) phiRenameBlocked(block *ssa.BasicBlock, phiID int64) bool {
 			continue
 		}
 		for _, edge := range otherPhi.Edge {
-			if e.resolveAlias(edge) == phiID {
-				return true
+			if target := e.resolveAlias(edge); phiIDs[target] {
+				blocked[target] = true
 			}
 		}
 	}
-	return false
+	return blocked
 }
 
 // expressionReads reports that rendering value spells target. A value that
