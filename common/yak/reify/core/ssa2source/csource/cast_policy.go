@@ -650,6 +650,41 @@ func (e *ssaEmitter) pointerBits(text string) string {
 	return text
 }
 
+// uint64PointerText converts a rendered pointer expression to uint64_t. On a
+// 64-bit target uint64_t has the pointer width, so C permits the direct cast;
+// the uintptr_t intermediate is only needed for narrower pointer targets.
+func (e *ssaEmitter) uint64PointerText(text string) string {
+	if e.p != nil && e.p.pointerSize == 8 {
+		return "(uint64_t)(" + text + ")"
+	}
+	return "(uint64_t)(uintptr_t)(" + text + ")"
+}
+
+// pointerAddressCast renders an explicit cast from an address expression to a
+// pointer type. A 64-bit target permits one direct cast; narrower pointer
+// targets keep the uintptr_t intermediate.
+func (e *ssaEmitter) pointerAddressCast(typeName, text string) string {
+	if e.p != nil && e.p.bits == 64 {
+		return "(" + typeName + ")(" + text + ")"
+	}
+	return "(" + typeName + ")(uintptr_t)(" + text + ")"
+}
+
+// selectArmText converts one arm of a pointer conditional to the result type.
+// Same-type arms need no cast; other pointer arms need one cast only.
+func (e *ssaEmitter) selectArmText(dt, from *CType, text string) string {
+	if dt == nil {
+		return text
+	}
+	if from != nil && sameCType(dt, from) {
+		return text
+	}
+	if from != nil && pointerCType(from) && e.p != nil && e.p.pointerSize == 8 {
+		return "(" + CTypeName(dt) + ")(" + text + ")"
+	}
+	return assignText(dt, from, text)
+}
+
 // integerOperandText turns a pointer operand into the 64-bit integer the
 // operation works on. C does not convert a pointer implicitly, so the cast
 // states the bit pattern the arithmetic reads.
@@ -659,11 +694,11 @@ func (e *ssaEmitter) integerOperandText(value ssa.Value, text string) string {
 		// rendered text is still the pointer temporary's declaration.
 		if validIdentifier(text) {
 			if declared := e.declNameTypes[text]; declared != nil && (declared.Kind == TypePointer || declared.Kind == TypeArray) {
-				return "(uint64_t)(uintptr_t)(" + text + ")"
+				return e.uint64PointerText(text)
 			}
 		}
 		if e.pointerArithmeticText(text) {
-			return "(uint64_t)(uintptr_t)(" + text + ")"
+			return e.uint64PointerText(text)
 		}
 		return text
 	}
@@ -846,20 +881,20 @@ func (e *ssaEmitter) bitwiseText(value ssa.Value, text string) string {
 	// spelling before accepting the integer wrapper type.
 	if validIdentifier(text) {
 		if declared := e.declNameTypes[text]; declared != nil && (declared.Kind == TypePointer || declared.Kind == TypeArray) {
-			return "(uint64_t)(uintptr_t)(" + text + ")"
+			return e.uint64PointerText(text)
 		}
 	}
 	// Pointer arithmetic hidden behind an inline integer cast must still be
 	// converted through uintptr_t before a bitwise operation.
 	if e.pointerArithmeticText(text) {
-		return "(uint64_t)(uintptr_t)(" + text + ")"
+		return e.uint64PointerText(text)
 	}
 	// A folded select can render pointer arms even when its wrapper reports an
 	// integer type; convert the pointer value to an unsigned word for bitwise
 	// integer arithmetic.
 	if value != nil && strings.Contains(text, " ? ") {
 		if vt := e.valueType(value.GetId()); vt != nil && (vt.Kind == TypePointer || vt.Kind == TypeArray) {
-			return "(uint64_t)(uintptr_t)(" + text + ")"
+			return e.uint64PointerText(text)
 		}
 	}
 	typ := e.exprCType(value)
@@ -873,7 +908,7 @@ func (e *ssaEmitter) bitwiseText(value ssa.Value, text string) string {
 			return text
 		}
 		if typ.Kind == TypePointer || typ.Kind == TypeArray {
-			return "(uint64_t)(uintptr_t)(" + e.pointerBits(text) + ")"
+			return e.uint64PointerText(e.pointerBits(text))
 		}
 	}
 	if _, isConstant := value.(*ssa.ConstInst); isConstant {
