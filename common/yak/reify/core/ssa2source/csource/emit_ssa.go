@@ -186,6 +186,15 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 	e.wrapper()
 	bodyText := e.out.String()
 	bodyText, e.sourceRanges = simplifyRenderedCWithReadable(bodyText, e.sourceRanges, e.p.bits, e.readableC)
+	if e.readableC {
+		for pass := 0; pass < 8; pass++ {
+			edits := collectReadableDerefEdits(e, bodyText)
+			if len(edits) == 0 {
+				break
+			}
+			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
+		}
+	}
 	e.out = savedOut
 	e.out.Grow(len(bodyText) + 16<<10)
 	// Decide after all data blobs (including late ensures) are known, before
@@ -946,15 +955,19 @@ func (e *ssaEmitter) header() {
 	if e.readableC {
 		e.out.WriteString("#ifndef __REIFY_READABLE_HELPERS_DEFINED\n#define __REIFY_READABLE_HELPERS_DEFINED\n")
 		e.out.WriteString("typedef void *__reify_alias_ptr __attribute__((__aligned__(1), __may_alias__));\n")
-		e.out.WriteString("static inline __reify_alias_ptr __reify_ptr_load(const void *addr) { return *(const __reify_alias_ptr *)addr; }\n")
-		e.out.WriteString("static inline void __reify_ptr_store(void *addr, __reify_alias_ptr value) { *(__reify_alias_ptr *)addr = value; }\n")
+		e.out.WriteString("static inline __reify_alias_ptr __reify_ptr_load_raw(uintptr_t addr) { return *(const __reify_alias_ptr *)addr; }\n")
+		e.out.WriteString("#define __reify_ptr_load(addr) __reify_ptr_load_raw((uintptr_t)(addr))\n")
+		e.out.WriteString("static inline void __reify_ptr_store_raw(uintptr_t addr, __reify_alias_ptr value) { *(__reify_alias_ptr *)addr = value; }\n")
+		e.out.WriteString("#define __reify_ptr_store(addr, value) __reify_ptr_store_raw((uintptr_t)(addr), (value))\n")
 		for _, h := range []struct {
 			bits int
 			c    string
 		}{{8, "uint8_t"}, {16, "uint16_t"}, {32, "uint32_t"}, {64, "uint64_t"}} {
 			e.out.WriteString(fmt.Sprintf("typedef %s __reify_u%d __attribute__((__aligned__(1), __may_alias__));\n", h.c, h.bits))
-			e.out.WriteString(fmt.Sprintf("static inline %s __reify_load_u%d(const void *addr) { return *(const __reify_u%d *)addr; }\n", h.c, h.bits, h.bits))
-			e.out.WriteString(fmt.Sprintf("static inline void __reify_store_u%d(void *addr, %s value) { *(__reify_u%d *)addr = value; }\n", h.bits, h.c, h.bits))
+			e.out.WriteString(fmt.Sprintf("static inline %s __reify_load_u%d_raw(uintptr_t addr) { return *(const __reify_u%d *)addr; }\n", h.c, h.bits, h.bits))
+			e.out.WriteString(fmt.Sprintf("#define __reify_load_u%d(addr) __reify_load_u%d_raw((uintptr_t)(addr))\n", h.bits, h.bits))
+			e.out.WriteString(fmt.Sprintf("static inline void __reify_store_u%d_raw(uintptr_t addr, %s value) { *(__reify_u%d *)addr = value; }\n", h.bits, h.c, h.bits))
+			e.out.WriteString(fmt.Sprintf("#define __reify_store_u%d(addr, value) __reify_store_u%d_raw((uintptr_t)(addr), (value))\n", h.bits, h.bits))
 		}
 		e.out.WriteString("#endif\n")
 	}
@@ -8751,13 +8764,84 @@ func (e *ssaEmitter) readableCPointer(v ssa.Value, text string) bool {
 	if e == nil || text == "" {
 		return false
 	}
-	if text == "frame" {
+	return e.readablePointerText(text)
+}
+
+func (e *ssaEmitter) readablePointerText(text string) bool {
+	s := strings.TrimSpace(text)
+	if s == "" {
+		return false
+	}
+	// Remove parentheses that enclose the whole expression.
+	for strings.HasPrefix(s, "(") {
+		if close := matchingParen(s, 0); close == len(s)-1 {
+			s = strings.TrimSpace(s[1:close])
+			continue
+		}
+		break
+	}
+	// A pointer cast yields a pointer expression.
+	if strings.HasPrefix(s, "(") {
+		if close := matchingParen(s, 0); close > 1 {
+			inner := s[1:close]
+			if strings.Contains(inner, "*") && !strings.ContainsAny(inner, "+-*/=;,&|") {
+				return true
+			}
+		}
+	}
+	if strings.HasPrefix(s, "__reify_ptr_load(") {
 		return true
 	}
-	if t := e.declNameTypes[text]; t != nil && pointerCType(t) {
+	// Split at the first top-level additive operator. A pointer base plus or
+	// minus an integer keeps the pointer type; subtracting two pointers does
+	// not.
+	depth := 0
+	firstOp := -1
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case '+', '-':
+			if depth != 0 || i == 0 {
+				continue
+			}
+			prev := strings.TrimSpace(s[:i])
+			if prev == "" {
+				continue
+			}
+			last := prev[len(prev)-1]
+			if strings.ContainsRune("+-*/%&|^<>!=(", rune(last)) {
+				continue
+			}
+			firstOp = i
+			i = len(s)
+		}
+	}
+	if firstOp > 0 {
+		left := strings.TrimSpace(s[:firstOp])
+		right := strings.TrimSpace(s[firstOp+1:])
+		if !e.readablePointerText(left) {
+			return false
+		}
+		return !e.readablePointerText(right)
+	}
+	token := s
+	if cut := strings.IndexAny(token, " \t([{"); cut >= 0 {
+		token = token[:cut]
+	}
+	if token == "" || !validIdentifier(token) {
+		return false
+	}
+	if token == "frame" || (e.frameStorage != "" && token == e.frameStorage) ||
+		token == "__reify_tls" || token == "__reify_gs" || token == "__reify_stack32" ||
+		strings.HasPrefix(token, "__reify_data_") {
 		return true
 	}
-	if e.frameStorage != "" && text == e.frameStorage {
+	if t := e.declNameTypes[token]; t != nil && pointerCType(t) {
 		return true
 	}
 	return false
