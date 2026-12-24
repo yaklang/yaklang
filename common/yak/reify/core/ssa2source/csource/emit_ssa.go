@@ -194,6 +194,20 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 			}
 			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
 		}
+		for pass := 0; pass < 8; pass++ {
+			edits := collectReadableArrayCastEdits(e, bodyText)
+			if len(edits) == 0 {
+				break
+			}
+			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
+		}
+		for pass := 0; pass < 8; pass++ {
+			edits := collectReadableBytePointerEdits(e, bodyText)
+			if len(edits) == 0 {
+				break
+			}
+			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
+		}
 	}
 	e.out = savedOut
 	e.out.Grow(len(bodyText) + 16<<10)
@@ -955,10 +969,15 @@ func (e *ssaEmitter) header() {
 	if e.readableC {
 		e.out.WriteString("#ifndef __REIFY_READABLE_HELPERS_DEFINED\n#define __REIFY_READABLE_HELPERS_DEFINED\n")
 		e.out.WriteString("typedef void *__reify_alias_ptr __attribute__((__aligned__(1), __may_alias__));\n")
+		e.out.WriteString("#define __reify_byte_ptr(base) ((uint8_t *)(uintptr_t)(base))\n")
 		e.out.WriteString("static inline __reify_alias_ptr __reify_ptr_load_raw(uintptr_t addr) { return *(const __reify_alias_ptr *)addr; }\n")
 		e.out.WriteString("#define __reify_ptr_load(addr) __reify_ptr_load_raw((uintptr_t)(addr))\n")
 		e.out.WriteString("static inline void __reify_ptr_store_raw(uintptr_t addr, __reify_alias_ptr value) { *(__reify_alias_ptr *)addr = value; }\n")
-		e.out.WriteString("#define __reify_ptr_store(addr, value) __reify_ptr_store_raw((uintptr_t)(addr), (value))\n")
+		e.out.WriteString("#define __reify_ptr_store(addr, value) __reify_ptr_store_raw((uintptr_t)(addr), (__reify_alias_ptr)(uintptr_t)(value))\n")
+		e.out.WriteString("static inline __reify_alias_ptr __reify_ptr_load_at_raw(uintptr_t base, uintptr_t index) { return *(__reify_alias_ptr *)(base + index * sizeof(void *)); }\n")
+		e.out.WriteString("#define __reify_ptr_load_at(base, index) __reify_ptr_load_at_raw((uintptr_t)(base), (uintptr_t)(index))\n")
+		e.out.WriteString("static inline void __reify_ptr_store_at_raw(uintptr_t base, uintptr_t index, __reify_alias_ptr value) { *(__reify_alias_ptr *)(base + index * sizeof(void *)) = value; }\n")
+		e.out.WriteString("#define __reify_ptr_store_at(base, index, value) __reify_ptr_store_at_raw((uintptr_t)(base), (uintptr_t)(index), (__reify_alias_ptr)(uintptr_t)(value))\n")
 		for _, h := range []struct {
 			bits int
 			c    string
@@ -967,7 +986,11 @@ func (e *ssaEmitter) header() {
 			e.out.WriteString(fmt.Sprintf("static inline %s __reify_load_u%d_raw(uintptr_t addr) { return *(const __reify_u%d *)addr; }\n", h.c, h.bits, h.bits))
 			e.out.WriteString(fmt.Sprintf("#define __reify_load_u%d(addr) __reify_load_u%d_raw((uintptr_t)(addr))\n", h.bits, h.bits))
 			e.out.WriteString(fmt.Sprintf("static inline void __reify_store_u%d_raw(uintptr_t addr, %s value) { *(__reify_u%d *)addr = value; }\n", h.bits, h.c, h.bits))
-			e.out.WriteString(fmt.Sprintf("#define __reify_store_u%d(addr, value) __reify_store_u%d_raw((uintptr_t)(addr), (value))\n", h.bits, h.bits))
+			e.out.WriteString(fmt.Sprintf("#define __reify_store_u%d(addr, value) __reify_store_u%d_raw((uintptr_t)(addr), (%s)(uintptr_t)(value))\n", h.bits, h.bits, h.c))
+			e.out.WriteString(fmt.Sprintf("static inline %s __reify_load_u%d_at_raw(uintptr_t base, uintptr_t index) { return *(const __reify_u%d *)(base + index * sizeof(%s)); }\n", h.c, h.bits, h.bits, h.c))
+			e.out.WriteString(fmt.Sprintf("#define __reify_load_u%d_at(base, index) __reify_load_u%d_at_raw((uintptr_t)(base), (uintptr_t)(index))\n", h.bits, h.bits))
+			e.out.WriteString(fmt.Sprintf("static inline void __reify_store_u%d_at_raw(uintptr_t base, uintptr_t index, %s value) { *(__reify_u%d *)(base + index * sizeof(%s)) = value; }\n", h.bits, h.c, h.bits, h.c))
+			e.out.WriteString(fmt.Sprintf("#define __reify_store_u%d_at(base, index, value) __reify_store_u%d_at_raw((uintptr_t)(base), (uintptr_t)(index), (%s)(uintptr_t)(value))\n", h.bits, h.bits, h.c))
 		}
 		e.out.WriteString("#endif\n")
 	}
@@ -10616,10 +10639,27 @@ func (e *ssaEmitter) noteLine(note string) {
 }
 
 func (e *ssaEmitter) flushLineNotes() {
-	if len(e.lineNotes) > 0 {
-		e.writeStatement("    /* " + strings.Join(e.lineNotes, "; ") + " */")
-		e.lineNotes = e.lineNotes[:0]
+	if len(e.lineNotes) == 0 {
+		return
 	}
+	note := "/* " + strings.Join(e.lineNotes, "; ") + " */"
+	if e.readableC {
+		// Keep the note on the statement line, as zword does, so large
+		// import-heavy functions do not double their line count.
+		if b := e.out.Bytes(); len(b) > 0 && b[len(b)-1] == '\n' {
+			e.out.Truncate(e.out.Len() - 1)
+			e.out.WriteByte(' ')
+			e.out.WriteString(note)
+			e.out.WriteByte('\n')
+		} else {
+			e.out.WriteByte(' ')
+			e.out.WriteString(note)
+			e.out.WriteByte('\n')
+		}
+	} else {
+		e.writeStatement("    " + note)
+	}
+	e.lineNotes = e.lineNotes[:0]
 }
 
 func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
