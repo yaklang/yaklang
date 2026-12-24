@@ -84,6 +84,9 @@ func mergeColdFragments(
 	if artifact == nil || artifact.Parser == nil || parsed == nil || parsed.IR == nil || len(parsed.IR.Functions) == 0 {
 		return parsed, extraHotEntries, ehRegions, false
 	}
+	if len(config.fullBoundaries) > 0 {
+		boundaries = config.fullBoundaries
+	}
 	fn := &parsed.IR.Functions[0]
 	if len(fn.Blocks) == 0 {
 		return parsed, extraHotEntries, ehRegions, false

@@ -975,6 +975,8 @@ type converter struct {
 	convertedBlocks       map[core.BlockID]bool
 	domOutCache           map[domRegKey]ssa.Value
 	idom                  map[core.BlockID]core.BlockID
+	domIn                 map[core.BlockID]int32
+	domOut                map[core.BlockID]int32
 	predsOf               map[core.BlockID][]core.BlockID
 	frontier              map[core.BlockID][]core.BlockID
 	directIDF             bool
@@ -1232,6 +1234,7 @@ func (c *converter) convertFunction(function core.Function) error {
 	}
 	c.predsOf = cfg.Preds
 	c.idom = dominators(c.ctx, cfg.Entry, cfg.Preds, cfg.Succs)
+	c.domIn, c.domOut = buildBlockEuler(c.idom, cfg.Entry)
 	c.loops = analyzeLoops(c.ctx, cfg, c.idom)
 	c.markLoopHeaders(view)
 	c.collectLoopCarried(view)
@@ -1368,6 +1371,8 @@ func (c *converter) resetFunctionState() {
 	c.lowirBySSA = resetMap(c.lowirBySSA)
 	c.convertedBlocks = resetMap(c.convertedBlocks)
 	c.domOutCache = resetMap(c.domOutCache)
+	c.domIn = nil
+	c.domOut = nil
 	c.undefined = resetMap(c.undefined)
 	c.memoryValid = resetMap(c.memoryValid)
 	c.memoryBlock = resetMap(c.memoryBlock)
@@ -6001,9 +6006,60 @@ func (c *converter) fillLoopCarried(block core.Block) {
 	}
 }
 
+// buildBlockEuler assigns entry/exit timestamps over the dominator tree so
+// dominance checks are constant time instead of walking the idom chain.
+func buildBlockEuler(idom map[core.BlockID]core.BlockID, entry core.BlockID) (map[core.BlockID]int32, map[core.BlockID]int32) {
+	if len(idom) == 0 {
+		return nil, nil
+	}
+	children := make(map[core.BlockID][]core.BlockID, len(idom))
+	for node, parent := range idom {
+		if parent != 0 && parent != node {
+			children[parent] = append(children[parent], node)
+		}
+	}
+	domIn := make(map[core.BlockID]int32, len(idom))
+	domOut := make(map[core.BlockID]int32, len(idom))
+	type frame struct {
+		id  core.BlockID
+		idx int
+	}
+	var timer int32
+	stack := make([]frame, 0, 64)
+	if _, ok := idom[entry]; ok {
+		timer++
+		domIn[entry] = timer
+		stack = append(stack, frame{id: entry})
+		for len(stack) > 0 {
+			top := &stack[len(stack)-1]
+			kids := children[top.id]
+			if top.idx < len(kids) {
+				child := kids[top.idx]
+				top.idx++
+				if _, seen := domIn[child]; !seen {
+					timer++
+					domIn[child] = timer
+					stack = append(stack, frame{id: child})
+				}
+			} else {
+				domOut[top.id] = timer
+				stack = stack[:len(stack)-1]
+			}
+		}
+	}
+	return domIn, domOut
+}
+
 func (c *converter) blockDominates(dom, node core.BlockID) bool {
 	if dom == node {
 		return true
+	}
+	if c.domIn != nil {
+		inDom, okDom := c.domIn[dom]
+		inNode, okNode := c.domIn[node]
+		if okDom && okNode {
+			return inDom <= inNode && c.domOut[node] <= c.domOut[dom]
+		}
 	}
 	cur := node
 	maxSteps := len(c.idom) + 2

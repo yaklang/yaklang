@@ -1378,7 +1378,7 @@ func (s *cStructurer) emitLoop(lp *cLoopInfo, stop int64, outerCtx *cLoopScope, 
 						loopCond = negateConditionExpr(condExpr)
 					}
 					exitBlk, _ := s.e.getBlock(exitID)
-					if len(lp.blocks) > 1 && loopCond != "0" && !s.hasEdgeCopies(header, exitBlk) && s.canEmitDoWhileBackCopiesSafely(header, lp, condExpr) {
+					if (len(header.Insts) > 1 || len(header.Phis) > 0) && loopCond != "0" && !s.hasEdgeCopies(header, exitBlk) && s.canEmitDoWhileBackCopiesSafely(header, lp, condExpr) {
 						copies, bad := s.collectEdgeCopies(header, header)
 						if !bad {
 							s.labelSlots = append(s.labelSlots, labelSlot{

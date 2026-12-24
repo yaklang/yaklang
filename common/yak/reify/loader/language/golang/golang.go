@@ -51,7 +51,7 @@ func (Golang) Kind() core.Language { return core.LanguageGo }
 
 func (Golang) Detect(a *core.Artifact) *core.LanguageReport {
 	r := &core.LanguageReport{Language: core.LanguageGo, Confidence: core.ConfidenceLikely}
-	if a.Reader != nil {
+	if a.Reader != nil && hasGoBuildInfoCandidate(a) {
 		if info, err := buildinfo.Read(a.Reader); err == nil {
 			r.Runtime = info.GoVersion
 			r.Confidence = core.ConfidenceCertain
@@ -131,6 +131,34 @@ func goRegisters(target core.Target) *core.RegisterModel {
 
 func isGoTableSection(name string) bool {
 	return name == ".gopclntab" || name == ".data.rel.ro.gopclntab" || strings.HasSuffix(name, ",__gopclntab")
+}
+
+// hasGoBuildInfoCandidate avoids parsing every ELF/Mach-O with debug/buildinfo
+// when the headers and symbols carry no Go marker at all. PE merges the Go
+// tables into .rdata, so it remains a candidate.
+func hasGoBuildInfoCandidate(a *core.Artifact) bool {
+	if a == nil || a.Image == nil {
+		return false
+	}
+	if a.Format == core.FormatPE {
+		return true
+	}
+	for _, section := range a.Image.Sections {
+		name := section.Name
+		if isGoTableSection(name) || strings.HasSuffix(name, ",__go_buildinfo") ||
+			name == ".go.buildinfo" || strings.HasSuffix(name, ".go.buildinfo") {
+			return true
+		}
+	}
+	for _, entry := range a.Image.Symbols {
+		for _, name := range []string{entry.Name, entry.Mangled} {
+			if strings.HasPrefix(name, "runtime.") || strings.HasPrefix(name, "main.") ||
+				strings.HasPrefix(name, "go:") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // RecoveryEvidence reports the size of the recovered function table.

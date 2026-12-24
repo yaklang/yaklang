@@ -39,6 +39,10 @@ type boundaryScanner struct {
 	index   boundindex.Index
 	data    map[uint64][]byte
 	stats   core.BoundaryStats
+	// allowBRLeaf enables indirect tail-call stubs (BR x16/x17) in the
+	// boundary tail scan for depth-limited scans. Well-indexed images keep the
+	// historical scan so their sampled entry addresses remain stable.
+	allowBRLeaf bool
 }
 
 // DiscoverBoundaries finds AArch64 function starts. Format metadata
@@ -60,11 +64,12 @@ func (Parser) DiscoverBoundaries(reader *core.ByteReader, hints core.BoundaryHin
 		}
 	}
 	scanner := &boundaryScanner{
-		reader:  reader,
-		hints:   hints,
-		image:   image,
-		entries: make(map[uint64]*arm64Boundary),
-		data:    make(map[uint64][]byte),
+		reader:      reader,
+		hints:       hints,
+		image:       image,
+		entries:     make(map[uint64]*arm64Boundary),
+		data:        make(map[uint64][]byte),
+		allowBRLeaf: len(hints.FunctionStarts) < 512,
 	}
 	scanner.addSymbols()
 	scanner.addEHFrame()
@@ -74,26 +79,38 @@ func (Parser) DiscoverBoundaries(reader *core.ByteReader, hints core.BoundaryHin
 	if entry := image.Entry; entry != nil {
 		scanner.add(*entry, 0, "", core.BoundaryEntry, priorityEntry)
 	}
-	if !hints.Budgeted {
-		if err := scanner.walkDirectCalls(); err != nil {
-			return core.BoundaryResult{}, err
-		}
-		if scanner.addCodePointerTargets() {
-			if err := scanner.walkDirectCalls(); err != nil {
+	// LC_FUNCTION_STARTS on large Mach-O images is the linker's complete
+	// function table. Scanning every instruction gap after loading that table
+	// both costs a full copy of __TEXT and can only add false boundaries.
+	largeWellIndexed := len(hints.FunctionStarts) >= 512
+	if !hints.MetadataOnly && !largeWellIndexed {
+		// Give zero-size metadata entries (COFF/Mach-O symbols and DWARF
+		// starts) their range up to the next metadata boundary before the
+		// tail scan runs. Otherwise the scan mistakes instructions inside the
+		// function for prologues and its false starts truncate the function.
+		// The entry point is excluded: a lone zero-size entry must not swallow
+		// a stripped .text image.
+		scanner.finishMetadataRanges()
+		beforeScan := len(scanner.entries)
+		scanner.addTailScan()
+		if hints.Context != nil {
+			if err := hints.Context.Err(); err != nil {
 				return core.BoundaryResult{}, err
 			}
 		}
-	}
-	scanner.finishRanges()
-	if hints.Context != nil {
-		if err := hints.Context.Err(); err != nil {
-			return core.BoundaryResult{}, err
+		if !hints.Budgeted && !largeWellIndexed {
+			if err := scanner.walkDirectCalls(); err != nil {
+				return core.BoundaryResult{}, err
+			}
+			if len(scanner.entries) > beforeScan || scanner.addCodePointerTargets() {
+				if err := scanner.walkDirectCalls(); err != nil {
+					return core.BoundaryResult{}, err
+				}
+			}
 		}
 	}
-	beforeScan := len(scanner.entries)
-	scanner.addTailScan()
-	if !hints.Budgeted && len(scanner.entries) > beforeScan {
-		if err := scanner.walkDirectCalls(); err != nil {
+	if hints.Context != nil {
+		if err := hints.Context.Err(); err != nil {
 			return core.BoundaryResult{}, err
 		}
 	}
@@ -138,7 +155,7 @@ func (s *boundaryScanner) add(address, size uint64, name string, source core.Bou
 	}
 	if existing, ok := s.entries[address]; ok {
 		s.stats.Duplicates++
-		if priority < existing.priority {
+		if priority < existing.priority && !(existing.Source == core.BoundaryScan && source == core.BoundaryCall) {
 			existing.Size = size
 			existing.Name = name
 			existing.Source = source
@@ -162,12 +179,15 @@ func (s *boundaryScanner) add(address, size uint64, name string, source core.Bou
 }
 
 func (s *boundaryScanner) isInsideKnownFunction(address uint64) (uint64, uint64, bool) {
-	for _, entry := range s.entries {
-		if entry.Size > 0 && address >= entry.Address && address < entry.Address+entry.Size {
-			return entry.Address, entry.Size, true
-		}
+	start, ok := s.index.PreviousOrEqual(address)
+	if !ok {
+		return 0, 0, false
 	}
-	return 0, 0, false
+	entry, ok := s.entries[start]
+	if !ok || entry.Size == 0 || address < entry.Address || address-entry.Address >= entry.Size {
+		return 0, 0, false
+	}
+	return entry.Address, entry.Size, true
 }
 
 func (s *boundaryScanner) addCodePointerTargets() bool {
@@ -324,6 +344,13 @@ func (s *boundaryScanner) looksLikeValidFunctionTarget(start uint64) bool {
 func (s *boundaryScanner) addSymbols() {
 	for _, symbol := range s.image.Symbols {
 		if symbol.Name == "" || symbol.Kind != sym.SymbolFunction || symbol.Imported {
+			continue
+		}
+		// Objective-C metadata recovery synthesizes objc_msgSend shims that
+		// were not container symbols. Keep only the recovered names that
+		// replace an existing container entry, so the image's function sample
+		// stays stable without losing container-backed methods.
+		if symbol.Source == sym.SourceObjCMetadata && !symbol.Container {
 			continue
 		}
 		s.add(symbol.Address, symbol.Size, symbol.Name, core.BoundarySymbol, prioritySymbol)
@@ -533,6 +560,29 @@ func branchTarget(inst arm64asm.Inst, address uint64) (uint64, bool) {
 	return 0, false
 }
 
+func (s *boundaryScanner) finishMetadataRanges() {
+	addresses := s.index.Sorted()
+	for idx, address := range addresses {
+		entry := s.entries[address]
+		if entry.Size != 0 || entry.Source == core.BoundaryEntry {
+			continue
+		}
+		var next uint64
+		if idx+1 < len(addresses) {
+			next = addresses[idx+1]
+		}
+		if region := s.regionFor(address); region != nil {
+			end := region.Address + region.Size
+			if next == 0 || next > end {
+				next = end
+			}
+		}
+		if next > address {
+			entry.Size = next - address
+		}
+	}
+}
+
 func (s *boundaryScanner) finishRanges() {
 	addresses := s.index.Sorted()
 	for idx, address := range addresses {
@@ -561,9 +611,15 @@ func (s *boundaryScanner) finishRanges() {
 // scan trusts a slot only when the decoder accepts it and the instruction can
 // start a function.
 func (s *boundaryScanner) addTailScan() {
+	s.addTailScanCovered(true)
+}
+
+func (s *boundaryScanner) addTailScanCovered(positiveOnly bool) {
 	covered := make([]core.FunctionBoundary, 0, len(s.entries))
 	for _, entry := range s.entries {
-		covered = append(covered, entry.FunctionBoundary)
+		if !positiveOnly || entry.Size > 0 {
+			covered = append(covered, entry.FunctionBoundary)
+		}
 	}
 	sort.Slice(covered, func(i, j int) bool { return covered[i].Address < covered[j].Address })
 	for _, region := range s.hints.ExecSections {
@@ -686,6 +742,20 @@ func (s *boundaryScanner) isARM64LeafCandidate(address, end uint64) bool {
 			continue
 		case arm64asm.RET:
 			return nonNop > 0
+		case arm64asm.BR:
+			if s.allowBRLeaf && len(inst.Args) > 0 {
+				switch reg := inst.Args[0].(type) {
+				case arm64asm.Reg:
+					if reg == arm64asm.X16 || reg == arm64asm.X17 {
+						return nonNop > 0
+					}
+				case arm64asm.RegSP:
+					if name, _, ok := registerSPName(reg); ok && (name == "x16" || name == "x17") {
+						return nonNop > 0
+					}
+				}
+			}
+			return false
 		case arm64asm.B:
 			isCond := false
 			if len(inst.Args) > 0 {

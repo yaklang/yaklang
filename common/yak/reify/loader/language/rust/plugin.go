@@ -2,6 +2,7 @@ package rust
 
 import (
 	"bytes"
+	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
@@ -46,7 +47,7 @@ func (Rust) Detect(a *core.Artifact) *core.LanguageReport {
 			}
 		}
 	}
-	if len(report.Evidence) == 0 && !hasEmbeddedRuntimeSection(a) {
+	if len(report.Evidence) == 0 && !hasEmbeddedRuntimeSection(a) && rustRodataCandidate(a) {
 		if detail, ok := rustRodataEvidence(a); ok {
 			report.Confidence = core.ConfidenceLikely
 			report.Evidence = append(report.Evidence, core.LanguageEvidence{Source: "rodata", Detail: detail})
@@ -69,6 +70,27 @@ func hasEmbeddedRuntimeSection(a *core.Artifact) bool {
 		switch sec.Name {
 		case ".bun", ".bun_builtins", ".sea", ".node_sea", ".nodejs", ".deno":
 			return true
+		}
+	}
+	return false
+}
+
+// rustRodataCandidate keeps the 4 MiB rodata scan off ordinary C/C++ images
+// whose symbol tables contain only unrelated names. Stripped images (no
+// symbols) still use the fallback, and any Rust-like symbol keeps it enabled.
+func rustRodataCandidate(a *core.Artifact) bool {
+	if a == nil || a.Image == nil {
+		return false
+	}
+	if len(a.Image.Symbols) == 0 {
+		return true
+	}
+	for _, entry := range a.Image.Symbols {
+		for _, name := range []string{entry.Name, entry.Mangled} {
+			if strings.HasPrefix(name, "_R") || strings.HasPrefix(name, "__R") ||
+				strings.Contains(name, "rust_") || strings.Contains(name, "::") {
+				return true
+			}
 		}
 	}
 	return false
@@ -101,14 +123,31 @@ func rustRodataEvidence(a *core.Artifact) (string, bool) {
 		if size > maxScanPerSection {
 			size = maxScanPerSection
 		}
-		data, err := a.Reader.Bytes(section.FileOffset, size)
-		if err != nil {
-			continue
-		}
-		for _, m := range markers {
-			if bytes.Contains(data, m) {
-				return string(m), true
+		const chunkSize = 256 << 10
+		const overlap = 64
+		buf := make([]byte, chunkSize+overlap)
+		for start := uint64(0); start < size; {
+			need := size - start
+			if need > chunkSize+overlap {
+				need = chunkSize + overlap
 			}
+			n, err := a.Reader.ReadAt(buf[:need], int64(section.FileOffset+start))
+			if n <= 0 || (err != nil && n < int(need)) {
+				break
+			}
+			data := buf[:n]
+			for _, m := range markers {
+				if bytes.Contains(data, m) {
+					return string(m), true
+				}
+			}
+			if uint64(n) < need {
+				break
+			}
+			if need <= overlap {
+				break
+			}
+			start += uint64(n - overlap)
 		}
 	}
 	return "", false

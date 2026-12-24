@@ -785,7 +785,7 @@ func (e *commandEnv) lift(c *cli.Context) error {
 	// the layouts it needs; the separate layout report is never printed.
 	rawSource := mode == reify.ModeSource && c.Bool("raw") && !c.Bool("json") && !c.Bool("c")
 	if rawSource {
-		options = append(options, reify.WithSkipSourceMap())
+		options = append(options, reify.WithSkipSourceMap(), reify.WithDiscardIR())
 	}
 	result, err := reify.Lift(e.ctx, c.Args().First(), options...)
 	if err != nil {
