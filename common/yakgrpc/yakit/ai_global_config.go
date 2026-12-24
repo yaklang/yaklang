@@ -162,6 +162,8 @@ func saveAIGlobalConfig(db *gorm.DB, cfg *ypb.AIGlobalConfig, persistVisionHisto
 	}
 	aiModelContextMu.Lock()
 	defer aiModelContextMu.Unlock()
+	modelEffortPersistMu.Lock()
+	defer modelEffortPersistMu.Unlock()
 	tx := db.Begin()
 	if tx.Error != nil {
 		return nil, tx.Error
@@ -193,9 +195,14 @@ func saveAIGlobalConfig(db *gorm.DB, cfg *ypb.AIGlobalConfig, persistVisionHisto
 			return nil, err
 		}
 	}
+	removedEffortKeys, err := deleteOrphanModelEfforts(tx, previous, cfg)
+	if err != nil {
+		return nil, err
+	}
 	if err := tx.Commit().Error; err != nil {
 		return nil, err
 	}
+	evictEffortMemCache(db, removedEffortKeys)
 	return cfg, nil
 }
 

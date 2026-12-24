@@ -12,6 +12,7 @@ import (
 
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/ai/aispec"
+	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
@@ -241,4 +242,43 @@ func SaveModelEffortCapability(db *gorm.DB, provider *ypb.ThirdPartyApplicationC
 	}
 	storeEffortMemCache(db, key, capabilities, false)
 	return nil
+}
+
+func effortConnectionKeys(cfg *ypb.AIGlobalConfig) map[string]struct{} {
+	keys := make(map[string]struct{})
+	for _, model := range configuredAIModels(cfg) {
+		if key := ModelEffortConnectionKey(model.GetProvider()); key != "" {
+			keys[key] = struct{}{}
+		}
+	}
+	return keys
+}
+
+// deleteOrphanModelEfforts removes GeneralStorage buckets for connections that
+// belonged to previous but are no longer referenced by cfg. Callers must hold
+// modelEffortPersistMu and call evictEffortMemCache only after tx commits.
+func deleteOrphanModelEfforts(tx *gorm.DB, previous, cfg *ypb.AIGlobalConfig) ([]string, error) {
+	nextKeys := effortConnectionKeys(cfg)
+	var removed []string
+	for key := range effortConnectionKeys(previous) {
+		if _, exists := nextKeys[key]; exists {
+			continue
+		}
+		if err := tx.Where("key = ?", strconv.Quote(key)).Unscoped().Delete(&schema.GeneralStorage{}).Error; err != nil {
+			return nil, err
+		}
+		removed = append(removed, key)
+	}
+	return removed, nil
+}
+
+func evictEffortMemCache(db *gorm.DB, keys []string) {
+	if len(keys) == 0 {
+		return
+	}
+	modelEffortCacheMu.Lock()
+	for _, key := range keys {
+		delete(modelEffortCache, effortMemCacheBucketKey{db: db, connectionKey: key})
+	}
+	modelEffortCacheMu.Unlock()
 }
