@@ -11,6 +11,8 @@ registers a file format; the container loader hands it an artifact.
 | `cpp` | C++ | Itanium name demangling. Detection and class recovery grow here. |
 | `rust` | Rust | Detection, both Rust symbol manglings, string and plugin models. |
 | `golang` | Go | `pclntab` and `moduledata` parsing, function names, ABI facts. |
+| `objc` | Objective-C | `__objc_*` Mach-O metadata, class/method/selector/msgSend recovery, method symbols. |
+| `swift` | Swift | `__swift5_*` ABI metadata, types/fields/protocols/conformances, Swift symbol demangling. |
 
 ## References and provenance
 
@@ -36,4 +38,8 @@ Implement `language.Language` in a new package: `Kind`, `Strings`, `Detect`
 and `Recover`. Register the package in `language.go`. Keep the layer free of
 container-specific code: it receives `*core.Artifact` and returns
 `[]symbol.Symbol`. A layer that also supplies calling conventions can expose
-them through the optional interfaces in this package.
+them through the optional interfaces in this package. A layer with structured
+metadata implements `RecoverWithDetail`, returning a `core.ReportDetail`
+defined in its own package (for example `objc.Report` or `swift.Report`). The
+detail owns both its JSON key (`ReportKey`) and its inspect text (`WriteText`);
+callers do not switch on concrete language report types.

@@ -134,6 +134,11 @@ type Image struct {
 	Relocations    []Relocation    `json:"relocations,omitempty"`
 	// DynamicLibraries lists DT_NEEDED (or the platform equivalent) names.
 	DynamicLibraries []string `json:"dynamic_libraries,omitempty"`
+	// PointerFixups maps a data slot address to the pointer value a container
+	// fixup resolves there. It is kept out of Relocations and JSON because it
+	// describes pointer payloads inside data, not code references; language
+	// layers use PointerFixupAt when decoding metadata.
+	PointerFixups map[uint64]uint64 `json:"-"`
 	// PDBPath is the CodeView record path from a PE debug directory. It is
 	// empty for ELF and Mach-O images.
 	PDBPath string `json:"pdb_path,omitempty"`
@@ -342,6 +347,16 @@ func (i *Image) ensureRelocIndex() {
 			return i.Relocations[i.relocSorted[a]].Address < i.Relocations[i.relocSorted[b]].Address
 		})
 	})
+}
+
+// PointerFixupAt returns the pointer value a container fixup resolves at a data
+// slot address.
+func (i *Image) PointerFixupAt(address uint64) (uint64, bool) {
+	if i == nil || i.PointerFixups == nil {
+		return 0, false
+	}
+	value, ok := i.PointerFixups[address]
+	return value, ok
 }
 
 // RelocationAt returns the relocation that writes this address.

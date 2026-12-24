@@ -14,7 +14,9 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify/loader/language/dotnet"
 	"github.com/yaklang/yaklang/common/yak/reify/loader/language/golang"
 	"github.com/yaklang/yaklang/common/yak/reify/loader/language/javascript"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/language/objc"
 	"github.com/yaklang/yaklang/common/yak/reify/loader/language/rust"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/language/swift"
 )
 
 // Language describes one language layer: how to recognize its artifacts, how to
@@ -42,12 +44,35 @@ type recoveryEvidence interface {
 	RecoveryEvidence(count int) core.LanguageEvidence
 }
 
+// detailedRecovery lets a language return a language-owned report detail with
+// its recovered symbols in the same parse pass. Languages without structured
+// metadata keep using Recover.
+type detailedRecovery interface {
+	RecoverWithDetail(*core.Artifact) ([]symbol.Symbol, core.ReportDetail, error)
+}
+
+// detailNotes is optionally implemented by a report detail that contributes
+// LanguageReport notes in addition to its text section.
+type detailNotes interface {
+	ReportNotes() []string
+}
+
+func attachDetail(report *core.LanguageReport, detail core.ReportDetail) {
+	if report == nil || detail == nil {
+		return
+	}
+	report.AddDetail(detail)
+	if notes, ok := detail.(detailNotes); ok {
+		report.Notes = append(report.Notes, notes.ReportNotes()...)
+	}
+}
+
 // languages lists every registered layer. The C layer is first and always
 // detects with the lowest confidence, so Inspect always has a result.
 // javascript runs before rust and cpp: a runtime-owned section identifies the
 // executable even when one dependency leaves Rust or C++ names behind. Rust runs
 // before cpp because a Rust legacy name also parses as an Itanium encoding.
-var languages = []Language{c.C{}, javascript.JavaScript{}, dotnet.DotNet{}, golang.Golang{}, rust.Rust{}, cppLayer{}}
+var languages = []Language{c.C{}, swift.Swift{}, objc.ObjectiveC{}, javascript.JavaScript{}, dotnet.DotNet{}, golang.Golang{}, rust.Rust{}, cppLayer{}}
 
 // languageFor returns the layer for a kind. An unknown kind resolves to the
 // default C layer: a native artifact always has a language.
@@ -108,7 +133,16 @@ func Inspect(a *core.Artifact) *core.LanguageReport {
 			report, chosen = detected, candidate
 		}
 	}
-	recovered, err := chosen.Recover(a)
+	var (
+		recovered []symbol.Symbol
+		detail    core.ReportDetail
+		err       error
+	)
+	if detailed, ok := chosen.(detailedRecovery); ok {
+		recovered, detail, err = detailed.RecoverWithDetail(a)
+	} else {
+		recovered, err = chosen.Recover(a)
+	}
 	switch {
 	case err != nil:
 		report.Notes = append(report.Notes, fmt.Sprintf("symbol recovery failed: %v", err))
@@ -121,6 +155,7 @@ func Inspect(a *core.Artifact) *core.LanguageReport {
 			report.Notes = append(report.Notes, failure...)
 		}
 	default:
+		attachDetail(report, detail)
 		if len(recovered) > 0 {
 			report.Confidence = core.ConfidenceCertain
 			if reporter, ok := chosen.(recoveryEvidence); ok {
@@ -132,6 +167,19 @@ func Inspect(a *core.Artifact) *core.LanguageReport {
 	// The model comes from the layer that won, including the C fallback.
 	model := chosen.Strings()
 	report.Strings = &model
+	// Swift images routinely expose classes and methods through the
+	// Objective-C runtime. Recover that metadata as mixed-language evidence
+	// without changing the Swift language label or ABI.
+	if report.Language == core.LanguageSwift && report.Detail("objc") == nil {
+		if (objc.ObjectiveC{}).Detect(a) != nil {
+			if foreign, foreignDetail, foreignErr := (objc.ObjectiveC{}).RecoverWithDetail(a); foreignErr == nil && foreignDetail != nil {
+				attachDetail(report, foreignDetail)
+				if len(foreign) > 0 {
+					mergeSymbols(a, foreign)
+				}
+			}
+		}
+	}
 	// A Go image can link Rust code and a Rust image can export Go code. Naming
 	// those functions does not change the detected language or its ABI.
 	if report.Language != core.LanguageRust {
@@ -140,6 +188,7 @@ func Inspect(a *core.Artifact) *core.LanguageReport {
 		}
 	}
 	disambiguateRustSymbols(a)
+	disambiguateSwiftSymbols(a)
 	if report.Language != core.LanguageRust {
 		if version, ok := rust.CompilerVersion(a); ok {
 			report.Notes = append(report.Notes, fmt.Sprintf("image links Rust code (%s) but has no Rust symbol evidence", version))
@@ -188,6 +237,60 @@ func Detect(a *core.Artifact) *core.LanguageReport {
 		return nil
 	}
 	_, report := detectBytecode(a)
+	return report
+}
+
+// DetectForCheck reports language facts for a checked header without mutating
+// the artifact or recovering native symtab symbols. Detailed compiler metadata
+// (Objective-C) is still parsed so check JSON carries the same structural
+// summary without entering the full inspect pipeline.
+func DetectForCheck(a *core.Artifact) *core.LanguageReport {
+	if a == nil || a.Image == nil {
+		return nil
+	}
+	if a.Kind == core.KindBytecode {
+		return Detect(a)
+	}
+	if a.Kind != core.KindNative {
+		return nil
+	}
+	var (
+		chosen Language
+		report *core.LanguageReport
+	)
+	for _, candidate := range languages {
+		if candidate.Kind() == core.LanguageC {
+			continue
+		}
+		detected := candidate.Detect(a)
+		if detected == nil || detected.Language != candidate.Kind() {
+			continue
+		}
+		if detected.Confidence == "" || detected.Confidence == core.ConfidenceNone {
+			continue
+		}
+		if report == nil || confidenceRank(detected.Confidence) > confidenceRank(report.Confidence) {
+			report, chosen = detected, candidate
+		}
+	}
+	if chosen == nil || report == nil {
+		return nil
+	}
+	if detailed, ok := chosen.(detailedRecovery); ok {
+		_, detail, err := detailed.RecoverWithDetail(a)
+		if err != nil {
+			report.Notes = append(report.Notes, fmt.Sprintf("metadata recovery failed: %v", err))
+		} else {
+			attachDetail(report, detail)
+		}
+	}
+	if report.Language == core.LanguageSwift && report.Detail("objc") == nil && (objc.ObjectiveC{}).Detect(a) != nil {
+		if _, detail, err := (objc.ObjectiveC{}).RecoverWithDetail(a); err == nil && detail != nil {
+			attachDetail(report, detail)
+		}
+	}
+	model := chosen.Strings()
+	report.Strings = &model
 	return report
 }
 
@@ -332,6 +435,30 @@ func disambiguateRustSymbols(a *core.Artifact) {
 	for i := range a.Image.Symbols {
 		s := &a.Image.Symbols[i]
 		if s.Source == symbol.SourceRustDemangle && ambiguous[s.Name] {
+			s.Name = fmt.Sprintf("%s@0x%x", s.Name, s.Address)
+		}
+	}
+}
+
+// disambiguateSwiftSymbols separates Swift symbols whose readable spellings
+// collide (generic specializations, thunks, or overloads). The encoded alias is
+// already retained in Mangled; the display name gets the address suffix.
+func disambiguateSwiftSymbols(a *core.Artifact) {
+	addresses := make(map[string]uint64)
+	ambiguous := make(map[string]bool)
+	for i := range a.Image.Symbols {
+		s := &a.Image.Symbols[i]
+		if s.Source != symbol.SourceSwiftDemangle || s.Imported || s.Address == 0 {
+			continue
+		}
+		if address, exists := addresses[s.Name]; exists && address != s.Address {
+			ambiguous[s.Name] = true
+		}
+		addresses[s.Name] = s.Address
+	}
+	for i := range a.Image.Symbols {
+		s := &a.Image.Symbols[i]
+		if s.Source == symbol.SourceSwiftDemangle && !s.Imported && s.Address != 0 && ambiguous[s.Name] {
 			s.Name = fmt.Sprintf("%s@0x%x", s.Name, s.Address)
 		}
 	}

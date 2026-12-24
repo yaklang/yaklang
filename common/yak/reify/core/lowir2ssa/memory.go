@@ -614,44 +614,7 @@ func (c *converter) planMemoryJoins(function core.Function) {
 			}
 		}
 	}
-	computeIDF := func(seed []core.BlockID) map[core.BlockID]bool {
-		if c.idf != nil {
-			joins, ok := c.idf.query(c.ctx, seed, nil)
-			if !ok || len(joins) == 0 {
-				return nil
-			}
-			idf := make(map[core.BlockID]bool, len(joins))
-			for _, j := range joins {
-				idf[j] = true
-			}
-			return idf
-		}
-		inSeed := make(map[core.BlockID]bool, len(seed))
-		for _, id := range seed {
-			inSeed[id] = true
-		}
-		idf := make(map[core.BlockID]bool)
-		work := append([]core.BlockID(nil), seed...)
-		steps := 0
-		for len(work) > 0 {
-			if steps&255 == 0 && c.ctx != nil && c.ctx.Err() != nil {
-				return idf
-			}
-			steps++
-			b := work[0]
-			work = work[1:]
-			for _, join := range c.frontier[b] {
-				if idf[join] {
-					continue
-				}
-				idf[join] = true
-				if !inSeed[join] {
-					work = append(work, join)
-				}
-			}
-		}
-		return idf
-	}
+	computeIDF := c.computeMemoryIDF
 	for key, defBlocks := range defs {
 		if c.ctx != nil && c.ctx.Err() != nil {
 			return
@@ -1509,4 +1472,46 @@ func (c *converter) emitMemoryRead(instruction core.Instruction, address core.Op
 		c.recordVectorChunksFrom(addressValue, 8, int64((rawBits+7)/8), false)
 	}
 	return read
+}
+
+// computeMemoryIDF returns a writable iterated dominance frontier set. It is
+// never nil: callers add back-edge blocks to the set, and a CFG with no joins
+// has an empty frontier rather than a missing map.
+func (c *converter) computeMemoryIDF(seed []core.BlockID) map[core.BlockID]bool {
+	if c.idf != nil {
+		joins, ok := c.idf.query(c.ctx, seed, nil)
+		idf := make(map[core.BlockID]bool, len(joins))
+		if !ok {
+			return idf
+		}
+		for _, j := range joins {
+			idf[j] = true
+		}
+		return idf
+	}
+	inSeed := make(map[core.BlockID]bool, len(seed))
+	for _, id := range seed {
+		inSeed[id] = true
+	}
+	idf := make(map[core.BlockID]bool)
+	work := append([]core.BlockID(nil), seed...)
+	steps := 0
+	for len(work) > 0 {
+		if steps&255 == 0 && c.ctx != nil && c.ctx.Err() != nil {
+			return idf
+		}
+		steps++
+		b := work[0]
+		work = work[1:]
+		for _, join := range c.frontier[b] {
+			if idf[join] {
+				continue
+			}
+			idf[join] = true
+			if !inSeed[join] {
+				work = append(work, join)
+			}
+		}
+	}
+	return idf
 }

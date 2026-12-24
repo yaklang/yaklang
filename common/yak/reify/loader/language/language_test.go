@@ -7,6 +7,8 @@ import (
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/language/objc"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/language/swift"
 )
 
 // metadataArtifact builds a minimal native artifact around one named section.
@@ -216,7 +218,7 @@ func TestEveryLanguageHasOneLayer(t *testing.T) {
 		}
 		seen[layer.Kind()] = true
 	}
-	for _, want := range []core.Language{core.LanguageC, core.LanguageCpp, core.LanguageGo, core.LanguageRust, core.LanguageJavaScript} {
+	for _, want := range []core.Language{core.LanguageC, core.LanguageCpp, core.LanguageGo, core.LanguageRust, core.LanguageJavaScript, core.LanguageObjectiveC, core.LanguageSwift, core.LanguageDotNet} {
 		if !seen[want] {
 			t.Fatalf("no layer for %s", want)
 		}
@@ -226,6 +228,50 @@ func TestEveryLanguageHasOneLayer(t *testing.T) {
 	}
 	if got := languageFor(core.LanguageUnknown); got.Kind() != core.LanguageC {
 		t.Fatalf("unknown kind resolved to %s, want the default C layer", got.Kind())
+	}
+}
+
+func TestSwiftLayerSelectedAndReported(t *testing.T) {
+	a := metadataArtifact(t, "__swift5_types", make([]byte, 4))
+	a.Format = core.FormatMachO
+	a.Target.OS = core.OSDarwin
+	a.Target.Architecture = core.ArchARM64
+	report := Inspect(a)
+	if report == nil || report.Language != core.LanguageSwift || report.Confidence != core.ConfidenceCertain {
+		t.Fatalf("Swift report = %+v", report)
+	}
+	if detail, ok := report.Detail("swift").(*swift.Report); !ok || detail == nil {
+		t.Fatalf("Swift metadata is nil: %+v", report.Details)
+	}
+	if report.Strings == nil || report.Strings.Layout != core.StringLayoutNulTerminated || report.Strings.Encoding != core.StringEncodingUTF8 {
+		t.Fatalf("Swift strings = %+v", report.Strings)
+	}
+	if got := Inspect(a); got != report {
+		t.Fatalf("language inspection is not idempotent: %+v != %+v", got, report)
+	}
+}
+
+func TestObjectiveCLayerSelectedAndReported(t *testing.T) {
+	a := metadataArtifact(t, "__objc_imageinfo", make([]byte, 8))
+	a.Format = core.FormatMachO
+	a.Target.OS = core.OSDarwin
+	a.Target.Architecture = core.ArchARM64
+	a.Image.Symbols = []symbol.Symbol{{
+		Name: "_ZN3foo3barEv", Address: 0x1000, Size: 16, Kind: symbol.SymbolFunction,
+	}}
+	report := Inspect(a)
+	if report == nil || report.Language != core.LanguageObjectiveC || report.Confidence != core.ConfidenceCertain {
+		t.Fatalf("Objective-C report = %+v", report)
+	}
+	detail, ok := report.Detail("objc").(*objc.Report)
+	if !ok || detail.ImageInfo == nil || detail.ImageInfo.Flags != 0 {
+		t.Fatalf("Objective-C metadata = %+v", report.Details)
+	}
+	if report.Strings == nil || report.Strings.Layout != core.StringLayoutCFStringOrNul {
+		t.Fatalf("Objective-C strings = %+v", report.Strings)
+	}
+	if got := Inspect(a); got != report {
+		t.Fatalf("language inspection is not idempotent: %+v != %+v", got, report)
 	}
 }
 

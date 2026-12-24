@@ -1,5 +1,10 @@
 package core
 
+import (
+	"encoding/json"
+	"io"
+)
+
 // Language names compiler evidence in a native artifact. The container and
 // instruction set remain independent dimensions. A report does not imply that
 // every function in a mixed-language executable uses the same language or ABI.
@@ -18,6 +23,8 @@ const (
 	LanguageRust       Language = "rust"
 	LanguageJavaScript Language = "javascript"
 	LanguageDotNet     Language = "dotnet"
+	LanguageObjectiveC Language = "objective-c"
+	LanguageSwift      Language = "swift"
 )
 
 // Language confidence levels. Certain means a compiler-owned structure was
@@ -30,8 +37,8 @@ const (
 )
 
 // LanguageEvidence is one observed fact that supports a detection. Source names
-// where the fact came from: "section", "symbol", "buildinfo", "comment" or
-// "pclntab".
+// where the fact came from: "section", "symbol", "buildinfo", "comment",
+// "pclntab" or "objc-metadata".
 type LanguageEvidence struct {
 	Source string `json:"source"`
 	Detail string `json:"detail"`
@@ -59,6 +66,17 @@ type ABI struct {
 // recovered. A nil value means the language layer did not run. Native artifacts
 // always get a report; bytecode artifacts get one only when a layer supporting
 // bytecode recognizes them; source and unknown inputs stay nil.
+// ReportDetail is structured metadata owned by one language layer. The layer
+// package owns the concrete type, its JSON fields and its text formatting. Core
+// only knows the stable JSON key and the output contract.
+type ReportDetail interface {
+	// ReportKey is the JSON object key used under LanguageReport. Examples are
+	// "objc" and "swift".
+	ReportKey() string
+	// WriteText writes the detail's inspect text section.
+	WriteText(io.Writer)
+}
+
 type LanguageReport struct {
 	Language   Language `json:"language"`
 	Confidence string   `json:"confidence"`
@@ -74,9 +92,77 @@ type LanguageReport struct {
 	// Strings is the string representation the language registered. Decoding a
 	// value uses Strings.Decode; no consumer switches on the language name.
 	Strings *Strings `json:"strings,omitempty"`
+	// Details holds structured reports supplied by language layers. A mixed
+	// image can carry more than one, for example a Swift report and retained
+	// Objective-C metadata. The concrete types stay in their language packages.
+	Details []ReportDetail `json:"-"`
 	// Notes lists what the layer could not recover. A consumer must not read a
 	// missing capability as a working one.
 	Notes []string `json:"notes,omitempty"`
+}
+
+// MarshalJSON writes the common fields plus each language detail under its
+// stable key, preserving the <language>.<key> JSON shape.
+func (r LanguageReport) MarshalJSON() ([]byte, error) {
+	type common LanguageReport
+	base, err := json.Marshal(common(r))
+	if err != nil {
+		return nil, err
+	}
+	if len(r.Details) == 0 {
+		return base, nil
+	}
+	fields := make(map[string]json.RawMessage)
+	if err := json.Unmarshal(base, &fields); err != nil {
+		return nil, err
+	}
+	for _, detail := range r.Details {
+		if detail == nil {
+			continue
+		}
+		key := detail.ReportKey()
+		if key == "" {
+			continue
+		}
+		raw, err := json.Marshal(detail)
+		if err != nil {
+			return nil, err
+		}
+		fields[key] = raw
+	}
+	return json.Marshal(fields)
+}
+
+// AddDetail attaches a language-owned report detail, replacing an existing
+// detail with the same key.
+func (r *LanguageReport) AddDetail(detail ReportDetail) {
+	if r == nil || detail == nil {
+		return
+	}
+	key := detail.ReportKey()
+	if key == "" {
+		return
+	}
+	for index, existing := range r.Details {
+		if existing != nil && existing.ReportKey() == key {
+			r.Details[index] = detail
+			return
+		}
+	}
+	r.Details = append(r.Details, detail)
+}
+
+// Detail returns the language-owned report with the given JSON key, or nil.
+func (r *LanguageReport) Detail(key string) ReportDetail {
+	if r == nil || key == "" {
+		return nil
+	}
+	for _, detail := range r.Details {
+		if detail != nil && detail.ReportKey() == key {
+			return detail
+		}
+	}
+	return nil
 }
 
 // EvidenceOf returns the details recorded for one evidence source.

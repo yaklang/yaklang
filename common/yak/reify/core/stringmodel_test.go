@@ -146,3 +146,111 @@ func TestStringsRejectsUnsupportedModel(t *testing.T) {
 		t.Fatal("unknown byte order accepted")
 	}
 }
+
+func TestDecodeObjectiveCStrings(t *testing.T) {
+	build := func(bits int, order ByteOrder, descriptor []byte, cstring []byte) *Artifact {
+		word := bits / 8
+		data := make([]byte, 0x200)
+		copy(data, descriptor)
+		copy(data[0x100:], cstring)
+		byteOrder := testByteOrder(order)
+		cfstring := Section{
+			Name: "__DATA_CONST,__cfstring", FileOffset: 0, FileSize: uint64(4 * word),
+			VirtualAddress: 0x1000, MemorySize: uint64(4 * word),
+		}
+		text := Section{
+			Name: "__TEXT,__objc_methname", FileOffset: 0x100, FileSize: uint64(len(cstring)),
+			VirtualAddress: 0x1100, MemorySize: uint64(len(cstring)),
+		}
+		_ = byteOrder
+		r, err := NewByteReader("objc-strings", bytes.NewReader(data), int64(len(data)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &Artifact{
+			Kind: KindNative, Format: FormatMachO, Reader: r,
+			Target: Target{Architecture: ArchARM64, Bits: bits, ByteOrder: order},
+			Image:  &Image{Sections: []Section{cfstring, text}},
+		}
+	}
+	makeDescriptor64 := func(pointer uint64, length uint64, target []byte) {
+		// isa/pointer words occupy 8 bytes each; flags word follows isa.
+		order := testByteOrder(LittleEndian)
+		order.PutUint64(target[0:8], 0)
+		order.PutUint64(target[8:16], 0x7c8)
+		order.PutUint64(target[16:24], pointer)
+		order.PutUint64(target[24:32], length)
+	}
+	model := Strings{Layout: StringLayoutCFStringOrNul, Encoding: StringEncodingBytes}
+	if !model.Valid() {
+		t.Fatal("Objective-C string model is not valid")
+	}
+	descriptor := make([]byte, 0x40)
+	makeDescriptor64(0x1100, 5, descriptor)
+	artifact := build(64, LittleEndian, descriptor, []byte("hello\x00selector\x00"))
+	if value, err := model.Decode(artifact, 0x1000); err != nil || value != "hello" {
+		t.Fatalf("CFString decode = %q, %v", value, err)
+	}
+	if value, err := model.Decode(artifact, 0x1106); err != nil || value != "selector" {
+		t.Fatalf("NUL fallback decode = %q, %v", value, err)
+	}
+	// The container loader resolves a chained pointer fixup into a relocation.
+	makeDescriptor64(0, 5, descriptor)
+	artifact = build(64, LittleEndian, descriptor, []byte("hello\x00"))
+	artifact.Image.Relocations = []Relocation{{
+		Address: 0x1010, Value: 0x1100, HasValue: true, State: RelocStateResolved,
+	}}
+	if value, err := model.Decode(artifact, 0x1000); err != nil || value != "hello" {
+		t.Fatalf("relocated CFString decode = %q, %v", value, err)
+	}
+	// Chained fixups resolve into PointerFixups instead of code relocations.
+	makeDescriptor64(0, 5, descriptor)
+	artifact = build(64, LittleEndian, descriptor, []byte("hello\x00"))
+	artifact.Image.PointerFixups = map[uint64]uint64{0x1010: 0x1100}
+	if value, err := model.Decode(artifact, 0x1000); err != nil || value != "hello" {
+		t.Fatalf("fixup CFString decode = %q, %v", value, err)
+	}
+	makeDescriptor64(0, 5, descriptor)
+	artifact = build(64, LittleEndian, descriptor, []byte("hello\x00"))
+	if _, err := model.Decode(artifact, 0x1000); err == nil {
+		t.Fatal("zero CFString pointer accepted")
+	}
+	makeDescriptor64(0x1100, 0, descriptor)
+	artifact = build(64, LittleEndian, descriptor, []byte("\x00"))
+	if value, err := model.Decode(artifact, 0x1000); err != nil || value != "" {
+		t.Fatalf("empty CFString decode = %q, %v", value, err)
+	}
+	makeDescriptor64(0x1100, maxStringBytes+1, descriptor)
+	artifact = build(64, LittleEndian, descriptor, []byte("hello\x00"))
+	if _, err := model.Decode(artifact, 0x1000); err == nil {
+		t.Fatal("oversized CFString length accepted")
+	}
+	makeDescriptor64(0x1100, 2, descriptor)
+	artifact = build(64, LittleEndian, descriptor, []byte{0xff, 0xfe, 0})
+	strict := Strings{Layout: StringLayoutCFStringOrNul, Encoding: StringEncodingUTF8, ValidateUTF8: true}
+	if _, err := strict.Decode(artifact, 0x1000); err == nil {
+		t.Fatal("strict Objective-C model accepted invalid UTF-8")
+	}
+	// Unicode constant strings store flags 0x7d0 and count UTF-16 code units.
+	utf16Data := make([]byte, 0x40)
+	utf16Order := testByteOrder(LittleEndian)
+	utf16Order.PutUint64(utf16Data[0:8], 0)
+	utf16Order.PutUint64(utf16Data[8:16], 0x7d0)
+	utf16Order.PutUint64(utf16Data[16:24], 0x1100)
+	utf16Order.PutUint64(utf16Data[24:32], 3)
+	artifact = build(64, LittleEndian, utf16Data, []byte{'A', 0, 'd', 0, 'd', 0, ' ', 0, 'C', 0, 0, 0})
+	if value, err := model.Decode(artifact, 0x1000); err != nil || value != "Add" {
+		t.Fatalf("UTF-16 CFString decode = %q, %v", value, err)
+	}
+	// 32-bit descriptor: isa, flags, pointer, length, each one word.
+	order := testByteOrder(LittleEndian)
+	descriptor32 := make([]byte, 0x40)
+	order.PutUint32(descriptor32[0:4], 0)
+	order.PutUint32(descriptor32[4:8], 0x7c8)
+	order.PutUint32(descriptor32[8:12], 0x1100)
+	order.PutUint32(descriptor32[12:16], 5)
+	artifact = build(32, LittleEndian, descriptor32, []byte("hello\x00"))
+	if value, err := model.Decode(artifact, 0x1000); err != nil || value != "hello" {
+		t.Fatalf("32-bit CFString decode = %q, %v", value, err)
+	}
+}

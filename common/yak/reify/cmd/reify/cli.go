@@ -174,7 +174,7 @@ func newCLIApp(env *commandEnv) *cli.App {
 				cli.BoolFlag{Name: "no-structs", Usage: "Skip aggregate recovery and keep the streaming path"},
 				cli.BoolFlag{Name: "c", Usage: "Print only recovered C declarations"},
 				cli.IntFlag{Name: "min-fields", Value: 2, Usage: "Smallest recovered field count"},
-				cli.StringFlag{Name: "language", Usage: "Source language hint: c, cpp, golang or rust"},
+				cli.StringFlag{Name: "language", Usage: "Source language hint: c, cpp, golang, rust, objective-c or swift"},
 				cli.BoolFlag{Name: "summary", Usage: "Lift the whole input but print only the scope, counts and diagnostics"},
 				formatFlag(),
 				cli.StringFlag{Name: "store", Usage: "Use a persistent project store; lift one function and cache its layers"},
