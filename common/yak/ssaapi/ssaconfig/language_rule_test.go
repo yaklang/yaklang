@@ -7,7 +7,7 @@ import (
 )
 
 func TestValidateRuleLanguage(t *testing.T) {
-	sourceOnly := []string{"dockerfile", "kubernetes", "ruby", "solidity", "swift", "terraform"}
+	sourceOnly := []string{"dockerfile", "kubernetes", "ruby", "solidity", "terraform"}
 	for _, name := range sourceOnly {
 		t.Run(name+"/source", func(t *testing.T) {
 			got, err := ValidateRuleLanguage(name, true)

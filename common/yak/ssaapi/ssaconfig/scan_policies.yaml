@@ -191,6 +191,9 @@ custom_rule_groups:
         - name: "objective-c"
           display_name: "Objective-C"
           canonical_name: "objective-c"
+        - name: "swift"
+          display_name: "Swift"
+          canonical_name: "swift"
 
     - id: "language-library"
       category: "语言库"
