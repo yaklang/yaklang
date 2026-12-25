@@ -314,6 +314,9 @@ func buildTLSRetryCandidates(
 			config.TraceInfo.AddTLSRetryTip("TLS 版本不兼容，未尝试 TLS1.2 only；当前全局 TLS 版本配置不允许 TLS1.2")
 			return
 		}
+		if tlsConfig.MinVersion == gmtls.VersionTLS12 && tlsConfig.MaxVersion == gmtls.VersionTLS12 {
+			return
+		}
 		add(tlsRetryCandidate{
 			name:       "tls12-only",
 			reason:     "retry with TLS1.2 only",
@@ -321,8 +324,6 @@ func buildTLSRetryCandidates(
 			suggestion: suggestion,
 			sni:        sni,
 			nextProtos: cloneStringSlice(config.TLSNextProto),
-			spec:       clientHelloSpec,
-			profile:    clientHelloProfile,
 			config: func(c *gmtls.Config) {
 				c.MinVersion = gmtls.VersionTLS12
 				c.MaxVersion = gmtls.VersionTLS12
