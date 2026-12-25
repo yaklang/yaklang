@@ -524,6 +524,7 @@ func normalizeToolResultData(toolResult *aitool.ToolResult, combined, resultText
 	if toolResult == nil {
 		return
 	}
+	preserveDraftEditorCheck(toolResult)
 	// Data is the canonical textual representation after tool completion;
 	// image references live separately. Historical shrink fields must not
 	// bypass the canonical text during Timeline rendering.
