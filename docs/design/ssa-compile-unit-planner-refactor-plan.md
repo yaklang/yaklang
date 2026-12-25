@@ -369,4 +369,7 @@ type UnitPlanner interface {
 - **实施验证记录**（遵循 `AGENTS.md` 缓存与输出目录规范）：
   - `go build -o "$RUN/yak" ./common/yak/cmd/yak.go` 编译通过（2026-12-25）。
   - 14 个语言前端测试包及 `cfamily/cunit` 可通过；能力矩阵、14 语言契约、环与 builder 复用隔离、调度器定向测试通过。
-  - 宿主高负载期间完整 `ssa/...` 与 `ssaapi` 全量测试超时；核心 `./common/yak/ssa` 包单独通过（77.869s），`ssaapi` 全量日志累计 1000 项 PASS 且无 FAIL 后超时。全量复验与 `-race` 待安静负载补跑。
+  - `scripts/ssa-test.sh -count=1 -timeout 5m ./common/yak/ssa/...` 全量通过（103s）。
+  - `scripts/ssa-test.sh -count=1 -timeout 12m ./common/yak/ssaapi` 全量通过（171.348s）；`ssareducer`、`ssaconfig`、`ssatest` 与 8 个语言入口可达性测试通过。
+  - `scripts/ssa-test.sh -race` 定向编译单元、入口可达性与调度测试通过（3.670s，总耗时包含 race 重编译 658s）。
+  - Bash 入口可达性旧回退测试已改为静态依赖裁剪断言，并新增动态 `source` 保留全部单元测试。

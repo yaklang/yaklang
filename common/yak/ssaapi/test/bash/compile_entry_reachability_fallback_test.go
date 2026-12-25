@@ -52,12 +52,10 @@ func bashHasFile(files []string, suffix string) bool {
 	return false
 }
 
-// TestCompileEntryReachabilityBashFallsBackToFullCompile pins the explicit
-// fallback: bash `source` operands are shell-expanded, so the frontend reports
-// an incomplete dependency graph and the engine must keep every unit even when
-// entry files are configured. A regression here would silently drop sourced
-// files.
-func TestCompileEntryReachabilityBashFallsBackToFullCompile(t *testing.T) {
+// TestCompileEntryReachabilityBashUsesStaticSourceGraph verifies the Bash
+// frontend's complete static graph: literal source/operands resolve to project
+// scripts, so entry reachability keeps sourced files and prunes unrelated ones.
+func TestCompileEntryReachabilityBashUsesStaticSourceGraph(t *testing.T) {
 	programs, err := ssaapi.ParseProjectWithFS(bashEntryReachabilityFS(),
 		ssaapi.WithMemory(),
 		ssaapi.WithLanguage(ssaconfig.BASH),
@@ -68,6 +66,25 @@ func TestCompileEntryReachabilityBashFallsBackToFullCompile(t *testing.T) {
 
 	files := bashCompiledFiles(programs)
 	require.True(t, bashHasFile(files, "scripts/main.sh"))
-	require.True(t, bashHasFile(files, "scripts/lib.sh"), "fallback must keep sourced files: %v", files)
-	require.True(t, bashHasFile(files, "scripts/unrelated.sh"), "fallback must keep every unit: %v", files)
+	require.True(t, bashHasFile(files, "scripts/lib.sh"), "static source graph must keep sourced files: %v", files)
+	require.False(t, bashHasFile(files, "scripts/unrelated.sh"), "static source graph must prune unrelated units: %v", files)
+}
+
+func TestCompileEntryReachabilityBashDynamicSourceKeepsAll(t *testing.T) {
+	vf := filesys.NewVirtualFs()
+	vf.AddFile("scripts/main.sh", "source \"$LIB_PATH\"\necho ok\n")
+	vf.AddFile("scripts/lib.sh", "GREETING=hello\n")
+	vf.AddFile("scripts/unrelated.sh", "echo unrelated\n")
+	programs, err := ssaapi.ParseProjectWithFS(vf,
+		ssaapi.WithMemory(),
+		ssaapi.WithLanguage(ssaconfig.BASH),
+		ssaapi.WithFileSystemEntry("scripts/main.sh"),
+	)
+	require.NoError(t, err)
+	require.NotEmpty(t, programs)
+
+	files := bashCompiledFiles(programs)
+	require.True(t, bashHasFile(files, "scripts/main.sh"))
+	require.True(t, bashHasFile(files, "scripts/lib.sh"), "dynamic source fallback must keep every unit: %v", files)
+	require.True(t, bashHasFile(files, "scripts/unrelated.sh"), "dynamic source fallback must keep every unit: %v", files)
 }
