@@ -65,26 +65,35 @@ func (e *ssaEmitter) runReadableEditGroups(bodyText string, groups []readableEdi
 		}
 		for round := 0; round < group.rounds; round++ {
 			var edits []textEdit
-			taken := make([]bool, len(bodyText))
-			for _, collect := range group.collectors {
-				for _, edit := range collect(e, bodyText) {
+			if len(group.collectors) == 1 {
+				for _, edit := range group.collectors[0](e, bodyText) {
 					if edit.start < 0 || edit.end > len(bodyText) || edit.start > edit.end {
 						continue
 					}
-					conflict := false
-					for k := edit.start; k < edit.end; k++ {
-						if taken[k] {
-							conflict = true
-							break
-						}
-					}
-					if conflict {
-						continue
-					}
-					for k := edit.start; k < edit.end; k++ {
-						taken[k] = true
-					}
 					edits = append(edits, edit)
+				}
+			} else {
+				taken := make([]bool, len(bodyText))
+				for _, collect := range group.collectors {
+					for _, edit := range collect(e, bodyText) {
+						if edit.start < 0 || edit.end > len(bodyText) || edit.start > edit.end {
+							continue
+						}
+						conflict := false
+						for k := edit.start; k < edit.end; k++ {
+							if taken[k] {
+								conflict = true
+								break
+							}
+						}
+						if conflict {
+							continue
+						}
+						for k := edit.start; k < edit.end; k++ {
+							taken[k] = true
+						}
+						edits = append(edits, edit)
+					}
 				}
 			}
 			if len(edits) == 0 {
