@@ -21,16 +21,15 @@ type processMonitor struct {
 	statusMu sync.Mutex
 
 	// query execute
-	FailedQuery   atomic.Int64 // query failed
-	SkippedQuery  atomic.Int64 // language not match, skip this rule
-	SuccessQuery  atomic.Int64
-	FinishedQuery atomic.Int64 // total finished queries (success + failed + skip)
-	// PartialQuery counts finished rules whose results were truncated by an
-	// explicit budget (work limit, include limit or rule timeout). A partial
-	// rule still counts as SuccessQuery, so this counter is the only signal that
-	// the scan's result set is incomplete.
-	PartialQuery atomic.Int64
-	RiskCount    atomic.Int64 // total risk found
+	FailedQuery  atomic.Int64 // query failed
+	SkippedQuery atomic.Int64 // language not match, skip this rule
+	SuccessQuery atomic.Int64 // complete rules only
+	// PartialQuery counts finished rules that returned findings from a truncated
+	// or memory-interrupted run. A partial rule is deliberately not counted as
+	// a success, so SuccessQuery always means complete coverage.
+	PartialQuery  atomic.Int64
+	FinishedQuery atomic.Int64 // total finished queries (success + partial + failed + skip)
+	RiskCount     atomic.Int64 // total risk found
 	// query process
 	TotalQuery atomic.Int64
 
@@ -56,8 +55,8 @@ type RuleProcessInfoList struct {
 	FailedQuery   int64              `json:"failed_query"`
 	SkippedQuery  int64              `json:"skipped_query"`
 	SuccessQuery  int64              `json:"success_query"`
-	FinishedQuery int64              `json:"finished_query"`
 	PartialQuery  int64              `json:"partial_query"`
+	FinishedQuery int64              `json:"finished_query"`
 	TotalQuery    int64              `json:"total_query"`
 	RiskCount     int64              `json:"risk_count"`
 	// Compile-scale / source-size fields. Collect and review stages carry
@@ -85,10 +84,12 @@ type RuleProcessInfo struct {
 	Info     string  `json:"info"`
 
 	// running status `json:""`
-	Finished  bool  `json:"finished"`
-	Skipped   bool  `json:"skipped"`
-	Error     error `json:"error"`
-	RiskCount int64 `json:"risk_count"`
+	Finished      bool   `json:"finished"`
+	Skipped       bool   `json:"skipped"`
+	Partial       bool   `json:"partial,omitempty"`
+	PartialReason string `json:"partial_reason,omitempty"`
+	Error         error  `json:"error"`
+	RiskCount     int64  `json:"risk_count"`
 
 	Report bool `json:"-"`
 }
@@ -267,8 +268,8 @@ func (p *processMonitor) snapshotInfoList(withRule bool) *RuleProcessInfoList {
 		FailedQuery:   p.FailedQuery.Load(),
 		SkippedQuery:  p.SkippedQuery.Load(),
 		SuccessQuery:  p.SuccessQuery.Load(),
-		FinishedQuery: p.FinishedQuery.Load(),
 		PartialQuery:  p.PartialQuery.Load(),
+		FinishedQuery: p.FinishedQuery.Load(),
 		TotalQuery:    p.TotalQuery.Load(),
 		RiskCount:     p.RiskCount.Load(),
 	}
@@ -349,6 +350,33 @@ func (p *processMonitor) UpdateRuleSkipped(program, rule, reason string) {
 	p.Status.Set(key, ruleInfo)
 }
 
+// UpdateRulePartial records a rule that finished with usable findings but did
+// not cover its complete input (per-rule budget, truncated include, or memory
+// pressure). It must be paired with markRulePartial, not markRuleSuccess.
+func (p *processMonitor) UpdateRulePartial(program, rule, reason string) {
+	p.statusMu.Lock()
+	defer p.statusMu.Unlock()
+	key := rule + "@" + program
+	ruleInfo, ok := p.Status.Get(key)
+	if !ok {
+		ruleInfo = &RuleProcessInfo{
+			RuleName:    rule,
+			ProgramName: program,
+			StartTime:   time.Now().Unix(),
+		}
+	}
+	now := time.Now().Unix()
+	ruleInfo.UpdateTime = now
+	ruleInfo.Progress = 1
+	ruleInfo.Finished = true
+	ruleInfo.Partial = true
+	ruleInfo.PartialReason = reason
+	ruleInfo.Info = "partial result: " + reason
+	ruleInfo.EndTime = now
+	ruleInfo.Error = nil
+	p.Status.Set(key, ruleInfo)
+}
+
 func (p *processMonitor) UpdateRuleStatus(program, rule string, progress float64, info string) {
 	p.statusMu.Lock()
 	defer p.statusMu.Unlock()
@@ -395,6 +423,24 @@ func (m *scanManager) SetSuccessQuery(num int64) {
 
 func (m *scanManager) GetSuccessQuery() int64 {
 	return m.processMonitor.SuccessQuery.Load()
+}
+
+// 规则返回部分结果（预算/内存保护导致未完整覆盖），不算成功
+func (m *scanManager) markRulePartial(num ...int64) {
+	count := int64(1)
+	if len(num) > 0 {
+		count = num[0]
+	}
+	m.processMonitor.PartialQuery.Add(count)
+	m.AddFinishedQuery(count)
+}
+
+func (m *scanManager) SetPartialQuery(num int64) {
+	m.processMonitor.PartialQuery.Store(num)
+}
+
+func (m *scanManager) GetPartialQuery() int64 {
+	return m.processMonitor.PartialQuery.Load()
 }
 
 // 规则执行失败

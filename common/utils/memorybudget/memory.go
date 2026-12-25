@@ -78,6 +78,89 @@ func Usable() int64 {
 	return UsableFrom(Total())
 }
 
+// WorkingSet reports the best-effort memory currently charged to this
+// process's cgroup v2 group: memory.current minus inactive_file (the
+// immediately reclaimable page cache). It returns 0 when cgroup v2 usage is
+// unavailable, such as on Windows or a v1-only mount; callers must treat 0 as
+// unknown rather than as an empty working set.
+func WorkingSet() int64 {
+	groups, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		return 0
+	}
+	mounts, err := os.Open("/proc/self/mountinfo")
+	if err != nil {
+		return 0
+	}
+	defer mounts.Close()
+	return cgroupWorkingSet(string(groups), cgroupMounts(mounts), os.ReadFile)
+}
+
+func cgroupWorkingSet(groups, mounts string, read func(string) ([]byte, error)) int64 {
+	for _, group := range strings.Split(groups, "\n") {
+		parts := strings.SplitN(group, ":", 3)
+		if len(parts) != 3 || parts[1] != "" {
+			continue
+		}
+		groupPath := strings.TrimSpace(parts[2])
+		if groupPath == "" {
+			continue
+		}
+		for _, mount := range strings.Split(mounts, "\n") {
+			left, right, ok := strings.Cut(mount, " - ")
+			fields, fs := strings.Fields(left), strings.Fields(right)
+			if !ok || len(fields) < 5 || len(fs) < 3 || fs[0] != "cgroup2" {
+				continue
+			}
+			root, mountpoint := unescapeMount(fields[3]), unescapeMount(fields[4])
+			rel, err := filepath.Rel(root, filepath.Clean(groupPath))
+			if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+				continue
+			}
+			dir := filepath.Join(mountpoint, rel)
+			currentBytes, err := read(filepath.Join(dir, "memory.current"))
+			if err != nil {
+				continue
+			}
+			current, err := strconv.ParseInt(strings.TrimSpace(string(currentBytes)), 10, 64)
+			if err != nil || current <= 0 {
+				continue
+			}
+			reclaimable := int64(0)
+			if statBytes, err := read(filepath.Join(dir, "memory.stat")); err == nil {
+				stat := parseMemoryStat(statBytes)
+				if v, ok := stat["inactive_file"]; ok {
+					reclaimable = v
+				} else {
+					reclaimable = stat["file"]
+				}
+			}
+			working := current - reclaimable
+			if working < 0 {
+				working = 0
+			}
+			return working
+		}
+	}
+	return 0
+}
+
+func parseMemoryStat(data []byte) map[string]int64 {
+	out := make(map[string]int64)
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			continue
+		}
+		v, err := strconv.ParseInt(fields[1], 10, 64)
+		if err != nil {
+			continue
+		}
+		out[fields[0]] = v
+	}
+	return out
+}
+
 // Available reports the memory the OS can hand to this process without
 // swapping, as the kernel reports it. It returns 0 when the platform does not
 // expose the metric; callers must treat 0 as unknown, not as exhaustion.

@@ -771,6 +771,7 @@ func mergeStageInfo(scale, rules *RuleProcessInfoList) *RuleProcessInfoList {
 		out.FinishedQuery = rules.FinishedQuery
 		out.FailedQuery = rules.FailedQuery
 		out.SuccessQuery = rules.SuccessQuery
+		out.PartialQuery = rules.PartialQuery
 		out.SkippedQuery = rules.SkippedQuery
 	}
 	if rules.RiskCount > 0 {
