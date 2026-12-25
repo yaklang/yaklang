@@ -311,6 +311,13 @@ func deleteProgramCodeOnly(db *gorm.DB, program string) error {
 		deleteOptionalProgramRows(db, TableIrMemObjects, "program_name = ?", program),
 		deleteOptionalProgramRows(db, TableIrMemOps, "program_name = ?", program),
 		deleteOptionalProgramRows(db, TableIrAliasEdges, "program_name = ?", program),
+		// Migration leaves the v1 memory-fact tables untouched, so an upgraded
+		// shared store can still hold rows for this program. Clear them on
+		// explicit delete/recompile; a failure keeps the program catalog row so
+		// cleanup can be retried instead of orphaning the rows forever.
+		deleteOptionalProgramRows(db, TableIrMemObjectsV1, "program_name = ?", program),
+		deleteOptionalProgramRows(db, TableIrMemOpsV1, "program_name = ?", program),
+		deleteOptionalProgramRows(db, TableIrAliasEdgesV1, "program_name = ?", program),
 		deleteProgramRows(db, TableIrIndices, "program_name = ?", program),
 		deleteProgramRows(db, TableIrNamePool, "program_name = ?", program),
 		deleteProgramRows(db, TableIrSources, "program_name = ?", program),

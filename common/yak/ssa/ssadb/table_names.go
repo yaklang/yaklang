@@ -25,6 +25,13 @@ const (
 	TableIrMemOps     = "ir_mem_ops_v2"
 	TableIrAliasEdges = "ir_alias_edges_v2"
 
+	// Legacy v1 memory-fact tables. Startup migration leaves them untouched,
+	// but explicit program deletion still clears their rows for that program so
+	// an upgraded store does not keep stale facts or their disk space forever.
+	TableIrMemObjectsV1 = "ir_mem_objects_v1"
+	TableIrMemOpsV1     = "ir_mem_ops_v1"
+	TableIrAliasEdgesV1 = "ir_alias_edges_v1"
+
 	TableAuditResults = "audit_results"
 	TableAuditNodes   = "audit_nodes"
 	TableAuditEdges   = "audit_edges"

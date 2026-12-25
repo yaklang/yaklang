@@ -19,8 +19,16 @@ func TestFinalizeStagedProgramCheckedReplacesTarget(t *testing.T) {
 	seedProgramDeleteRow(t, db, TableAuditResults, "program_name", "replace-target")
 	seedProgramDeleteRow(t, db, schema.TableSSARisks, "program_name", "replace-target")
 	seedProgramDeleteRow(t, db, schema.TableSyntaxFlowScanTask, "programs", "replace-target")
+	for _, table := range []string{TableIrMemObjectsV1, TableIrMemOpsV1, TableIrAliasEdgesV1} {
+		require.NoError(t, db.Exec(`CREATE TABLE "`+table+`" (program_name TEXT)`).Error, table)
+		seedProgramDeleteRow(t, db, table, "program_name", "replace-target")
+	}
 
 	require.NoError(t, FinalizeStagedProgramChecked(db, "replace-staged", "replace-target", true))
+
+	for _, table := range []string{TableIrMemObjectsV1, TableIrMemOpsV1, TableIrAliasEdgesV1} {
+		require.Zero(t, countProgramDeleteRows(t, db, table, "program_name", "replace-target"), table)
+	}
 
 	require.Equal(t, 1, countProgramDeleteRows(t, db, TableIrPrograms, "program_name", "replace-target"))
 	require.Zero(t, countProgramDeleteRows(t, db, TableIrPrograms, "program_name", "replace-staged"))
