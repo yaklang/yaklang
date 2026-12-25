@@ -196,6 +196,12 @@ func AutoMigrateChecked(db *gorm.DB, key uint8) error {
 // instead of reporting success and failing later inside an unrelated write.
 var ErrRequiredSchemaPatch = errors.New("required schema patch failed")
 
+// ErrSchemaVersionTooNew marks a store written by a newer build. Opening it
+// with an older build would either downgrade its recorded version or replay
+// old migrations against a schema this build does not know, so the version
+// gate refuses it before any AutoMigrate or patch runs.
+var ErrSchemaVersionTooNew = errors.New("database schema version is newer than this build supports")
+
 // RegisterDatabasePatch registers a patch that cannot fail. Failures are
 // reported with RegisterDatabasePatchChecked instead.
 func RegisterDatabasePatch(key uint8, patch func(db *gorm.DB)) {
@@ -276,7 +282,8 @@ func RegisterDatabaseSchemaVersion(key uint8, version DatabaseSchemaVersion) {
 
 // SchemaVersionSatisfied reports whether the store already holds the current
 // schema version. A key without a gate is never satisfied, so its store keeps
-// migrating on every open.
+// migrating on every open. A store from a newer build is an error rather than
+// an outdated schema: migrating it would downgrade the recorded version.
 func SchemaVersionSatisfied(db *gorm.DB, key uint8) (bool, error) {
 	version, ok := databaseSchemaVersions[key]
 	if !ok || db == nil {
@@ -285,6 +292,10 @@ func SchemaVersionSatisfied(db *gorm.DB, key uint8) (bool, error) {
 	stored, err := version.Read(db)
 	if err != nil {
 		return false, err
+	}
+	if stored > version.Current {
+		return false, fmt.Errorf("%w: store version %d, build version %d",
+			ErrSchemaVersionTooNew, stored, version.Current)
 	}
 	return stored == version.Current, nil
 }

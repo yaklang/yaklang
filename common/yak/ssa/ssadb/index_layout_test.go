@@ -117,9 +117,9 @@ func TestMemFactV2TablesDoNotCollideWithLegacyV1(t *testing.T) {
 	db := setupA2LoaderDB(t)
 	require.NoError(t, db.AutoMigrate(&IrMemObject{}, &IrMemOp{}, &IrAliasEdge{}).Error)
 	legacy := []struct{ table, index string }{
-		{"ir_mem_objects_v1", "ux_ir_mem_objects_prog_obj"},
-		{"ir_mem_ops_v1", "ux_ir_mem_ops_prog_site_ord"},
-		{"ir_alias_edges_v1", "ux_ir_alias_edges_prog_edge"},
+		{TableIrMemObjectsV1, "ux_ir_mem_objects_prog_obj"},
+		{TableIrMemOpsV1, "ux_ir_mem_ops_prog_site_ord"},
+		{TableIrAliasEdgesV1, "ux_ir_alias_edges_prog_edge"},
 	}
 	for _, item := range legacy {
 		require.NoError(t, db.Exec("CREATE TABLE "+item.table+" (id INTEGER PRIMARY KEY)").Error)
