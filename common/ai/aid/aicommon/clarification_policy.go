@@ -46,6 +46,14 @@ func (c *Config) ClarificationUsage(taskID string) (count, limit int64) {
 	return c.clarificationCounts[clarificationBudget{taskID: taskID}], limit
 }
 
+// ClarificationRoleAllowed reports whether this runtime role/phase permits user
+// interaction at all, independent of whether the per-task new-question budget
+// has already been consumed.
+func (c *Config) ClarificationRoleAllowed() bool {
+	allowed, _, _ := c.clarificationPolicyValues()
+	return allowed
+}
+
 func (c *Config) checkClarificationLocked(budget clarificationBudget, blocking, allowed, canBlock bool, limit int64) error {
 	if !allowed {
 		return fmt.Errorf("user clarification is disabled for this runtime or planning phase; report missing information to the parent if this is a worker")

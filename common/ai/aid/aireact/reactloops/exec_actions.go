@@ -341,6 +341,8 @@ func (r *ReActLoop) execOneCall(
 	result.appliedTodoDelta = appliedTodoDelta
 	if IsSubAgentControlAction(actionName) {
 		r.subAgentControlIterations++
+	} else if IsClarificationControlAction(actionName) {
+		r.clarificationCtrlIterations++
 	} else if actionName == nativeAdjustTodolistActionName {
 		result.countsEffectiveIteration = appliedTodoDelta != nil && appliedTodoDelta.HasChanges()
 	} else {
@@ -349,6 +351,15 @@ func (r *ReActLoop) execOneCall(
 	if handler.AsyncMode || actionName == schema.AI_REACT_LOOP_ACTION_REQUIRE_AI_BLUEPRINT ||
 		actionName == schema.AI_REACT_LOOP_ACTION_REQUEST_PLAN || actionName == schema.AI_REACT_LOOP_ACTION_REQUEST_PLAN_EXECUTION {
 		if reason := r.SubAgentFinishBlockReason(); reason != "" {
+			op.Feedback(reason)
+			op.Continue()
+			emitLoopActionEvent(eventSink, call, "rejected", reason)
+			result.skipPostIteration = true
+			return result
+		}
+	}
+	if handler.AsyncMode {
+		if reason := r.ClarificationFinishBlockReason(); reason != "" {
 			op.Feedback(reason)
 			op.Continue()
 			emitLoopActionEvent(eventSink, call, "rejected", reason)
@@ -435,6 +446,11 @@ func (r *ReActLoop) execOneCall(
 		result = r.recoverActionExecutionFailure(op, call, iteration, err)
 		return result
 	}
+	if err := r.recordClarificationControl(actionName, op, appliedTodoDelta); err != nil {
+		emitLoopActionEvent(eventSink, call, "failed", err.Error())
+		result = r.recoverActionExecutionFailure(op, call, iteration, err)
+		return result
+	}
 	if terminated, opErr := op.IsTerminated(); terminated {
 		if opErr != nil {
 			if !errors.Is(opErr, context.Canceled) &&
@@ -447,7 +463,7 @@ func (r *ReActLoop) execOneCall(
 			emitLoopActionEvent(eventSink, call, "failed", opErr.Error())
 			return result
 		}
-		if reason := r.admitSubAgentExit(op); reason != "" {
+		if reason := r.admitLoopExit(op); reason != "" {
 			op.Feedback(reason)
 			op.Continue()
 			emitLoopActionEvent(eventSink, call, "rejected", reason)

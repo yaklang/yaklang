@@ -34,6 +34,7 @@ type uiQuestion struct {
 	answer     string
 	receipt    *questionReceipt
 	submission *interaction.Submission
+	manager    *ClarificationManager
 }
 
 type clarificationResult struct {
@@ -74,13 +75,19 @@ type UISession struct {
 	mu        sync.Mutex
 	client    UIClientCapabilities
 	questions map[string]*uiQuestion
+	tasks     map[string]*ClarificationManager
 	receipts  map[string]questionReceipt
 	restored  bool
 	artifacts map[string]*UIArtifact
 }
 
 func newUISession() *UISession {
-	return &UISession{questions: map[string]*uiQuestion{}, receipts: map[string]questionReceipt{}, artifacts: map[string]*UIArtifact{}}
+	return &UISession{
+		questions: map[string]*uiQuestion{},
+		tasks:     map[string]*ClarificationManager{},
+		receipts:  map[string]questionReceipt{},
+		artifacts: map[string]*UIArtifact{},
+	}
 }
 
 func (c *Config) UISession() *UISession {
@@ -235,7 +242,7 @@ func (c *Config) RequestClarification(ctx context.Context, taskID string, questi
 	}
 	if !blocking {
 		return map[string]any{"status": "accepted", "requestId": result.requestID,
-			"instruction": "This call does not wait for an answer. Continue independent work now. An answer may arrive later as an ordinary user message. Do not poll, repeat the question, or idle waiting."}, nil
+			"instruction": "Question sent asynchronously without blocking this call. Continue independent work now and do NOT repeat this question in prose. Before finishing the task, if this question is still pending, use manage_clarification to wait for the user's answer, resolve it if you found the answer yourself, or defer it to a follow-up turn."}, nil
 	}
 	return map[string]any{"status": result.state, "answer": result.answer}, nil
 }
@@ -314,11 +321,17 @@ func (c *Config) requestClarification(ctx context.Context, taskID string, reques
 		return clarificationResult{}, fmt.Errorf("three questions are already pending; continue independent work instead of asking again")
 	}
 	s.questions[request.ID] = q
+	if !blocking && taskID != "" {
+		q.manager = s.tasks[taskID]
+	}
 	if err := c.emitQuestion(q); err != nil {
 		delete(s.questions, request.ID)
 		c.releaseClarification(budget)
 		s.mu.Unlock()
 		return clarificationResult{}, err
+	}
+	if q.manager != nil {
+		q.manager.registerLocked(q)
 	}
 	if request.Deadline > 0 {
 		q.timer = time.AfterFunc(time.Until(time.UnixMilli(request.Deadline)), func() {
@@ -367,6 +380,9 @@ func (c *Config) cancelPendingClarifications() error {
 		}
 		if err := c.emitQuestion(q); err != nil && firstErr == nil {
 			firstErr = err
+		}
+		if q.manager != nil {
+			q.manager.notifyStateChangeLocked(q)
 		}
 	}
 	return firstErr
@@ -420,6 +436,9 @@ func (c *Config) UpdateQuestion(id, operation string) error {
 	if q.Request.State != "pending" && q.done != nil {
 		close(q.done)
 		q.done = nil
+	}
+	if q.manager != nil {
+		q.manager.notifyStateChangeLocked(q)
 	}
 	return nil
 }
@@ -532,7 +551,7 @@ func (c *Config) AcceptQuestionAnswer(event *ypb.AIInputEvent, deliver func(stri
 		*q = next
 	} else if text != "" {
 		origin := q.origin
-		if q.ctx == nil || q.ctx.Err() != nil {
+		if q.ctx == nil || q.ctx.Err() != nil || (q.manager != nil && !q.manager.canSteerQuestionLocked(q.Request.ID)) {
 			origin = nil
 		}
 		taskID, err := deliver(text, q.Request.TaskID, origin)
@@ -547,6 +566,13 @@ func (c *Config) AcceptQuestionAnswer(event *ypb.AIInputEvent, deliver func(stri
 			return err
 		}
 		q.Request.State = "submitted"
+		if q.manager != nil {
+			if origin != nil && taskID == "" {
+				q.manager.onSteeredAnswerLocked(q)
+			} else {
+				q.manager.notifyStateChangeLocked(q)
+			}
+		}
 	} else {
 		q.Request.State = "skipped"
 	}
@@ -569,6 +595,9 @@ func (c *Config) AcceptQuestionAnswer(event *ypb.AIInputEvent, deliver func(stri
 	if q.done != nil {
 		close(q.done)
 		q.done = nil
+	}
+	if q.manager != nil && q.Request.State != "submitted" {
+		q.manager.notifyStateChangeLocked(q)
 	}
 	c.EmitSyncJSON("ui_receipt", "ui_receipt", map[string]any{"id": receipt.ID, "ok": true}, event.SyncID)
 	return nil
