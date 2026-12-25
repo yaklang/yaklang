@@ -20,7 +20,6 @@ package mitm
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha1"
@@ -42,8 +41,6 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 
 	"github.com/yaklang/yaklang/common/log"
-
-	"golang.org/x/sync/singleflight"
 )
 
 // MaxSerialNumber is the upper boundary that is used to create unique serial
@@ -70,13 +67,8 @@ type Config struct {
 	certmu sync.RWMutex
 	certs  map[string]*tls.Certificate
 
-	// CVE-2026-114015 malformed-leaf trick state (mirrors mitmproxy --boringfail).
-	boringFail       bool
-	boringKey        *ecdsa.PrivateKey
-	boringCerts      map[string]*tls.Certificate
-	boringFetchChain GenuineChainFetcher
-	boringFlight     singleflight.Group
-	boringMu         sync.Mutex
+	// CVE-2026-114015 malformed-leaf trick state (see boringfail.go).
+	boring boringFailState
 
 	obsoleteConfig *ObsoleteTLSConfig
 }
@@ -412,8 +404,8 @@ func (c *Config) cert(ctx context.Context, hostname string) (*tls.Certificate, e
 // followed by the genuine upstream certificate chain is served; otherwise the
 // regular MITM CA leaf is minted.
 func (c *Config) certWithPort(ctx context.Context, hostname string, port int) (*tls.Certificate, error) {
-	if c.boringFailEnabled() {
-		cert, err := c.boringCert(ctx, hostname, port)
+	if c.boring.isEnabled() {
+		cert, err := c.boring.certificate(ctx, hostname, port)
 		if err == nil && cert != nil {
 			return cert, nil
 		}

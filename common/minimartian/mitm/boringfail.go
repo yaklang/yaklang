@@ -31,6 +31,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yaklang/yaklang/common/gmsm/gmtls"
@@ -38,6 +39,7 @@ import (
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/netx"
 	"github.com/yaklang/yaklang/common/utils"
+	"golang.org/x/sync/singleflight"
 )
 
 // BoringFailDefaultPort is used when the target port is unknown.
@@ -247,33 +249,43 @@ func FetchGenuineCertificateChain(host string, port int, timeout time.Duration) 
 	return chain, nil
 }
 
+// boringFailState groups all CVE-2026-114015 malformed-leaf state so Config's
+// main certificate management fields stay together. The zero value is disabled
+// and safe to use.
+type boringFailState struct {
+	mu         sync.Mutex
+	enabled    bool
+	key        *ecdsa.PrivateKey
+	certs      map[string]*tls.Certificate
+	fetchChain GenuineChainFetcher
+	flight     singleflight.Group
+}
+
 // SetBoringFail enables the CVE-2026-114015 malformed-leaf certificate trick
 // for inbound (client facing) TLS handshakes. This intentionally breaks
 // certificate validation for non-vulnerable clients and does not affect
 // HTTP/3.
 func (c *Config) SetBoringFail(enabled bool) {
-	c.boringMu.Lock()
-	c.boringFail = enabled
-	c.boringMu.Unlock()
+	c.boring.mu.Lock()
+	c.boring.enabled = enabled
+	c.boring.mu.Unlock()
 }
 
 // SetGenuineChainFetcher overrides how the genuine upstream certificate chain
 // is fetched when boringfail is enabled.
 func (c *Config) SetGenuineChainFetcher(fetcher GenuineChainFetcher) {
-	c.boringMu.Lock()
-	c.boringFetchChain = fetcher
-	c.boringMu.Unlock()
+	c.boring.mu.Lock()
+	c.boring.fetchChain = fetcher
+	c.boring.mu.Unlock()
 }
 
-func (c *Config) boringFailEnabled() bool {
-	c.boringMu.Lock()
-	defer c.boringMu.Unlock()
-	return c.boringFail
+func (s *boringFailState) isEnabled() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.enabled
 }
 
-// boringCert returns the cached malformed-leaf + genuine-chain certificate for
-// host:port. Failed hosts are negatively cached, matching mitmproxy's addon.
-func (c *Config) boringCert(ctx context.Context, host string, port int) (*tls.Certificate, error) {
+func (s *boringFailState) certificate(ctx context.Context, host string, port int) (*tls.Certificate, error) {
 	host = NormalizeBoringFailHost(host)
 	if host == "" {
 		return nil, errors.New("empty host name")
@@ -284,9 +296,9 @@ func (c *Config) boringCert(ctx context.Context, host string, port int) (*tls.Ce
 	cacheKey := host + ":" + strconv.Itoa(port)
 
 	lookup := func() (*tls.Certificate, bool) {
-		c.boringMu.Lock()
-		defer c.boringMu.Unlock()
-		cert, ok := c.boringCerts[cacheKey]
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		cert, ok := s.certs[cacheKey]
 		return cert, ok
 	}
 	cachedResult := func(cert *tls.Certificate) (*tls.Certificate, error) {
@@ -308,41 +320,41 @@ func (c *Config) boringCert(ctx context.Context, host string, port int) (*tls.Ce
 
 	// A slow host must not block certificate minting for other hosts, so build
 	// concurrently per host:port and share only the in-flight result.
-	flight := c.boringFlight.DoChan(cacheKey, func() (interface{}, error) {
+	flight := s.flight.DoChan(cacheKey, func() (interface{}, error) {
 		if cert, ok := lookup(); ok {
 			return cachedResult(cert)
 		}
-		c.boringMu.Lock()
-		key := c.boringKey
-		fetcher := c.boringFetchChain
-		c.boringMu.Unlock()
+		s.mu.Lock()
+		key := s.key
+		fetcher := s.fetchChain
+		s.mu.Unlock()
 		if key == nil {
 			generated, err := GenerateBoringFailAttackerKey()
 			if err != nil {
 				return nil, err
 			}
-			c.boringMu.Lock()
-			if c.boringKey == nil {
-				c.boringKey = generated
+			s.mu.Lock()
+			if s.key == nil {
+				s.key = generated
 			}
-			key = c.boringKey
-			c.boringMu.Unlock()
+			key = s.key
+			s.mu.Unlock()
 		}
 
 		cert, err := buildBoringFailCert(host, port, key, fetcher)
 
-		c.boringMu.Lock()
-		if c.boringCerts == nil {
-			c.boringCerts = make(map[string]*tls.Certificate)
+		s.mu.Lock()
+		if s.certs == nil {
+			s.certs = make(map[string]*tls.Certificate)
 		}
 		if err != nil {
-			c.boringCerts[cacheKey] = nil
-			c.boringMu.Unlock()
+			s.certs[cacheKey] = nil
+			s.mu.Unlock()
 			log.Warnf("mitm: CVE-2026-114015 setup failed for %s: %v", cacheKey, err)
 			return nil, err
 		}
-		c.boringCerts[cacheKey] = cert
-		c.boringMu.Unlock()
+		s.certs[cacheKey] = cert
+		s.mu.Unlock()
 		return cert, nil
 	})
 

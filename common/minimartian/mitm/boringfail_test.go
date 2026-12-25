@@ -192,7 +192,7 @@ func TestBoringFailCertBuildAndCache(t *testing.T) {
 	if cert.Leaf != nil {
 		t.Fatalf("Leaf must stay nil so Go does not parse the malformed leaf")
 	}
-	if cert.PrivateKey != mc.boringKey {
+	if cert.PrivateKey != mc.boring.key {
 		t.Fatalf("certificate must be signed with the cached attacker key")
 	}
 
@@ -225,9 +225,9 @@ func TestBoringFailNegativeCacheFallsBackToMitmCA(t *testing.T) {
 	}
 
 	// Failed hosts are negatively cached.
-	mc.boringMu.Lock()
-	entry, ok := mc.boringCerts["127.0.0.1:1"]
-	mc.boringMu.Unlock()
+	mc.boring.mu.Lock()
+	entry, ok := mc.boring.certs["127.0.0.1:1"]
+	mc.boring.mu.Unlock()
 	if !ok || entry != nil {
 		t.Fatalf("expected negative cache entry for failed host, ok=%v entry=%v", ok, entry)
 	}
