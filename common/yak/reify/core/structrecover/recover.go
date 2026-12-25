@@ -366,6 +366,10 @@ type recovery struct {
 	// the identity the method views use.
 	classScopes  map[string]string
 	classScanned bool
+	// zendProvenanceCache memoizes the program-wide name scan; layouts call
+	// the check once per candidate view.
+	zendProvenanceChecked bool
+	zendProvenance        bool
 	// ctorScopes marks the mangled scopes that own a constructor or
 	// destructor. Such a scope is a class, so its arg0 is this; a scope
 	// without one is a namespace whose free function takes the object
@@ -3521,13 +3525,19 @@ func (r *recovery) hasFileinfoProvenance() bool {
 }
 
 func (r *recovery) hasZendProvenance() bool {
+	if r.zendProvenanceChecked {
+		return r.zendProvenance
+	}
+	r.zendProvenanceChecked = true
 	if strings.EqualFold(r.options.Language, "php") {
+		r.zendProvenance = true
 		return true
 	}
-	return r.hasProgramFuncMatching(func(name string) bool {
+	r.zendProvenance = r.hasProgramFuncMatching(func(name string) bool {
 		lower := strings.ToLower(name)
 		return strings.Contains(lower, "zend_") || strings.Contains(lower, "php_")
 	})
+	return r.zendProvenance
 }
 
 // normalizeGitCommit fills the known 80-byte struct commit ABI when the
