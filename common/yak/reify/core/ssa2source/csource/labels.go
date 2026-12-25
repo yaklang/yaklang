@@ -2,6 +2,7 @@ package csource
 
 import (
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -724,12 +725,139 @@ type tailChainResult struct {
 	ok    bool
 	start int
 	stmts []string
+	end   string
+}
+
+type tailScope struct {
+	loop      int
+	breakable int
+}
+
+// tailCodeScopes computes the nearest enclosing loop and breakable scopes at
+// each queried byte offset. Braces inside comments/literals in masked are
+// expected to be blank. Compound blocks carry no scope id so a goto in a
+// nested if-block still belongs to the same loop or switch as its target.
+func tailCodeScopes(masked string, queries []int) map[int]tailScope {
+	result := make(map[int]tailScope, len(queries))
+	if len(queries) == 0 {
+		return result
+	}
+	qs := append([]int(nil), queries...)
+	sort.Ints(qs)
+	type frame struct{ loop, breakable int }
+	var stack []frame
+	nextID := 1
+	isIdent := func(c byte) bool {
+		return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+	}
+	wordBefore := func(at int) string {
+		for at >= 0 && (masked[at] == ' ' || masked[at] == '\t' || masked[at] == '\n' || masked[at] == '\r') {
+			at--
+		}
+		if at < 0 || !isIdent(masked[at]) {
+			return ""
+		}
+		end := at + 1
+		for at >= 0 && isIdent(masked[at]) {
+			at--
+		}
+		return masked[at+1 : end]
+	}
+	classify := func(brace int) (bool, bool) {
+		at := brace - 1
+		for at >= 0 && (masked[at] == ' ' || masked[at] == '\t' || masked[at] == '\n' || masked[at] == '\r') {
+			at--
+		}
+		if at < 0 {
+			return false, false
+		}
+		if masked[at] == ')' {
+			depth := 0
+			for i := at; i >= 0; i-- {
+				if masked[i] == ')' {
+					depth++
+				} else if masked[i] == '(' {
+					depth--
+					if depth == 0 {
+						switch wordBefore(i - 1) {
+						case "for", "while":
+							return true, true
+						case "switch":
+							return false, true
+						}
+						return false, false
+					}
+				}
+			}
+			return false, false
+		}
+		w := wordBefore(at)
+		if w == "do" {
+			return true, true
+		}
+		return false, false
+	}
+	qi := 0
+	for pos := 0; pos <= len(masked) && qi < len(qs); pos++ {
+		for qi < len(qs) && qs[qi] <= pos {
+			q := qs[qi]
+			sc := tailScope{}
+			for i := len(stack) - 1; i >= 0; i-- {
+				if stack[i].breakable != 0 {
+					sc.breakable = stack[i].breakable
+					break
+				}
+			}
+			for i := len(stack) - 1; i >= 0; i-- {
+				if stack[i].loop != 0 {
+					sc.loop = stack[i].loop
+					break
+				}
+			}
+			result[q] = sc
+			qi++
+		}
+		if pos == len(masked) {
+			break
+		}
+		switch masked[pos] {
+		case '{':
+			loop, br := classify(pos)
+			f := frame{}
+			if loop || br {
+				f.loop = nextID
+				if !loop {
+					f.loop = 0
+				}
+				if br {
+					f.breakable = nextID
+				} else if loop {
+					f.breakable = nextID
+				}
+				nextID++
+			}
+			stack = append(stack, f)
+		case '}':
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
+			}
+		}
+	}
+	for ; qi < len(qs); qi++ {
+		result[qs[qi]] = tailScope{}
+	}
+	return result
 }
 
 // tailChainGotoEdits resolves forwarding labels until a straight-line tail
-// ending in return. Unlike tailBlockGotoEdits it follows a final goto through
-// another small label block, so cleanup chains collapse in one pass.
+// ending in return, break or continue. Unlike tailBlockGotoEdits it follows a
+// final goto through another small label block, so cleanup chains collapse in
+// one pass.
 func tailChainGotoEdits(body string, maxStmts, maxLen int) []textEdit {
+	return tailChainGotoEditsMasked(body, "", maxStmts, maxLen)
+}
+
+func tailChainGotoEditsMasked(body, masked string, maxStmts, maxLen int) []textEdit {
 	if !strings.Contains(body, "goto L_") {
 		return nil
 	}
@@ -790,6 +918,7 @@ func tailChainGotoEdits(body string, maxStmts, maxLen int) []textEdit {
 					return tailChainResult{}
 				}
 				stmts = append(stmts, child.stmts...)
+				res.end = child.end
 				break
 			}
 			if !tailChainLineStatement(trimmed) {
@@ -797,13 +926,18 @@ func tailChainGotoEdits(body string, maxStmts, maxLen int) []textEdit {
 			}
 			stmts = append(stmts, trimmed)
 			if strings.HasPrefix(trimmed, "return") && strings.HasSuffix(trimmed, ";") {
+				res.end = "return"
+				break
+			}
+			if trimmed == "break;" || trimmed == "continue;" {
+				res.end = trimmed
 				break
 			}
 			if len(stmts) >= maxStmts {
 				return tailChainResult{}
 			}
 		}
-		if len(stmts) == 0 || !strings.HasPrefix(stmts[len(stmts)-1], "return") || len(stmts) > maxStmts {
+		if len(stmts) == 0 || (res.end != "return" && res.end != "break;" && res.end != "continue;") || len(stmts) > maxStmts {
 			return tailChainResult{}
 		}
 		total := 0
@@ -820,10 +954,39 @@ func tailChainGotoEdits(body string, maxStmts, maxLen int) []textEdit {
 	}
 	var edits []textEdit
 	var jump labelJump
+	var scopeByPos map[int]tailScope
+	if strings.Contains(body, "break;") || strings.Contains(body, "continue;") {
+		var queries []int
+		var scan labelJump
+		for scan.next(body) {
+			queries = append(queries, scan.start)
+		}
+		for _, li := range labelPos {
+			queries = append(queries, recs[li].start)
+		}
+		mask := masked
+		if len(mask) != len(body) {
+			mask = maskRenderedC(body, codeSpans(body))
+		}
+		scopeByPos = tailCodeScopes(mask, queries)
+	}
 	for jump.next(body) {
 		res := resolve(jump.name)
 		if !res.ok || res.start <= jump.start {
 			continue
+		}
+		if res.end == "break;" {
+			js := scopeByPos[jump.start]
+			ls := scopeByPos[res.start]
+			if js.breakable == 0 || js.breakable != ls.breakable {
+				continue
+			}
+		} else if res.end == "continue;" {
+			js := scopeByPos[jump.start]
+			ls := scopeByPos[res.start]
+			if js.loop == 0 || js.loop != ls.loop {
+				continue
+			}
 		}
 		inline := ""
 		if len(res.stmts) == 1 && !strings.Contains(res.stmts[0], "{") {

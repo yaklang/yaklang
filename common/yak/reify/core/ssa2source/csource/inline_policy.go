@@ -4,6 +4,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify/core/ssa2source/internal/dominance"
 	"github.com/yaklang/yaklang/common/yak/reify/core/ssamachine"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"sort"
 )
 
 // Bound the expression tree as well as its number of uses.
@@ -184,7 +185,15 @@ func (e *ssaEmitter) tailCallUse(call ssa.Value, uses []liveUse) bool {
 // reader may be the branch itself or one pure operation that the branch then
 // reads: the counter idiom loads, tests and branches.
 func (e *ssaEmitter) planSimpleLoadInlining() {
+	ids := make([]int64, 0, len(e.loadResults))
 	for id, fx := range e.loadResults {
+		if fx != nil && fx.Address != nil {
+			ids = append(ids, id)
+		}
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	for _, id := range ids {
+		fx := e.loadResults[id]
 		if fx == nil || fx.Address == nil {
 			continue
 		}

@@ -91,6 +91,7 @@ type cStructurer struct {
 	rangeStart     int
 	tailCopy       map[int64]bool
 	tailCopyBudget int
+	cloneBudget    int
 }
 
 // Type refinement can change the emitted text and labels, but it cannot
@@ -136,14 +137,15 @@ func (s *cStructurer) emitFunction() {
 
 func newCStructurer(e *ssaEmitter, fn *ssa.Function, rangeStart int) *cStructurer {
 	s := &cStructurer{
-		e:          e,
-		fn:         fn,
-		rpoIdx:     make(map[int64]int, len(fn.Blocks)),
-		ipdomID:    make(map[int64]int64, len(fn.Blocks)),
-		loops:      make(map[int64]*cLoopInfo),
-		usedLabels: make(map[int64]bool),
-		tailCopy:   make(map[int64]bool),
-		rangeStart: rangeStart,
+		e:           e,
+		fn:          fn,
+		rpoIdx:      make(map[int64]int, len(fn.Blocks)),
+		ipdomID:     make(map[int64]int64, len(fn.Blocks)),
+		loops:       make(map[int64]*cLoopInfo),
+		usedLabels:  make(map[int64]bool),
+		tailCopy:    make(map[int64]bool),
+		cloneBudget: 1024,
+		rangeStart:  rangeStart,
 	}
 	if len(fn.Blocks) == 0 {
 		return s
@@ -1242,9 +1244,167 @@ func (s *cStructurer) emitEdgeJumpOrContinue(from, to *ssa.BasicBlock, indent st
 	if s.emitTailCopy(to, indent) {
 		return true
 	}
+	if handled, term := s.emitClonedTail(from, to, indent, stop, loopCtx); handled {
+		return term
+	}
 	s.usedLabels[tid] = true
 	fmt.Fprintf(&s.e.out, "    %sgoto L_%s;\n", indent, sanitize(to.GetName()))
 	return true
+}
+
+type cloneTailEntry struct {
+	blk    *ssa.BasicBlock
+	copies []phiCopy
+}
+
+// planCloneTail builds a short forward linear chain starting at to that ends
+// at a return, the current loop header/follow block, or stop. Cloning such a
+// chain at an edge removes the goto and the intermediate jumps; the caller's
+// cloneBudget keeps code growth bounded.
+func (s *cStructurer) planCloneTail(from, to *ssa.BasicBlock, stop int64, loopCtx *cLoopScope) ([]cloneTailEntry, int, bool) {
+	if from == nil || to == nil || s.cloneBudget <= 0 {
+		return nil, 0, false
+	}
+	if _, okF := s.rpoIdx[from.GetId()]; !okF {
+		return nil, 0, false
+	}
+	const maxCloneSteps = 10
+	var entries []cloneTailEntry
+	seen := map[int64]bool{from.GetId(): true}
+	cost := 0
+	cur := to
+	prevID := from.GetId()
+	pending := []phiCopy(nil)
+	for step := 0; step < maxCloneSteps; step++ {
+		if cur == nil {
+			return nil, 0, false
+		}
+		cid := cur.GetId()
+		if cid == 0 || seen[cid] {
+			return nil, 0, false
+		}
+		ci, ok := s.rpoIdx[cid]
+		if !ok || s.inProgress[ci] || s.loops[cid] != nil || !inLoopScope(loopCtx, ci) {
+			return nil, 0, false
+		}
+		// The entry tail may have several predecessors, but all of them must
+		// stay inside the current loop scope. An external predecessor would
+		// need the shared exit outside the loop; cloning it inside would move
+		// that exit across the loop boundary. Later chain blocks are linear.
+		preds := s.predsIdx[ci]
+		if step == 0 {
+			if len(preds) == 0 {
+				return nil, 0, false
+			}
+			for _, pi := range preds {
+				if pi == s.rpoIdx[from.GetId()] {
+					continue
+				}
+				if loopCtx == nil || !inLoopScope(loopCtx, pi) || s.inProgress[pi] {
+					return nil, 0, false
+				}
+			}
+		} else if len(preds) != 1 || preds[0] != s.rpoIdx[prevID] {
+			return nil, 0, false
+		}
+		cost += len(cur.Insts) + 1
+		if cost > 256 || cost > s.cloneBudget {
+			return nil, 0, false
+		}
+		last := s.lastBlockInst(cur)
+		if last == nil {
+			return nil, 0, false
+		}
+		entries = append(entries, cloneTailEntry{blk: cur, copies: pending})
+		seen[cid] = true
+		switch t := last.(type) {
+		case *ssa.Return:
+			return entries, cost, true
+		case *ssa.Jump:
+			nextID := t.To
+			if nextID == 0 {
+				return nil, 0, false
+			}
+			if stop != 0 && nextID == stop {
+				return entries, cost, true
+			}
+			if loopCtx != nil {
+				if nextID == loopCtx.headerID || (loopCtx.followID != 0 && nextID == loopCtx.followID && loopCtx.switchDepth == 0) {
+					return entries, cost, true
+				}
+			}
+			nextBlk, _ := s.e.getBlock(nextID)
+			if nextBlk == nil {
+				return nil, 0, false
+			}
+			copies, bad := s.collectEdgeCopies(cur, nextBlk)
+			if bad {
+				return nil, 0, false
+			}
+			prevID = cid
+			cur = nextBlk
+			pending = copies
+		default:
+			return nil, 0, false
+		}
+	}
+	return nil, 0, false
+}
+
+func (s *cStructurer) lastBlockInst(blk *ssa.BasicBlock) ssa.Instruction {
+	if blk == nil || len(blk.Insts) == 0 {
+		return nil
+	}
+	inst, ok := s.e.getInst(blk.Insts[len(blk.Insts)-1])
+	if !ok {
+		return nil
+	}
+	return inst
+}
+
+func (s *cStructurer) emitClonedTail(from, to *ssa.BasicBlock, indent string, stop int64, loopCtx *cLoopScope) (bool, bool) {
+	entries, cost, ok := s.planCloneTail(from, to, stop, loopCtx)
+	if !ok || len(entries) == 0 {
+		return false, false
+	}
+	savedBlock := s.e.curBlock
+	defer func() { s.e.curBlock = savedBlock }()
+	for i, entry := range entries {
+		if i > 0 && len(entry.copies) > 0 {
+			s.writePhiCopies(indent, entry.copies)
+		}
+		term, branchExit := s.emitBlockBodyStmts(entry.blk, indent)
+		if branchExit {
+			s.cloneBudget -= cost
+			return true, true
+		}
+		if i < len(entries)-1 {
+			continue
+		}
+		switch t := term.(type) {
+		case *ssa.Return:
+			s.emitReturnStmt(indent, t)
+			s.cloneBudget -= cost
+			return true, true
+		case *ssa.Jump:
+			nextID := t.To
+			if stop != 0 && nextID == stop {
+				s.cloneBudget -= cost
+				return true, false
+			}
+			if loopCtx != nil && nextID == loopCtx.headerID {
+				fmt.Fprintf(&s.e.out, "    %scontinue;\n", indent)
+				s.cloneBudget -= cost
+				return true, true
+			}
+			if loopCtx != nil && loopCtx.followID != 0 && nextID == loopCtx.followID && loopCtx.switchDepth == 0 {
+				fmt.Fprintf(&s.e.out, "    %sbreak;\n", indent)
+				s.cloneBudget -= cost
+				return true, true
+			}
+		}
+	}
+	return false, false
 }
 
 func inLoopScope(loopCtx *cLoopScope, idx int) bool {

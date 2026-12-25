@@ -195,6 +195,8 @@ type Config struct {
 	// DiscardIR releases LowIR function bodies right after SSA conversion so
 	// callers that only query SSA do not retain both IR layers simultaneously.
 	DiscardIR bool
+	// DiscardProgram releases the SSA program after source rendering.
+	DiscardProgram bool
 	// SkipText skips LowIR/SSAIR/source text rendering in Lift and LiftStream.
 	// --summary uses it when the caller only needs counts and diagnostics.
 	SkipText bool
@@ -371,6 +373,11 @@ func WithProgramCache(kind ssa.ProgramCacheKind) Option {
 // WithDiscardIR releases LowIR bodies immediately after SSA conversion.
 func WithDiscardIR() Option {
 	return func(config *Config) { config.DiscardIR = true }
+}
+
+// WithDiscardProgram releases the SSA program after source rendering.
+func WithDiscardProgram() Option {
+	return func(config *Config) { config.DiscardProgram = true }
 }
 
 // WithSkipText skips LowIR, SSAIR and source text rendering. Counts and
@@ -839,6 +846,14 @@ func finishLiftFromParsed(ctx context.Context, artifact *core.Artifact, parsed *
 		result.Diagnostics = append(result.Diagnostics, rendered.Diagnostics...)
 		result.Partial = result.Partial || rendered.Partial
 		result.Functions = sourceFunctions
+		if settings.DiscardProgram {
+			if program.Cache != nil && !program.Cache.IsClosed() {
+				program.Cache.CloseWithoutSave()
+			}
+			_ = program.Close()
+			result.Program = nil
+			program = nil
+		}
 		if settings.Mode == ModeSource {
 			ok = true
 			return nil

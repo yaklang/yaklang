@@ -186,9 +186,12 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 	e.wrapper()
 	bodyText := e.out.String()
 	e.collectFunctionCallReturns()
-	bodyText, e.sourceRanges = simplifyRenderedCWithReadable(bodyText, e.sourceRanges, e.p.bits, e.readableC)
+	if !e.readableC {
+		bodyText, e.sourceRanges = simplifyRenderedCWithReadable(bodyText, e.sourceRanges, e.p.bits, false)
+	}
 	if e.readableC {
 		groups := []readableEditGroup{
+			{rounds: 4, collectors: []readableEditCollector{collectReadableCoreSimplifyEdits}},
 			{rounds: 8, collectors: []readableEditCollector{
 				collectReadableDerefEdits,
 				collectReadableArrayCastEdits,
@@ -6269,7 +6272,15 @@ func (e *ssaEmitter) returnValue(instruction *ssa.Return) {
 			}
 		}
 	} else {
-		e.writeStatement("    return " + assignText(ret, e.exprCType(value), text) + ";")
+		from := e.exprCType(value)
+		if integerCType(ret) && (from == nil || !pointerCType(from)) && validIdentifier(text) {
+			if decl := e.declaredType(text); decl != nil && pointerCType(decl) {
+				from = decl
+			} else if vt := e.valueType(value.GetId()); vt != nil && pointerCType(vt) {
+				from = vt
+			}
+		}
+		e.writeStatement("    return " + assignText(ret, from, text) + ";")
 	}
 }
 
