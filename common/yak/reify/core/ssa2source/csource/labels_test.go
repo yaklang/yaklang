@@ -74,3 +74,16 @@ func TestLabelJumpBoundaries(t *testing.T) {
 		t.Fatalf("extra jump %+v", jump)
 	}
 }
+
+func TestTrailingContinueEdits(t *testing.T) {
+	body := "    while (x) {\n        work();\n        continue;\n    }\n" +
+		"    do {\n        if (y) {\n            continue;\n        }\n        continue;\n    } while (z);\n" +
+		"    while (a) {\n        switch (b) {\n        case 1:\n            continue;\n        }\n    }\n"
+	out := applyTextEdits(body, trailingContinueEdits(body))
+	if strings.Count(out, "continue;") != 2 {
+		t.Fatalf("expected two loop-tail continues removed and two kept:\n%s", out)
+	}
+	if strings.Contains(out, "        continue;\n    }") {
+		t.Fatalf("trailing loop continue was not removed:\n%s", out)
+	}
+}

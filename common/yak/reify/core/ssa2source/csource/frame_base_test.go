@@ -180,8 +180,17 @@ block b2 @ 0x1007
 				if !strings.Contains(text, "observe(p1, p0);") || !strings.Contains(text, "return p1;") || strings.Contains(text, "frame_data") {
 					t.Fatalf("saved argument was not forwarded:\n%s", text)
 				}
-			} else if !strings.Contains(text, " = frame_data.u64[") || strings.Contains(text, "observe(p1, p0);") {
-				t.Fatalf("expected a fresh load after %s:\n%s", tc.name, text)
+			} else {
+				fresh := false
+				for _, line := range strings.Split(text, "\n") {
+					if strings.Contains(line, " = frame_data.u64[") ||
+						(strings.Contains(line, "observe(p1,") && strings.Contains(line, "frame_data.u64[")) {
+						fresh = true
+					}
+				}
+				if !fresh || strings.Contains(text, "observe(p1, p0);") {
+					t.Fatalf("expected a fresh load after %s:\n%s", tc.name, text)
+				}
 			}
 			if !strings.Contains(text, " = p1;") || !strings.Contains(text, "modify(") {
 				t.Fatalf("lost intervening effects:\n%s", text)

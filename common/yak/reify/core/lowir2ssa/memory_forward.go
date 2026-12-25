@@ -53,18 +53,30 @@ func (c *converter) hasOverlappingWrite(desc addrDesc, key string) bool {
 	}
 	// Check if any tracked write in the dataflow or current block overlaps desc.
 	if c.memDF != nil {
-		for _, effs := range c.memDF.BlockEffects {
-			for _, eff := range effs {
-				switch eff.Kind {
-				case memEffStore, memEffVecStore:
-					if addrIntervalsAlias(eff.Desc, desc) != aliasNo {
+		if ix := c.memDF.EffectIndex; ix != nil {
+			if ix.hasBulkOrBarrier {
+				return true
+			}
+			if ix.hasCall && (desc.Space != addrSpaceFrame || c.frameAddressEscapes) {
+				return true
+			}
+			if ix.overlapsStore(desc) {
+				return true
+			}
+		} else {
+			for _, effs := range c.memDF.BlockEffects {
+				for _, eff := range effs {
+					switch eff.Kind {
+					case memEffStore, memEffVecStore:
+						if addrIntervalsAlias(eff.Desc, desc) != aliasNo {
+							return true
+						}
+					case memEffBulkWrite, memEffBarrier:
 						return true
-					}
-				case memEffBulkWrite, memEffBarrier:
-					return true
-				case memEffCall:
-					if desc.Space != addrSpaceFrame || c.frameAddressEscapes {
-						return true
+					case memEffCall:
+						if desc.Space != addrSpaceFrame || c.frameAddressEscapes {
+							return true
+						}
 					}
 				}
 			}
@@ -276,6 +288,9 @@ func (c *converter) hasOverlappingStackArgWrite(desc addrDesc, key string) bool 
 		return false
 	}
 	if c.memDF != nil {
+		if ix := c.memDF.EffectIndex; ix != nil {
+			return ix.exactFrameStore(desc)
+		}
 		for _, effs := range c.memDF.BlockEffects {
 			for _, eff := range effs {
 				switch eff.Kind {

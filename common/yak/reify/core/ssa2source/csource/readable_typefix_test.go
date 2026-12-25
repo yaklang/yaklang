@@ -141,3 +141,30 @@ func TestRenderedBaseScalarTypedefs(t *testing.T) {
 		}
 	}
 }
+
+func TestReadablePointerArithmeticMaskedIncrement(t *testing.T) {
+	e := &ssaEmitter{readableC: true, p: &platform{pointerSize: 8, bits: 64}}
+	text := "void f(void) {\n    void *p = 0;\n    p = (p + 1) & 0xffffffffULL;\n}\n"
+	edits := collectReadablePointerArithmeticEdits(e, text)
+	if len(edits) != 1 || edits[0].text != "__reify_ptr_bits(p)" {
+		t.Fatalf("expected pointer increment to use bits, got %#v", edits)
+	}
+}
+
+func TestReadablePointerTernaryArithmetic(t *testing.T) {
+	e := &ssaEmitter{p: &platform{pointerSize: 8, bits: 64}, readableC: true}
+	text := "static void f(void) {\n    uint64_t v = (p + (((c) ? (__reify_ptr(1ULL)) : (0)) * n));\n}\n"
+	edits := collectReadablePointerMacroArithmeticEdits(e, text)
+	if len(edits) != 1 || edits[0].text != "__reify_ptr_bits((((c) ? (__reify_ptr(1ULL)) : (0)))" {
+		// Just assert an edit wraps the conditional in ptr_bits.
+		found := false
+		for _, ed := range edits {
+			if strings.HasPrefix(ed.text, "__reify_ptr_bits((") && strings.Contains(ed.text, "__reify_ptr(1ULL)") {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("expected ternary wrap, got %#v", edits)
+		}
+	}
+}

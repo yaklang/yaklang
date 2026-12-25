@@ -595,3 +595,83 @@ func invertGotoBranchEdits(body string) []textEdit {
 	}
 	return edits
 }
+
+// trailingContinueEdits removes a continue that is the last statement of a
+// loop body. It is redundant before the closing brace and costs a source line.
+func trailingContinueEdits(body string) []textEdit {
+	if !strings.Contains(body, "continue;") {
+		return nil
+	}
+	spans := codeSpans(body)
+	if len(spans) == 0 {
+		return nil
+	}
+	masked := maskRenderedC(body, spans)
+	lineStart := 0
+	var lineStarts, lineEnds []int
+	for i := 0; i < len(body); i++ {
+		if body[i] == '\n' {
+			lineStarts = append(lineStarts, lineStart)
+			lineEnds = append(lineEnds, i+1)
+			lineStart = i + 1
+		}
+	}
+	if lineStart < len(body) {
+		lineStarts = append(lineStarts, lineStart)
+		lineEnds = append(lineEnds, len(body))
+	}
+	type braceKind uint8
+	const (
+		braceOther braceKind = iota
+		braceLoop
+	)
+	var stack []braceKind
+	var edits []textEdit
+	prevCodeLine := -1
+	lineKind := func(prefix string) braceKind {
+		s := strings.TrimSpace(prefix)
+		for _, kw := range []string{"while ", "while(", "for ", "for(", "do"} {
+			if s == "do" || strings.HasPrefix(s, kw) {
+				return braceLoop
+			}
+		}
+		return braceOther
+	}
+	for li := range lineStarts {
+		ls, le := lineStarts[li], lineEnds[li]
+		lineMasked := masked[ls:le]
+		trimmed := strings.TrimSpace(lineMasked)
+		if trimmed == "" {
+			continue
+		}
+		// Find closing braces first in order of appearance while tracking the
+		// last opening-brace prefix on this line.
+		segStart := 0
+		closedLoop := false
+		for i := 0; i < len(lineMasked); i++ {
+			switch lineMasked[i] {
+			case '{':
+				kind := lineKind(lineMasked[segStart:i])
+				stack = append(stack, kind)
+				segStart = i + 1
+			case '}':
+				if len(stack) > 0 {
+					kind := stack[len(stack)-1]
+					stack = stack[:len(stack)-1]
+					if kind == braceLoop {
+						closedLoop = true
+					}
+				}
+				segStart = i + 1
+			}
+		}
+		if closedLoop && prevCodeLine >= 0 && strings.HasPrefix(trimmed, "}") {
+			ps, pe := lineStarts[prevCodeLine], lineEnds[prevCodeLine]
+			if strings.TrimSpace(masked[ps:pe]) == "continue;" {
+				edits = append(edits, textEdit{start: ps, end: pe})
+			}
+		}
+		prevCodeLine = li
+	}
+	return edits
+}

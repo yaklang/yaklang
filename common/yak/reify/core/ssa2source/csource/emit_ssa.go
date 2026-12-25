@@ -185,6 +185,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 	}
 	e.wrapper()
 	bodyText := e.out.String()
+	e.collectFunctionCallReturns()
 	bodyText, e.sourceRanges = simplifyRenderedCWithReadable(bodyText, e.sourceRanges, e.p.bits, e.readableC)
 	if e.readableC {
 		for pass := 0; pass < 8; pass++ {
@@ -230,6 +231,13 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
 		}
 		for pass := 0; pass < 2; pass++ {
+			edits := collectReadableVoidPointerMemberEdits(e, bodyText)
+			if len(edits) == 0 {
+				break
+			}
+			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
+		}
+		for pass := 0; pass < 2; pass++ {
 			edits := collectReadableFpBitOperandEdits(e, bodyText)
 			if len(edits) == 0 {
 				break
@@ -245,6 +253,27 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 		}
 		for pass := 0; pass < 2; pass++ {
 			edits := collectReadablePointerConversionEdits(e, bodyText)
+			if len(edits) == 0 {
+				break
+			}
+			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
+		}
+		for pass := 0; pass < 2; pass++ {
+			edits := collectReadablePointerCastArithmeticEdits(e, bodyText)
+			if len(edits) == 0 {
+				break
+			}
+			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
+		}
+		for pass := 0; pass < 2; pass++ {
+			edits := collectReadableRawStorePointerEdits(e, bodyText)
+			if len(edits) == 0 {
+				break
+			}
+			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
+		}
+		for pass := 0; pass < 2; pass++ {
+			edits := collectReadablePointerCallOperandEdits(e, bodyText)
 			if len(edits) == 0 {
 				break
 			}
@@ -272,6 +301,13 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
 		}
 		for pass := 0; pass < 2; pass++ {
+			edits := collectReadableSubscriptPointerDerefEdits(e, bodyText)
+			if len(edits) == 0 {
+				break
+			}
+			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
+		}
+		for pass := 0; pass < 2; pass++ {
 			edits := collectReadableCallArgumentEdits(e, bodyText)
 			if len(edits) == 0 {
 				break
@@ -294,6 +330,20 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 		}
 		for pass := 0; pass < 2; pass++ {
 			edits := collectReadablePointerMacroArithmeticEdits(e, bodyText)
+			if len(edits) == 0 {
+				break
+			}
+			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
+		}
+		for pass := 0; pass < 2; pass++ {
+			edits := collectReadablePointerMemberAssignmentEdits(e, bodyText)
+			if len(edits) == 0 {
+				break
+			}
+			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
+		}
+		for pass := 0; pass < 2; pass++ {
+			edits := collectReadableUnionSyntaxEdits(bodyText)
 			if len(edits) == 0 {
 				break
 			}
@@ -457,6 +507,7 @@ type ssaEmitter struct {
 	hasVec128               bool
 	usedVecHelpers          map[string]bool
 	readableStructPtrMacros map[string]string
+	inReturn                bool
 
 	fn             *ssa.Function
 	dfn            *Function
@@ -1092,6 +1143,18 @@ func (e *ssaEmitter) header() {
 	e.out.WriteString("#include <stdint.h>\n")
 	e.out.WriteString("#include <stdio.h>\n")
 	used := e.usedExternNames()
+	for _, name := range []string{"_Znwm", "_Znwj", "_Znam", "_Znaj"} {
+		if used[name] {
+			used["malloc"] = true
+			break
+		}
+	}
+	for _, name := range []string{"_ZdlPv", "_ZdlPvm", "_ZdlPvj", "_ZdaPv", "_ZdaPvm", "_ZdaPvj"} {
+		if used[name] {
+			used["free"] = true
+			break
+		}
+	}
 	for _, use := range headerUses {
 		if !use.functions {
 			continue
@@ -2257,7 +2320,7 @@ func (e *ssaEmitter) collectCallSignatures() {
 					continue
 				}
 				call, ok := ssa.ToCall(value)
-				if !ok || call == nil || strings.Contains(call.GetVerboseName(), "variadic") {
+				if !ok || call == nil {
 					continue
 				}
 				callee, ok := call.GetValueById(call.Method)
@@ -2265,7 +2328,23 @@ func (e *ssaEmitter) collectCallSignatures() {
 					continue
 				}
 				name := callee.GetName()
-				if name == "" || isInternalReifyHelper(name) || e.selected[name] || e.knownExtern(name) {
+				if name == "" || isInternalReifyHelper(name) {
+					continue
+				}
+				if rt := e.cType(call.GetType()); rt != nil && rt.Kind == TypeFloat {
+					if e.callReturns == nil {
+						e.callReturns = make(map[string]*CType)
+					}
+					e.callReturns[name] = rt
+					emitted := e.emittedName(name)
+					if !validIdentifier(emitted) {
+						emitted = sanitize(emitted)
+					}
+					if emitted != "" && emitted != name {
+						e.callReturns[emitted] = rt
+					}
+				}
+				if strings.Contains(call.GetVerboseName(), "variadic") || e.selected[name] || e.knownExtern(name) {
 					continue
 				}
 				definition, _ := symbol.Lookup(name)
@@ -2313,6 +2392,55 @@ func (e *ssaEmitter) collectCallSignatures() {
 		}
 		return true
 	})
+}
+
+// collectFunctionCallReturns records float return types observed on calls in
+// the selected functions. Some synthetic wrapper functions are not reachable
+// through program.Funcs, so the body emitter still needs this table for the
+// readable float-bit pass and for prototypes emitted after the body.
+func (e *ssaEmitter) collectFunctionCallReturns() {
+	for _, function := range e.functions {
+		if function == nil {
+			continue
+		}
+		for _, blockID := range function.Blocks {
+			block, ok := function.GetBasicBlockByID(blockID)
+			if !ok || block == nil {
+				continue
+			}
+			for _, id := range block.Insts {
+				value, ok := function.GetValueById(id)
+				if !ok || value == nil {
+					continue
+				}
+				call, ok := ssa.ToCall(value)
+				if !ok || call == nil {
+					continue
+				}
+				callee, ok := call.GetValueById(call.Method)
+				if !ok || callee == nil {
+					continue
+				}
+				name := callee.GetName()
+				if name == "" {
+					continue
+				}
+				if rt := e.cType(call.GetType()); rt != nil && rt.Kind == TypeFloat {
+					if e.callReturns == nil {
+						e.callReturns = make(map[string]*CType)
+					}
+					e.callReturns[name] = rt
+					emitted := e.emittedName(name)
+					if !validIdentifier(emitted) {
+						emitted = sanitize(emitted)
+					}
+					if emitted != "" && emitted != name {
+						e.callReturns[emitted] = rt
+					}
+				}
+			}
+		}
+	}
 }
 
 // mergeCallParams joins two observations of one callee prototype. A differing
@@ -3667,6 +3795,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.collectBodyCopySites()
 	frameOrigins := e.stripDeadPhiCopies(rangeStart)
 	e.editBody(rangeStart, directJoinReturnEdits(e.body.String()))
+	e.editBody(rangeStart, trailingContinueEdits(e.body.String()))
 	e.editBody(rangeStart, tailReturnEdits(e.body.String()))
 	e.stripFallthroughGotos(rangeStart)
 	e.stripUnusedLabels(rangeStart)
@@ -6173,25 +6302,36 @@ func selfCastText(text, name string) bool {
 	}
 }
 
+func (e *ssaEmitter) implicitReturnValue() string {
+	ret, _, _ := e.signature(e.fn)
+	if ret != nil && ret.Kind == TypeVec128 {
+		return "__reify_v128_zero()"
+	}
+	return "0"
+}
+
 func (e *ssaEmitter) returnValue(instruction *ssa.Return) {
+	savedInReturn := e.inReturn
+	e.inReturn = true
+	defer func() { e.inReturn = savedInReturn }()
 	if e.signatureReturnVoid() {
 		e.out.WriteString("    return;\n")
 		return
 	}
+	ret, _, _ := e.signature(e.fn)
 	if len(instruction.Results) == 0 {
 		if e.signatureReturnVoid() {
 			e.out.WriteString("    return;\n")
 		} else {
-			e.out.WriteString("    return 0;\n")
+			e.out.WriteString("    return " + e.implicitReturnValue() + ";\n")
 		}
 		return
 	}
 	value, ok := e.fn.GetValueById(instruction.Results[0])
 	if !ok || value == nil {
-		e.out.WriteString("    return 0;\n")
+		e.out.WriteString("    return " + e.implicitReturnValue() + ";\n")
 		return
 	}
-	ret, _, _ := e.signature(e.fn)
 	text := e.assignmentText(value, ret)
 	if e.isVec128Value(value) {
 		if ret.Kind == TypeFloat {
@@ -7472,7 +7612,7 @@ func (e *ssaEmitter) emitExternalCall(rawName string, args []string, argTypes []
 	}
 	args = e.codeOnlyCallArgs(args)
 	callText := fmt.Sprintf("%s(%s)", name, strings.Join(args, ", "))
-	if (isVoidExtern(base) || isVoidExtern(name) || (description != nil && description.Return != nil && description.Return.Kind == TypeVoid)) && !(callID != 0 && e.bareCalls[callID]) {
+	if (isVoidExtern(base) || isVoidExtern(name) || (description != nil && description.Return != nil && description.Return.Kind == TypeVoid)) && (e.inReturn || !(callID != 0 && e.bareCalls[callID])) {
 		return fmt.Sprintf("((void)(%s), 0)", callText)
 	}
 	return callText
@@ -7652,7 +7792,7 @@ func (e *ssaEmitter) indirectCall(call *ssa.Call, callee ssa.Value, args []strin
 				}
 			}
 			text := fmt.Sprintf("%s(%s)", rendered, strings.Join(callArgs, ", "))
-			if isVoidExtern(debugName(rendered)) && !e.bareCalls[call.GetId()] {
+			if (isVoidExtern(rendered) || isVoidExtern(debugName(rendered))) && (e.inReturn || !e.bareCalls[call.GetId()]) {
 				return fmt.Sprintf("((void)(%s), 0)", text)
 			}
 			return text
@@ -10698,6 +10838,12 @@ func (e *ssaEmitter) analyzeRawCompute(value ssa.Value, id int64, depth int) (re
 				height = ch + 1
 				depthHit = dh
 				slot := e.finishAnalyze(effect.Address, rawSlot)
+				if e.inlineLoads[value.GetId()] && slot.local == nil {
+					if text := e.valueOrExprText(value); text != "" {
+						return addressInfo{raw: text}, cycleMask, maskOverflow, height, depthHit
+					}
+					return addressInfo{failed: true}, cycleMask, maskOverflow, height, depthHit
+				}
 				if e.savedFrameSlot && slot.local == nil && slot.base == "frame" && slot.disp == -e.p.pointerSize {
 					// The saved frame pointer at the top slot is the frame
 					// itself; keeping its -8 displacement shifts every local.

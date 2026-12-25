@@ -1,6 +1,7 @@
 package lowir2ssa
 
 import (
+	"container/heap"
 	"fmt"
 	"math"
 
@@ -578,128 +579,159 @@ func (c *converter) computeStaticFrameOffsets(function core.Function) {
 		return 0, false
 	}
 
-	// Fixed point over RPO blocks (bounded).
-	maxIter := len(function.Blocks)*4 + 16
-	for iter := 0; iter < maxIter; iter++ {
-		changed := false
-		for _, blk := range function.Blocks {
-			var cur frameRegState
-			if blk.ID == entryID {
-				cur = inState[entryID]
-			} else {
-				for _, p := range c.predsOf[blk.ID] {
-					if ps, ok := outState[p]; ok {
-						cur.sp = meet(cur.sp, ps.sp)
-						cur.fp = meet(cur.fp, ps.fp)
-					}
-				}
-				if cur.sp.state == 0 && cur.fp.state == 0 {
-					continue
-				}
-			}
-			for _, inst := range blk.Instructions {
-				switch inst.Kind {
-				case core.OpReadRegister:
-					if len(inst.Operands) > 0 && len(inst.Results) > 0 {
-						canon := c.registerView(inst.Operands[0].Name, inst.Operands[0].Type.Bits).canonical
-						if canon == spCanon {
-							valOff[inst.Results[0].ID] = cur.sp
-						} else if fpCanon != "" && canon == fpCanon {
-							valOff[inst.Results[0].ID] = cur.fp
-						}
-					}
-				case core.OpCopy:
-					if len(inst.Operands) > 0 && len(inst.Results) > 0 && inst.Operands[0].Kind == core.OperandValue {
-						if d, ok := valOff[inst.Operands[0].Value]; ok {
-							valOff[inst.Results[0].ID] = d
-						}
-					}
-				case core.OpOr, core.OpXor:
-					if len(inst.Operands) >= 2 && len(inst.Results) > 0 {
-						a, b := inst.Operands[0], inst.Operands[1]
-						if inst.Kind == core.OpOr && a.Kind == core.OperandValue && b.Kind == core.OperandValue && a.Value == b.Value {
-							if base, okBase := resolveVal(a.Value); okBase {
-								valOff[inst.Results[0].ID] = deltaLat{state: 1, off: base}
-								break
-							}
-						}
-						if a.Kind == core.OperandValue {
-							if base, okBase := resolveVal(a.Value); okBase {
-								if imm, okImm := c.constOperandSigned(b); okImm && imm == 0 {
-									valOff[inst.Results[0].ID] = deltaLat{state: 1, off: base}
-								}
-							}
-						}
-						if b.Kind == core.OperandValue {
-							if base, okBase := resolveVal(b.Value); okBase {
-								if imm, okImm := c.constOperandSigned(a); okImm && imm == 0 {
-									valOff[inst.Results[0].ID] = deltaLat{state: 1, off: base}
-								}
-							}
-						}
-					}
-				case core.OpAdd:
-					if len(inst.Operands) >= 2 && len(inst.Results) > 0 {
-						a, b := inst.Operands[0], inst.Operands[1]
-						if a.Kind == core.OperandValue {
-							if base, okBase := resolveVal(a.Value); okBase {
-								if imm, okImm := c.constOperandSigned(b); okImm {
-									if sum, okSum := addInt64Checked(base, imm); okSum {
-										valOff[inst.Results[0].ID] = deltaLat{state: 1, off: sum}
-									}
-								}
-							}
-						}
-						if b.Kind == core.OperandValue {
-							if base, okBase := resolveVal(b.Value); okBase {
-								if imm, okImm := c.constOperandSigned(a); okImm {
-									if sum, okSum := addInt64Checked(base, imm); okSum {
-										valOff[inst.Results[0].ID] = deltaLat{state: 1, off: sum}
-									}
-								}
-							}
-						}
-					}
-				case core.OpSub:
-					if len(inst.Operands) >= 2 && len(inst.Results) > 0 {
-						a, b := inst.Operands[0], inst.Operands[1]
-						if a.Kind == core.OperandValue {
-							if base, okBase := resolveVal(a.Value); okBase {
-								if imm, okImm := c.constOperandSigned(b); okImm {
-									if diff, okDiff := subInt64Checked(base, imm); okDiff {
-										valOff[inst.Results[0].ID] = deltaLat{state: 1, off: diff}
-									}
-								}
-							}
-						}
-					}
-				case core.OpWriteRegister:
-					if len(inst.Operands) >= 2 {
-						canon := c.registerView(inst.Operands[0].Name, inst.Operands[0].Type.Bits).canonical
-						if canon == spCanon || (fpCanon != "" && canon == fpCanon) {
-							next := deltaLat{state: 2}
-							if inst.Operands[1].Kind == core.OperandValue {
-								if d, ok := valOff[inst.Operands[1].Value]; ok && d.state == 1 {
-									next = d
-								}
-							}
-							if canon == spCanon {
-								cur.sp = next
-							} else {
-								cur.fp = next
-							}
-						}
-					}
+	// RPO-priority worklist fixed point: only recompute blocks whose
+	// predecessor state changed, instead of rescanning every block per round.
+	succs := make(map[core.BlockID][]core.BlockID, len(function.Blocks))
+	for _, blk := range function.Blocks {
+		for _, pred := range c.predsOf[blk.ID] {
+			succs[pred] = append(succs[pred], blk.ID)
+		}
+	}
+	rank := make(map[core.BlockID]int, len(function.Blocks))
+	for i, id := range reversePostorder(entryID, succs) {
+		rank[id] = i
+	}
+	for i, blk := range function.Blocks {
+		if _, ok := rank[blk.ID]; !ok {
+			rank[blk.ID] = len(rank) + i
+		}
+	}
+	work := &rpoBlockQueue{rank: rank}
+	heap.Init(work)
+	heap.Push(work, entryID)
+	inQueue := map[core.BlockID]bool{entryID: true}
+	maxPops := (len(function.Blocks)*4 + 16) * (len(function.Blocks) + 1)
+	pops := 0
+	blocksByID := make(map[core.BlockID]core.Block, len(function.Blocks))
+	for _, blk := range function.Blocks {
+		blocksByID[blk.ID] = blk
+	}
+	for work.Len() > 0 && pops < maxPops {
+		bid := heap.Pop(work).(core.BlockID)
+		inQueue[bid] = false
+		pops++
+		blk, ok := blocksByID[bid]
+		if !ok {
+			continue
+		}
+		var cur frameRegState
+		if bid == entryID {
+			cur = inState[entryID]
+		} else {
+			for _, p := range c.predsOf[blk.ID] {
+				if ps, ok := outState[p]; ok {
+					cur.sp = meet(cur.sp, ps.sp)
+					cur.fp = meet(cur.fp, ps.fp)
 				}
 			}
-			prev, existed := outState[blk.ID]
-			if !existed || prev != cur {
-				outState[blk.ID] = cur
-				changed = true
+			if cur.sp.state == 0 && cur.fp.state == 0 {
+				continue
 			}
 		}
-		if !changed {
-			break
+		for _, inst := range blk.Instructions {
+			switch inst.Kind {
+			case core.OpReadRegister:
+				if len(inst.Operands) > 0 && len(inst.Results) > 0 {
+					canon := c.registerView(inst.Operands[0].Name, inst.Operands[0].Type.Bits).canonical
+					if canon == spCanon {
+						valOff[inst.Results[0].ID] = cur.sp
+					} else if fpCanon != "" && canon == fpCanon {
+						valOff[inst.Results[0].ID] = cur.fp
+					}
+				}
+			case core.OpCopy:
+				if len(inst.Operands) > 0 && len(inst.Results) > 0 && inst.Operands[0].Kind == core.OperandValue {
+					if d, ok := valOff[inst.Operands[0].Value]; ok {
+						valOff[inst.Results[0].ID] = d
+					}
+				}
+			case core.OpOr, core.OpXor:
+				if len(inst.Operands) >= 2 && len(inst.Results) > 0 {
+					a, b := inst.Operands[0], inst.Operands[1]
+					if inst.Kind == core.OpOr && a.Kind == core.OperandValue && b.Kind == core.OperandValue && a.Value == b.Value {
+						if base, okBase := resolveVal(a.Value); okBase {
+							valOff[inst.Results[0].ID] = deltaLat{state: 1, off: base}
+							break
+						}
+					}
+					if a.Kind == core.OperandValue {
+						if base, okBase := resolveVal(a.Value); okBase {
+							if imm, okImm := c.constOperandSigned(b); okImm && imm == 0 {
+								valOff[inst.Results[0].ID] = deltaLat{state: 1, off: base}
+							}
+						}
+					}
+					if b.Kind == core.OperandValue {
+						if base, okBase := resolveVal(b.Value); okBase {
+							if imm, okImm := c.constOperandSigned(a); okImm && imm == 0 {
+								valOff[inst.Results[0].ID] = deltaLat{state: 1, off: base}
+							}
+						}
+					}
+				}
+			case core.OpAdd:
+				if len(inst.Operands) >= 2 && len(inst.Results) > 0 {
+					a, b := inst.Operands[0], inst.Operands[1]
+					if a.Kind == core.OperandValue {
+						if base, okBase := resolveVal(a.Value); okBase {
+							if imm, okImm := c.constOperandSigned(b); okImm {
+								if sum, okSum := addInt64Checked(base, imm); okSum {
+									valOff[inst.Results[0].ID] = deltaLat{state: 1, off: sum}
+								}
+							}
+						}
+					}
+					if b.Kind == core.OperandValue {
+						if base, okBase := resolveVal(b.Value); okBase {
+							if imm, okImm := c.constOperandSigned(a); okImm {
+								if sum, okSum := addInt64Checked(base, imm); okSum {
+									valOff[inst.Results[0].ID] = deltaLat{state: 1, off: sum}
+								}
+							}
+						}
+					}
+				}
+			case core.OpSub:
+				if len(inst.Operands) >= 2 && len(inst.Results) > 0 {
+					a, b := inst.Operands[0], inst.Operands[1]
+					if a.Kind == core.OperandValue {
+						if base, okBase := resolveVal(a.Value); okBase {
+							if imm, okImm := c.constOperandSigned(b); okImm {
+								if diff, okDiff := subInt64Checked(base, imm); okDiff {
+									valOff[inst.Results[0].ID] = deltaLat{state: 1, off: diff}
+								}
+							}
+						}
+					}
+				}
+			case core.OpWriteRegister:
+				if len(inst.Operands) >= 2 {
+					canon := c.registerView(inst.Operands[0].Name, inst.Operands[0].Type.Bits).canonical
+					if canon == spCanon || (fpCanon != "" && canon == fpCanon) {
+						next := deltaLat{state: 2}
+						if inst.Operands[1].Kind == core.OperandValue {
+							if d, ok := valOff[inst.Operands[1].Value]; ok && d.state == 1 {
+								next = d
+							}
+						}
+						if canon == spCanon {
+							cur.sp = next
+						} else {
+							cur.fp = next
+						}
+					}
+				}
+			}
+		}
+		prev, existed := outState[blk.ID]
+		if !existed || prev != cur {
+			outState[blk.ID] = cur
+			for _, next := range succs[blk.ID] {
+				if !inQueue[next] {
+					inQueue[next] = true
+					heap.Push(work, next)
+				}
+			}
 		}
 	}
 

@@ -69,7 +69,7 @@ func collectReadableDerefEdits(e *ssaEmitter, text string) []textEdit {
 		closed := 0
 		for closed < opens {
 			r := q
-			for r < len(masked) && (masked[r] == ' ' || masked[r] == '\t' || masked[r] == '\n') {
+			for r < len(masked) && (masked[r] == ' ' || masked[r] == '\t' || masked[r] == '\n' || masked[r] == '\r') {
 				r++
 			}
 			if r >= len(masked) || masked[r] != ')' {
@@ -84,12 +84,12 @@ func collectReadableDerefEdits(e *ssaEmitter, text string) []textEdit {
 		}
 		op := q
 		if outerOK {
-			for op < len(masked) && (masked[op] == ' ' || masked[op] == '\t') {
+			for op < len(masked) && (masked[op] == ' ' || masked[op] == '\t' || masked[op] == '\n' || masked[op] == '\r') {
 				op++
 			}
 		} else {
 			op = derefEnd
-			for op < len(masked) && (masked[op] == ' ' || masked[op] == '\t') {
+			for op < len(masked) && (masked[op] == ' ' || masked[op] == '\t' || masked[op] == '\n' || masked[op] == '\r') {
 				op++
 			}
 		}

@@ -41,7 +41,7 @@ func collectReadableArrayCastEdits(e *ssaEmitter, text string) []textEdit {
 			continue
 		}
 		next := bracketEnd + 1
-		for next < len(masked) && (masked[next] == ' ' || masked[next] == '\t') {
+		for next < len(masked) && (masked[next] == ' ' || masked[next] == '\t' || masked[next] == '\n' || masked[next] == '\r') {
 			next++
 		}
 		if next < len(masked) && (masked[next] == '[' || masked[next] == '.' ||
@@ -66,13 +66,13 @@ func collectReadableArrayCastEdits(e *ssaEmitter, text string) []textEdit {
 			continue
 		}
 		before := i - 1
-		for before >= 0 && (masked[before] == ' ' || masked[before] == '\t') {
+		for before >= 0 && (masked[before] == ' ' || masked[before] == '\t' || masked[before] == '\n' || masked[before] == '\r') {
 			before--
 		}
 		statementStart := before < 0 || masked[before] == '\n' || masked[before] == ';' || masked[before] == '{' || masked[before] == '}'
 		if q < len(masked) && masked[q] == '=' && (q+1 >= len(masked) || masked[q+1] != '=') && statementStart {
 			rhsStart := q + 1
-			for rhsStart < len(masked) && (masked[rhsStart] == ' ' || masked[rhsStart] == '\t') {
+			for rhsStart < len(masked) && (masked[rhsStart] == ' ' || masked[rhsStart] == '\t' || masked[rhsStart] == '\n' || masked[rhsStart] == '\r') {
 				rhsStart++
 			}
 			semi := strings.IndexByte(masked[rhsStart:], ';')

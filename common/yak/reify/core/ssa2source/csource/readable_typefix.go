@@ -205,16 +205,20 @@ func readablePointerLineEdit(e *ssaEmitter, scopes []renderedDeclScope, returns 
 	for lead < len(lineMasked) && (lineMasked[lead] == ' ' || lineMasked[lead] == '\t') {
 		lead++
 	}
+	if lead < len(lineMasked) && lineMasked[lead] == '{' {
+		lead++
+		for lead < len(lineMasked) && (lineMasked[lead] == ' ' || lineMasked[lead] == '\t') {
+			lead++
+		}
+	}
 	if lead >= len(lineMasked) {
 		return textEdit{}, false
 	}
-	semi := strings.LastIndexByte(lineMasked, ';')
-	if semi < lead {
+	semiRel := strings.IndexByte(lineMasked[lead:], ';')
+	if semiRel < 0 {
 		return textEdit{}, false
 	}
-	if strings.TrimSpace(lineMasked[semi+1:]) != "" {
-		return textEdit{}, false
-	}
+	semi := lead + semiRel
 	if strings.HasPrefix(lineMasked[lead:], "return") &&
 		(lead+6 == len(lineMasked) || !isIdentByte(lineMasked[lead+6])) {
 		exprStart := lead + 6
@@ -331,6 +335,9 @@ func readablePointerAssignmentNeedsVoidCast(e *ssaEmitter, scopes []renderedDecl
 	if strings.HasPrefix(expr, "\"") {
 		return target.typeTag != "char"
 	}
+	if strings.Contains(expr, "->field_") || strings.Contains(expr, ".field_") {
+		return true
+	}
 	if strings.HasPrefix(expr, "__reify_ptr_struct_") {
 		name := target.typeTag
 		if strings.HasPrefix(name, "struct ") {
@@ -344,6 +351,12 @@ func readablePointerAssignmentNeedsVoidCast(e *ssaEmitter, scopes []renderedDecl
 			return false
 		}
 		return info.typeTag != target.typeTag
+	}
+	if leadEnd := leadingIdentEnd(expr); leadEnd > 0 {
+		ident := expr[:leadEnd]
+		if info, found := lookupRenderedDecl(scopes, pos, ident, e.declNameTypes); found && info.pointer && info.typeTag != "" && info.typeTag != "void" {
+			return info.typeTag != target.typeTag
+		}
 	}
 	for _, suffix := range []string{"_char_ptr", "_u8_ptr", "_i8_ptr"} {
 		if strings.HasSuffix(expr, suffix) {
@@ -436,6 +449,65 @@ func parseRenderedFunctionReturns(text, masked string) map[string]renderedDeclIn
 	return result
 }
 
+func readableTopLevelAddSubIndex(s string) int {
+	depth := 0
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == '\\' {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			quote = c
+			continue
+		}
+		switch c {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth > 0 {
+				depth--
+			}
+		}
+		if depth != 0 || (c != '+' && c != '-') {
+			continue
+		}
+		if i == 0 {
+			continue
+		}
+		if i+1 < len(s) && s[i+1] == c {
+			i++
+			continue
+		}
+		if c == '-' && i+1 < len(s) && s[i+1] == '>' {
+			continue
+		}
+		prev := i - 1
+		for prev >= 0 && (s[prev] == ' ' || s[prev] == '\t' || s[prev] == '\n') {
+			prev--
+		}
+		if prev < 0 {
+			continue
+		}
+		pc := s[prev]
+		if strings.ContainsRune("(,?:=<>!~&|^*/%+-", rune(pc)) {
+			continue
+		}
+		if i+1 < len(s) && s[i+1] == '=' {
+			continue
+		}
+		return i
+	}
+	return -1
+}
+
 func readablePointerLikeExpr(e *ssaEmitter, scopes []renderedDeclScope, returns map[string]renderedDeclInfo, pos int, expr string) bool {
 	s := strings.TrimSpace(expr)
 	for strings.HasPrefix(s, "(") && matchingParen(s, 0) == len(s)-1 {
@@ -449,6 +521,11 @@ func readablePointerLikeExpr(e *ssaEmitter, scopes []renderedDeclScope, returns 
 	}
 	if strings.HasPrefix(s, "\"") {
 		return true
+	}
+	if op := readableTopLevelAddSubIndex(s); op > 0 {
+		if readablePointerLikeExpr(e, scopes, returns, pos, strings.TrimSpace(s[:op])) {
+			return true
+		}
 	}
 	if q := readableTopLevelTernary(s); q >= 0 {
 		colon := readableTernaryColon(s, q+1)
@@ -752,6 +829,110 @@ func collectReadablePointerMacroArithmeticEdits(e *ssaEmitter, text string) []te
 			i = start + len(name)
 		}
 	}
+	edits = append(edits, collectReadablePointerTernaryArithmeticEdits(text, masked, ptrBits)...)
+	return edits
+}
+
+// collectReadablePointerTernaryArithmeticEdits converts a parenthesized
+// conditional whose result is pointer-typed when it appears as an arithmetic
+// operand. Wrapping the whole conditional keeps both arms compatible instead
+// of leaving one arm void* and the other uint64_t.
+func collectReadablePointerTernaryArithmeticEdits(text, masked, ptrBits string) []textEdit {
+	var edits []textEdit
+	for i := 0; i < len(masked); i++ {
+		if masked[i] != '?' {
+			continue
+		}
+		open := -1
+		depth := 0
+		for j := i - 1; j >= 0; j-- {
+			switch masked[j] {
+			case ')':
+				depth++
+			case '(':
+				if depth > 0 {
+					depth--
+					continue
+				}
+				if close := matchingParen(masked, j); close > i {
+					open = j
+				}
+			}
+			if open >= 0 || depth == 0 && (masked[j] == ';' || masked[j] == '{' || masked[j] == '}') {
+				break
+			}
+		}
+		if open < 0 {
+			continue
+		}
+		if open > 0 {
+			prev := masked[open-1]
+			if isIdentByte(prev) || prev == ')' || prev == ']' {
+				continue
+			}
+		}
+		close := matchingParen(masked, open)
+		if close <= i {
+			continue
+		}
+		// Find a top-level colon inside the parenthesized conditional.
+		colon := -1
+		parenDepth, bracketDepth, braceDepth := 0, 0, 0
+		for j := i + 1; j < close; j++ {
+			switch masked[j] {
+			case '(':
+				parenDepth++
+			case ')':
+				if parenDepth == 0 {
+					break
+				}
+				parenDepth--
+			case '[':
+				bracketDepth++
+			case ']':
+				if bracketDepth > 0 {
+					bracketDepth--
+				}
+			case '{':
+				braceDepth++
+			case '}':
+				if braceDepth > 0 {
+					braceDepth--
+				}
+			case ':':
+				if parenDepth == 0 && bracketDepth == 0 && braceDepth == 0 {
+					colon = j
+				}
+			}
+			if colon >= 0 {
+				break
+			}
+		}
+		if colon < 0 {
+			continue
+		}
+		body := text[open : close+1]
+		if !strings.Contains(body, "__reify_ptr") && !strings.Contains(body, "__reify_byte_ptr") && !strings.Contains(body, "__reify_char_ptr") {
+			continue
+		}
+		prefix := strings.TrimRight(masked[:open], " \t\n\r")
+		if strings.HasSuffix(prefix, ptrBits+"(") || strings.HasSuffix(prefix, "__reify_ptr_bits(") || strings.HasSuffix(prefix, "__reify_ptr_bits32(") {
+			continue
+		}
+		leftOp := false
+		if prev := readablePrevSignificant(masked, open, 0); prev >= 0 {
+			leftOp = readablePointerArithmeticBinaryAt(masked, readableOperatorStart(masked, prev, 0), len(masked))
+		}
+		rightOp := false
+		if next := readableNextSignificant(masked, close+1, len(masked)); next >= 0 {
+			rightOp = readablePointerArithmeticBinaryAt(masked, next, len(masked))
+		}
+		if !leftOp && !rightOp {
+			continue
+		}
+		edits = append(edits, textEdit{start: open, end: close + 1, text: ptrBits + "(" + body + ")"})
+		i = close
+	}
 	return edits
 }
 
@@ -803,11 +984,14 @@ func collectReadablePointerArithmeticEdits(e *ssaEmitter, text string) []textEdi
 			end := pos
 			name := masked[start:end]
 			info, found := scope.decls[name]
-			if !found || !info.pointer || name == "frame" {
+			if !found || !info.pointer {
 				continue
 			}
 			if (start > 0 && (masked[start-1] == '.' || masked[start-1] == '>')) ||
 				readableBitsWrapped(masked, start, end) {
+				continue
+			}
+			if readableUnaryDerefBefore(masked, start, startOff) {
 				continue
 			}
 			next := start
@@ -827,23 +1011,18 @@ func collectReadablePointerArithmeticEdits(e *ssaEmitter, text string) []textEdi
 					continue
 				}
 			}
-			wrap := readableInSubscript(masked, start)
-			if !wrap && opAfter >= 0 && masked[opAfter] != 0 {
-				if readableIntegerOnlyBinaryOp(masked, opAfter, end) {
-					wrap = true
-				} else if (masked[opAfter] == '+' || masked[opAfter] == '-') && !readableArrowAt(masked, opAfter) &&
-					readableArithmeticNeighborIsPointer(masked, scope, opAfter, true, opAfter+1, scope.end) {
-					wrap = true
-				}
+			wrap := false
+			if name != "frame" {
+				wrap = readableInSubscript(masked, start)
+			}
+			if !wrap && opAfter >= 0 && readablePointerArithmeticBinaryAt(masked, opAfter, scope.end) {
+				wrap = readablePointerArithmeticNeedsWrap(masked, scope, opAfter, start, end, false, scope.end, startOff)
 			}
 			if !wrap {
 				if opBefore := readablePrevSignificant(masked, start, startOff); opBefore >= 0 {
 					op := readableOperatorStart(masked, opBefore, startOff)
-					if op >= 0 && op < len(masked) && readableIntegerOnlyBinaryOpAt(masked, op, startOff) {
-						wrap = true
-					} else if op >= 0 && op < len(masked) && (masked[op] == '+' || masked[op] == '-') && !readableArrowAt(masked, op) &&
-						readableArithmeticNeighborIsPointer(masked, scope, op, false, op, startOff) {
-						wrap = true
+					if op >= 0 && op < len(masked) && readablePointerArithmeticBinaryAt(masked, op, scope.end) {
+						wrap = readablePointerArithmeticNeedsWrap(masked, scope, op, start, end, true, scope.end, startOff)
 					}
 				}
 			}
@@ -858,6 +1037,364 @@ func collectReadablePointerArithmeticEdits(e *ssaEmitter, text string) []textEdi
 		}
 	}
 	return edits
+}
+
+func collectReadableSubscriptPointerDerefEdits(e *ssaEmitter, text string) []textEdit {
+	if e == nil || !e.readableC || e.p == nil || (e.p.bits != 64 && e.p.bits != 32) || e.isBigEndian() {
+		return nil
+	}
+	spans := codeSpans(text)
+	if len(spans) == 0 {
+		return nil
+	}
+	masked := maskRenderedC(text, spans)
+	ptrBits := readablePtrBitsMacro(e)
+	var edits []textEdit
+	for i := 0; i < len(masked); i++ {
+		if masked[i] != '[' {
+			continue
+		}
+		close := matchingParenBracket(masked, i)
+		if close <= i+1 {
+			continue
+		}
+		innerStart, innerEnd := i+1, close
+		for innerStart < innerEnd && (masked[innerStart] == ' ' || masked[innerStart] == '\t' || masked[innerStart] == '\n') {
+			innerStart++
+		}
+		for innerEnd > innerStart && (masked[innerEnd-1] == ' ' || masked[innerEnd-1] == '\t' || masked[innerEnd-1] == '\n') {
+			innerEnd--
+		}
+		expr := masked[innerStart:innerEnd]
+		if strings.HasPrefix(expr, "__reify_ptr_bits(") || strings.HasPrefix(expr, "__reify_ptr_bits32(") {
+			continue
+		}
+		wrap := false
+		if strings.HasPrefix(expr, "__reify_ptr(") || strings.HasPrefix(expr, "__reify_char_ptr(") ||
+			strings.HasPrefix(expr, "__reify_byte_ptr(") || strings.HasPrefix(expr, "__reify_ptr_struct_") ||
+			strings.HasPrefix(expr, "__reify_ptr_load(") {
+			wrap = true
+		} else if strings.HasPrefix(expr, "(*") {
+			body := strings.TrimSpace(expr)
+			for strings.HasPrefix(body, "(") && matchingParen(body, 0) == len(body)-1 {
+				body = strings.TrimSpace(body[1 : len(body)-1])
+			}
+			if strings.HasPrefix(body, "*") {
+				operand := strings.TrimSpace(body[1:])
+				if strings.HasPrefix(operand, "(") {
+					if closeType := matchingParen(operand, 0); closeType > 0 {
+						typeText := strings.TrimSpace(operand[1:closeType])
+						if strings.Count(typeText, "*") >= 2 {
+							wrap = true
+						}
+					}
+				}
+			}
+		} else if strings.HasPrefix(expr, "(") {
+			body := strings.TrimSpace(expr)
+			for strings.HasPrefix(body, "(") && matchingParen(body, 0) == len(body)-1 {
+				body = strings.TrimSpace(body[1 : len(body)-1])
+			}
+			if strings.HasPrefix(body, "(") {
+				if closeType := matchingParen(body, 0); closeType > 0 {
+					typeText := strings.TrimSpace(body[1:closeType])
+					if strings.Contains(typeText, "*") {
+						wrap = true
+					}
+				}
+			}
+		}
+		if !wrap {
+			continue
+		}
+		edits = append(edits, textEdit{
+			start: innerStart,
+			end:   innerEnd,
+			text:  ptrBits + "(" + text[innerStart:innerEnd] + ")",
+		})
+	}
+	return edits
+}
+
+func matchingParenBracket(masked string, open int) int {
+	depth := 0
+	for i := open; i < len(masked); i++ {
+		switch masked[i] {
+		case '[':
+			depth++
+		case ']':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func readablePointerArithmeticNeedsWrap(masked string, scope renderedDeclScope, op, varStart, varEnd int, varOnRight bool, limit, floor int) bool {
+	if !readablePointerArithmeticBinaryAt(masked, op, limit) {
+		return false
+	}
+	c := masked[op]
+	if c != '+' && c != '-' {
+		return true
+	}
+	var otherPointer bool
+	if varOnRight {
+		otherPointer = readablePrevOperandIsPointer(masked, op, scope, floor)
+	} else {
+		otherPointer = readableNextOperandIsPointer(masked, op, scope, limit)
+	}
+	if c == '-' {
+		if varOnRight {
+			return true
+		}
+		return otherPointer || readableBinaryResultUsedAsInteger(masked, op, limit, floor)
+	}
+	if otherPointer {
+		return true
+	}
+	return readableBinaryResultUsedAsInteger(masked, op, limit, floor)
+}
+
+func readablePointerTokenIsPointer(masked string, start, end int, scope renderedDeclScope) bool {
+	if start < 0 || end <= start {
+		return false
+	}
+	name := masked[start:end]
+	if name == "frame" || strings.HasPrefix(name, "__reify_ptr") || strings.HasPrefix(name, "__reify_char_ptr") ||
+		strings.HasPrefix(name, "__reify_byte_ptr") || strings.HasPrefix(name, "__reify_ptr_struct_") ||
+		strings.HasPrefix(name, "__reify_ptr_load") {
+		return true
+	}
+	if info, ok := scope.decls[name]; ok {
+		return info.pointer
+	}
+	return false
+}
+
+func readableNextOperandIsPointer(masked string, op int, scope renderedDeclScope, limit int) bool {
+	pos := readableNextSignificant(masked, op+1, limit)
+	if pos < 0 {
+		return false
+	}
+	if masked[pos] == '(' {
+		close := matchingParen(masked, pos)
+		if close <= pos {
+			return false
+		}
+		inner := strings.TrimSpace(masked[pos+1 : close])
+		if strings.Contains(inner, "*") {
+			// A cast to pointer type followed by its operand is pointer-typed.
+			q := readableNextSignificant(masked, close+1, limit)
+			return q >= 0
+		}
+		return readablePointerTokenIsPointer(masked, pos+1, close, scope) || readablePointerExpressionPointer(masked, pos+1, close, scope)
+	}
+	if !isIdentByte(masked[pos]) {
+		return false
+	}
+	start := pos
+	for pos < limit && isIdentByte(masked[pos]) {
+		pos++
+	}
+	if readablePointerTokenIsPointer(masked, start, pos, scope) {
+		return true
+	}
+	// Call through a pointer-returning helper macro or local pointer load.
+	if pos < limit && masked[pos] == '(' {
+		return strings.HasPrefix(masked[start:pos], "__reify_ptr")
+	}
+	return false
+}
+
+func readablePointerExpressionPointer(masked string, start, end int, scope renderedDeclScope) bool {
+	for i := start; i < end; {
+		if !isIdentByte(masked[i]) {
+			i++
+			continue
+		}
+		s := i
+		for i < end && isIdentByte(masked[i]) {
+			i++
+		}
+		if readablePointerTokenIsPointer(masked, s, i, scope) {
+			return true
+		}
+	}
+	return false
+}
+
+func readablePrevOperandIsPointer(masked string, op int, scope renderedDeclScope, floor int) bool {
+	pos := readablePrevSignificant(masked, op, floor)
+	if pos < 0 {
+		return false
+	}
+	if masked[pos] == ')' {
+		open := matchingParenBackward(masked, pos)
+		if open <= 0 {
+			return false
+		}
+		inner := strings.TrimSpace(masked[open+1 : pos])
+		if strings.Contains(inner, "*") {
+			return true
+		}
+		return readablePointerExpressionPointer(masked, open+1, pos, scope)
+	}
+	if !isIdentByte(masked[pos]) {
+		return false
+	}
+	end := pos + 1
+	start := pos
+	for start > floor && isIdentByte(masked[start-1]) {
+		start--
+	}
+	return readablePointerTokenIsPointer(masked, start, end, scope)
+}
+
+func readableIntegerOnlyOperatorAt(masked string, pos int) bool {
+	if pos < 0 || pos >= len(masked) {
+		return false
+	}
+	switch masked[pos] {
+	case '&', '|', '^', '*', '/', '%':
+		return pos+1 >= len(masked) || masked[pos+1] != '='
+	case '<', '>':
+		return pos+1 < len(masked) && masked[pos+1] == masked[pos] && (pos+2 >= len(masked) || masked[pos+2] != '=')
+	}
+	return false
+}
+
+func readableSkipOperandForward(masked string, pos, limit int) int {
+	if pos < 0 || pos >= limit {
+		return pos
+	}
+	// Unary prefixes do not change the operand extent.
+	for pos < limit && strings.ContainsRune("~!-+", rune(masked[pos])) {
+		pos = readableNextSignificant(masked, pos+1, limit)
+		if pos < 0 {
+			return -1
+		}
+	}
+	if masked[pos] == '(' {
+		close := matchingParen(masked, pos)
+		if close > pos {
+			pos = close + 1
+		}
+	} else if isIdentByte(masked[pos]) {
+		for pos < limit && isIdentByte(masked[pos]) {
+			pos++
+		}
+		q := readableNextSignificant(masked, pos, limit)
+		if q >= 0 && masked[q] == '(' {
+			close := matchingParen(masked, q)
+			if close > q {
+				pos = close + 1
+			}
+		}
+	} else {
+		for pos < limit && !isIdentByte(masked[pos]) && !strings.ContainsRune(" \t\n();,)]}&|^*/%+-<>\"'", rune(masked[pos])) {
+			pos++
+		}
+		if pos < limit && (masked[pos] == '\'' || masked[pos] == '"') {
+			pos++
+		}
+	}
+	// Postfix member/index/call chains keep the operand extent.
+	for {
+		q := readableNextSignificant(masked, pos, limit)
+		if q < 0 {
+			return pos
+		}
+		if masked[q] == '[' {
+			close := matchingParenBracket(masked, q)
+			if close > q {
+				pos = close + 1
+				continue
+			}
+		} else if masked[q] == '(' {
+			close := matchingParen(masked, q)
+			if close > q {
+				pos = close + 1
+				continue
+			}
+		} else if masked[q] == '.' || (masked[q] == '-' && q+1 < limit && masked[q+1] == '>') {
+			q = readableNextSignificant(masked, q+1+boolInt(masked[q] == '-'), limit)
+			for q >= 0 && q < limit && isIdentByte(masked[q]) {
+				q++
+			}
+			if q >= 0 {
+				pos = q
+				continue
+			}
+		}
+		return pos
+	}
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func readableBinaryResultUsedAsInteger(masked string, op, limit, floor int) bool {
+	// Check the context after the right operand, then the context before the
+	// left operand for expressions wrapped in grouping parentheses.
+	pos := readableNextSignificant(masked, op+1, limit)
+	pos = readableSkipOperandForward(masked, pos, limit)
+	for pos >= 0 && pos < limit {
+		n := readableNextSignificant(masked, pos, limit)
+		if n < 0 {
+			break
+		}
+		if masked[n] == ')' {
+			open := matchingParenBackward(masked, n)
+			if open <= 0 {
+				return false
+			}
+			prev := readablePrevSignificant(masked, open, floor)
+			if prev >= 0 && readableIntegerOnlyOperatorAt(masked, prev) {
+				return true
+			}
+			pos = n + 1
+			continue
+		}
+		if readableIntegerOnlyOperatorAt(masked, n) {
+			return true
+		}
+		if masked[n] == '+' || masked[n] == '-' {
+			q := readableNextSignificant(masked, n+1, limit)
+			q = readableSkipOperandForward(masked, q, limit)
+			if q < 0 {
+				break
+			}
+			pos = q
+			continue
+		}
+		break
+	}
+	// Check an integer-only operator immediately before the left operand.
+	leftEnd := readablePrevSignificant(masked, op, floor)
+	if leftEnd >= 0 {
+		leftStart := leftEnd
+		if masked[leftEnd] == ')' {
+			if open := matchingParenBackward(masked, leftEnd); open > 0 {
+				leftStart = open
+			}
+		} else if isIdentByte(masked[leftEnd]) {
+			for leftStart > floor && isIdentByte(masked[leftStart-1]) {
+				leftStart--
+			}
+		}
+		prev := readablePrevSignificant(masked, leftStart, floor)
+		if prev >= 0 && readableIntegerOnlyOperatorAt(masked, prev) {
+			return true
+		}
+	}
+	return false
 }
 
 // readableAfterGroupingParens skips closing parentheses that only group the
@@ -1040,6 +1577,56 @@ func readableIntegerOnlyBinaryOp(s string, op, done int) bool {
 	return false
 }
 
+// readablePointerArithmeticBinaryAt reports a binary arithmetic or bitwise
+// operator at op. Pointer locals in such an expression are converted to their
+// integer bit pattern; this also keeps a later mask/comparison integer-typed.
+func readablePointerArithmeticBinaryAt(s string, op, limit int) bool {
+	if op < 0 || op >= len(s) || op >= limit {
+		return false
+	}
+	prev := readablePrevSignificant(s, op, 0)
+	if prev < 0 || !readablePrevOperandEnd(s, prev, 0) {
+		return false
+	}
+	if op+1 < len(s) {
+		switch s[op] {
+		case '+', '-':
+			if s[op+1] == '=' || s[op+1] == s[op] {
+				return false
+			}
+			if s[op] == '-' && s[op+1] == '>' {
+				return false
+			}
+		case '*', '/', '%', '^':
+			if s[op+1] == '=' {
+				return false
+			}
+		case '&':
+			if s[op+1] == '&' || s[op+1] == '=' {
+				return false
+			}
+		case '|':
+			if s[op+1] == '|' || s[op+1] == '=' {
+				return false
+			}
+		case '<', '>':
+			if s[op+1] != s[op] {
+				return false
+			}
+			if op+2 < len(s) && s[op+2] == '=' {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	switch s[op] {
+	case '+', '-', '*', '/', '%', '&', '|', '^', '<', '>':
+		return true
+	}
+	return false
+}
+
 func readableIntegerOnlyBinaryOpAt(s string, op, floor int) bool {
 	if op < 0 || op >= len(s) {
 		return false
@@ -1081,6 +1668,19 @@ func readableAddSubBinaryOp(s string, op, done int) bool {
 	}
 	prev := readablePrevSignificant(s, op, 0)
 	return readablePrevOperandEnd(s, prev, 0)
+}
+
+func readableUnaryDerefBefore(masked string, pos, floor int) bool {
+	prev := readablePrevSignificant(masked, pos, floor)
+	if prev < 0 || masked[prev] != '*' {
+		return false
+	}
+	before := readablePrevSignificant(masked, prev, floor)
+	if before < 0 {
+		return true
+	}
+	c := masked[before]
+	return !(isIdentByte(c) || c == ')' || c == ']')
 }
 
 func readableInSubscript(masked string, pos int) bool {
@@ -1128,6 +1728,421 @@ var stdlibExternPointerReturns = func() map[string]bool {
 type readableFuncSignature struct {
 	params   []renderedDeclInfo
 	variadic bool
+}
+
+// collectReadableRawStorePointerEdits handles raw cast-dereference stores whose
+// right side is a pointer expression; 32-bit output does not use the readable
+// deref store helpers, so spell out the pointer bits before storing.
+func collectReadableRawStorePointerEdits(e *ssaEmitter, text string) []textEdit {
+	if e == nil || !e.readableC || e.p == nil || (e.p.bits != 64 && e.p.bits != 32) || e.isBigEndian() {
+		return nil
+	}
+	spans := codeSpans(text)
+	if len(spans) == 0 {
+		return nil
+	}
+	masked := maskRenderedC(text, spans)
+	scopes := parseRenderedDeclScopes(text, masked)
+	if len(scopes) == 0 {
+		return nil
+	}
+	returns := parseRenderedFunctionReturns(text, masked)
+	ptrBits := readablePtrBitsMacro(e)
+	var edits []textEdit
+	for _, scope := range scopes {
+		for pos := scope.start; pos < scope.end; {
+			lineEnd := scope.end
+			if nl := strings.IndexByte(masked[pos:scope.end], '\n'); nl >= 0 {
+				lineEnd = pos + nl
+			}
+			line := masked[pos:lineEnd]
+			star := strings.IndexByte(line, '*')
+			if star >= 0 {
+				star += pos
+				_, _, _, derefEnd, ok := parseReadableDerefOperand(masked, star+1)
+				if ok {
+					q := derefEnd
+					for q < lineEnd && (masked[q] == ' ' || masked[q] == '\t' || masked[q] == ')') {
+						q++
+					}
+					if q < lineEnd && masked[q] == '=' && (q+1 >= lineEnd || masked[q+1] != '=') {
+						rhsStart := q + 1
+						for rhsStart < lineEnd && (masked[rhsStart] == ' ' || masked[rhsStart] == '\t') {
+							rhsStart++
+						}
+						semi := strings.IndexByte(masked[rhsStart:lineEnd], ';')
+						if semi > 0 {
+							semi += rhsStart
+							rhs := strings.TrimSpace(text[rhsStart:semi])
+							if rhs != "" && !strings.HasPrefix(rhs, "__reify_ptr_bits") &&
+								readablePointerLikeExpr(e, scopes, returns, rhsStart, rhs) {
+								edits = append(edits, textEdit{start: rhsStart, end: semi, text: ptrBits + "(" + rhs + ")"})
+							}
+						}
+					}
+				}
+			}
+			pos = lineEnd + 1
+		}
+	}
+	return edits
+}
+
+// collectReadablePointerCastArithmeticEdits wraps pointer-typed cast
+// expressions used as operands of integer-only operators. C rejects such
+// expressions even when the cast is parenthesized (e.g. a 32-bit
+// (void *)__reify_p32(...) multiplied by a stride).
+func collectReadablePointerCastArithmeticEdits(e *ssaEmitter, text string) []textEdit {
+	if e == nil || !e.readableC || e.p == nil || (e.p.bits != 64 && e.p.bits != 32) || e.isBigEndian() {
+		return nil
+	}
+	spans := codeSpans(text)
+	if len(spans) == 0 {
+		return nil
+	}
+	masked := maskRenderedC(text, spans)
+	ptrBits := readablePtrBitsMacro(e)
+	var edits []textEdit
+	lastEnd := 0
+	for i := 0; i < len(masked); i++ {
+		if masked[i] != '(' || i < lastEnd {
+			continue
+		}
+		close := matchingParen(masked, i)
+		if close <= i || close+1 >= len(masked) {
+			continue
+		}
+		typeText := strings.TrimSpace(masked[i+1 : close])
+		if !strings.HasSuffix(typeText, "*") || !looksCastTypeText(typeText) {
+			continue
+		}
+		operandStart := close + 1
+		for operandStart < len(masked) && (masked[operandStart] == ' ' || masked[operandStart] == '\t') {
+			operandStart++
+		}
+		operandEnd, ok := readableCastOperandEnd(masked, operandStart)
+		if !ok || operandEnd <= operandStart {
+			continue
+		}
+		// If the cast expression is wrapped in one or more grouping parens that
+		// are not a call's argument list, look through their closing parens
+		// for the surrounding operator.
+		allowedCloses := 0
+		for p := i - 1; p >= 0; p-- {
+			for p >= 0 && (masked[p] == ' ' || masked[p] == '\t') {
+				p--
+			}
+			if p < 0 || masked[p] != '(' {
+				break
+			}
+			prev := p - 1
+			for prev >= 0 && (masked[prev] == ' ' || masked[prev] == '\t') {
+				prev--
+			}
+			if prev >= 0 && (isIdentByte(masked[prev]) || masked[prev] == ')' || masked[prev] == ']') {
+				break
+			}
+			allowedCloses++
+		}
+		opPos := operandEnd
+		for k := 0; k < allowedCloses; k++ {
+			n := readableNextSignificant(masked, opPos, len(masked))
+			if n < 0 || masked[n] != ')' {
+				break
+			}
+			opPos = n + 1
+		}
+		next := readableNextSignificant(masked, opPos, len(masked))
+		if next < 0 {
+			continue
+		}
+		isIntOnly := false
+		switch masked[next] {
+		case '&', '|', '^', '*', '/', '%':
+			if next+1 >= len(masked) || masked[next+1] != '=' {
+				isIntOnly = true
+			}
+		case '<', '>':
+			if next+1 < len(masked) && masked[next] == masked[next+1] {
+				if next+2 >= len(masked) || masked[next+2] != '=' {
+					isIntOnly = true
+				}
+			}
+		}
+		if !isIntOnly {
+			continue
+		}
+		edits = append(edits, textEdit{
+			start: i,
+			end:   operandEnd,
+			text:  ptrBits + "(" + text[i:operandEnd] + ")",
+		})
+		lastEnd = operandEnd
+	}
+	return edits
+}
+
+func readableCastOperandEnd(masked string, p int) (int, bool) {
+	for p < len(masked) && (masked[p] == ' ' || masked[p] == '\t' || masked[p] == '\n' || masked[p] == '\r') {
+		p++
+	}
+	if p >= len(masked) {
+		return 0, false
+	}
+	switch c := masked[p]; {
+	case c == '(':
+		close := matchingParen(masked, p)
+		if close <= p {
+			return 0, false
+		}
+		p = close + 1
+	case isIdentByte(c):
+		for p < len(masked) && isIdentByte(masked[p]) {
+			p++
+		}
+		for {
+			n := readableNextSignificant(masked, p, len(masked))
+			if n < 0 {
+				break
+			}
+			if masked[n] == '(' {
+				close := matchingParen(masked, n)
+				if close <= n {
+					break
+				}
+				p = close + 1
+				continue
+			}
+			if masked[n] == '[' {
+				close := matchingBracket(masked, n)
+				if close <= n {
+					break
+				}
+				p = close + 1
+				continue
+			}
+			if masked[n] == '.' || (masked[n] == '-' && n+1 < len(masked) && masked[n+1] == '>') {
+				if masked[n] == '-' {
+					n += 2
+				} else {
+					n++
+				}
+				for n < len(masked) && isIdentByte(masked[n]) {
+					n++
+				}
+				p = n
+				continue
+			}
+			break
+		}
+	case c == '&' || c == '*' || c == '!' || c == '~' || c == '+' || c == '-':
+		return readableCastOperandEnd(masked, p+1)
+	case c >= '0' && c <= '9':
+		for p < len(masked) && (isIdentByte(masked[p]) || masked[p] == '.') {
+			p++
+		}
+	default:
+		return 0, false
+	}
+	return p, true
+}
+
+// collectReadablePointerMemberAssignmentEdits wraps integer expressions
+// assigned to pointer fields (the recovered structs spell those fields with a
+// _ptr suffix) so the generated C keeps an explicit pointer conversion.
+func collectReadablePointerMemberAssignmentEdits(e *ssaEmitter, text string) []textEdit {
+	if e == nil || !e.readableC || e.p == nil || (e.p.bits != 64 && e.p.bits != 32) || e.isBigEndian() {
+		return nil
+	}
+	spans := codeSpans(text)
+	if len(spans) == 0 {
+		return nil
+	}
+	masked := maskRenderedC(text, spans)
+	scopes := parseRenderedDeclScopes(text, masked)
+	if len(scopes) == 0 {
+		return nil
+	}
+	returns := parseRenderedFunctionReturns(text, masked)
+	var edits []textEdit
+	for _, scope := range scopes {
+		for pos := scope.start; pos < scope.end; {
+			lineEnd := scope.end
+			if nl := strings.IndexByte(masked[pos:scope.end], '\n'); nl >= 0 {
+				lineEnd = pos + nl
+			}
+			line := masked[pos:lineEnd]
+			lead := 0
+			for lead < len(line) && (line[lead] == ' ' || line[lead] == '\t') {
+				lead++
+			}
+			if lead < len(line) && line[lead] == '{' {
+				lead++
+				for lead < len(line) && (line[lead] == ' ' || line[lead] == '\t') {
+					lead++
+				}
+			}
+			if readableDeclarationLine(strings.TrimSpace(line)) {
+				pos = lineEnd + 1
+				continue
+			}
+			// Find top-level assignment.
+			eq := -1
+			depth := 0
+			for j := lead; j < len(line); j++ {
+				switch line[j] {
+				case '(', '[', '{':
+					depth++
+				case ')', ']', '}':
+					if depth > 0 {
+						depth--
+					}
+				case '=':
+					if depth == 0 && (j+1 >= len(line) || line[j+1] != '=') && (j == lead || (line[j-1] != '=' && line[j-1] != '!' && line[j-1] != '<' && line[j-1] != '>')) {
+						eq = j
+					}
+				}
+				if eq >= 0 {
+					break
+				}
+			}
+			if eq > lead {
+				lhs := strings.TrimSpace(line[lead:eq])
+				if strings.Contains(lhs, "->") || strings.Contains(lhs, ".") {
+					last := len(lhs)
+					for last > 0 && isIdentByte(lhs[last-1]) {
+						last--
+					}
+					field := lhs[last:]
+					if strings.HasSuffix(field, "_ptr") {
+						semi := strings.IndexByte(line[eq+1:], ';')
+						if semi >= 0 {
+							semi += eq + 1
+							rhsStart := eq + 1
+							for rhsStart < semi && (line[rhsStart] == ' ' || line[rhsStart] == '\t') {
+								rhsStart++
+							}
+							rhsEnd := semi
+							for rhsEnd > rhsStart && (line[rhsEnd-1] == ' ' || line[rhsEnd-1] == '\t') {
+								rhsEnd--
+							}
+							rhs := text[pos+rhsStart : pos+rhsEnd]
+							if rhs != "" && !readableNullPointerText(rhs) &&
+								!readablePointerLikeExpr(e, scopes, returns, pos+rhsStart, rhs) &&
+								!strings.Contains(rhs, "__typeof__") {
+								repl := "__reify_ptr(" + wrapMacroArg(rhs) + ")"
+								edits = append(edits, textEdit{start: pos + rhsStart, end: pos + rhsEnd, text: repl})
+							}
+						}
+					}
+				}
+			}
+			pos = lineEnd + 1
+		}
+	}
+	return edits
+}
+
+// collectReadablePointerCallOperandEdits wraps pointer-returning calls used
+// as operands of integer-only operators (masking, shifts and arithmetic).
+func collectReadablePointerCallOperandEdits(e *ssaEmitter, text string) []textEdit {
+	if e == nil || !e.readableC || e.p == nil || (e.p.bits != 64 && e.p.bits != 32) || e.isBigEndian() {
+		return nil
+	}
+	spans := codeSpans(text)
+	if len(spans) == 0 {
+		return nil
+	}
+	masked := maskRenderedC(text, spans)
+	scopes := parseRenderedDeclScopes(text, masked)
+	if len(scopes) == 0 {
+		return nil
+	}
+	returns := parseRenderedFunctionReturns(text, masked)
+	ptrBits := readablePtrBitsMacro(e)
+	var edits []textEdit
+	for _, scope := range scopes {
+		for pos := scope.start; pos < scope.end; {
+			if !isIdentByte(masked[pos]) {
+				pos++
+				continue
+			}
+			start := pos
+			for pos < scope.end && isIdentByte(masked[pos]) {
+				pos++
+			}
+			name := masked[start:pos]
+			if name == "if" || name == "for" || name == "while" || name == "switch" || name == "return" || name == "sizeof" {
+				continue
+			}
+			if start > 0 && (masked[start-1] == '.' || masked[start-1] == '>') {
+				continue
+			}
+			open := pos
+			for open < scope.end && (masked[open] == ' ' || masked[open] == '\t') {
+				open++
+			}
+			if open >= scope.end || masked[open] != '(' {
+				continue
+			}
+			close := matchingParen(masked, open)
+			if close <= open {
+				continue
+			}
+			lineStart := strings.LastIndexByte(masked[:start], '\n') + 1
+			if lineStart < scope.start {
+				lineStart = scope.start
+			}
+			lineEnd := scope.end
+			if nl := strings.IndexByte(masked[start:scope.end], '\n'); nl >= 0 {
+				lineEnd = start + nl
+			}
+			if readableDeclarationLine(strings.TrimSpace(masked[lineStart:lineEnd])) {
+				pos = lineEnd + 1
+				continue
+			}
+			next := readableNextSignificant(masked, close+1, lineEnd)
+			if next < 0 {
+				continue
+			}
+			isIntOnly := false
+			switch masked[next] {
+			case '&', '|', '^', '*', '/', '%':
+				isIntOnly = next+1 >= len(masked) || masked[next+1] != '='
+			case '<', '>':
+				if next+1 < len(masked) && masked[next] == masked[next+1] {
+					isIntOnly = next+2 >= len(masked) || masked[next+2] != '='
+				}
+			}
+			if !isIntOnly {
+				continue
+			}
+			pointer := false
+			if info, ok := returns[name]; ok && info.pointer {
+				pointer = true
+			} else if fn := e.modelExtern(name); fn != nil && fn.Return != nil && fn.Return.Kind == TypePointer {
+				pointer = true
+			} else if rt := e.callReturns[name]; rt != nil && rt.Kind == TypePointer {
+				pointer = true
+			} else if rt := e.callReturns[e.emittedName(name)]; rt != nil && rt.Kind == TypePointer {
+				pointer = true
+			} else if def, ok := symbol.Lookup(name); ok && def.Return.Kind == symbol.Pointer {
+				pointer = true
+			}
+			if !pointer {
+				continue
+			}
+			if readableBitsWrapped(masked, start, close+1) {
+				pos = close + 1
+				continue
+			}
+			callText := strings.TrimSpace(text[start : close+1])
+			repl := ptrBits + "(" + wrapMacroArg(callText) + ")"
+			edits = append(edits, textEdit{start: start, end: close + 1, text: repl})
+			pos = close + 1
+		}
+	}
+	return edits
 }
 
 func parseRenderedFunctionParamSignatures(text, masked string) map[string]readableFuncSignature {
@@ -1243,6 +2258,13 @@ func readableCallParams(e *ssaEmitter, name string, sigs map[string]readableFunc
 	if sig, ok := sigs[name]; ok {
 		return sig.params, true
 	}
+	if n := cppRuntimeShimArity(name); n > 0 {
+		params := make([]renderedDeclInfo, n)
+		for i := range params {
+			params[i] = ctypeRenderedInfo(unsignedType(8))
+		}
+		return params, true
+	}
 	if fn := e.modelExtern(name); fn != nil && len(fn.Params) > 0 {
 		params := make([]renderedDeclInfo, len(fn.Params))
 		for i, param := range fn.Params {
@@ -1267,6 +2289,22 @@ func readableCallParams(e *ssaEmitter, name string, sigs map[string]readableFunc
 				out[i] = funcdefRenderedInfo(param.Type)
 			}
 			return out, true
+		}
+	}
+	for _, candidate := range []string{name, debugName(name)} {
+		if params, ok := e.callParams[candidate]; ok && len(params) > 0 {
+			out := make([]renderedDeclInfo, len(params))
+			valid := true
+			for i, param := range params {
+				if param == nil || param.Type == nil {
+					valid = false
+					break
+				}
+				out[i] = ctypeRenderedInfo(param.Type)
+			}
+			if valid {
+				return out, true
+			}
 		}
 	}
 	return nil, false
@@ -1631,6 +2669,71 @@ func readableFloatCallBits(e *ssaEmitter, name string) int64 {
 	return 0
 }
 
+func readableTopLevelFloatBinaryOp(s string) int {
+	depth := 0
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == '\\' {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			quote = c
+			continue
+		}
+		switch c {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth > 0 {
+				depth--
+			}
+		}
+		if depth != 0 {
+			continue
+		}
+		if c != '+' && c != '-' && c != '*' && c != '/' {
+			continue
+		}
+		if i == 0 {
+			continue
+		}
+		if i+1 < len(s) && s[i+1] == c && c != '*' && c != '/' {
+			i++
+			continue
+		}
+		if c == '-' && i+1 < len(s) && s[i+1] == '>' {
+			continue
+		}
+		if c == '*' && i+1 < len(s) && s[i+1] == '=' {
+			continue
+		}
+		prev := i - 1
+		for prev >= 0 && (s[prev] == ' ' || s[prev] == '\t' || s[prev] == '\n') {
+			prev--
+		}
+		if prev < 0 {
+			continue
+		}
+		pc := s[prev]
+		if strings.ContainsRune("(,?:=<>!~&|^*/%+-", rune(pc)) {
+			continue
+		}
+		if i+1 < len(s) && s[i+1] == '=' {
+			continue
+		}
+		return i
+	}
+	return -1
+}
+
 func readableFloatOperandText(e *ssaEmitter, text string, scopes []renderedDeclScope, returns map[string]renderedDeclInfo, pos int, expr string) int64 {
 	expr = strings.TrimSpace(expr)
 	for strings.HasPrefix(expr, "(") && matchingParen(expr, 0) == len(expr)-1 {
@@ -1656,6 +2759,16 @@ func readableFloatOperandText(e *ssaEmitter, text string, scopes []renderedDeclS
 	}
 	if strings.HasPrefix(expr, "(__reify_fp_bits32") || strings.HasPrefix(expr, "(__reify_fp_bits64") {
 		return 0
+	}
+	if op := readableTopLevelFloatBinaryOp(expr); op > 0 {
+		leftBits := readableFloatOperandText(e, text, scopes, returns, pos, strings.TrimSpace(expr[:op]))
+		rightBits := readableFloatOperandText(e, text, scopes, returns, pos, strings.TrimSpace(expr[op+1:]))
+		if leftBits > 0 || rightBits > 0 {
+			if leftBits == 64 || rightBits == 64 {
+				return 64
+			}
+			return 32
+		}
 	}
 	if strings.Contains(expr, ".f64[") || strings.Contains(expr, "_f64") {
 		return 64
@@ -1808,4 +2921,58 @@ func readableFloatOperandRight(e *ssaEmitter, text, masked string, scope rendere
 		return start, pos, bits
 	}
 	return 0, 0, 0
+}
+
+func leadingIdentEnd(s string) int {
+	i := 0
+	for i < len(s) && isIdentByte(s[i]) {
+		i++
+	}
+	return i
+}
+
+func collectReadableUnionSyntaxEdits(text string) []textEdit {
+	var edits []textEdit
+	patterns := []struct{ bad, good string }{
+		{"union { double d); uint64_t u; }", "union { double d; uint64_t u; }"},
+		{"union { float f); uint32_t u; }", "union { float f; uint32_t u; }"},
+	}
+	for _, pat := range patterns {
+		for pos := 0; pos < len(text); {
+			idx := strings.Index(text[pos:], pat.bad)
+			if idx < 0 {
+				break
+			}
+			start := pos + idx
+			edits = append(edits, textEdit{start: start, end: start + len(pat.bad), text: pat.good})
+			pos = start + len(pat.bad)
+		}
+	}
+	if len(edits) == 0 {
+		return nil
+	}
+	for _, edit := range edits {
+		lineStart := strings.LastIndexByte(text[:edit.start], '\n') + 1
+		lineEnd := strings.IndexByte(text[edit.start:], '\n')
+		if lineEnd < 0 {
+			lineEnd = len(text)
+		} else {
+			lineEnd += edit.start
+		}
+		line := text[lineStart:lineEnd]
+		fixed := strings.ReplaceAll(line, "union { double d); uint64_t u; }", "union { double d; uint64_t u; }")
+		fixed = strings.ReplaceAll(fixed, "union { float f); uint32_t u; }", "union { float f; uint32_t u; }")
+		open := strings.Count(fixed, "(")
+		close := strings.Count(fixed, ")")
+		if open > close {
+			semi := strings.LastIndexByte(text[lineStart:lineEnd], ';')
+			if semi >= 0 {
+				insert := lineStart + semi
+				for i := 0; i < open-close; i++ {
+					edits = append(edits, textEdit{start: insert, end: insert, text: ")"})
+				}
+			}
+		}
+	}
+	return edits
 }
