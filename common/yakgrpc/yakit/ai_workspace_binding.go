@@ -32,6 +32,12 @@ var aiWorkSpaceActivity = struct {
 	deleting: make(map[aiWorkSpaceKey]bool),
 }
 
+// BeginAIWorkSpaceBinding protects an existing workspace while a session
+// resolves its directories and publishes its binding. Always defer release.
+func BeginAIWorkSpaceBinding(profile *gorm.DB, id int64) (release func(), err error) {
+	return beginAIWorkSpaceBinding(profile, id, false)
+}
+
 // Enter before the authoritative lookup. Deletion must wait for both the
 // project write and publication of its Timeline snapshot.
 func beginAIWorkSpaceBinding(profile *gorm.DB, id int64, creating bool) (func(), error) {

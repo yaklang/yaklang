@@ -93,6 +93,9 @@ func (c *Config) ApplyAIWorkSpaceRequest(request AIWorkSpaceRequest) (*AIWorkSpa
 	if c == nil || c.Timeline == nil || strings.TrimSpace(c.PersistentSessionId) == "" {
 		return nil, utils.Error("workspace management requires a persistent session")
 	}
+	if c.HasFrozenCodingWorkspace() {
+		return nil, utils.Error("coding sessions use a fixed workspace snapshot")
+	}
 	c.aiWorkSpaceStateMu.Lock()
 	defer c.aiWorkSpaceStateMu.Unlock()
 	db := c.aiWorkSpaceDatabase()

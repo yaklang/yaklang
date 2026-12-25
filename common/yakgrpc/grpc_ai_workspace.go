@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/samber/lo"
+	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
@@ -22,6 +23,15 @@ func (s *Server) MoveAISessionWorkSpace(ctx context.Context, req *ypb.MoveAISess
 		return nil, utils.Error("invalid session or workspace binding")
 	}
 	project, profile := s.GetProjectDatabase(), s.GetProfileDatabase()
+	// A Coding session keeps its original directories and worktree owner.
+	// Moving just the project DB row would silently redirect the sidebar.
+	if profile.HasTable(&schema.AICodingSession{}) {
+		if _, err := yakit.GetAICodingSession(profile, sessionID); err == nil {
+			return nil, utils.Error("coding sessions use a fixed workspace snapshot")
+		} else if !gorm.IsRecordNotFoundError(err) {
+			return nil, err
+		}
+	}
 	switch target := req.GetTarget().(type) {
 	case *ypb.MoveAISessionWorkSpaceRequest_WorkSpaceId:
 		if target.WorkSpaceId == 0 {
@@ -108,6 +118,20 @@ func (s *Server) cleanupAIWorkSpaceSessions(ctx context.Context, workspaceIDs []
 			return utils.Errorf("delete AI sessions bound to the AI workspaces failed: %s", err)
 		}
 		return nil
+	}
+
+	// KeepAISessions also detaches bindings. Check the entire batch before
+	// changing any ordinary sessions or deleting the workspace owners.
+	profile := s.GetProfileDatabase()
+	if profile.HasTable(&schema.AICodingSession{}) {
+		var binding schema.AICodingSession
+		err := profile.Select("id").Where("workspace_id IN (?)", workspaceIDs).First(&binding).Error
+		if err == nil {
+			return utils.Error("cannot detach coding sessions when deleting a workspace")
+		}
+		if !gorm.IsRecordNotFoundError(err) {
+			return err
+		}
 	}
 
 	// Detach first: if the project write fails, keep the workspace so the

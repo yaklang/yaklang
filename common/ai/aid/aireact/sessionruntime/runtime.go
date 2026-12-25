@@ -19,6 +19,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils/chanx"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
+	"google.golang.org/protobuf/proto"
 )
 
 const (
@@ -597,14 +598,36 @@ func (r *reActSessionRuntime) createRuntime(
 	if err != nil {
 		return nil, utils.Errorf("resolve session cached config failed: %v", err)
 	}
+	resolvedStartParams = proto.Clone(resolvedStartParams).(*ypb.AIStartParams)
 	// Persist the resolved zero too: a reconnect cannot bind an existing
 	// unbound session through start params.
 	resolvedStartParams.WorkSpaceId = yakit.ResolveAISessionWorkSpaceID(r.projectDatabase(), sessionID, resolvedStartParams.GetWorkSpaceId())
+	// A Git checkout can take long enough for workspace deletion to miss
+	// the new session entirely. Join the same barrier as explicit moves.
+	if id := resolvedStartParams.WorkSpaceId; id > 0 && resolvedStartParams.GetAgentMode() == ypb.AgentModeCoding && r.profileDatabase() != nil {
+		release, err := yakit.BeginAIWorkSpaceBinding(r.profileDatabase(), id)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
 	resolvedStartParams.WorkSpaceId, err = yakit.ClearMissingAIWorkSpaceBinding(r.projectDatabase(), r.profileDatabase(), sessionID, resolvedStartParams.WorkSpaceId)
 	if err != nil {
 		return nil, err
 	}
+	if err := yakit.ResolveCodingSessionBinding(start.ctx, r.profileDatabase(), r.projectDatabase(), sessionID, resolvedStartParams, func(progress yakit.CodingWorktreeProgress) {
+		content, _ := json.Marshal(progress)
+		delivery.deliver(&schema.AiOutputEvent{
+			Type: schema.EventType("coding_worktree_progress"), SessionId: sessionID,
+			Content: content, IsJson: true,
+		})
+	}); err != nil {
+		return nil, err
+	}
 	if _, err := yakit.CreateOrUpdateAISessionMetaOnStart(r.projectDatabase(), sessionID, resolvedStartParams, time.Now()); err != nil {
+		if resolvedStartParams.GetAgentMode() == ypb.AgentModeCoding {
+			return nil, utils.Errorf("persist coding session metadata: %v", err)
+		}
 		log.Warnf("persist ai session start meta failed for %s: %v", sessionID, err)
 	}
 
@@ -637,7 +660,19 @@ func (r *reActSessionRuntime) createRuntime(
 	// optsFromStartParams (containing WithAICallback) must be applied BEFORE
 	// tiered overrides, otherwise WithAICallback overwrites all three callbacks
 	// (Original, Quality, Speed) to the same frontend-selected model.
-	configOptions = append(configOptions, ConvertStartParamsToReActConfig(resolvedStartParams)...)
+	var worktree *schema.AICodingWorktree
+	if resolvedStartParams.GetAgentMode() == ypb.AgentModeCoding && resolvedStartParams.GetCodingWorktreeID() != "" {
+		var err error
+		worktree, err = yakit.GetAICodingWorktree(r.profileDatabase(), resolvedStartParams.GetCodingWorkspaceID(), resolvedStartParams.GetCodingWorktreeID(), "")
+		if err != nil {
+			return nil, utils.Errorf("load coding worktree context: %v", err)
+		}
+	}
+	optsFromStartParams, err := convertStartParamsToReActConfig(resolvedStartParams, worktree)
+	if err != nil {
+		return nil, utils.Errorf("resolve coding config: %v", err)
+	}
+	configOptions = append(configOptions, optsFromStartParams...)
 	if r.profileDB != nil {
 		configOptions = append(configOptions, aicommon.WithAIWorkSpaceMonitorDB(r.profileDB))
 	}
@@ -741,6 +776,11 @@ func (r *reActSessionRuntime) attachConnection(
 		delivery.cancel()
 		return nil, err
 	}
+	// An attach request may omit startup settings. The live runtime is authoritative
+	// for its immutable source binding, including when the client has opted out.
+	startParams = proto.Clone(startParams).(*ypb.AIStartParams)
+	cfg := reAct.GetConfig().(*aicommon.Config)
+	applyCodingConfigToStartParams(startParams, cfg)
 	if _, err := yakit.CreateOrUpdateAISessionMetaOnStart(r.projectDatabase(), sessionID, startParams, time.Now()); err != nil {
 		log.Warnf("persist ai session start meta failed for %s: %v", sessionID, err)
 	}

@@ -6,9 +6,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
-	"github.com/yaklang/yaklang/common/ai/aid/aicommon/promptloader"
 	"github.com/yaklang/yaklang/common/ai/ytoken"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
 // Static prompt token budgets (measured via ytoken.CalcTokenCount, Qwen BPE).
@@ -51,7 +51,7 @@ const (
 
 func renderDefaultLoopStaticInstruction(t *testing.T, functionCallMode bool, includeOptionalBranches bool) string {
 	t.Helper()
-	tpl := promptloader.MustLoad("ai/aid/aireact/reactloops/loop_default/prompts/instruction.txt")
+	tpl := aicommon.AgentPrompts(ypb.AgentModeSecurity).DefaultInstruction
 
 	vars := map[string]any{
 		"FunctionCallMode":           functionCallMode,
@@ -80,15 +80,15 @@ func renderDefaultLoopStaticInstruction(t *testing.T, functionCallMode bool, inc
 }
 
 func TestPromptStaticTokenBudget_HighStaticAndDefaultLoop(t *testing.T) {
-	fcHigh := strings.TrimSpace(aicommon.MainloopHighStaticTemplate(true))
-	tsHigh := strings.TrimSpace(aicommon.MainloopHighStaticTemplate(false))
+	fcHigh := strings.TrimSpace(aicommon.AgentPrompts(ypb.AgentModeSecurity).HighStatic(aicommon.PromptProtocolFunctionCall))
+	tsHigh := strings.TrimSpace(aicommon.AgentPrompts(ypb.AgentModeSecurity).HighStatic(aicommon.PromptProtocolTextStream))
 
 	fcCore := renderDefaultLoopStaticInstruction(t, true, false)
 	tsCore := renderDefaultLoopStaticInstruction(t, false, false)
 	fcFull := renderDefaultLoopStaticInstruction(t, true, true)
 	tsFull := renderDefaultLoopStaticInstruction(t, false, true)
 
-	outExTpl := promptloader.MustLoad("ai/aid/aireact/reactloops/loop_default/prompts/output_example.txt")
+	outExTpl := aicommon.AgentPrompts(ypb.AgentModeSecurity).DefaultOutputExample
 	outExFull, err := utils.RenderTemplate(outExTpl, map[string]any{"AllowPlan": true})
 	require.NoError(t, err)
 	outExFull = strings.TrimSpace(outExFull)
