@@ -306,7 +306,10 @@ jobs:
         include:
           - os: windows-2022
             platform: Windows npipe
-          - os: macos-15
+          # macos-15 targets the arm64 pool, which GitHub frequently leaves
+          # queued for >15m ("job was not acquired by Runner"); the IPC smoke
+          # exercises only unix socket semantics, so use the x64 pool.
+          - os: macos-15-intel
             platform: macOS unix
           - os: ubuntu-22.04
             platform: Linux unix
