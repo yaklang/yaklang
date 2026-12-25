@@ -44,6 +44,8 @@ var astParseFixtures = []astParseFixture{
 	{ssaconfig.SCALA, "object Counter { def inc(n: Int): Int = n + 1 }\n", "scala", ".scala"},
 	{ssaconfig.LUA, "local function inc(n)\n    return n + 1\nend\nreturn inc(4)\n", "lua-resty-core/lib", ".lua"},
 	{ssaconfig.BASH, "inc() {\n    echo $(( $1 + 1 ))\n}\ninc 4\n", "nvm", ".sh"},
+	{ssaconfig.OBJC, "@interface Counter : NSObject\n@end\n@implementation Counter\n- (int)inc:(int)n { return n + 1; }\n@end\n", "objective-c", ".m"},
+	{ssaconfig.SWIFT, "func inc(_ n: Int) -> Int { return n + 1 }\n", "swift", ".swift"},
 	{ssaconfig.Yak, "inc = func(n) { return n + 1 }\nprintln(inc(4))\n", "", ".yak"},
 }
 
