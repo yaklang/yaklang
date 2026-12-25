@@ -434,7 +434,11 @@ func StartCrawler(url string, opt ...ConfigOpt) (chan *Req, error) {
 		return nil, utils.Errorf("create crawler failed: %s", err)
 	}
 	ch := make(chan *Req, 64)
-	resultChan = chanx.NewUnlimitedChanEx[*Req](crawler.ctx, make(chan *Req, 64), ch, 64)
+	// Run cancels crawler.ctx before resultChan.Close(). If the channel shares
+	// that cancellation, its forwarding goroutine exits early and drops results
+	// still buffered behind the output channel. Keep the channel context
+	// non-canceled so Close drains every result that was produced.
+	resultChan = chanx.NewUnlimitedChanEx[*Req](context.WithoutCancel(crawler.ctx), make(chan *Req, 64), ch, 64)
 	go func() {
 		defer resultChan.Close()
 

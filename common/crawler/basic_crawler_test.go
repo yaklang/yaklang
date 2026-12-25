@@ -6,7 +6,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -153,4 +155,52 @@ func TestNewHTTPRequest(t *testing.T) {
 		}
 	}
 
+}
+
+func TestStartCrawler_DrainsBufferedResultsAfterRunCompletes(t *testing.T) {
+	const linkCount = 150
+	var served atomic.Int32
+	var allServedOnce sync.Once
+	allServed := make(chan struct{})
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		total := served.Add(1)
+		if total == linkCount+1 {
+			allServedOnce.Do(func() { close(allServed) })
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if r.URL.Path != "/" {
+			_, _ = w.Write([]byte("ok"))
+			return
+		}
+		for i := 0; i < linkCount; i++ {
+			_, _ = fmt.Fprintf(w, `<a href="/p/%d">p%d</a>`, i, i)
+		}
+	}))
+	defer server.Close()
+
+	ch, err := StartCrawler(
+		server.URL+"/",
+		WithForbiddenFromParent(true),
+		WithConcurrent(8),
+		WithMaxDepth(2),
+		WithMaxRequestCount(linkCount+10),
+		WithMaxUrlCount(linkCount+10),
+	)
+	require.NoError(t, err)
+
+	select {
+	case <-allServed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("crawler did not issue all expected requests in time")
+	}
+	// Let the crawler finish and cancel its internal context before the consumer
+	// starts reading. Buffered results must still be drained to the caller.
+	time.Sleep(300 * time.Millisecond)
+
+	count := 0
+	for range ch {
+		count++
+	}
+	require.Equal(t, linkCount+1, count, "StartCrawler must drain all crawled results after Run completes")
 }
