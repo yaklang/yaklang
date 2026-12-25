@@ -7,18 +7,16 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/utils/filesys"
+	"github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	python2ssa "github.com/yaklang/yaklang/common/yak/python/python2ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
-// requirePyUnitEdges partitions the virtual FS into Python compile units and
-// extracts dependency edges via the python2ssa UnitPartitioner.
+// requirePyUnitEdges plans Python compile units and their dependency edges.
 func requirePyUnitEdges(t *testing.T, vf *filesys.VirtualFS) []ssa.UnitRef {
 	t.Helper()
 
 	builder := python2ssa.CreateBuilder()
-	partitioner, ok := builder.(ssa.UnitPartitioner)
-	require.True(t, ok, "python2ssa builder must implement ssa.UnitPartitioner")
 
 	files := []string{}
 	err := filesys.Recursive(".", filesys.WithFileSystem(vf), filesys.WithStat(func(isDir bool, pathname string, info fs.FileInfo) error {
@@ -30,9 +28,9 @@ func requirePyUnitEdges(t *testing.T, vf *filesys.VirtualFS) []ssa.UnitRef {
 	require.NoError(t, err)
 	require.NotEmpty(t, files)
 
-	units := partitioner.PartitionCompileUnits(vf, files)
+	units, edges := builder.PlanCompileUnits(vf, files, ssa.UnitPlanOptions{IncludeDependencies: true})
 	require.NotEmpty(t, units)
-	return partitioner.CompileUnitDependencies(vf, units)
+	return edges
 }
 
 // edgeKey renders an edge as "from->to" for assertions.
@@ -305,4 +303,31 @@ mod4 = __import__("db.engine")         # literal: edge
 	got := pyEdgeKeys(edges)
 	require.Contains(t, got, "dir:.->dir:db", "edges: %v", edges)
 	require.Equal(t, 1, len(edges), "only the literal __import__ may produce an edge: %v", edges)
+}
+
+type pythonCountingPlanFS struct {
+	filesys_interface.FileSystem
+	reads map[string]int
+}
+
+func (f *pythonCountingPlanFS) ReadFile(name string) ([]byte, error) {
+	f.reads[name]++
+	return f.FileSystem.ReadFile(name)
+}
+
+func TestPythonPlanCompileUnitsReadCounts(t *testing.T) {
+	vf := filesys.NewVirtualFs()
+	vf.AddFile("lib/util.py", "def f():\n    return 1\n")
+	vf.AddFile("main.py", "import lib.util\n")
+	files := []string{"lib/util.py", "main.py"}
+	counting := &pythonCountingPlanFS{FileSystem: vf, reads: make(map[string]int)}
+	builder := python2ssa.CreateBuilder()
+	_, edges := builder.PlanCompileUnits(counting, files, ssa.UnitPlanOptions{IncludeDependencies: true})
+	require.Equal(t, map[string]int{"lib/util.py": 1, "main.py": 1}, counting.reads)
+	require.NotEmpty(t, edges)
+
+	clear(counting.reads)
+	_, astEdges := builder.PlanCompileUnits(counting, files, ssa.UnitPlanOptions{})
+	require.Empty(t, astEdges)
+	require.Empty(t, counting.reads, "directory-only planning must not read source in AST-only mode")
 }

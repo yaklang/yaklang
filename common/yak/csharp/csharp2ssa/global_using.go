@@ -196,56 +196,6 @@ type csharpFileScan struct {
 	globalDirectives []string
 }
 
-// csharpFileScanState avoids lexing every file once during partitioning and a
-// second time during dependency extraction. PartitionCompileUnits replaces the
-// whole map at the beginning of each project lifecycle; the lazy fallback also
-// makes direct CompileUnitDependencies calls safe.
-type csharpFileScanState struct {
-	mu    sync.RWMutex
-	files map[string]csharpFileScan
-}
-
-func (s *csharpFileScanState) replace(files map[string]csharpFileScan) {
-	if s == nil {
-		return
-	}
-	copyFiles := make(map[string]csharpFileScan, len(files))
-	for file, scan := range files {
-		copyFiles[file] = scan
-	}
-	s.mu.Lock()
-	s.files = copyFiles
-	s.mu.Unlock()
-}
-
-func (s *csharpFileScanState) load(file string) (csharpFileScan, bool) {
-	if s == nil {
-		return csharpFileScan{}, false
-	}
-	s.mu.RLock()
-	scan, ok := s.files[file]
-	s.mu.RUnlock()
-	return scan, ok
-}
-
-func (s *csharpFileScanState) loadOrStore(file string, scan func() csharpFileScan) csharpFileScan {
-	if cached, ok := s.load(file); ok {
-		return cached
-	}
-	candidate := scan()
-	s.mu.Lock()
-	if s.files == nil {
-		s.files = make(map[string]csharpFileScan)
-	}
-	if cached, ok := s.files[file]; ok {
-		s.mu.Unlock()
-		return cached
-	}
-	s.files[file] = candidate
-	s.mu.Unlock()
-	return candidate
-}
-
 func defaultCSharpTokens(source string) []csharpScanToken {
 	lexer := newCSharpLexer(antlr.NewInputStream(source))
 	raw := lexer.GetAllTokens()

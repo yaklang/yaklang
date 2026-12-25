@@ -23,10 +23,7 @@ type SSABuilder struct {
 	// globalUsings is shared by every single-file builder created for one
 	// project. It is populated before compile-unit execution and remains valid
 	// across the per-batch Clearup calls made by the project compiler.
-	globalUsings globalUsingState
-	// fileScans is replaced for each project partition and then reused by
-	// dependency extraction, avoiding a second full lexer pass over every file.
-	fileScans     csharpFileScanState
+	globalUsings  globalUsingState
 	constructors  csharpConstructorRegistry
 	declaredTypes csharpDeclaredTypeState
 }

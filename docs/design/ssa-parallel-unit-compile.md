@@ -29,7 +29,7 @@ barrier.
    are recorded locally during the skeleton pass; linking into other
    libraries waits for the deferred post-skeleton import task after every
    unit in the batch has registered its declarations.
-3. Frontends opt into library body parallelism through `ConcurrentUnitBuilder`.
+3. Frontends opt into library body parallelism through `CompileCapabilities.ConcurrentUnitBuild`; pre-handler parallelism is a separate explicit `ConcurrentUnitPreHandler` opt-in.
    Java supplies package units. Python and JS/TS map directory units onto
    libraries (`dir:helper` → library `helper`) so independent dirs can drain
    together. Go and PHP keep serial drain until their package/global ownership

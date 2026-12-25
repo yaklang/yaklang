@@ -420,11 +420,10 @@ func (c *Config) parseProjectWithFSUnits(
 		return nil, err
 	}
 	prog.SetCompileInputs(scanResult.Inputs)
-	if language, ok := c.LanguageBuilder.(ssa.ConcurrentUnitBuilder); ok {
-		prog.SetConcurrentUnitBuild(language.SupportsConcurrentUnitBuild())
-	}
-	if language, ok := c.LanguageBuilder.(ssa.MethodLookupBuilder); ok {
-		prog.SetDeferMethodBuildOnLookup(language.DeferMethodBuildOnLookup())
+	if c.LanguageBuilder != nil {
+		caps := c.LanguageBuilder.CompileCapabilities()
+		prog.SetConcurrentUnitBuild(caps.ConcurrentUnitBuild)
+		prog.SetDeferMethodBuildOnLookup(caps.ConcurrentUnitBuild && caps.DeferMethodBuildOnLookup)
 	}
 	prog.ProcessInfof = func(s string, v ...any) {
 		msg := s

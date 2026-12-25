@@ -7,6 +7,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
 var (
@@ -17,16 +18,27 @@ var (
 
 var jsModuleExtensions = []string{".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs", ".json"}
 
-// CompileUnitDependencies extracts JS/TS import edges for relative imports
-// (those starting with "."), resolved against file/path indexes. Bare module
-// specifiers are ignored (no reliable on-disk target).
-func (*SSABuilder) SupportsConcurrentUnitBuild() bool { return true }
+// CompileCapabilities reports the JS/TS scheduler policy: directory units
+// pre-handle and build in parallel with a complete static import graph.
+func (*SSABuilder) CompileCapabilities() ssa.CompileCapabilities {
+	return ssa.CompileCapabilities{
+		DependencyGraphComplete:  true,
+		ConcurrentUnitBuild:      true,
+		ConcurrentUnitPreHandler: true,
+	}
+}
 
-// CompileUnitDependencyGraphComplete reports a complete static graph: relative
-// imports, require calls and literal dynamic imports resolve to their unit.
-func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return true }
+// PlanCompileUnits partitions files by directory. Relative import edges are
+// scanned only when dependencies are requested.
+func (*SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
+	units := ssa.DefaultPartitionCompileUnits(ssaconfig.TS, fs, files)
+	if !opts.IncludeDependencies {
+		return units, nil
+	}
+	return units, jsUnitDependencies(fs, units)
+}
 
-func (*SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []ssa.UnitRef {
+func jsUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []ssa.UnitRef {
 	pathToKey := ssa.UnitPathIndex(units)
 	fileToKey := ssa.UnitFileIndex(fs, units)
 	var edges []ssa.UnitRef

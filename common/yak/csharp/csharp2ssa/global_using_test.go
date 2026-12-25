@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/utils/filesys"
+	"github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
@@ -17,7 +18,7 @@ global using Demo.Domain;
 global using Alias = Demo.Domain.Payload;
 global using static Demo.Utility.Helpers;
 `)
-	builder.PartitionCompileUnits(first, []string{"Globals.cs"})
+	_, _ = builder.PlanCompileUnits(first, []string{"Globals.cs"}, ssa.UnitPlanOptions{IncludeDependencies: true})
 	registered := builder.globalUsings.snapshot()
 	require.Equal(t, []string{"Demo.Domain"}, registered.namespaces)
 	require.Equal(t, []string{"Demo.Utility.Helpers"}, registered.statics)
@@ -26,7 +27,7 @@ global using static Demo.Utility.Helpers;
 
 	second := filesys.NewVirtualFs()
 	second.AddFile("Local.cs", `using Demo.Local; class Local { }`)
-	builder.PartitionCompileUnits(second, []string{"Local.cs"})
+	_, _ = builder.PlanCompileUnits(second, []string{"Local.cs"}, ssa.UnitPlanOptions{IncludeDependencies: true})
 	reset := builder.globalUsings.snapshot()
 	require.Empty(t, reset.namespaces)
 	require.Empty(t, reset.statics)
@@ -115,7 +116,7 @@ class Consumer { }
 	require.Equal(t, []csharpScannedUsing{{target: "Demo.AfterNamespace"}}, fileScoped.usings)
 }
 
-func TestCSharpCompileUnitDependenciesResolveNestedAndSiblingNamespaces(t *testing.T) {
+func TestCSharpPlanResolvesNestedAndSiblingNamespaces(t *testing.T) {
 	vf := filesys.NewVirtualFs()
 	vf.AddFile("target/Combined.cs", `
 namespace Demo.First {
@@ -130,8 +131,7 @@ namespace Demo.Consumer { public class Consumer { } }
 `)
 
 	builder := CreateBuilder().(*SSABuilder)
-	units := builder.PartitionCompileUnits(vf, []string{"consumer/Consumer.cs", "target/Combined.cs"})
-	edges := builder.CompileUnitDependencies(vf, units)
+	units, edges := builder.PlanCompileUnits(vf, []string{"consumer/Consumer.cs", "target/Combined.cs"}, ssa.UnitPlanOptions{IncludeDependencies: true})
 
 	// Partition keeps the first namespace as the physical unit key, while all
 	// other namespaces declared by that file resolve to the same dependency.
@@ -147,7 +147,7 @@ namespace Demo.Consumer { public class Consumer { } }
 	}
 }
 
-func TestCSharpCompileUnitDependenciesPointFromConsumerToImportedTarget(t *testing.T) {
+func TestCSharpPlanPointsFromConsumerToImportedTarget(t *testing.T) {
 	vf := filesys.NewVirtualFs()
 	vf.AddFile("shared/Shared.cs", `namespace Demo.Shared { public class Shared { } }`)
 	vf.AddFile("domain/Domain.cs", `namespace Demo.Domain { public class Domain { } }`)
@@ -169,13 +169,12 @@ namespace
 `)
 
 	builder := CreateBuilder().(*SSABuilder)
-	units := builder.PartitionCompileUnits(vf, []string{
+	units, edges := builder.PlanCompileUnits(vf, []string{
 		"consumer/Consumer.cs",
 		"domain/Domain.cs",
 		"globals/Globals.cs",
 		"shared/Shared.cs",
-	})
-	edges := builder.CompileUnitDependencies(vf, units)
+	}, ssa.UnitPlanOptions{IncludeDependencies: true})
 
 	require.Contains(t, edges, ssa.UnitRef{
 		From: "csharp:Demo.App", To: "csharp:Demo.Domain", Kind: "using", Raw: "Demo.Domain",
@@ -196,4 +195,35 @@ namespace
 	require.Contains(t, unitKeys, "csharp:Demo.App")
 	require.NotContains(t, unitKeys, "csharp:Fake.Comment")
 	require.NotContains(t, unitKeys, "csharp:Fake.String")
+}
+
+type csharpCountingPlanFS struct {
+	filesys_interface.FileSystem
+	reads map[string]int
+}
+
+func (f *csharpCountingPlanFS) ReadFile(name string) ([]byte, error) {
+	f.reads[name]++
+	return f.FileSystem.ReadFile(name)
+}
+
+func TestCSharpPlanCompileUnitsSingleReadAndStateless(t *testing.T) {
+	builder := CreateBuilder().(*SSABuilder)
+	first := filesys.NewVirtualFs()
+	first.AddFile("a/A.cs", "using B;\nnamespace A { class A {} }\n")
+	first.AddFile("b/B.cs", "namespace B { class B {} }\n")
+	countFirst := &csharpCountingPlanFS{FileSystem: first, reads: make(map[string]int)}
+	units, edges := builder.PlanCompileUnits(countFirst, []string{"a/A.cs", "b/B.cs"}, ssa.UnitPlanOptions{IncludeDependencies: true})
+	require.Len(t, units, 2)
+	require.Equal(t, map[string]int{"a/A.cs": 1, "b/B.cs": 1}, countFirst.reads)
+	require.Contains(t, edges, ssa.UnitRef{From: "csharp:A", To: "csharp:B", Kind: "using", Raw: "B"})
+
+	second := filesys.NewVirtualFs()
+	second.AddFile("zeta/Zeta.cs", "namespace Zeta { class Zeta {} }\n")
+	countSecond := &csharpCountingPlanFS{FileSystem: second, reads: make(map[string]int)}
+	units2, edges2 := builder.PlanCompileUnits(countSecond, []string{"zeta/Zeta.cs"}, ssa.UnitPlanOptions{IncludeDependencies: true})
+	require.Len(t, units2, 1)
+	require.Equal(t, "csharp:Zeta", units2[0].Key)
+	require.Equal(t, map[string]int{"zeta/Zeta.cs": 1}, countSecond.reads)
+	require.Empty(t, edges2, "reused builder must not retain first project's using edges")
 }

@@ -6,6 +6,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
 var (
@@ -18,19 +19,27 @@ var (
 	phpIncludeDirectiveRe = regexp.MustCompile(`(?i)\b(?:require|include)(?:_once)?\b`)
 )
 
-// SupportsConcurrentUnitPreHandler allows independent directory owners to
-// register declarations in parallel. The PHP deferred body drain remains
-// serial because include execution and the global container are shared.
-func (*SSABuilder) SupportsConcurrentUnitPreHandler() bool { return true }
+// CompileCapabilities reports PHP's scheduler policy: pre-handlers run in
+// parallel while body builds stay serial, and the static include graph is
+// complete because dynamic includes emit UnitRefKindDynamicAll.
+func (*SSABuilder) CompileCapabilities() ssa.CompileCapabilities {
+	return ssa.CompileCapabilities{
+		DependencyGraphComplete:  true,
+		ConcurrentUnitPreHandler: true,
+	}
+}
 
-// CompileUnitDependencyGraphComplete reports a static graph for literal
-// require/include paths. A dynamic directive emits UnitRefKindDynamicAll so the
-// engine keeps every unit instead of guessing a target.
-func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return true }
+// PlanCompileUnits partitions files by directory. Include/require edges are
+// scanned only when dependencies are requested.
+func (*SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
+	units := ssa.DefaultPartitionCompileUnits(ssaconfig.PHP, fs, files)
+	if !opts.IncludeDependencies {
+		return units, nil
+	}
+	return units, phpUnitDependencies(fs, units)
+}
 
-// CompileUnitDependencies extracts require/include file edges. The graph
-// orders directories that include each other even with a serial body drain.
-func (*SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []ssa.UnitRef {
+func phpUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []ssa.UnitRef {
 	fileToKey := ssa.UnitFileIndex(fs, units)
 	pathToKey := ssa.UnitPathIndex(units)
 	var edges []ssa.UnitRef

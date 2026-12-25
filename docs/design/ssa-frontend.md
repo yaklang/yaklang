@@ -48,7 +48,7 @@
 - `GetAntlrCache`：共享 lexer/parser ATN 和 DFA 缓存；返回 `nil` 表示不复用。
 - `ParseAST`：源码到 `FrontAST`。
 - `BuildFromAST`：`FrontAST` 到 SSA IR。
-- `PartitionCompileUnits` / `CompileUnitDependencies`：项目级编译单元划分和依赖。
+- `PlanCompileUnits` / `CompileCapabilities`：项目级编译单元划分、依赖边与调度能力声明（`ssa.UnitPlanner`）。
 
 解析默认走 `antlr4util.ParseASTWithSLLFirst`：先用 SLL 预测，失败后用同一 token 流重试 LL。
 局部歧义不会直接放弃整个文件，因此 `GetAntlrCache` 的复用和回退策略要一起看。
@@ -207,7 +207,7 @@
    - `FilterFile`、`FilterParseAST`、`FilterPreHandlerFile`。
    - `WrapWithPreprocessedFS`。
    - `GetAntlrCache`。
-   - 需要项目语义时实现 `PreHandlerProject` / `PartitionCompileUnits`。
+   - 需要项目语义时实现 `PreHandlerProject` / `PlanCompileUnits` / `CompileCapabilities`。
 5. 语言周边
    - `common/syntaxflow/sfpattern/language_files.go` 的扩展名和别名。
    - `common/yak/ssaapi/ssaconfig/scan_policies.yaml` 的语言策略。

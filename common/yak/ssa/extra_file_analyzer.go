@@ -209,7 +209,10 @@ type Builder interface {
 	// as well. nil means only GetLanguage's rules run.
 	GetRuleLanguages() []ssaconfig.Language
 	PreHandlerAnalyzer
-	UnitPartitioner
+	UnitPlanner
+	// CompileCapabilities returns the frontend's compile-unit planning and
+	// concurrency policy.
+	CompileCapabilities() CompileCapabilities
 }
 
 type initHanlderFunc func(*FunctionBuilder)
@@ -241,25 +244,17 @@ func (*PreHandlerBase) GetRuleLanguages() []ssaconfig.Language {
 	return nil
 }
 
-// PartitionCompileUnits is the default directory-based partition. Language
-// builders override this when they have a stronger translation-unit notion
-// (e.g. Java package, Go module). The Language field is filled by the engine
-// (ssaapi) after partitioning, so implementations need not set it.
-func (d *PreHandlerBase) PartitionCompileUnits(fs fi.FileSystem, files []string) []*CompileUnit {
-	return defaultPartitionCompileUnits(ssaconfig.Yak, fs, files)
+// CompileCapabilities returns the conservative zero policy. Language builders
+// override it when they support concurrency or a complete dependency graph.
+func (*PreHandlerBase) CompileCapabilities() CompileCapabilities {
+	return CompileCapabilities{}
 }
 
-// CompileUnitDependencies defaults to no edges: the engine then falls back to a
-// deterministic directory order. Languages with explicit imports override this.
-func (*PreHandlerBase) CompileUnitDependencies(fs fi.FileSystem, units []*CompileUnit) []UnitRef {
-	return nil
-}
-
-// CompileUnitDependencyGraphComplete defaults to false: frontends without a
-// complete static import graph must not have compilation pruned to entry
-// reachability. Languages with import scanners override this to true.
-func (*PreHandlerBase) CompileUnitDependencyGraphComplete() bool {
-	return false
+// PlanCompileUnits defaults to directory-based partitioning with no dependency
+// edges. Language builders override it when they have a stronger translation
+// unit notion or a dependency graph.
+func (*PreHandlerBase) PlanCompileUnits(fs fi.FileSystem, files []string, _ UnitPlanOptions) ([]*CompileUnit, []UnitRef) {
+	return DefaultPartitionCompileUnits("", fs, files), nil
 }
 
 func NewPreHandlerBase(fs ...initHanlderFunc) *PreHandlerBase {

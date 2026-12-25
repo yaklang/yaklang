@@ -68,7 +68,7 @@ ssaapi.ParseProject(opts...)
      ensureLanguageBuilder()
      swapLanguageFs()                     // WrapWithPreprocessedFS
      ScanProjectFiles()                   // 用 FilterFile / FilterPreHandlerFile 选文件
-     buildCompileUnitPlanEdges()          // PartitionCompileUnits + 依赖排序
+     buildCompileUnitPlanEdges()          // PlanCompileUnits + SCC 依赖排序
      c.init(...)
      GetFileHandler(...)                  // 并发 ParseAST，FilterParseAST 过滤
      prehandle.consume(...)               // PreHandlerProject/PreHandlerFile
@@ -87,11 +87,12 @@ type Builder interface {
     FilterFile(string) bool
     GetLanguage() ssaconfig.Language
     PreHandlerAnalyzer
-    UnitPartitioner
+    UnitPlanner
+    CompileCapabilities() CompileCapabilities
 }
 ```
 
-`PreHandlerAnalyzer` / `UnitPartitioner` 中：
+`PreHandlerAnalyzer` / `UnitPlanner` 中：
 
 - 必须自己实现：`BuildFromAST`、`FilterFile`、`GetLanguage`、`WrapWithPreprocessedFS`、
   `FilterParseAST`、`ParseAST`、`GetAntlrCache`。
@@ -254,8 +255,9 @@ func (*SSABuilder) WrapWithPreprocessedFS(fs fi.FileSystem, _ bool) fi.FileSyste
 func (*SSABuilder) GetAntlrCache() *ssa.AntlrCache { return nil }
 ```
 
-`UsesDeferredFileBuild()` 保持默认 `false`，走通用 `prog.Build` 路径；`PartitionCompileUnits`
-用默认目录分组即可（shell 没有 import 图；`source` 的依赖无法静态确定）。
+`UsesDeferredFileBuild()` 保持默认 `false`，走通用 `prog.Build` 路径；`PlanCompileUnits`
+按单脚本分单元（`bash:<path>`），依赖扫描用 `mvdan/sh` AST 提取静态 `source` / `.` 路径
+（含 `dirname "$0"`/`BASH_SOURCE` 惯用法），动态展开发 `UnitRefKindDynamicAll`。
 
 ### 4.3 AST → SSA 映射
 

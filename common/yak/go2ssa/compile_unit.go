@@ -14,27 +14,27 @@ import (
 	"golang.org/x/mod/modfile"
 )
 
-func (*SSABuilder) SupportsConcurrentUnitBuild() bool { return true }
+// CompileCapabilities reports the Go scheduler policy: package bodies build in
+// parallel, pre-handlers stay serial because package declarations touch shared
+// application globals, and method lookup defers foreign body drains.
+func (*SSABuilder) CompileCapabilities() ssa.CompileCapabilities {
+	return ssa.CompileCapabilities{
+		DependencyGraphComplete:  true,
+		ConcurrentUnitBuild:      true,
+		DeferMethodBuildOnLookup: true,
+	}
+}
 
-func (*SSABuilder) DeferMethodBuildOnLookup() bool { return true }
-
-// Go's package declaration touches shared application globals during the
-// pre-handler. Only the subsequent package-library body build is parallel.
-func (*SSABuilder) SupportsConcurrentUnitPreHandler() bool { return false }
-
-// PlanCompileUnits implements ssa.CompileUnitPlanner. It keeps only the import
-// paths until package ownership has been established. Nothing is cached on the
-// builder across plans.
-func (s *SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []string) ([]*ssa.CompileUnit, []ssa.UnitRef) {
+// PlanCompileUnits groups Go files by import path. IncludeDependencies=false
+// reads only package clauses and skips go.mod contents. IncludeDependencies=true
+// reads each file's import header once and resolves the dependency graph.
+func (s *SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
+	if !opts.IncludeDependencies {
+		return partitionGoUnits(fs, files, nil), nil
+	}
 	imports := make(map[string][]string, len(files))
 	units := partitionGoUnits(fs, files, imports)
 	return units, s.compileUnitDependencies(fs, units, imports)
-}
-
-// PartitionCompileUnits groups Go files by directory, assigning go.mod files to
-// a shared "resource:go.mod" unit so they are excluded from the import-path index.
-func (*SSABuilder) PartitionCompileUnits(fs filesys_interface.FileSystem, files []string) []*ssa.CompileUnit {
-	return partitionGoUnits(fs, files, nil)
 }
 
 func partitionGoUnits(fs filesys_interface.FileSystem, files []string, imports map[string][]string) []*ssa.CompileUnit {
@@ -151,16 +151,6 @@ func readGoHeader(fs filesys_interface.FileSystem, file string, imports bool) (s
 		}
 	}
 	return name, paths
-}
-
-// CompileUnitDependencyGraphComplete reports a complete static graph: directory
-// imports resolve through go.mod module paths.
-func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return true }
-
-// CompileUnitDependencies extracts Go import edges by resolving each import path
-// against a module-rooted path index built from go.mod files.
-func (s *SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []ssa.UnitRef {
-	return s.compileUnitDependencies(fs, units, nil)
 }
 
 func (s *SSABuilder) compileUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit, imports map[string][]string) []ssa.UnitRef {

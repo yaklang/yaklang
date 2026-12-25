@@ -35,18 +35,7 @@ func buildCompileUnitPlan(builder ssa.Builder, language ssaconfig.Language, fs f
 // Those edges read every source file before any AST is parsed.
 func buildCompileUnitPlanEdges(builder ssa.Builder, language ssaconfig.Language, fs filesys_interface.FileSystem, files []string, dependencies bool) *UnitPlan {
 	files = append([]string(nil), files...)
-	var unitSlice []*CompileUnit
-	var edges []UnitRef
-	// Frontends that derive both results from one scan implement
-	// ssa.CompileUnitPlanner. AST-only planning skips dependency extraction.
-	if planner, ok := builder.(ssa.CompileUnitPlanner); ok && dependencies {
-		unitSlice, edges = planner.PlanCompileUnits(fs, files)
-	} else {
-		unitSlice = builder.PartitionCompileUnits(fs, files)
-		if dependencies {
-			edges = builder.CompileUnitDependencies(fs, unitSlice)
-		}
-	}
+	unitSlice, edges := builder.PlanCompileUnits(fs, files, ssa.UnitPlanOptions{IncludeDependencies: dependencies})
 	units := make(map[string]*CompileUnit, len(unitSlice))
 	for _, u := range unitSlice {
 		if u == nil {
@@ -55,7 +44,7 @@ func buildCompileUnitPlanEdges(builder ssa.Builder, language ssaconfig.Language,
 		u.Language = language
 		units[u.Key] = u
 	}
-	return topoCompileUnits(units, edges, predeclaresSplitCycles(builder))
+	return topoCompileUnits(units, edges, builder.CompileCapabilities().PredeclareSplitCycles)
 }
 
 // planCompileUnits builds the unit graph and guarantees at least one unit, so
@@ -68,11 +57,6 @@ func (c *Config) planCompileUnits(fs filesys_interface.FileSystem, files []strin
 		plan = &UnitPlan{Units: map[string]*CompileUnit{unit.Key: unit}, Order: [][]*CompileUnit{{unit}}}
 	}
 	return plan
-}
-
-func predeclaresSplitCycles(builder ssa.Builder) bool {
-	pre, ok := builder.(ssa.SplitCyclePredeclarer)
-	return ok && pre.PredeclareSplitCycles()
 }
 
 func topoCompileUnits(units map[string]*CompileUnit, edges []UnitRef, predeclare bool) *UnitPlan {

@@ -17,7 +17,7 @@ type hookOnlyFS struct {
 	fi.FileSystem
 }
 
-func TestCompileUnitDependenciesMatchPreprocessedForLiteralIncludes(t *testing.T) {
+func TestPlanCompileUnitsMatchPreprocessedForLiteralIncludes(t *testing.T) {
 	inner := filesys.NewVirtualFs()
 	files := map[string]string{
 		"a/main.c":   "#include \"../b/util.h\"\n#include <c/cfg.h>\nint f(void);\n",
@@ -27,19 +27,14 @@ func TestCompileUnitDependenciesMatchPreprocessedForLiteralIncludes(t *testing.T
 		"c/extra.h":  "int extra(void);\n",
 		"d/orphan.c": "int orphan(void);\n",
 	}
+	var fileList []string
 	for name, body := range files {
 		require.NoError(t, inner.WriteFile(name, []byte(body), 0o644))
-	}
-
-	units := []*ssa.CompileUnit{
-		{Key: "dir:a", Path: "a", Files: []string{"a/main.c"}},
-		{Key: "dir:b", Path: "b", Files: []string{"b/util.h", "b/b.h"}},
-		{Key: "dir:c", Path: "c", Files: []string{"c/cfg.h", "c/extra.h"}},
-		{Key: "dir:d", Path: "d", Files: []string{"d/orphan.c"}},
+		fileList = append(fileList, name)
 	}
 
 	// Optimized path: raw reads, no hooks.
-	optimized := new(SSABuilder).CompileUnitDependencies(inner, units)
+	_, optimized := new(SSABuilder).PlanCompileUnits(inner, fileList, ssa.UnitPlanOptions{IncludeDependencies: true})
 
 	// Reference path: force every read through the hooked ReadFile.
 	hooked := filesys.NewHookFS(inner)
@@ -53,7 +48,7 @@ func TestCompileUnitDependenciesMatchPreprocessedForLiteralIncludes(t *testing.T
 			return data, nil
 		},
 	})
-	reference := new(SSABuilder).CompileUnitDependencies(hookOnlyFS{FileSystem: hooked}, units)
+	_, reference := new(SSABuilder).PlanCompileUnits(hookOnlyFS{FileSystem: hooked}, fileList, ssa.UnitPlanOptions{IncludeDependencies: true})
 
 	require.Positive(t, hookCalls, "reference run must actually go through the hook")
 	require.Equal(t, sortEdges(reference), sortEdges(optimized),

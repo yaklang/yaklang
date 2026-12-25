@@ -14,7 +14,7 @@ func TestDeclaredTypeStateResetsWithProjectPartition(t *testing.T) {
 	builder := CreateBuilder().(*SSABuilder)
 	first := filesys.NewVirtualFs()
 	first.AddFile("First.cs", `class First { }`)
-	builder.PartitionCompileUnits(first, []string{"First.cs"})
+	_, _ = builder.PlanCompileUnits(first, []string{"First.cs"}, ssa.UnitPlanOptions{})
 
 	owner := ssa.NewBlueprint("First")
 	slot := csharpDeclaredMemberSlot{owner: owner, name: "Value"}
@@ -30,7 +30,7 @@ func TestDeclaredTypeStateResetsWithProjectPartition(t *testing.T) {
 
 	second := filesys.NewVirtualFs()
 	second.AddFile("Second.cs", `class Second { }`)
-	builder.PartitionCompileUnits(second, []string{"Second.cs"})
+	_, _ = builder.PlanCompileUnits(second, []string{"Second.cs"}, ssa.UnitPlanOptions{})
 
 	builder.declaredTypes.RLock()
 	defer builder.declaredTypes.RUnlock()

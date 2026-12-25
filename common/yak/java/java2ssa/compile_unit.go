@@ -30,9 +30,14 @@ var (
 
 var javaTemplateExtensions = []string{".jsp", ".jspx", ".ftl", ".ftlh", ".ftlx", ".vm", ".vtl", ".html", ".htm"}
 
-func (*SSABuilder) SupportsConcurrentUnitBuild() bool { return true }
-
-func (*SSABuilder) DeferMethodBuildOnLookup() bool { return true }
+func (*SSABuilder) CompileCapabilities() ssa.CompileCapabilities {
+	return ssa.CompileCapabilities{
+		DependencyGraphComplete:  true,
+		ConcurrentUnitBuild:      true,
+		ConcurrentUnitPreHandler: true,
+		DeferMethodBuildOnLookup: true,
+	}
+}
 
 // javaMaxFilesPerUnit caps how many files one directory-backed unit holds. A jar
 // of obfuscated classes carries no package declaration, so every one of its
@@ -42,10 +47,44 @@ func (*SSABuilder) DeferMethodBuildOnLookup() bool { return true }
 // units are not sharded: their classes reference each other directly.
 const javaMaxFilesPerUnit = 64
 
-// PartitionCompileUnits groups .java files by their declared package, and
-// non-.java resources (templates, etc.) by directory under a "resource:" key.
-func (*SSABuilder) PartitionCompileUnits(fs filesys_interface.FileSystem, files []string) []*ssa.CompileUnit {
+type javaFileScan struct {
+	pkg              string
+	imports          []string
+	qualified        []string
+	forName          []string
+	scanPackages     []string
+	templateLiterals []string
+}
+
+func scanJavaFile(src string, includeDependencies bool) javaFileScan {
+	scan := javaFileScan{pkg: strings.Clone(javaPackageOf(src))}
+	if !includeDependencies {
+		return scan
+	}
+	for _, match := range javaImportRe.FindAllStringSubmatch(src, -1) {
+		scan.imports = append(scan.imports, strings.Clone(match[1]))
+	}
+	for _, raw := range javaQualifiedReferences(src) {
+		scan.qualified = append(scan.qualified, strings.Clone(raw))
+	}
+	for _, match := range javaClassForNameRe.FindAllStringSubmatch(src, -1) {
+		scan.forName = append(scan.forName, strings.Clone(strings.TrimSpace(match[1])))
+	}
+	for _, base := range javaComponentScanPackages(src, scan.pkg) {
+		scan.scanPackages = append(scan.scanPackages, strings.Clone(base))
+	}
+	for _, match := range javaStringRe.FindAllStringSubmatch(src, -1) {
+		scan.templateLiterals = append(scan.templateLiterals, strings.Clone(javaUnquoteLight(match[1])))
+	}
+	return scan
+}
+
+// PlanCompileUnits groups .java files by declared package and resources by
+// directory. Each .java file is read once; dependency facts are captured during
+// that read when IncludeDependencies is requested.
+func (*SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
 	sort.Strings(files)
+	scans := make(map[string]javaFileScan)
 	units := make(map[string]*ssa.CompileUnit)
 	order := make([]*ssa.CompileUnit, 0)
 	add := func(key, unitPath, file string) {
@@ -96,9 +135,11 @@ func (*SSABuilder) PartitionCompileUnits(fs filesys_interface.FileSystem, files 
 		unitPath := ssa.UnitDir(fs, file)
 		key := "dir:" + ssa.NormalizeUnitPath(fs, unitPath)
 		if strings.EqualFold(fs.Ext(file), ".java") {
-			if pkg := scanJavaPackage(fs, file); pkg != "" {
-				key = "java:" + pkg
-				unitPath = ssa.PackagePath(pkg)
+			scan := scanJavaFile(ssa.ReadUnitSource(fs, file), opts.IncludeDependencies)
+			scans[ssa.NormalizeUnitPath(fs, file)] = scan
+			if scan.pkg != "" {
+				key = "java:" + scan.pkg
+				unitPath = ssa.PackagePath(scan.pkg)
 			}
 		} else {
 			key = "resource:" + ssa.NormalizeUnitPath(fs, unitPath)
@@ -108,7 +149,10 @@ func (*SSABuilder) PartitionCompileUnits(fs filesys_interface.FileSystem, files 
 	for _, unit := range order {
 		sort.Strings(unit.Files)
 	}
-	return order
+	if !opts.IncludeDependencies {
+		return order, nil
+	}
+	return order, javaUnitDependencies(fs, order, scans)
 }
 
 // isShardableUnitKey reports whether a unit may be split across workers. Only
@@ -119,14 +163,7 @@ func isShardableUnitKey(key string) bool {
 	return strings.HasPrefix(key, "dir:") || strings.HasPrefix(key, "unit:")
 }
 
-// CompileUnitDependencyGraphComplete reports a complete static graph: package
-// imports, fully-qualified references, template links and literal Class.forName
-// targets all become edges.
-func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return true }
-
-// CompileUnitDependencies extracts Java import edges plus template-resource
-// edges (template files referenced from .java string literals).
-func (*SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []ssa.UnitRef {
+func javaUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit, scans map[string]javaFileScan) []ssa.UnitRef {
 	packageToKey := make(map[string]string)
 	for _, unit := range units {
 		if unit != nil && strings.HasPrefix(unit.Key, "java:") {
@@ -136,15 +173,18 @@ func (*SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, unit
 	templates := javaTemplateResourceIndexes(fs, units)
 	var edges []ssa.UnitRef
 	for _, unit := range units {
+		if unit == nil {
+			continue
+		}
 		for _, file := range unit.Files {
 			if !strings.EqualFold(fs.Ext(file), ".java") {
 				continue
 			}
-			src := ssa.ReadUnitSource(fs, file)
-			for _, match := range javaImportRe.FindAllStringSubmatch(src, -1) {
-				// A substring of src shares its backing array, so keeping the
-				// import name in the edge cache pinned every unit's whole file.
-				raw := strings.Clone(match[1])
+			scan, ok := scans[ssa.NormalizeUnitPath(fs, file)]
+			if !ok {
+				continue
+			}
+			for _, raw := range scan.imports {
 				if to := resolveJavaImport(packageToKey, raw); to != "" && to != unit.Key {
 					edges = append(edges, ssa.UnitRef{From: unit.Key, To: to, Kind: "import", Raw: raw})
 				}
@@ -152,7 +192,7 @@ func (*SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, unit
 			// Imports are not the only dependency: fully qualified type and
 			// static-member references need no import declaration. Treat these
 			// as edges before scheduling packages concurrently.
-			for _, raw := range javaQualifiedReferences(src) {
+			for _, raw := range scan.qualified {
 				if to := resolveJavaImport(packageToKey, raw); to != "" && to != unit.Key {
 					edges = append(edges, ssa.UnitRef{From: unit.Key, To: to, Kind: "qualified", Raw: raw})
 				}
@@ -160,13 +200,12 @@ func (*SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, unit
 			// A literal Class.forName target is a static class reference even
 			// though the compiler does not emit an import for it. Keep the
 			// target package reachable from its caller.
-			for _, match := range javaClassForNameRe.FindAllStringSubmatch(src, -1) {
-				raw := strings.TrimSpace(match[1])
+			for _, raw := range scan.forName {
 				if to := resolveJavaImport(packageToKey, raw); to != "" && to != unit.Key {
 					edges = append(edges, ssa.UnitRef{From: unit.Key, To: to, Kind: "forName", Raw: raw})
 				}
 			}
-			for _, base := range javaComponentScanPackages(src, javaPackageOf(src)) {
+			for _, base := range scan.scanPackages {
 				basePath := ssa.PackagePath(base)
 				for _, other := range units {
 					if other == nil || other.Key == unit.Key || !strings.HasPrefix(other.Key, "java:") {
@@ -181,8 +220,7 @@ func (*SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, unit
 			if len(templates.names) == 0 {
 				continue
 			}
-			for _, match := range javaStringRe.FindAllStringSubmatch(src, -1) {
-				raw := javaUnquoteLight(match[1])
+			for _, raw := range scan.templateLiterals {
 				if to := templates.resolve(fs, raw); to != "" && to != unit.Key {
 					edges = append(edges,
 						ssa.UnitRef{From: unit.Key, To: to, Kind: "template", Raw: raw},

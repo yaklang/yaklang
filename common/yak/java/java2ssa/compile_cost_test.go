@@ -39,8 +39,12 @@ func TestTemplateLookupKeepsAmbiguousNames(t *testing.T) {
 	} {
 		t.Run(tc.literal, func(t *testing.T) {
 			fs := filesys.NewVirtualFs()
-			fs.AddFile("App.java", `package app; class App { String name = "`+tc.literal+`"; }`)
-			edges := (&SSABuilder{}).CompileUnitDependencies(fs, units)
+			src := `package app; class App { String name = "` + tc.literal + `"; }`
+			fs.AddFile("App.java", src)
+			scans := map[string]javaFileScan{
+				ssa.NormalizeUnitPath(fs, "App.java"): scanJavaFile(src, true),
+			}
+			edges := javaUnitDependencies(fs, units, scans)
 			if tc.want == "" {
 				require.Empty(t, edges)
 				return
@@ -62,7 +66,9 @@ func BenchmarkJavaTemplateDependencies(b *testing.B) {
 	src.WriteString("String view = \"app/main\";\n}")
 	fs := filesys.NewVirtualFs()
 	fs.AddFile("App.java", src.String())
-	builder := &SSABuilder{}
+	scans := map[string]javaFileScan{
+		ssa.NormalizeUnitPath(fs, "App.java"): scanJavaFile(src.String(), true),
+	}
 	units := []*ssa.CompileUnit{
 		{Key: "java:app", Files: []string{"App.java"}},
 		{Key: "template", Files: []string{"src/main/resources/templates/app/main.html"}},
@@ -71,7 +77,7 @@ func BenchmarkJavaTemplateDependencies(b *testing.B) {
 		b.Run(fmt.Sprintf("templates=%d", n-1), func(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
-				edges := builder.CompileUnitDependencies(fs, units[:n])
+				edges := javaUnitDependencies(fs, units[:n], scans)
 				if len(edges) != 2*(n-1) {
 					b.Fatalf("lost template edge: %v", edges)
 				}
