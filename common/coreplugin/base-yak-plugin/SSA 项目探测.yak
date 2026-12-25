@@ -4,7 +4,7 @@ yakit.AutoInitYakit()
 // langExts / langMarkers / langManifests 即可，扩展名映射、标记/清单计分都会自动
 // 跟进，无需再分散修改多处。CLI 的语言选项仍保持手写，与注册表独立。
 // 共享信号（如 .h、CMakeLists.txt）同时登记给多种语言，避免算法偏向其中一种。
-langOrder = ["java", "php", "go", "python", "js", "ts", "yak", "c", "cpp", "objective-c", "csharp", "lua", "rust", "kotlin", "scala"]
+langOrder = ["java", "php", "go", "python", "js", "ts", "yak", "c", "cpp", "objective-c", "swift", "csharp", "lua", "rust", "kotlin", "scala"]
 
 // 源码扩展名 -> 语言（一个语言可对应多个扩展名；同一扩展名也可对应多个语言）
 langExts = {
@@ -18,6 +18,7 @@ langExts = {
     "c":      ["c", "h"],
     "cpp":    ["cpp", "cc", "cxx", "hpp", "hxx", "hh", "h"],
     "objective-c": ["m", "mm", "h"],
+    "swift":  ["swift"],
     "csharp": ["cs"],
     "lua":    ["lua"],
     "rust":   ["rs"],
@@ -39,6 +40,7 @@ langMarkers = {
     "c":      cFamilyBuildMarkers,
     "cpp":    cFamilyBuildMarkers,
     "objective-c": [],
+    "swift":  [],
     "csharp": ["web.config", "global.asax"],
     "lua":    [".luacheckrc"],
     "rust":   ["rust-toolchain", "rust-toolchain.toml"],
@@ -58,6 +60,7 @@ langManifests = {
     "c":      ["cmakelists.txt"],
     "cpp":    ["cmakelists.txt", "conanfile.txt", "conanfile.py", "vcpkg.json", "meson.build"],
     "objective-c": ["podfile"],
+    "swift":  ["package.swift"],
     "csharp": ["packages.config", "global.json", "nuget.config", "directory.build.props"],
     "lua":    [],
     "rust":   ["cargo.toml"],
