@@ -8027,8 +8027,12 @@ message MITMRequest {
   MITMFilterData HijackFilterData = 65;
   bool updateHijackFilter = 66;
 
-  // disable built-in TrafficGuard sensitive-info scanning
+  // disable built-in TrafficGuard sensitive-info scanning.
+  // The first request sets the startup value; later stream messages can
+  // hot-update it by setting UpdateDisableTrafficGuard = true.
   bool DisableTrafficGuard = 69;
+  // Runtime update trigger for DisableTrafficGuard on the MITM stream.
+  bool UpdateDisableTrafficGuard = 71;
 
   // Startup limits for this MITM session.
   MITMConnectionLimits ConnectionLimits = 70;
@@ -10004,8 +10008,12 @@ message MITMV2Request{
   // All ports share the same MITM server instance and configuration.
   repeated uint32 ExtraPorts = 57;
 
-  // disable built-in TrafficGuard sensitive-info scanning
+  // disable built-in TrafficGuard sensitive-info scanning.
+  // The first request sets the startup value; later stream messages can
+  // hot-update it by setting UpdateDisableTrafficGuard = true.
   bool DisableTrafficGuard = 58;
+  // Runtime update trigger for DisableTrafficGuard on the MITMV2 stream.
+  bool UpdateDisableTrafficGuard = 61;
 
   // Opt in to the compromised eMudhra CA for TLS trust testing. Default: false.
   bool UseEMudhra = 59;

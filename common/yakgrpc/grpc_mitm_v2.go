@@ -402,7 +402,7 @@ func (s *Server) MITMV2(stream ypb.Yak_MITMV2Server) error {
 		overwriteSNI                            = firstReq.GetOverwriteSNI()
 		filterWebSocket                         = utils.NewBool(firstReq.GetFilterWebsocket())
 		pluginConcurrency                       = firstReq.GetPluginConcurrency()
-		disableTrafficGuard                     = firstReq.GetDisableTrafficGuard()
+		disableTrafficGuard                     = utils.NewBool(firstReq.GetDisableTrafficGuard())
 	)
 
 	if firstReq.GetHost() != "" {
@@ -730,6 +730,13 @@ func (s *Server) MITMV2(stream ypb.Yak_MITMV2Server) error {
 		// 是否过滤ws
 		if reqInstance.GetUpdateFilterWebsocket() {
 			filterWebSocket.SetTo(reqInstance.GetFilterWebsocket())
+			return nil, nil
+		}
+
+		// 运行中热更新内置 TrafficGuard 扫描开关
+		if reqInstance.GetUpdateDisableTrafficGuard() {
+			disableTrafficGuard.SetTo(reqInstance.GetDisableTrafficGuard())
+			log.Infof("MITMV2 update DisableTrafficGuard to %v", reqInstance.GetDisableTrafficGuard())
 			return nil, nil
 		}
 
@@ -1875,9 +1882,9 @@ func (s *Server) MITMV2(stream ypb.Yak_MITMV2Server) error {
 		// 内置敏感信息检测(TrafficGuard): 在过滤判定之前无条件扫描(不受任何过滤策略影响)。
 		// 命中敏感信息、且本应被过滤的流量, 改以"插件流量"(source_type=scan + FromPlugin)形式保存到插件输出,
 		// 既留存证据, 又不污染 MITM History TAB。一次扫描, 复用结果, 不二次开销。
-		// 用户可通过 MITMV2Request.DisableTrafficGuard 禁用内置规则。
+		// 用户可通过 MITMV2Request.DisableTrafficGuard 禁用内置规则, 并在运行中通过 UpdateDisableTrafficGuard 热更新。
 		var tgFindings []trafficguard.Finding
-		if !disableTrafficGuard {
+		if !disableTrafficGuard.IsSet() {
 			tgFindings = trafficguard.ScanFindings(reqUrl, plainRequest, plainResponse)
 		}
 		// tgSaveAsPlugin: 本应被过滤、但命中了敏感信息 -> 以插件流量形式保留(不进 MITM TAB)。
