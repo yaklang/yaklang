@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/yaklang/yaklang/common/utils"
-	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -162,16 +161,8 @@ func (ab *astBuilder) setRange(node syntax.Node) func() {
 	if !ok {
 		return func() {}
 	}
-	// mvdan positions are byte offsets, but MemEditor ranges index runes.
-	startOffset, ok := editor.ByteOffsetToRuneIndex(int(pos.Offset()))
-	if !ok {
-		return func() {}
-	}
-	endOffset, ok := editor.ByteOffsetToRuneIndex(int(end.Offset()))
-	if !ok {
-		return func() {}
-	}
-	rng := memedit.NewRangeFromOffsets(editor, startOffset, endOffset)
+	// mvdan positions are byte offsets; MemEditor ranges store rune offsets.
+	rng := editor.GetRangeByByteOffsets(int(pos.Offset()), int(end.Offset()))
 	if rng == nil {
 		return func() {}
 	}

@@ -35,3 +35,24 @@ func TestByteOffsetToRuneIndexMultibyte(t *testing.T) {
 		t.Fatal("line index conversion built a rune offset map")
 	}
 }
+
+func TestGetRangeByByteOffsetsMultibyte(t *testing.T) {
+	// a \n 你 好 \n z: 你 starts at byte 2, 好 at byte 5, \n at byte 8.
+	ed := NewMemEditor("a\n你好\nz")
+	r := ed.GetRangeByByteOffsets(2, 8)
+	if r == nil || r.GetText() != "你好" {
+		t.Fatalf("byte range got %v", r)
+	}
+	if r.GetStartOffset() != 2 || r.GetEndOffset() != 4 {
+		t.Fatalf("rune offsets: got %d..%d, want 2..4", r.GetStartOffset(), r.GetEndOffset())
+	}
+	if r := ed.GetRangeByByteOffsets(0, 2); r == nil || r.GetText() != "a\n" {
+		t.Fatalf("ascii prefix range got %v", r)
+	}
+	if ed.GetRangeByByteOffsets(-1, 2) != nil {
+		t.Fatal("negative byte offset should fail")
+	}
+	if ed.GetRangeByByteOffsets(0, 100) != nil {
+		t.Fatal("byte offset past EOF should fail")
+	}
+}
