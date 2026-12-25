@@ -447,3 +447,36 @@ func TestYTrayDraftReviewUsesEffectiveObservationParams(t *testing.T) {
 	_, err = caller.ReviewToolCall(aitool.NewWithoutCallback(read), aitool.InvokeParams{"page_id": "p"})
 	require.ErrorContains(t, err, "重复观察")
 }
+
+func TestYTraySessionOpenKeepsOccupiedMarkdownEvidence(t *testing.T) {
+	const prefix = "mcp_ytray-browser_browser_"
+	const old = `{"page_id":"editor","url":"https://editor.example.org/write","editor_mode":"markdown","editors":[{"kind":"source","empty":false}]}`
+	for _, tc := range []struct {
+		name, page, content string
+		block               bool
+	}{
+		{"same page", "editor", old, true},
+		{"different page", "unrelated", old, false},
+		{"empty source", "editor", `{"page_id":"editor","url":"https://editor.example.org/write","editor_mode":"markdown","editors":[{"kind":"source","empty":true}]}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task := NewStatefulTaskBase("draft", "用 YTray 新建一篇图文草稿，别动旧稿", context.Background(), nil, true)
+			add := func(id int64, method, raw string) {
+				response := &mcp.CallToolResult{StructuredContent: []byte(raw)}
+				call := &aitool.ToolResult{ID: id, Name: prefix + method, Success: true, Data: &aitool.ToolExecutionResult{Result: response}}
+				normalizeToolResultData(call, "", "preview", "test")
+				task.PushToolCallResult(call)
+			}
+			add(1, "open", `{"page_id":"`+tc.page+`","observation":`+tc.content+`}`)
+			add(2, "observe", `{"page_id":"rich","url":"https://writer.example.org/","capture_id":"cur","nodes":[{"node_id":"switch","role":"button","label":"使用 MD 编辑器"}]}`)
+			err := checkYTrayRoute(task, prefix+"click", aitool.InvokeParams{"page_id": "rich", "capture_id": "cur", "node_id": "switch"})
+			if tc.block {
+				require.ErrorContains(t, err, "非空 Markdown")
+			} else {
+				require.NoError(t, err)
+			}
+			// Opening a tab is never proof that the user has a writable new draft.
+			require.Error(t, checkYTrayRoute(task, prefix+"type", aitool.InvokeParams{"page_id": "editor"}))
+		})
+	}
+}

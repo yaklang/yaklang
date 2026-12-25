@@ -267,7 +267,7 @@ func checkYTrayRoute(task AITask, name string, args aitool.InvokeParams) error {
 // Only the live, structured MCP response can establish a blank editor.
 func preserveDraftEditorCheck(call *aitool.ToolResult) {
 	const prefix = "mcp_ytray-browser_browser_"
-	if !call.Success || (call.Name != prefix+"observe" && call.Name != prefix+"probe_toolbar" && call.Name != prefix+"request_files" && call.Name != prefix+"click") {
+	if !call.Success || (call.Name != prefix+"open" && call.Name != prefix+"observe" && call.Name != prefix+"probe_toolbar" && call.Name != prefix+"request_files" && call.Name != prefix+"click") {
 		return
 	}
 	execution, ok := call.Data.(*aitool.ToolExecutionResult)
@@ -278,7 +278,21 @@ func preserveDraftEditorCheck(call *aitool.ToolResult) {
 	if !ok || response == nil || response.IsError {
 		return
 	}
+	raw := response.StructuredContent
+	var openedPage string
+	if call.Name == prefix+"open" {
+		// An editor switch can return its only full observation with open.
+		var opened struct {
+			Page        string          `json:"page_id"`
+			Observation json.RawMessage `json:"observation"`
+		}
+		if json.Unmarshal(raw, &opened) != nil || opened.Page == "" {
+			return
+		}
+		raw, openedPage = opened.Observation, opened.Page
+	}
 	var view struct {
+		Mode          string `json:"editor_mode"`
 		Page          string `json:"page_id"`
 		Capture       string `json:"capture_id"`
 		URL           string
@@ -305,7 +319,7 @@ func preserveDraftEditorCheck(call *aitool.ToolResult) {
 			Disabled, Selected bool
 		}
 	}
-	if json.Unmarshal(response.StructuredContent, &view) != nil || view.Page == "" {
+	if json.Unmarshal(raw, &view) != nil || view.Page == "" || (openedPage != "" && openedPage != view.Page) {
 		return
 	}
 	check := &aitool.DraftEditorCheck{Page: view.Page, Capture: view.Capture}
@@ -366,7 +380,15 @@ func preserveDraftEditorCheck(call *aitool.ToolResult) {
 			check.MarkdownSwitch = node.ID
 		}
 	}
-	check.OccupiedMarkdown = check.Occupied && check.MarkdownActive
+	check.OccupiedMarkdown = check.Occupied && (check.MarkdownActive || (source && view.Mode == "markdown"))
+	if openedPage != "" {
+		// Open may veto a return to an occupied document. It cannot grant
+		// permission to write, click an upload button or share files.
+		if check.OccupiedMarkdown {
+			call.DraftEditor = &aitool.DraftEditorCheck{Page: view.Page, Site: check.Site, OccupiedMarkdown: true}
+		}
+		return
+	}
 	call.DraftEditor = check
 }
 
