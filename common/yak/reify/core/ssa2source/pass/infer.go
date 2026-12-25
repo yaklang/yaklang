@@ -257,7 +257,9 @@ func InferTypes(program *ssa.Program) int {
 		return true
 	})
 	returnPointer := make(map[string]bool, len(funcs))
-	return runInferRounds(funcs, returnPointer, nil)
+	changed := runInferRounds(funcs, returnPointer, nil)
+	InferTypeLattice(program)
+	return changed
 }
 
 func inferValueWith(value ssa.Value, localPtrs map[string]bool, sharedReturnsPtr func(string) bool) bool {

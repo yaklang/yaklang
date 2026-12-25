@@ -305,8 +305,42 @@ func alreadyCasted(to *CType, text string) bool {
 	if to == nil {
 		return false
 	}
-	name := CTypeName(to)
-	return strings.HasPrefix(text, "(("+name+")(") || strings.HasPrefix(text, "("+name+")(")
+	return castCoversWholeExpression(CTypeName(to), strings.TrimSpace(text))
+}
+
+// castCoversWholeExpression distinguishes a cast around the complete
+// expression from a compound expression whose first operand happens to start
+// with the same cast, e.g. ((void *)(a) - (void *)(b)).
+func castCoversWholeExpression(name, text string) bool {
+	if text == "" || name == "" {
+		return false
+	}
+	if text[0] == '(' {
+		if close := matchingParen(text, 0); close == len(text)-1 {
+			if castCoversWholeExpression(name, strings.TrimSpace(text[1:close])) {
+				return true
+			}
+		}
+	}
+	typePrefix := "(" + name + ")"
+	if !strings.HasPrefix(text, typePrefix) {
+		return false
+	}
+	rest := strings.TrimSpace(text[len(typePrefix):])
+	if rest == "" || rest[0] != '(' {
+		return false
+	}
+	for len(rest) > 0 {
+		if rest[0] != '(' {
+			return false
+		}
+		close := matchingParen(rest, 0)
+		if close < 0 {
+			return false
+		}
+		rest = strings.TrimSpace(rest[close+1:])
+	}
+	return true
 }
 
 // castExpr wraps text with a C cast unless it already carries that type.
@@ -428,12 +462,17 @@ func (e *ssaEmitter) definitionText(value ssa.Value, destination *CType) string 
 			from := e.exprCType(inner)
 			if absorbsCast(destination, target, from) {
 				text := e.expressionAt(inner, 0)
-				if target.Kind == TypeUInt && target.Bits == 64 && destination.Bits == 64 {
-					if folded, ok := e.zeroExtendedText(inner, text); ok {
-						return folded
+				if target.Kind == TypeFloat && (e.isVec128Value(inner) || isVec128ResultText(text)) {
+					// A vector helper returns the union; convert its scalar lane
+					// in expandExpression instead of absorbing the cast.
+				} else {
+					if target.Kind == TypeUInt && target.Bits == 64 && destination != nil && destination.Bits == 64 {
+						if folded, ok := e.zeroExtendedText(inner, text); ok {
+							return folded
+						}
 					}
+					return text
 				}
-				return text
 			}
 		}
 	}
@@ -535,6 +574,52 @@ func (e *ssaEmitter) offsetOperand(v ssa.Value) (ssa.Value, bool) {
 // pointer is written as 64-bit integer arithmetic, and a comparison always
 // yields a C int, so a destination reached by that text needs the conversion
 // the declaration states.
+// plainVoidPointerExpression reports whether the rendered operand text has
+// C type void * (with no concrete pointee alias), where GNU byte arithmetic is
+// already well typed. A compound expression rooted at frame or a declared
+// uint8_t * / struct pointer is not plain void * even when its SSA result type
+// says ptr64.
+func (e *ssaEmitter) plainVoidPointerExpression(value ssa.Value, text string) bool {
+	trimmed := strings.TrimSpace(text)
+	for strings.HasPrefix(trimmed, "(") && matchingParen(trimmed, 0) == len(trimmed)-1 {
+		trimmed = strings.TrimSpace(trimmed[1 : len(trimmed)-1])
+	}
+	tokens := readIdentifierTokens(trimmed)
+	if len(tokens) == 0 {
+		return false
+	}
+	for _, token := range tokens {
+		if token == "frame" || token == "__reify_frame" {
+			return false
+		}
+		if typ := e.declaredType(token); typ != nil && pointerCType(typ) {
+			if !isVoidPointerCType(typ) || typ.Alias != "" {
+				return false
+			}
+		}
+	}
+	if typ := e.exprCType(value); typ != nil && pointerCType(typ) {
+		return isVoidPointerCType(typ) && typ.Alias == ""
+	}
+	return false
+}
+
+func readIdentifierTokens(text string) []string {
+	var out []string
+	for i := 0; i < len(text); {
+		if !isIdentByte(text[i]) || (text[i] >= '0' && text[i] <= '9') {
+			i++
+			continue
+		}
+		start := i
+		for i < len(text) && isIdentByte(text[i]) {
+			i++
+		}
+		out = append(out, text[start:i])
+	}
+	return out
+}
+
 func (e *ssaEmitter) binOpTextCType(binop *ssa.BinOp, callArgument bool) *CType {
 	if e.wrapWidth(binop) != 0 {
 		return unsignedType(8)
@@ -714,6 +799,11 @@ func (e *ssaEmitter) integerOperandText(value ssa.Value, text string) string {
 		if validIdentifier(text) {
 			if declared := e.declNameTypes[text]; declared != nil && (declared.Kind == TypePointer || declared.Kind == TypeArray) {
 				return e.uint64PointerText(text)
+			}
+			if value != nil {
+				if typ := e.valueType(value.GetId()); pointerCType(typ) {
+					return e.uint64PointerText(text)
+				}
 			}
 		}
 		if e.pointerArithmeticText(text) {

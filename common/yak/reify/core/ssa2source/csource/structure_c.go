@@ -1882,6 +1882,11 @@ func (s *cStructurer) emitLoop(lp *cLoopInfo, stop int64, outerCtx *cLoopScope, 
 					s.inProgress[hi] = true
 					if !bodyTerm {
 						s.emitted[li] = true
+						s.labelSlots = append(s.labelSlots, labelSlot{
+							blockID:    latch.GetId(),
+							byteOffset: s.e.out.Len(),
+							indent:     bodyIndent,
+						})
 						term, branchExit := s.emitBlockBodyStmts(latch, bodyIndent)
 						if !branchExit && term == ifInst {
 							s.writePhiCopies(bodyIndent, copies)

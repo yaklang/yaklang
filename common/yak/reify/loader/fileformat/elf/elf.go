@@ -635,6 +635,9 @@ func parseELFSymbolsWith(file *elf.File, image *core.Image, bases map[elf.Sectio
 			if !ok {
 				continue
 			}
+			if _, known := sym.Lookup(symbol.Name); !known {
+				continue
+			}
 			add(sym.Symbol{
 				Name:     symbol.Name,
 				Address:  pltAddress,
@@ -747,11 +750,20 @@ func elfPLTAddressCached(file *elf.File, index int, armEntries []uint64) (uint64
 		}
 		stride = 12
 	}
+	if file.Machine == elf.EM_AARCH64 {
+		// AArch64 linkers with BTI padding emit 24-byte PLT stubs instead of
+		// the usual 16. Derive the stride from the section when possible so a
+		// wrong address does not fabricate a call-target boundary over a PLT
+		// stub and leave imports unresolved.
+		if actual, ok := arm64PLTStride(file); ok {
+			stride = actual
+		}
+	}
 	if section := file.Section(".plt.sec"); section != nil && section.Addr != 0 {
 		return section.Addr + uint64(index)*stride, true
 	}
 	if section := file.Section(".plt"); section != nil && section.Addr != 0 {
-		offset, ok := pltStubOffset(file.Machine, index)
+		offset, ok := pltStubOffsetWithStride(file.Machine, index, stride)
 		if !ok {
 			return 0, false
 		}
@@ -760,17 +772,54 @@ func elfPLTAddressCached(file *elf.File, index int, armEntries []uint64) (uint64
 	return 0, false
 }
 
+// arm64PLTStride reads the actual AArch64 .plt entry size from the section
+// sizes. Standard stubs are 16 bytes; BTI-enabled ones add padding and use 24.
+func arm64PLTStride(file *elf.File) (uint64, bool) {
+	if file == nil || file.Machine != elf.EM_AARCH64 {
+		return 0, false
+	}
+	plt := file.Section(".plt")
+	if plt == nil || plt.Size <= 32 {
+		return 0, false
+	}
+	var count uint64
+	if sec := file.Section(".rela.plt"); sec != nil && sec.Entsize > 0 {
+		count = sec.Size / sec.Entsize
+	} else if sec := file.Section(".rel.plt"); sec != nil && sec.Entsize > 0 {
+		count = sec.Size / sec.Entsize
+	} else if sec := file.Section(".rela.plt"); sec != nil && sec.Size > 0 {
+		count = sec.Size / 24
+	}
+	if count == 0 {
+		return 0, false
+	}
+	return arm64PLTStrideFromSizes(plt.Size, count)
+}
+
+func arm64PLTStrideFromSizes(pltSize, relocCount uint64) (uint64, bool) {
+	if pltSize <= 32 || relocCount == 0 {
+		return 0, false
+	}
+	body := pltSize - 32
+	if body%relocCount != 0 {
+		return 0, false
+	}
+	stride := body / relocCount
+	if stride != 16 && stride != 24 {
+		return 0, false
+	}
+	return stride, true
+}
+
 // pltStubOffset returns the distance from the start of .plt to the stub of one
 // relocation. The first entry follows the resolver header, whose size differs by
 // architecture: one stub on x86 and PowerPC64, two on ARM, ARM64, RISC-V and
 // LoongArch, and a single wide entry on s390x.
 func pltStubOffset(machine elf.Machine, index int) (uint64, bool) {
 	stride := uint64(16)
-	header := uint64(1)
 	switch machine {
 	case elf.EM_386, elf.EM_X86_64:
 	case elf.EM_ARM, elf.EM_AARCH64, elf.EM_RISCV, elf.EM_LOONGARCH:
-		header = 2
 	case elf.EM_PPC64:
 		stride = 24
 	case elf.EM_S390:
@@ -780,7 +829,32 @@ func pltStubOffset(machine elf.Machine, index int) (uint64, bool) {
 		// layout that this formula does not describe.
 		return 0, false
 	}
-	return (uint64(index) + header) * stride, true
+	return pltStubOffsetWithStride(machine, index, stride)
+}
+
+func pltStubOffsetWithStride(machine elf.Machine, index int, stride uint64) (uint64, bool) {
+	header := uint64(16)
+	switch machine {
+	case elf.EM_386, elf.EM_X86_64:
+	case elf.EM_ARM, elf.EM_AARCH64, elf.EM_RISCV, elf.EM_LOONGARCH:
+		header = 32
+	case elf.EM_PPC64:
+		header = 24
+		if stride == 0 {
+			stride = 24
+		}
+	case elf.EM_S390:
+		header = 32
+		if stride == 0 {
+			stride = 32
+		}
+	default:
+		return 0, false
+	}
+	if stride == 0 {
+		return 0, false
+	}
+	return header + uint64(index)*stride, true
 }
 
 // armPLTEntries returns the address of every ARM PLT stub in relocation order.
@@ -1132,6 +1206,28 @@ func parseELFHints(file *elf.File, image *core.Image, bases map[elf.SectionIndex
 		elfRelocations(file, ".rela.plt", ".rel.plt"))
 }
 
+// elfPLTHintName names a PLT boundary. Known libc signatures keep the
+// symbol name so calls resolve to typed prototypes. Unknown imports keep a
+// C-safe internal name: PLT boundaries still mark the stub for lifting, and
+// generic uint64_t declarations cannot conflict with standard C headers (for
+// example renameat in <stdio.h>).
+func elfPLTHintName(name string) string {
+	if _, ok := sym.Lookup(name); ok {
+		return name
+	}
+	var builder strings.Builder
+	builder.WriteString("__reify_import_")
+	for i := 0; i < len(name); i++ {
+		ch := name[i]
+		if ch == '_' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' {
+			builder.WriteByte(ch)
+		} else {
+			builder.WriteByte('_')
+		}
+	}
+	return builder.String()
+}
+
 func parseELFHintsWith(file *elf.File, image *core.Image, bases map[elf.SectionIndex]uint64, dynRelocs, pltRelocs []elfRelocation) *core.BoundaryHints {
 	byteOrder := core.LittleEndian
 	if file.ByteOrder == binary.BigEndian {
@@ -1274,7 +1370,7 @@ func parseELFHintsWith(file *elf.File, image *core.Image, bases map[elf.SectionI
 			}
 			if set.plt {
 				if pltAddress, ok := elfPLTAddressCached(file, index, cachedARMPLT); ok {
-					hints.PLTTargets = append(hints.PLTTargets, core.PLTEntry{Address: pltAddress, Name: symbol.Name})
+					hints.PLTTargets = append(hints.PLTTargets, core.PLTEntry{Address: pltAddress, Name: elfPLTHintName(symbol.Name)})
 					hints.GOTRelocs[relocation.offset] = pltAddress
 				}
 				continue

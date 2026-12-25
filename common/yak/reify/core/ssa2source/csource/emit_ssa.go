@@ -220,6 +220,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 				collectReadablePointerMacroArithmeticEdits,
 				collectReadablePointerMemberAssignmentEdits,
 			}},
+			{rounds: 2, collectors: []readableEditCollector{collectReadableV128IntArgEdits}},
 			{rounds: 2, collectors: []readableEditCollector{
 				func(_ *ssaEmitter, text string) []textEdit { return collectReadableUnionSyntaxEdits(text) },
 			}},
@@ -388,40 +389,41 @@ type ssaEmitter struct {
 	readableCacheValid       bool
 	inReturn                 bool
 
-	fn             *ssa.Function
-	dfn            *Function
-	savedFrameSlot bool
-	frame          ssamachine.Frame
-	frameSize      int64
-	frameStorage   string
-	frameAccesses  [len(frameViews)]bool
-	frameAbove     int64
-	frameID        int
-	savedArgs      map[*ssamachine.Effect]bool
-	savedOrigins   map[int64][2]int64
-	params         []*Local
-	paramNames     map[int64]string
-	paramCType     map[int64]*CType
-	inlineIDs      map[int64]bool
-	deadPhis       map[int64]bool
-	named          map[int64]bool
-	aliasIDs       map[int64]int64
-	hoistedIDs     map[int64]bool
-	hoisted        map[int64][]*ssa.Value
-	cseValues      map[string]cseEntry
-	dominators     *dominance.Tree
-	curBlock       int64
-	dedupPairs     int
-	activeExpr     map[int64]int
-	resolving      map[int64]bool
-	referencedIDs  map[int64]bool
-	frameUsed      bool
-	locals         []*ssaLocal
-	valueNames     map[int64]string
-	nameToID       map[string]int64
-	valCache       map[int64]ssa.Value
-	instCache      map[int64]ssa.Instruction
-	valueTypes     map[int64]*CType
+	fn              *ssa.Function
+	dfn             *Function
+	savedFrameSlot  bool
+	deadFrameStores map[*ssamachine.Effect]bool
+	frame           ssamachine.Frame
+	frameSize       int64
+	frameStorage    string
+	frameAccesses   [len(frameViews)]bool
+	frameAbove      int64
+	frameID         int
+	savedArgs       map[*ssamachine.Effect]bool
+	savedOrigins    map[int64][2]int64
+	params          []*Local
+	paramNames      map[int64]string
+	paramCType      map[int64]*CType
+	inlineIDs       map[int64]bool
+	deadPhis        map[int64]bool
+	named           map[int64]bool
+	aliasIDs        map[int64]int64
+	hoistedIDs      map[int64]bool
+	hoisted         map[int64][]*ssa.Value
+	cseValues       map[string]cseEntry
+	dominators      *dominance.Tree
+	curBlock        int64
+	dedupPairs      int
+	activeExpr      map[int64]int
+	resolving       map[int64]bool
+	referencedIDs   map[int64]bool
+	frameUsed       bool
+	locals          []*ssaLocal
+	valueNames      map[int64]string
+	nameToID        map[string]int64
+	valCache        map[int64]ssa.Value
+	instCache       map[int64]ssa.Instruction
+	valueTypes      map[int64]*CType
 	// Collect assignment targets while emitting the body once. SSA use lists
 	// do not include writes performed by an edge transfer or a memory effect.
 	written   map[int64]string
@@ -934,6 +936,17 @@ var stdlibExterns = []struct{ name, decl string }{
 	{"atoll", "long long atoll(const char *);"},
 	{"getenv", "char *getenv(const char *);"},
 	{"unlink", "int unlink(const char *);"},
+	{"fchown", "int fchown(int, unsigned int, unsigned int);"},
+	{"pwrite64", "long pwrite64(int, const void *, unsigned long, long);"},
+	{"chdir", "int chdir(const char *);"},
+	{"access", "int access(const char *, int);"},
+	{"write", "long write(int, const void *, unsigned long);"},
+	{"geteuid", "unsigned int geteuid(void);"},
+	{"syscall", "long syscall(long, ...);"},
+	{"fopen64", "FILE *fopen64(const char *, const char *);"},
+	{"fgets_unlocked", "char *fgets_unlocked(char *, int, FILE *);"},
+	{"rawmemchr", "void *rawmemchr(const void *, int);"},
+	{"basename", "char *basename(const char *);"},
 	{"__overflow", "int __overflow(FILE *, int);"},
 	{"__uflow", "int __uflow(FILE *);"},
 	{"__underflow", "int __underflow(FILE *);"},
@@ -3518,6 +3531,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.frameAccesses = [len(frameViews)]bool{}
 	e.edgeTemps = e.edgeTemps[:0]
 	e.savedFrameSlot = false
+	e.deadFrameStores = nil
 	e.recoveredCache = nil
 	e.recoveredByID = nil
 	e.clearAnalyzeCache()
@@ -3611,6 +3625,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.planTemporaryReuse()
 	e.planIndexCounters()
 	e.planFrame()
+	e.planDeadFrameStores()
 	if e.p != nil && e.p.bits == 32 {
 		e.frameStorage = ""
 	} else {
@@ -3651,20 +3666,24 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 		return e.out.String()
 	}
 	bodyText := renderBody()
-	for round := 0; round < 6; round++ {
+	// SSA type inference and coalescing decide declarations before emission.
+	// Keep one validation render for lexical votes the SSA lattice cannot see
+	// (recovered locals, display names and pointer-safe macro rewrites). This
+	// preserves the feedback when it changes a declaration while removing the
+	// former six-round full-function rerender loop.
+	{
 		before := e.viewCount()
-		// planDerefPointees builds a new map each round. Compare its entries
+		// planDerefPointees builds a new map each render. Compare its entries
 		// directly: equal counts alone can hide a change in assigned names.
 		beforeNames := e.derefPointees
 		e.planIntegerViews(bodyText)
-		if e.viewCount() == before && maps.Equal(e.derefPointees, beforeNames) {
-			break
+		if e.viewCount() != before || !maps.Equal(e.derefPointees, beforeNames) {
+			e.resetEmissionPass(rangeStart)
+			e.assignDeclNameTypes(declIDs)
+			structurer.resetEmission()
+			e.dedupPairs = plannedPairs
+			bodyText = renderBody()
 		}
-		e.resetEmissionPass(rangeStart)
-		e.assignDeclNameTypes(declIDs)
-		structurer.resetEmission()
-		e.dedupPairs = plannedPairs
-		bodyText = renderBody()
 	}
 	// Run the same final branch/label cleanup on the local body buffer so
 	// source ranges keep pointing at the emitted text. Keep copy-site offsets
@@ -3917,6 +3936,15 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 			}
 		}
 		typ := e.valueType(id)
+		// A dereferenced spelling can have a concrete pointee planned in
+		// declNameTypes while valueType fell back to plain void * through an
+		// alias/load id. Only refine plain pointers: integer views stay under
+		// valueType's ownership and must not be replaced by a pointer here.
+		if name := e.valueName(id); name != "" && typ != nil && isVoidPointerCType(typ) && typ.Alias == "" {
+			if declared := e.declNameTypes[name]; declared != nil && pointerCType(declared) && (!isVoidPointerCType(declared) || declared.Alias != "") {
+				typ = declared
+			}
+		}
 		if typ != nil && typ.Kind == TypeVec128 {
 			e.hasVec128 = true
 		}
@@ -3961,7 +3989,16 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 		}
 		emittedDecl = true
 		e.out.WriteString("    ")
-		if needsVolatile && !strings.Contains(prefix, "*") && !strings.Contains(prefix, "reify_v128") && !strings.HasPrefix(prefix, "struct ") && !strings.HasPrefix(prefix, "union ") {
+		pointerGroup := strings.Contains(prefix, "*")
+		if !pointerGroup {
+			for _, d := range items {
+				if strings.HasPrefix(d.custom, "*") {
+					pointerGroup = true
+					break
+				}
+			}
+		}
+		if needsVolatile && !pointerGroup && !strings.Contains(prefix, "reify_v128") && !strings.HasPrefix(prefix, "struct ") && !strings.HasPrefix(prefix, "union ") {
 			e.out.WriteString("volatile ")
 		}
 		e.out.WriteString(prefix)
@@ -4376,7 +4413,16 @@ func (e *ssaEmitter) computeFrameEscapes() frameEscapeInfo {
 			}
 			for _, id := range block.Insts {
 				val, ok := e.getValue(id)
-				if !ok {
+				if !ok || val == nil {
+					continue
+				}
+				if ret, ok := val.(*ssa.Return); ok {
+					for _, resultID := range ret.Results {
+						if resultVal, ok := e.getValue(resultID); ok && record(resultVal) {
+							e.clearAnalyzeCache()
+							return res
+						}
+					}
 					continue
 				}
 				call, ok := val.(*ssa.Call)
@@ -4936,6 +4982,140 @@ func (e *ssaEmitter) markOverlappingFrameEffects() {
 		}
 	}
 	e.clearAnalyzeCache()
+}
+
+// planDeadFrameStores marks direct constant-offset frame stores that no load
+// can observe and whose address never escapes. A removed stack frame often
+// leaves prologue saves of the frame and link registers behind even though no
+// path reloads them; dropping those stores also removes their temporary
+// declarations without changing memory semantics.
+func (e *ssaEmitter) planDeadFrameStores() {
+	if e.machine == nil || e.fn == nil {
+		return
+	}
+	escapes := e.computeFrameEscapes()
+	// Once any frame-derived pointer escapes to a call, a return, or memory,
+	// the callee can reach arbitrary slots relative to that pointer. Keeping
+	// dead-store elimination to fully non-escaping frames avoids unsound
+	// removals when only one escaped offset is known.
+	if escapes.allEscape || len(escapes.offsets) != 0 {
+		return
+	}
+	type frameSpan struct{ start, end int64 }
+	var loads []frameSpan
+	for i := range e.machine.Effects[e.fn] {
+		eff := &e.machine.Effects[e.fn][i]
+		if eff.Address == nil {
+			continue
+		}
+		info := e.analyzeRaw(eff.Address, 0)
+		if info.failed {
+			if e.valueDependsOnFrameMemo(eff.Address, 0, nil, nil) {
+				e.clearAnalyzeCache()
+				return
+			}
+			continue
+		}
+		if info.base != "frame" {
+			continue
+		}
+		if info.index != "" {
+			// A dynamic frame-relative access can alias any slot.
+			e.clearAnalyzeCache()
+			return
+		}
+		width := int64(eff.Width / 8)
+		if width <= 0 {
+			width = 8
+		}
+		if eff.Kind == ssamachine.Load {
+			if eff.Result == nil || !e.deadLoads[eff.Result.GetId()] {
+				loads = append(loads, frameSpan{start: info.disp, end: info.disp + width})
+			}
+		}
+	}
+	if len(loads) > 1 {
+		sort.Slice(loads, func(i, j int) bool { return loads[i].start < loads[j].start })
+		merged := loads[:1]
+		for _, span := range loads[1:] {
+			last := &merged[len(merged)-1]
+			if span.start <= last.end {
+				if span.end > last.end {
+					last.end = span.end
+				}
+				continue
+			}
+			merged = append(merged, span)
+		}
+		loads = merged
+	}
+	dead := make(map[*ssamachine.Effect]bool)
+	for i := range e.machine.Effects[e.fn] {
+		eff := &e.machine.Effects[e.fn][i]
+		if eff.Kind != ssamachine.Store || eff.Address == nil || eff.Bytes != nil || !e.pureFrameStoreValue(eff.Value, 0, nil) {
+			continue
+		}
+		info := e.analyzeRaw(eff.Address, 0)
+		if info.failed || info.base != "frame" || info.index != "" || info.local != nil {
+			continue
+		}
+		width := int64(eff.Width / 8)
+		if width <= 0 {
+			width = 8
+		}
+		end := info.disp + width
+		if escapes.escapesSlot(info.disp, width) {
+			continue
+		}
+		observed := false
+		if len(loads) != 0 {
+			index := sort.Search(len(loads), func(i int) bool { return loads[i].end > info.disp })
+			observed = index < len(loads) && loads[index].start < end
+		}
+		if !observed {
+			dead[eff] = true
+		}
+	}
+	e.clearAnalyzeCache()
+	if len(dead) != 0 {
+		e.deadFrameStores = dead
+	}
+}
+
+func (e *ssaEmitter) pureFrameStoreValue(value ssa.Value, depth int, seen map[int64]bool) bool {
+	if value == nil {
+		return true
+	}
+	if depth > 8 {
+		return false
+	}
+	id := value.GetId()
+	if seen != nil && seen[id] {
+		return true
+	}
+	if _, ok := ssa.ToConstInst(value); ok {
+		return true
+	}
+	if _, ok := ssa.ToUndefined(value); ok {
+		return true
+	}
+	if _, ok := value.(*ssa.Parameter); ok {
+		return true
+	}
+	if _, ok := value.(*ssa.Function); ok {
+		return true
+	}
+	if cast, ok := ssa.ToTypeCast(value); ok {
+		if seen == nil {
+			seen = make(map[int64]bool)
+		}
+		seen[id] = true
+		if inner, ok := e.getValue(cast.Value); ok {
+			return e.pureFrameStoreValue(inner, depth+1, seen)
+		}
+		return false
+	}
+	return false
 }
 
 // detectSavedFramePointerSlot reports whether [frame - pointerSize] holds a
@@ -6436,6 +6616,7 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 			base = e.lowBitsSource(inner, target.Bits)
 		}
 		text := e.expressionAt(base, depth+1)
+		renderedVec := e.isVec128Value(base) || isVec128ResultText(text)
 		if target.Kind == TypeUInt && target.Bits == 64 {
 			if folded, ok := e.zeroExtendedText(base, text); ok {
 				return folded
@@ -6450,7 +6631,8 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 			// it. An inlined value keeps its cast, because it sits inside a
 			// larger expression where the width decides the arithmetic.
 			declared := e.valueType(value.GetId())
-			if absorbsCast(declared, target, e.exprCType(base)) || integerCType(declared) && e.shiftFits(base, target) {
+			vectorToFloat := target.Kind == TypeFloat && renderedVec
+			if !vectorToFloat && (absorbsCast(declared, target, e.exprCType(base)) || integerCType(declared) && e.shiftFits(base, target)) {
 				return text
 			}
 		}
@@ -6468,7 +6650,7 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 		if dstCType != nil && dstCType.Kind == TypeVec128 {
 			return e.coerceExprToVec128(inner, text)
 		}
-		if e.isVec128Value(inner) {
+		if renderedVec {
 			if dstCType != nil && dstCType.Kind == TypeFloat {
 				if dstCType.Bits == 32 {
 					return fmt.Sprintf("((%s).f32[0])", text)
@@ -6594,8 +6776,11 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 				}
 				// The renderer already uses GNU C byte arithmetic for void *.
 				// Other pointee types must agree and have byte stride.
-				a, b := e.exprCType(left), e.exprCType(right)
-				if !isVoidPointerCType(a) || !isVoidPointerCType(b) || a.Alias != "" || b.Alias != "" {
+				// GNU void * arithmetic is the readable byte difference. Any
+				// other declared pointer type (uint8_t *, recovered struct *)
+				// must agree with its partner and use byte strides, so cast
+				// both operands to a byte pointer.
+				if !e.plainVoidPointerExpression(left, leftText) || !e.plainVoidPointerExpression(right, rightText) {
 					leftText = "((uint8_t *)(" + leftText + "))"
 					rightText = "((uint8_t *)(" + rightText + "))"
 				}
@@ -8346,7 +8531,7 @@ func (e *ssaEmitter) resetAddrCache() {
 }
 
 func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
-	if effect == nil || effect.Address == nil || e.savedArgs[effect] {
+	if effect == nil || effect.Address == nil || e.savedArgs[effect] || e.deadFrameStores[effect] {
 		return
 	}
 	if e.activeStorePlan != nil {
@@ -10954,6 +11139,17 @@ func (e *ssaEmitter) indexText(index string) string {
 		// the integer type spelled out.
 		return fmt.Sprintf("((uint64_t)(%s))", index)
 	}
+	trimmed := strings.TrimSpace(index)
+	for strings.HasPrefix(trimmed, "(") {
+		if close := matchingParen(trimmed, 0); close == len(trimmed)-1 {
+			trimmed = strings.TrimSpace(trimmed[1:close])
+			continue
+		}
+		break
+	}
+	if isPointerExprText(strings.TrimSpace(index)) || isPointerExprText(trimmed) || e.readablePointerText(trimmed) {
+		return fmt.Sprintf("((uint64_t)(%s))", index)
+	}
 	return index
 }
 
@@ -12392,11 +12588,33 @@ func isBooleanValue(val ssa.Value) bool {
 }
 
 func isPointerExprText(text string) bool {
-	return text == "frame" ||
-		isStringLiteral(text) ||
-		strings.HasPrefix(text, "(&(") ||
+	if text == "frame" || isStringLiteral(text) {
+		return true
+	}
+	if strings.HasPrefix(text, "(&(") ||
 		strings.HasPrefix(text, "((void *)") ||
-		strings.HasPrefix(text, "(void *)")
+		strings.HasPrefix(text, "(void *)") {
+		return true
+	}
+	for _, prefix := range []string{
+		"__reify_ptr(", "__reify_ptr_load(", "__reify_ptr_struct_",
+		"__reify_byte_ptr(", "__reify_char_ptr(", "__reify_stack32(",
+	} {
+		if strings.HasPrefix(text, prefix) {
+			return true
+		}
+	}
+	// A dereference of a pointer-to-pointer lvalue has pointer type.
+	if strings.HasPrefix(text, "(*(") {
+		head := text
+		if cut := strings.IndexByte(head, ')'); cut > 0 {
+			head = head[:cut]
+		}
+		if strings.Contains(head, "* *") {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *ssaEmitter) addressExpression(value ssa.Value, info addressInfo) (string, bool) {
