@@ -42,7 +42,7 @@ func (e *ssaEmitter) branchCondition(value ssa.Value, negate bool) string {
 		text = e.expression(value)
 	}
 	if negate {
-		return "!(" + text + ")"
+		return negateConditionExpr(text)
 	}
 	return text
 }

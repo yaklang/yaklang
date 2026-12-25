@@ -1750,6 +1750,9 @@ func (s *cStructurer) emitLoop(lp *cLoopInfo, stop int64, outerCtx *cLoopScope, 
 				bodyStart = fBlk
 				exitTarget = tBlk
 				loopCond = negateConditionExpr(condExpr)
+				if cv, ok := s.e.getValue(ifInst.Cond); ok && cv != nil {
+					loopCond = s.e.branchCondition(cv, true)
+				}
 			}
 			if (lp.followID == 0 || (exitTarget != nil && exitTarget.GetId() == lp.followID)) &&
 				!s.hasEdgeCopies(header, bodyStart) &&
@@ -1791,6 +1794,9 @@ func (s *cStructurer) emitLoop(lp *cLoopInfo, stop int64, outerCtx *cLoopScope, 
 					if fID == hid {
 						exitID = tID
 						loopCond = negateConditionExpr(condExpr)
+						if cv, ok := s.e.getValue(ifInst.Cond); ok && cv != nil {
+							loopCond = s.e.branchCondition(cv, true)
+						}
 					}
 					exitBlk, _ := s.e.getBlock(exitID)
 					if (len(header.Insts) > 1 || len(header.Phis) > 0) && loopCond != "0" && !s.hasEdgeCopies(header, exitBlk) && s.canEmitDoWhileBackCopiesSafely(header, lp, condExpr) {
@@ -1846,6 +1852,9 @@ func (s *cStructurer) emitLoop(lp *cLoopInfo, stop int64, outerCtx *cLoopScope, 
 			} else if ifInst.False == hid && ifInst.True != hid {
 				exitID = ifInst.True
 				loopCond = negateConditionExpr(condExpr)
+				if cv, ok := s.e.getValue(ifInst.Cond); ok && cv != nil {
+					loopCond = s.e.branchCondition(cv, true)
+				}
 			} else {
 				loopOK = false
 			}
@@ -2173,7 +2182,11 @@ func (s *cStructurer) emitIfStructured(block *ssa.BasicBlock, instruction *ssa.I
 			return nil, term
 		}
 		if falseBlock != nil && falseBlock.GetId() == loopCtx.headerID {
-			fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, negateConditionExpr(condText))
+			negCond := negateConditionExpr(condText)
+			if curIf == instruction {
+				negCond = s.e.branchCondition(condition, true)
+			}
+			fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, negCond)
 			s.emitEdgeJumpOrContinue(curBlock, falseBlock, indent+"    ", stop, loopCtx, false)
 			fmt.Fprintf(&s.e.out, "    %s}\n", indent)
 			term := s.emitEdgeJumpOrContinue(curBlock, trueBlock, indent, stop, loopCtx, false)
@@ -2225,7 +2238,11 @@ func (s *cStructurer) emitIfStructured(block *ssa.BasicBlock, instruction *ssa.I
 	// Avoid empty if { } else { F } when True arm falls straight into armStop without copies.
 	if trueBlock != nil && armStop != 0 && trueBlock.GetId() == armStop && !s.hasEdgeCopies(curBlock, trueBlock) &&
 		falseBlock != nil && (falseBlock.GetId() != armStop || s.hasEdgeCopies(curBlock, falseBlock)) {
-		fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, negateConditionExpr(condText))
+		negCond := negateConditionExpr(condText)
+		if curIf == instruction {
+			negCond = s.e.branchCondition(condition, true)
+		}
+		fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, negCond)
 		_ = s.emitEdgeJumpOrContinue(curBlock, falseBlock, indent+"    ", armStop, loopCtx, false)
 		fmt.Fprintf(&s.e.out, "    %s}\n", indent)
 		return s.continueAtMerge(block.GetId(), mergeID, stop, loopCtx, indent)
@@ -2761,26 +2778,380 @@ func (s *cStructurer) applyUsedLabels() {
 }
 
 func negateConditionExpr(expr string) string {
-	if strings.HasPrefix(expr, "!(") && strings.HasSuffix(expr, ")") {
-		// Careful not to unwrap !(a) && !(b)
-		depth := 0
-		valid := true
-		for i := 1; i < len(expr); i++ {
-			switch expr[i] {
-			case '(':
-				depth++
-			case ')':
-				depth--
-				if depth == 0 && i < len(expr)-1 {
-					valid = false
-				}
-			}
+	trimmed := strings.TrimSpace(expr)
+	for {
+		if strings.HasPrefix(trimmed, "!(") && wholeOuterParens(trimmed[1:]) {
+			trimmed = strings.TrimSpace(trimmed[2 : len(trimmed)-1])
+			continue
 		}
-		if valid {
-			return expr[2 : len(expr)-1]
+		break
+	}
+	inner := trimmed
+	for wholeOuterParens(inner) {
+		inner = strings.TrimSpace(inner[1 : len(inner)-1])
+	}
+	if inner == "" {
+		return "!(" + expr + ")"
+	}
+	if parts, ok := splitTopLevelLogical(inner, "||"); ok {
+		for i := range parts {
+			parts[i] = negateConditionExpr(parts[i])
 		}
+		return "(" + strings.Join(parts, " && ") + ")"
+	}
+	if parts, ok := splitTopLevelLogical(inner, "&&"); ok {
+		for i := range parts {
+			parts[i] = negateConditionExpr(parts[i])
+		}
+		return "(" + strings.Join(parts, " || ") + ")"
+	}
+	if flipped, ok := flipSimpleComparison(inner); ok {
+		return flipped
 	}
 	return "!(" + expr + ")"
+}
+
+// splitTopLevelLogical splits on && or || that is not nested in parentheses,
+// brackets, strings, or a ternary/assignment expression.
+func splitTopLevelLogical(expr, operator string) ([]string, bool) {
+	depth := 0
+	inString := byte(0)
+	var parts []string
+	start := 0
+	for i := 0; i < len(expr); i++ {
+		c := expr[i]
+		if inString != 0 {
+			if c == '\\' {
+				i++
+				continue
+			}
+			if c == inString {
+				inString = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			inString = c
+			continue
+		}
+		switch c {
+		case '(', '[', '{':
+			depth++
+			continue
+		case ')', ']', '}':
+			depth--
+			if depth < 0 {
+				return nil, false
+			}
+			continue
+		}
+		if depth != 0 {
+			continue
+		}
+		if c == '?' || c == ':' || c == ';' || c == ',' {
+			return nil, false
+		}
+		if c == '=' && (i == 0 || expr[i-1] != '=' && expr[i-1] != '!' && expr[i-1] != '<' && expr[i-1] != '>') &&
+			(i+1 >= len(expr) || expr[i+1] != '=') {
+			return nil, false
+		}
+		if i+1 < len(expr) && expr[i] == operator[0] && expr[i+1] == operator[1] {
+			part := strings.TrimSpace(expr[start:i])
+			if part == "" {
+				return nil, false
+			}
+			parts = append(parts, part)
+			start = i + 2
+			i++
+		}
+	}
+	if len(parts) == 0 {
+		return nil, false
+	}
+	last := strings.TrimSpace(expr[start:])
+	if last == "" {
+		return nil, false
+	}
+	parts = append(parts, last)
+	return parts, true
+}
+
+// flipEqualityOperatorInPlace negates a standalone equality test without
+// changing its length, so source ranges inside the condition stay aligned.
+func flipEqualityOperatorInPlace(expr string) (string, bool) {
+	depth := 0
+	inString := byte(0)
+	pos := -1
+	op := ""
+	for i := 0; i < len(expr); i++ {
+		c := expr[i]
+		if inString != 0 {
+			if c == '\\' {
+				i++
+				continue
+			}
+			if c == inString {
+				inString = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			inString = c
+			continue
+		}
+		switch c {
+		case '(', '[', '{':
+			depth++
+			continue
+		case ')', ']', '}':
+			depth--
+			if depth < 0 {
+				return "", false
+			}
+			continue
+		}
+		if depth != 0 {
+			continue
+		}
+		if c == '&' || c == '|' || c == '?' || c == ':' || c == ',' || c == ';' {
+			if (c == '&' || c == '|') && i+1 < len(expr) && expr[i+1] == c {
+				return "", false
+			}
+			if c == '?' || c == ':' || c == ',' || c == ';' {
+				return "", false
+			}
+			continue
+		}
+		if c == '=' {
+			if i+1 < len(expr) && expr[i+1] == '=' {
+				if pos >= 0 {
+					return "", false
+				}
+				pos, op = i, "=="
+				i++
+				continue
+			}
+			return "", false
+		}
+		if c == '!' {
+			if i+1 < len(expr) && expr[i+1] == '=' {
+				if pos >= 0 {
+					return "", false
+				}
+				pos, op = i, "!="
+				i++
+				continue
+			}
+			return "", false
+		}
+		if c == '<' || c == '>' {
+			return "", false
+		}
+	}
+	if pos < 0 || depth != 0 || inString != 0 {
+		return "", false
+	}
+	replacement := "!="
+	if op == "!=" {
+		replacement = "=="
+	}
+	return expr[:pos] + replacement + expr[pos+2:], true
+}
+
+func wholeOuterParens(expr string) bool {
+	if len(expr) < 2 || expr[0] != '(' || expr[len(expr)-1] != ')' {
+		return false
+	}
+	depth := 0
+	inString := byte(0)
+	for i := 0; i < len(expr); i++ {
+		c := expr[i]
+		if inString != 0 {
+			if c == '\\' {
+				i++
+				continue
+			}
+			if c == inString {
+				inString = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			inString = c
+			continue
+		}
+		switch c {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 && i != len(expr)-1 {
+				return false
+			}
+			if depth < 0 {
+				return false
+			}
+		}
+	}
+	return depth == 0 && inString == 0
+}
+
+func flipSimpleComparison(expr string) (string, bool) {
+	if expr == "" {
+		return "", false
+	}
+	depth := 0
+	inString := byte(0)
+	opPos := -1
+	opLen := 0
+	opText := ""
+	for i := 0; i < len(expr); i++ {
+		c := expr[i]
+		if inString != 0 {
+			if c == '\\' {
+				i++
+				continue
+			}
+			if c == inString {
+				inString = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			inString = c
+			continue
+		}
+		switch c {
+		case '(', '[', '{':
+			depth++
+			continue
+		case ')', ']', '}':
+			depth--
+			if depth < 0 {
+				return "", false
+			}
+			continue
+		}
+		if depth != 0 {
+			continue
+		}
+		if c == '?' || c == ':' || c == ',' || c == ';' {
+			return "", false
+		}
+		if (c == '&' || c == '|') && i+1 < len(expr) && expr[i+1] == c {
+			return "", false
+		}
+		if c == '=' {
+			if i+1 < len(expr) && expr[i+1] == '=' {
+				if opPos >= 0 {
+					return "", false
+				}
+				opPos, opLen, opText = i, 2, "=="
+				i++
+				continue
+			}
+			return "", false
+		}
+		if c == '!' {
+			if i+1 < len(expr) && expr[i+1] == '=' {
+				if opPos >= 0 {
+					return "", false
+				}
+				opPos, opLen, opText = i, 2, "!="
+				i++
+				continue
+			}
+			return "", false
+		}
+		if c == '<' || c == '>' {
+			if i+1 < len(expr) && expr[i+1] == c {
+				i++
+				continue
+			}
+			if i+1 < len(expr) && expr[i+1] == '=' {
+				if opPos >= 0 {
+					return "", false
+				}
+				opPos, opLen = i, 2
+				opText = expr[i : i+2]
+				i++
+				continue
+			}
+			if i > 0 && expr[i-1] == c {
+				return "", false
+			}
+			if opPos >= 0 {
+				return "", false
+			}
+			opPos, opLen, opText = i, 1, string(c)
+		}
+	}
+	if opPos < 0 || depth != 0 || inString != 0 {
+		return "", false
+	}
+	lhs := strings.TrimSpace(expr[:opPos])
+	rhs := strings.TrimSpace(expr[opPos+opLen:])
+	if lhs == "" || rhs == "" {
+		return "", false
+	}
+	switch opText {
+	case "==":
+		opText = "!="
+	case "!=":
+		opText = "=="
+	case "<":
+		if !integerishComparisonOperand(lhs) || !integerishComparisonOperand(rhs) {
+			return "", false
+		}
+		opText = ">="
+	case "<=":
+		if !integerishComparisonOperand(lhs) || !integerishComparisonOperand(rhs) {
+			return "", false
+		}
+		opText = ">"
+	case ">":
+		if !integerishComparisonOperand(lhs) || !integerishComparisonOperand(rhs) {
+			return "", false
+		}
+		opText = "<="
+	case ">=":
+		if !integerishComparisonOperand(lhs) || !integerishComparisonOperand(rhs) {
+			return "", false
+		}
+		opText = "<"
+	default:
+		return "", false
+	}
+	return lhs + " " + opText + " " + rhs, true
+}
+
+func integerishComparisonOperand(s string) bool {
+	if s == "" || strings.Contains(s, "float") || strings.Contains(s, "double") ||
+		strings.Contains(s, "__reify_fp") || strings.Contains(s, ".f32") || strings.Contains(s, ".f64") ||
+		strings.Contains(s, "fabs") || strings.Contains(s, "sqrt") {
+		return false
+	}
+	if strings.Contains(s, "__reify_load_u") || strings.Contains(s, "__reify_load_i") ||
+		strings.Contains(s, "__reify_ptr_bits") || strings.Contains(s, "__reify_bits") ||
+		strings.Contains(s, ">>") || strings.Contains(s, "<<") || strings.Contains(s, "&") || strings.Contains(s, "%") {
+		return true
+	}
+	for _, cast := range []string{"(int8_t)", "(int16_t)", "(int32_t)", "(int64_t)", "(uint8_t)", "(uint16_t)", "(uint32_t)", "(uint64_t)", "(uintptr_t)", "(intptr_t)", "(size_t)", "(unsigned", "(signed"} {
+		if strings.Contains(s, cast) {
+			return true
+		}
+	}
+	trimmed := strings.TrimSpace(s)
+	if strings.HasPrefix(trimmed, "0x") || (trimmed != "" && trimmed[0] >= '0' && trimmed[0] <= '9') {
+		return !strings.ContainsAny(trimmed, "eEpP.")
+	}
+	if len(trimmed) >= 2 && trimmed[0] == 'p' && trimmed[1] >= '0' && trimmed[1] <= '9' {
+		return true
+	}
+	if strings.Contains(trimmed, "_u") || strings.Contains(trimmed, "_i") {
+		return true
+	}
+	return false
 }
 
 func isAllASCIIDigits(s string) bool {

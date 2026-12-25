@@ -28,7 +28,7 @@ func collectReadableStructPointerCastEdits(e *ssaEmitter, text string) []textEdi
 		if spanAt >= len(spans) || i < spans[spanAt].start {
 			continue
 		}
-		close := matchingParen(masked, i)
+		close := simpleCastClose(masked, i, len(masked))
 		if close <= i {
 			continue
 		}
@@ -83,6 +83,8 @@ func (e *ssaEmitter) readableStructPointerMacro(kind, name string) string {
 	if e == nil || name == "" {
 		return ""
 	}
+	// The scanned name may alias the reusable mask buffer.
+	name = strings.Clone(name)
 	macro := "__reify_ptr_" + kind + "_" + name
 	if e.readableStructPtrMacros == nil {
 		e.readableStructPtrMacros = make(map[string]string)

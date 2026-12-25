@@ -24,11 +24,11 @@ func collectReadableCastEdits(e *ssaEmitter, text string) []textEdit {
 		if spanAt >= len(spans) || i < spans[spanAt].start {
 			continue
 		}
-		close := matchingParen(masked, i)
+		close := simpleCastClose(masked, i, len(masked))
 		if close <= i {
 			continue
 		}
-		cast := strings.ReplaceAll(strings.TrimSpace(masked[i+1:close]), " ", "")
+		cast := compactCastTypeToken(masked[i+1 : close])
 		v128Cast := cast == "__reify_v128_t"
 		if !v128Cast && !isReadableScalarCast(cast) {
 			continue

@@ -745,7 +745,7 @@ func collectReadablePointerMacroArithmeticEdits(e *ssaEmitter, text string) []te
 		if !isPtrMacro || i >= len(masked) || masked[i] != '(' {
 			continue
 		}
-		close := matchingParen(masked, i)
+		close := simpleCastClose(masked, i, len(masked))
 		if close <= i {
 			continue
 		}
@@ -1822,7 +1822,7 @@ func collectReadablePointerCastArithmeticEdits(e *ssaEmitter, text string) []tex
 		if masked[i] != '(' || i < lastEnd {
 			continue
 		}
-		close := matchingParen(masked, i)
+		close := simpleCastClose(masked, i, len(masked))
 		if close <= i || close+1 >= len(masked) {
 			continue
 		}

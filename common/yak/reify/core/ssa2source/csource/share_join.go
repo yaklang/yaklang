@@ -84,7 +84,11 @@ func (e *ssaEmitter) shareJoin(firstRange int) {
 				continue
 			}
 			a, b := offsets[start]+len(pad)+len("if ("), offsets[start+1]-len(") {\n")
-			edits = append(edits, textEdit{start: a, end: a, text: "!("}, textEdit{start: b, end: b + 1, text: "))"})
+			if flipped, ok := flipEqualityOperatorInPlace(body[a:b]); ok {
+				edits = append(edits, textEdit{start: a, end: b, text: flipped})
+			} else {
+				edits = append(edits, textEdit{start: a, end: a, text: "!("}, textEdit{start: b, end: b + 1, text: "))"})
+			}
 			edits = append(edits, textEdit{start: offsets[left], end: offsets[end+1]})
 		} else {
 			edits = append(edits, textEdit{start: offsets[left], end: offsets[end+1], text: pad + "} else {\n"})

@@ -23,11 +23,11 @@ func collectReadableBytePointerEdits(e *ssaEmitter, text string) []textEdit {
 		if spanAt >= len(spans) || i < spans[spanAt].start {
 			continue
 		}
-		close := matchingParen(masked, i)
+		close := simpleCastClose(masked, i, len(masked))
 		if close <= i {
 			continue
 		}
-		compact := strings.ReplaceAll(strings.TrimSpace(masked[i+1:close]), " ", "")
+		compact := compactCastTypeToken(masked[i+1 : close])
 		if compact != "uint8_t*" && compact != "constuint8_t*" {
 			continue
 		}

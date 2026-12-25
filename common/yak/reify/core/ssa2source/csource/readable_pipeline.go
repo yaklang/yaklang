@@ -1,12 +1,18 @@
 package csource
 
-import "sort"
+import (
+	"sort"
+	"sync"
+)
 
 type readableEditCollector func(*ssaEmitter, string) []textEdit
 
 type readableEditGroup struct {
 	rounds     int
 	collectors []readableEditCollector
+	// parallel runs independent collectors of one group on the same immutable
+	// text. Groups that update shared emitter maps stay sequential.
+	parallel bool
 }
 
 // readableEditsConflict reports whether two collectors produced edits for
@@ -42,6 +48,17 @@ func readableEditsConflict(edits []textEdit, textLen int) bool {
 // replaying every collector as a separate full-text pass whenever one pair of
 // edits overlaps.
 func (e *ssaEmitter) runReadableEditGroups(bodyText string, groups []readableEditGroup) string {
+	var editBuffers [2][]byte
+	editNext := 0
+	apply := func(text string, ranges []sourceRange, edits []textEdit) (string, []sourceRange) {
+		idx := editNext & 1
+		editNext++
+		next, updated := applySimplifyEditsInto(text, ranges, edits, &editBuffers[idx])
+		if next != text {
+			e.invalidateReadableText()
+		}
+		return next, updated
+	}
 	for _, group := range groups {
 		if len(group.collectors) == 0 {
 			continue
@@ -53,7 +70,7 @@ func (e *ssaEmitter) runReadableEditGroups(bodyText string, groups []readableEdi
 					if len(edits) == 0 {
 						break
 					}
-					next, ranges := applySimplifyEdits(bodyText, e.sourceRanges, edits)
+					next, ranges := apply(bodyText, e.sourceRanges, edits)
 					e.sourceRanges = ranges
 					if next == bodyText {
 						break
@@ -65,23 +82,49 @@ func (e *ssaEmitter) runReadableEditGroups(bodyText string, groups []readableEdi
 		}
 		for round := 0; round < group.rounds; round++ {
 			var edits []textEdit
+			var collected [][]textEdit
 			if len(group.collectors) == 1 {
-				for _, edit := range group.collectors[0](e, bodyText) {
+				collected = [][]textEdit{group.collectors[0](e, bodyText)}
+			} else if group.parallel {
+				// Warm the parsed declarations and mask cache before workers
+				// read them; the collectors in these groups are read-only.
+				if e != nil {
+					_, masked := e.readableTextInfo(bodyText)
+					e.readableDeclScopes(bodyText, masked)
+				}
+				collected = make([][]textEdit, len(group.collectors))
+				var wg sync.WaitGroup
+				for ci, collect := range group.collectors {
+					wg.Add(1)
+					go func(ci int, collect readableEditCollector) {
+						defer wg.Done()
+						collected[ci] = collect(e, bodyText)
+					}(ci, collect)
+				}
+				wg.Wait()
+			} else {
+				collected = make([][]textEdit, len(group.collectors))
+				for ci, collect := range group.collectors {
+					collected[ci] = collect(e, bodyText)
+				}
+			}
+			if len(group.collectors) == 1 {
+				for _, edit := range collected[0] {
 					if edit.start < 0 || edit.end > len(bodyText) || edit.start > edit.end {
 						continue
 					}
 					edits = append(edits, edit)
 				}
 			} else {
-				taken := make([]bool, len(bodyText))
-				for _, collect := range group.collectors {
-					for _, edit := range collect(e, bodyText) {
+				taken := make([]uint64, (len(bodyText)+63)/64)
+				for _, result := range collected {
+					for _, edit := range result {
 						if edit.start < 0 || edit.end > len(bodyText) || edit.start > edit.end {
 							continue
 						}
 						conflict := false
 						for k := edit.start; k < edit.end; k++ {
-							if taken[k] {
+							if taken[k>>6]&(1<<uint(k&63)) != 0 {
 								conflict = true
 								break
 							}
@@ -90,7 +133,7 @@ func (e *ssaEmitter) runReadableEditGroups(bodyText string, groups []readableEdi
 							continue
 						}
 						for k := edit.start; k < edit.end; k++ {
-							taken[k] = true
+							taken[k>>6] |= 1 << uint(k&63)
 						}
 						edits = append(edits, edit)
 					}
@@ -99,7 +142,7 @@ func (e *ssaEmitter) runReadableEditGroups(bodyText string, groups []readableEdi
 			if len(edits) == 0 {
 				break
 			}
-			next, ranges := applySimplifyEdits(bodyText, e.sourceRanges, edits)
+			next, ranges := apply(bodyText, e.sourceRanges, edits)
 			e.sourceRanges = ranges
 			if next == bodyText {
 				break
