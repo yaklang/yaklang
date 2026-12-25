@@ -50,6 +50,8 @@ var (
 // ClearModelEffortCapabilityCache clears the in-memory effort capability mirror
 // cache. Primarily used in tests.
 func ClearModelEffortCapabilityCache() {
+	modelEffortPersistMu.Lock()
+	defer modelEffortPersistMu.Unlock()
 	modelEffortCacheMu.Lock()
 	modelEffortCache = make(map[effortMemCacheBucketKey]map[string]ModelEffortCapability)
 	modelEffortCacheMu.Unlock()
@@ -159,6 +161,18 @@ func readModelEfforts(db *gorm.DB, key string) (map[string]ModelEffortCapability
 	return capabilities, nil
 }
 
+func lookupEffortMemCapability(db *gorm.DB, key, modelName string) (ModelEffortCapability, bool, bool) {
+	bk := effortMemCacheBucketKey{db: db, connectionKey: key}
+	modelEffortCacheMu.RLock()
+	bucket, loaded := modelEffortCache[bk]
+	capVal, ok := bucket[modelName]
+	modelEffortCacheMu.RUnlock()
+	if !loaded || !ok || !capVal.Probed {
+		return ModelEffortCapability{}, loaded, false
+	}
+	return capVal.normalized(), true, true
+}
+
 // GetModelEffortCapability looks up the persisted or cached full reasoning
 // effort capability for (provider connection, modelName).
 func GetModelEffortCapability(db *gorm.DB, provider *ypb.ThirdPartyApplicationConfig, modelName string) (*ModelEffortCapability, bool) {
@@ -168,20 +182,27 @@ func GetModelEffortCapability(db *gorm.DB, provider *ypb.ThirdPartyApplicationCo
 		return nil, false
 	}
 
-	bk := effortMemCacheBucketKey{db: db, connectionKey: key}
-	modelEffortCacheMu.RLock()
-	bucket, loaded := modelEffortCache[bk]
-	capVal, ok := bucket[modelName]
-	modelEffortCacheMu.RUnlock()
-	if loaded {
-		if !ok || !capVal.Probed {
+	if capVal, loaded, ok := lookupEffortMemCapability(db, key, modelName); loaded {
+		if !ok {
 			return nil, false
 		}
-		norm := capVal.normalized()
-		return &norm, true
+		return &capVal, true
 	}
 	if db == nil {
 		return nil, false
+	}
+
+	// Serialize cold backfill with SaveModelEffortCapability and
+	// SetAIGlobalConfig's commit+eviction critical sections. Without this lock a
+	// stale DB snapshot read here could overwrite a newer committed bucket in
+	// the memory cache.
+	modelEffortPersistMu.Lock()
+	defer modelEffortPersistMu.Unlock()
+	if capVal, loaded, ok := lookupEffortMemCapability(db, key, modelName); loaded {
+		if !ok {
+			return nil, false
+		}
+		return &capVal, true
 	}
 
 	capabilities, err := readModelEfforts(db, key)
@@ -189,7 +210,7 @@ func GetModelEffortCapability(db *gorm.DB, provider *ypb.ThirdPartyApplicationCo
 		return nil, false
 	}
 	storeEffortMemCache(db, key, capabilities, false)
-	capVal, ok = capabilities[modelName]
+	capVal, ok := capabilities[modelName]
 	if !ok || !capVal.Probed {
 		return nil, false
 	}
