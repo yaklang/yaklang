@@ -80,9 +80,8 @@ func collectReadableV128MacroArgEdits(e *ssaEmitter, text string) []textEdit {
 	if e == nil || !e.readableC || !strings.Contains(text, "__reify_v128_t") {
 		return nil
 	}
-	spans := codeSpans(text)
-	masked := maskRenderedC(text, spans)
-	scopes := parseRenderedDeclScopes(text, masked)
+	spans, masked := e.readableTextInfo(text)
+	scopes := e.readableDeclScopes(text, masked)
 	if len(scopes) == 0 {
 		return nil
 	}
@@ -158,12 +157,11 @@ func collectReadablePointerConversionEdits(e *ssaEmitter, text string) []textEdi
 	if e == nil || !e.readableC || e.p == nil || (e.p.bits != 32 && e.p.bits != 64) || e.isBigEndian() {
 		return nil
 	}
-	spans := codeSpans(text)
+	spans, masked := e.readableTextInfo(text)
 	if len(spans) == 0 {
 		return nil
 	}
-	masked := maskRenderedC(text, spans)
-	scopes := parseRenderedDeclScopes(text, masked)
+	scopes := e.readableDeclScopes(text, masked)
 	if len(scopes) == 0 {
 		return nil
 	}
@@ -691,11 +689,10 @@ func collectReadablePointerFieldAccessEdits(e *ssaEmitter, text string) []textEd
 	if !strings.Contains(text, "_ptr.") && !strings.Contains(text, "_ptr .") && !strings.Contains(text, "_ptr\t.") {
 		return nil
 	}
-	spans := codeSpans(text)
+	spans, masked := e.readableTextInfo(text)
 	if len(spans) == 0 {
 		return nil
 	}
-	masked := maskRenderedC(text, spans)
 	var edits []textEdit
 	for i := 0; i < len(masked); {
 		if !isIdentByte(masked[i]) {
@@ -727,11 +724,10 @@ func collectReadablePointerMacroArithmeticEdits(e *ssaEmitter, text string) []te
 	if e == nil || !e.readableC || e.p == nil || (e.p.bits != 64 && e.p.bits != 32) || e.isBigEndian() {
 		return nil
 	}
-	spans := codeSpans(text)
+	spans, masked := e.readableTextInfo(text)
 	if len(spans) == 0 {
 		return nil
 	}
-	masked := maskRenderedC(text, spans)
 	ptrBits := readablePtrBitsMacro(e)
 	var edits []textEdit
 	for i := 0; i < len(masked); {
@@ -944,12 +940,11 @@ func collectReadablePointerArithmeticEdits(e *ssaEmitter, text string) []textEdi
 	if e == nil || !e.readableC || e.p == nil || (e.p.bits != 64 && e.p.bits != 32) || e.isBigEndian() {
 		return nil
 	}
-	spans := codeSpans(text)
+	spans, masked := e.readableTextInfo(text)
 	if len(spans) == 0 {
 		return nil
 	}
-	masked := maskRenderedC(text, spans)
-	scopes := parseRenderedDeclScopes(text, masked)
+	scopes := e.readableDeclScopes(text, masked)
 	if len(scopes) == 0 {
 		return nil
 	}
@@ -1043,11 +1038,10 @@ func collectReadableSubscriptPointerDerefEdits(e *ssaEmitter, text string) []tex
 	if e == nil || !e.readableC || e.p == nil || (e.p.bits != 64 && e.p.bits != 32) || e.isBigEndian() {
 		return nil
 	}
-	spans := codeSpans(text)
+	spans, masked := e.readableTextInfo(text)
 	if len(spans) == 0 {
 		return nil
 	}
-	masked := maskRenderedC(text, spans)
 	ptrBits := readablePtrBitsMacro(e)
 	var edits []textEdit
 	for i := 0; i < len(masked); i++ {
@@ -1737,12 +1731,11 @@ func collectReadableRawStorePointerEdits(e *ssaEmitter, text string) []textEdit 
 	if e == nil || !e.readableC || e.p == nil || (e.p.bits != 64 && e.p.bits != 32) || e.isBigEndian() {
 		return nil
 	}
-	spans := codeSpans(text)
+	spans, masked := e.readableTextInfo(text)
 	if len(spans) == 0 {
 		return nil
 	}
-	masked := maskRenderedC(text, spans)
-	scopes := parseRenderedDeclScopes(text, masked)
+	scopes := e.readableDeclScopes(text, masked)
 	if len(scopes) == 0 {
 		return nil
 	}
@@ -1796,11 +1789,10 @@ func collectReadablePointerCastArithmeticEdits(e *ssaEmitter, text string) []tex
 	if e == nil || !e.readableC || e.p == nil || (e.p.bits != 64 && e.p.bits != 32) || e.isBigEndian() {
 		return nil
 	}
-	spans := codeSpans(text)
+	spans, masked := e.readableTextInfo(text)
 	if len(spans) == 0 {
 		return nil
 	}
-	masked := maskRenderedC(text, spans)
 	ptrBits := readablePtrBitsMacro(e)
 	var edits []textEdit
 	lastEnd := 0
@@ -1954,12 +1946,11 @@ func collectReadablePointerMemberAssignmentEdits(e *ssaEmitter, text string) []t
 	if e == nil || !e.readableC || e.p == nil || (e.p.bits != 64 && e.p.bits != 32) || e.isBigEndian() {
 		return nil
 	}
-	spans := codeSpans(text)
+	spans, masked := e.readableTextInfo(text)
 	if len(spans) == 0 {
 		return nil
 	}
-	masked := maskRenderedC(text, spans)
-	scopes := parseRenderedDeclScopes(text, masked)
+	scopes := e.readableDeclScopes(text, masked)
 	if len(scopes) == 0 {
 		return nil
 	}
@@ -2049,12 +2040,11 @@ func collectReadablePointerCallOperandEdits(e *ssaEmitter, text string) []textEd
 	if e == nil || !e.readableC || e.p == nil || (e.p.bits != 64 && e.p.bits != 32) || e.isBigEndian() {
 		return nil
 	}
-	spans := codeSpans(text)
+	spans, masked := e.readableTextInfo(text)
 	if len(spans) == 0 {
 		return nil
 	}
-	masked := maskRenderedC(text, spans)
-	scopes := parseRenderedDeclScopes(text, masked)
+	scopes := e.readableDeclScopes(text, masked)
 	if len(scopes) == 0 {
 		return nil
 	}
@@ -2369,12 +2359,11 @@ func collectReadableCallArgumentEdits(e *ssaEmitter, text string) []textEdit {
 	if e == nil || !e.readableC || e.p == nil || (e.p.bits != 32 && e.p.bits != 64) || e.isBigEndian() {
 		return nil
 	}
-	spans := codeSpans(text)
+	spans, masked := e.readableTextInfo(text)
 	if len(spans) == 0 {
 		return nil
 	}
-	masked := maskRenderedC(text, spans)
-	scopes := parseRenderedDeclScopes(text, masked)
+	scopes := e.readableDeclScopes(text, masked)
 	if len(scopes) == 0 {
 		return nil
 	}
@@ -2561,12 +2550,11 @@ func collectReadableFpBitOperandEdits(e *ssaEmitter, text string) []textEdit {
 	if !strings.ContainsAny(text, "&|^") {
 		return nil
 	}
-	spans := codeSpans(text)
+	spans, masked := e.readableTextInfo(text)
 	if len(spans) == 0 {
 		return nil
 	}
-	masked := maskRenderedC(text, spans)
-	scopes := parseRenderedDeclScopes(text, masked)
+	scopes := e.readableDeclScopes(text, masked)
 	if len(scopes) == 0 {
 		return nil
 	}

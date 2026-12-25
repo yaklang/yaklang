@@ -22,12 +22,11 @@ func collectReadableVoidPointerMemberEdits(e *ssaEmitter, text string) []textEdi
 	if !strings.Contains(text, "__reify_lv") || (!strings.Contains(text, ".field_") && !strings.Contains(text, "->field_")) {
 		return nil
 	}
-	spans := codeSpans(text)
+	spans, masked := e.readableTextInfo(text)
 	if len(spans) == 0 {
 		return nil
 	}
-	masked := maskRenderedC(text, spans)
-	scopes := parseRenderedDeclScopes(text, masked)
+	scopes := e.readableDeclScopes(text, masked)
 	if len(scopes) == 0 {
 		return nil
 	}

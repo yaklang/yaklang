@@ -9,9 +9,8 @@ func collectReadableCastEdits(e *ssaEmitter, text string) []textEdit {
 	if e == nil || !e.readableC || e.p == nil || e.p.bits != 64 || e.isBigEndian() {
 		return nil
 	}
-	spans := codeSpans(text)
-	masked := maskRenderedC(text, spans)
-	declScopes := parseRenderedDeclScopes(text, masked)
+	spans, masked := e.readableTextInfo(text)
+	declScopes := e.readableDeclScopes(text, masked)
 	spanAt := 0
 	var edits []textEdit
 	lastEnd := 0

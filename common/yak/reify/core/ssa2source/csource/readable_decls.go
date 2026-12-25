@@ -181,27 +181,43 @@ func consumeRenderedBaseType(s string) (renderedDeclInfo, string, bool) {
 			break
 		}
 	}
+	first, afterFirst := splitCField(s)
 	if strings.HasPrefix(s, "struct ") || strings.HasPrefix(s, "union ") {
-		fields := strings.Fields(s)
-		if len(fields) < 3 {
+		if first == "" || afterFirst == "" {
 			return base, "", false
 		}
-		base.typeTag = fields[0] + " " + fields[1]
-		s = strings.TrimSpace(s[len(fields[0])+1+len(fields[1]):])
-		return base, s, true
+		second, afterSecond := splitCField(afterFirst)
+		if second == "" || afterSecond == "" {
+			return base, "", false
+		}
+		base.typeTag = first + " " + second
+		return base, afterSecond, true
 	}
-	fields := strings.Fields(s)
-	if len(fields) == 0 {
+	if first == "" {
 		return base, "", false
 	}
-	scalar, ok := renderedBaseScalar(fields[0])
+	scalar, ok := renderedBaseScalar(first)
 	if !ok {
 		return base, "", false
 	}
 	base = scalar
-	base.typeTag = fields[0]
-	s = strings.TrimSpace(s[len(fields[0]):])
-	return base, s, true
+	base.typeTag = first
+	return base, afterFirst, true
+}
+
+func splitCField(s string) (string, string) {
+	i := 0
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r' || s[i] == '\v' || s[i] == '\f') {
+		i++
+	}
+	if i >= len(s) {
+		return "", ""
+	}
+	start := i
+	for i < len(s) && s[i] != ' ' && s[i] != '\t' && s[i] != '\n' && s[i] != '\r' && s[i] != '\v' && s[i] != '\f' {
+		i++
+	}
+	return s[start:i], strings.TrimSpace(s[i:])
 }
 
 func renderedBaseScalar(tok string) (renderedDeclInfo, bool) {

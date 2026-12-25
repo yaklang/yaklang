@@ -9,8 +9,7 @@ func collectReadableBytePointerEdits(e *ssaEmitter, text string) []textEdit {
 	if e == nil || !e.readableC || e.p == nil || e.p.bits != 64 || e.isBigEndian() {
 		return nil
 	}
-	spans := codeSpans(text)
-	masked := maskRenderedC(text, spans)
+	spans, masked := e.readableTextInfo(text)
 	spanAt := 0
 	var edits []textEdit
 	lastEnd := 0
