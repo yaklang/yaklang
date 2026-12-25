@@ -643,6 +643,24 @@ func (ve *MemEditor) GetRangeOffset(start, end int) *Range {
 	return NewRangeFromOffsets(ve, start, end)
 }
 
+// GetRangeByByteOffsets builds a half-open range from parser byte offsets.
+// MemEditor ranges store rune offsets, so translate both bounds first. Return
+// nil when a bound is outside the source.
+func (ve *MemEditor) GetRangeByByteOffsets(startByte, endByte int) *Range {
+	if ve == nil {
+		return nil
+	}
+	start, ok := ve.ByteOffsetToRuneIndex(startByte)
+	if !ok {
+		return nil
+	}
+	end, ok := ve.ByteOffsetToRuneIndex(endByte)
+	if !ok {
+		return nil
+	}
+	return ve.GetRangeOffset(start, end)
+}
+
 // GetSourceBoundaryPosition resolves an offset for a persisted source range.
 // Unlike GetPositionByOffsetWithError, offset == CodeLength() is a valid
 // exclusive end boundary (half-open ranges): an empty file has only offset 0,
