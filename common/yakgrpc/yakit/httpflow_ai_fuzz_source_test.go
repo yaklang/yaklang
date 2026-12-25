@@ -115,3 +115,34 @@ func TestQueryHTTPFlow_PluginSourceIncludesLegacyAIFuzz(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryHTTPFlow_ManyRuntimeIDs(t *testing.T) {
+	db, err := gorm.Open("sqlite3", filepath.Join(t.TempDir(), "project.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	require.NoError(t, db.AutoMigrate(&schema.HTTPFlow{}).Error)
+
+	runtimeIDs := make([]string, 1205)
+	for i := range runtimeIDs {
+		runtimeIDs[i] = fmt.Sprintf("runtime-%d", i)
+	}
+	for _, index := range []int{0, 600, 1200} {
+		require.NoError(t, db.Create(&schema.HTTPFlow{
+			Url:        fmt.Sprintf("http://example.test/%d", index),
+			Path:       fmt.Sprintf("/%d", index),
+			Method:     "GET",
+			SourceType: schema.HTTPFlow_SourceType_SCAN,
+			RuntimeId:  runtimeIDs[index],
+			Hash:       uuid.NewString(),
+		}).Error)
+	}
+
+	paging, flows, err := QueryHTTPFlow(db, &ypb.QueryHTTPFlowRequest{
+		SourceType: schema.HTTPFlow_SourceType_SCAN,
+		RuntimeIDs: runtimeIDs,
+		Pagination: &ypb.Paging{Page: 1, Limit: 10, Order: "asc", OrderBy: "Id"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, 3, paging.TotalRecord)
+	require.Len(t, flows, 3)
+}

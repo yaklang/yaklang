@@ -577,6 +577,31 @@ func ExactQueryStringArrayOr(db *gorm.DB, field string, s []string) *gorm.DB {
 	return ExactQueryArrayOr(db, field, raw)
 }
 
+const exactQueryStringArrayInBatchSize = 500
+
+// ExactQueryStringArrayIn match field IN (values), batching values to avoid
+// generating one equality predicate and one bind variable per element.
+func ExactQueryStringArrayIn(db *gorm.DB, field string, s []string) *gorm.DB {
+	if len(s) <= 0 {
+		return db
+	}
+
+	var (
+		querys []string
+		items  []interface{}
+	)
+	for start := 0; start < len(s); start += exactQueryStringArrayInBatchSize {
+		end := start + exactQueryStringArrayInBatchSize
+		if end > len(s) {
+			end = len(s)
+		}
+		querys = append(querys, fmt.Sprintf("( %v IN (?) )", field))
+		items = append(items, s[start:end])
+	}
+
+	return db.Where(strings.Join(querys, " OR "), items...)
+}
+
 func ExactOrQueryStringArrayOr(db *gorm.DB, field string, s []string) *gorm.DB {
 	if len(s) <= 0 {
 		return db
