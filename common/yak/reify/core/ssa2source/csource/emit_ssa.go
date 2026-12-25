@@ -225,6 +225,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 			}},
 			{rounds: 2, collectors: []readableEditCollector{collectReadableFpBitOperandEdits}},
 			{rounds: 4, collectors: []readableEditCollector{collectReadableCompactEdits}},
+			{rounds: 2, collectors: []readableEditCollector{collectReadableLiteralCastEdits}},
 			{rounds: 2, collectors: []readableEditCollector{collectReadableTailBlockEdits}},
 		}
 		bodyText = e.runReadableEditGroups(bodyText, groups)
