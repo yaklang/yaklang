@@ -53,7 +53,7 @@ type prehandleBatchEnv struct {
 // Prehandle and body build each get a goroutine count; 1 is the serial run of
 // the same code. drainUnscheduled is for frontends that do not schedule their
 // own upstream libraries.
-func unitWorkerCounts(c *Config, prog *ssa.Program) (prehandleWorkers, buildWorkers int, drainUnscheduled bool) {
+func unitWorkerCounts(c *Config, _ *ssa.Program) (prehandleWorkers, buildWorkers int, drainUnscheduled bool) {
 	configured := 1
 	if c != nil {
 		configured = c.GetCompileConcurrency()
@@ -62,22 +62,18 @@ func unitWorkerCounts(c *Config, prog *ssa.Program) (prehandleWorkers, buildWork
 		configured = 1
 	}
 	prehandleWorkers = 1
-	if c != nil {
-		if pre, ok := c.LanguageBuilder.(ssa.ConcurrentUnitPreHandler); ok {
-			if pre.SupportsConcurrentUnitPreHandler() {
-				prehandleWorkers = configured
-			}
-		} else if prog != nil && prog.ConcurrentUnitBuildEnabled() {
-			prehandleWorkers = configured
-		}
-	}
 	buildWorkers = 1
 	drainUnscheduled = true
-	if c != nil {
-		if build, ok := c.LanguageBuilder.(ssa.ConcurrentUnitBuilder); ok && build.SupportsConcurrentUnitBuild() {
-			buildWorkers = configured
-			drainUnscheduled = false
-		}
+	if c == nil || c.LanguageBuilder == nil {
+		return prehandleWorkers, buildWorkers, drainUnscheduled
+	}
+	caps := c.LanguageBuilder.CompileCapabilities()
+	if caps.ConcurrentUnitPreHandler {
+		prehandleWorkers = configured
+	}
+	if caps.ConcurrentUnitBuild {
+		buildWorkers = configured
+		drainUnscheduled = false
 	}
 	return prehandleWorkers, buildWorkers, drainUnscheduled
 }
@@ -335,7 +331,7 @@ func (env *prehandleBatchEnv) prehandleFile(fileContent *ssareducer.FileContent)
 // a declaration pass. A cycle of n units often has just one such edge.
 // Schedule each provider before its first caller, once per project.
 func splitCycleDeclarations(builder ssa.Builder, plan *UnitPlan, batches []compileUnitExecutionBatch) map[int][]*CompileUnit {
-	if len(batches) < 2 || !predeclaresSplitCycles(builder) {
+	if len(batches) < 2 || builder == nil || !builder.CompileCapabilities().PredeclareSplitCycles {
 		return nil
 	}
 	var location map[string]int

@@ -38,16 +38,12 @@ func (s *SSABuilder) FilterParseAST(path string) bool {
 }
 
 func (s *SSABuilder) FilterPreHandlerFile(path string) bool {
-	return strings.EqualFold(filepath.Ext(path), ".rs")
+	return strings.EqualFold(filepath.Ext(path), ".rs") || filepath.Base(path) == "Cargo.toml"
 }
 
 func (s *SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.RUST
 }
-
-// Source module declarations do not describe all Cargo targets or
-// conditional compilation. Do not use this partial graph to prune files.
-func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return false }
 
 func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
 	return nil

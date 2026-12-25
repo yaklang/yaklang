@@ -12,6 +12,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils/filesys"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/yak/antlr4util/seeddfa"
+	"github.com/yaklang/yaklang/common/yak/cfamily/cunit"
 	"github.com/yaklang/yaklang/common/yak/cfamily/preprocess"
 	cppparser "github.com/yaklang/yaklang/common/yak/cpp/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
@@ -77,13 +78,21 @@ func (s *SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.CPP
 }
 
-// CompileUnitDependencyGraphComplete reports false: cpp2ssa has no
-// CompileUnitDependencies yet, so a project-wide include graph does not exist.
-//
-// TODO(entry-reachability): reuse common/yak/cfamily/preprocess include scanning
-// (already used by c2ssa) for .cpp/.cc/.cxx plus header units, then return true.
-// Until then the engine compiles every C++ unit even when entry files are set.
-func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return false }
+// CompileCapabilities reports a complete static include graph for C++ units.
+func (*SSABuilder) CompileCapabilities() ssa.CompileCapabilities {
+	return ssa.CompileCapabilities{DependencyGraphComplete: true}
+}
+
+// PlanCompileUnits groups C++ sources and header units by directory. Include
+// edges are scanned only when dependencies are requested.
+func (*SSABuilder) PlanCompileUnits(fs fi.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
+	units := ssa.DefaultPartitionCompileUnits(ssaconfig.CPP, fs, files)
+	if !opts.IncludeDependencies {
+		return units, nil
+	}
+	exts := []string{".cpp", ".cc", ".cxx", ".hpp", ".hxx", ".hh", ".h"}
+	return units, cunit.IncludeEdges(fs, units, exts, cunit.IncludeExtCandidates)
+}
 
 // GetRuleLanguages also enables C rules on C++ programs.
 func (s *SSABuilder) GetRuleLanguages() []ssaconfig.Language {

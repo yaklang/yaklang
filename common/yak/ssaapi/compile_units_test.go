@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/utils/filesys"
 	"github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
+	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
@@ -351,8 +352,9 @@ func TestCompileUnitPlanGoReadsHeadersOnce(t *testing.T) {
 	require.Empty(t, ast.Edges)
 	require.Zero(t, fs.reads["go.mod"])
 	require.Equal(t, plan.Units, ast.Units)
-	// Standalone dependency extraction must still work on existing units.
-	require.Equal(t, plan.Edges, b.CompileUnitDependencies(vf, flattenCompileUnits(ast)))
+	// A full plan over the same builder still yields the same edges.
+	fullAgain := buildCompileUnitPlanEdges(b, ssaconfig.GO, vf, files, true)
+	require.Equal(t, plan.Edges, fullAgain.Edges)
 }
 
 func TestCompileUnitPlanGoModuleImportTopoOrder(t *testing.T) {
@@ -604,6 +606,25 @@ func TestCompileUnitSplitCycleDeclarations(t *testing.T) {
 	require.Empty(t, splitCycleDeclarations(LanguageBuilderCreater[ssaconfig.JAVA](), plan, batches))
 }
 
+func TestPredeclareSplitCyclesPreservesTarjanOrder(t *testing.T) {
+	units := map[string]*CompileUnit{
+		"unit:a": {Key: "unit:a"},
+		"unit:b": {Key: "unit:b"},
+	}
+	edges := []ssa.UnitRef{
+		{From: "unit:a", To: "unit:b"},
+		{From: "unit:b", To: "unit:a"},
+	}
+	pre := topoCompileUnits(units, edges, true)
+	plain := topoCompileUnits(units, edges, false)
+	require.Len(t, pre.Order, 1)
+	require.Len(t, plain.Order, 1)
+	require.Equal(t, []string{"unit:b", "unit:a"}, []string{pre.Order[0][0].Key, pre.Order[0][1].Key},
+		"predeclare mode must preserve Tarjan pop order")
+	require.Equal(t, []string{"unit:a", "unit:b"}, []string{plain.Order[0][0].Key, plain.Order[0][1].Key},
+		"non-predeclare mode must sort SCC members by key")
+}
+
 func TestCompileUnitGoRootAndNestedModules(t *testing.T) {
 	for _, imports := range []string{
 		"import alias \"site.local/lib/v2\"\nimport _ \"example.org/leaf\"\n",
@@ -637,4 +658,27 @@ func TestCompileUnitGoRootAndNestedModules(t *testing.T) {
 	require.False(t, exclude("nested/go.mod"))
 	require.True(t, exclude("nested/go.sum"))
 	require.True(t, ssaconfig.BuildCompileExcludeFunc([]string{"**/go.mod"}, "", true)("nested/go.mod"))
+}
+
+func TestCompileUnitPlanTypeScriptSingleReadAndASTOnly(t *testing.T) {
+	vf := filesys.NewVirtualFs()
+	vf.AddFile("src/util/index.ts", "export const u = 1\n")
+	vf.AddFile("src/app/main.tsx", "import { u } from '../util';\nconsole.log(u)\n")
+	vf.AddFile("src/legacy/a.jsx", "const b = require('./b')\n")
+	vf.AddFile("src/legacy/b.js", "module.exports = 1\n")
+	files := []string{"src/util/index.ts", "src/app/main.tsx", "src/legacy/a.jsx", "src/legacy/b.js"}
+	counting := &countingPlanFS{FileSystem: vf, reads: make(map[string]int)}
+	plan := buildCompileUnitPlanEdges(LanguageBuilderCreater[ssaconfig.TS](), ssaconfig.TS, counting, files, true)
+	require.Equal(t, map[string]int{
+		"src/util/index.ts": 1, "src/app/main.tsx": 1, "src/legacy/a.jsx": 1, "src/legacy/b.js": 1,
+	}, counting.reads)
+	require.Contains(t, plan.Edges, UnitRef{From: "dir:src/app", To: "dir:src/util", Kind: "import", Raw: "../util"})
+	for _, edge := range plan.Edges {
+		require.NotEqual(t, edge.From, edge.To, "self imports must not create edges")
+	}
+	clear(counting.reads)
+	ast := buildCompileUnitPlanEdges(LanguageBuilderCreater[ssaconfig.TS](), ssaconfig.TS, counting, files, false)
+	require.Empty(t, ast.Edges)
+	require.Empty(t, counting.reads)
+	require.Equal(t, planPartitionSignature(plan), planPartitionSignature(ast))
 }

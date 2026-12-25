@@ -9,7 +9,7 @@ import (
 )
 
 // CompileUnit is a single translation unit (package/directory) of a project,
-// produced by a language Builder's PartitionCompileUnits. The compile engine
+// produced by a language Builder's PlanCompileUnits. The compile engine
 // walks units in dependency order so each unit can release its AST after build.
 type CompileUnit struct {
 	Key      string
@@ -44,60 +44,42 @@ type UnitRef struct {
 // reachable. The edge is ignored by topological ordering.
 const UnitRefKindDynamicAll = "dynamic-all"
 
-// UnitPartitioner lets each language Builder decide how to slice a file set
-// into compile units and how to extract dependency edges between them. The
-// engine (ssaapi) drives partition + dependency order; the language owns the
-// extraction (regex/AST-specific). Default implementations in PreHandlerBase
-// fall back to directory-based partitioning with no dependency edges.
-type UnitPartitioner interface {
-	// PartitionCompileUnits groups files into compile units; the returned
-	// slice order is not significant (the engine topologically sorts it).
-	PartitionCompileUnits(fs filesys_interface.FileSystem, files []string) []*CompileUnit
-	// CompileUnitDependencies extracts dependency edges among the given units.
-	// Return nil when the language cannot provide a reliable dependency graph
-	// (e.g. PHP/JS dynamic imports); the engine then falls back to a
-	// deterministic directory order.
-	CompileUnitDependencies(fs filesys_interface.FileSystem, units []*CompileUnit) []UnitRef
-	// CompileUnitDependencyGraphComplete reports whether CompileUnitDependencies
-	// returns a complete static graph for the project. The engine only prunes
-	// compilation to entry-reachable units when this is true; languages whose
-	// inclusion is dynamic (Yak's include) or that have no import scanner answer
-	// false and are never pruned.
-	CompileUnitDependencyGraphComplete() bool
+// UnitPlanOptions controls the scope of PlanCompileUnits. AST-only planning
+// without entry reachability passes IncludeDependencies=false so a frontend
+// skips dependency scanning and unrelated config reads.
+type UnitPlanOptions struct {
+	IncludeDependencies bool
 }
 
-// CompileUnitPlanner opts a frontend into deriving compile units and their
-// dependency edges from the same source scan. The engine calls PlanCompileUnits
-// only when dependency edges are requested; AST-only planning still uses
-// PartitionCompileUnits.
-type CompileUnitPlanner interface {
-	PlanCompileUnits(fs filesys_interface.FileSystem, files []string) ([]*CompileUnit, []UnitRef)
+// CompileCapabilities declares a frontend's compile-unit planning and
+// concurrency policy. The zero value is the most conservative behavior:
+// serial pre-handler, serial body build, eager lookup, no split-cycle
+// predeclaration, and an incomplete static dependency graph.
+type CompileCapabilities struct {
+	// DependencyGraphComplete reports whether PlanCompileUnits with
+	// IncludeDependencies=true returns a complete static graph (including
+	// conservative UnitRefKindDynamicAll edges) for entry reachability.
+	DependencyGraphComplete bool
+	// ConcurrentUnitBuild allows parallel body builds of independent units.
+	ConcurrentUnitBuild bool
+	// ConcurrentUnitPreHandler allows parallel PreHandlerProject of
+	// independent units. It is explicit and is not derived from
+	// ConcurrentUnitBuild.
+	ConcurrentUnitPreHandler bool
+	// DeferMethodBuildOnLookup keeps cross-library lookups from building the
+	// target method body on the caller's goroutine. The scheduler drains it
+	// in the target library's batch. Effective only with ConcurrentUnitBuild.
+	DeferMethodBuildOnLookup bool
+	// PredeclareSplitCycles means PreHandlerProject only registers
+	// declarations, is idempotent, and retains no AST. When a large SCC is
+	// split across batches, Tarjan order is preserved and providers of
+	// forward edges across batches are predeclared.
+	PredeclareSplitCycles bool
 }
 
-// SplitCyclePredeclarer opts a declaration-only frontend into predeclaring
-// identifiers ahead of later batches when dependency cycles span directories.
-// Its PreHandlerProject must be idempotent and must not retain the AST.
-type SplitCyclePredeclarer interface {
-	PredeclareSplitCycles() bool
-}
-
-// ConcurrentUnitBuilder opts a frontend into parallel library body builds.
-// The frontend must provide dependency edges and keep execution builders local
-// to a unit. Declaration registration and shared deferred helpers remain serial.
-type ConcurrentUnitBuilder interface {
-	SupportsConcurrentUnitBuild() bool
-}
-
-// ConcurrentUnitPreHandler is optional. A frontend may parallelize independent
-// library body builds while keeping declaration registration serial.
-type ConcurrentUnitPreHandler interface {
-	SupportsConcurrentUnitPreHandler() bool
-}
-
-// MethodLookupBuilder tells the engine not to drain a foreign library's method
-// body on the caller's goroutine. Frontends that schedule bodies themselves opt in.
-type MethodLookupBuilder interface {
-	DeferMethodBuildOnLookup() bool
+// UnitPlanner is the single compile-unit planning entry point for a frontend.
+type UnitPlanner interface {
+	PlanCompileUnits(fs filesys_interface.FileSystem, files []string, opts UnitPlanOptions) ([]*CompileUnit, []UnitRef)
 }
 
 // SetDeferMethodBuildOnLookup records the frontend's lookup policy.
@@ -428,12 +410,11 @@ func DedupeUnitRefs(edges []UnitRef) []UnitRef {
 	return ret
 }
 
-// --- default UnitPartitioner implementation on PreHandlerBase ---
+// --- default PlanCompileUnits implementation on PreHandlerBase ---
 
-// defaultPartitionCompileUnits groups files by directory. Languages with a
-// stronger notion of a translation unit (e.g. Java package, Go module) override
-// PartitionCompileUnits on their Builder.
-func defaultPartitionCompileUnits(language ssaconfig.Language, fs filesys_interface.FileSystem, files []string) []*CompileUnit {
+// DefaultPartitionCompileUnits groups files by directory. Languages with a
+// stronger notion of a translation unit override PlanCompileUnits.
+func DefaultPartitionCompileUnits(language ssaconfig.Language, fs filesys_interface.FileSystem, files []string) []*CompileUnit {
 	sort.Strings(files)
 	units := make(map[string]*CompileUnit)
 	order := make([]*CompileUnit, 0)

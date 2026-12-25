@@ -25,7 +25,11 @@ type phpPrehandlerProbe struct {
 	peak   atomic.Int32
 }
 
-func (*phpPrehandlerProbe) SupportsConcurrentUnitPreHandler() bool { return true }
+func (p *phpPrehandlerProbe) CompileCapabilities() ssa.CompileCapabilities {
+	caps := p.Builder.CompileCapabilities()
+	caps.ConcurrentUnitPreHandler = true
+	return caps
+}
 
 func (p *phpPrehandlerProbe) PreHandlerProject(fs fi.FileSystem, ast ssa.FrontAST, builder *ssa.FunctionBuilder, editor *memedit.MemEditor) error {
 	current := p.active.Add(1)

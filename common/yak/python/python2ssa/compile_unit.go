@@ -6,27 +6,30 @@ import (
 
 	"github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
-// CompileUnitDependencies extracts Python import edges by resolving dotted
-// module names against a path index built from unit paths and file stems.
-//
-// This runs for every .py file in the project before any unit is built, so
-// imports are collected by a regex scan (scanPyImportEdges) rather than by
-// parsing: building a syntax tree here would parse every file a second time
-// (the batch phase parses again to build SSA) and would reach the shared static
-// ANTLR caches from the planning step. The scan still covers absolute imports
-// ("import a.b", "from a.b import c"), relative imports ("from . import x",
-// "from ..pkg import y"), parenthesized/multi-line and semicolon-separated
-// forms, and literal dynamic imports (importlib.import_module("a.b") /
-// __import__("a.b")).
-func (*SSABuilder) SupportsConcurrentUnitBuild() bool { return true }
+// CompileCapabilities reports Python's scheduler policy: directory units build
+// and pre-handle in parallel with a complete static import graph.
+func (*SSABuilder) CompileCapabilities() ssa.CompileCapabilities {
+	return ssa.CompileCapabilities{
+		DependencyGraphComplete:  true,
+		ConcurrentUnitBuild:      true,
+		ConcurrentUnitPreHandler: true,
+	}
+}
 
-// CompileUnitDependencyGraphComplete reports a complete static graph: absolute,
-// relative and literal dynamic imports all resolve against the path index.
-func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return true }
+// PlanCompileUnits partitions files by directory. IncludeDependencies=false
+// skips the import scan entirely; true scans each .py file once by regex.
+func (*SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
+	units := ssa.DefaultPartitionCompileUnits(ssaconfig.PYTHON, fs, files)
+	if !opts.IncludeDependencies {
+		return units, nil
+	}
+	return units, pythonUnitDependencies(fs, units)
+}
 
-func (*SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []ssa.UnitRef {
+func pythonUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []ssa.UnitRef {
 	pathToKey := pythonImportPathIndex(fs, units)
 	var edges []ssa.UnitRef
 	addEdge := func(from, to, raw string) {
@@ -262,7 +265,7 @@ func splitPyImportNames(s string) []string {
 
 // ---- regex-based import scanning (plan phase, no ANTLR) ----
 //
-// CompileUnitDependencies runs over every source file of the project before any
+// PlanCompileUnits dependency extraction runs over every source file before any
 // unit is built, so this step has to stay cheap: parsing each file with the
 // Python grammar here would parse every .py file twice (plan + batch) and grow
 // the shared static ANTLR caches for no lasting benefit. These scanners recover

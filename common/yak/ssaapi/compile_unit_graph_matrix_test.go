@@ -1,80 +1,62 @@
 package ssaapi
 
 import (
+	"reflect"
 	"sort"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/utils/filesys"
+	"github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
-// entryReachabilitySupportedLanguages is the language support matrix for the
-// entry cut. A language is listed here only when its frontend implements
-// CompileUnitDependencies over the whole project, which is what makes a static
-// forward closure sound. Adding a language to this set without implementing the
-// graph silently drops files the entry never reaches, so this test keeps the
-// matrix and the code in sync.
-var entryReachabilitySupportedLanguages = map[ssaconfig.Language]string{
-	ssaconfig.GO:     "go2ssa: package + import graph",
-	ssaconfig.JAVA:   "java2ssa: package + import + literal Class.forName + Spring component scan",
-	ssaconfig.PYTHON: "python2ssa: module + import graph",
-	ssaconfig.PHP:    "php2ssa: include/require graph with a dynamic-all edge",
-	ssaconfig.C:      "c2ssa: #include graph",
-	ssaconfig.OBJC:   "objc2ssa: #import/#include + @import module graph",
-	ssaconfig.CSHARP: "csharp2ssa: namespace + using graph",
-	ssaconfig.TS:     "ts2ssa: module + import/export graph (also serves JavaScript)",
+// expectedCompileCapabilities is the authoritative capability matrix for the
+// 14 registered language frontends.
+var expectedCompileCapabilities = map[ssaconfig.Language]ssa.CompileCapabilities{
+	ssaconfig.GO: {
+		DependencyGraphComplete:  true,
+		ConcurrentUnitBuild:      true,
+		DeferMethodBuildOnLookup: true,
+	},
+	ssaconfig.JAVA: {
+		DependencyGraphComplete:  true,
+		ConcurrentUnitBuild:      true,
+		ConcurrentUnitPreHandler: true,
+		DeferMethodBuildOnLookup: true,
+	},
+	ssaconfig.PYTHON: {
+		DependencyGraphComplete:  true,
+		ConcurrentUnitBuild:      true,
+		ConcurrentUnitPreHandler: true,
+	},
+	ssaconfig.TS: {
+		DependencyGraphComplete:  true,
+		ConcurrentUnitBuild:      true,
+		ConcurrentUnitPreHandler: true,
+	},
+	ssaconfig.PHP: {
+		DependencyGraphComplete:  true,
+		ConcurrentUnitPreHandler: true,
+	},
+	ssaconfig.CSHARP: {DependencyGraphComplete: true},
+	ssaconfig.C:      {DependencyGraphComplete: true},
+	ssaconfig.CPP:    {DependencyGraphComplete: true},
+	ssaconfig.KOTLIN: {DependencyGraphComplete: true},
+	ssaconfig.LUA:    {DependencyGraphComplete: true},
+	ssaconfig.BASH:   {DependencyGraphComplete: true},
+	ssaconfig.SCALA:  {PredeclareSplitCycles: true},
+	ssaconfig.RUST:   {},
+	ssaconfig.Yak:    {},
 }
 
-// entryReachabilityUnsupportedReason documents why the remaining frontends must
-// keep the full compile. Every entry has a matching frontend method and TODO.
-var entryReachabilityUnsupportedReason = map[ssaconfig.Language]string{
-	ssaconfig.Yak:     "include takes a runtime string",
-	ssaconfig.CPP:     "no compile unit dependency extractor yet",
-	ssaconfig.KOTLIN:  "no package/import graph; classpath is external",
-	ssaconfig.SCALA:   "no package/import graph; classpath is external",
-	ssaconfig.LUA:     "require resolves through package.path at run time",
-	ssaconfig.RUST:    "module tree comes from mod/Cargo roots, not extracted",
-	ssaconfig.BASH:    "source operands are shell-expanded",
-	ssaconfig.SWIFT:   "no module/import graph; Swift files compile as one project scope",
-	ssaconfig.PERL:    "no package/import graph; Perl modules resolve at run time",
-	ssaconfig.ERLANG:  "no module dependency graph; Erlang calls resolve across modules",
-	ssaconfig.RUBY:    "no require/load graph; Ruby constants resolve at run time",
-	ssaconfig.R:       "no package dependency graph; R scripts load libraries at run time",
-	ssaconfig.FORTRAN: "no module/import graph; Fortran USE modules resolve across files",
-}
-
-// TestEntryReachabilityLanguageMatrix pins the support matrix to the code. A
-// frontend that flips CompileUnitDependencyGraphComplete without updating the
-// table fails here, and so does a table entry with no supporting frontend.
-func TestEntryReachabilityLanguageMatrix(t *testing.T) {
-	for _, language := range sortedLanguages(LanguageBuilderCreater) {
-		create := LanguageBuilderCreater[language]
-		if create == nil {
-			continue
-		}
-		builder := create()
-		partitioner, ok := builder.(ssa.UnitPartitioner)
-		require.Truef(t, ok, "%v builder must implement ssa.UnitPartitioner", language)
-		complete := partitioner.CompileUnitDependencyGraphComplete()
-		_, listed := entryReachabilitySupportedLanguages[language]
-		_, documented := entryReachabilityUnsupportedReason[language]
-
-		if complete {
-			require.Truef(t, listed, "%v prunes by entry but is missing from the supported matrix", language)
-			require.Falsef(t, documented, "%v is both supported and listed as unsupported", language)
-			continue
-		}
-		require.Falsef(t, listed, "%v is listed as supported but its frontend reports an incomplete graph", language)
-		require.Truef(t, documented, "%v falls back to a full compile without a documented reason", language)
-	}
-
-	// The matrix must not claim a language the build does not ship. With the
-	// regular build this also catches a typo in a language constant.
-	for language := range entryReachabilitySupportedLanguages {
-		_, ok := LanguageBuilderCreater[language]
-		require.Truef(t, ok, "supported matrix lists %v but no builder is registered", language)
-	}
+// compileGraphIncompleteReason documents every frontend that keeps entry
+// reachability disabled even though PlanCompileUnits emits dependency edges.
+var compileGraphIncompleteReason = map[ssaconfig.Language]string{
+	ssaconfig.SCALA: "package/import/enclosing edges are modeled; implicit/given lookup and reflection remain unmodeled",
+	ssaconfig.RUST:  "Cargo/mod/use edges are modeled; build.rs, cfg and proc-macros can still add sources",
+	ssaconfig.Yak:   "include edges are scanned for ordering; runtime include strings keep legacy entry-root semantics",
 }
 
 func sortedLanguages(m map[ssaconfig.Language]ssa.CreateBuilder) []ssaconfig.Language {
@@ -84,4 +66,122 @@ func sortedLanguages(m map[ssaconfig.Language]ssa.CreateBuilder) []ssaconfig.Lan
 	}
 	sort.Slice(languages, func(i, j int) bool { return languages[i] < languages[j] })
 	return languages
+}
+
+func TestCompileCapabilitiesLanguageMatrix(t *testing.T) {
+	registered := sortedLanguages(LanguageBuilderCreater)
+	require.Len(t, registered, 14, "capability matrix must cover every registered language")
+	for _, language := range registered {
+		expected, ok := expectedCompileCapabilities[language]
+		require.Truef(t, ok, "%v is missing from the capability matrix", language)
+		create := LanguageBuilderCreater[language]
+		require.NotNilf(t, create, "%v has no builder constructor", language)
+		builder := create()
+		require.NotNilf(t, builder, "%v constructor returned nil", language)
+		caps := builder.CompileCapabilities()
+		require.Equalf(t, expected, caps, "%v capabilities differ from the matrix", language)
+
+		if caps.DeferMethodBuildOnLookup {
+			require.Truef(t, caps.ConcurrentUnitBuild, "%v defers method lookup without concurrent unit build", language)
+		}
+		if !caps.DependencyGraphComplete {
+			require.NotEmptyf(t, compileGraphIncompleteReason[language],
+				"%v disables entry reachability without a documented reason", language)
+		} else {
+			require.Emptyf(t, compileGraphIncompleteReason[language],
+				"%v has a complete graph but is listed as incomplete", language)
+		}
+
+		// Zero-value builders must not rely on CreateBuilder initialization.
+		zeroType := reflect.TypeOf(builder)
+		require.Equal(t, reflect.Pointer, zeroType.Kind())
+		zero, ok := reflect.New(zeroType.Elem()).Interface().(ssa.Builder)
+		require.Truef(t, ok, "%v zero value does not implement ssa.Builder", language)
+		require.NotPanicsf(t, func() {
+			require.Equal(t, caps, zero.CompileCapabilities())
+			_, _ = zero.PlanCompileUnits(filesys.NewVirtualFs(), nil, ssa.UnitPlanOptions{IncludeDependencies: true})
+		}, "%v zero-value capability/plan calls panicked", language)
+	}
+	for language := range expectedCompileCapabilities {
+		_, ok := LanguageBuilderCreater[language]
+		require.Truef(t, ok, "capability matrix lists %v but no builder is registered", language)
+	}
+}
+
+func TestUnitWorkerCountsFromCapabilities(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		caps             ssa.CompileCapabilities
+		wantPre, wantBld int
+		wantDrain        bool
+	}{
+		{"go", ssa.CompileCapabilities{ConcurrentUnitBuild: true}, 1, 4, false},
+		{"java", ssa.CompileCapabilities{ConcurrentUnitBuild: true, ConcurrentUnitPreHandler: true}, 4, 4, false},
+		{"php", ssa.CompileCapabilities{ConcurrentUnitPreHandler: true}, 4, 1, true},
+		{"serial", ssa.CompileCapabilities{}, 1, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := ssaconfig.New(ssaconfig.ModeProjectCompile, ssaconfig.WithCompileConcurrency(4))
+			require.NoError(t, err)
+			c := &Config{Config: cfg, LanguageBuilder: &capsTestBuilder{caps: tc.caps}}
+			pre, build, drain := unitWorkerCounts(c, nil)
+			require.Equal(t, tc.wantPre, pre)
+			require.Equal(t, tc.wantBld, build)
+			require.Equal(t, tc.wantDrain, drain)
+		})
+	}
+}
+
+type capsTestBuilder struct {
+	ssa.Builder
+	caps ssa.CompileCapabilities
+}
+
+func (b *capsTestBuilder) CompileCapabilities() ssa.CompileCapabilities { return b.caps }
+func (b *capsTestBuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []string, _ ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
+	return ssa.DefaultPartitionCompileUnits("", fs, files), nil
+}
+
+type builderWrapper struct {
+	ssa.Builder
+}
+
+func TestBuilderWrapperForwardsCapabilitiesAndPlan(t *testing.T) {
+	for _, language := range []ssaconfig.Language{ssaconfig.GO, ssaconfig.JAVA, ssaconfig.PHP, ssaconfig.SCALA} {
+		t.Run(string(language), func(t *testing.T) {
+			inner := LanguageBuilderCreater[language]()
+			wrapped := &builderWrapper{Builder: inner}
+			require.Equal(t, inner.CompileCapabilities(), wrapped.CompileCapabilities())
+			vf := filesys.NewVirtualFs()
+			var files []string
+			switch language {
+			case ssaconfig.GO:
+				vf.AddFile("a/a.go", "package a\n")
+				files = []string{"a/a.go"}
+			case ssaconfig.JAVA:
+				vf.AddFile("a/A.java", "package a; class A {}\n")
+				files = []string{"a/A.java"}
+			case ssaconfig.PHP:
+				vf.AddFile("a/a.php", "<?php require __DIR__ . '/b.php';")
+				vf.AddFile("a/b.php", "<?php function b() {}")
+				files = []string{"a/a.php", "a/b.php"}
+			case ssaconfig.SCALA:
+				vf.AddFile("a/A.scala", "package a\nobject A\n")
+				files = []string{"a/A.scala"}
+			}
+			innerUnits, innerEdges := inner.PlanCompileUnits(vf, append([]string(nil), files...), ssa.UnitPlanOptions{IncludeDependencies: true})
+			wrappedUnits, wrappedEdges := wrapped.PlanCompileUnits(vf, append([]string(nil), files...), ssa.UnitPlanOptions{IncludeDependencies: true})
+			require.Equal(t, innerUnits, wrappedUnits)
+			require.Equal(t, innerEdges, wrappedEdges)
+		})
+	}
+}
+
+func sortedLanguageCapabilities() []ssaconfig.Language {
+	out := make([]ssaconfig.Language, 0, len(expectedCompileCapabilities))
+	for language := range expectedCompileCapabilities {
+		out = append(out, language)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
 }

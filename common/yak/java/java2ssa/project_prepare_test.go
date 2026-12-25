@@ -24,7 +24,7 @@ func TestPreparedJSPBuildsMethodsInResourceBatch(t *testing.T) {
 			info, err := tj.ConvertTemplateToJava(tj.JSP, "<html>page</html>", page)
 			require.NoError(t, err)
 			vf.AddFile(page, info.GetContent())
-			prog.CompileUnits = frontend.PartitionCompileUnits(vf, []string{page})
+			prog.CompileUnits, _ = frontend.PlanCompileUnits(vf, []string{page}, ssa.UnitPlanOptions{})
 			require.Len(t, prog.CompileUnits, 1)
 			key := prog.CompileUnits[0].Key
 			require.True(t, strings.HasPrefix(key, "resource:"))

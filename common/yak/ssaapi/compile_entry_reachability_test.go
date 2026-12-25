@@ -10,23 +10,20 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
-// fakeEntryGraphBuilder answers the two UnitPartitioner questions the entry cut
-// cares about. Only those methods are ever called; the embedded nil Builder
-// keeps the fake small.
+// fakeEntryGraphBuilder answers the capability question the entry cut cares
+// about. The embedded nil Builder keeps the fake small.
 type fakeEntryGraphBuilder struct {
 	ssa.Builder
 	complete bool
 }
 
-func (f *fakeEntryGraphBuilder) PartitionCompileUnits(filesys_interface.FileSystem, []string) []*ssa.CompileUnit {
-	return nil
+func (f *fakeEntryGraphBuilder) CompileCapabilities() ssa.CompileCapabilities {
+	return ssa.CompileCapabilities{DependencyGraphComplete: f.complete}
 }
 
-func (f *fakeEntryGraphBuilder) CompileUnitDependencies(filesys_interface.FileSystem, []*ssa.CompileUnit) []ssa.UnitRef {
-	return nil
+func (f *fakeEntryGraphBuilder) PlanCompileUnits(filesys_interface.FileSystem, []string, ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
+	return nil, nil
 }
-
-func (f *fakeEntryGraphBuilder) CompileUnitDependencyGraphComplete() bool { return f.complete }
 
 func newEntryCutConfig(t *testing.T, entries []string, complete bool) *Config {
 	t.Helper()

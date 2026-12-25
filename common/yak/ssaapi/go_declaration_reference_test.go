@@ -22,9 +22,13 @@ type goDeclarationProbe struct {
 	after func(*ssa.FunctionBuilder, *memedit.MemEditor)
 }
 
-func (*goDeclarationProbe) SupportsConcurrentUnitBuild() bool      { return true }
-func (*goDeclarationProbe) SupportsConcurrentUnitPreHandler() bool { return false }
-func (*goDeclarationProbe) DeferMethodBuildOnLookup() bool         { return true }
+func (p *goDeclarationProbe) CompileCapabilities() ssa.CompileCapabilities {
+	caps := p.Builder.CompileCapabilities()
+	caps.ConcurrentUnitBuild = true
+	caps.ConcurrentUnitPreHandler = false
+	caps.DeferMethodBuildOnLookup = true
+	return caps
+}
 
 func (p *goDeclarationProbe) PreHandlerProject(fs fi.FileSystem, ast ssa.FrontAST, b *ssa.FunctionBuilder, editor *memedit.MemEditor) error {
 	if err := p.Builder.PreHandlerProject(fs, ast, b, editor); err != nil {

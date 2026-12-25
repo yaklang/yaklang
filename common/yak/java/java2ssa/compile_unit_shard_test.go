@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/utils/filesys"
+	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
 // A directory unit is one worker, because its files share one builder. An
@@ -15,7 +16,7 @@ import (
 // archive compiles on one worker while the others idle. Overflow units keep
 // every unit bounded. The files are .java because the decompiled members reach
 // this stage already mapped from .class to .java.
-func TestPartitionCompileUnitsShardsOversizedDirectoryUnits(t *testing.T) {
+func TestPlanCompileUnitsShardsOversizedDirectoryUnits(t *testing.T) {
 	vf := filesys.NewVirtualFs()
 	const classes = javaMaxFilesPerUnit*2 + 7
 	files := make([]string, 0, classes)
@@ -25,7 +26,7 @@ func TestPartitionCompileUnitsShardsOversizedDirectoryUnits(t *testing.T) {
 		files = append(files, name)
 	}
 
-	units := (&SSABuilder{}).PartitionCompileUnits(vf, files)
+	units, _ := (&SSABuilder{}).PlanCompileUnits(vf, files, ssa.UnitPlanOptions{IncludeDependencies: true})
 
 	total := 0
 	for _, unit := range units {
@@ -49,7 +50,7 @@ func TestPartitionCompileUnitsShardsOversizedDirectoryUnits(t *testing.T) {
 
 // Package units are not sharded: their classes reference each other directly,
 // and splitting them would break that reference graph.
-func TestPartitionCompileUnitsKeepsPackageUnitsWhole(t *testing.T) {
+func TestPlanCompileUnitsKeepsPackageUnitsWhole(t *testing.T) {
 	vf := filesys.NewVirtualFs()
 	const classes = javaMaxFilesPerUnit + 10
 	files := make([]string, 0, classes)
@@ -59,7 +60,7 @@ func TestPartitionCompileUnitsKeepsPackageUnitsWhole(t *testing.T) {
 		files = append(files, name)
 	}
 
-	units := (&SSABuilder{}).PartitionCompileUnits(vf, files)
+	units, _ := (&SSABuilder{}).PlanCompileUnits(vf, files, ssa.UnitPlanOptions{IncludeDependencies: true})
 
 	require.Len(t, units, 1)
 	require.Equal(t, "java:app", units[0].Key)
@@ -67,14 +68,14 @@ func TestPartitionCompileUnitsKeepsPackageUnitsWhole(t *testing.T) {
 }
 
 // Small directory units stay single: sharding only applies to overflow.
-func TestPartitionCompileUnitsLeavesSmallDirectoryUnitsAlone(t *testing.T) {
+func TestPlanCompileUnitsLeavesSmallDirectoryUnitsAlone(t *testing.T) {
 	vf := filesys.NewVirtualFs()
 	files := []string{"lib/a/A.java", "lib/a/B.java"}
 	for _, name := range files {
 		vf.AddFile(name, "class X {}")
 	}
 
-	units := (&SSABuilder{}).PartitionCompileUnits(vf, files)
+	units, _ := (&SSABuilder{}).PlanCompileUnits(vf, files, ssa.UnitPlanOptions{IncludeDependencies: true})
 
 	require.Len(t, units, 1)
 	require.Equal(t, "dir:lib/a", units[0].Key)

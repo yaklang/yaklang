@@ -193,16 +193,21 @@ type UnitRef struct {
     To   string // 被依赖单元 Key
 }
 
-type UnitPartitioner interface {
-    // 把文件清单切成编译单元；语言决定粒度
-    // Go/Java/Python: 按 package(目录); C/C++: 目录或文件; PHP/JS: 按目录
-    PartitionUnits(files []string, fs FileSystem) []CompileUnit
+type UnitPlanOptions struct {
+    IncludeDependencies bool
+}
 
-    // 是否能给出可靠依赖图；false 时引擎走无序+目录粗切兜底(§5.2)
-    SupportsDependencyOrder() bool
+type CompileCapabilities struct {
+    DependencyGraphComplete  bool
+    ConcurrentUnitBuild      bool
+    ConcurrentUnitPreHandler bool
+    DeferMethodBuildOnLookup bool
+    PredeclareSplitCycles    bool
+}
 
-    // 仅当 SupportsDependencyOrder()==true：轻量抽依赖边(不建全 AST)
-    UnitDependencies(units []CompileUnit, fs FileSystem) []UnitRef
+type UnitPlanner interface {
+    // 一次返回编译单元与依赖边；IncludeDependencies=false 时跳过依赖扫描
+    PlanCompileUnits(fs FileSystem, files []string, opts UnitPlanOptions) ([]*CompileUnit, []UnitRef)
 }
 ```
 
@@ -269,11 +274,11 @@ for _, scc := range order {
 `YAK_SSA_HEAP_LOG=1` + `YAK_SSA_HEAP_PROFILE_DIR` 采集现状 f1/f3/f4 `HeapInuse`、峰值 RSS、墙钟；选含一个会 OOM 的 2G 级样本（可用 cgroup 限内存复现）。
 
 ### 阶段 1：引擎侧单元驱动框架（语言无关）
-- 定义 `CompileUnit` / `UnitRef` / `UnitPartitioner`；引擎实现 `topoSortSCC` / `deterministicDirOrder` / 逐单元驱动 + 单元后 `releaseUnitAST`。
+- 定义 `CompileUnit` / `UnitRef` / `UnitPlanner` / `CompileCapabilities`；引擎实现 `topoCompileUnits` / 逐单元驱动 + 单元后 `releaseUnitAST`。
 - `parseProjectWithFS` 改造成单元循环；保留旧全工程路径作开关。
 
 ### 阶段 2：Go 打通端到端（显式语言样板）
-- Go `PartitionUnits`=按包目录；`UnitDependencies`=轻量扫 `import`；`PreHandlerProject` 拆“骨架 only”，体改单元内 lazy；`importMap`/泛型/包名固化进单元 store。
+- Go `PlanCompileUnits`=按包目录 + 轻量扫 `import`；`PreHandlerProject` 拆“骨架 only”，体改单元内 lazy；`importMap`/泛型/包名固化进单元 store。
 - 验证：Go 全量用例 + 规则；IR diff 稳定；大 Go 工程内存对比阶段 0。
 
 ### 阶段 3：无序兜底打通（PHP 或 JS/TS 之一）
@@ -284,7 +289,7 @@ for _, scc := range order {
 - 阈值触发单元内体级重解析/子目录细分；config + 环境变量旋钮，默认关闭。
 
 ### 阶段 5：推广到 Java / C / Python / 其余
-- 逐语言实现 `PartitionUnits` / `UnitDependencies` 与父级上下文固化，删除对应旧全工程体捕获路径。
+- 逐语言实现 `PlanCompileUnits` + `CompileCapabilities` 与父级上下文固化，删除对应旧全工程体捕获路径。
 
 ### 阶段 6：清理与文档
 - 退役/收敛 `DetachAST` 跨文件用途、旧路径开关；合并更新本文与 `ssa-deferred-build.md`。

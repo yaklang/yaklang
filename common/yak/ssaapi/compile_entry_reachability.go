@@ -48,7 +48,7 @@ func entryReachabilityDisabled() bool {
 
 // restrictToEntryReachability trims the compile plan to the units reachable
 // from the configured entry files. It reuses the language frontend's compile
-// unit dependency graph (ssa.UnitPartitioner) and never invents its own edges.
+// unit dependency graph and never invents its own edges.
 //
 // The returned files are the unit files that survived the cut. When entry
 // files are not configured, or the frontend cannot provide a complete static
@@ -78,9 +78,8 @@ func (c *Config) restrictToEntryReachability(
 		log.Infof("[ssa-compile] entry reachability disabled by %s; compiling every unit", compileEntryReachabilityEnv)
 		return cut, nil
 	}
-	partitioner, ok := c.LanguageBuilder.(ssa.UnitPartitioner)
-	if c.LanguageBuilder == nil || !ok || !partitioner.CompileUnitDependencyGraphComplete() {
-		cut.FallbackReason = fmt.Sprintf("language %q has no complete static dependency graph; see its CompileUnitDependencyGraphComplete TODO", c.GetLanguage())
+	if c.LanguageBuilder == nil || !c.LanguageBuilder.CompileCapabilities().DependencyGraphComplete {
+		cut.FallbackReason = fmt.Sprintf("language %q has no complete static dependency graph", c.GetLanguage())
 		log.Warnf("[ssa-compile] entry reachability skipped: %s; compilation stays full", cut.FallbackReason)
 		return cut, nil
 	}

@@ -48,10 +48,6 @@ func (s *SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.LUA
 }
 
-// Literal imports can order chunks, but computed module names and the
-// runtime search path can reach other files. Keep all units in the plan.
-func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return false }
-
 func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
 	return nil
 }

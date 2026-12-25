@@ -44,10 +44,6 @@ func (s *SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.SCALA
 }
 
-// The source dependencies are scheduling hints. Imports can also depend
-// on external classpaths, so reachability pruning remains disabled.
-func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return false }
-
 func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
 	return nil
 }

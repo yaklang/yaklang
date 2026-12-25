@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/utils/filesys"
+	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
 func TestGoUnitPackageNamesOrdersImplementationBeforeTest(t *testing.T) {
@@ -21,7 +22,7 @@ func TestPartitionKeepsBothPackagesInOneDirectory(t *testing.T) {
 	fs := filesys.NewVirtualFs()
 	fs.AddFile("p/a.go", "package foo\nfunc A() {}\n")
 	fs.AddFile("p/a_test.go", "package foo_test\nfunc TestA() {}\n")
-	units := (&SSABuilder{}).PartitionCompileUnits(fs, []string{"p/a.go", "p/a_test.go"})
+	units, _ := (&SSABuilder{}).PlanCompileUnits(fs, []string{"p/a.go", "p/a_test.go"}, ssa.UnitPlanOptions{IncludeDependencies: true})
 	require.Len(t, units, 1)
 	require.Equal(t, []string{"foo", "foo_test"}, units[0].LibraryNames)
 	require.Empty(t, units[0].LibraryName)
@@ -51,8 +52,7 @@ func TestGoScheduleRootPackageImports(t *testing.T) {
 				fs.AddFile(tc.extra, map[string]string{"go.mod": "module example.local/owned\n", "store_test.go": "package store_test\n", "more/impl.go": "package store\n"}[tc.extra])
 			}
 			builder := &SSABuilder{}
-			units := builder.PartitionCompileUnits(fs, files)
-			edges := builder.CompileUnitDependencies(fs, units)
+			_, edges := builder.PlanCompileUnits(fs, files, ssa.UnitPlanOptions{IncludeDependencies: true})
 			if tc.before {
 				require.Len(t, edges, 1)
 				require.Equal(t, "dir:client", edges[0].From)
@@ -88,8 +88,7 @@ func TestScheduleVendoredImportsByScope(t *testing.T) {
 				files = append(files, f)
 			}
 			b := &SSABuilder{}
-			units := b.PartitionCompileUnits(fs, files)
-			edges := b.CompileUnitDependencies(fs, units)
+			_, edges := b.PlanCompileUnits(fs, files, ssa.UnitPlanOptions{IncludeDependencies: true})
 			if test.want == "" {
 				require.Empty(t, edges)
 				return

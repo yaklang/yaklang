@@ -8,11 +8,9 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
-func phpUnitDependencies(t *testing.T, vf *filesys.VirtualFS, files []string) ([]*ssa.CompileUnit, []ssa.UnitRef) {
+func requirePHPUnitPlan(t *testing.T, vf *filesys.VirtualFS, files []string) ([]*ssa.CompileUnit, []ssa.UnitRef) {
 	t.Helper()
-	partitioner := CreateBuilder().(ssa.UnitPartitioner)
-	units := partitioner.PartitionCompileUnits(vf, files)
-	return units, partitioner.CompileUnitDependencies(vf, units)
+	return CreateBuilder().PlanCompileUnits(vf, files, ssa.UnitPlanOptions{IncludeDependencies: true})
 }
 
 func TestPHPLiteralRequireAddsEdge(t *testing.T) {
@@ -22,7 +20,7 @@ func TestPHPLiteralRequireAddsEdge(t *testing.T) {
 	vf.AddFile("app/other/other.php", `<?php function other() {}`)
 	files := []string{"app/index.php", "app/lib/util.php", "app/other/other.php"}
 
-	_, edges := phpUnitDependencies(t, vf, files)
+	_, edges := requirePHPUnitPlan(t, vf, files)
 	require.Contains(t, edges, ssa.UnitRef{From: "dir:app", To: "dir:app/lib", Kind: "require", Raw: "/lib/util.php"})
 	for _, edge := range edges {
 		require.NotEqual(t, ssa.UnitRefKindDynamicAll, edge.Kind)
@@ -36,7 +34,7 @@ func TestPHPDynamicIncludeKeepsProjectWhole(t *testing.T) {
 	vf.AddFile("app/other/other.php", `<?php function other() {}`)
 	files := []string{"app/index.php", "app/lib/util.php", "app/other/other.php"}
 
-	_, edges := phpUnitDependencies(t, vf, files)
+	_, edges := requirePHPUnitPlan(t, vf, files)
 	require.Contains(t, edges, ssa.UnitRef{From: "dir:app", Kind: ssa.UnitRefKindDynamicAll, Raw: "app/index.php"})
 }
 

@@ -6,7 +6,7 @@
 
 `--entry` 原来只对 Yak 生效，而且 Yak 做的不是依赖图裁剪，是「执行根选择」：入口文件作为可执行根，`include` 目标在构建时按需加载。其余语言传入 `--entry` 后不做任何裁剪，等价于全量编译。
 
-本次不新造依赖图。复用仓库已有的编译单元级依赖图（`ssa.UnitPartitioner`），从入口单元做前向闭包，在编译单元粒度上裁剪，再把单元文件集回灌到 handler / prehandler 文件清单。
+本次不新造依赖图。复用仓库已有的编译单元级依赖图（`ssa.UnitPlanner` 与 `ssa.CompileCapabilities`），从入口单元做前向闭包，在编译单元粒度上裁剪，再把单元文件集回灌到 handler / prehandler 文件清单。
 
 三句话概括：
 
@@ -73,21 +73,32 @@ RuoYi-Cloud 实测（274 个 `.java`，入口 `ruoyi-gateway/src/main/java/com/r
 
 ### 2.1 接口
 
-`common/yak/ssa/compile_unit.go:46` 定义 `ssa.UnitPartitioner`，挂在 `ssa.Builder` 上（`common/yak/ssa/extra_file_analyzer.go:200`）：
+`common/yak/ssa/compile_unit.go` 定义统一的 `ssa.UnitPlanner` 与 `ssa.CompileCapabilities`，挂在 `ssa.Builder` 上（`common/yak/ssa/extra_file_analyzer.go`）：
 
 ```go
-type UnitPartitioner interface {
-    PartitionCompileUnits(fs, files []string) []*CompileUnit
-    CompileUnitDependencies(fs, units []*CompileUnit) []UnitRef
-    CompileUnitDependencyGraphComplete() bool   // 本次新增
+type UnitPlanOptions struct {
+    IncludeDependencies bool
+}
+
+type CompileCapabilities struct {
+    DependencyGraphComplete  bool
+    ConcurrentUnitBuild      bool
+    ConcurrentUnitPreHandler bool
+    DeferMethodBuildOnLookup bool
+    PredeclareSplitCycles    bool
+}
+
+type UnitPlanner interface {
+    PlanCompileUnits(fs filesys_interface.FileSystem, files []string, opts UnitPlanOptions) ([]*CompileUnit, []UnitRef)
 }
 ```
 
-- `CompileUnit`：一个翻译单元，字段 `Key`、`Path`、`Files`、`Bytes`、`LibraryName(s)`。
-- `UnitRef{From, To, Kind, Raw}`：`From` 是**引用方**，`To` 是**被依赖方**。
-- `CompileUnitDependencyGraphComplete()` 默认 `false`（`PreHandlerBase`）。只有声明 `true` 的前端才允许被入口裁剪。
-- 引擎侧组装在 `common/yak/ssaapi/compile_units.go:38` `buildCompileUnitPlanEdges`：先分区，再抽边，最后 `topoCompileUnits` 把环压成 SCC 并按依赖优先排序（`ssa_compile_fs.go:331`）。
-- 公共工具：`UnitFileIndex`、`UnitPathIndex`、`ResolvePathImport`、`ResolveRelativeImportUnit`、`DedupeUnitRefs`（`common/yak/ssa/compile_unit.go:255` 起）。
+- `CompileUnit`：一个翻译单元，字段 `Key`、`Path`、`Files`、`Bytes`、`LibraryName(s)`、`DeclaredLibrary`。
+- `UnitRef{From, To, Kind, Raw}`：`From` 是**引用方**，`To` 是**被依赖方**；`UnitRefKindDynamicAll` 表示无法静态解析的动态依赖，入口裁剪保守保留全部单元。
+- `CompileCapabilities()` 默认返回零值（`PreHandlerBase`）：串行预处理、串行构建、不预声明拆环、静态图不完整。只有 `DependencyGraphComplete == true` 的前端才允许被入口裁剪。
+- `PlanCompileUnits` 在 `IncludeDependencies=false`（AST-only / 无入口）时跳过依赖扫描；为 `true` 时一次性返回单元与依赖边（单次读盘）。
+- 引擎侧组装在 `common/yak/ssaapi/compile_units.go` 的 `buildCompileUnitPlanEdges`：直调 `PlanCompileUnits`，再经 `topoCompileUnits` 把环压成 SCC 并按依赖优先排序。
+- 公共工具：`UnitFileIndex`、`UnitPathIndex`、`ResolvePathImport`、`ResolveRelativeImportUnit`、`DedupeUnitRefs`（`common/yak/ssa/compile_unit.go`）。
 
 ### 2.2 粒度、边来源与图完整性
 
@@ -97,11 +108,16 @@ type UnitPartitioner interface {
 | Go | `dir:<dir>`（`resource:go.mod` 单独） | `import`，按 `go.mod` 的 module 前缀解析 | 是 |
 | Python | `dir:<dir>` | 绝对/相对 `import`、`from ... import`、字面量 `importlib.import_module` / `__import__` | 是 |
 | C | `dir:<dir>` | `#include`（引号相对路径、扩展名候选、宏 include 回退预处理） | 是 |
+| C++ | `dir:<dir>` | `#include`，复用 `cfamily/cunit` 的 raw/宏回退解析 | 是 |
 | C# | `csharp:<namespace>` | `using`（含 `global using` 广播到所有单元） | 是 |
 | TS/JS | `dir:<dir>` | 相对 `import` / `require` / 字面量动态 `import()`；裸模块名忽略 | 是 |
 | PHP | `dir:<dir>` | 字面量 `require/include(_once)`、`__DIR__ . "/x.php"`；不可解析的动态 include 发 `dynamic-all` 边 | 是（动态形式靠保守边） |
-| Yak | `dir:<dir>` | 无（`PreHandlerBase` 默认 nil） | 否 |
-| C++、Kotlin、Scala、Lua、Rust、Bash | `dir:<dir>` | 无 | 否 |
+| Kotlin | `kotlin:<package>`，无包文件和 `.kts` 为 `dir:<dir>` | `package` / `import` / 全限定名引用，按包前缀解析 | 是 |
+| Lua | `lua:<path>`（单文件单元） | 字面量 `require` / `dofile` / `loadfile`；动态调用或修改 `package.path`/`searchers` 发 `dynamic-all` | 是 |
+| Bash | `bash:<path>`（单脚本单元） | `source` / `.` 的静态路径与 `dirname "$0"`/`BASH_SOURCE` 惯用法；其他动态展开发 `dynamic-all` | 是 |
+| Scala | `scala:<package>`，无包/多包文件为 `dir:<dir>` | 花括号展开的 `import`、祖先包 `enclosing-package`、全限定名引用；无包场景保留对象引用兜底 | 否（隐式 `given` / 反射边界未完全建模） |
+| Rust | `dir:<dir>`，`Cargo.toml` 为 `resource:cargo` | Cargo workspace/path 依赖、显式 `mod`/`#[path]`、`use` 与 `crate::`/`super::` 边；`include!` 发 `dynamic-all` | 否（`build.rs` / `cfg` / 过程宏仍未建模） |
+| Yak | `dir:<dir>` | 字面量 `include` 边；非字面量发 `dynamic-all`；仍保留 `--entry` 根选择语义 | 否（入口根语义与图级裁剪边界尚未启用） |
 
 边方向已验证：`TestCompileUnitPlanJavaTopoOrder`（`common/yak/ssaapi/compile_units_test.go:24`）断言 `From: "java:a" -> To: "java:b"` 且 `b` 排在 `a` 前。
 
@@ -148,7 +164,7 @@ type UnitPartitioner interface {
   - PHP 的 `include $path` 无法静态定位，抽取器发 `UnitRefKindDynamicAll` 边；该单元一旦可达，闭包保留全部单元，不猜目标。
   - 仍然不可解析的（Java 反射传变量、Spring 字符串装配、MyBatis XML namespace、JS 计算属性）不产生边，见 §6。
 - 框架语义：`@SpringBootApplication` 默认扫描声明类所在包；`scanBasePackages` / `@ComponentScan(basePackages=...)` 用显式字面量覆盖。这是 Java 前端的静态约定，不是新图。
-- 没有完整静态图的语言（`CompileUnitDependencyGraphComplete()` 为 false）不做裁剪：Yak 保持根选择，其余语言保持全量编译，并打一条 `entry reachability skipped: <language> has no complete static dependency graph` 告警。
+- 没有完整静态图的语言（`CompileCapabilities().DependencyGraphComplete == false`）不做裁剪：Yak 保持根选择，其余语言保持全量编译，并打一条 `entry reachability skipped: <language> has no complete static dependency graph` 告警。
 
 ### 3.3 边界
 
@@ -181,7 +197,7 @@ type UnitPartitioner interface {
 restrictToEntryReachability(fs, plan, handlerFiles, preHandlerFiles) (*cut, error)
   entries := GetCompileEntryFiles(); 空 -> 原样返回
   env 显式关闭 -> 原样返回
-  !builder.CompileUnitDependencyGraphComplete() -> 告警，原样返回
+  !builder.CompileCapabilities().DependencyGraphComplete -> 告警，原样返回
   seeds := resolveEntryUnits(plan, entries, programPath)   // 任一 entry 未命中 -> ErrNoFoundCompiledFile
   keep  := forwardReachableUnits(plan, seeds)              // BFS From -> To；dynamic-all 保留全部
   plan  := filterUnitPlan(plan, keep)                      // Units / Order(SCC) / Edges
@@ -209,8 +225,8 @@ restrictToEntryReachability(fs, plan, handlerFiles, preHandlerFiles) (*cut, erro
 
 | 文件 | 改动 |
 | --- | --- |
-| `common/yak/ssa/compile_unit.go` | `UnitPartitioner` 增加 `CompileUnitDependencyGraphComplete()`；新增 `UnitRefKindDynamicAll` |
-| `common/yak/ssa/extra_file_analyzer.go` | `PreHandlerBase` 默认返回 `false` |
+| `common/yak/ssa/compile_unit.go` | 新增统一 `UnitPlanner` + `CompileCapabilities`；新增 `UnitRefKindDynamicAll` |
+| `common/yak/ssa/extra_file_analyzer.go` | `PreHandlerBase` 默认零值能力与目录分区规划 |
 | `common/yak/java/java2ssa/compile_unit.go` | 返回 `true`；新增字面量 `Class.forName` 边与 Spring `component-scan` 边；`javaPackageOf` 复用 |
 | `common/yak/go2ssa/compile_unit.go` | 返回 `true` |
 | `common/yak/python/python2ssa/compile_unit.go` | 返回 `true` |

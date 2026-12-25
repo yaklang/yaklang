@@ -9,11 +9,15 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
-// CompileUnitDependencyGraphComplete reports a complete static graph: using
-// directives (including global usings) resolve to their namespace unit.
-func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return true }
+// CompileCapabilities reports a complete static using graph. C# remains
+// serial for unit pre-handling and body builds.
+func (*SSABuilder) CompileCapabilities() ssa.CompileCapabilities {
+	return ssa.CompileCapabilities{DependencyGraphComplete: true}
+}
 
-func (s *SSABuilder) PartitionCompileUnits(fs filesys_interface.FileSystem, files []string) []*ssa.CompileUnit {
+// PlanCompileUnits scans each .cs file once for namespaces, usings and global
+// using directives. Dependency edges reuse that scan map when requested.
+func (s *SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
 	sort.Strings(files)
 	s.constructors.reset()
 	s.declaredTypes.reset()
@@ -33,10 +37,8 @@ func (s *SSABuilder) PartitionCompileUnits(fs filesys_interface.FileSystem, file
 		globalFiles[file] = true
 		globalDirectives = append(globalDirectives, scan.globalDirectives...)
 	}
-	// PartitionCompileUnits is called once at the start of each project. Replace,
-	// rather than append, so reusing an SSABuilder cannot carry scanner results
-	// or globals into the next project.
-	s.fileScans.replace(fileScans)
+	// Replace, rather than append, so reusing an SSABuilder cannot carry
+	// globals into the next project.
 	s.prepareGlobalUsings(globalDirectives)
 
 	units := make(map[string]*ssa.CompileUnit)
@@ -76,10 +78,13 @@ func (s *SSABuilder) PartitionCompileUnits(fs filesys_interface.FileSystem, file
 			return unit.Files[i] < unit.Files[j]
 		})
 	}
-	return order
+	if !opts.IncludeDependencies {
+		return order, nil
+	}
+	return order, s.csharpUnitDependencies(fs, order, fileScans)
 }
 
-func (s *SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []ssa.UnitRef {
+func (s *SSABuilder) csharpUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit, fileScans map[string]csharpFileScan) []ssa.UnitRef {
 	namespaceIndex := ssa.NewUniqueStringIndex()
 	for _, unit := range units {
 		if unit == nil {
@@ -97,9 +102,10 @@ func (s *SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, un
 				continue
 			}
 			cacheKey := ssa.NormalizeUnitPath(fs, file)
-			scan := s.fileScans.loadOrStore(cacheKey, func() csharpFileScan {
-				return scanCSharpFile(ssa.ReadUnitSource(fs, file))
-			})
+			scan, ok := fileScans[cacheKey]
+			if !ok {
+				scan = scanCSharpFile(ssa.ReadUnitSource(fs, file))
+			}
 			for _, namespaceName := range scan.namespaceNames {
 				namespaceIndex.Add(namespaceName, unit.Key)
 			}
@@ -116,9 +122,10 @@ func (s *SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, un
 				continue
 			}
 			cacheKey := ssa.NormalizeUnitPath(fs, file)
-			scan := s.fileScans.loadOrStore(cacheKey, func() csharpFileScan {
-				return scanCSharpFile(ssa.ReadUnitSource(fs, file))
-			})
+			scan, ok := fileScans[cacheKey]
+			if !ok {
+				scan = scanCSharpFile(ssa.ReadUnitSource(fs, file))
+			}
 			for _, using := range scan.usings {
 				if using.global {
 					continue
