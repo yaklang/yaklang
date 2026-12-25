@@ -61,6 +61,50 @@ func TestBackgroundDispatchActions_ActualLoop(t *testing.T) {
 			var requests atomic.Int32
 			capture := &capturedEvents{}
 			var loop *reactloops.ReActLoop
+			assertWaitVisibility := func(waits int) {
+				t.Helper()
+				loop.GetEmitter().WaitForStream()
+				var report strings.Builder
+				for _, event := range capture.byType(schema.EVENT_TYPE_STREAM) {
+					if event.NodeId == "sub_react_agents_wait" {
+						t.Fatalf("waiting must not create a dedicated stream event: %s", event.Content)
+					}
+					if event.NodeId != loopInfraNodeSubReactReport {
+						continue
+					}
+					text := string(event.Content) + string(event.StreamDelta)
+					require.NotContains(t, text, "正在等待")
+					require.NotContains(t, text, "本次等待已到时")
+					report.WriteString(text)
+				}
+				require.Contains(t, report.String(), "已派发 1 个子任务")
+				require.NotContains(t, report.String(), `"job_id"`)
+				waiting := 0
+				observed := 0
+				for _, event := range capture.byType(schema.EVENT_TYPE_STRUCTURED) {
+					if strings.Contains(string(event.Content), `"node_id":"sub_react_agents_wait"`) {
+						t.Fatalf("waiting must not finish a dedicated wait stream: %s", event.Content)
+					}
+					if event.NodeId != "status" {
+						continue
+					}
+					var payload aicommon.StatusPayload
+					require.NoError(t, json.Unmarshal(event.Content, &payload))
+					switch payload.Code {
+					case "subagent.waiting":
+						waiting++
+						require.Equal(t, aicommon.StatusStateWaiting, payload.State)
+						require.Equal(t, "等待 1 个子任务 · 0.001s 后检查（有进展提前唤醒）", payload.Value)
+						require.NotNil(t, payload.ValueI18n)
+						require.Equal(t, "Waiting for 1 subtasks · check after 0.001s (woken early on progress)", payload.ValueI18n.En)
+						require.Contains(t, payload.Detail, "当前没有可继续推进的主任务工作")
+					case "subagent.observed":
+						observed++
+					}
+				}
+				require.Equal(t, waits, waiting, "each wait emits one waiting status")
+				require.Equal(t, waits, observed, "each wait emits one result status")
+			}
 			childName := fmt.Sprintf("background-action-child-%v", functionCall)
 			require.NoError(t, reactloops.RegisterLoopFactory(childName, func(inv aicommon.AIInvokeRuntime, opts ...reactloops.ReActLoopOption) (*reactloops.ReActLoop, error) {
 				child := reactloops.NewMinimalReActLoop(inv.GetConfig(), inv)
@@ -97,43 +141,14 @@ func TestBackgroundDispatchActions_ActualLoop(t *testing.T) {
 						case 3:
 							body = `{"@action":"wait_sub_react_agents","timeout_ms":1}`
 						case 4:
+							// Consecutive waits must not create dedicated wait streams or
+							// append repeated wait summaries to the report stream.
+							assertWaitVisibility(1)
 							require.Contains(t, req.GetPrompt(), "observation_timeout")
-							// Waiting must be visible before the next model request; its
-							// protocol JSON must not be rendered as human-facing text.
-							loop.GetEmitter().WaitForStream()
-							var report, waitText strings.Builder
-							for _, event := range capture.byType(schema.EVENT_TYPE_STREAM) {
-								text := string(event.Content) + string(event.StreamDelta)
-								if event.NodeId == loopInfraNodeSubReactReport {
-									report.WriteString(text)
-								}
-								if event.NodeId == "sub_react_agents_wait" {
-									waitText.WriteString(text)
-								}
-							}
-							require.Contains(t, report.String(), "已派发 1 个子任务")
-							require.NotContains(t, report.String(), `"job_id"`)
-							require.Contains(t, waitText.String(), "正在等待 1 个子任务")
-							require.Contains(t, waitText.String(), "本次等待已到时，子任务继续执行")
-							waiting, finished := false, false
-							for _, event := range capture.byType(schema.EVENT_TYPE_STRUCTURED) {
-								if event.NodeId != "status" {
-									continue
-								}
-								var payload aicommon.StatusPayload
-								require.NoError(t, json.Unmarshal(event.Content, &payload))
-								if payload.Code == "subagent.waiting" {
-									waiting = true
-									require.Equal(t, aicommon.StatusStateWaiting, payload.State)
-								}
-							}
-							for _, event := range capture.byType(schema.EVENT_TYPE_STRUCTURED) {
-								if event.NodeId == "stream-finished" && strings.Contains(string(event.Content), `"node_id":"sub_react_agents_wait"`) {
-									finished = true
-								}
-							}
-							require.True(t, waiting, "waiting is not model reasoning")
-							require.True(t, finished, "the visible wait stream must end")
+							body = `{"@action":"wait_sub_react_agents","timeout_ms":1}`
+						case 5:
+							assertWaitVisibility(2)
+							require.Contains(t, req.GetPrompt(), "observation_timeout")
 							snapshots, err := loop.GetSubAgentManager().Inspect(nil)
 							require.NoError(t, err)
 							require.Len(t, snapshots, 1)
@@ -144,7 +159,7 @@ func TestBackgroundDispatchActions_ActualLoop(t *testing.T) {
 								return len(items) == 1 && items[0].ResultRevision > 0
 							}, time.Second, time.Millisecond)
 							body = `{"@action":"finish"}` // result was not in this request; must be refused
-						case 5:
+						case 6:
 							require.Contains(t, req.GetPrompt(), "ACTUAL_CHILD_EVIDENCE")
 							body = `{"@action":"finish"}`
 						default:
@@ -205,7 +220,7 @@ func TestBackgroundDispatchActions_ActualLoop(t *testing.T) {
 					}))
 			require.NoError(t, err)
 			require.NoError(t, loop.Execute("actual-background-parent", ctx, "delegate payment analysis and read deployment configuration"))
-			require.EqualValues(t, 5, requests.Load())
+			require.EqualValues(t, 6, requests.Load())
 		})
 	}
 }

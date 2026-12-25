@@ -3,7 +3,6 @@ package loopinfra
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"strings"
 	"time"
 
@@ -60,7 +59,6 @@ func subAgentControlAction(name, description string) *reactloops.LoopAction {
 			ids := action.GetStringSlice("job_ids")
 			var result any
 			var err error
-			var waitLog io.WriteCloser
 			var observed []reactloops.SubAgentSnapshot
 			switch name {
 			case reactloops.SubAgentInspectAction:
@@ -78,17 +76,21 @@ func subAgentControlAction(name, description string) *reactloops.LoopAction {
 					err = fmt.Errorf("timeout_ms must be between 0 and %d", reactloops.SubAgentMaxWaitTimeout.Milliseconds())
 					break
 				}
-				// Validate before announcing a wait. A dedicated visible stream keeps
-				// adjacent reasoning streams from grouping across a blocking action.
+				// Validate before announcing a wait. The waiting status explains why
+				// the parent is blocked; no separate wait stream is added to the log.
 				observed, err = manager.Inspect(ids)
 				if err != nil {
 					break
 				}
-				zh := fmt.Sprintf("正在等待 %d 个子任务的结果或共享证据（最多 %g 秒，有新发现将提前返回）。", len(observed), float64(timeout)/1000)
-				reactloops.EmitStatusI18n(loop, zh, "Waiting for sub-task results or shared evidence; new discoveries return early",
-					aicommon.WithStatusCode("subagent.waiting"), aicommon.WithStatusState(aicommon.StatusStateWaiting))
-				waitLog = startSubAgentWaitLog(loop, zh)
-				defer waitLog.Close()
+				seconds := float64(timeout) / 1000
+				zh := fmt.Sprintf("等待 %d 个子任务 · %gs 后检查（有进展提前唤醒）", len(observed), seconds)
+				en := fmt.Sprintf("Waiting for %d subtasks · check after %gs (woken early on progress)", len(observed), seconds)
+				reactloops.EmitStatusI18n(loop, zh, en,
+					aicommon.WithStatusCode("subagent.waiting"), aicommon.WithStatusState(aicommon.StatusStateWaiting),
+					aicommon.WithStatusDetail(
+						"当前没有可继续推进的主任务工作，收到子任务结果或共享证据后继续协调和验收。",
+						"No independent parent work is available; continuing coordination and acceptance after sub-task results or shared evidence arrive.",
+					))
 				observation, waitErr := manager.Wait(op.GetTask().GetContext(), ids, time.Duration(timeout)*time.Millisecond, loop.SubAgentModelSeenRevision(), loop.SubAgentModelSeenEvidenceRevision())
 				result, err = observation, waitErr
 				if observation != nil {
@@ -98,9 +100,6 @@ func subAgentControlAction(name, description string) *reactloops.LoopAction {
 			if err != nil {
 				op.Feedback("Sub-agent observation: " + err.Error())
 				zh := "子任务状态操作未完成，请查看任务当前状态。"
-				if waitLog != nil {
-					_, _ = io.WriteString(waitLog, "\n"+zh)
-				}
 				reactloops.EmitStatusI18n(loop, zh, "The sub-task operation did not complete; check the current task state",
 					aicommon.WithStatusCode("subagent.observation_failed"), aicommon.WithStatusState(aicommon.StatusStateWarning))
 			} else {
@@ -119,9 +118,9 @@ func subAgentControlAction(name, description string) *reactloops.LoopAction {
 					zh = "已请求取消所选子任务。" + zh
 					en = "Cancellation requested for the selected sub-tasks. " + en
 				}
-				if waitLog != nil {
-					_, _ = io.WriteString(waitLog, "\n"+zh)
-				} else {
+				// A wait is a transient status, not a report entry. Consecutive waits
+				// must not keep appending identical summaries to the log stream.
+				if name != reactloops.SubAgentWaitAction {
 					loopInfraActionFinish(loop, loopInfraNodeSubReactReport, zh)
 				}
 				reactloops.EmitStatusI18n(loop, zh, en, aicommon.WithStatusCode("subagent.observed"),
@@ -162,23 +161,6 @@ func subAgentObservationSummary(jobs []reactloops.SubAgentSnapshot) (string, str
 		return "没有选中的子任务。", "No sub-tasks selected.", 0
 	}
 	return "子任务状态：" + strings.Join(zh, "，") + "。", "Sub-tasks: " + strings.Join(en, ", ") + ".", settled
-}
-
-func startSubAgentWaitLog(loop *reactloops.ReActLoop, message string) io.WriteCloser {
-	reader, writer := io.Pipe()
-	if loop.GetEmitter() == nil {
-		_ = reader.Close()
-		return writer
-	}
-	taskID := ""
-	if task := loop.GetCurrentTask(); task != nil {
-		taskID = task.GetId()
-	}
-	if _, err := loop.GetEmitter().EmitDefaultStreamEvent("sub_react_agents_wait", reader, taskID, func() { _ = reader.Close() }); err != nil {
-		_ = reader.CloseWithError(err)
-	}
-	_, _ = io.WriteString(writer, message)
-	return writer
 }
 
 var loopAction_InspectSubAgents = subAgentControlAction(reactloops.SubAgentInspectAction,
