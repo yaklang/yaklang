@@ -9,6 +9,22 @@ import (
 // Branches already supply parentheses. Never expand a comparison whose
 // value was saved earlier: its inputs need not still be available.
 func (e *ssaEmitter) branchCondition(value ssa.Value, negate bool) string {
+	if unop, ok := ssa.ToUnOp(value); ok && unop != nil && !e.readsComputedName(value) {
+		logicalNot := unop.Op == ssa.OpNot
+		if unop.Op == ssa.OpBitwiseNot && isBooleanValue(value) {
+			logicalNot = true
+		}
+		if logicalNot || unop.Op == ssa.OpBitwiseNot {
+			if inner, ok := e.getValue(unop.X); ok && inner != nil && isBooleanValue(inner) && unop.Op == ssa.OpBitwiseNot {
+				logicalNot = true
+			}
+		}
+		if logicalNot {
+			if inner, ok := e.getValue(unop.X); ok && inner != nil {
+				return e.branchCondition(inner, !negate)
+			}
+		}
+	}
 	id := value.GetId()
 	var text string
 	if integerComparison(value) && !e.readsComputedName(value) && e.aliasIDs[id] == 0 && !e.loadResultIDs[id] {
@@ -32,6 +48,9 @@ func (e *ssaEmitter) branchCondition(value ssa.Value, negate bool) string {
 }
 
 func (e *ssaEmitter) comparison(op ssa.BinaryOpcode, left, right ssa.Value, depth int, negate bool) string {
+	if text, ok := e.signBitComparison(op, left, right, depth, negate); ok {
+		return text
+	}
 	if op == ssa.OpLtEq || op == ssa.OpGt {
 		if text, ok := e.maskEndpoints(left, right, depth, negate != (op == ssa.OpGt)); ok {
 			return text
@@ -87,6 +106,93 @@ func (e *ssaEmitter) comparison(op ssa.BinaryOpcode, left, right ssa.Value, dept
 		b = signedComparisonOperand(right, b)
 	}
 	return comparisonText(op, a, b, negate, integerCType(x) && integerCType(y))
+}
+
+// signBitComparison recognizes the compiler idiom that tests the sign bit of
+// a narrower signed value after widening: `((uint64_t)(int32_t)x >> 31) & 1`
+// compared with zero is simply `(int32_t)x < 0`.
+func (e *ssaEmitter) signBitComparison(op ssa.BinaryOpcode, left, right ssa.Value, depth int, negate bool) (string, bool) {
+	if op != ssa.OpEq && op != ssa.OpNotEq {
+		return "", false
+	}
+	var masked ssa.Value
+	if value, ok := constInt(left); ok && value == 0 {
+		masked = right
+	} else if value, ok := constInt(right); ok && value == 0 {
+		masked = left
+	} else {
+		return "", false
+	}
+	text, ok := e.signBitOperand(masked, depth)
+	if !ok {
+		return "", false
+	}
+	negative := (op == ssa.OpNotEq) != negate
+	if negative {
+		return text + " < 0", true
+	}
+	return text + " >= 0", true
+}
+
+func (e *ssaEmitter) signBitOperand(value ssa.Value, depth int) (string, bool) {
+	and, ok := ssa.ToBinOp(value)
+	if !ok || and == nil || and.Op != ssa.OpAnd {
+		return "", false
+	}
+	left, _ := e.getValue(and.X)
+	right, _ := e.getValue(and.Y)
+	var shifted ssa.Value
+	if value, ok := constInt(right); ok && value == 1 {
+		shifted = left
+	} else if value, ok := constInt(left); ok && value == 1 {
+		shifted = right
+	} else {
+		return "", false
+	}
+	shift, ok := ssa.ToBinOp(shifted)
+	if !ok || shift == nil || (shift.Op != ssa.OpShr && shift.Op != ssa.OpUShr) {
+		return "", false
+	}
+	shiftedValue, _ := e.getValue(shift.X)
+	shiftAmountValue, _ := e.getValue(shift.Y)
+	shiftAmount, ok := constInt(shiftAmountValue)
+	if !ok || (shiftAmount != 7 && shiftAmount != 15 && shiftAmount != 31 && shiftAmount != 63) {
+		return "", false
+	}
+	var chosen *ssa.TypeCast
+	var chosenType *CType
+	current := shiftedValue
+	for steps := 0; current != nil && steps < 12; steps++ {
+		cast, ok := ssa.ToTypeCast(current)
+		if !ok || cast == nil {
+			break
+		}
+		typ := e.valueType(current.GetId())
+		if typ == nil {
+			typ = e.exprCType(current)
+		}
+		if typ != nil && typ.Kind == TypeInt && typ.Signed && typ.Bits == shiftAmount+1 {
+			chosen = cast
+			chosenType = typ
+		}
+		inner, ok := e.getValue(cast.Value)
+		if !ok || inner == nil {
+			break
+		}
+		current = inner
+	}
+	if chosen == nil || chosenType == nil {
+		return "", false
+	}
+	inner, ok := e.getValue(chosen.Value)
+	if !ok || inner == nil {
+		return "", false
+	}
+	innerText := e.expressionAt(inner, depth+1)
+	if innerText == "" {
+		return "", false
+	}
+	return fmt.Sprintf("(%s)(%s)", CTypeName(chosenType), innerText), true
 }
 
 func vecComparisonOperand(text string, other ssa.Value, e *ssaEmitter) string {

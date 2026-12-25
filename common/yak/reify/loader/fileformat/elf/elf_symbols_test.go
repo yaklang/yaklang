@@ -146,3 +146,41 @@ func TestSystemELFWithoutOSABIReportsLinux(t *testing.T) {
 		}
 	}
 }
+
+// TestARM64PLTStride covers BTI-padded AArch64 PLT entries. A fixed 16-byte
+// stride names the wrong stub for every import after the first, which turns a
+// real call target into a fabricated sub_ boundary.
+func TestARM64PLTStride(t *testing.T) {
+	cases := []struct {
+		pltSize uint64
+		relocs  uint64
+		want    uint64
+		ok      bool
+	}{
+		{0x650, 66, 24, true},
+		{0x17d0, 379, 16, true},
+		{0x0, 10, 0, false},
+		{0x651, 66, 0, false},
+	}
+	for _, testCase := range cases {
+		got, ok := arm64PLTStrideFromSizes(testCase.pltSize, testCase.relocs)
+		if got != testCase.want || ok != testCase.ok {
+			t.Errorf("stride(%#x, %d) = %d (%v), want %d (%v)", testCase.pltSize, testCase.relocs, got, ok, testCase.want, testCase.ok)
+		}
+	}
+	if got, ok := pltStubOffsetWithStride(elf.EM_AARCH64, 27, 24); !ok || got != 32+27*24 {
+		t.Errorf("aarch64 padded stub offset = %#x (%v), want %#x", got, ok, 32+27*24)
+	}
+}
+
+func TestELFPLTHintNameKeepsKnownAndSanitizesUnknown(t *testing.T) {
+	if got := elfPLTHintName("malloc"); got != "malloc" {
+		t.Fatalf("known import hint = %q, want malloc", got)
+	}
+	if got := elfPLTHintName("renameat"); got == "renameat" || got != "__reify_import_renameat" {
+		t.Fatalf("unknown import hint = %q, want C-safe internal name", got)
+	}
+	if got := elfPLTHintName("foo@GLIBC_2.2.5"); got != "__reify_import_foo_GLIBC_2_2_5" {
+		t.Fatalf("versioned hint = %q", got)
+	}
+}

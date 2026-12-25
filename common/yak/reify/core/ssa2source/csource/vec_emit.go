@@ -389,6 +389,32 @@ func (e *ssaEmitter) isVec128Value(v ssa.Value) bool {
 	return false
 }
 
+// isVec128ResultText reports that rendered text is a call to a vector helper
+// whose result has the __reify_v128_t union type. Helpers that extract one
+// scalar lane are excluded.
+func isVec128ResultText(text string) bool {
+	s := strings.TrimSpace(text)
+	for strings.HasPrefix(s, "(") && matchingParen(s, 0) == len(s)-1 {
+		s = strings.TrimSpace(s[1 : len(s)-1])
+	}
+	if !strings.HasPrefix(s, "__reify_v128_") {
+		return false
+	}
+	end := strings.IndexByte(s, '(')
+	if end < 0 {
+		return false
+	}
+	name := s[:end]
+	switch name {
+	case "__reify_v128_to_u32", "__reify_v128_to_u64", "__reify_v128_movmskb":
+		return false
+	}
+	if strings.Contains(name, "_pextr_") {
+		return false
+	}
+	return true
+}
+
 // coerceExprToVec128 turns an arbitrary SSA operand expression into a valid C99
 // __reify_v128_t expression without emitting invalid scalar-to-union casts.
 func (e *ssaEmitter) coerceExprToVec128(v ssa.Value, expr string) string {

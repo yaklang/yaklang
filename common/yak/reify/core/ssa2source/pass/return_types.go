@@ -28,6 +28,7 @@ func RefineReturnTypes(program *ssa.Program) int {
 		allPointer := true
 		allInteger := true
 		hasValue := false
+		var integerLattice TypeLattice
 		for _, ret := range returns {
 			values := ret.GetValues()
 			if len(values) == 0 {
@@ -41,6 +42,13 @@ func RefineReturnTypes(program *ssa.Program) int {
 				}
 				if typ == nil || !isIntegerSSAType(typ) {
 					allInteger = false
+				} else {
+					item := typeLatticeOfSSAType(typ)
+					if integerLattice.Kind == LatticeBottom {
+						integerLattice = item
+					} else {
+						integerLattice = joinLattice(integerLattice, item)
+					}
 				}
 			}
 		}
@@ -50,7 +58,11 @@ func RefineReturnTypes(program *ssa.Program) int {
 		case allPointer:
 			returnTypes[name] = ssa.NewBasicType(ssa.NumberTypeKind, "ptr64")
 		case allInteger:
-			returnTypes[name] = ssa.NewBasicType(ssa.NumberTypeKind, "i64")
+			if typeName := integerLattice.SSATypeName(); typeName != "" {
+				returnTypes[name] = ssa.NewBasicType(ssa.NumberTypeKind, typeName)
+			} else {
+				returnTypes[name] = ssa.NewBasicType(ssa.NumberTypeKind, "i64")
+			}
 		default:
 			returnTypes[name] = ssa.CreateAnyType()
 		}

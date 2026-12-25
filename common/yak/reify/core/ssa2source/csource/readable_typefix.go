@@ -740,7 +740,8 @@ func collectReadablePointerMacroArithmeticEdits(e *ssaEmitter, text string) []te
 			i++
 		}
 		name := masked[start:i]
-		isPtrMacro := name == "__reify_ptr" || name == "__reify_char_ptr" || name == "__reify_byte_ptr" || strings.HasPrefix(name, "__reify_ptr_struct_")
+		isPtrMacro := name == "__reify_ptr" || name == "__reify_char_ptr" || name == "__reify_byte_ptr" ||
+			name == "__reify_ptr_load" || name == "__reify_ptr_load_at" || strings.HasPrefix(name, "__reify_ptr_struct_")
 		if !isPtrMacro || i >= len(masked) || masked[i] != '(' {
 			continue
 		}
@@ -998,7 +999,7 @@ func collectReadablePointerArithmeticEdits(e *ssaEmitter, text string) []textEdi
 			if opAfter >= 0 && masked[opAfter] == '(' {
 				continue
 			}
-			opAfter = readableAfterGroupingParens(masked, opAfter, scope.end)
+			opAfter = readableAfterOperandGroupingParens(masked, opAfter, start, scope.end)
 			if opAfter >= 0 {
 				next := masked[opAfter]
 				if next == '[' || next == '.' ||
@@ -1141,10 +1142,15 @@ func readablePointerArithmeticNeedsWrap(masked string, scope renderedDeclScope, 
 		otherPointer = readableNextOperandIsPointer(masked, op, scope, limit)
 	}
 	if c == '-' {
+		// Subtracting two pointers is already well typed when both sides
+		// name byte/void pointers. Converting only one side to integer bits
+		// makes the expression invalid C, so wrap only when the other side
+		// is not a pointer. For pointer minus integer, keep pointer
+		// arithmetic unless the result feeds an integer consumer.
 		if varOnRight {
-			return true
+			return !otherPointer
 		}
-		return otherPointer || readableBinaryResultUsedAsInteger(masked, op, limit, floor)
+		return !otherPointer && readableBinaryResultUsedAsInteger(masked, op, limit, floor)
 	}
 	if otherPointer {
 		return true
@@ -1157,6 +1163,9 @@ func readablePointerTokenIsPointer(masked string, start, end int, scope rendered
 		return false
 	}
 	name := masked[start:end]
+	if name == "__reify_ptr_bits" || name == "__reify_ptr_bits32" {
+		return false
+	}
 	if name == "frame" || strings.HasPrefix(name, "__reify_ptr") || strings.HasPrefix(name, "__reify_char_ptr") ||
 		strings.HasPrefix(name, "__reify_byte_ptr") || strings.HasPrefix(name, "__reify_ptr_struct_") ||
 		strings.HasPrefix(name, "__reify_ptr_load") {
@@ -1391,9 +1400,11 @@ func readableBinaryResultUsedAsInteger(masked string, op, limit, floor int) bool
 	return false
 }
 
-// readableAfterGroupingParens skips closing parentheses that only group the
-// current operand. A closing call parenthesis stops the scan.
-func readableAfterGroupingParens(masked string, pos, limit int) int {
+// readableAfterOperandGroupingParens skips closing parentheses that wrap
+// the operand starting at operandStart, such as (p0) or ((p0)). A closing
+// parenthesis for a wider expression that starts before the operand stops the
+// scan, so the following outer operator is not mistaken for operator on p0.
+func readableAfterOperandGroupingParens(masked string, pos, operandStart, limit int) int {
 	if pos < 0 {
 		return -1
 	}
@@ -1406,6 +1417,16 @@ func readableAfterGroupingParens(masked string, pos, limit int) int {
 		if open <= 0 {
 			return pos
 		}
+		direct := true
+		for i := open + 1; i < operandStart; i++ {
+			if masked[i] != ' ' && masked[i] != '\t' && masked[i] != '\n' && masked[i] != '\r' {
+				direct = false
+				break
+			}
+		}
+		if !direct {
+			return pos
+		}
 		prev := readablePrevSignificant(masked, open, 0)
 		if prev >= 0 && (isIdentByte(masked[prev]) || masked[prev] == ']' || masked[prev] == ')') {
 			return pos
@@ -1414,6 +1435,7 @@ func readableAfterGroupingParens(masked string, pos, limit int) int {
 		if first >= 0 && strings.ContainsRune("*&+-!~", rune(masked[first])) {
 			return pos
 		}
+		operandStart = open
 		pos++
 	}
 }
@@ -2476,6 +2498,74 @@ func collectReadableCallArgumentEdits(e *ssaEmitter, text string) []textEdit {
 				edits = append(edits, textEdit{start: argStart, end: argEnd, text: repl})
 			}
 		}
+	}
+	return edits
+}
+
+// collectReadableV128IntArgEdits converts pointer arithmetic passed to the
+// integer-lane vector helpers. The helpers take uint64_t/uint32_t, so a bare
+// pointer expression (for example p3 + 0x60ULL) needs the bits conversion.
+func collectReadableV128IntArgEdits(e *ssaEmitter, text string) []textEdit {
+	if e == nil || !e.readableC || e.p == nil || e.p.bits != 64 || e.isBigEndian() {
+		return nil
+	}
+	if !strings.Contains(text, "__reify_v128_from_u64(") && !strings.Contains(text, "__reify_v128_from_u32(") {
+		return nil
+	}
+	spans, masked := e.readableTextInfo(text)
+	if len(spans) == 0 {
+		return nil
+	}
+	scopes := e.readableDeclScopes(text, masked)
+	if len(scopes) == 0 {
+		return nil
+	}
+	returns := parseRenderedFunctionReturns(text, masked)
+	var edits []textEdit
+	lastEnd := 0
+	for i := 0; i < len(masked); {
+		if !isIdentByte(masked[i]) {
+			i++
+			continue
+		}
+		start := i
+		for i < len(masked) && isIdentByte(masked[i]) {
+			i++
+		}
+		if start < lastEnd {
+			continue
+		}
+		name := masked[start:i]
+		macro := ""
+		switch name {
+		case "__reify_v128_from_u64", "__reify_v128_splat_u64":
+			macro = "__reify_ptr_bits"
+		case "__reify_v128_from_u32", "__reify_v128_splat_u32":
+			macro = "__reify_ptr_bits32"
+		default:
+			continue
+		}
+		open := i
+		for open < len(masked) && (masked[open] == ' ' || masked[open] == '\t') {
+			open++
+		}
+		if open >= len(masked) || masked[open] != '(' {
+			continue
+		}
+		close := matchingParen(masked, open)
+		if close <= open {
+			continue
+		}
+		arg := strings.TrimSpace(text[open+1 : close])
+		if arg == "" || strings.HasPrefix(arg, macro+"(") || strings.HasPrefix(arg, "__reify_v128_") {
+			continue
+		}
+		if !readablePointerLikeExpr(e, scopes, returns, start, arg) {
+			continue
+		}
+		edits = append(edits, textEdit{start: open + 1, end: close, text: macro + "(" + wrapMacroArg(arg) + ")"})
+		lastEnd = close + 1
+		i = close + 1
 	}
 	return edits
 }

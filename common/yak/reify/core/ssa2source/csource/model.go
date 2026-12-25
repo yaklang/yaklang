@@ -357,19 +357,14 @@ func (m *Model) loadRecovered(ctx context.Context, artifact *core.Artifact, ir *
 func (m *Model) loadRecoveredStack(stack []*structrecover.StackVar, byObject map[int64]*CType, p *platform) {
 	next := 0
 	usedStackNames := make(map[string]bool)
+	var stackDefs []*StructDef
 	for _, variable := range stack {
 		if variable == nil || variable.Size <= 0 {
 			continue
 		}
 		entry := &RecoveredStackLocal{Offset: variable.Offset, Size: variable.Size, Aggregate: variable.Aggregate}
 		if variable.Aggregate && len(variable.Fields) > 0 {
-			next++
-			name := fmt.Sprintf("recovered_stack_0x%x", variable.Size)
-			if usedStackNames[name] {
-				name = fmt.Sprintf("%s_%d", name, next)
-			}
-			usedStackNames[name] = true
-			def := &StructDef{Name: name, Size: variable.Size}
+			def := &StructDef{Size: variable.Size}
 			for _, field := range variable.Fields {
 				typ := m.recoveredFieldType(field, byObject, p)
 				def.Fields = append(def.Fields, Field{
@@ -379,6 +374,20 @@ func (m *Model) loadRecoveredStack(stack []*structrecover.StackVar, byObject map
 					Type:   typ,
 				})
 			}
+			if existing := m.matchingStackStruct(def, stackDefs, nil); existing != nil {
+				entry.Name = existing.Name
+				entry.Type = &CType{Kind: TypeStruct, Name: existing.Name, Size: existing.Size}
+				m.RecoveredStack[variable.FuncID] = append(m.RecoveredStack[variable.FuncID], entry)
+				continue
+			}
+			next++
+			name := fmt.Sprintf("recovered_stack_0x%x", variable.Size)
+			if usedStackNames[name] {
+				name = fmt.Sprintf("%s_%d", name, next)
+			}
+			usedStackNames[name] = true
+			def.Name = name
+			stackDefs = append(stackDefs, def)
 			entry.Name = name
 			entry.Type = &CType{Kind: TypeStruct, Name: name, Size: variable.Size}
 			m.Structs[name] = def
@@ -393,6 +402,61 @@ func (m *Model) loadRecoveredStack(stack []*structrecover.StackVar, byObject map
 		}
 		m.RecoveredStack[variable.FuncID] = append(m.RecoveredStack[variable.FuncID], entry)
 	}
+}
+
+// matchingStackStruct returns an already emitted recovered stack definition
+// with the same layout. Reusing one avoids dozens of identical struct types
+// when different functions spill the same frame aggregate.
+func (m *Model) matchingStackStruct(def *StructDef, candidates []*StructDef, seen map[[2]string]bool) *StructDef {
+	for _, existing := range candidates {
+		if sameStructLayout(m, existing, def, seen) {
+			return existing
+		}
+	}
+	return nil
+}
+
+func sameStructLayout(m *Model, a, b *StructDef, seen map[[2]string]bool) bool {
+	if a == nil || b == nil || a.Size != b.Size || a.Union != b.Union || len(a.Fields) != len(b.Fields) {
+		return false
+	}
+	if seen == nil {
+		seen = make(map[[2]string]bool)
+	}
+	if a.Name != "" && b.Name != "" {
+		key := [2]string{a.Name, b.Name}
+		if seen[key] {
+			return true
+		}
+		seen[key] = true
+	}
+	for i := range a.Fields {
+		af, bf := a.Fields[i], b.Fields[i]
+		if af.Offset != bf.Offset || af.Size != bf.Size || af.Name != bf.Name || !sameCTypeLayout(m, af.Type, bf.Type, seen) {
+			return false
+		}
+	}
+	return true
+}
+
+func sameCTypeLayout(m *Model, a, b *CType, seen map[[2]string]bool) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if a.Kind != b.Kind || a.Bits != b.Bits || a.Len != b.Len || a.Size != b.Size || a.Signed != b.Signed || a.Union != b.Union {
+		return false
+	}
+	if a.Kind == TypeStruct {
+		ad, bd := m.Structs[a.Name], m.Structs[b.Name]
+		if ad != nil && bd != nil {
+			if ad == bd || (a.Name == b.Name && a.Size == b.Size) {
+				return true
+			}
+			return sameStructLayout(m, ad, bd, seen)
+		}
+		return a.Name == b.Name
+	}
+	return sameCTypeLayout(m, a.Elem, b.Elem, seen)
 }
 
 // recoveredStructName names a layout from its recovered class or allocation
@@ -1248,14 +1312,28 @@ func (m *Model) loadFallback(ir *core.LowIR, p *platform) {
 		m.Externs[name] = &Function{Name: name, Extern: true, Params: params}
 	}
 	m.Externs["reallocarray"].Return = p.pointerType()
-	for _, name := range []string{"strdup", "strndup", "strchr", "strrchr", "strcasestr"} {
+	for _, name := range []string{"strdup", "strndup", "strchr", "strrchr", "strcasestr", "fgets_unlocked", "basename"} {
 		m.Externs[name].Return = &CType{Kind: TypePointer, Elem: &CType{Kind: TypeChar}, Size: p.pointerSize}
 	}
-	for _, name := range []string{"strcmp", "strncmp", "strcasecmp", "memcmp", "fflush", "setvbuf"} {
+	for _, name := range []string{"fopen64", "rawmemchr"} {
+		m.Externs[name].Return = p.pointerType()
+	}
+	for _, name := range []string{"strcmp", "strncmp", "strcasecmp", "memcmp", "fflush", "setvbuf", "fchown", "chdir", "access"} {
 		m.Externs[name].Return = signedType(4)
+	}
+	if m.Externs["geteuid"] != nil {
+		m.Externs["geteuid"].Return = unsignedType(4)
+	}
+	if m.Externs["syscall"] != nil {
+		m.Externs["syscall"].Return = signedType(8)
 	}
 	for _, name := range []string{"strlcpy", "fread", "fwrite"} {
 		m.Externs[name].Return = unsignedType(p.pointerSize)
+	}
+	for _, name := range []string{"pwrite64", "write"} {
+		if m.Externs[name] != nil {
+			m.Externs[name].Return = signedType(p.pointerSize * 8)
+		}
 	}
 }
 
@@ -1320,75 +1398,83 @@ func (p *platform) newFallbackExterns() map[string][]*Local {
 		"__local_stdio_printf_options": {},
 		"__local_stdio_scanf_options":  {},
 		// <stdio.h>
-		"printf":      {{Name: "format", Type: charPointer()}},
-		"fprintf":     {{Name: "stream", Type: voidPointer()}, {Name: "format", Type: charPointer()}},
-		"sprintf":     {{Name: "dst", Type: charPointer()}, {Name: "format", Type: charPointer()}},
-		"snprintf":    {{Name: "dst", Type: charPointer()}, {Name: "n", Type: size()}, {Name: "format", Type: charPointer()}},
-		"_snprintf":   {{Name: "dst", Type: charPointer()}, {Name: "n", Type: size()}, {Name: "format", Type: charPointer()}},
-		"vprintf":     {{Name: "format", Type: charPointer()}, {Name: "ap", Type: voidPointer()}},
-		"vfprintf":    {{Name: "stream", Type: voidPointer()}, {Name: "format", Type: charPointer()}, {Name: "ap", Type: voidPointer()}},
-		"vsprintf":    {{Name: "dst", Type: charPointer()}, {Name: "format", Type: charPointer()}, {Name: "ap", Type: voidPointer()}},
-		"vsnprintf":   {{Name: "dst", Type: charPointer()}, {Name: "n", Type: size()}, {Name: "format", Type: charPointer()}, {Name: "ap", Type: voidPointer()}},
-		"_vsnprintf":  {{Name: "dst", Type: charPointer()}, {Name: "n", Type: size()}, {Name: "format", Type: charPointer()}, {Name: "ap", Type: voidPointer()}},
-		"vsnwprintf":  {{Name: "dst", Type: voidPointer()}, {Name: "n", Type: size()}, {Name: "format", Type: voidPointer()}, {Name: "ap", Type: voidPointer()}},
-		"_vsnwprintf": {{Name: "dst", Type: voidPointer()}, {Name: "n", Type: size()}, {Name: "format", Type: voidPointer()}, {Name: "ap", Type: voidPointer()}},
-		"vswprintf":   {{Name: "dst", Type: voidPointer()}, {Name: "n", Type: size()}, {Name: "format", Type: voidPointer()}, {Name: "ap", Type: voidPointer()}},
-		"_vswprintf":  {{Name: "dst", Type: voidPointer()}, {Name: "format", Type: voidPointer()}, {Name: "ap", Type: voidPointer()}},
-		"swprintf":    {{Name: "dst", Type: voidPointer()}, {Name: "n", Type: size()}, {Name: "format", Type: voidPointer()}},
-		"_swprintf":   {{Name: "dst", Type: voidPointer()}, {Name: "format", Type: voidPointer()}},
-		"fwprintf":    {{Name: "stream", Type: voidPointer()}, {Name: "format", Type: voidPointer()}},
-		"wprintf":     {{Name: "format", Type: voidPointer()}},
-		"scanf":       {{Name: "format", Type: charPointer()}},
-		"fscanf":      {{Name: "stream", Type: voidPointer()}, {Name: "format", Type: charPointer()}},
-		"sscanf":      {{Name: "src", Type: charPointer()}, {Name: "format", Type: charPointer()}},
-		"puts":        {{Name: "text", Type: charPointer()}},
-		"fputs":       {{Name: "text", Type: charPointer()}, {Name: "stream", Type: voidPointer()}},
-		"fputws":      {{Name: "text", Type: voidPointer()}, {Name: "stream", Type: voidPointer()}},
-		"fgets":       {{Name: "dst", Type: charPointer()}, {Name: "n", Type: i32()}, {Name: "stream", Type: voidPointer()}},
-		"fgetws":      {{Name: "dst", Type: voidPointer()}, {Name: "n", Type: i32()}, {Name: "stream", Type: voidPointer()}},
-		"fputc":       {{Name: "ch", Type: i32()}, {Name: "stream", Type: voidPointer()}},
-		"fgetc":       {{Name: "stream", Type: voidPointer()}},
-		"putc":        {{Name: "ch", Type: i32()}, {Name: "stream", Type: voidPointer()}},
-		"getc":        {{Name: "stream", Type: voidPointer()}},
-		"putchar":     {{Name: "ch", Type: i32()}},
-		"getchar":     {},
-		"ungetc":      {{Name: "ch", Type: i32()}, {Name: "stream", Type: voidPointer()}},
-		"fopen":       {{Name: "path", Type: charPointer()}, {Name: "mode", Type: charPointer()}},
-		"_wfopen":     {{Name: "path", Type: voidPointer()}, {Name: "mode", Type: voidPointer()}},
-		"fclose":      {{Name: "stream", Type: voidPointer()}},
-		"fread":       {{Name: "buf", Type: voidPointer()}, {Name: "size", Type: size()}, {Name: "count", Type: size()}, {Name: "stream", Type: stream()}},
-		"fwrite":      {{Name: "buf", Type: voidPointer()}, {Name: "size", Type: size()}, {Name: "count", Type: size()}, {Name: "stream", Type: stream()}},
-		"fflush":      {{Name: "stream", Type: stream()}},
-		"fseek":       {{Name: "stream", Type: voidPointer()}, {Name: "off", Type: longType()}, {Name: "whence", Type: i32()}},
-		"ftell":       {{Name: "stream", Type: voidPointer()}},
-		"rewind":      {{Name: "stream", Type: voidPointer()}},
-		"feof":        {{Name: "stream", Type: voidPointer()}},
-		"ferror":      {{Name: "stream", Type: voidPointer()}},
-		"clearerr":    {{Name: "stream", Type: voidPointer()}},
-		"remove":      {{Name: "path", Type: charPointer()}},
-		"rename":      {{Name: "oldpath", Type: charPointer()}, {Name: "newpath", Type: charPointer()}},
-		"tmpfile":     {},
-		"setbuf":      {{Name: "stream", Type: voidPointer()}, {Name: "buf", Type: charPointer()}},
-		"setvbuf":     {{Name: "stream", Type: stream()}, {Name: "buf", Type: charPointer()}, {Name: "mode", Type: signedType(4)}, {Name: "size", Type: size()}},
-		"setbuffer":   {{Name: "stream", Type: stream()}, {Name: "buf", Type: charPointer()}, {Name: "size", Type: size()}},
-		"fmemopen":    {{Name: "buf", Type: voidPointer()}, {Name: "size", Type: size()}, {Name: "mode", Type: charPointer()}},
-		"perror":      {{Name: "s", Type: charPointer()}},
-		"fileno":      {{Name: "stream", Type: voidPointer()}},
-		"_fileno":     {{Name: "stream", Type: voidPointer()}},
-		"__getdelim":  {{Name: "lineptr", Type: voidPointer()}, {Name: "n", Type: voidPointer()}, {Name: "delim", Type: i32()}, {Name: "stream", Type: voidPointer()}},
-		"getdelim":    {{Name: "lineptr", Type: voidPointer()}, {Name: "n", Type: voidPointer()}, {Name: "delim", Type: i32()}, {Name: "stream", Type: voidPointer()}},
-		"getline":     {{Name: "lineptr", Type: voidPointer()}, {Name: "n", Type: voidPointer()}, {Name: "stream", Type: voidPointer()}},
-		"dprintf":     {{Name: "fd", Type: i32()}, {Name: "format", Type: charPointer()}},
-		"vdprintf":    {{Name: "fd", Type: i32()}, {Name: "format", Type: charPointer()}, {Name: "ap", Type: voidPointer()}},
-		"asprintf":    {{Name: "strp", Type: voidPointer()}, {Name: "format", Type: charPointer()}},
-		"vasprintf":   {{Name: "strp", Type: voidPointer()}, {Name: "format", Type: charPointer()}, {Name: "ap", Type: voidPointer()}},
-		"fdopen":      {{Name: "fd", Type: i32()}, {Name: "mode", Type: charPointer()}},
-		"fseeko":      {{Name: "stream", Type: voidPointer()}, {Name: "off", Type: i64()}, {Name: "whence", Type: i32()}},
-		"ftello":      {{Name: "stream", Type: voidPointer()}},
-		"popen":       {{Name: "command", Type: charPointer()}, {Name: "type", Type: charPointer()}},
-		"pclose":      {{Name: "stream", Type: voidPointer()}},
-		"_vscprintf":  {{Name: "format", Type: charPointer()}, {Name: "ap", Type: voidPointer()}},
-		"_vscwprintf": {{Name: "format", Type: voidPointer()}, {Name: "ap", Type: voidPointer()}},
+		"printf":         {{Name: "format", Type: charPointer()}},
+		"fprintf":        {{Name: "stream", Type: voidPointer()}, {Name: "format", Type: charPointer()}},
+		"sprintf":        {{Name: "dst", Type: charPointer()}, {Name: "format", Type: charPointer()}},
+		"snprintf":       {{Name: "dst", Type: charPointer()}, {Name: "n", Type: size()}, {Name: "format", Type: charPointer()}},
+		"_snprintf":      {{Name: "dst", Type: charPointer()}, {Name: "n", Type: size()}, {Name: "format", Type: charPointer()}},
+		"vprintf":        {{Name: "format", Type: charPointer()}, {Name: "ap", Type: voidPointer()}},
+		"vfprintf":       {{Name: "stream", Type: voidPointer()}, {Name: "format", Type: charPointer()}, {Name: "ap", Type: voidPointer()}},
+		"vsprintf":       {{Name: "dst", Type: charPointer()}, {Name: "format", Type: charPointer()}, {Name: "ap", Type: voidPointer()}},
+		"vsnprintf":      {{Name: "dst", Type: charPointer()}, {Name: "n", Type: size()}, {Name: "format", Type: charPointer()}, {Name: "ap", Type: voidPointer()}},
+		"_vsnprintf":     {{Name: "dst", Type: charPointer()}, {Name: "n", Type: size()}, {Name: "format", Type: charPointer()}, {Name: "ap", Type: voidPointer()}},
+		"vsnwprintf":     {{Name: "dst", Type: voidPointer()}, {Name: "n", Type: size()}, {Name: "format", Type: voidPointer()}, {Name: "ap", Type: voidPointer()}},
+		"_vsnwprintf":    {{Name: "dst", Type: voidPointer()}, {Name: "n", Type: size()}, {Name: "format", Type: voidPointer()}, {Name: "ap", Type: voidPointer()}},
+		"vswprintf":      {{Name: "dst", Type: voidPointer()}, {Name: "n", Type: size()}, {Name: "format", Type: voidPointer()}, {Name: "ap", Type: voidPointer()}},
+		"_vswprintf":     {{Name: "dst", Type: voidPointer()}, {Name: "format", Type: voidPointer()}, {Name: "ap", Type: voidPointer()}},
+		"swprintf":       {{Name: "dst", Type: voidPointer()}, {Name: "n", Type: size()}, {Name: "format", Type: voidPointer()}},
+		"_swprintf":      {{Name: "dst", Type: voidPointer()}, {Name: "format", Type: voidPointer()}},
+		"fwprintf":       {{Name: "stream", Type: voidPointer()}, {Name: "format", Type: voidPointer()}},
+		"wprintf":        {{Name: "format", Type: voidPointer()}},
+		"scanf":          {{Name: "format", Type: charPointer()}},
+		"fscanf":         {{Name: "stream", Type: voidPointer()}, {Name: "format", Type: charPointer()}},
+		"sscanf":         {{Name: "src", Type: charPointer()}, {Name: "format", Type: charPointer()}},
+		"puts":           {{Name: "text", Type: charPointer()}},
+		"fputs":          {{Name: "text", Type: charPointer()}, {Name: "stream", Type: voidPointer()}},
+		"fputws":         {{Name: "text", Type: voidPointer()}, {Name: "stream", Type: voidPointer()}},
+		"fgets":          {{Name: "dst", Type: charPointer()}, {Name: "n", Type: i32()}, {Name: "stream", Type: voidPointer()}},
+		"fchown":         {{Name: "fd", Type: i32()}, {Name: "owner", Type: u32()}, {Name: "group", Type: u32()}},
+		"pwrite64":       {{Name: "fd", Type: i32()}, {Name: "buffer", Type: voidPointer()}, {Name: "size", Type: size()}, {Name: "offset", Type: longType()}},
+		"chdir":          {{Name: "path", Type: charPointer()}},
+		"write":          {{Name: "fd", Type: i32()}, {Name: "buffer", Type: voidPointer()}, {Name: "size", Type: size()}},
+		"geteuid":        {},
+		"syscall":        {{Name: "number", Type: longType()}},
+		"fgets_unlocked": {{Name: "buffer", Type: charPointer()}, {Name: "size", Type: i32()}, {Name: "stream", Type: stream()}},
+		"fgetws":         {{Name: "dst", Type: voidPointer()}, {Name: "n", Type: i32()}, {Name: "stream", Type: voidPointer()}},
+		"fputc":          {{Name: "ch", Type: i32()}, {Name: "stream", Type: voidPointer()}},
+		"fgetc":          {{Name: "stream", Type: voidPointer()}},
+		"putc":           {{Name: "ch", Type: i32()}, {Name: "stream", Type: voidPointer()}},
+		"getc":           {{Name: "stream", Type: voidPointer()}},
+		"putchar":        {{Name: "ch", Type: i32()}},
+		"getchar":        {},
+		"ungetc":         {{Name: "ch", Type: i32()}, {Name: "stream", Type: voidPointer()}},
+		"fopen":          {{Name: "path", Type: charPointer()}, {Name: "mode", Type: charPointer()}},
+		"fopen64":        {{Name: "path", Type: charPointer()}, {Name: "mode", Type: charPointer()}},
+		"_wfopen":        {{Name: "path", Type: voidPointer()}, {Name: "mode", Type: voidPointer()}},
+		"fclose":         {{Name: "stream", Type: voidPointer()}},
+		"fread":          {{Name: "buf", Type: voidPointer()}, {Name: "size", Type: size()}, {Name: "count", Type: size()}, {Name: "stream", Type: stream()}},
+		"fwrite":         {{Name: "buf", Type: voidPointer()}, {Name: "size", Type: size()}, {Name: "count", Type: size()}, {Name: "stream", Type: stream()}},
+		"fflush":         {{Name: "stream", Type: stream()}},
+		"fseek":          {{Name: "stream", Type: voidPointer()}, {Name: "off", Type: longType()}, {Name: "whence", Type: i32()}},
+		"ftell":          {{Name: "stream", Type: voidPointer()}},
+		"rewind":         {{Name: "stream", Type: voidPointer()}},
+		"feof":           {{Name: "stream", Type: voidPointer()}},
+		"ferror":         {{Name: "stream", Type: voidPointer()}},
+		"clearerr":       {{Name: "stream", Type: voidPointer()}},
+		"remove":         {{Name: "path", Type: charPointer()}},
+		"rename":         {{Name: "oldpath", Type: charPointer()}, {Name: "newpath", Type: charPointer()}},
+		"tmpfile":        {},
+		"setbuf":         {{Name: "stream", Type: voidPointer()}, {Name: "buf", Type: charPointer()}},
+		"setvbuf":        {{Name: "stream", Type: stream()}, {Name: "buf", Type: charPointer()}, {Name: "mode", Type: signedType(4)}, {Name: "size", Type: size()}},
+		"setbuffer":      {{Name: "stream", Type: stream()}, {Name: "buf", Type: charPointer()}, {Name: "size", Type: size()}},
+		"fmemopen":       {{Name: "buf", Type: voidPointer()}, {Name: "size", Type: size()}, {Name: "mode", Type: charPointer()}},
+		"perror":         {{Name: "s", Type: charPointer()}},
+		"fileno":         {{Name: "stream", Type: voidPointer()}},
+		"_fileno":        {{Name: "stream", Type: voidPointer()}},
+		"__getdelim":     {{Name: "lineptr", Type: voidPointer()}, {Name: "n", Type: voidPointer()}, {Name: "delim", Type: i32()}, {Name: "stream", Type: voidPointer()}},
+		"getdelim":       {{Name: "lineptr", Type: voidPointer()}, {Name: "n", Type: voidPointer()}, {Name: "delim", Type: i32()}, {Name: "stream", Type: voidPointer()}},
+		"getline":        {{Name: "lineptr", Type: voidPointer()}, {Name: "n", Type: voidPointer()}, {Name: "stream", Type: voidPointer()}},
+		"dprintf":        {{Name: "fd", Type: i32()}, {Name: "format", Type: charPointer()}},
+		"vdprintf":       {{Name: "fd", Type: i32()}, {Name: "format", Type: charPointer()}, {Name: "ap", Type: voidPointer()}},
+		"asprintf":       {{Name: "strp", Type: voidPointer()}, {Name: "format", Type: charPointer()}},
+		"vasprintf":      {{Name: "strp", Type: voidPointer()}, {Name: "format", Type: charPointer()}, {Name: "ap", Type: voidPointer()}},
+		"fdopen":         {{Name: "fd", Type: i32()}, {Name: "mode", Type: charPointer()}},
+		"fseeko":         {{Name: "stream", Type: voidPointer()}, {Name: "off", Type: i64()}, {Name: "whence", Type: i32()}},
+		"ftello":         {{Name: "stream", Type: voidPointer()}},
+		"popen":          {{Name: "command", Type: charPointer()}, {Name: "type", Type: charPointer()}},
+		"pclose":         {{Name: "stream", Type: voidPointer()}},
+		"_vscprintf":     {{Name: "format", Type: charPointer()}, {Name: "ap", Type: voidPointer()}},
+		"_vscwprintf":    {{Name: "format", Type: voidPointer()}, {Name: "ap", Type: voidPointer()}},
 		// <string.h>
 		"strlen":     {{Name: "s", Type: charPointer()}},
 		"strnlen":    {{Name: "s", Type: charPointer()}, {Name: "maxlen", Type: size()}},
@@ -1403,6 +1489,7 @@ func (p *platform) newFallbackExterns() map[string][]*Local {
 		"strnicmp":   {{Name: "left", Type: charPointer()}, {Name: "right", Type: charPointer()}, {Name: "count", Type: size()}},
 		"_strnicmp":  {{Name: "left", Type: charPointer()}, {Name: "right", Type: charPointer()}, {Name: "count", Type: size()}},
 		"strchr":     {{Name: "s", Type: charPointer()}, {Name: "ch", Type: i32()}},
+		"basename":   {{Name: "path", Type: charPointer()}},
 		"strrchr":    {{Name: "s", Type: charPointer()}, {Name: "ch", Type: i32()}},
 		"strstr":     {{Name: "haystack", Type: charPointer()}, {Name: "needle", Type: charPointer()}},
 		"strtok":     {{Name: "s", Type: charPointer()}, {Name: "delim", Type: charPointer()}},
@@ -1423,6 +1510,7 @@ func (p *platform) newFallbackExterns() map[string][]*Local {
 		"memmove":    {{Name: "dst", Type: voidPointer()}, {Name: "src", Type: voidPointer()}, {Name: "count", Type: size()}},
 		"memcmp":     {{Name: "left", Type: voidPointer()}, {Name: "right", Type: voidPointer()}, {Name: "count", Type: size()}},
 		"memchr":     {{Name: "ptr", Type: voidPointer()}, {Name: "ch", Type: i32()}, {Name: "count", Type: size()}},
+		"rawmemchr":  {{Name: "s", Type: voidPointer()}, {Name: "c", Type: i32()}},
 		"memset":     {{Name: "dst", Type: voidPointer()}, {Name: "value", Type: signedType(4)}, {Name: "count", Type: size()}},
 		"wcslen":     {{Name: "s", Type: voidPointer()}},
 		"wcscmp":     {{Name: "left", Type: voidPointer()}, {Name: "right", Type: voidPointer()}},

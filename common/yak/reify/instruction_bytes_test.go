@@ -114,10 +114,11 @@ func TestSourceMapLinesPointAtFunctionBytes(t *testing.T) {
 			mapped++
 		}
 	}
-	// The fixture is small and adjacent statement folding removes lines over
-	// time, so nine mapped lines is the contract: several instructions, each
-	// backed by real bytes inside the function.
-	require.GreaterOrEqual(t, mapped, 9)
+	// The fixture is small and adjacent statement folding plus dead store
+	// elimination removes lines over time, so eight mapped lines is the
+	// contract: several instructions, each backed by real bytes inside the
+	// function.
+	require.GreaterOrEqual(t, mapped, 8)
 }
 
 func TestTraceAddressAndLine(t *testing.T) {
