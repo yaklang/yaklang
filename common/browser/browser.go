@@ -6,11 +6,13 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/cdp"
 	"github.com/go-rod/rod/lib/launcher"
 	"github.com/go-rod/rod/lib/proto"
+	"github.com/shirou/gopsutil/v4/process"
 	"github.com/yaklang/yaklang/common/log"
 )
 
@@ -22,6 +24,7 @@ type BrowserInstance struct {
 	config     *BrowserConfig
 	closed     bool
 	controlURL string
+	profilePID int32
 }
 
 func newBrowserInstance(id string, config *BrowserConfig) (*BrowserInstance, error) {
@@ -39,6 +42,9 @@ func newBrowserInstance(id string, config *BrowserConfig) (*BrowserInstance, err
 func (inst *BrowserInstance) launch() error {
 	inst.browser = rod.New()
 
+	if inst.config.hasLocalLaunchOptions() && (inst.config.controlURL != "" || inst.config.wsAddress != "") {
+		return fmt.Errorf("browser.userDataDir, profileDirectory, args and ignoreDefaultArgs require local launch without controlURL or wsAddress")
+	}
 	if inst.config.controlURL != "" {
 		return inst.connectDirect()
 	}
@@ -49,28 +55,28 @@ func (inst *BrowserInstance) launch() error {
 }
 
 func (inst *BrowserInstance) launchLocal() error {
-	l := launcher.New()
-
-	if inst.config.exePath != "" {
-		l = l.Bin(inst.config.exePath)
+	l, err := newLocalLauncher(inst.config, runtime.GOOS)
+	if err != nil {
+		return err
 	}
-	if inst.config.proxyAddress != "" {
-		l.Proxy(inst.config.proxyAddress)
+	persistent := inst.config.userDataDir != ""
+	if persistent || l.Has("user-agent") || l.Has("window-size") {
+		// Rod otherwise overrides the browser's user agent and viewport on every tab.
+		inst.browser.NoDefaultDevice()
+	}
+	if persistent && inst.config.timeout > 0 {
+		// A browser that refuses remote debugging can stay open without a CDP URL.
+		ctx, cancel := context.WithTimeout(context.Background(), inst.config.timeout)
+		defer cancel()
+		l.Context(ctx)
 	}
 
-	l = l.Set("disable-features", "HttpsUpgrades")
-	if strings.Contains(runtime.GOOS, "windows") {
-		l = l.Set("no-first-run", "")
-		l = l.Set("no-default-browser-check", "")
-		l = l.Set("disable-default-apps", "")
-	}
-
-	l = l.NoSandbox(inst.config.noSandBox).
-		Headless(inst.config.headless).
-		Leakless(inst.config.leakless)
-
+	// Never call l.Cleanup() on a caller-owned directory. Rod removes the entire tree.
 	controlURL, err := l.Launch()
 	if err != nil {
+		if persistent {
+			return fmt.Errorf("launch browser: %w (check that browser.userDataDir is not in use and remote debugging is allowed for this directory)", err)
+		}
 		return fmt.Errorf("launch browser: %w", err)
 	}
 
@@ -81,8 +87,13 @@ func (inst *BrowserInstance) launchLocal() error {
 		return fmt.Errorf("connect to browser: %w", err)
 	}
 
-	_ = inst.browser.IgnoreCertErrors(true)
-	log.Infof("browser instance %q launched (local, controlURL=%s)", inst.id, controlURL)
+	if persistent {
+		inst.profilePID = int32(l.PID())
+		log.Infof("browser instance %q launched (local, persistent)", inst.id)
+	} else {
+		_ = inst.browser.IgnoreCertErrors(true)
+		log.Infof("browser instance %q launched (local, controlURL=%s)", inst.id, controlURL)
+	}
 	return nil
 }
 
@@ -311,7 +322,18 @@ func (inst *BrowserInstance) Close() error {
 	inst.pages = nil
 
 	log.Infof("browser instance %q closing", inst.id)
-	return inst.browser.Close()
+	err := inst.browser.Close()
+	if err == nil && inst.profilePID > 0 {
+		// CDP acknowledges close before the browser flushes its profile and releases
+		// the directory lock. Never force termination or delete a lock file.
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+			if running, err := process.PidExists(inst.profilePID); err != nil || !running {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+	}
+	return err
 }
 
 func (inst *BrowserInstance) IsClosed() bool {

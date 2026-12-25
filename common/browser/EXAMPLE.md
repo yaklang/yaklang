@@ -527,3 +527,39 @@ log.info("url after login: %v", page.URL())
 jsResult, _ = page.Evaluate("document.body.innerText.substring(0, 300)")
 log.info("page text: %v", jsResult)
 ```
+
+<a id="edge-profile"></a>
+
+## 示例 15 在 Windows 上复用 Edge 扩展和站点权限
+
+先用下面的 PowerShell 命令启动专用的 Edge 实例。按实际安装位置和业务环境调整路径，在该实例中安装所需扩展、配置站点权限，然后完全退出该实例。已有专用目录时可以跳过这一步。
+
+```powershell
+& "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" '--user-data-dir=D:\Yakit\EdgeData' '--profile-directory=Default'
+```
+
+脚本使用相同的根目录和配置文件夹。使用可见窗口以便操作需要人工确认的控件。请将测试地址替换为实际站点。
+
+```yak
+b, err = browser.Open(
+    browser.id("edge-business"),
+    browser.exePath("C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"),
+    browser.userDataDir("D:/Yakit/EdgeData"),
+    browser.profileDirectory("Default"),
+    browser.headless(false),
+    browser.args("--start-maximized"),
+    browser.ignoreDefaultArgs("--disable-popup-blocking"),
+)
+assert err == nil, sprintf("open failed: %v", err)
+defer browser.Close(browser.id("edge-business"))
+
+page, err = b.Navigate("http://127.0.0.1:8787/")
+assert err == nil, sprintf("navigate failed: %v", err)
+title, err = page.Title()
+assert err == nil, sprintf("title failed: %v", err)
+println(title)
+```
+
+关闭实例后，目录内的设置和数据会保留。在支持加载解压扩展的浏览器上，也可每次启动时传入 `browser.args("--load-extension=D:/Yakit/TestExtension")`。该参数仅在本次启动加载扩展。如需长期使用，请在专用配置中安装扩展。
+
+使用 CFCA 等控件时，仍需在本机安装配套程序并满足站点和企业策略要求。不要在脚本运行期间手工删除目录或锁文件。

@@ -118,6 +118,16 @@ func CloseAll() {
 	globalManager.CloseAll()
 }
 
+// Keep legacy ID reuse, but never silently run a script in another profile.
+// Check both the fast path and the race with another concurrent Open.
+func reuseBrowser(inst *BrowserInstance, requested *BrowserConfig) (*BrowserInstance, error) {
+	if !inst.config.canReuse(requested) {
+		return nil, fmt.Errorf("browser instance %q already uses different launch options, close it first or use a different browser.id", inst.id)
+	}
+	log.Infof("reusing existing browser instance %q", inst.id)
+	return inst, nil
+}
+
 func (m *BrowserManager) Open(opts ...BrowserOption) (*BrowserInstance, error) {
 	config := parseBrowserOptions(opts...)
 	id := config.id
@@ -131,8 +141,7 @@ func (m *BrowserManager) Open(opts ...BrowserOption) (*BrowserInstance, error) {
 			_ = inst.Close()
 		} else {
 			m.mu.Unlock()
-			log.Infof("reusing existing browser instance %q", id)
-			return inst, nil
+			return reuseBrowser(inst, config)
 		}
 	} else {
 		m.mu.Unlock()
@@ -148,8 +157,7 @@ func (m *BrowserManager) Open(opts ...BrowserOption) (*BrowserInstance, error) {
 
 	if existing, ok := m.browsers[id]; ok && !existing.IsClosed() {
 		_ = inst.Close()
-		log.Infof("reusing existing browser instance %q", id)
-		return existing, nil
+		return reuseBrowser(existing, config)
 	}
 
 	m.browsers[id] = inst
