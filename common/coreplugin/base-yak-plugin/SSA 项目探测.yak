@@ -135,6 +135,7 @@ languages = cli.StringSlice(
     cli.setSelectOption("C", "c"), 
     cli.setSelectOption("C++", "cpp"), 
     cli.setSelectOption("Objective-C", "objective-c"),
+    cli.setSelectOption("Swift", "swift"),
     cli.setSelectOption("Python", "python"), 
     cli.setSelectOption("C#", "csharp"), 
     cli.setSelectOption("Lua", "lua"),

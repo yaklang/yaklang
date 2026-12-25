@@ -214,6 +214,7 @@ var Exports = map[string]any{
 	"Kotlin":     ssaconfig.KOTLIN,
 	"Scala":      ssaconfig.SCALA,
 	"ObjectiveC": ssaconfig.OBJC,
+	"Swift":      ssaconfig.SWIFT,
 
 	/// static analyze
 	"YaklangScriptChecking": YaklangScriptChecking,

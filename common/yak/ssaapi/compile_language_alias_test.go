@@ -22,6 +22,8 @@ func TestCompileLanguageAlias(t *testing.T) {
 		{"py", ssaconfig.PYTHON, "value = 1\n"},
 		{"objc", ssaconfig.OBJC, "@interface Demo : NSObject\n@end\n@implementation Demo\n@end\n"},
 		{"objective-c", ssaconfig.OBJC, "int main() { return 0; }"},
+		{"swift", ssaconfig.SWIFT, "let value = 1\nprintln(value)\n"},
+		{"swiftlang", ssaconfig.SWIFT, "let value = 1\nprintln(value)\n"},
 	} {
 		t.Run(string(tc.input), func(t *testing.T) {
 			flow.WithProgram(t, tc.input, func(t *testing.T, opts ...ssaconfig.Option) (*ssaapi.Program, error) {

@@ -23,6 +23,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/scala/scala2ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+	"github.com/yaklang/yaklang/common/yak/swift/swift2ssa"
 )
 
 var LanguageBuilderCreater = map[ssaconfig.Language]ssa.CreateBuilder{
@@ -41,6 +42,7 @@ var LanguageBuilderCreater = map[ssaconfig.Language]ssa.CreateBuilder{
 	ssaconfig.KOTLIN: kotlin2ssa.CreateBuilder,
 	ssaconfig.SCALA:  scala2ssa.CreateBuilder,
 	ssaconfig.OBJC:   objc2ssa.CreateBuilder,
+	ssaconfig.SWIFT:  swift2ssa.CreateBuilder,
 }
 
 // BuilderCreatorFor returns the frontend factory for a language. Aliases are

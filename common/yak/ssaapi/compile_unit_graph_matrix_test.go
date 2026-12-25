@@ -36,6 +36,7 @@ var entryReachabilityUnsupportedReason = map[ssaconfig.Language]string{
 	ssaconfig.LUA:    "require resolves through package.path at run time",
 	ssaconfig.RUST:   "module tree comes from mod/Cargo roots, not extracted",
 	ssaconfig.BASH:   "source operands are shell-expanded",
+	ssaconfig.SWIFT:  "no module/import graph; Swift files compile as one project scope",
 }
 
 // TestEntryReachabilityLanguageMatrix pins the support matrix to the code. A

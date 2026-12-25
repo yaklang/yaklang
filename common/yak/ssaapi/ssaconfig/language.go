@@ -28,6 +28,7 @@ const (
 	KOTLIN  Language = "kotlin"
 	SCALA   Language = "scala"
 	OBJC    Language = "objective-c"
+	SWIFT   Language = "swift"
 	General Language = "general"
 )
 
@@ -63,6 +64,8 @@ func (l Language) GetFileExt() string {
 		return ".scala"
 	case OBJC:
 		return ".m"
+	case SWIFT:
+		return ".swift"
 	default:
 		return ""
 	}
@@ -102,6 +105,7 @@ func GetAllSupportedLanguages() []string {
 		string(KOTLIN),
 		string(SCALA),
 		string(OBJC),
+		string(SWIFT),
 	}
 }
 
@@ -139,6 +143,8 @@ func ValidateLanguage(language string) (Language, error) {
 		return SCALA, nil
 	case "objc", "objective-c", "objectivec", "objective_c", "obj-c":
 		return OBJC, nil
+	case "swift", "swiftlang":
+		return SWIFT, nil
 	case "general":
 		return General, nil
 	}
@@ -155,7 +161,6 @@ var sourceOnlyRuleLanguages = map[Language]struct{}{
 	"kubernetes": {},
 	"ruby":       {},
 	"solidity":   {},
-	"swift":      {},
 	"terraform":  {},
 }
 
