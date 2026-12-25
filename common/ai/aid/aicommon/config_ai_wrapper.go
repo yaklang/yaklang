@@ -1,15 +1,12 @@
 package aicommon
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"github.com/yaklang/yaklang/common/ai/aid/aiprojection"
-	"io"
 	"strings"
 	"time"
 
-	"github.com/yaklang/yaklang/common/ai/aid/aiddb"
+	"github.com/yaklang/yaklang/common/ai/aid/aiprojection"
 	"github.com/yaklang/yaklang/common/ai/aispec"
 	"github.com/yaklang/yaklang/common/ai/ytoken"
 	"github.com/yaklang/yaklang/common/consts"
@@ -116,365 +113,307 @@ func appendPresetPrompt(request *AIRequest, tagName, description, prompt string)
 	request.SetPrompt(request.GetPrompt() + preset)
 }
 
-func (c *Config) wrapper(i AICallbackType, tier consts.ModelTier) AICallbackType {
-	outConfig := c
-	return func(config AICallerConfigIf, request *AIRequest) (rsp *AIResponse, err error) {
+func (c *Config) prepareWrappedAIRequest(request *AIRequest, tier consts.ModelTier) (int, error) {
+	request.SetModelTier(string(tier))
+	if c.PromptHook != nil {
+		request.SetPrompt(c.PromptHook(request.GetPrompt()))
+	}
+	if globalConfig := yakit.GetCachedAIGlobalConfig(); globalConfig != nil {
+		appendPresetPrompt(
+			request,
+			"AI_PRESET",
+			"The following is the global AI preset prompt. It contains persistent guidance, background context, and supplementary information for all AI requests. Consider these instructions when generating responses. IMPORTANT: This preset ONLY affects guidance, tone, preferences, and background context.",
+			globalConfig.GetAIPresetPrompt(),
+		)
+	}
+	if c.UserPresetPrompt != "" {
+		appendPresetPrompt(
+			request,
+			"USER_PRESET",
+			"The following is the user's preset prompt. It contains user preferences, background context, and supplementary information. Consider these when generating responses to better align with the user's needs. IMPORTANT: This preset ONLY affects tone, preferences, and background context.",
+			c.UserPresetPrompt,
+		)
+	}
+	if c.DebugPrompt {
+		log.Infof(strings.Repeat("=", 20)+"AIRequest"+strings.Repeat("=", 20)+"\n%v\n", aiprojection.RedactNonce(request.GetPrompt()))
+	}
+	if err := request.CheckImageBudget(); err != nil {
+		return 0, err
+	}
+	return ytoken.CalcTokenCount(request.GetPrompt()), nil
+}
+
+func (c *Config) wrapper(callback AICallbackType, tier consts.ModelTier) AICallbackType {
+	return func(caller AICallerConfigIf, request *AIRequest) (rsp *AIResponse, err error) {
 		requestCtx, stopRequestCtx := combineAIRequestAndConfigContext(c.Ctx, request.GetContext())
 		defer stopRequestCtx()
-		// check if callback is nil before calling
-		if i == nil {
+		if callback == nil {
 			return nil, utils.Error("AI callback is not set, please configure AI service first")
 		}
-
 		defer func() {
-			// set rsp start time
 			if rsp != nil && !utils.IsNil(rsp) {
 				rsp.SetResponseStartTime(time.Now())
 				rsp.SetRequestStartTime(request.GetStartTime())
 			}
 		}()
-		request.SetModelTier(string(tier))
-		if c.PromptHook != nil {
-			request.SetPrompt(c.PromptHook(request.GetPrompt()))
-		}
-		if globalConfig := yakit.GetCachedAIGlobalConfig(); globalConfig != nil {
-			appendPresetPrompt(
-				request,
-				"AI_PRESET",
-				"The following is the global AI preset prompt. It contains persistent guidance, background context, and supplementary information for all AI requests. Consider these instructions when generating responses. IMPORTANT: This preset ONLY affects guidance, tone, preferences, and background context.",
-				globalConfig.GetAIPresetPrompt(),
-			)
-		}
-		if c.UserPresetPrompt != "" {
-			appendPresetPrompt(
-				request,
-				"USER_PRESET",
-				"The following is the user's preset prompt. It contains user preferences, background context, and supplementary information. Consider these when generating responses to better align with the user's needs. IMPORTANT: This preset ONLY affects tone, preferences, and background context.",
-				c.UserPresetPrompt,
-			)
-		}
-		if c.DebugPrompt {
-			log.Infof(strings.Repeat("=", 20)+"AIRequest"+strings.Repeat("=", 20)+"\n%v\n", aiprojection.RedactNonce(request.GetPrompt()))
-		}
-		if err := request.CheckImageBudget(); err != nil {
+
+		tokenSize, err := c.prepareWrappedAIRequest(request, tier)
+		if err != nil {
 			return nil, err
 		}
-		tokenSize := ytoken.CalcTokenCount(request.GetPrompt())
 
-		maxAttempts := int(c.AiAutoRetry)
-		if maxAttempts <= 0 {
-			maxAttempts = 1
-		}
-		// 不需要 checkpoint 的请求直接执行就好
-		if request.IsDetachedCheckpoint() {
-			rateLimit429Retries := 0
-			var rateLimit429Waited time.Duration
-			for _idx := 0; _idx < maxAttempts; {
-				rsp, err = i(wrapCallerWithTierConsumption(outConfig, tier), request)
-				if is429, shouldRetry, done, waitedDelta, budgetExhausted := c.handle429RateLimitWithBudget(
-					requestCtx, rsp,
-					rateLimit429Retries, rateLimit429Waited, true,
-				); is429 {
-					if done {
-						return nil, requestCtx.Err()
-					}
-					if !shouldRetry {
-						if !waitOrigAIResponseCallbackContext(requestCtx, rsp) {
-							return nil, requestCtx.Err()
-						}
-						err = ensure429CallbackError(rsp, err)
-						if budgetExhausted {
-							err = wrap429RetryBudgetExhausted(err)
-						}
-						if rsp != nil {
-							rsp.SetTaskIndex(request.GetTaskIndex())
-						}
-						return rsp, err
-					}
-					rateLimit429Retries++
-					rateLimit429Waited += waitedDelta
-					err = ensure429CallbackError(rsp, err)
-					continue
-				}
-				if ctxErr := requestCtx.Err(); ctxErr != nil {
-					return nil, ctxErr
-				}
-				if overflowErr := ClassifyPromptTooLong(rsp, err); overflowErr != nil {
-					return rsp, overflowErr
-				}
-				if rsp != nil && isNonRetryableAIHTTPResponse(rsp) {
-					if !waitOrigAIResponseCallbackContext(requestCtx, rsp) {
-						return nil, requestCtx.Err()
-					}
-					return rsp, aiHTTPResponseError(rsp)
-				}
-				if err != nil || rsp == nil {
-					_idx++
-					if waitErr := c.waitBeforeNextAIRequestRetry(requestCtx, err, _idx, maxAttempts); waitErr != nil {
-						return nil, waitErr
-					}
-					continue
-				}
-				rsp.SetTaskIndex(request.GetTaskIndex())
-				origRsp := rsp
-				rsp = TeeAIResponse(config, rsp, nil, func() {
-					c.finalizeTierConsumption(tier, int64(tokenSize), origRsp)
-				})
-				if !waitOrigAIResponseCallbackContext(requestCtx, origRsp) {
-					return nil, requestCtx.Err()
-				}
-				if overflowErr := ClassifyPromptTooLong(rsp, err); overflowErr != nil {
-					return rsp, overflowErr
-				}
-				return rsp, err
-			}
-			if rsp != nil {
-				rsp.SetTaskIndex(request.GetTaskIndex())
-			}
-			return rsp, utils.Errorf("ai request err with max retry: %w", err)
+		checkpoint, replayed := c.beginInteractiveCheckpoint(caller, request)
+		if replayed != nil {
+			return replayed, nil
 		}
 
-		var seq = request.GetSeqId()
-		if seq <= 0 {
-			seq = outConfig.AcquireId()
-			request.CallOnAcquireSeq(seq)
-			//aidConfig.EmitInfo("prepare to call ai, create new seq is %v", seq)
-		} else {
-			outConfig.EmitInfo("prepare to retry call ai, with an existed seq: %v", seq)
-		}
-		//log.Infof("start to check uuid:%v seq:%v", c.id, seq)
-		if ret, ok := yakit.GetAIInteractiveCheckpoint(c.GetDB(), c.id, seq); ok && ret.Finished {
-			// checkpoint is finished, return the result
-			var rsp *AIResponse
-			if config != nil {
-				rsp = NewAIResponse(config)
-			} else {
-				rsp = NewUnboundAIResponse()
-			}
-			rsp.SetTaskIndex(request.GetTaskIndex())
-			rspParams := aiddb.AiCheckPointGetResponseParams(ret)
-			rsp.EmitReasonStream(bytes.NewBufferString(rspParams.GetString("reason")))
-			rsp.EmitOutputStream(bytes.NewBufferString(rspParams.GetString("output")))
-			rsp.Close()
-			return rsp, nil
-		}
+		return c.invokeWrappedAIWithRetry(requestCtx, caller, callback, request, tier, tokenSize, checkpoint)
+	}
+}
 
-		// create or update a new checkpoint
-		cp := c.CreateAIInteractiveCheckpoint(seq)
-		err = c.SubmitCheckpointRequest(cp, request.GetPrompt())
-		if err != nil {
-			c.EmitWarning("ai request save request checkpoint failed err: %v", err)
-		}
+func (c *Config) invokeWrappedAIWithRetry(
+	requestCtx context.Context,
+	caller AICallerConfigIf,
+	callback AICallbackType,
+	request *AIRequest,
+	tier consts.ModelTier,
+	tokenSize int,
+	checkpoint *interactiveCheckpoint,
+) (rsp *AIResponse, err error) {
+	maxAttempts := int(c.AiAutoRetry)
+	if maxAttempts <= 0 {
+		maxAttempts = 1
+	}
 
-		callerLabel := request.GetCallerLabel()
-		if callerLabel == "" {
-			callerLabel = "unknown"
+	callerLabel := request.GetCallerLabel()
+	if callerLabel == "" {
+		callerLabel = "unknown"
+		if checkpoint != nil {
 			log.Warn("untracked AI communication detected (no callerLabel set), caller should use WithAIRequest_CallerLabel")
 		}
+	}
 
-		start := time.Now()
-		rateLimit429Retries := 0
-		var rateLimit429Waited time.Duration
-		for _idx := 0; _idx < maxAttempts; {
-			rsp, err = i(wrapCallerWithTierConsumption(outConfig, tier), request)
-			if is429, shouldRetry, done, waitedDelta, budgetExhausted := c.handle429RateLimitWithBudget(
-				requestCtx, rsp,
-				rateLimit429Retries, rateLimit429Waited, true,
-			); is429 {
-				if done {
-					return nil, requestCtx.Err()
-				}
-				if !shouldRetry {
-					if !waitOrigAIResponseCallbackContext(requestCtx, rsp) {
-						return nil, requestCtx.Err()
-					}
-					err = ensure429CallbackError(rsp, err)
-					if budgetExhausted {
-						err = wrap429RetryBudgetExhausted(err)
-					}
-					if rsp != nil {
-						rsp.SetTaskIndex(request.GetTaskIndex())
-					}
-					return rsp, err
-				}
-				rateLimit429Retries++
-				rateLimit429Waited += waitedDelta
-				err = ensure429CallbackError(rsp, err)
-				continue
+	start := time.Now()
+	rateLimit429Retries := 0
+	var rateLimit429Waited time.Duration
+	tierCaller := wrapCallerWithTierConsumption(c, tier)
+
+	for attempt := 0; attempt < maxAttempts; {
+		rsp, err = callback(tierCaller, request)
+		if is429, shouldRetry, done, waitedDelta, budgetExhausted := c.handle429RateLimitWithBudget(
+			requestCtx, rsp,
+			rateLimit429Retries, rateLimit429Waited, true,
+		); is429 {
+			if done {
+				return nil, requestCtx.Err()
 			}
-			if ctxErr := requestCtx.Err(); ctxErr != nil {
-				return nil, ctxErr
-			}
-			if overflowErr := ClassifyPromptTooLong(rsp, err); overflowErr != nil {
-				return rsp, overflowErr
-			}
-			if rsp != nil && isNonRetryableAIHTTPResponse(rsp) {
+			if !shouldRetry {
 				if !waitOrigAIResponseCallbackContext(requestCtx, rsp) {
 					return nil, requestCtx.Err()
 				}
-				return rsp, aiHTTPResponseError(rsp)
+				err = ensure429CallbackError(rsp, err)
+				if budgetExhausted {
+					err = wrap429RetryBudgetExhausted(err)
+				}
+				if rsp != nil {
+					rsp.SetTaskIndex(request.GetTaskIndex())
+				}
+				return rsp, err
 			}
-			if err != nil || rsp == nil {
-				_idx++
-				if waitErr := c.waitBeforeNextAIRequestRetry(requestCtx, err, _idx, maxAttempts); waitErr != nil {
-					return nil, waitErr
-				}
-				continue
-			}
-			rsp.SetTaskIndex(request.GetTaskIndex())
-
-			saveHandler := func(tee *AIResponse) {
-				reasonReader, outputReader := tee.GetUnboundStreamReaderEx(nil, nil, nil)
-				reason, _ := io.ReadAll(reasonReader)
-				output, _ := io.ReadAll(outputReader)
-				if !request.HaveSaveCheckpointCallback() {
-
-					err := c.SubmitCheckpointResponse(cp, &AIResponseSimple{
-						Reason: string(reason),
-						Output: string(output),
-					})
-					if err != nil {
-						outConfig.EmitError("ai request save response checkpoint failed err: %v", err)
-					}
-				} else {
-					request.CallSaveCheckpointCallback(func() (*schema.AiCheckpoint, error) {
-						return cp, c.SubmitCheckpointResponse(cp, &AIResponseSimple{
-							Reason: string(reason),
-							Output: string(output),
-						})
-					})
-				}
-
-			}
-
-			origRsp := rsp
-			rsp = TeeAIResponse(config, rsp, func(teeResp *AIResponse) {
-				now := time.Now()
-				du := now.Sub(start)
-				origRsp.SetFirstOutputByteTime(now)
-				c.EmitInfo("[%s] ai response from %v:%v first byte cost: %v",
-					callerLabel, origRsp.GetProviderName(), origRsp.GetModelName(), du.String())
-
-				outConfig.Add(1)
-				go func() {
-					defer outConfig.Done()
-					saveHandler(teeResp)
-				}()
-
-				c.EmitJSON(schema.EVENT_TYPE_AI_FIRST_BYTE_COST_MS, "system", map[string]any{
-					"ms":            du.Milliseconds(),
-					"second":        du.Seconds(),
-					"model_name":    origRsp.GetModelName(),
-					"provider_name": origRsp.GetProviderName(),
-					"model_tier":    string(tier),
-					"caller_label":  callerLabel,
-				})
-			}, func() {
-				usageMetrics := c.finalizeTierConsumption(tier, int64(tokenSize), origRsp)
-				du := time.Since(start)
-				provider := origRsp.GetProviderName()
-				model := origRsp.GetModelName()
-				outputBytes := origRsp.GetTotalOutputBytes()
-				outputTokens := usageMetrics.OutputTokens
-				inputTokens := usageMetrics.InputTokens
-				totalTokens := usageMetrics.TotalTokens
-				cacheHitTokens := usageMetrics.CacheHitTokens
-				firstByteTime := origRsp.GetFirstOutputByteTime()
-				var outputDuration time.Duration
-				if !firstByteTime.IsZero() {
-					outputDuration = time.Since(firstByteTime)
-				}
-				tokenRate := float64(0)
-				if outputDuration.Seconds() > 0 {
-					tokenRate = float64(outputTokens) / outputDuration.Seconds()
-				}
-				c.EmitInfo("[%s] ai response from %v:%v cost: %v, output duration: %v, %.1f token/s",
-					callerLabel, provider, model, du, outputDuration, tokenRate)
-				c.EmitJSON(schema.EVENT_TYPE_PRESSURE, "system", map[string]any{
-					"current_cost_token_size": inputTokens,
-					"pressure_token_size":     c.AiCallTokenLimit,
-					"model_tier":              string(tier),
-					"model_name":              model,
-					"provider_name":           provider,
-					"cache_hit_token":         cacheHitTokens,
-					"token_source":            usageMetrics.TokenSource,
-					"caller_label":            callerLabel,
-				})
-				c.EmitJSON(schema.EVENT_TYPE_AI_TOTAL_COST_MS, "system", map[string]any{
-					"ms":                      du.Milliseconds(),
-					"second":                  du.Seconds(),
-					"model_name":              model,
-					"provider_name":           provider,
-					"model_tier":              string(tier),
-					"token_rate":              tokenRate,
-					"output_bytes":            outputBytes,
-					"estimated_output_tokens": outputTokens,
-					"output_tokens":           outputTokens,
-					"input_tokens":            inputTokens,
-					"total_tokens":            totalTokens,
-					"cache_hit_token":         cacheHitTokens,
-					"token_source":            usageMetrics.TokenSource,
-					"output_duration_ms":      outputDuration.Milliseconds(),
-					"caller_label":            callerLabel,
-				})
-				firstByteCostMs := int64(0)
-				if !firstByteTime.IsZero() {
-					firstByteCostMs = firstByteTime.Sub(start).Milliseconds()
-				}
-				c.EmitJSON(schema.EVENT_TYPE_AI_CALL_SUMMARY, "system", map[string]any{
-					"model_name":              model,
-					"provider_name":           provider,
-					"model_tier":              string(tier),
-					"first_byte_cost_ms":      firstByteCostMs,
-					"total_cost_ms":           du.Milliseconds(),
-					"output_bytes":            outputBytes,
-					"estimated_output_tokens": outputTokens,
-					"output_tokens":           outputTokens,
-					"token_rate":              tokenRate,
-					"output_duration_ms":      outputDuration.Milliseconds(),
-					"input_token_size":        inputTokens,
-					"input_tokens":            inputTokens,
-					"total_tokens":            totalTokens,
-					"cache_hit_token":         cacheHitTokens,
-					"token_source":            usageMetrics.TokenSource,
-					"caller_label":            callerLabel,
-				})
-				// 命中统计: 记录一次 AI (模型) 调用及其 token 用量 (每日汇总).
-				SubmitAICall(c, model, &aispec.ChatUsage{
-					PromptTokens:     int(inputTokens),
-					CompletionTokens: int(outputTokens),
-					TotalTokens:      int(totalTokens),
-				})
-				if outputBytes == 0 && requestCtx.Err() == nil && origRsp.GetError() == nil && origRsp.GetHTTPStatusCode() < 400 {
-					rawDump := origRsp.GetRawHTTPResponseDump()
-					if rawDump != "" {
-						c.EmitWarning("[AI Empty Response] model=%v:%v, cost=%v, input_tokens~%d. "+
-							"No output content was received (HTTP status=%d).",
-							provider, model, du, inputTokens, origRsp.GetHTTPStatusCode(),
-						)
-					} else {
-						c.EmitWarning("[AI Empty Response] model=%v:%v, cost=%v, input_tokens~%d. "+
-							"The AI model returned an empty response. (no raw HTTP response available)",
-							provider, model, du, inputTokens,
-						)
-					}
-				}
-			})
-			if !waitOrigAIResponseCallbackContext(requestCtx, origRsp) {
+			rateLimit429Retries++
+			rateLimit429Waited += waitedDelta
+			err = ensure429CallbackError(rsp, err)
+			continue
+		}
+		if ctxErr := requestCtx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		if overflowErr := ClassifyPromptTooLong(rsp, err); overflowErr != nil {
+			return rsp, overflowErr
+		}
+		if rsp != nil && isNonRetryableAIHTTPResponse(rsp) {
+			if !waitOrigAIResponseCallbackContext(requestCtx, rsp) {
 				return nil, requestCtx.Err()
 			}
-			if overflowErr := ClassifyPromptTooLong(rsp, err); overflowErr != nil {
-				return rsp, overflowErr
-			}
-			if c.DebugPrompt {
-				rsp.Debug(true)
-			}
-			return rsp, err
+			return rsp, aiHTTPResponseError(rsp)
 		}
-		if rsp != nil {
-			rsp.SetTaskIndex(request.GetTaskIndex())
+		if err != nil || rsp == nil {
+			attempt++
+			if waitErr := c.waitBeforeNextAIRequestRetry(requestCtx, err, attempt, maxAttempts); waitErr != nil {
+				return nil, waitErr
+			}
+			continue
 		}
-		return rsp, utils.Errorf("ai request err with max retry: %w", err)
+
+		rsp.SetTaskIndex(request.GetTaskIndex())
+		origRsp := rsp
+		rsp = c.observeWrappedAIResponse(requestCtx, caller, origRsp, tier, callerLabel, tokenSize, start, checkpoint)
+		if !waitOrigAIResponseCallbackContext(requestCtx, origRsp) {
+			return nil, requestCtx.Err()
+		}
+		if overflowErr := ClassifyPromptTooLong(rsp, err); overflowErr != nil {
+			return rsp, overflowErr
+		}
+		if checkpoint != nil && c.DebugPrompt {
+			rsp.Debug(true)
+		}
+		return rsp, err
+	}
+
+	if rsp != nil {
+		rsp.SetTaskIndex(request.GetTaskIndex())
+	}
+	return rsp, utils.Errorf("ai request err with max retry: %w", err)
+}
+
+func (c *Config) observeWrappedAIResponse(
+	requestCtx context.Context,
+	caller AICallerConfigIf,
+	origRsp *AIResponse,
+	tier consts.ModelTier,
+	callerLabel string,
+	tokenSize int,
+	start time.Time,
+	checkpoint *interactiveCheckpoint,
+) *AIResponse {
+	if checkpoint == nil {
+		return TeeAIResponse(caller, origRsp, nil, func() {
+			c.finalizeTierConsumption(tier, int64(tokenSize), origRsp)
+		})
+	}
+	return TeeAIResponse(
+		caller,
+		origRsp,
+		func(teeResp *AIResponse) {
+			c.onFirstAIResponseByte(origRsp, teeResp, tier, callerLabel, start, checkpoint)
+		},
+		func() {
+			c.onAIResponseFinished(requestCtx, origRsp, tier, callerLabel, tokenSize, start)
+		},
+	)
+}
+
+func (c *Config) onFirstAIResponseByte(
+	origRsp *AIResponse,
+	teeResp *AIResponse,
+	tier consts.ModelTier,
+	callerLabel string,
+	start time.Time,
+	checkpoint *interactiveCheckpoint,
+) {
+	now := time.Now()
+	du := now.Sub(start)
+	origRsp.SetFirstOutputByteTime(now)
+	c.EmitInfo("[%s] ai response from %v:%v first byte cost: %v",
+		callerLabel, origRsp.GetProviderName(), origRsp.GetModelName(), du.String())
+
+	checkpoint.saveResponseAsync(teeResp)
+
+	c.EmitJSON(schema.EVENT_TYPE_AI_FIRST_BYTE_COST_MS, "system", map[string]any{
+		"ms":            du.Milliseconds(),
+		"second":        du.Seconds(),
+		"model_name":    origRsp.GetModelName(),
+		"provider_name": origRsp.GetProviderName(),
+		"model_tier":    string(tier),
+		"caller_label":  callerLabel,
+	})
+}
+
+func (c *Config) onAIResponseFinished(
+	requestCtx context.Context,
+	origRsp *AIResponse,
+	tier consts.ModelTier,
+	callerLabel string,
+	tokenSize int,
+	start time.Time,
+) {
+	usageMetrics := c.finalizeTierConsumption(tier, int64(tokenSize), origRsp)
+	du := time.Since(start)
+	provider := origRsp.GetProviderName()
+	model := origRsp.GetModelName()
+	outputBytes := origRsp.GetTotalOutputBytes()
+	outputTokens := usageMetrics.OutputTokens
+	inputTokens := usageMetrics.InputTokens
+	totalTokens := usageMetrics.TotalTokens
+	cacheHitTokens := usageMetrics.CacheHitTokens
+	firstByteTime := origRsp.GetFirstOutputByteTime()
+	var outputDuration time.Duration
+	if !firstByteTime.IsZero() {
+		outputDuration = time.Since(firstByteTime)
+	}
+	tokenRate := float64(0)
+	if outputDuration.Seconds() > 0 {
+		tokenRate = float64(outputTokens) / outputDuration.Seconds()
+	}
+	c.EmitInfo("[%s] ai response from %v:%v cost: %v, output duration: %v, %.1f token/s",
+		callerLabel, provider, model, du, outputDuration, tokenRate)
+	c.EmitJSON(schema.EVENT_TYPE_PRESSURE, "system", map[string]any{
+		"current_cost_token_size": inputTokens,
+		"pressure_token_size":     c.AiCallTokenLimit,
+		"model_tier":              string(tier),
+		"model_name":              model,
+		"provider_name":           provider,
+		"cache_hit_token":         cacheHitTokens,
+		"token_source":            usageMetrics.TokenSource,
+		"caller_label":            callerLabel,
+	})
+	c.EmitJSON(schema.EVENT_TYPE_AI_TOTAL_COST_MS, "system", map[string]any{
+		"ms":                      du.Milliseconds(),
+		"second":                  du.Seconds(),
+		"model_name":              model,
+		"provider_name":           provider,
+		"model_tier":              string(tier),
+		"token_rate":              tokenRate,
+		"output_bytes":            outputBytes,
+		"estimated_output_tokens": outputTokens,
+		"output_tokens":           outputTokens,
+		"input_tokens":            inputTokens,
+		"total_tokens":            totalTokens,
+		"cache_hit_token":         cacheHitTokens,
+		"token_source":            usageMetrics.TokenSource,
+		"output_duration_ms":      outputDuration.Milliseconds(),
+		"caller_label":            callerLabel,
+	})
+	firstByteCostMs := int64(0)
+	if !firstByteTime.IsZero() {
+		firstByteCostMs = firstByteTime.Sub(start).Milliseconds()
+	}
+	c.EmitJSON(schema.EVENT_TYPE_AI_CALL_SUMMARY, "system", map[string]any{
+		"model_name":              model,
+		"provider_name":           provider,
+		"model_tier":              string(tier),
+		"first_byte_cost_ms":      firstByteCostMs,
+		"total_cost_ms":           du.Milliseconds(),
+		"output_bytes":            outputBytes,
+		"estimated_output_tokens": outputTokens,
+		"output_tokens":           outputTokens,
+		"token_rate":              tokenRate,
+		"output_duration_ms":      outputDuration.Milliseconds(),
+		"input_token_size":        inputTokens,
+		"input_tokens":            inputTokens,
+		"total_tokens":            totalTokens,
+		"cache_hit_token":         cacheHitTokens,
+		"token_source":            usageMetrics.TokenSource,
+		"caller_label":            callerLabel,
+	})
+	SubmitAICall(c, model, &aispec.ChatUsage{
+		PromptTokens:     int(inputTokens),
+		CompletionTokens: int(outputTokens),
+		TotalTokens:      int(totalTokens),
+	})
+	if outputBytes == 0 && requestCtx.Err() == nil && origRsp.GetError() == nil && origRsp.GetHTTPStatusCode() < 400 {
+		rawDump := origRsp.GetRawHTTPResponseDump()
+		if rawDump != "" {
+			c.EmitWarning("[AI Empty Response] model=%v:%v, cost=%v, input_tokens~%d. "+
+				"No output content was received (HTTP status=%d).",
+				provider, model, du, inputTokens, origRsp.GetHTTPStatusCode(),
+			)
+		} else {
+			c.EmitWarning("[AI Empty Response] model=%v:%v, cost=%v, input_tokens~%d. "+
+				"The AI model returned an empty response. (no raw HTTP response available)",
+				provider, model, du, inputTokens,
+			)
+		}
 	}
 }
 
@@ -515,9 +454,4 @@ func combineAIRequestAndConfigContext(configCtx, requestCtx context.Context) (co
 		stopConfigCancel()
 		cancel()
 	}
-}
-
-type AIResponseSimple struct {
-	Reason string `json:"reason"`
-	Output string `json:"output"`
 }

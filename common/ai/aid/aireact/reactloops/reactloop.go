@@ -308,6 +308,13 @@ type ReActLoop struct {
 	subAgentControlRounds     int
 	subAgentControlIterations int
 	subAgentControlRevision   uint64
+
+	clarificationManager        *aicommon.ClarificationManager
+	requestClarificationRev     aicommon.ClarificationRevision
+	modelSeenClarificationRev   aicommon.ClarificationRevision
+	clarificationControlRounds  int
+	clarificationControlRev     uint64
+	clarificationCtrlIterations int
 	// Explicit evidence broadcast invokes this callback after the current
 	// Timeline changes. It carries only the evidence ID and never copies data.
 	notifyEvidence func(evidenceID string) error
@@ -946,6 +953,11 @@ func NewReActLoop(name string, invoker aicommon.AIInvokeRuntime, options ...ReAc
 				return nil, err
 			}
 			r.actions.Set(async.ActionType, async)
+			manageClarification, err := requireRegisteredLoopAction(ClarificationManageAction, "structured user interaction enabled")
+			if err != nil {
+				return nil, err
+			}
+			r.actions.Set(manageClarification.ActionType, manageClarification)
 		}
 		r.actions.Set(ac.ActionType, ac)
 	}

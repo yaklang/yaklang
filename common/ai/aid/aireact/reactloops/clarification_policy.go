@@ -29,6 +29,25 @@ func (r *ReActLoop) CheckClarificationAllowed(blocking bool) error {
 	return nil
 }
 
+func (r *ReActLoop) CanManageClarifications() bool {
+	if !r.GetConfig().GetAllowUserInteraction() {
+		return false
+	}
+	if r.IsSubAgent() || (r.GetCurrentTask() != nil && r.GetCurrentTask().IsSubAgent()) {
+		return false
+	}
+	if r.allowUserInteract != nil && !r.allowUserInteract() {
+		return false
+	}
+	if r.clarificationManager != nil && len(r.clarificationManager.PendingUnresolved()) > 0 {
+		return true
+	}
+	if cfg, ok := r.GetConfig().(*aicommon.Config); ok {
+		return cfg.UIQuestionsEnabled() && cfg.ClarificationRoleAllowed()
+	}
+	return false
+}
+
 func (r *ReActLoop) actionAllowed(name string) bool {
 	if !aicommon.IsReActActionAllowed(r.GetConfig(), r.loopName, name) {
 		return false
@@ -42,6 +61,8 @@ func (r *ReActLoop) actionAllowed(name string) bool {
 		return r.CheckClarificationAllowed(true) == nil
 	case "ask_for_clarification_async":
 		return r.CheckClarificationAllowed(false) == nil
+	case ClarificationManageAction:
+		return r.CanManageClarifications()
 	}
 	return true
 }

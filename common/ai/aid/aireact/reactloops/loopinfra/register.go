@@ -10,6 +10,7 @@ func init() {
 	reactloops.RegisterAction(searchUIComponentsAction)
 	reactloops.RegisterAction(renderUIAction)
 	reactloops.RegisterAction(userQuestionsAction(false))
+	reactloops.RegisterAction(manageClarificationAction)
 	loopAction_AskForClarification.ClientQuestionsAction = userQuestionsAction(true)
 	reactloops.RegisterAction(loopAction_toolRequireAndCall)
 	reactloops.RegisterAction(loopAction_directlyCallTool)
