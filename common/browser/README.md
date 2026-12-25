@@ -41,7 +41,7 @@ browser.CloseAll()
 
 #### browser.Open(opts...) -- 创建或获取浏览器实例
 
-同一 ID 已有活跃实例时直接返回（不重复创建）。
+同一 ID 已有活跃实例时可直接复用。如果任一次调用使用了 `userDataDir`、`profileDirectory`、`args` 或 `ignoreDefaultArgs`，两次的启动配置必须一致，避免误用其他配置或代理。要继续操作已知实例，可用 `browser.Get(browser.id("scanner"))`。
 
 ```yak
 b, err = browser.Open(browser.headless(true))
@@ -87,11 +87,25 @@ browser.CloseAll()
 | `browser.headless(bool)` | bool | `true` | 无头模式 |
 | `browser.proxy(string)` | string | `""` | HTTP 代理地址 |
 | `browser.timeout(float64)` | float64(秒) | `30` | 操作超时时间 |
-| `browser.exePath(string)` | string | 自动检测 | Chrome 可执行文件路径 |
+| `browser.exePath(string)` | string | Rod 默认值 | 本地 Chrome、Chromium 或 Edge 可执行文件路径 |
+| `browser.userDataDir(string)` | string | Rod 临时目录 | 持久化用户数据根目录，关闭后保留 |
+| `browser.profileDirectory(string)` | string | 浏览器选择 | 根目录下的单层配置文件夹名，如 `Default`、`Profile 1` |
+| `browser.args(...string)` | string 可变参数 | 无 | 添加或覆盖本地启动参数 |
+| `browser.ignoreDefaultArgs(...string)` | string 可变参数 | 无 | 按名称移除默认启动参数 |
 | `browser.controlURL(string)` | string | `""` | 直连已运行 Chrome 的 WebSocket URL（跨进程复用） |
 | `browser.wsAddress(string)` | string | `""` | 远程 managed launcher 地址 |
-| `browser.noSandBox(bool)` | bool | `true` | 禁用沙箱（Linux 需要） |
+| `browser.noSandBox(bool)` | bool | 临时目录 `true`，指定持久化目录 `false` | 设为 `true` 会禁用沙箱 |
 | `browser.leakless(bool)` | bool | `false` | 防泄漏模式 |
+
+### 复用本地浏览器配置
+
+`exePath` 只选择浏览器程序。要在多次运行间保留扩展、登录状态和站点权限，请指定专用的 `userDataDir`。例如，若 `edge://version` 中的配置文件路径为 `D:\Yakit\EdgeData\Profile 1`，则根目录为 `D:\Yakit\EdgeData`，文件夹名为 `Profile 1`。单独指定 `profileDirectory` 仍会使用 Rod 的默认数据目录。参见 [Windows Edge 示例](EXAMPLE.md#edge-profile)。
+
+- 这四个选项仅用于本地启动。与 `controlURL` 或 `wsAddress` 混用会报错。不要将同一用户数据根目录同时交给多个进程，即使它们选择不同的 Profile。
+- 先应用 Rod 和 Yak 的启动参数，再按 `ignoreDefaultArgs` 移除，最后应用 `args`。每个字符串表示一个参数，可省略开头的 `--`。值写成 `--name=value`，空格和后续等号会保留，无须额外加引号。重复调用会累积参数，同名参数以最后一次为准。移除时只传名称。数据目录、配置文件夹、`remote-debugging-*` 和 `rod-*` 参数由启动器管理。
+- Rod 默认关闭弹窗拦截。要遵循站点的弹窗权限，使用 `browser.ignoreDefaultArgs("--disable-popup-blocking")`。Windows 本地启动 `msedge.exe` 时自动加上 `--edge-skip-compat-layer-relaunch`，也可按名称移除。
+- 指定持久化目录后，默认启用沙箱、保留证书校验，并使用浏览器自身的设备设置。显式设置 `--user-agent` 或 `--window-size` 也会关闭 Rod 的默认设备模拟。持久化目录可能含有敏感数据，仅交给可信脚本，使用代理时请在环境中正确信任代理证书。
+- 如果看到 `Failed to get the debug url` 或启动超时，先检查后台进程是否仍占用目录，再检查浏览器版本及企业策略是否允许远程调试。新版 Edge 使用命令行调试时可能要求[非默认用户数据目录](https://learn.microsoft.com/en-us/microsoft-edge/web-ai/devtools-mcp-server#option-a-start-edge-with-the-remote-debugging-flag)。指定持久化目录后，正值 `browser.timeout` 也限制启动时等待调试地址的时间。
 
 ### BrowserInstance 方法
 
