@@ -43,7 +43,13 @@ block b4 @ 0x1012
 			// Identify the two loop variables by their initializers. The
 			// second variable needs the first variable's old value.
 			match := regexp.MustCompile(`(v[0-9]+) = p0;\s+(v[0-9]+) = p1;`).FindStringSubmatch(text)
-			_, body, ok := strings.Cut(text, "while (1) {")
+			_, afterLoop, ok := strings.Cut(text, "while (")
+			if ok {
+				if brace := strings.IndexByte(afterLoop, '{'); brace >= 0 {
+					afterLoop = afterLoop[brace+1:]
+				}
+			}
+			body := afterLoop
 			if !ok || len(match) != 3 {
 				t.Fatalf("missing loop initializers:\n%s", text)
 			}

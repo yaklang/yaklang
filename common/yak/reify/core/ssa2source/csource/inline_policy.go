@@ -185,7 +185,7 @@ func (e *ssaEmitter) tailCallUse(call ssa.Value, uses []liveUse) bool {
 // reads: the counter idiom loads, tests and branches.
 func (e *ssaEmitter) planSimpleLoadInlining() {
 	for id, fx := range e.loadResults {
-		if fx == nil || fx.Address == nil || fx.After == nil {
+		if fx == nil || fx.Address == nil {
 			continue
 		}
 		uses := e.live[id]
@@ -196,7 +196,11 @@ func (e *ssaEmitter) planSimpleLoadInlining() {
 		if block == nil {
 			continue
 		}
-		if uses[0].edge {
+		if fx.After == nil {
+			if !e.inlineBlockStartDistanceIsClear(block, fx, uses[0].at, uses[0].edge) {
+				continue
+			}
+		} else if uses[0].edge {
 			if !e.inlineDistanceIsClearEnd(block, fx.After.GetId()) {
 				continue
 			}
@@ -217,8 +221,7 @@ func (e *ssaEmitter) planSimpleLoadInlining() {
 			switch reader.(type) {
 			case *ssa.If, *ssa.Return:
 			default:
-				value, valueOK := reader.(ssa.Value)
-				if !valueOK || !e.readerChainBranches(value, 0) {
+				if !e.inlineLoadReaderSafe(id, reader) {
 					continue
 				}
 			}
@@ -247,6 +250,149 @@ func (e *ssaEmitter) fnBlock(id int64) *ssa.BasicBlock {
 // inlineDistanceIsClear reports that use comes after anchor with no memory
 // effect between them. A store in that gap would change what the deref reads,
 // so the load has to keep its own statement.
+// inlineLoadReaderSafe admits pure expression readers (arithmetic and
+// comparisons) and call arguments whose other arguments have no observable
+// side effects. A narrow read whose SSA type was promoted to a pointer keeps a
+// temporary so argument rendering preserves its original integer width.
+func (e *ssaEmitter) inlineLoadReaderSafe(id int64, reader ssa.Instruction) bool {
+	if fx := e.loadResults[id]; fx != nil {
+		if typ := e.valueType(id); typ != nil && typ.Kind == TypePointer && fx.Width > 0 && int64(fx.Width) != e.p.pointerSize*8 {
+			return false
+		}
+	}
+	if call, ok := reader.(*ssa.Call); ok && call != nil {
+		return e.callArgumentsPureExceptLoad(call, map[int64]bool{id: true})
+	}
+	if _, ok := reader.(ssa.Value); ok {
+		return true
+	}
+	return false
+}
+
+func (e *ssaEmitter) expressionContainsAllowed(v ssa.Value, allowed map[int64]bool, depth int) bool {
+	if v == nil || depth > 12 {
+		return false
+	}
+	type node struct {
+		value ssa.Value
+		depth int
+	}
+	seen := make(map[int64]bool, 16)
+	stack := []node{{value: v, depth: depth}}
+	for len(stack) > 0 {
+		item := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if item.value == nil || item.depth > 12 {
+			continue
+		}
+		id := item.value.GetId()
+		if allowed[id] {
+			return true
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		for _, op := range item.value.GetValues() {
+			if op != nil && !seen[op.GetId()] {
+				stack = append(stack, node{value: op, depth: item.depth + 1})
+			}
+		}
+	}
+	return false
+}
+
+func (e *ssaEmitter) callArgumentsPureExceptLoad(call *ssa.Call, allowed map[int64]bool) bool {
+	visited := make(map[int64]bool)
+	var pure func(ssa.Value, int) bool
+	pure = func(v ssa.Value, depth int) bool {
+		if v == nil || depth > 12 {
+			return false
+		}
+		if allowed[v.GetId()] {
+			return true
+		}
+		if visited[v.GetId()] {
+			return true
+		}
+		visited[v.GetId()] = true
+		switch v.(type) {
+		case *ssa.ConstInst, *ssa.Parameter, *ssa.Undefined, *ssa.Function:
+			return true
+		case *ssa.Call:
+			return false
+		}
+		if e.loadResultIDs[v.GetId()] || len(e.effects[v.GetId()]) != 0 {
+			return false
+		}
+		if expressionTraps(v) {
+			return false
+		}
+		for _, op := range v.GetValues() {
+			if op != nil && !pure(op, depth+1) {
+				return false
+			}
+		}
+		return true
+	}
+	sawLoad := false
+	for _, arg := range e.renderedArgs(call) {
+		v, ok := call.GetValueById(arg)
+		if !ok || v == nil {
+			return false
+		}
+		if e.expressionContainsAllowed(v, allowed, 0) {
+			sawLoad = true
+			continue
+		}
+		if !pure(v, 0) {
+			return false
+		}
+	}
+	return sawLoad
+}
+
+// inlineBlockStartDistanceIsClear checks a load anchored at block entry. The
+// load runs on entry, so it can be inlined when no memory write, call, or trap
+// precedes its use in the same block.
+func (e *ssaEmitter) inlineBlockStartDistanceIsClear(block *ssa.BasicBlock, fx *ssamachine.Effect, use int64, edge bool) bool {
+	if block == nil || fx == nil || fx.Result == nil {
+		return false
+	}
+	if effects := e.blockStartEffects[block.GetId()]; len(effects) != 0 {
+		return false
+	}
+	if effects := e.effects[block.GetId()]; len(effects) != 1 || effects[0] != fx {
+		return false
+	}
+	if edge {
+		use = 0
+	}
+	for _, id := range block.Insts {
+		if use != 0 && id == use {
+			return true
+		}
+		if id == fx.Result.GetId() {
+			continue
+		}
+		if e.writesMemory(id) {
+			return false
+		}
+		inst, ok := e.fn.GetInstructionById(id)
+		if !ok || inst == nil {
+			return false
+		}
+		switch inst.(type) {
+		case *ssa.Call, *ssa.Panic:
+			return false
+		}
+		if v, okV := inst.(ssa.Value); okV && expressionTraps(v) {
+			return false
+		}
+	}
+	return edge && use == 0
+}
+
 func (e *ssaEmitter) inlineDistanceIsClear(block *ssa.BasicBlock, anchor, use int64) bool {
 	if use == 0 {
 		return e.inlineDistanceIsClearEnd(block, anchor)
@@ -260,8 +406,21 @@ func (e *ssaEmitter) inlineDistanceIsClear(block *ssa.BasicBlock, anchor, use in
 		if id == use {
 			return started
 		}
-		if started && e.writesMemory(id) {
-			return false
+		if started {
+			if e.writesMemory(id) {
+				return false
+			}
+			inst, ok := e.fn.GetInstructionById(id)
+			if !ok || inst == nil {
+				return false
+			}
+			switch inst.(type) {
+			case *ssa.Call, *ssa.Panic:
+				return false
+			}
+			if v, ok := inst.(ssa.Value); ok && expressionTraps(v) {
+				return false
+			}
 		}
 	}
 	return false

@@ -254,6 +254,7 @@ var headerExterns = map[string]bool{
 	"fflush": true, "fseek": true, "ftell": true, "rewind": true,
 	"feof": true, "ferror": true, "clearerr": true,
 	"remove": true, "rename": true, "tmpfile": true, "setbuf": true, "setvbuf": true,
+	"setbuffer": true, "fmemopen": true,
 	"perror": true, "fileno": true, "_fileno": true,
 	"__getdelim": true, "getdelim": true, "getline": true,
 	"dprintf": true, "vdprintf": true, "asprintf": true, "vasprintf": true,
@@ -293,7 +294,8 @@ var headerExterns = map[string]bool{
 	"stricmp": true, "_stricmp": true, "strnicmp": true, "_strnicmp": true,
 	"strlen": true, "strnlen": true, "strcpy": true, "strcpy_s": true,
 	"strcat": true, "strcat_s": true,
-	"strerror": true, "strstr": true, "strchr": true, "strrchr": true,
+	"strerror": true, "strerror_r": true, "strstr": true, "strchr": true, "strrchr": true,
+	"strsep": true, "strsignal": true,
 	"strtok": true, "strtok_s": true,
 	"strcspn": true, "strspn": true, "strpbrk": true,
 	"strdup": true, "_strdup": true, "strupr": true, "_strupr": true, "strlwr": true, "_strlwr": true,
@@ -2285,7 +2287,7 @@ func isVoidExtern(name string) bool {
 	switch name {
 	case "free", "__stack_chk_fail", "abort", "exit", "_exit", "perror", "srand",
 		"rewind", "clearerr", "setbuf", "qsort", "bzero", "bcopy", "explicit_bzero",
-		"__assert_fail", "__assert_perror_fail", "_Unwind_Resume", "longjmp", "siglongjmp",
+		"__assert_fail", "__assert_perror_fail", "__assert_rtn", "_Unwind_Resume", "longjmp", "siglongjmp",
 		"pthread_exit", "__cxa_throw", "__cxa_rethrow", "__cxa_pure_virtual", "__cxa_bad_cast",
 		"__cxa_bad_typeid", "__cxa_begin_catch", "__cxa_end_catch", "__cxa_free_exception",
 		"__cxa_guard_abort", "__cxa_call_unexpected", "_ZSt9terminatev", "_ZSt20__throw_length_error":

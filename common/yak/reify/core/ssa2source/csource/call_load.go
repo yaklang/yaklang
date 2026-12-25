@@ -31,13 +31,8 @@ func (e *ssaEmitter) planCallLoads() {
 				}
 			}
 		}
-		// The branch/return planner may already have selected the load
-		// through a call whose result is itself returned.
-		if e.inlineLoads[id] {
-			delete(e.inlineLoads, id)
-			e.named[id] = true
-			e.written[id] = e.valueName(id)
-		}
+		// planSimpleLoadInlining may already have selected this load for a
+		// call argument; keep it and let preserveEffectOrder validate ordering.
 	}
 }
 

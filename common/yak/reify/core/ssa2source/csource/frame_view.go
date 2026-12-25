@@ -186,7 +186,7 @@ func (e *ssaEmitter) planFrameArguments(body string, counts map[string]*valueNam
 				continue
 			}
 			dst := e.valueName(load)
-			if fx := e.loadResults[load]; fx == nil || fx.After == nil || e.deadLoads[load] || e.aliasIDs[load] != 0 || e.inlineLoads[load] ||
+			if fx := e.loadResults[load]; fx == nil || fx.After == nil || e.deadLoads[load] || e.aliasIDs[load] != 0 ||
 				e.isParamName(dst) || shared[dst] || !e.savedCallUse(load) || !sameCType(e.declNameTypes[dst], word) {
 				h.conflict = true
 				break
@@ -203,6 +203,7 @@ func (e *ssaEmitter) planFrameArguments(body string, counts map[string]*valueNam
 				e.savedArgs[h.store] = true
 				e.savedOrigins[load] = [2]int64{h.store.After.GetId(), e.loadResults[load].After.GetId()}
 				e.deadLoads[load] = true
+				delete(e.inlineLoads, load)
 				e.aliasIDs[load] = id
 			}
 		}

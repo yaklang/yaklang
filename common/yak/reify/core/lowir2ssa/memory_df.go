@@ -1,6 +1,7 @@
 package lowir2ssa
 
 import (
+	"container/heap"
 	"fmt"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -65,6 +66,7 @@ type memoryDataflow struct {
 	Regions      []addrDesc
 	RegionByKey  map[string]int
 	BlockEffects map[core.BlockID][]memOrderedEffect
+	EffectIndex  *effectOverlapIndex
 	IN           map[core.BlockID][]memRegState
 	OUT          map[core.BlockID][]memRegState
 	Indexed      bool
@@ -310,6 +312,105 @@ func (c *converter) buildOrderedBlockEffects(function core.Function) (map[core.B
 	return effects, regions, regIdx
 }
 
+// effectOverlapIndex indexes all store/vec-store effects once so forwarding
+// queries do not scan every effect in every block of the function.
+type effectOverlapIndex struct {
+	stores           []addrDesc
+	frameIdx         *pPartitionIndex
+	constIdx         *pPartitionIndex
+	otherIdx         *pPartitionIndex
+	hasBulkOrBarrier bool
+	hasCall          bool
+}
+
+func buildEffectOverlapIndex(effects map[core.BlockID][]memOrderedEffect) *effectOverlapIndex {
+	ix := &effectOverlapIndex{}
+	for _, effs := range effects {
+		for _, eff := range effs {
+			switch eff.Kind {
+			case memEffStore, memEffVecStore:
+				id := len(ix.stores)
+				ix.stores = append(ix.stores, eff.Desc)
+				switch eff.Desc.Space {
+				case addrSpaceFrame:
+					ix.frameIdx = ix.frameIdx.insert(eff.Desc, id, "", nil)
+				case addrSpaceConstant:
+					ix.constIdx = ix.constIdx.insert(eff.Desc, id, "", nil)
+				default:
+					ix.otherIdx = ix.otherIdx.insert(eff.Desc, id, "", nil)
+				}
+			case memEffCall:
+				ix.hasCall = true
+			case memEffBulkWrite, memEffBarrier:
+				ix.hasBulkOrBarrier = true
+			}
+		}
+	}
+	return ix
+}
+
+func (ix *effectOverlapIndex) queryStore(desc addrDesc, visit func(addrDesc)) bool {
+	if ix == nil {
+		return false
+	}
+	found := false
+	query := func(idx *pPartitionIndex) {
+		idx.queryMayOverlap(desc, nil, func(it ivItem) {
+			if found || it.regID < 0 || it.regID >= len(ix.stores) {
+				return
+			}
+			if addrIntervalsAlias(ix.stores[it.regID], desc) != aliasNo {
+				found = true
+				if visit != nil {
+					visit(ix.stores[it.regID])
+				}
+			}
+		})
+	}
+	switch desc.Space {
+	case addrSpaceFrame:
+		query(ix.frameIdx)
+		query(ix.otherIdx)
+	case addrSpaceConstant:
+		query(ix.constIdx)
+		query(ix.otherIdx)
+	default:
+		query(ix.frameIdx)
+		query(ix.constIdx)
+		query(ix.otherIdx)
+	}
+	return found
+}
+
+func (ix *effectOverlapIndex) overlapsStore(desc addrDesc) bool {
+	if ix == nil {
+		return false
+	}
+	if ix.hasBulkOrBarrier {
+		return true
+	}
+	return ix.queryStore(desc, nil)
+}
+
+func (ix *effectOverlapIndex) exactFrameStore(desc addrDesc) bool {
+	if ix == nil || ix.frameIdx == nil || !desc.Known || desc.Bytes <= 0 {
+		return false
+	}
+	found := false
+	ix.frameIdx.queryMayOverlap(desc, nil, func(it ivItem) {
+		if found || it.regID < 0 || it.regID >= len(ix.stores) {
+			return
+		}
+		eff := ix.stores[it.regID]
+		if eff.Space == addrSpaceFrame && eff.Known &&
+			eff.ObjectID == desc.ObjectID && eff.BaseVersion == desc.BaseVersion &&
+			addrIntervalsAlias(eff, desc) != aliasNo {
+			found = true
+		}
+	})
+	return found
+}
+
 func (c *converter) solveMemoryDataflow(function core.Function, budget int) *memoryDataflow {
 	if c.indexedMemory {
 		return c.solveMemoryDataflowIndexed(function, budget)
@@ -319,6 +420,7 @@ func (c *converter) solveMemoryDataflow(function core.Function, budget int) *mem
 		Regions:      regions,
 		RegionByKey:  regIdx,
 		BlockEffects: effects,
+		EffectIndex:  buildEffectOverlapIndex(effects),
 		IN:           make(map[core.BlockID][]memRegState, len(function.Blocks)),
 		OUT:          make(map[core.BlockID][]memRegState, len(function.Blocks)),
 	}
@@ -403,14 +505,25 @@ func (c *converter) solveMemoryDataflow(function core.Function, budget int) *mem
 		return cur
 	}
 
-	queue := []core.BlockID{entry}
-	inQueue := map[core.BlockID]bool{entry: true}
 	succs := map[core.BlockID][]core.BlockID{}
 	if c.cfg != nil {
 		succs = c.cfg.Succs
 	}
+	rank := make(map[core.BlockID]int, len(function.Blocks))
+	for i, id := range reversePostorder(entry, succs) {
+		rank[id] = i
+	}
+	for i, b := range function.Blocks {
+		if _, ok := rank[b.ID]; !ok {
+			rank[b.ID] = len(rank) + i
+		}
+	}
+	queue := &rpoBlockQueue{rank: rank}
+	heap.Init(queue)
+	heap.Push(queue, entry)
+	inQueue := map[core.BlockID]bool{entry: true}
 
-	for len(queue) > 0 {
+	for queue.Len() > 0 {
 		if c.ctx != nil && c.ctx.Err() != nil {
 			df.Aborted = true
 			break
@@ -420,8 +533,7 @@ func (c *converter) solveMemoryDataflow(function core.Function, budget int) *mem
 			break
 		}
 		df.WorkSteps++
-		b := queue[0]
-		queue = queue[1:]
+		b := heap.Pop(queue).(core.BlockID)
 		inQueue[b] = false
 
 		var inState []memRegState
@@ -452,7 +564,7 @@ func (c *converter) solveMemoryDataflow(function core.Function, budget int) *mem
 			for _, s := range succs[b] {
 				if !inQueue[s] {
 					inQueue[s] = true
-					queue = append(queue, s)
+					heap.Push(queue, s)
 				}
 			}
 		}
@@ -476,6 +588,30 @@ func (c *converter) solveMemoryDataflow(function core.Function, budget int) *mem
 		}
 	}
 	return df
+}
+
+// rpoBlockQueue processes lower reverse-postorder ranks first so forward
+// dataflow converges in fewer rounds than FIFO insertion order.
+type rpoBlockQueue struct {
+	items []core.BlockID
+	rank  map[core.BlockID]int
+}
+
+func (q *rpoBlockQueue) Len() int { return len(q.items) }
+func (q *rpoBlockQueue) Less(i, j int) bool {
+	ri, oj := q.rank[q.items[i]], q.rank[q.items[j]]
+	if ri != oj {
+		return ri < oj
+	}
+	return q.items[i] < q.items[j]
+}
+func (q *rpoBlockQueue) Swap(i, j int) { q.items[i], q.items[j] = q.items[j], q.items[i] }
+func (q *rpoBlockQueue) Push(x any)    { q.items = append(q.items, x.(core.BlockID)) }
+func (q *rpoBlockQueue) Pop() any {
+	n := len(q.items)
+	x := q.items[n-1]
+	q.items = q.items[:n-1]
+	return x
 }
 
 func (c *converter) dfRegionStateAtEntry(blockID core.BlockID, desc addrDesc) (memRegState, bool) {
@@ -509,6 +645,7 @@ func (c *converter) solveMemoryDataflowIndexed(function core.Function, budget in
 		Regions:      regions,
 		RegionByKey:  regIdx,
 		BlockEffects: effects,
+		EffectIndex:  buildEffectOverlapIndex(effects),
 		Indexed:      true,
 		INTree:       make(map[core.BlockID]pRegMap, len(function.Blocks)),
 		OUTTree:      make(map[core.BlockID]pRegMap, len(function.Blocks)),
@@ -595,14 +732,25 @@ func (c *converter) solveMemoryDataflowIndexed(function core.Function, budget in
 		return cur
 	}
 
-	queue := []core.BlockID{entry}
-	inQueue := map[core.BlockID]bool{entry: true}
 	succs := map[core.BlockID][]core.BlockID{}
 	if c.cfg != nil {
 		succs = c.cfg.Succs
 	}
+	rank := make(map[core.BlockID]int, len(function.Blocks))
+	for i, id := range reversePostorder(entry, succs) {
+		rank[id] = i
+	}
+	for i, b := range function.Blocks {
+		if _, ok := rank[b.ID]; !ok {
+			rank[b.ID] = len(rank) + i
+		}
+	}
+	queue := &rpoBlockQueue{rank: rank}
+	heap.Init(queue)
+	heap.Push(queue, entry)
+	inQueue := map[core.BlockID]bool{entry: true}
 
-	for len(queue) > 0 {
+	for queue.Len() > 0 {
 		if c.ctx != nil && c.ctx.Err() != nil {
 			df.Aborted = true
 			break
@@ -613,8 +761,7 @@ func (c *converter) solveMemoryDataflowIndexed(function core.Function, budget in
 		}
 		df.WorkSteps++
 		df.Stats.WorklistPops++
-		b := queue[0]
-		queue = queue[1:]
+		b := heap.Pop(queue).(core.BlockID)
 		inQueue[b] = false
 
 		var inState pRegMap
@@ -647,7 +794,7 @@ func (c *converter) solveMemoryDataflowIndexed(function core.Function, budget in
 			for _, s := range succs[b] {
 				if !inQueue[s] {
 					inQueue[s] = true
-					queue = append(queue, s)
+					heap.Push(queue, s)
 				}
 			}
 		}

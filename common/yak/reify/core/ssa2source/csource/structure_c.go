@@ -89,7 +89,6 @@ type cStructurer struct {
 	labelSlots     []labelSlot
 	stmtTmp        bytes.Buffer
 	rangeStart     int
-	megaCFG        bool
 	tailCopy       map[int64]bool
 	tailCopyBudget int
 }
@@ -119,7 +118,7 @@ func (s *cStructurer) emitFunction() {
 				if e.signatureReturnVoid() {
 					e.out.WriteString("    return;\n")
 				} else {
-					e.out.WriteString("    return 0;\n")
+					e.out.WriteString("    return " + e.implicitReturnValue() + ";\n")
 				}
 			}
 			terminated = s.emitRegion(s.rpo[i], 0, nil, "")
@@ -129,7 +128,7 @@ func (s *cStructurer) emitFunction() {
 		if e.signatureReturnVoid() {
 			e.out.WriteString("    return;\n")
 		} else {
-			e.out.WriteString("    return 0;\n")
+			e.out.WriteString("    return " + e.implicitReturnValue() + ";\n")
 		}
 	}
 	s.applyUsedLabels()
@@ -211,12 +210,9 @@ func newCStructurer(e *ssaEmitter, fn *ssa.Function, rangeStart int) *cStructure
 	}
 	s.emitted = make([]bool, s.n)
 	s.inProgress = make([]bool, s.n)
-	s.megaCFG = s.n > 2048
-	s.idom = computeCHKDom(s.n, func(i int) []int { return s.predsIdx[i] })
+	s.idom = lengauerTarjanDom(s.n, func(i int) []int { return s.succsIdx[i] })
 	s.domIn, s.domOut = buildTreeEuler(s.n, 0, func(i int) int { return s.idom[i] })
-	if !s.megaCFG {
-		s.computePostDom()
-	}
+	s.computePostDom()
 	s.findNaturalLoops()
 	s.findTailCopyBlocks()
 	return s
@@ -226,9 +222,6 @@ func newCStructurer(e *ssaEmitter, fn *ssa.Function, rangeStart int) *cStructure
 // Cloning such terminals avoids leaving a goto and label on every branch while
 // the instruction budget keeps code growth bounded.
 func (s *cStructurer) findTailCopyBlocks() {
-	if s.megaCFG {
-		return
-	}
 	const maxTailInsts = 4
 	for i, blk := range s.rpo {
 		if i == 0 || blk == nil || s.loops[blk.GetId()] != nil || len(blk.Phis) > 0 ||
@@ -376,6 +369,128 @@ func (s *cStructurer) blockSuccs(block *ssa.BasicBlock, reachable map[int64]bool
 		}
 	}
 	return out
+}
+
+// lengauerTarjanDom computes immediate dominators on a reachable CFG using
+// the Lengauer-Tarjan semidominator algorithm. The returned idom is indexed
+// by the caller's node numbers; the root has idom 0 and unreachable nodes -1.
+func lengauerTarjanDom(n int, succs func(int) []int) []int {
+	idom := make([]int, n)
+	for i := range idom {
+		idom[i] = -1
+	}
+	if n == 0 {
+		return idom
+	}
+	// Iterative DFS numbering (1-based for the LT arrays).
+	dfn := make([]int, n)
+	vertex := make([]int, n+1)
+	parent := make([]int, n+1)
+	count := 0
+	type dfsFrame struct {
+		node int
+		next int
+	}
+	count = 1
+	dfn[0] = 1
+	vertex[1] = 0
+	stack := []dfsFrame{{node: 0}}
+	for len(stack) > 0 {
+		top := &stack[len(stack)-1]
+		ns := succs(top.node)
+		if top.next < len(ns) {
+			v := ns[top.next]
+			top.next++
+			if v < 0 || v >= n || dfn[v] != 0 {
+				continue
+			}
+			count++
+			dfn[v] = count
+			vertex[count] = v
+			parent[count] = dfn[top.node]
+			stack = append(stack, dfsFrame{node: v})
+			continue
+		}
+		stack = stack[:len(stack)-1]
+	}
+	if count == 1 {
+		idom[0] = 0
+		return idom
+	}
+	preds := make([][]int, count+1)
+	for u := 0; u < n; u++ {
+		du := dfn[u]
+		if du == 0 {
+			continue
+		}
+		for _, v := range succs(u) {
+			if v < 0 || v >= n || dfn[v] == 0 {
+				continue
+			}
+			preds[dfn[v]] = append(preds[dfn[v]], du)
+		}
+	}
+	semi := make([]int, count+1)
+	label := make([]int, count+1)
+	ancestor := make([]int, count+1)
+	dom := make([]int, count+1)
+	bucket := make([][]int, count+1)
+	for i := 1; i <= count; i++ {
+		semi[i] = i
+		label[i] = i
+	}
+	var compress func(int)
+	compress = func(v int) {
+		if ancestor[ancestor[v]] == 0 {
+			return
+		}
+		compress(ancestor[v])
+		if semi[label[ancestor[v]]] < semi[label[v]] {
+			label[v] = label[ancestor[v]]
+		}
+		ancestor[v] = ancestor[ancestor[v]]
+	}
+	eval := func(v int) int {
+		if ancestor[v] == 0 {
+			return label[v]
+		}
+		compress(v)
+		return label[v]
+	}
+	for w := count; w >= 2; w-- {
+		for _, v := range preds[w] {
+			u := eval(v)
+			if semi[u] < semi[w] {
+				semi[w] = semi[u]
+			}
+		}
+		bucket[semi[w]] = append(bucket[semi[w]], w)
+		p := parent[w]
+		ancestor[w] = p
+		for _, v := range bucket[p] {
+			u := eval(v)
+			if semi[u] < semi[v] {
+				dom[v] = u
+			} else {
+				dom[v] = p
+			}
+		}
+		bucket[p] = nil
+	}
+	for w := 2; w <= count; w++ {
+		if dom[w] != semi[w] {
+			dom[w] = dom[dom[w]]
+		}
+	}
+	for i := 1; i <= count; i++ {
+		node := vertex[i]
+		if i == 1 {
+			idom[node] = 0
+		} else {
+			idom[node] = vertex[dom[i]]
+		}
+	}
+	return idom
 }
 
 func computeCHKDom(n int, predsFn func(int) []int) []int {
@@ -528,7 +643,13 @@ func (s *cStructurer) computePostDom() {
 			revPreds[rr] = append(revPreds[rr], 0)
 		}
 	}
-	pdom := computeCHKDom(m, func(i int) []int { return revPreds[i] })
+	pdomSuccs := make([][]int, m)
+	for rr := 1; rr < m; rr++ {
+		for _, p := range revPreds[rr] {
+			pdomSuccs[p] = append(pdomSuccs[p], rr)
+		}
+	}
+	pdom := lengauerTarjanDom(m, func(i int) []int { return pdomSuccs[i] })
 	rIn, rOut := buildTreeEuler(m, 0, func(i int) int { return pdom[i] })
 	s.pdomIn = make([]int, s.n)
 	s.pdomOut = make([]int, s.n)
@@ -606,7 +727,7 @@ func (s *cStructurer) dominates(aIdx, bIdx int) bool {
 }
 
 func (s *cStructurer) postDominates(pdID, nodeID int64) bool {
-	if s.megaCFG || pdID == 0 || nodeID == 0 {
+	if pdID == 0 || nodeID == 0 {
 		return false
 	}
 	if pdID == nodeID {
@@ -1155,7 +1276,10 @@ func (s *cStructurer) canContinueAtMerge(ownerID, mergeID, stop int64, loopCtx *
 		return false
 	}
 	oi, okO := s.rpoIdx[ownerID]
-	return okO && s.idom[mi] == oi
+	if !okO {
+		return false
+	}
+	return s.idom[mi] == oi || s.dominates(oi, mi) || (loopCtx != nil && loopCtx.body.contains(mi))
 }
 
 func (s *cStructurer) isLoopHeaderSingleExternalEntry(lp *cLoopInfo, fromID int64) bool {
@@ -1295,7 +1419,7 @@ func (s *cStructurer) emitRegion(block *ssa.BasicBlock, stop int64, loopCtx *cLo
 				if s.e.signatureReturnVoid() {
 					fmt.Fprintf(&s.e.out, "    %sreturn;\n", indent)
 				} else {
-					fmt.Fprintf(&s.e.out, "    %sreturn 0;\n", indent)
+					fmt.Fprintf(&s.e.out, "    %sreturn %s;\n", indent, s.e.implicitReturnValue())
 				}
 				return true
 			}
@@ -1305,14 +1429,23 @@ func (s *cStructurer) emitRegion(block *ssa.BasicBlock, stop int64, loopCtx *cLo
 	return terminated
 }
 
+func (e *ssaEmitter) effectsAreInlinedReads(effects []*ssamachine.Effect) bool {
+	for _, effect := range effects {
+		if effect == nil || effect.Kind != ssamachine.Load || effect.Result == nil || !e.inlineLoads[effect.Result.GetId()] {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *cStructurer) isCleanHeaderBlock(block *ssa.BasicBlock) (*ssa.If, string, bool) {
-	if s.megaCFG || block == nil || len(block.Insts) == 0 || len(block.Insts) > 9 {
+	if block == nil || len(block.Insts) == 0 || len(block.Insts) > 9 {
 		return nil, "", false
 	}
 	if !s.e.startEmitted && len(s.e.startEffect) > 0 {
 		return nil, "", false
 	}
-	if len(s.e.blockStartEffects[block.GetId()]) > 0 || len(s.e.effects[block.GetId()]) > 0 {
+	if !s.e.effectsAreInlinedReads(s.e.effects[block.GetId()]) || !s.e.effectsAreInlinedReads(s.e.blockStartEffects[block.GetId()]) {
 		return nil, "", false
 	}
 	if len(block.Phis) > 0 && len(s.predsIdx[s.rpoIdx[block.GetId()]]) == 1 {
@@ -1336,7 +1469,10 @@ func (s *cStructurer) isCleanHeaderBlock(block *ssa.BasicBlock) (*ssa.If, string
 	var pureBuf [12]int64
 	pureLen := 0
 	for _, id := range block.Insts[:len(block.Insts)-1] {
-		if len(s.e.effects[id]) > 0 || s.e.loadResultIDs[id] || s.e.effectUsedIDs[id] {
+		if !s.e.effectsAreInlinedReads(s.e.effects[id]) {
+			return nil, "", false
+		}
+		if s.e.loadResultIDs[id] && !s.e.inlineLoads[id] {
 			return nil, "", false
 		}
 		inst, ok := s.e.getInst(id)
@@ -1352,6 +1488,10 @@ func (s *cStructurer) isCleanHeaderBlock(block *ssa.BasicBlock) (*ssa.If, string
 		}
 		switch val.(type) {
 		case *ssa.ConstInst, *ssa.TypeCast, *ssa.BinOp, *ssa.UnOp:
+		case *ssa.Undefined:
+			if !s.e.loadResultIDs[id] || !s.e.inlineLoads[id] {
+				return nil, "", false
+			}
 		default:
 			return nil, "", false
 		}
@@ -1405,7 +1545,7 @@ func (s *cStructurer) emitLoop(lp *cLoopInfo, stop int64, outerCtx *cLoopScope, 
 			}
 		}
 	}
-	if ifInst, condExpr, clean := s.isCleanHeaderBlock(header); clean && condExpr != "0" && len(lp.blocks) > 1 && len(header.Phis) == 0 && !innerExitsFollow {
+	if ifInst, condExpr, clean := s.isCleanHeaderBlock(header); clean && condExpr != "0" && len(lp.blocks) > 1 && !innerExitsFollow {
 		tBlk, _ := s.e.getBlock(ifInst.True)
 		fBlk, _ := s.e.getBlock(ifInst.False)
 		tIn := false
@@ -1491,6 +1631,87 @@ func (s *cStructurer) emitLoop(lp *cLoopInfo, stop int64, outerCtx *cLoopScope, 
 							return s.afterLoop(lp, exitBlk, followBlk, stop, outerCtx, indent)
 						}
 					}
+				}
+			}
+		}
+	}
+
+	// Multi-block bottom-tested loop: when every path in the body reaches one
+	// latch whose branch selects between the header and the follow block, emit
+	// do { ... } while (cond). Backedge copies are placed after the condition
+	// operands are read; reject when they would change a condition variable.
+	if len(lp.latches) == 1 && lp.followID != 0 && len(lp.exitTargets) == 1 {
+		li := lp.latches[0]
+		latch := s.rpo[li]
+		if ifInst, condExpr, okIf := s.findBlockEndIf(latch); latch.GetId() != hid && len(latch.Phis) == 0 && okIf && condExpr != "" && len(condExpr) <= 200 {
+			loopOK := true
+			for _, bi := range lp.blocks {
+				if bi == li {
+					continue
+				}
+				for _, si := range s.succsIdx[bi] {
+					if !lp.blocks.contains(si) {
+						loopOK = false
+						break
+					}
+				}
+				if !loopOK {
+					break
+				}
+			}
+			exitID := int64(0)
+			loopCond := condExpr
+			if ifInst.True == hid && ifInst.False != hid {
+				exitID = ifInst.False
+			} else if ifInst.False == hid && ifInst.True != hid {
+				exitID = ifInst.True
+				loopCond = negateConditionExpr(condExpr)
+			} else {
+				loopOK = false
+			}
+			if loopOK && exitID == lp.followID && loopCond != "0" {
+				copies, bad := s.collectEdgeCopies(latch, header)
+				used := collectUsedIdentifiers(loopCond)
+				if !bad {
+					for _, cp := range copies {
+						if used[cp.lhs] {
+							bad = true
+							break
+						}
+					}
+				}
+				if !bad {
+					s.labelSlots = append(s.labelSlots, labelSlot{
+						blockID:    hid,
+						byteOffset: s.e.out.Len(),
+						indent:     indent,
+					})
+					fmt.Fprintf(&s.e.out, "    %sdo {\n", indent)
+					bodyIndent := indent + "    "
+					s.emitted[hi] = false
+					s.inProgress[hi] = false
+					slotStart := len(s.labelSlots)
+					bodyTerm := s.emitRegion(header, latch.GetId(), innerCtx, bodyIndent)
+					for si := slotStart; si < len(s.labelSlots); si++ {
+						if s.labelSlots[si].blockID == hid {
+							s.labelSlots = append(s.labelSlots[:si], s.labelSlots[si+1:]...)
+							break
+						}
+					}
+					s.emitted[hi] = true
+					s.inProgress[hi] = true
+					if !bodyTerm {
+						s.emitted[li] = true
+						term, branchExit := s.emitBlockBodyStmts(latch, bodyIndent)
+						if !branchExit && term == ifInst {
+							s.writePhiCopies(bodyIndent, copies)
+							s.inProgress[hi] = false
+							fmt.Fprintf(&s.e.out, "    %s} while (%s);\n", indent, loopCond)
+							exitBlk, _ := s.e.getBlock(exitID)
+							return s.afterLoop(lp, exitBlk, followBlk, stop, outerCtx, indent)
+						}
+					}
+					s.inProgress[hi] = false
 				}
 			}
 		}
@@ -1688,7 +1909,7 @@ func (s *cStructurer) emitIfStructured(block *ssa.BasicBlock, instruction *ssa.I
 	condText := s.e.branchCondition(condition, false)
 	curBlock := block
 	curIf := instruction
-	for steps := 0; !s.megaCFG && steps < 8; steps++ {
+	for steps := 0; steps < 8; steps++ {
 		tb, _ := s.e.getBlock(curIf.True)
 		fb, _ := s.e.getBlock(curIf.False)
 		folded := false
@@ -1988,7 +2209,7 @@ func (s *cStructurer) isLoopEarlyExitTarget(target *ssa.BasicBlock, loopCtx *cLo
 func (s *cStructurer) emitSwitchStructured(block *ssa.BasicBlock, instruction *ssa.Switch, stop int64, loopCtx *cLoopScope, indent string) (*ssa.BasicBlock, bool) {
 	cond, ok := s.e.getValue(instruction.Cond)
 	if !ok || cond == nil {
-		fmt.Fprintf(&s.e.out, "    %sreturn 0;\n", indent)
+		fmt.Fprintf(&s.e.out, "    %sreturn %s;\n", indent, s.e.implicitReturnValue())
 		return nil, true
 	}
 	type switchGroup struct {
@@ -2065,9 +2286,6 @@ func (s *cStructurer) emitSwitchStructured(block *ssa.BasicBlock, instruction *s
 }
 
 func (s *cStructurer) tryEmitEqualityCascadeSwitch(block *ssa.BasicBlock, firstIf *ssa.If, stop int64, loopCtx *cLoopScope, indent string) (*ssa.BasicBlock, bool, bool) {
-	if s.megaCFG {
-		return nil, false, false
-	}
 	scrutinee, firstConst, caseBlk, fallBlk, ok := s.extractEqCondition(firstIf)
 	if !ok || fallBlk == nil {
 		return nil, false, false

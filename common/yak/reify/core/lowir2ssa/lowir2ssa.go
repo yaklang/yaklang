@@ -7,6 +7,7 @@
 package lowir2ssa
 
 import (
+	"container/heap"
 	"context"
 	"encoding/binary"
 	"encoding/hex"
@@ -1344,6 +1345,13 @@ func (c *converter) resetFunctionState() {
 	c.blocks = resetMap(c.blocks)
 	c.blockSlots = c.blockSlots[:0]
 	c.blockOrder = c.blockOrder[:0]
+	clear(c.memoryReadIDs)
+	clear(c.scalarMemReadIDs)
+	if len(c.valueKeyMemo) > 4096 {
+		c.valueKeyMemo = make(map[valueKeyCacheKey]string, 512)
+	} else {
+		clear(c.valueKeyMemo)
+	}
 	c.values.reset()
 	c.defs.reset()
 	clear(c.valueKeyMemo)
@@ -5290,7 +5298,18 @@ func (c *converter) recordStoreFact(operand core.Operand, value ssa.Value, ancho
 		return
 	}
 	places := c.program.ResolvePlaces(address.GetId())
-	funcID, blockID, instOrder := ssa.InstructionCoordinates(anchor)
+	var funcID, blockID, instOrder int64
+	if anchor != nil {
+		funcID, blockID, instOrder = ssa.InstructionCoordinates(anchor)
+	} else {
+		if c.function != nil {
+			funcID = c.function.GetId()
+		}
+		if c.builder != nil && c.builder.CurrentBlock != nil {
+			blockID = c.builder.CurrentBlock.GetId()
+			instOrder = int64(len(c.builder.CurrentBlock.Insts))
+		}
+	}
 	width := ssa.ComputeTypeByteWidth(value.GetType())
 	for _, place := range places {
 		key := c.placeKeyOf(place)
@@ -7639,50 +7658,87 @@ func propagateInterproceduralArity(ir *core.LowIR, pointer int64, funcNameByAddr
 		}
 		allMask := uint32((1 << uint(len(argRegs))) - 1)
 		n := len(fn.Blocks)
+		if n == 0 {
+			continue
+		}
 		blockIndex := make(map[core.BlockID]int, n)
 		for i, b := range fn.Blocks {
 			blockIndex[b.ID] = i
 		}
+		succs := make(map[core.BlockID][]core.BlockID, n)
+		localDef := make([]uint32, n)
+		for i, b := range fn.Blocks {
+			var d uint32
+			for _, inst := range b.Instructions {
+				switch inst.Kind {
+				case core.OpWriteRegister:
+					if len(inst.Operands) == 0 {
+						continue
+					}
+					v := registerViewFor(inst.Operands[0].Name, inst.Operands[0].Type.Bits, fnFacts.Registers)
+					if !v.partial() {
+						if idx, ok := argIdx[v.canonical]; ok {
+							d |= uint32(1) << uint(idx)
+						}
+					}
+				case core.OpCall:
+					d |= allMask
+				case core.OpJump, core.OpBranch, core.OpSwitch:
+					for _, tid := range inst.Targets {
+						succs[b.ID] = append(succs[b.ID], tid)
+					}
+				}
+			}
+			localDef[i] = d
+		}
+		entry := fn.Blocks[0].ID
+		rank := make(map[core.BlockID]int, n)
+		for i, id := range reversePostorder(entry, succs) {
+			rank[id] = i
+		}
+		for i, b := range fn.Blocks {
+			if _, ok := rank[b.ID]; !ok {
+				rank[b.ID] = len(rank) + i
+			}
+		}
 		reachable := make([]bool, n)
 		mustDefIn := make([]uint32, n)
-		reachable[0] = true
 		for i := 1; i < n; i++ {
 			mustDefIn[i] = allMask
 		}
-		for changed := true; changed; {
-			changed = false
-			for i, b := range fn.Blocks {
-				if !reachable[i] {
+		queue := &rpoBlockQueue{rank: rank}
+		heap.Init(queue)
+		heap.Push(queue, entry)
+		inQueue := map[core.BlockID]bool{entry: true}
+		reachable[0] = true
+		for queue.Len() > 0 {
+			bid := heap.Pop(queue).(core.BlockID)
+			inQueue[bid] = false
+			i, ok := blockIndex[bid]
+			if !ok {
+				continue
+			}
+			out := mustDefIn[i] | localDef[i]
+			for _, tid := range succs[bid] {
+				si, ok := blockIndex[tid]
+				if !ok {
 					continue
 				}
-				d := mustDefIn[i]
-				for _, inst := range b.Instructions {
-					switch inst.Kind {
-					case core.OpWriteRegister:
-						if len(inst.Operands) == 0 {
-							continue
-						}
-						v := registerViewFor(inst.Operands[0].Name, inst.Operands[0].Type.Bits, fnFacts.Registers)
-						if !v.partial() {
-							if idx, ok := argIdx[v.canonical]; ok {
-								d |= uint32(1) << uint(idx)
-							}
-						}
-					case core.OpCall:
-						d |= allMask
-					case core.OpJump, core.OpBranch, core.OpSwitch:
-						for _, tid := range inst.Targets {
-							if si, ok := blockIndex[tid]; ok {
-								if !reachable[si] {
-									reachable[si] = true
-									mustDefIn[si] = d
-									changed = true
-								} else if (mustDefIn[si] & d) != mustDefIn[si] {
-									mustDefIn[si] &= d
-									changed = true
-								}
-							}
-						}
+				if !reachable[si] {
+					reachable[si] = true
+					mustDefIn[si] = out
+					if !inQueue[tid] {
+						inQueue[tid] = true
+						heap.Push(queue, tid)
+					}
+					continue
+				}
+				next := mustDefIn[si] & out
+				if next != mustDefIn[si] {
+					mustDefIn[si] = next
+					if !inQueue[tid] {
+						inQueue[tid] = true
+						heap.Push(queue, tid)
 					}
 				}
 			}
@@ -7771,40 +7827,85 @@ func propagateInterproceduralArity(ir *core.LowIR, pointer int64, funcNameByAddr
 		}
 	}
 
-	// Phase 2: transitive pass-through fixed point along direct/tail call sites.
-	for iter := 0; iter < len(fnInfos)+1; iter++ {
-		changed := false
-		for _, info := range fnInfos {
-			for _, site := range info.directCalls {
-				calleeArity := 0
-				if site.calleeName != "" {
-					if ia := internalArity[site.calleeName]; ia > calleeArity {
-						calleeArity = ia
-					}
-				}
-				if site.altCallee != "" {
-					if ia := internalArity[site.altCallee]; ia > calleeArity {
-						calleeArity = ia
-					}
-				}
-				if calleeArity > info.argCount {
-					calleeArity = info.argCount
-				}
-				if calleeArity == 0 {
-					continue
-				}
-				forwarded := uint32((1<<uint(calleeArity))-1) & site.liveMask
-				if forwarded == 0 {
-					continue
-				}
-				arity := 32 - bits.LeadingZeros32(forwarded)
-				if bumpArity(info.name, info.altName, arity) {
-					changed = true
+	if len(fnInfos) == 0 {
+		return
+	}
+	// Phase 2: transitive pass-through arity propagation over the reverse
+	// call graph. Each caller is reevaluated only when a callee arity grows.
+	type arityEdge struct {
+		from int
+		site directCallSite
+	}
+	dependents := make(map[string][]arityEdge)
+	for idx := range fnInfos {
+		info := &fnInfos[idx]
+		for _, site := range info.directCalls {
+			if site.calleeName != "" {
+				dependents[site.calleeName] = append(dependents[site.calleeName], arityEdge{from: idx, site: site})
+			}
+			if site.altCallee != "" && site.altCallee != site.calleeName {
+				dependents[site.altCallee] = append(dependents[site.altCallee], arityEdge{from: idx, site: site})
+			}
+		}
+	}
+	queue := make([]int, 0, len(fnInfos))
+	inQueue := make([]bool, len(fnInfos))
+	for i := range fnInfos {
+		queue = append(queue, i)
+		inQueue[i] = true
+	}
+	enqueueDependents := func(name, altName string) {
+		add := func(key string) {
+			if key == "" {
+				return
+			}
+			for _, edge := range dependents[key] {
+				if !inQueue[edge.from] {
+					inQueue[edge.from] = true
+					queue = append(queue, edge.from)
 				}
 			}
 		}
-		if !changed {
-			break
+		add(name)
+		if altName != "" && altName != name {
+			add(altName)
+		}
+	}
+	for len(queue) > 0 {
+		idx := queue[0]
+		queue = queue[1:]
+		inQueue[idx] = false
+		info := &fnInfos[idx]
+		best := 0
+		for _, site := range info.directCalls {
+			calleeArity := 0
+			if site.calleeName != "" {
+				if ia := internalArity[site.calleeName]; ia > calleeArity {
+					calleeArity = ia
+				}
+			}
+			if site.altCallee != "" {
+				if ia := internalArity[site.altCallee]; ia > calleeArity {
+					calleeArity = ia
+				}
+			}
+			if calleeArity > info.argCount {
+				calleeArity = info.argCount
+			}
+			if calleeArity == 0 {
+				continue
+			}
+			forwarded := uint32((1<<uint(calleeArity))-1) & site.liveMask
+			if forwarded == 0 {
+				continue
+			}
+			arity := 32 - bits.LeadingZeros32(forwarded)
+			if arity > best {
+				best = arity
+			}
+		}
+		if best > 0 && bumpArity(info.name, info.altName, best) {
+			enqueueDependents(info.name, info.altName)
 		}
 	}
 }

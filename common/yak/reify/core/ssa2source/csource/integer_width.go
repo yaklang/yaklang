@@ -206,7 +206,7 @@ func (e *ssaEmitter) zeroExtendedText(value ssa.Value, text string) (string, boo
 	// Reuse it only when every live reader discards the high bits, so a
 	// register join can share its name without dropping a truncation.
 	if effect := e.loadResults[base.GetId()]; effect != nil && effect.Width != 0 && !effect.Signed &&
-		int64(effect.Width) < t.Bits && !e.inlineLoads[base.GetId()] && inner == e.valueName(base.GetId()) &&
+		int64(effect.Width) < t.Bits && (e.inlineLoads[base.GetId()] || inner == e.valueName(base.GetId())) &&
 		sameCType(e.exprCType(base), unsignedType(8)) && e.onlyLowBitsRead(cast.GetId(), t.Bits) {
 		return inner, true
 	}

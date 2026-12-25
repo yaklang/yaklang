@@ -383,40 +383,304 @@ func (b *pIntervalBucket) forEach(stats *memPerfStats, visit func(ivItem)) {
 	}
 }
 
+// Persistent treaps keyed by bucket or unindexed slot key. Snapshot updates
+// path-copy O(log B) nodes instead of cloning the whole bucket map per store.
+type pBucketNode struct {
+	key    memBucketKey
+	bucket *pIntervalBucket
+	prio   uint64
+	left   *pBucketNode
+	right  *pBucketNode
+}
+
+type pUnidxNode struct {
+	key   string
+	item  ivItem
+	prio  uint64
+	left  *pUnidxNode
+	right *pUnidxNode
+}
+
+func mixPriority(v uint64) uint64 {
+	v += 0x9e3779b97f4a7c15
+	v = (v ^ (v >> 30)) * 0xbf58476d1ce4e5b9
+	v = (v ^ (v >> 27)) * 0x94d049bb133111eb
+	return v ^ (v >> 31)
+}
+
+func bucketPriority(k memBucketKey) uint64 {
+	h := uint64(1469598103934665603)
+	for i := 0; i < len(k.objectID); i++ {
+		h ^= uint64(k.objectID[i])
+		h *= 1099511628211
+	}
+	h ^= uint64(k.space)
+	h *= 1099511628211
+	h ^= uint64(k.baseVersion)
+	return mixPriority(h)
+}
+
+func stringPriority(k string) uint64 {
+	h := uint64(1469598103934665603)
+	for i := 0; i < len(k); i++ {
+		h ^= uint64(k[i])
+		h *= 1099511628211
+	}
+	return mixPriority(h)
+}
+
+func compareBucketKey(a, b memBucketKey) int {
+	if a.space != b.space {
+		if a.space < b.space {
+			return -1
+		}
+		return 1
+	}
+	if a.objectID != b.objectID {
+		if a.objectID < b.objectID {
+			return -1
+		}
+		return 1
+	}
+	if a.baseVersion < b.baseVersion {
+		return -1
+	}
+	if a.baseVersion > b.baseVersion {
+		return 1
+	}
+	return 0
+}
+
+func newBucketNode(key memBucketKey, b *pIntervalBucket, l, r *pBucketNode) *pBucketNode {
+	return &pBucketNode{key: key, bucket: b, prio: bucketPriority(key), left: l, right: r}
+}
+
+func bucketSplit(n *pBucketNode, key memBucketKey) (l, r *pBucketNode) {
+	if n == nil {
+		return nil, nil
+	}
+	if compareBucketKey(n.key, key) < 0 {
+		nl, nr := bucketSplit(n.right, key)
+		return newBucketNode(n.key, n.bucket, n.left, nl), nr
+	}
+	nl, nr := bucketSplit(n.left, key)
+	return nl, newBucketNode(n.key, n.bucket, nr, n.right)
+}
+
+func bucketMerge(a, b *pBucketNode) *pBucketNode {
+	if a == nil {
+		return b
+	}
+	if b == nil {
+		return a
+	}
+	if a.prio >= b.prio {
+		return newBucketNode(a.key, a.bucket, a.left, bucketMerge(a.right, b))
+	}
+	return newBucketNode(b.key, b.bucket, bucketMerge(a, b.left), b.right)
+}
+
+func bucketSet(n *pBucketNode, key memBucketKey, b *pIntervalBucket) *pBucketNode {
+	if b == nil {
+		return bucketDelete(n, key)
+	}
+	prio := bucketPriority(key)
+	if n == nil {
+		return &pBucketNode{key: key, bucket: b, prio: prio}
+	}
+	cmp := compareBucketKey(key, n.key)
+	if cmp == 0 {
+		return &pBucketNode{key: key, bucket: b, prio: n.prio, left: n.left, right: n.right}
+	}
+	if prio > n.prio {
+		l, r := bucketSplit(n, key)
+		return &pBucketNode{key: key, bucket: b, prio: prio, left: l, right: r}
+	}
+	if cmp < 0 {
+		nl := bucketSet(n.left, key, b)
+		if nl == n.left {
+			return n
+		}
+		return &pBucketNode{key: n.key, bucket: n.bucket, prio: n.prio, left: nl, right: n.right}
+	}
+	nr := bucketSet(n.right, key, b)
+	if nr == n.right {
+		return n
+	}
+	return &pBucketNode{key: n.key, bucket: n.bucket, prio: n.prio, left: n.left, right: nr}
+}
+
+func bucketDelete(n *pBucketNode, key memBucketKey) *pBucketNode {
+	if n == nil {
+		return nil
+	}
+	cmp := compareBucketKey(key, n.key)
+	if cmp == 0 {
+		return bucketMerge(n.left, n.right)
+	}
+	if cmp < 0 {
+		nl := bucketDelete(n.left, key)
+		if nl == n.left {
+			return n
+		}
+		if nl == nil && n.right == nil {
+			return nil
+		}
+		return &pBucketNode{key: n.key, bucket: n.bucket, prio: n.prio, left: nl, right: n.right}
+	}
+	nr := bucketDelete(n.right, key)
+	if nr == n.right {
+		return n
+	}
+	if nr == nil && n.left == nil {
+		return nil
+	}
+	return &pBucketNode{key: n.key, bucket: n.bucket, prio: n.prio, left: n.left, right: nr}
+}
+
+func bucketGet(n *pBucketNode, key memBucketKey) *pIntervalBucket {
+	for n != nil {
+		cmp := compareBucketKey(key, n.key)
+		if cmp == 0 {
+			return n.bucket
+		}
+		if cmp < 0 {
+			n = n.left
+		} else {
+			n = n.right
+		}
+	}
+	return nil
+}
+
+func bucketForEachNode(n *pBucketNode, visit func(memBucketKey, *pIntervalBucket)) {
+	if n == nil {
+		return
+	}
+	bucketForEachNode(n.left, visit)
+	visit(n.key, n.bucket)
+	bucketForEachNode(n.right, visit)
+}
+
+func newUnidxNode(key string, item ivItem, l, r *pUnidxNode) *pUnidxNode {
+	return &pUnidxNode{key: key, item: item, prio: stringPriority(key), left: l, right: r}
+}
+
+func unidxSplit(n *pUnidxNode, key string) (l, r *pUnidxNode) {
+	if n == nil {
+		return nil, nil
+	}
+	if n.key < key {
+		nl, nr := unidxSplit(n.right, key)
+		return newUnidxNode(n.key, n.item, n.left, nl), nr
+	}
+	nl, nr := unidxSplit(n.left, key)
+	return nl, newUnidxNode(n.key, n.item, nr, n.right)
+}
+
+func unidxMerge(a, b *pUnidxNode) *pUnidxNode {
+	if a == nil {
+		return b
+	}
+	if b == nil {
+		return a
+	}
+	if a.prio >= b.prio {
+		return newUnidxNode(a.key, a.item, a.left, unidxMerge(a.right, b))
+	}
+	return newUnidxNode(b.key, b.item, unidxMerge(a, b.left), b.right)
+}
+
+func unidxSet(n *pUnidxNode, key string, item ivItem) *pUnidxNode {
+	prio := stringPriority(key)
+	if n == nil {
+		return &pUnidxNode{key: key, item: item, prio: prio}
+	}
+	if key == n.key {
+		return &pUnidxNode{key: key, item: item, prio: n.prio, left: n.left, right: n.right}
+	}
+	if prio > n.prio {
+		l, r := unidxSplit(n, key)
+		return &pUnidxNode{key: key, item: item, prio: prio, left: l, right: r}
+	}
+	if key < n.key {
+		nl := unidxSet(n.left, key, item)
+		if nl == n.left {
+			return n
+		}
+		return &pUnidxNode{key: n.key, item: n.item, prio: n.prio, left: nl, right: n.right}
+	}
+	nr := unidxSet(n.right, key, item)
+	if nr == n.right {
+		return n
+	}
+	return &pUnidxNode{key: n.key, item: n.item, prio: n.prio, left: n.left, right: nr}
+}
+
+func unidxDelete(n *pUnidxNode, key string) *pUnidxNode {
+	if n == nil {
+		return nil
+	}
+	if key == n.key {
+		return unidxMerge(n.left, n.right)
+	}
+	if key < n.key {
+		nl := unidxDelete(n.left, key)
+		if nl == n.left {
+			return n
+		}
+		if nl == nil && n.right == nil {
+			return nil
+		}
+		return &pUnidxNode{key: n.key, item: n.item, prio: n.prio, left: nl, right: n.right}
+	}
+	nr := unidxDelete(n.right, key)
+	if nr == n.right {
+		return n
+	}
+	if nr == nil && n.left == nil {
+		return nil
+	}
+	return &pUnidxNode{key: n.key, item: n.item, prio: n.prio, left: n.left, right: nr}
+}
+
+func unidxForEachNode(n *pUnidxNode, visit func(ivItem)) {
+	if n == nil {
+		return
+	}
+	unidxForEachNode(n.left, visit)
+	visit(n.item)
+	unidxForEachNode(n.right, visit)
+}
+
 // pPartitionIndex indexes all valid slots in one address-space partition
 // (frame, constant, or other). Buckets with distinct (objectID, baseVersion)
 // within the same space conservatively MayAlias each other per addrIntervalsAlias.
 type pPartitionIndex struct {
-	buckets   map[memBucketKey]*pIntervalBucket
-	unindexed map[string]ivItem
+	buckets   *pBucketNode
+	unindexed *pUnidxNode
 }
 
 func (pi *pPartitionIndex) insert(desc addrDesc, regID int, slotKey string, stats *memPerfStats) *pPartitionIndex {
 	bk, start, last, ok := intervalKeyOf(desc)
-	var nextBuckets map[memBucketKey]*pIntervalBucket
-	var nextUnidx map[string]ivItem
+	var nextBuckets *pBucketNode
+	var nextUnidx *pUnidxNode
 	if pi != nil {
 		nextBuckets = pi.buckets
 		nextUnidx = pi.unindexed
 	}
 	if !ok {
-		m := make(map[string]ivItem, len(nextUnidx)+1)
-		for k, v := range nextUnidx {
-			m[k] = v
-		}
 		uk := slotKey
 		if uk == "" {
 			uk = canonicalRegionKey(desc)
 		}
-		m[uk] = ivItem{regID: regID, slotKey: slotKey}
-		return &pPartitionIndex{buckets: nextBuckets, unindexed: m}
+		item := ivItem{regID: regID, slotKey: slotKey}
+		nextUnidx = unidxSet(nextUnidx, uk, item)
+		return &pPartitionIndex{buckets: nextBuckets, unindexed: nextUnidx}
 	}
-	nb := make(map[memBucketKey]*pIntervalBucket, len(nextBuckets)+1)
-	for k, v := range nextBuckets {
-		nb[k] = v
-	}
-	nb[bk] = nb[bk].insert(ivItem{start: start, last: last, regID: regID, slotKey: slotKey}, stats)
-	return &pPartitionIndex{buckets: nb, unindexed: nextUnidx}
+	old := bucketGet(nextBuckets, bk)
+	nextBuckets = bucketSet(nextBuckets, bk, old.insert(ivItem{start: start, last: last, regID: regID, slotKey: slotKey}, stats))
+	return &pPartitionIndex{buckets: nextBuckets, unindexed: nextUnidx}
 }
 
 func (pi *pPartitionIndex) delete(desc addrDesc, regID int, slotKey string, stats *memPerfStats) *pPartitionIndex {
@@ -425,28 +689,23 @@ func (pi *pPartitionIndex) delete(desc addrDesc, regID int, slotKey string, stat
 	}
 	bk, start, last, ok := intervalKeyOf(desc)
 	if !ok {
-		if len(pi.unindexed) == 0 {
+		if pi.unindexed == nil {
 			return pi
 		}
 		uk := slotKey
 		if uk == "" {
 			uk = canonicalRegionKey(desc)
 		}
-		if _, exists := pi.unindexed[uk]; !exists {
+		nu := unidxDelete(pi.unindexed, uk)
+		if nu == pi.unindexed {
 			return pi
 		}
-		m := make(map[string]ivItem, len(pi.unindexed)-1)
-		for k, v := range pi.unindexed {
-			if k != uk {
-				m[k] = v
-			}
-		}
-		if len(m) == 0 && len(pi.buckets) == 0 {
+		if nu == nil && pi.buckets == nil {
 			return nil
 		}
-		return &pPartitionIndex{buckets: pi.buckets, unindexed: m}
+		return &pPartitionIndex{buckets: pi.buckets, unindexed: nu}
 	}
-	oldB := pi.buckets[bk]
+	oldB := bucketGet(pi.buckets, bk)
 	if oldB == nil {
 		return pi
 	}
@@ -454,16 +713,8 @@ func (pi *pPartitionIndex) delete(desc addrDesc, regID int, slotKey string, stat
 	if newB == oldB {
 		return pi
 	}
-	nb := make(map[memBucketKey]*pIntervalBucket, len(pi.buckets))
-	for k, v := range pi.buckets {
-		if k != bk {
-			nb[k] = v
-		}
-	}
-	if newB != nil {
-		nb[bk] = newB
-	}
-	if len(nb) == 0 && len(pi.unindexed) == 0 {
+	nb := bucketSet(pi.buckets, bk, newB)
+	if nb == nil && pi.unindexed == nil {
 		return nil
 	}
 	return &pPartitionIndex{buckets: nb, unindexed: pi.unindexed}
@@ -473,28 +724,28 @@ func (pi *pPartitionIndex) queryMayOverlap(desc addrDesc, stats *memPerfStats, v
 	if pi == nil {
 		return
 	}
-	for _, it := range pi.unindexed {
+	unidxForEachNode(pi.unindexed, func(it ivItem) {
 		if stats != nil {
 			stats.IndexNodeVisits++
 			stats.ActualOverlaps++
 		}
 		visit(it)
-	}
+	})
 	bk, qStart, qLast, ok := intervalKeyOf(desc)
 	if !ok {
-		for _, b := range pi.buckets {
+		bucketForEachNode(pi.buckets, func(_ memBucketKey, b *pIntervalBucket) {
 			b.forEach(stats, visit)
-		}
+		})
 		return
 	}
-	for obk, b := range pi.buckets {
+	bucketForEachNode(pi.buckets, func(obk memBucketKey, b *pIntervalBucket) {
 		if obk == bk {
 			b.queryOverlap(qStart, qLast, stats, visit)
 		} else {
 			// Distinct objectID or baseVersion in the same space conservatively MayAlias.
 			b.forEach(stats, visit)
 		}
-	}
+	})
 }
 
 // ---------------------------------------------------------------------------
@@ -903,6 +1154,45 @@ func regForEach(n *pRegNode, visit func(int, memRegState)) {
 
 // equalPRegMap checks exact semantic equality between two persistent dataflow
 // maps, short-circuiting immediately when both share the same root pointer.
+type regCursor struct {
+	stack   [256]*pRegNode
+	n       int
+	cur     *pRegNode
+	def     memLatKind
+	started bool
+}
+
+func (c *regCursor) pushLeft(n *pRegNode) {
+	for n != nil && c.n < len(c.stack) {
+		c.stack[c.n] = n
+		c.n++
+		n = n.left
+	}
+}
+
+func (c *regCursor) next(root *pRegNode) (int, memRegState, bool) {
+	if !c.started {
+		c.started = true
+		c.pushLeft(root)
+	}
+	for c.n > 0 {
+		c.n--
+		n := c.stack[c.n]
+		c.cur = n.right
+		if !(n.state.Kind != c.def || n.state.Kind == memLatKnown) {
+			if c.cur != nil {
+				c.pushLeft(c.cur)
+			}
+			continue
+		}
+		if c.cur != nil {
+			c.pushLeft(c.cur)
+		}
+		return n.regID, n.state, true
+	}
+	return 0, memRegState{}, false
+}
+
 func equalPRegMap(a, b pRegMap) bool {
 	if a.defaultKind == b.defaultKind && a.root == b.root {
 		return true
@@ -927,31 +1217,19 @@ func equalPRegMap(a, b pRegMap) bool {
 		return true
 	}
 	// Structurally different AVL shapes can still represent the same key->state map.
-	// Compare ordered entries linearly.
-	type kv struct {
-		id int
-		st memRegState
-	}
-	var ea, eb []kv
-	regForEach(a.root, func(id int, st memRegState) {
-		if st.Kind != a.defaultKind || st.Kind == memLatKnown {
-			ea = append(ea, kv{id, st})
+	// Compare ordered entries with stack cursors and no slice allocations.
+	var sa, sb regCursor
+	sa.def, sb.def = a.defaultKind, b.defaultKind
+	for {
+		ida, sta, oka := sa.next(a.root)
+		idb, stb, okb := sb.next(b.root)
+		if !oka || !okb {
+			return oka == okb
 		}
-	})
-	regForEach(b.root, func(id int, st memRegState) {
-		if st.Kind != b.defaultKind || st.Kind == memLatKnown {
-			eb = append(eb, kv{id, st})
-		}
-	})
-	if len(ea) != len(eb) {
-		return false
-	}
-	for i := range ea {
-		if ea[i].id != eb[i].id || !equalMemRegState(ea[i].st, eb[i].st) {
+		if ida != idb || !equalMemRegState(sta, stb) {
 			return false
 		}
 	}
-	return true
 }
 
 // meetPRegMap computes the exact lattice meet of two persistent dataflow maps.
