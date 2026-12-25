@@ -24,6 +24,7 @@ type tuExpandCtx struct {
 	tu           *tuProcessor
 	env          *MacroEnvironment
 	cond         *ConditionalStack
+	flags        buildFlags
 	localTables  MacroTables
 	expandEnv    *macroEnv
 	commentState *macroScanState
@@ -97,6 +98,10 @@ func (ctx *tuExpandCtx) expandSource(lines []string, filePath string) []string {
 	ctx.fromPath = normalizeSlash(filePath)
 	defer func() { ctx.fromPath = prevFrom }()
 
+	var plan statementPlan
+	if ctx.collectOnly == 0 {
+		plan = planStatementConditions(lines)
+	}
 	var outLines []string
 	for i, line := range lines {
 		if ctx.expandEnv.err != nil {
@@ -109,6 +114,13 @@ func (ctx *tuExpandCtx) expandSource(lines []string, filePath string) []string {
 			advanceMacroScanState(line, ctx.commentState)
 			outLines = append(outLines, line)
 			continue
+		}
+		if replacement, ok := plan.rewrite(i, ctx.cond, &ctx.flags); ok {
+			outLines = append(outLines, replacement)
+			continue
+		}
+		if skip := plan.typePrefix(i, line); skip > 0 {
+			line = strings.Repeat(" ", skip) + line[skip:]
 		}
 		if handleCondDirective(ctx.cond, line) {
 			continue
@@ -138,15 +150,7 @@ func (ctx *tuExpandCtx) expandSource(lines []string, filePath string) []string {
 		}
 		switch directive {
 		case "define":
-			// Missing build configuration sometimes has a #error followed
-			// by a placeholder definition. Keep the identifier symbolic in
-			// expressions while preserving #ifdef and the original #error.
-			if i >= 2 && DirectiveName(lines[i-1]) == "error" && DirectiveName(lines[i-2]) == "ifndef" {
-				name := strings.TrimSpace(DirectiveRest(line))
-				if name != "" && ppFirstIdent(name) == name && strings.TrimSpace(DirectiveRest(lines[i-2])) == name {
-					line = "#define " + name + " " + name
-				}
-			}
+			line = ctx.flags.define(ctx.cond, lines, i, line)
 			if applyDefineLineIncremental(line, &ctx.localTables, ctx.expandEnv) {
 				continue
 			}
@@ -156,6 +160,7 @@ func (ctx *tuExpandCtx) expandSource(lines []string, filePath string) []string {
 			outLines = append(outLines, line)
 		case "undef":
 			if macro := ppFirstIdent(DirectiveRest(line)); macro != "" {
+				ctx.flags.undef(macro)
 				delete(ctx.tu.defs, macro)
 				undefineMacroIncremental(macro, &ctx.localTables, ctx.expandEnv)
 			}

@@ -32,7 +32,7 @@ func expandLogicalSource(src string, defines map[string]string) (string, SourceM
 }
 
 func expandLogicalSourceWithPredefined(src string, defines map[string]string, predefined []string) (string, SourceMap, error) {
-	if (len(predefined) == 0) && (!strings.Contains(src, "#") || !strings.Contains(src, "define")) {
+	if len(predefined) == 0 && (!strings.Contains(src, "#") || (!strings.Contains(src, "define") && !strings.Contains(src, "ifndef"))) {
 		return MaskInactiveLines(src, defines), nil, nil
 	}
 	x := &sourceExpansion{src: src}

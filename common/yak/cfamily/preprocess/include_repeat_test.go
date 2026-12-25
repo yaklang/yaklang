@@ -43,7 +43,16 @@ int missing;
 const char *paths[] = { SDK_PATH, EMPTY MARKER "fallback" };
 #ifdef OFF
 int inactive;
-#endif`
+#endif
+int fallback(void) {
+    int result = 0;
+#ifdef MARKER
+    result = 1;
+#else
+    result = 2;
+#endif
+    return result;
+}`
 	for _, configured := range []bool{false, true} {
 		input := src
 		if configured {
@@ -56,6 +65,9 @@ int inactive;
 		require.NotContains(t, out, "int inactive")
 		require.NotContains(t, out, "EMPTY")
 		require.NotContains(t, out, "MARKER")
+		require.Contains(t, out, "if (!__yak_defined_OTHER) {")
+		require.Contains(t, out, "result = 1;")
+		require.Contains(t, out, "result = 2;")
 		if configured {
 			require.Contains(t, out, `{ "configured",`)
 			require.NotContains(t, out, "SDK_PATH is required")
