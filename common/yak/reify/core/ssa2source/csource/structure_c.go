@@ -101,6 +101,8 @@ func (s *cStructurer) resetEmission() {
 	clear(s.inProgress)
 	clear(s.usedLabels)
 	s.labelSlots = s.labelSlots[:0]
+	s.cloneBudget = 1024
+	s.tailCopyBudget = 128
 }
 
 func (s *cStructurer) emitFunction() {
@@ -1257,6 +1259,15 @@ type cloneTailEntry struct {
 	copies []phiCopy
 }
 
+func (s *cStructurer) blockInAnyLoop(idx int) bool {
+	for _, lp := range s.loopList {
+		if lp.blocks.contains(idx) {
+			return true
+		}
+	}
+	return false
+}
+
 // planCloneTail builds a short forward linear chain starting at to that ends
 // at a return, the current loop header/follow block, or stop. Cloning such a
 // chain at an edge removes the goto and the intermediate jumps; the caller's
@@ -1300,7 +1311,16 @@ func (s *cStructurer) planCloneTail(from, to *ssa.BasicBlock, stop int64, loopCt
 				if pi == s.rpoIdx[from.GetId()] {
 					continue
 				}
-				if loopCtx == nil || !inLoopScope(loopCtx, pi) || s.inProgress[pi] {
+				if loopCtx == nil {
+					// A top-level clone must not duplicate a block that a loop
+					// body also reaches; that shared exit has to stay outside
+					// the loop as a single label target.
+					if s.blockInAnyLoop(ci) || s.blockInAnyLoop(pi) {
+						return nil, 0, false
+					}
+					continue
+				}
+				if !inLoopScope(loopCtx, pi) || s.inProgress[pi] {
 					return nil, 0, false
 				}
 			}
