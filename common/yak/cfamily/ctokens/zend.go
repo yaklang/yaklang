@@ -1,4 +1,4 @@
-package c2ssa
+package ctokens
 
 import (
 	"strings"
@@ -6,6 +6,22 @@ import (
 	"github.com/yaklang/antlr/v4"
 	cparser "github.com/yaklang/yaklang/common/yak/antlr4c/parser"
 )
+
+const (
+	zendBeginArgs = "ZEND_BEGIN_ARG_"
+	zendEndArgs   = "ZEND_END_ARG_INFO"
+	zendEndTable  = "ZEND_FE_END"
+)
+
+var zendEntries = map[string]bool{
+	"ZEND_FE": true, "ZEND_ME": true,
+	"ZEND_FENTRY": true, "ZEND_RAW_FENTRY": true,
+	"ZEND_NAMED_FE": true, "ZEND_NAMED_ME": true,
+}
+
+func hasZendMacros(src string) bool {
+	return strings.Contains(src, zendEndTable) || strings.Contains(src, zendEndArgs)
+}
 
 // An extension may be scanned without Zend/zend_API.h. Its arginfo
 // declarations supply their own semicolon and its function table entries
@@ -38,16 +54,13 @@ func (s *zendMacroTokens) NextToken() antlr.Token {
 	case cparser.CLexerIdentifier:
 		if s.depth == 0 {
 			name := t.GetText()
-			if strings.HasPrefix(name, "ZEND_BEGIN_ARG_") {
+			if strings.HasPrefix(name, zendBeginArgs) {
 				s.args = true
-			} else if s.args && name == "ZEND_END_ARG_INFO" {
+			} else if s.args && name == zendEndArgs {
 				s.args = false
 				s.separator = cparser.CLexerSemi
-			} else if s.table && (s.previous == cparser.CLexerLeftBrace || s.previous == cparser.CLexerComma) {
-				switch name {
-				case "ZEND_FE", "ZEND_ME", "ZEND_FENTRY", "ZEND_RAW_FENTRY", "ZEND_NAMED_FE", "ZEND_NAMED_ME":
-					s.separator = cparser.CLexerComma
-				}
+			} else if s.table && (s.previous == cparser.CLexerLeftBrace || s.previous == cparser.CLexerComma) && zendEntries[name] {
+				s.separator = cparser.CLexerComma
 			}
 		}
 	case cparser.CLexerLeftParen:

@@ -1,9 +1,7 @@
 package c2ssa
 
 import (
-	"github.com/yaklang/yaklang/common/yak/cfamily"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	"github.com/yaklang/antlr/v4"
@@ -13,6 +11,8 @@ import (
 	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/yak/antlr4util"
 	"github.com/yaklang/yaklang/common/yak/antlr4util/seeddfa"
+	"github.com/yaklang/yaklang/common/yak/cfamily"
+	"github.com/yaklang/yaklang/common/yak/cfamily/ctokens"
 	"github.com/yaklang/yaklang/common/yak/cfamily/preprocess"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
@@ -199,50 +199,16 @@ func Frontend(src string, cache *ssa.AntlrCache) (*cparser.CompilationUnitContex
 		return nil, err
 	}
 	tree, err := parseC(src, cache, positions.Decorate(nil))
-	// These header macros can also be legal identifiers. Retry with the
-	// standard spellings only if the unmodified translation unit failed.
 	if err == nil {
 		return tree, nil
 	}
-	standard := strings.Contains(src, "alignas") || strings.Contains(src, "alignof") || strings.Contains(src, "complex")
-	zend := strings.Contains(src, "ZEND_FE_END") || strings.Contains(src, "ZEND_END_ARG_INFO")
-	if standard || zend {
-		if fixed, retryErr := parseC(src, cache, positions.Decorate(func(s antlr.TokenSource) antlr.TokenSource {
-			if standard {
-				s = standardMacroTokens{s}
-			}
-			if zend {
-				s = &zendMacroTokens{TokenSource: s}
-			}
-			return s
-		})); retryErr == nil {
+	// A header macro name can also be an ordinary identifier.
+	if recoverTokens := ctokens.Recovery(src); recoverTokens != nil {
+		if fixed, retryErr := parseC(src, cache, positions.Decorate(recoverTokens)); retryErr == nil {
 			return fixed, nil
 		}
 	}
 	return tree, err
-}
-
-// When <stdalign.h> or <complex.h> was unavailable, reclassify identifier
-// tokens alone. Keep source spelling, offsets, comments and strings intact.
-type standardMacroTokens struct{ antlr.TokenSource }
-
-func (s standardMacroTokens) NextToken() antlr.Token {
-	t := s.TokenSource.NextToken()
-	if t.GetTokenType() != cparser.CLexerIdentifier || t.GetStop()-t.GetStart()+1 != len("alignas") {
-		return t
-	}
-	var kind int
-	switch t.GetText() {
-	case "alignas":
-		kind = cparser.CLexerAlignas
-	case "alignof":
-		kind = cparser.CLexerAlignof
-	case "complex":
-		kind = cparser.CLexerComplex
-	default:
-		return t
-	}
-	return s.GetTokenFactory().Create(t.GetSource(), kind, t.GetText(), t.GetChannel(), t.GetStart(), t.GetStop(), t.GetLine(), t.GetColumn())
 }
 
 func parseC(src string, cache *ssa.AntlrCache, decorate func(antlr.TokenSource) antlr.TokenSource) (*cparser.CompilationUnitContext, error) {
