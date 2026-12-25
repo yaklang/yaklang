@@ -184,9 +184,9 @@ func (t *Tool) InvokeWithParams(params map[string]any, opts ...ToolInvokeOptions
 	if err := schema.AIToolDeprecationError(t.Name); err != nil {
 		return &ToolResult{Name: t.Name, Success: false, Error: err.Error()}, err
 	}
-	// Temporarily remove runtime_id (injected by ToolCaller.invoke) before validation,
-	// since it's not part of the tool's declared schema.
+	// Only the engine's internal runtime_id is exempt from schema validation.
 	runtimeID, hasRuntimeID := params["runtime_id"]
+	hasRuntimeID = hasRuntimeID && t.BridgeMCPClient == nil && !t.MCPPendingStub
 	if hasRuntimeID {
 		delete(params, "runtime_id")
 	}

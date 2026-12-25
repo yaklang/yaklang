@@ -14,6 +14,7 @@ import (
 )
 
 var instruction = promptloader.MustLoad("ai/aid/aireact/reactloops/loop_default/prompts/instruction.txt")
+var mcpOnlyInstruction = promptloader.MustLoad("ai/aid/aireact/reactloops/loop_default/prompts/mcp_only.txt")
 
 var outputExample = promptloader.MustLoad("ai/aid/aireact/reactloops/loop_default/prompts/output_example.txt")
 
@@ -95,7 +96,7 @@ func NewLoop(name string, r aicommon.AIInvokeRuntime, opts ...reactloops.ReActLo
 		reactloops.WithInitTask(buildInitTask(r)),
 		reactloops.WithAllowUserInteract(r.GetConfig().GetAllowUserInteraction()),
 		reactloops.WithMaxIterations(resolveMaxIterations(r.GetConfig())),
-		reactloops.WithPersistentInstruction(instruction),
+		reactloops.WithScopedMCPInstruction(instruction, mcpOnlyInstruction),
 		reactloops.WithOutputExample(outputExample),
 		buildDefaultReactiveDataBuilder(),
 		reactloops.WithOnPostIteraction(func(loop *reactloops.ReActLoop, iteration int, task aicommon.AIStatefulTask, isDone bool, reason any, operator *reactloops.OnPostIterationOperator) {

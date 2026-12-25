@@ -1,6 +1,10 @@
 package aicommon
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
+)
 
 type clarificationBudget struct {
 	taskID      string
@@ -15,7 +19,7 @@ func (c *Config) SetClarificationPolicy(policy func() (allowed, blocking bool, l
 	c.clarificationMu.Unlock()
 }
 
-func (c *Config) clarificationPolicyValues() (bool, bool, int64) {
+func (c *Config) clarificationPolicyValues(replyToTool bool) (bool, bool, int64) {
 	c.clarificationMu.Lock()
 	if c.m != nil {
 		c.m.Lock()
@@ -26,7 +30,9 @@ func (c *Config) clarificationPolicyValues() (bool, bool, int64) {
 	if c.m != nil {
 		c.m.Unlock()
 	}
-	if limit <= 0 {
+	// Tools may require multiple independent confirmations in a single task.
+	// Keep the model budget separate and respect explicit and role limits.
+	if limit <= 0 || (replyToTool && !explicit && limit == 1) {
 		limit = 3
 	}
 	if policy != nil {
@@ -40,7 +46,7 @@ func (c *Config) clarificationPolicyValues() (bool, bool, int64) {
 }
 
 func (c *Config) ClarificationUsage(taskID string) (count, limit int64) {
-	_, _, limit = c.clarificationPolicyValues()
+	_, _, limit = c.clarificationPolicyValues(false)
 	c.clarificationMu.Lock()
 	defer c.clarificationMu.Unlock()
 	return c.clarificationCounts[clarificationBudget{taskID: taskID}], limit
@@ -54,6 +60,9 @@ func (c *Config) checkClarificationLocked(budget clarificationBudget, blocking, 
 		return fmt.Errorf("blocking clarification is disabled here; use ask_for_clarification_async and continue independent work")
 	}
 	if c.clarificationCounts[budget] >= limit {
+		if budget.replyToTool {
+			return fmt.Errorf("%w (%d requests per task)", mcp.ErrElicitationLimit, limit)
+		}
 		return fmt.Errorf("user clarification limit (%d calls per task, shared by synchronous and asynchronous questions) reached", limit)
 	}
 	return nil
@@ -64,7 +73,7 @@ func (c *Config) CheckClarificationAllowed(taskID string, blocking bool) error {
 }
 
 func (c *Config) checkClarificationAllowed(budget clarificationBudget, blocking bool) error {
-	allowed, canBlock, limit := c.clarificationPolicyValues()
+	allowed, canBlock, limit := c.clarificationPolicyValues(budget.replyToTool)
 	c.clarificationMu.Lock()
 	defer c.clarificationMu.Unlock()
 	return c.checkClarificationLocked(budget, blocking, allowed, canBlock, limit)
@@ -77,7 +86,7 @@ func (c *Config) AcquireClarification(taskID string, blocking bool) error {
 }
 
 func (c *Config) acquireClarification(budget clarificationBudget, blocking bool) error {
-	allowed, canBlock, limit := c.clarificationPolicyValues()
+	allowed, canBlock, limit := c.clarificationPolicyValues(budget.replyToTool)
 	c.clarificationMu.Lock()
 	defer c.clarificationMu.Unlock()
 	if err := c.checkClarificationLocked(budget, blocking, allowed, canBlock, limit); err != nil {

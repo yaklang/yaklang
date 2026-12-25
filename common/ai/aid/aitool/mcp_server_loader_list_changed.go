@@ -169,6 +169,7 @@ func refreshAIToolsFromMCPServer(
 			log.Errorf("convert mcp tool to aitool failed: %v", err)
 			continue
 		}
+		aiTool.mcpListIndex = len(aiTools)
 		aiTools = append(aiTools, aiTool)
 	}
 	return aiTools, nil

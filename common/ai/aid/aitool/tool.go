@@ -109,6 +109,7 @@ type Tool struct {
 	// BridgeMCPClient is the live outbound MCP client for tools bridged from an
 	// external server. The hosting Yak MCP server closes it on shutdown.
 	BridgeMCPClient MCPClientCloser `json:"-"`
+	mcpListIndex    int             // declaration order within tools/list
 }
 
 // ToolOption 定义工具选项函数的类型

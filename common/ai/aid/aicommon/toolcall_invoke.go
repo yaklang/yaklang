@@ -498,7 +498,7 @@ func (a *ToolCaller) invoke(
 	}()
 
 	noRuntimeId := !params.Has("runtime_id")
-	if noRuntimeId {
+	if noRuntimeId && tool.BridgeMCPClient == nil && !tool.MCPPendingStub {
 		params.Set("runtime_id", a.runtimeId)
 	}
 

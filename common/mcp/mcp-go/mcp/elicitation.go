@@ -6,6 +6,8 @@ const MethodElicitationCreate = "elicitation/create"
 
 var ErrInvalidElicitationSchema = errors.New("unsupported or invalid elicitation schema")
 
+var ErrElicitationLimit = errors.New("tool question limit reached")
+
 type ElicitationCapabilities struct {
 	Form *struct{} `json:"form,omitempty"`
 }

@@ -69,6 +69,14 @@ func (t *ToolCaller) ReviewToolCall(tool *aitool.Tool, invokeParams aitool.Invok
 		t.finishToolCallError(err)
 		return nil, err
 	}
+	if tool.Name == "call_mcp_tool" && IsMCPServersAllowedConfig(t.config) {
+		bound, args, err := bindMCPSessionTool(t.config.GetAiToolManager(), tool, invokeParams)
+		if err != nil {
+			t.finishToolCallError(err)
+			return nil, err
+		}
+		tool, invokeParams = bound, args
+	}
 	if t.paramAugmentForTool != nil {
 		invokeParams = t.paramAugmentForTool(tool, invokeParams)
 	} else if t.paramAugment != nil {

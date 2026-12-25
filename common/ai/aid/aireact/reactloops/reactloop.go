@@ -78,6 +78,7 @@ type ReActLoop struct {
 
 	persistentInstructionProvider   ContextProviderFunc
 	functionCallInstructionProvider ContextProviderFunc
+	mcpOnlyInstruction              string
 	lastLoopSchema                  string
 	lastNativeActionNames           []string // nil until a native prompt is built; empty means no advertised actions
 	lastNativeTools                 []aispec.Tool
