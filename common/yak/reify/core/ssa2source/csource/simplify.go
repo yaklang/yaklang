@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unsafe"
 )
 
 type codeSpan struct {
@@ -337,7 +338,7 @@ func maskRenderedC(text string, spans []codeSpan) string {
 	for _, span := range spans {
 		copy(masked[span.start:span.end], text[span.start:span.end])
 	}
-	return string(masked)
+	return unsafe.String(unsafe.SliceData(masked), len(masked))
 }
 
 func simplifyRenderedC(text string, ranges []sourceRange, pointerBits int) (string, []sourceRange) {
@@ -361,6 +362,22 @@ func simplifyRenderedCPass(text string, ranges []sourceRange, pointerBits int, r
 		return text, ranges
 	}
 	masked := maskRenderedC(text, spans)
+	return applySimplifyEdits(text, ranges, collectSimplifyEdits(text, spans, masked, pointerBits, readable))
+}
+
+func collectReadableCoreSimplifyEdits(e *ssaEmitter, text string) []textEdit {
+	spans, masked := e.readableTextInfo(text)
+	if len(spans) == 0 {
+		return nil
+	}
+	bits := 64
+	if e != nil && e.p != nil {
+		bits = e.p.bits
+	}
+	return collectSimplifyEdits(text, spans, masked, bits, true)
+}
+
+func collectSimplifyEdits(text string, spans []codeSpan, masked string, pointerBits int, readable bool) []textEdit {
 	// memcpy/memmove parameters already convert any object pointer to void *.
 	memCall := func(pos int) bool {
 		lineStart := strings.LastIndexByte(text[:pos], '\n') + 1
@@ -386,7 +403,7 @@ func simplifyRenderedCPass(text string, ranges []sourceRange, pointerBits int, r
 	edits = append(edits, collectDeclCastEdits(text, masked, spans, pointerBits, readable)...)
 	edits = append(edits, collectSimpleCastEdits(text, masked, spans, pointerBits)...)
 	edits = append(edits, collectByteAssignCastEdits(text, masked, spans)...)
-	return applySimplifyEdits(text, ranges, edits)
+	return edits
 }
 
 var frameByteAssignPattern = regexp.MustCompile(`frame\[-?[0-9]+\]\s*=\s*`)

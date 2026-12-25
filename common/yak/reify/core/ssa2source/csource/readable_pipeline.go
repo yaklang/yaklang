@@ -35,32 +35,59 @@ func readableEditsConflict(edits []textEdit, textLen int) bool {
 	return false
 }
 
-// runReadableEditGroups fuses independent readable rewrite collectors into a
-// small set of worklist rounds. When all edits in a round are disjoint they
-// share one code-span/masked-text scan through readableTextInfo and one text
-// update. A conflict falls back to sequential collector passes for the whole
-// group from its starting text, preserving composition order.
+// runReadableEditGroups fuses readable rewrite collectors into worklist
+// rounds. Collectors in one round share a single code-span/masked-text scan.
+// When edits overlap, the earlier collector wins for that round and the later
+// collector retries on the updated text in the next round. This avoids
+// replaying every collector as a separate full-text pass whenever one pair of
+// edits overlaps.
 func (e *ssaEmitter) runReadableEditGroups(bodyText string, groups []readableEditGroup) string {
 	for _, group := range groups {
 		if len(group.collectors) == 0 {
 			continue
 		}
-		groupStart := bodyText
-		var groupRanges []sourceRange
-		if e.sourceRanges != nil {
-			groupRanges = append([]sourceRange(nil), e.sourceRanges...)
+		if e != nil && e.p != nil && e.p.bits == 32 {
+			for _, collect := range group.collectors {
+				for round := 0; round < group.rounds; round++ {
+					edits := collect(e, bodyText)
+					if len(edits) == 0 {
+						break
+					}
+					next, ranges := applySimplifyEdits(bodyText, e.sourceRanges, edits)
+					e.sourceRanges = ranges
+					if next == bodyText {
+						break
+					}
+					bodyText = next
+				}
+			}
+			continue
 		}
-		fellBack := false
 		for round := 0; round < group.rounds; round++ {
 			var edits []textEdit
+			taken := make([]bool, len(bodyText))
 			for _, collect := range group.collectors {
-				edits = append(edits, collect(e, bodyText)...)
+				for _, edit := range collect(e, bodyText) {
+					if edit.start < 0 || edit.end > len(bodyText) || edit.start > edit.end {
+						continue
+					}
+					conflict := false
+					for k := edit.start; k < edit.end; k++ {
+						if taken[k] {
+							conflict = true
+							break
+						}
+					}
+					if conflict {
+						continue
+					}
+					for k := edit.start; k < edit.end; k++ {
+						taken[k] = true
+					}
+					edits = append(edits, edit)
+				}
 			}
 			if len(edits) == 0 {
-				break
-			}
-			if len(group.collectors) > 1 && readableEditsConflict(edits, len(bodyText)) {
-				fellBack = true
 				break
 			}
 			next, ranges := applySimplifyEdits(bodyText, e.sourceRanges, edits)
@@ -69,25 +96,6 @@ func (e *ssaEmitter) runReadableEditGroups(bodyText string, groups []readableEdi
 				break
 			}
 			bodyText = next
-		}
-		if !fellBack {
-			continue
-		}
-		bodyText = groupStart
-		e.sourceRanges = groupRanges
-		for _, collect := range group.collectors {
-			for round := 0; round < group.rounds; round++ {
-				edits := collect(e, bodyText)
-				if len(edits) == 0 {
-					break
-				}
-				next, ranges := applySimplifyEdits(bodyText, e.sourceRanges, edits)
-				e.sourceRanges = ranges
-				if next == bodyText {
-					break
-				}
-				bodyText = next
-			}
 		}
 	}
 	return bodyText

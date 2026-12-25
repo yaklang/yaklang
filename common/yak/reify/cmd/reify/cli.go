@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -703,6 +704,14 @@ func (e *commandEnv) lift(c *cli.Context) error {
 	if err != nil {
 		return err
 	}
+	// Raw source runs render a whole translation unit in one process. Keep the
+	// Go heap under a fixed soft budget so large Mach-O images stay below the
+	// memory gate without relying on the caller's environment.
+	rawSource := mode == reify.ModeSource && c.Bool("raw") && !c.Bool("json") && !c.Bool("c")
+	if rawSource && os.Getenv("GOMEMLIMIT") == "" {
+		oldLimit := debug.SetMemoryLimit(600 << 20)
+		defer debug.SetMemoryLimit(oldLimit)
+	}
 	switch c.String("data") {
 	case "auto":
 	case "inline":
@@ -787,9 +796,8 @@ func (e *commandEnv) lift(c *cli.Context) error {
 
 	// Raw C consumes only the rendered text. The renderer already recovers
 	// the layouts it needs; the separate layout report is never printed.
-	rawSource := mode == reify.ModeSource && c.Bool("raw") && !c.Bool("json") && !c.Bool("c")
 	if rawSource {
-		options = append(options, reify.WithSkipSourceMap(), reify.WithDiscardIR())
+		options = append(options, reify.WithSkipSourceMap(), reify.WithDiscardIR(), reify.WithDiscardProgram())
 	}
 	result, err := reify.Lift(e.ctx, c.Args().First(), options...)
 	if err != nil {

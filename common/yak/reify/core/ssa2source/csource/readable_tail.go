@@ -49,7 +49,7 @@ func collectReadableTailBlockEdits(e *ssaEmitter, text string) []textEdit {
 		if !strings.Contains(body, "goto L_") {
 			continue
 		}
-		local := tailChainGotoEdits(body, 16, 700)
+		local := tailChainGotoEditsMasked(body, masked[sp.start:sp.end], 16, 700)
 		if len(local) == 0 {
 			continue
 		}
