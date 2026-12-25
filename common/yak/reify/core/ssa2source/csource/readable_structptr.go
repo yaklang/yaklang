@@ -14,8 +14,7 @@ func collectReadableStructPointerCastEdits(e *ssaEmitter, text string) []textEdi
 	if e == nil || !e.readableC || e.p == nil || e.p.bits != 64 || e.isBigEndian() {
 		return nil
 	}
-	spans := codeSpans(text)
-	masked := maskRenderedC(text, spans)
+	spans, masked := e.readableTextInfo(text)
 	spanAt := 0
 	var edits []textEdit
 	lastEnd := 0
@@ -33,11 +32,12 @@ func collectReadableStructPointerCastEdits(e *ssaEmitter, text string) []textEdi
 		if close <= i {
 			continue
 		}
-		fields := strings.Fields(masked[i+1 : close])
-		if len(fields) != 3 || (fields[0] != "struct" && fields[0] != "union") || fields[2] != "*" {
+		kind, rest := splitCField(masked[i+1 : close])
+		name, rest := splitCField(rest)
+		star, rest := splitCField(rest)
+		if rest != "" || (kind != "struct" && kind != "union") || star != "*" {
 			continue
 		}
-		name := fields[1]
 		if name == "" || !isCIdentifier(name) {
 			continue
 		}
@@ -56,7 +56,7 @@ func collectReadableStructPointerCastEdits(e *ssaEmitter, text string) []textEdi
 		if operand == "" {
 			continue
 		}
-		macro := e.readableStructPointerMacro(fields[0], name)
+		macro := e.readableStructPointerMacro(kind, name)
 		if macro == "" {
 			continue
 		}

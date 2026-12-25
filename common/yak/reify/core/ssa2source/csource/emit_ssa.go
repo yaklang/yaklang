@@ -188,174 +188,43 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 	e.collectFunctionCallReturns()
 	bodyText, e.sourceRanges = simplifyRenderedCWithReadable(bodyText, e.sourceRanges, e.p.bits, e.readableC)
 	if e.readableC {
-		for pass := 0; pass < 8; pass++ {
-			edits := collectReadableDerefEdits(e, bodyText)
-			if len(edits) == 0 {
-				break
-			}
-			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
+		groups := []readableEditGroup{
+			{rounds: 8, collectors: []readableEditCollector{
+				collectReadableDerefEdits,
+				collectReadableArrayCastEdits,
+				collectReadableBytePointerEdits,
+				collectReadablePointerCastEdits,
+				collectReadableCastEdits,
+				collectReadableStructPointerCastEdits,
+			}},
+			{rounds: 2, collectors: []readableEditCollector{collectReadableVoidPointerMemberEdits}},
+			{rounds: 2, collectors: []readableEditCollector{collectReadableFpBitOperandEdits}},
+			{rounds: 2, collectors: []readableEditCollector{collectReadableV128MacroArgEdits}},
+			{rounds: 2, collectors: []readableEditCollector{
+				collectReadablePointerConversionEdits,
+				collectReadablePointerCastArithmeticEdits,
+				collectReadableRawStorePointerEdits,
+				collectReadablePointerCallOperandEdits,
+				collectReadablePointerFieldAccessEdits,
+				collectReadablePointerMacroArithmeticEdits,
+				collectReadablePointerArithmeticEdits,
+				collectReadableSubscriptPointerDerefEdits,
+				collectReadableCallArgumentEdits,
+			}},
+			{rounds: 2, collectors: []readableEditCollector{
+				collectReadablePointerConversionEdits,
+				collectReadableCallArgumentEdits,
+				collectReadablePointerMacroArithmeticEdits,
+				collectReadablePointerMemberAssignmentEdits,
+			}},
+			{rounds: 2, collectors: []readableEditCollector{
+				func(_ *ssaEmitter, text string) []textEdit { return collectReadableUnionSyntaxEdits(text) },
+			}},
+			{rounds: 2, collectors: []readableEditCollector{collectReadableFpBitOperandEdits}},
+			{rounds: 4, collectors: []readableEditCollector{collectReadableCompactEdits}},
+			{rounds: 2, collectors: []readableEditCollector{collectReadableTailBlockEdits}},
 		}
-		for pass := 0; pass < 8; pass++ {
-			edits := collectReadableArrayCastEdits(e, bodyText)
-			if len(edits) == 0 {
-				break
-			}
-			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
-		}
-		for pass := 0; pass < 8; pass++ {
-			edits := collectReadableBytePointerEdits(e, bodyText)
-			if len(edits) == 0 {
-				break
-			}
-			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
-		}
-		for pass := 0; pass < 8; pass++ {
-			edits := collectReadablePointerCastEdits(e, bodyText)
-			if len(edits) == 0 {
-				break
-			}
-			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
-		}
-		for pass := 0; pass < 8; pass++ {
-			edits := collectReadableCastEdits(e, bodyText)
-			if len(edits) == 0 {
-				break
-			}
-			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
-		}
-		for pass := 0; pass < 8; pass++ {
-			edits := collectReadableStructPointerCastEdits(e, bodyText)
-			if len(edits) == 0 {
-				break
-			}
-			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
-		}
-		for pass := 0; pass < 2; pass++ {
-			edits := collectReadableVoidPointerMemberEdits(e, bodyText)
-			if len(edits) == 0 {
-				break
-			}
-			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
-		}
-		for pass := 0; pass < 2; pass++ {
-			edits := collectReadableFpBitOperandEdits(e, bodyText)
-			if len(edits) == 0 {
-				break
-			}
-			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
-		}
-		for pass := 0; pass < 2; pass++ {
-			edits := collectReadableV128MacroArgEdits(e, bodyText)
-			if len(edits) == 0 {
-				break
-			}
-			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
-		}
-		for pass := 0; pass < 2; pass++ {
-			edits := collectReadablePointerConversionEdits(e, bodyText)
-			if len(edits) == 0 {
-				break
-			}
-			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
-		}
-		for pass := 0; pass < 2; pass++ {
-			edits := collectReadablePointerCastArithmeticEdits(e, bodyText)
-			if len(edits) == 0 {
-				break
-			}
-			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
-		}
-		for pass := 0; pass < 2; pass++ {
-			edits := collectReadableRawStorePointerEdits(e, bodyText)
-			if len(edits) == 0 {
-				break
-			}
-			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
-		}
-		for pass := 0; pass < 2; pass++ {
-			edits := collectReadablePointerCallOperandEdits(e, bodyText)
-			if len(edits) == 0 {
-				break
-			}
-			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
-		}
-		for pass := 0; pass < 2; pass++ {
-			edits := collectReadablePointerFieldAccessEdits(e, bodyText)
-			if len(edits) == 0 {
-				break
-			}
-			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
-		}
-		for pass := 0; pass < 2; pass++ {
-			edits := collectReadablePointerMacroArithmeticEdits(e, bodyText)
-			if len(edits) == 0 {
-				break
-			}
-			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
-		}
-		for pass := 0; pass < 2; pass++ {
-			edits := collectReadablePointerArithmeticEdits(e, bodyText)
-			if len(edits) == 0 {
-				break
-			}
-			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
-		}
-		for pass := 0; pass < 2; pass++ {
-			edits := collectReadableSubscriptPointerDerefEdits(e, bodyText)
-			if len(edits) == 0 {
-				break
-			}
-			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
-		}
-		for pass := 0; pass < 2; pass++ {
-			edits := collectReadableCallArgumentEdits(e, bodyText)
-			if len(edits) == 0 {
-				break
-			}
-			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
-		}
-		for pass := 0; pass < 2; pass++ {
-			edits := collectReadablePointerConversionEdits(e, bodyText)
-			if len(edits) == 0 {
-				break
-			}
-			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
-		}
-		for pass := 0; pass < 2; pass++ {
-			edits := collectReadableCallArgumentEdits(e, bodyText)
-			if len(edits) == 0 {
-				break
-			}
-			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
-		}
-		for pass := 0; pass < 2; pass++ {
-			edits := collectReadablePointerMacroArithmeticEdits(e, bodyText)
-			if len(edits) == 0 {
-				break
-			}
-			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
-		}
-		for pass := 0; pass < 2; pass++ {
-			edits := collectReadablePointerMemberAssignmentEdits(e, bodyText)
-			if len(edits) == 0 {
-				break
-			}
-			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
-		}
-		for pass := 0; pass < 2; pass++ {
-			edits := collectReadableUnionSyntaxEdits(bodyText)
-			if len(edits) == 0 {
-				break
-			}
-			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
-		}
-		for pass := 0; pass < 2; pass++ {
-			edits := collectReadableFpBitOperandEdits(e, bodyText)
-			if len(edits) == 0 {
-				break
-			}
-			bodyText, e.sourceRanges = applySimplifyEdits(bodyText, e.sourceRanges, edits)
-		}
+		bodyText = e.runReadableEditGroups(bodyText, groups)
 	}
 	e.out = savedOut
 	e.out.Grow(len(bodyText) + 16<<10)
@@ -498,16 +367,22 @@ type ssaEmitter struct {
 	addrBudgetDiag     bool
 	exprFoldDiag       bool
 
-	partial                 bool
-	noExterns               bool
-	readableC               bool
-	entryMain               string
-	skipSourceMap           bool
-	memberDiags             map[string]bool
-	hasVec128               bool
-	usedVecHelpers          map[string]bool
-	readableStructPtrMacros map[string]string
-	inReturn                bool
+	partial                  bool
+	noExterns                bool
+	readableC                bool
+	entryMain                string
+	skipSourceMap            bool
+	memberDiags              map[string]bool
+	hasVec128                bool
+	usedVecHelpers           map[string]bool
+	readableStructPtrMacros  map[string]string
+	readableCacheText        string
+	readableCacheSpans       []codeSpan
+	readableCacheMasked      string
+	readableCacheScopes      []renderedDeclScope
+	readableCacheScopesValid bool
+	readableCacheValid       bool
+	inReturn                 bool
 
 	fn             *ssa.Function
 	dfn            *Function

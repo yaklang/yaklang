@@ -48,7 +48,7 @@ func (j *labelJump) next(body string) bool {
 // Each label has at most one successor. Cycles never reach a return and
 // therefore stay out of the queue.
 func tailReturnEdits(body string) []textEdit {
-	if !strings.Contains(body, ": ;\n    return") || !strings.Contains(body, "goto L_") {
+	if !strings.Contains(body, ": ;") || !strings.Contains(body, "goto L_") {
 		return nil
 	}
 	type tail struct {
@@ -144,8 +144,11 @@ type tailBlockInfo struct {
 }
 
 func simpleTailStatement(trimmed string) bool {
-	if trimmed == "" || !strings.HasSuffix(trimmed, ";") || strings.HasPrefix(trimmed, "return") && trimmed == "return;" || strings.HasPrefix(trimmed, "return ") {
-		return trimmed != "" && strings.HasSuffix(trimmed, ";")
+	if trimmed == "" || !strings.HasSuffix(trimmed, ";") || strings.Contains(trimmed, "//") {
+		return false
+	}
+	if strings.HasPrefix(trimmed, "return") {
+		return strings.HasSuffix(trimmed, ";")
 	}
 	for _, kw := range []string{"if ", "if(", "else ", "else\t", "else{", "else;", "for ", "for(", "while ", "while(", "do ", "do{", "switch ", "switch(", "case ", "default:", "goto ", "break;", "continue;", "struct ", "union ", "enum ", "typedef "} {
 		if strings.HasPrefix(trimmed, kw) {
@@ -186,6 +189,10 @@ func simpleTailStatement(trimmed string) bool {
 // statement. Jumps are statements, so insertion stays on the same source line
 // and stripUnusedLabels removes the now-unreferenced labels.
 func tailBlockGotoEdits(body string) []textEdit {
+	return tailBlockGotoEditsLimit(body, 3, 0)
+}
+
+func tailBlockGotoEditsLimit(body string, maxStmts, maxLen int) []textEdit {
 	if !strings.Contains(body, "goto L_") {
 		return nil
 	}
@@ -228,7 +235,7 @@ func tailBlockGotoEdits(body string) []textEdit {
 		info := tailBlockInfo{start: recs[li].start}
 		var stmts []string
 		valid := false
-		for k := li + 1; k < len(recs) && len(stmts) < 3; k++ {
+		for k := li + 1; k < len(recs) && len(stmts) < maxStmts; k++ {
 			trimmed := strings.TrimSpace(recs[k].line)
 			if trimmed == "" {
 				continue
@@ -246,12 +253,18 @@ func tailBlockGotoEdits(body string) []textEdit {
 			}
 		}
 		if valid && len(stmts) > 0 && strings.HasPrefix(stmts[len(stmts)-1], "return") {
-			if len(stmts) == 1 && !strings.Contains(stmts[0], "{") {
-				info.inline = stmts[0]
-			} else {
-				info.inline = "{ " + strings.Join(stmts, " ") + " }"
+			total := 0
+			for _, st := range stmts {
+				total += len(st) + 1
 			}
-			info.ok = true
+			if maxLen <= 0 || total <= maxLen {
+				if len(stmts) == 1 && !strings.Contains(stmts[0], "{") {
+					info.inline = stmts[0]
+				} else {
+					info.inline = "{ " + strings.Join(stmts, " ") + " }"
+				}
+				info.ok = true
+			}
 		}
 		cache[name] = info
 		return info
@@ -672,6 +685,153 @@ func trailingContinueEdits(body string) []textEdit {
 			}
 		}
 		prevCodeLine = li
+	}
+	return edits
+}
+
+func tailChainLineStatement(trimmed string) bool {
+	if trimmed == "" || strings.Contains(trimmed, "//") || strings.Contains(trimmed, "/*") ||
+		strings.Contains(trimmed, "goto L_") || strings.HasPrefix(trimmed, "}") ||
+		strings.HasPrefix(trimmed, "else") || strings.HasPrefix(trimmed, "case ") ||
+		strings.HasPrefix(trimmed, "default:") {
+		return false
+	}
+	if !strings.HasSuffix(trimmed, ";") && !strings.HasSuffix(trimmed, "}") {
+		return false
+	}
+	depth := 0
+	for i := 0; i < len(trimmed); i++ {
+		switch trimmed[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth < 0 {
+				return false
+			}
+		}
+	}
+	if depth != 0 {
+		return false
+	}
+	if compactLooksLikeDeclaration(trimmed) {
+		return false
+	}
+	return true
+}
+
+type tailChainResult struct {
+	ok    bool
+	start int
+	stmts []string
+}
+
+// tailChainGotoEdits resolves forwarding labels until a straight-line tail
+// ending in return. Unlike tailBlockGotoEdits it follows a final goto through
+// another small label block, so cleanup chains collapse in one pass.
+func tailChainGotoEdits(body string, maxStmts, maxLen int) []textEdit {
+	if !strings.Contains(body, "goto L_") {
+		return nil
+	}
+	lines := strings.SplitAfter(body, "\n")
+	recs := make([]struct {
+		start  int
+		line   string
+		endOff int
+	}, len(lines))
+	off := 0
+	labelPos := make(map[string]int)
+	for i, ln := range lines {
+		raw := strings.TrimSuffix(ln, "\n")
+		raw = strings.TrimSuffix(raw, "\r")
+		recs[i] = struct {
+			start  int
+			line   string
+			endOff int
+		}{off, raw, off + len(ln)}
+		if m := labelLineOnlyPattern.FindStringSubmatch(raw); m != nil {
+			labelPos[m[1]] = i
+		}
+		off += len(ln)
+	}
+	if len(labelPos) == 0 {
+		return nil
+	}
+	cache := make(map[string]tailChainResult, len(labelPos))
+	stack := make(map[string]bool)
+	var resolve func(name string) tailChainResult
+	resolve = func(name string) tailChainResult {
+		if r, ok := cache[name]; ok {
+			return r
+		}
+		if stack[name] {
+			return tailChainResult{}
+		}
+		li, ok := labelPos[name]
+		if !ok {
+			return tailChainResult{}
+		}
+		stack[name] = true
+		defer delete(stack, name)
+		res := tailChainResult{start: recs[li].start}
+		var stmts []string
+		for k := li + 1; k < len(recs); k++ {
+			trimmed := strings.TrimSpace(recs[k].line)
+			if trimmed == "" {
+				continue
+			}
+			if labelLineOnlyPattern.MatchString(recs[k].line) {
+				continue
+			}
+			if trimmed == "goto "+strings.TrimPrefix(trimmed, "goto ") && strings.HasPrefix(trimmed, "goto L_") && strings.HasSuffix(trimmed, ";") {
+				target := trimmed[len("goto ") : len(trimmed)-1]
+				child := resolve(target)
+				if !child.ok {
+					return tailChainResult{}
+				}
+				stmts = append(stmts, child.stmts...)
+				break
+			}
+			if !tailChainLineStatement(trimmed) {
+				return tailChainResult{}
+			}
+			stmts = append(stmts, trimmed)
+			if strings.HasPrefix(trimmed, "return") && strings.HasSuffix(trimmed, ";") {
+				break
+			}
+			if len(stmts) >= maxStmts {
+				return tailChainResult{}
+			}
+		}
+		if len(stmts) == 0 || !strings.HasPrefix(stmts[len(stmts)-1], "return") || len(stmts) > maxStmts {
+			return tailChainResult{}
+		}
+		total := 0
+		for _, st := range stmts {
+			total += len(st) + 1
+		}
+		if maxLen > 0 && total > maxLen {
+			return tailChainResult{}
+		}
+		res.stmts = stmts
+		res.ok = true
+		cache[name] = res
+		return res
+	}
+	var edits []textEdit
+	var jump labelJump
+	for jump.next(body) {
+		res := resolve(jump.name)
+		if !res.ok || res.start <= jump.start {
+			continue
+		}
+		inline := ""
+		if len(res.stmts) == 1 && !strings.Contains(res.stmts[0], "{") {
+			inline = res.stmts[0]
+		} else {
+			inline = "{ " + strings.Join(res.stmts, " ") + " }"
+		}
+		edits = append(edits, textEdit{start: jump.start, end: jump.end, text: inline})
 	}
 	return edits
 }

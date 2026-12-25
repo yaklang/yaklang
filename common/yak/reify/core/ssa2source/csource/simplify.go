@@ -406,10 +406,10 @@ func collectByteAssignCastEdits(text, masked string, spans []codeSpan) []textEdi
 			continue
 		}
 		token := strings.TrimSpace(masked[pos+1 : close])
-		if !cCastTypeToken(token) {
+		target, ok := parseCastTypeToken(token)
+		if !ok {
 			continue
 		}
-		target := compactCType(token)
 		if !integerCastTarget(target) || cFloatDecl(target) {
 			continue
 		}
@@ -438,16 +438,100 @@ func collectByteAssignCastEdits(text, masked string, spans []codeSpan) []textEdi
 // declarations are marked invalid so a cast is never erased on a guess.
 type cTypeDecls map[string]string
 
-func compactCType(text string) string {
-	var b strings.Builder
-	for _, field := range strings.Fields(text) {
+func appendCompactCType(dst []byte, text string) []byte {
+	i := 0
+	for i < len(text) {
+		for i < len(text) && (text[i] == ' ' || text[i] == '\t' || text[i] == '\n' || text[i] == '\r' || text[i] == '\v' || text[i] == '\f') {
+			i++
+		}
+		if i >= len(text) {
+			break
+		}
+		start := i
+		for i < len(text) && text[i] != ' ' && text[i] != '\t' && text[i] != '\n' && text[i] != '\r' && text[i] != '\v' && text[i] != '\f' {
+			i++
+		}
+		field := text[start:i]
 		switch field {
 		case "const", "volatile", "restrict", "__restrict", "__restrict__":
 			continue
 		}
-		b.WriteString(field)
+		dst = append(dst, field...)
 	}
-	return b.String()
+	return dst
+}
+
+func compactCType(text string) string {
+	var stack [64]byte
+	buf := appendCompactCType(stack[:0], text)
+	return string(buf)
+}
+
+func castTypeCompactOK(compact []byte) bool {
+	base := compact
+	for len(base) > 0 && base[len(base)-1] == '*' {
+		base = base[:len(base)-1]
+	}
+	if len(base) == 0 {
+		return false
+	}
+	for _, c := range base {
+		if !(c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	if len(base) != len(compact) {
+		return true
+	}
+	if cTypeBuiltin[string(base)] {
+		return true
+	}
+	baseText := string(base)
+	return strings.HasSuffix(baseText, "_t") || strings.HasPrefix(baseText, "struct") ||
+		strings.HasPrefix(baseText, "union") || strings.HasPrefix(baseText, "enum") ||
+		strings.HasPrefix(baseText, "__reify_")
+}
+
+// parseCastTypeToken validates a C cast type token and returns its whitespace-
+// and qualifier-normalized form. Tokens that are already compact are returned
+// as a substring without allocating on the hot cast-scanning paths.
+func parseCastTypeToken(token string) (string, bool) {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return "", false
+	}
+	simple := true
+	for i := 0; i < len(token); i++ {
+		c := token[i]
+		switch {
+		case c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '*':
+			continue
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f':
+			simple = false
+			continue
+		default:
+			return "", false
+		}
+	}
+	if simple {
+		if !castTypeCompactOK([]byte(token)) {
+			return "", false
+		}
+		return token, true
+	}
+	var stack [64]byte
+	buf := appendCompactCType(stack[:0], token)
+	if len(buf) > len(stack) {
+		compact := compactCType(token)
+		if !castTypeCompactOK([]byte(compact)) {
+			return "", false
+		}
+		return compact, true
+	}
+	if !castTypeCompactOK(buf) {
+		return "", false
+	}
+	return string(buf), true
 }
 
 var cTypeBuiltin = map[string]bool{
@@ -460,30 +544,8 @@ var cTypeBuiltin = map[string]bool{
 }
 
 func cCastTypeToken(token string) bool {
-	token = strings.TrimSpace(token)
-	if token == "" || strings.ContainsAny(token, "()[]{};=,+*/%&|^!<>?:") && !strings.Contains(token, "*") {
-		return false
-	}
-	if strings.ContainsAny(token, "\"'") {
-		return false
-	}
-	compact := compactCType(token)
-	base := strings.TrimRight(compact, "*")
-	if base == "" {
-		return false
-	}
-	for _, r := range base {
-		if !(r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
-			return false
-		}
-	}
-	if compact != base {
-		return true
-	}
-	if cTypeBuiltin[base] || strings.HasSuffix(base, "_t") || strings.HasPrefix(base, "struct") || strings.HasPrefix(base, "union") || strings.HasPrefix(base, "enum") || strings.HasPrefix(base, "__reify_") {
-		return true
-	}
-	return false
+	_, ok := parseCastTypeToken(token)
+	return ok
 }
 
 func wide64CType(norm string) bool {
@@ -546,8 +608,7 @@ func cCastOperandIntegral(masked string, pos, end int, decls cTypeDecls) bool {
 		close := matchingParen(masked, pos)
 		if close > pos && close < end {
 			token := strings.TrimSpace(masked[pos+1 : close])
-			if cCastTypeToken(token) {
-				norm := compactCType(token)
+			if norm, ok := parseCastTypeToken(token); ok {
 				if cFloatDecl(norm) {
 					return false
 				}
@@ -859,6 +920,7 @@ func cBlockOpener(segment string) bool {
 }
 
 var cIntLiteralPattern = regexp.MustCompile(`^([0-9]+|0[xX][0-9a-fA-F]+)([uUlL]*)$`)
+var staticCFunctionPattern = regexp.MustCompile(`(?m)^static [^{};\n]*\([^{};\n]*\)\s*\{`)
 
 func cSkipSpaces(text string, pos, end int) int {
 	for pos < end {
@@ -939,10 +1001,10 @@ func collectSimpleCastEdits(text, masked string, spans []codeSpan, pointerBits i
 				continue
 			}
 			token := strings.TrimSpace(masked[i+1 : close])
-			if !cCastTypeToken(token) {
+			target, ok := parseCastTypeToken(token)
+			if !ok {
 				continue
 			}
-			target := compactCType(token)
 			pos := cSkipSpaces(masked, close+1, span.end)
 			if pos >= span.end {
 				continue
@@ -1037,7 +1099,7 @@ func collectDeclCastEdits(text, masked string, spans []codeSpan, pointerBits int
 	}
 	var edits []textEdit
 	// Locate rendered function definitions and their balanced bodies.
-	for _, loc := range regexp.MustCompile(`(?m)^static [^{};\n]*\([^{};\n]*\)\s*\{`).FindAllStringIndex(masked, -1) {
+	for _, loc := range staticCFunctionPattern.FindAllStringIndex(masked, -1) {
 		lineStart := loc[0]
 		braceOpen := loc[1] - 1
 		braceClose := matchingBrace(masked, braceOpen)
@@ -1058,10 +1120,10 @@ func collectDeclCastEdits(text, masked string, spans []codeSpan, pointerBits int
 					continue
 				}
 				token := strings.TrimSpace(masked[i+1 : close])
-				if !cCastTypeToken(token) {
+				target, ok := parseCastTypeToken(token)
+				if !ok {
 					continue
 				}
-				target := compactCType(token)
 				pos := close + 1
 				for pos < end && (masked[pos] == ' ' || masked[pos] == '\t' || masked[pos] == '\n' || masked[pos] == '\r') {
 					pos++
@@ -1109,17 +1171,17 @@ func collectDeclCastEdits(text, masked string, spans []codeSpan, pointerBits int
 				if masked[innerPos] == '(' {
 					if c := matchingParen(masked, innerPos); c > innerPos && c < end {
 						tok := strings.TrimSpace(masked[innerPos+1 : c])
-						if cCastTypeToken(tok) {
+						if norm, ok := parseCastTypeToken(tok); ok {
 							innerClose = c
-							innerTarget = compactCType(tok)
+							innerTarget = norm
 						} else {
 							// (outer)((inner)(operand)) groups the whole operand.
 							cand := cSkipSpaces(masked, innerPos+1, c)
 							if cand < c && masked[cand] == '(' {
 								if cc := matchingParen(masked, cand); cc > cand && cc < c {
 									tok2 := strings.TrimSpace(masked[cand+1 : cc])
-									if cCastTypeToken(tok2) {
-										innerPos, innerClose, innerTarget = cand, cc, compactCType(tok2)
+									if norm, ok := parseCastTypeToken(tok2); ok {
+										innerPos, innerClose, innerTarget = cand, cc, norm
 										operandEnd = c
 									}
 								}
@@ -1350,10 +1412,10 @@ func collectIdentityUnsigned64CastEdits(text, masked string, spans []codeSpan, d
 			continue
 		}
 		token := strings.TrimSpace(masked[i+1 : close])
-		if !cCastTypeToken(token) {
+		target, ok := parseCastTypeToken(token)
+		if !ok {
 			continue
 		}
-		target := compactCType(token)
 		if target != "uintptr_t" && target != "uint64_t" {
 			continue
 		}
