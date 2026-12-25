@@ -37,15 +37,15 @@ func buildCompileUnitPlanEdges(builder ssa.Builder, language ssaconfig.Language,
 	files = append([]string(nil), files...)
 	var unitSlice []*CompileUnit
 	var edges []UnitRef
-	// Frontends that derive both results from the same header can read it
-	// once. AST-only planning still skips dependency extraction entirely.
-	planner, plannedTogether := builder.(interface {
-		PlanCompileUnits(filesys_interface.FileSystem, []string) ([]*CompileUnit, []UnitRef)
-	})
-	if dependencies && plannedTogether {
+	// Frontends that derive both results from one scan implement
+	// ssa.CompileUnitPlanner. AST-only planning skips dependency extraction.
+	if planner, ok := builder.(ssa.CompileUnitPlanner); ok && dependencies {
 		unitSlice, edges = planner.PlanCompileUnits(fs, files)
 	} else {
 		unitSlice = builder.PartitionCompileUnits(fs, files)
+		if dependencies {
+			edges = builder.CompileUnitDependencies(fs, unitSlice)
+		}
 	}
 	units := make(map[string]*CompileUnit, len(unitSlice))
 	for _, u := range unitSlice {
@@ -54,9 +54,6 @@ func buildCompileUnitPlanEdges(builder ssa.Builder, language ssaconfig.Language,
 		}
 		u.Language = language
 		units[u.Key] = u
-	}
-	if dependencies && !plannedTogether {
-		edges = builder.CompileUnitDependencies(fs, unitSlice)
 	}
 	return topoCompileUnits(units, edges, predeclaresSplitCycles(builder))
 }
@@ -73,11 +70,8 @@ func (c *Config) planCompileUnits(fs filesys_interface.FileSystem, files []strin
 	return plan
 }
 
-// PredeclareSplitCycles opts a declaration-only frontend into looking
-// ahead at later batches. Its PreHandlerProject must be idempotent and
-// must not retain the AST. Other frontends keep their usual SCC order.
 func predeclaresSplitCycles(builder ssa.Builder) bool {
-	pre, ok := builder.(interface{ PredeclareSplitCycles() bool })
+	pre, ok := builder.(ssa.SplitCyclePredeclarer)
 	return ok && pre.PredeclareSplitCycles()
 }
 

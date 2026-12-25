@@ -66,6 +66,21 @@ type UnitPartitioner interface {
 	CompileUnitDependencyGraphComplete() bool
 }
 
+// CompileUnitPlanner opts a frontend into deriving compile units and their
+// dependency edges from the same source scan. The engine calls PlanCompileUnits
+// only when dependency edges are requested; AST-only planning still uses
+// PartitionCompileUnits.
+type CompileUnitPlanner interface {
+	PlanCompileUnits(fs filesys_interface.FileSystem, files []string) ([]*CompileUnit, []UnitRef)
+}
+
+// SplitCyclePredeclarer opts a declaration-only frontend into predeclaring
+// identifiers ahead of later batches when dependency cycles span directories.
+// Its PreHandlerProject must be idempotent and must not retain the AST.
+type SplitCyclePredeclarer interface {
+	PredeclareSplitCycles() bool
+}
+
 // ConcurrentUnitBuilder opts a frontend into parallel library body builds.
 // The frontend must provide dependency edges and keep execution builders local
 // to a unit. Declaration registration and shared deferred helpers remain serial.

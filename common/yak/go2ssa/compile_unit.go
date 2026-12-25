@@ -22,8 +22,9 @@ func (*SSABuilder) DeferMethodBuildOnLookup() bool { return true }
 // pre-handler. Only the subsequent package-library body build is parallel.
 func (*SSABuilder) SupportsConcurrentUnitPreHandler() bool { return false }
 
-// PlanCompileUnits keeps only the import paths until package ownership has
-// been established. Nothing is cached on the builder across plans.
+// PlanCompileUnits implements ssa.CompileUnitPlanner. It keeps only the import
+// paths until package ownership has been established. Nothing is cached on the
+// builder across plans.
 func (s *SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []string) ([]*ssa.CompileUnit, []ssa.UnitRef) {
 	imports := make(map[string][]string, len(files))
 	units := partitionGoUnits(fs, files, imports)
