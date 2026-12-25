@@ -23,11 +23,11 @@ func collectReadablePointerCastEdits(e *ssaEmitter, text string) []textEdit {
 		if spanAt >= len(spans) || i < spans[spanAt].start {
 			continue
 		}
-		close := matchingParen(masked, i)
+		close := simpleCastClose(masked, i, len(masked))
 		if close <= i {
 			continue
 		}
-		typ := strings.ReplaceAll(strings.TrimSpace(masked[i+1:close]), " ", "")
+		typ := compactCastTypeToken(masked[i+1 : close])
 		helper := ""
 		switch typ {
 		case "void*":

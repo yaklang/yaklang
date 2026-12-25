@@ -686,3 +686,28 @@ func TestPEParsesBaseRelocationsAndPDB(t *testing.T) {
 		t.Fatalf("relocation = %+v", relocation)
 	}
 }
+
+func TestPEIATThunkResolvesImportName(t *testing.T) {
+	// PE32 6-byte absolute indirect import thunk: FF 25 <disp32>.
+	raw := []byte{0xff, 0x25, 0x00, 0x10, 0x40, 0x00}
+	reader := newReader(t, raw)
+	image := &core.Image{
+		Symbols: []sym.Symbol{{
+			Name:    "sub_0x401f00",
+			Address: 0x401f00,
+			Kind:    sym.SymbolFunction,
+		}},
+		IATSlots: map[uint64]string{0x401000: "ExitProcess"},
+	}
+	hints := &core.BoundaryHints{
+		ExecSections: []core.Region{{Address: 0x401f00, Offset: 0, Size: uint64(len(raw))}},
+	}
+	target := &core.Target{Architecture: core.Arch386, Bits: 32}
+	parsePEIATThunks(reader, target, image, hints)
+	if len(hints.PLTTargets) != 1 || hints.PLTTargets[0].Address != 0x401f00 || hints.PLTTargets[0].Name != "ExitProcess" {
+		t.Fatalf("PLT targets = %+v", hints.PLTTargets)
+	}
+	if len(image.Symbols) != 1 || image.Symbols[0].Name != "ExitProcess" || !image.Symbols[0].Imported {
+		t.Fatalf("thunk symbol not renamed: %+v", image.Symbols)
+	}
+}

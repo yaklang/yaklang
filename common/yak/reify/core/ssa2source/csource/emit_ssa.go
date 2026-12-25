@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"hash/fnv"
-	"maps"
 	"math"
 	"math/big"
 	"math/bits"
@@ -203,7 +202,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 			{rounds: 2, collectors: []readableEditCollector{collectReadableVoidPointerMemberEdits}},
 			{rounds: 2, collectors: []readableEditCollector{collectReadableFpBitOperandEdits}},
 			{rounds: 2, collectors: []readableEditCollector{collectReadableV128MacroArgEdits}},
-			{rounds: 2, collectors: []readableEditCollector{
+			{rounds: 2, parallel: true, collectors: []readableEditCollector{
 				collectReadablePointerConversionEdits,
 				collectReadablePointerCastArithmeticEdits,
 				collectReadableRawStorePointerEdits,
@@ -214,7 +213,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 				collectReadableSubscriptPointerDerefEdits,
 				collectReadableCallArgumentEdits,
 			}},
-			{rounds: 2, collectors: []readableEditCollector{
+			{rounds: 2, parallel: true, collectors: []readableEditCollector{
 				collectReadablePointerConversionEdits,
 				collectReadableCallArgumentEdits,
 				collectReadablePointerMacroArithmeticEdits,
@@ -387,6 +386,8 @@ type ssaEmitter struct {
 	readableCacheScopes      []renderedDeclScope
 	readableCacheScopesValid bool
 	readableCacheValid       bool
+	readableMaskBuffers      [2][]byte
+	readableMaskNext         int
 	inReturn                 bool
 
 	fn              *ssa.Function
@@ -3595,6 +3596,8 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.blocks = reuseMap(e.blocks, len(function.Blocks))
 	e.predIndex = reuseMap(e.predIndex, len(function.Blocks))
 	e.locals = nil
+	e.loopLocals = loopLocals{}
+	e.initializedTemps = nil
 	e.declNameTypes = nil
 	e.integerViews = make(map[int64]bool)
 	e.integerNames = make(map[string]bool)
@@ -3647,8 +3650,9 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	if e.data != nil && e.data.codeOnly {
 		e.absoluteUses = make(map[absoluteAccess]int)
 	}
+	e.planSSAViews()
+	e.assignDeclNameTypes(declIDs)
 	rangeStart := len(e.sourceRanges)
-	plannedPairs := e.dedupPairs
 	structurer := newCStructurer(e, function, rangeStart)
 	var bodyBuf bytes.Buffer
 	savedOut := e.out
@@ -3666,25 +3670,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 		return e.out.String()
 	}
 	bodyText := renderBody()
-	// SSA type inference and coalescing decide declarations before emission.
-	// Keep one validation render for lexical votes the SSA lattice cannot see
-	// (recovered locals, display names and pointer-safe macro rewrites). This
-	// preserves the feedback when it changes a declaration while removing the
-	// former six-round full-function rerender loop.
-	{
-		before := e.viewCount()
-		// planDerefPointees builds a new map each render. Compare its entries
-		// directly: equal counts alone can hide a change in assigned names.
-		beforeNames := e.derefPointees
-		e.planIntegerViews(bodyText)
-		if e.viewCount() != before || !maps.Equal(e.derefPointees, beforeNames) {
-			e.resetEmissionPass(rangeStart)
-			e.assignDeclNameTypes(declIDs)
-			structurer.resetEmission()
-			e.dedupPairs = plannedPairs
-			bodyText = renderBody()
-		}
-	}
+	// Declarations are fixed by SSA type inference before the single render.
 	// Run the same final branch/label cleanup on the local body buffer so
 	// source ranges keep pointing at the emitted text. Keep copy-site offsets
 	// relative to this pre-fold buffer until dead copies are removed.
@@ -3692,44 +3678,20 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.body.WriteString(bodyText)
 	e.collectBodyCopySites()
 	frameOrigins := e.stripDeadPhiCopies(rangeStart)
-	e.editBody(rangeStart, directJoinReturnEdits(e.body.String()))
-	e.editBody(rangeStart, trailingContinueEdits(e.body.String()))
+	e.editBody(rangeStart, e.directJoinReturnEdits(e.body.String()))
 	e.editBody(rangeStart, tailReturnEdits(e.body.String()))
-	e.stripFallthroughGotos(rangeStart)
 	e.stripUnusedLabels(rangeStart)
+	e.stripFallthroughGotos(rangeStart)
 	e.mergeGotoArms(rangeStart)
 	e.directPhiWrites(rangeStart)
 	e.selectAssignments(rangeStart)
-	e.mergeCopyNames(rangeStart)
-	if e.data == nil || !e.data.codeOnly {
-		e.recoverWordCopies(rangeStart)
-	}
-	e.joinConditions(rangeStart)
 	e.flattenElse(rangeStart)
 	e.shareJoin(rangeStart)
-	e.shareTrailingCopy(rangeStart)
-	e.shareLoopCopies(rangeStart)
 	e.compactGuards(rangeStart)
-	e.guardedSteps(rangeStart)
-	e.joinCrossedArms(rangeStart)
-	e.loopLocals = e.recoverCountedLoop(rangeStart)
-	e.recoverPointerLoop(rangeStart)
 	object := e.returnedStruct()
-	if object != "" {
-		e.selectFieldInitializers(rangeStart, object)
-	}
-	e.defaultParameters(rangeStart)
-	if charPointerType(ret) || (isVoidPointerCType(ret) && ret.Alias == "") {
-		e.recoverStringBuffer(rangeStart)
-	} else if integerCType(ret) {
-		e.recoverCellPointers(rangeStart)
-	}
 	e.initializedTemps = e.initializeTemps(rangeStart, object != "")
-	e.inlineFrameAddress(rangeStart)
 	if e.readableC {
-		e.editBody(rangeStart, tailBlockGotoEdits(e.body.String()))
 		e.invertGotoBranches(rangeStart)
-		e.stripUnusedLabels(rangeStart)
 	}
 	bodyText = e.body.String()
 	e.body.Reset()
@@ -5656,6 +5618,19 @@ func stripUint64OuterCast(expr string) string {
 var directJoinReturnPattern = regexp.MustCompile(`(?m)^    if \((.+)\) \{\n        (v[0-9]+) = ([^\n]+);\n    \} else \{\n        (v[0-9]+) = ([^\n]+);\n    \}\n    return (v[0-9]+);`)
 
 func directJoinReturnEdits(body string) []textEdit {
+	return directJoinReturnEditsWithTypes(body, nil, nil)
+}
+
+func (e *ssaEmitter) directJoinReturnEdits(body string) []textEdit {
+	lookup := func(name string) *CType { return e.declaredType(name) }
+	ret, _, _ := e.signature(e.fn)
+	return directJoinReturnEditsWithTypes(body, lookup, ret)
+}
+
+// directJoinReturnEditsWithTypes folds a join that only assigns a return
+// temporary on both arms. Strip the uint64 carrier cast only when the source
+// type is actually integer or can be routed through the pointer-bits macro.
+func directJoinReturnEditsWithTypes(body string, lookup func(string) *CType, ret *CType) []textEdit {
 	// Most functions have no matching tail. Avoid a multiline regexp
 	// over the whole body when either required delimiter is absent.
 	if !strings.Contains(body, ";\n    }\n    return v") || !strings.Contains(body, ";\n    } else {\n        v") {
@@ -5664,6 +5639,41 @@ func directJoinReturnEdits(body string) []textEdit {
 	matches := directJoinReturnPattern.FindAllStringSubmatchIndex(body, -1)
 	if len(matches) == 0 {
 		return nil
+	}
+	joinExpr := func(raw string) string {
+		raw = strings.TrimSpace(raw)
+		stripped := stripUint64OuterCast(raw)
+		hadCast := stripped != raw
+		pointerBits := func(expr string) (string, bool) {
+			if ret == nil || ret.Kind != TypeUInt || ret.Bits != 64 || ret.Alias != "" {
+				return "", false
+			}
+			return "__reify_ptr_bits(" + expr + ")", true
+		}
+		if validIdentifier(stripped) {
+			if lookup != nil {
+				if decl := lookup(stripped); decl != nil {
+					if pointerCType(decl) {
+						if text, ok := pointerBits(stripped); ok {
+							return text
+						}
+						if ret != nil {
+							return assignText(ret, decl, stripped)
+						}
+					} else if ret != nil && hadCast {
+						return assignText(ret, decl, stripped)
+					}
+				}
+			}
+		} else if hadCast && isPointerExprText(stripped) {
+			if text, ok := pointerBits(stripped); ok {
+				return text
+			}
+		}
+		if hadCast {
+			return raw
+		}
+		return stripped
 	}
 	var edits []textEdit
 	for _, m := range matches {
@@ -5675,8 +5685,8 @@ func directJoinReturnEdits(body string) []textEdit {
 			continue
 		}
 		cond := body[m[2]:m[3]]
-		expr1 := stripUint64OuterCast(body[m[6]:m[7]])
-		expr2 := stripUint64OuterCast(body[m[10]:m[11]])
+		expr1 := joinExpr(body[m[6]:m[7]])
+		expr2 := joinExpr(body[m[10]:m[11]])
 		replacement := "    if (" + cond + ") {\n        return " + expr1 + ";\n    }\n    return " + expr2 + ";"
 		edits = append(edits, textEdit{start: m[0], end: m[1], text: replacement})
 	}

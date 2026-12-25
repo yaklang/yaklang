@@ -41,33 +41,7 @@ func (e *ssaEmitter) absoluteElement(addr, remaining uint64, t *CType) (string, 
 // including repeated reads across calls. A declaration for just two uses
 // typically makes the result longer than the original pair.
 func (e *ssaEmitter) planAbsoluteViews() {
-	var used map[string]bool
-	var selected map[uint64]absoluteAccess
-	for a, n := range e.absoluteUses {
-		if n < 3 {
-			continue
-		}
-		if used == nil {
-			used = bodyIdentifiers(e.body.String())
-			selected = make(map[uint64]absoluteAccess)
-		}
-		if b, ok := selected[a.addr]; ok {
-			if n < e.absoluteUses[b] || n == e.absoluteUses[b] && b.typ < a.typ {
-				continue
-			}
-			delete(e.absoluteNames, b)
-		}
-		name := fmt.Sprintf("p_%x", a.addr)
-		if used[name] || e.names[name] != 0 || e.isParamName(name) {
-			continue
-		}
-		if e.absoluteNames == nil {
-			e.absoluteNames = make(map[absoluteAccess]string)
-		}
-		selected[a.addr] = a
-		e.absoluteNames[a] = name
-	}
-	e.absoluteUses = nil
+	e.selectAbsoluteViews(bodyIdentifiers(e.body.String()))
 }
 
 func (e *ssaEmitter) writeAbsoluteViews(used map[string]bool) {

@@ -74,8 +74,18 @@ func codeSpans(text string) []codeSpan {
 func (s codeSpan) slice(text string) string { return text[s.start:s.end] }
 
 func applySimplifyEdits(text string, ranges []sourceRange, edits []textEdit) (string, []sourceRange) {
+	edits = normalizeSimplifyEdits(text, edits)
 	if len(edits) == 0 {
 		return text, ranges
+	}
+	updated := applyTextEdits(text, edits)
+	remapSourceRanges(ranges, edits)
+	return updated, ranges
+}
+
+func normalizeSimplifyEdits(text string, edits []textEdit) []textEdit {
+	if len(edits) == 0 {
+		return nil
 	}
 	sort.SliceStable(edits, func(i, j int) bool {
 		if edits[i].start != edits[j].start {
@@ -96,11 +106,38 @@ func applySimplifyEdits(text string, ranges []sourceRange, edits []textEdit) (st
 		}
 		kept = append(kept, e)
 	}
-	edits = kept
+	return kept
+}
+
+// applySimplifyEditsInto rebuilds the text into a reusable byte buffer. The
+// returned string aliases *dst and stays valid until the buffer is written
+// again, so callers alternate between two buffers while the previous text is
+// still visible to collectors.
+func applySimplifyEditsInto(text string, ranges []sourceRange, edits []textEdit, dst *[]byte) (string, []sourceRange) {
+	edits = normalizeSimplifyEdits(text, edits)
 	if len(edits) == 0 {
 		return text, ranges
 	}
-	updated := applyTextEdits(text, edits)
+	newLen := len(text)
+	for _, edit := range edits {
+		newLen += len(edit.text) - (edit.end - edit.start)
+	}
+	if newLen < 0 {
+		return text, ranges
+	}
+	if cap(*dst) < newLen {
+		*dst = make([]byte, 0, newLen)
+	}
+	buf := (*dst)[:0]
+	previous := 0
+	for _, edit := range edits {
+		buf = append(buf, text[previous:edit.start]...)
+		buf = append(buf, edit.text...)
+		previous = edit.end
+	}
+	buf = append(buf, text[previous:]...)
+	*dst = buf
+	updated := unsafe.String(unsafe.SliceData(buf), len(buf))
 	remapSourceRanges(ranges, edits)
 	return updated, ranges
 }
@@ -123,6 +160,67 @@ func collectLiteralEdits(text string, spans []codeSpan, old, repl string, check 
 		}
 	}
 	return edits
+}
+
+// compactCastTypeToken removes spaces from a short type token. Any token
+// containing expression syntax is rejected before allocation so scanning all
+// parentheses in a large function body does not copy arbitrary expressions.
+func compactCastTypeToken(raw string) string {
+	var buf [64]byte
+	n := 0
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if c == ' ' || c == '\t' {
+			continue
+		}
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '*') {
+			return ""
+		}
+		if n >= len(buf) {
+			return ""
+		}
+		buf[n] = c
+		n++
+	}
+	if n == 0 {
+		return ""
+	}
+	return string(buf[:n])
+}
+
+// simpleCastClose returns the closing parenthesis when the token after open
+// is a short type spelling. Expressions reached while scanning every call or
+// grouping parenthesis fail before a full matchingParen walk.
+func simpleCastClose(masked string, open, limit int) int {
+	if limit > len(masked) {
+		limit = len(masked)
+	}
+	if open < 0 || open >= limit || masked[open] != '(' {
+		return -1
+	}
+	i := open + 1
+	n := 0
+	saw := false
+	for i < limit && n < 128 {
+		c := masked[i]
+		if c == ')' {
+			if !saw {
+				return -1
+			}
+			return i
+		}
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '*' || c == '_' ||
+			(c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			if c != ' ' && c != '\t' && c != '\n' && c != '\r' {
+				saw = true
+			}
+			i++
+			n++
+			continue
+		}
+		return -1
+	}
+	return -1
 }
 
 // matchingParen returns the closing index of the opening parenthesis at open.
@@ -327,7 +425,20 @@ func collectDataPointerCastEdits(text string, spans []codeSpan) []textEdit {
 // whose intermediate type is identical to the target on a 64-bit pointer
 // target. It leaves every 32-bit pointer bridge intact.
 func maskRenderedC(text string, spans []codeSpan) string {
-	masked := make([]byte, len(text))
+	return maskRenderedCInto(text, spans, nil)
+}
+
+func maskRenderedCInto(text string, spans []codeSpan, dst *[]byte) string {
+	var masked []byte
+	if dst != nil {
+		if cap(*dst) < len(text) {
+			*dst = make([]byte, len(text))
+		}
+		masked = (*dst)[:len(text)]
+		*dst = masked
+	} else {
+		masked = make([]byte, len(text))
+	}
 	for i := range masked {
 		if text[i] == '\n' {
 			masked[i] = '\n'
@@ -939,6 +1050,58 @@ func cBlockOpener(segment string) bool {
 var cIntLiteralPattern = regexp.MustCompile(`^([0-9]+|0[xX][0-9a-fA-F]+)([uUlL]*)$`)
 var staticCFunctionPattern = regexp.MustCompile(`(?m)^static [^{};\n]*\([^{};\n]*\)\s*\{`)
 
+// staticCFunctionSpans is the allocation-light equivalent of
+// staticCFunctionPattern.FindAllStringIndex.
+func staticCFunctionSpans(masked string) [][2]int {
+	var spans [][2]int
+	pos := 0
+	for pos < len(masked) {
+		idx := strings.Index(masked[pos:], "static ")
+		if idx < 0 {
+			break
+		}
+		start := pos + idx
+		if start > 0 && masked[start-1] != '\n' {
+			pos = start + 1
+			continue
+		}
+		i := start + len("static ")
+		for i < len(masked) && masked[i] != '(' && masked[i] != '\n' &&
+			masked[i] != '{' && masked[i] != '}' && masked[i] != ';' {
+			i++
+		}
+		if i >= len(masked) || masked[i] != '(' {
+			pos = start + 1
+			continue
+		}
+		j := i + 1
+		for j < len(masked) && masked[j] != ')' && masked[j] != '\n' &&
+			masked[j] != '{' && masked[j] != '}' && masked[j] != ';' {
+			j++
+		}
+		if j >= len(masked) || masked[j] != ')' {
+			pos = start + 1
+			continue
+		}
+		k := j + 1
+		for k < len(masked) {
+			switch masked[k] {
+			case ' ', '\t', '\n', '\r', '\v', '\f':
+				k++
+				continue
+			}
+			break
+		}
+		if k < len(masked) && masked[k] == '{' {
+			spans = append(spans, [2]int{start, k + 1})
+			pos = k + 1
+			continue
+		}
+		pos = start + 1
+	}
+	return spans
+}
+
 func cSkipSpaces(text string, pos, end int) int {
 	for pos < end {
 		switch text[pos] {
@@ -1013,7 +1176,7 @@ func collectSimpleCastEdits(text, masked string, spans []codeSpan, pointerBits i
 			if masked[i] != '(' {
 				continue
 			}
-			close := matchingParen(masked, i)
+			close := simpleCastClose(masked, i, span.end)
 			if close <= i || close >= span.end {
 				continue
 			}
@@ -1116,7 +1279,7 @@ func collectDeclCastEdits(text, masked string, spans []codeSpan, pointerBits int
 	}
 	var edits []textEdit
 	// Locate rendered function definitions and their balanced bodies.
-	for _, loc := range staticCFunctionPattern.FindAllStringIndex(masked, -1) {
+	for _, loc := range staticCFunctionSpans(masked) {
 		lineStart := loc[0]
 		braceOpen := loc[1] - 1
 		braceClose := matchingBrace(masked, braceOpen)
@@ -1132,7 +1295,7 @@ func collectDeclCastEdits(text, masked string, spans []codeSpan, pointerBits int
 				if masked[i] != '(' {
 					continue
 				}
-				close := matchingParen(masked, i)
+				close := simpleCastClose(masked, i, end)
 				if close <= i || close >= end {
 					continue
 				}
@@ -1424,7 +1587,7 @@ func collectIdentityUnsigned64CastEdits(text, masked string, spans []codeSpan, d
 		if masked[i] != '(' {
 			continue
 		}
-		close := matchingParen(masked, i)
+		close := simpleCastClose(masked, i, end)
 		if close <= i+1 || close >= end {
 			continue
 		}

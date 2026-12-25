@@ -10,16 +10,33 @@ func (e *ssaEmitter) readableTextInfo(text string) ([]codeSpan, string) {
 		return e.readableCacheSpans, e.readableCacheMasked
 	}
 	spans := codeSpans(text)
-	masked := maskRenderedC(text, spans)
+	var masked string
 	if e != nil {
+		idx := e.readableMaskNext & 1
+		e.readableMaskNext++
+		masked = maskRenderedCInto(text, spans, &e.readableMaskBuffers[idx])
 		e.readableCacheText = text
 		e.readableCacheSpans = spans
 		e.readableCacheMasked = masked
 		e.readableCacheScopes = nil
 		e.readableCacheScopesValid = false
 		e.readableCacheValid = true
+	} else {
+		masked = maskRenderedC(text, spans)
 	}
 	return spans, masked
+}
+
+func (e *ssaEmitter) invalidateReadableText() {
+	if e == nil {
+		return
+	}
+	e.readableCacheText = ""
+	e.readableCacheSpans = nil
+	e.readableCacheMasked = ""
+	e.readableCacheScopes = nil
+	e.readableCacheScopesValid = false
+	e.readableCacheValid = false
 }
 
 // readableDeclScopes parses the generated function declarations once for the
