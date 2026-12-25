@@ -105,7 +105,7 @@ func checkYTrayRoute(task AITask, name string, args aitool.InvokeParams) error {
 					break
 				}
 			}
-			if !known && !strings.Contains(request, args.GetString("instance_id")) {
+			if !known {
 				return fmt.Errorf("首次列页请省略 instance_id，按实际返回的实例定位，不要猜测编号")
 			}
 		}

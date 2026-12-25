@@ -426,3 +426,24 @@ func TestYTrayDraftMissingTargetDoesNotPermitAnotherClick(t *testing.T) {
 	require.NotNil(t, call.DraftEditor)
 	require.True(t, call.DraftEditor.UnconfirmedDraftEdit)
 }
+
+func TestYTrayDraftInitialDiscoveryDoesNotInferIDFromImageCount(t *testing.T) {
+	const list = "mcp_ytray-browser_browser_list_pages"
+	task := NewStatefulTaskBase("draft", "用 YTray 把文章和 5 张配图新建为草稿", context.Background(), nil, true)
+	require.ErrorContains(t, checkYTrayRoute(task, list, aitool.InvokeParams{"instance_id": "5"}), "省略")
+	require.NoError(t, checkYTrayRoute(task, list, aitool.InvokeParams{}))
+}
+
+func TestYTrayDraftReviewUsesEffectiveObservationParams(t *testing.T) {
+	ctx := context.Background()
+	const read = "mcp_ytray-browser_browser_observe"
+	task := NewStatefulTaskBase("draft", "用 YTray 新建一篇图文草稿", ctx, nil, true)
+	for i := int64(1); i <= 2; i++ {
+		task.PushToolCallResult(&aitool.ToolResult{ID: i, Name: read, Param: aitool.InvokeParams{"page_id": "p", "detail": "editor"}, Success: true})
+	}
+	cfg := NewTestConfig(ctx, WithAgreeYOLO(), WithWorkdir(t.TempDir()))
+	caller, err := NewToolCaller(ctx, WithToolCaller_AICallerConfig(cfg), WithToolCaller_Task(task), WithToolCaller_Emitter(cfg.Emitter))
+	require.NoError(t, err)
+	_, err = caller.ReviewToolCall(aitool.NewWithoutCallback(read), aitool.InvokeParams{"page_id": "p"})
+	require.ErrorContains(t, err, "重复观察")
+}
