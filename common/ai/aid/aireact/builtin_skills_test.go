@@ -30,6 +30,7 @@ var allBuiltinSkills = []struct {
 	{"code-review", "skills/code-review/SKILL.md", []string{"grep", "CWE-89", "CWE-77", "CWE-79"}},
 	{"recon-planning", "skills/recon-planning/SKILL.md", []string{"Recon", "攻击面", "眼前的先测完", "子 Agent", "活站"}},
 	{"pentest-task-design", "skills/pentest-task-design/SKILL.md", []string{"scan_port", "do_http_request", "Phase", "cybersecurity-risk"}},
+	{"ytray-article-drafts", "skills/ytray-article-drafts/SKILL.md", []string{"ytray-browser", "browser_request_files", "browser_set_files", "Markdown"}},
 	{"how-to-use-browser", "skills/how-to-use-browser/SKILL.md", []string{"snapshot", "click", "fill", "screenshot", "CDP"}},
 	{"authorization-bypass", "skills/authorization-bypass/SKILL.md", []string{"IDOR", "WSTG-ATHZ-02", "Horizontal", "Vertical", "do_http_request"}},
 	{"java-audit", "skills/java-audit/SKILL.md", []string{"java_project_probe", "java_audit", "RuoYi", "spring_boot", "scope-modules"}},

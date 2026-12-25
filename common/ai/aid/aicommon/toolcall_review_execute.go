@@ -77,6 +77,11 @@ func (t *ToolCaller) ReviewToolCall(tool *aitool.Tool, invokeParams aitool.Invok
 		}
 		tool, invokeParams = bound, args
 	}
+	if err := checkYTrayRoute(t.task, tool.Name, invokeParams); err != nil {
+		t.finishToolCallError(err)
+		return nil, err
+	}
+	invokeParams = ytrayDraftParams(t.task, tool.Name, invokeParams)
 	if t.paramAugmentForTool != nil {
 		invokeParams = t.paramAugmentForTool(tool, invokeParams)
 	} else if t.paramAugment != nil {

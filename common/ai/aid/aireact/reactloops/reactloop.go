@@ -329,6 +329,10 @@ func (r *ReActLoop) GetScenarioToolWhitelist() []string {
 	if r == nil {
 		return nil
 	}
+	if task := r.GetCurrentTask(); task != nil && len(r.scenarioToolWhitelist) == 0 {
+		_, tools := aicommon.TaskMCPHints(task.GetOriginUserInput())
+		return tools
+	}
 	return r.scenarioToolWhitelist
 }
 

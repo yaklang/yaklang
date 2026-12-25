@@ -13,6 +13,17 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 )
 
+// DraftEditorCheck holds only the page-scoped decision, never editor text.
+type DraftEditorCheck struct {
+	Page, Capture, Site, MarkdownSwitch                string
+	Fields, RichBodies, ImageButtons                   []string
+	FilesPrepared                                      bool
+	UnconfirmedDraftEdit                               bool
+	MarkdownActive                                     bool
+	BlankBody, BodyPresent, Occupied, OccupiedMarkdown bool
+	UnsafeBody                                         bool
+}
+
 // ToolResult represents the tool-call protocol result.
 //
 // Success is a legacy wire field. It means that invocation/validation/callback
@@ -46,6 +57,7 @@ type ToolResult struct {
 	// checkpoint replay.
 	ExecutionStatus       ToolExecutionStatus `json:"execution_status,omitempty"`
 	ExecutionStatusDetail string              `json:"execution_status_detail,omitempty"`
+	DraftEditor           *DraftEditorCheck   `json:"-" yaml:"-"`
 
 	// OmitParamsInTimeline indicates that the params have already been emitted as
 	// a dedicated timeline item (for example [DIRECT_CALL_PARAMS]) and should not
