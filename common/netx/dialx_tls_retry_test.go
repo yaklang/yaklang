@@ -4,7 +4,9 @@ import (
 	"crypto/tls"
 	"io"
 	"net"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -52,6 +54,12 @@ func TestClassifyTLSError(t *testing.T) {
 			wantKind:  tlsErrorKindVersion,
 			retryable: true,
 		},
+		{
+			name:      "unsupported protocol version 301",
+			err:       errString("tls: server selected unsupported protocol version 301"),
+			wantKind:  tlsErrorKindVersion,
+			retryable: true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -91,6 +99,19 @@ func TestBuildTLSRetryCandidates(t *testing.T) {
 	require.Nil(t, candidates[0].spec)
 	require.Nil(t, candidates[0].profile)
 	require.Equal(t, "tls12-only", candidates[1].name)
+	require.Nil(t, candidates[1].spec)
+	require.Nil(t, candidates[1].profile)
+
+	tls12OnlyConfig := &gmtls.Config{
+		MinVersion: gmtls.VersionTLS12,
+		MaxVersion: gmtls.VersionTLS12,
+	}
+	candidates = buildTLSRetryCandidates("example.com:443", config, tls12OnlyConfig, "example.com", nil, profile, tlsErrorKindVersion, "version suggestion")
+	require.Len(t, candidates, 1)
+	require.Equal(t, "native-client-hello", candidates[0].name)
+
+	candidates = buildTLSRetryCandidates("example.com:443", config, tls12OnlyConfig, "example.com", nil, nil, tlsErrorKindVersion, "version suggestion")
+	require.Empty(t, candidates)
 
 	config.ShouldOverrideSNI = true
 	candidates = buildTLSRetryCandidates("example.com:443", config, tlsConfig, "bad.example", nil, nil, tlsErrorKindSNI, "sni suggestion")
@@ -174,8 +195,92 @@ func TestDialXTLSRetryVersionFingerprintFallsBackToNativeTLS(t *testing.T) {
 	_, err = io.ReadFull(conn, buf)
 	require.NoError(t, err)
 	require.Equal(t, "ok", string(buf))
-	require.GreaterOrEqual(t, trace.TLSRetryCount, 1)
+	require.Equal(t, 1, trace.TLSRetryCount)
 	require.Contains(t, strings.Join(trace.TLSRetryTips, "\n"), "关闭 TLS 指纹并回退原生握手")
+	gmtlsConn, ok := conn.(*gmtls.Conn)
+	require.True(t, ok)
+	require.Equal(t, uint16(gmtls.VersionTLS10), gmtlsConn.ConnectionState().Version)
+}
+
+func TestDialXTLSRetryVersionFingerprintFallsBackToNativeTLS12Only(t *testing.T) {
+	ca, key, err := tlsutils.GenerateSelfSignedCertKey("127.0.0.1", []net.IP{net.ParseIP("127.0.0.1")}, []string{"localhost"})
+	require.NoError(t, err)
+	certPEM, keyPEM, err := tlsutils.SignServerCrtNKey(ca, key)
+	require.NoError(t, err)
+	cert, err := tls.X509KeyPair(certPEM, keyPEM)
+	require.NoError(t, err)
+
+	var (
+		mu             sync.Mutex
+		seenClientVers [][]uint16
+	)
+	tls12OnlyServerConfig := &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		MaxVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{cert},
+	}
+	rejectVersionServerConfig := &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		MaxVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{cert},
+	}
+	serverTLSConfig := &tls.Config{
+		Certificates: []tls.Certificate{cert},
+		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			versions := slices.Clone(hello.SupportedVersions)
+			mu.Lock()
+			seenClientVers = append(seenClientVers, versions)
+			mu.Unlock()
+			if slices.Contains(versions, tls.VersionTLS13) {
+				return rejectVersionServerConfig, nil
+			}
+			return tls12OnlyServerConfig, nil
+		},
+	}
+
+	addr, closeServer := startTLSRetryTestServer(t, func(_ int32, conn net.Conn) {
+		tlsConn := tls.Server(conn, serverTLSConfig)
+		if err := tlsConn.Handshake(); err != nil {
+			_ = conn.Close()
+			return
+		}
+		_, _ = tlsConn.Write([]byte("ok"))
+		_ = tlsConn.Close()
+	})
+	defer closeServer()
+
+	trace := NewDialXTraceInfo()
+	conn, err := DialX(
+		addr,
+		DialX_WithTLS(true),
+		DialX_WithTLSFingerprint(DefaultTLSFingerprint),
+		DialX_WithDialTraceInfo(trace),
+		DialX_WithTimeout(2*time.Second),
+		DialX_WithTLSTimeout(2*time.Second),
+	)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	buf := make([]byte, 2)
+	_, err = io.ReadFull(conn, buf)
+	require.NoError(t, err)
+	require.Equal(t, "ok", string(buf))
+	require.Equal(t, 2, trace.TLSRetryCount)
+	tips := strings.Join(trace.TLSRetryTips, "\n")
+	require.Contains(t, tips, "关闭 TLS 指纹并回退原生握手")
+	require.Contains(t, tips, "已尝试 TLS1.2 only")
+
+	gmtlsConn, ok := conn.(*gmtls.Conn)
+	require.True(t, ok)
+	require.Equal(t, uint16(gmtls.VersionTLS12), gmtlsConn.ConnectionState().Version)
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, seenClientVers, 3)
+	require.Contains(t, seenClientVers[0], uint16(tls.VersionTLS13))
+	require.Contains(t, seenClientVers[1], uint16(tls.VersionTLS13))
+	require.NotContains(t, seenClientVers[2], uint16(tls.VersionTLS13))
+	require.Contains(t, seenClientVers[2], uint16(tls.VersionTLS12))
 }
 
 func TestDialXTLSRetryNotTLSNoRetry(t *testing.T) {
