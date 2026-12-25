@@ -1307,7 +1307,10 @@ func (rl *http2ClientConnReadLoop) processSettings(f *http2.SettingsFrame) {
 		return
 	}
 	if err := f.ForeachSetting(func(s http2.Setting) error {
-		if s.ID == http2.SettingEnablePush {
+		// RFC 9113 §6.5.2: a server may send SETTINGS_ENABLE_PUSH with value 0
+		// (common on CDN edge nodes), and only value 1 must be rejected as a
+		// connection error by a client. Other invalid values are caught by Valid.
+		if s.ID == http2.SettingEnablePush && s.Val == 1 {
 			return http2.ConnectionError(http2.ErrCodeProtocol)
 		}
 		return s.Valid()

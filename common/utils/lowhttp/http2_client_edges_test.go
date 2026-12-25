@@ -101,6 +101,56 @@ func h2SettingsFrame(t *testing.T, settings ...http2.Setting) *http2.SettingsFra
 	return f.(*http2.SettingsFrame)
 }
 
+func TestH2ServerEnablePushSettings(t *testing.T) {
+	t.Run("zero_is_accepted_and_other_settings_apply", func(t *testing.T) {
+		c := newH2ReadLoopTestConn(t, io.Discard)
+		rl := &http2ClientConnReadLoop{h2Conn: c}
+		rl.processSettings(h2SettingsFrame(t,
+			http2.Setting{ID: http2.SettingMaxConcurrentStreams, Val: 128},
+			http2.Setting{ID: http2.SettingEnablePush, Val: 0},
+			http2.Setting{ID: http2.SettingInitialWindowSize, Val: 524288},
+			http2.Setting{ID: http2.SettingMaxFrameSize, Val: 16777215},
+		))
+		if c.isClosed() {
+			t.Fatalf("ENABLE_PUSH=0 closed connection: %v", c.closeReason)
+		}
+		c.mu.Lock()
+		maxStreams, maxFrameSize := c.maxStreamsCount, c.maxFrameSize
+		c.mu.Unlock()
+		if maxStreams != 128 || maxFrameSize != 16777215 {
+			t.Fatalf("server settings not applied: maxStreams=%d maxFrameSize=%d", maxStreams, maxFrameSize)
+		}
+	})
+
+	t.Run("one_is_rejected_as_protocol_error", func(t *testing.T) {
+		c := newH2ReadLoopTestConn(t, io.Discard)
+		rl := &http2ClientConnReadLoop{h2Conn: c}
+		rl.processSettings(h2SettingsFrame(t, http2.Setting{ID: http2.SettingEnablePush, Val: 1}))
+		assertH2ConnectionProtocolError(t, c)
+	})
+
+	t.Run("unknown_value_is_rejected_as_protocol_error", func(t *testing.T) {
+		c := newH2ReadLoopTestConn(t, io.Discard)
+		rl := &http2ClientConnReadLoop{h2Conn: c}
+		rl.processSettings(h2SettingsFrame(t, http2.Setting{ID: http2.SettingEnablePush, Val: 2}))
+		assertH2ConnectionProtocolError(t, c)
+	})
+}
+
+func assertH2ConnectionProtocolError(t *testing.T, c *http2ClientConn) {
+	t.Helper()
+	if !c.isClosed() {
+		t.Fatal("invalid SETTINGS did not close connection")
+	}
+	c.mu.Lock()
+	err := c.readErr
+	c.mu.Unlock()
+	var connErr http2.ConnectionError
+	if !errors.As(err, &connErr) || http2.ErrCode(connErr) != http2.ErrCodeProtocol {
+		t.Fatalf("connection error = %v, want PROTOCOL_ERROR", err)
+	}
+}
+
 func TestH2SettingsWakeStreamWaiters(t *testing.T) {
 	c := newH2ReadLoopTestConn(t, io.Discard)
 	c.maxStreamsCount = 0
