@@ -30,6 +30,9 @@ func TestLanguageAllowsPath(t *testing.T) {
 	require.True(t, languageAllowsPath("objective-c", "Bridge.mm"))
 	require.True(t, languageAllowsPath("objc", "ViewController.h"))
 	require.False(t, languageAllowsPath("objective-c", "main.c"))
+	require.True(t, languageAllowsPath("swift", "Sources/App.swift"))
+	require.True(t, languageAllowsPath("swiftlang", "Sources/App.swift"))
+	require.False(t, languageAllowsPath("swift", "AppDelegate.m"))
 
 	// Name-based languages have no extension to check.
 	require.True(t, languageAllowsPath("dockerfile", "Dockerfile"))

@@ -64,6 +64,7 @@ var sourceLanguageAliases = map[string]string{
 	"terraform":   "terraform",
 	"solidity":    "solidity",
 	"swift":       "swift",
+	"swiftlang":   "swift",
 	"kotlin":      "kotlin",
 	"kt":          "kotlin",
 	"scala":       "scala",

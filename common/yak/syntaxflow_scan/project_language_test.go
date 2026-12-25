@@ -52,6 +52,14 @@ func TestScanProject_DetectsProjectLanguageWhenNoneGiven(t *testing.T) {
 			},
 			want: ssaconfig.JAVA,
 		},
+		{
+			name: "swift package",
+			files: map[string]string{
+				"Package.swift":           "// swift-tools-version: 5.9\nimport PackageDescription\nlet package = Package(name: \"Demo\")\n",
+				"Sources/Demo/main.swift": "let value = 1\nprintln(value)\n",
+			},
+			want: ssaconfig.SWIFT,
+		},
 	}
 
 	for _, tc := range cases {
