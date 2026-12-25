@@ -199,7 +199,34 @@ func inspectMachO(reader *core.ByteReader, options core.LoadOptions) (*core.Imag
 		}
 	}
 	if !options.SkipSymbols && file.Symtab != nil {
-		for _, item := range file.Symtab.Syms {
+		// Count first so the large symbol slice grows once instead of
+		// repeatedly reallocating on large Swift images.
+		count := 0
+		for i := range file.Symtab.Syms {
+			item := &file.Symtab.Syms[i]
+			if item.Type&machoSymbolDebugMask != 0 || item.Type&machoSymbolTypeMask != machoSymbolSection {
+				continue
+			}
+			// N_SECT uses a one-based section ordinal. A function can start at
+			// address zero in a relocatable object, and a data symbol can name
+			// a zero-filled section with no bytes in the file.
+			if item.Sect == 0 || int(item.Sect) > len(image.Sections) {
+				continue
+			}
+			section := &image.Sections[int(item.Sect)-1]
+			if section.Flags&machoAttrDebug != 0 || item.Value < section.VirtualAddress || item.Value-section.VirtualAddress >= section.MemorySize {
+				continue
+			}
+			if strings.TrimPrefix(item.Name, "_") == "" || isAssemblerTempSymbol(*item) {
+				continue
+			}
+			count++
+		}
+		if count > 0 {
+			image.Symbols = make([]sym.Symbol, 0, len(image.Symbols)+count)
+		}
+		for i := range file.Symtab.Syms {
+			item := file.Symtab.Syms[i]
 			if item.Type&machoSymbolDebugMask != 0 || item.Type&machoSymbolTypeMask != machoSymbolSection {
 				continue
 			}

@@ -726,13 +726,23 @@ func truncateBoundaries(boundaries []core.FunctionBoundary, maxFunctions int, ma
 	// Direct-call discovery adds targets beside the metadata and prologue
 	// boundaries. Keep metadata-backed boundaries first when the budget is
 	// exceeded, so an extra call target cannot evict an EH-frame function.
-	var callBoundaries []core.FunctionBoundary
-	var primary []core.FunctionBoundary
+	callCount := 0
 	for _, boundary := range boundaries {
 		if boundary.Source == core.BoundaryCall {
-			callBoundaries = append(callBoundaries, boundary)
-		} else {
-			primary = append(primary, boundary)
+			callCount++
+		}
+	}
+	var callBoundaries []core.FunctionBoundary
+	var primary []core.FunctionBoundary
+	if callCount > 0 {
+		callBoundaries = make([]core.FunctionBoundary, 0, callCount)
+		primary = make([]core.FunctionBoundary, 0, len(boundaries)-callCount)
+		for _, boundary := range boundaries {
+			if boundary.Source == core.BoundaryCall {
+				callBoundaries = append(callBoundaries, boundary)
+			} else {
+				primary = append(primary, boundary)
+			}
 		}
 	}
 	if len(callBoundaries) > 0 {
@@ -784,7 +794,14 @@ func truncateBoundaries(boundaries []core.FunctionBoundary, maxFunctions int, ma
 	// were split out and the metadata-backed boundaries fit the budget, keep
 	// them all and sample only the scan remainder.
 	if len(callBoundaries) == 0 && maxFunctions > 0 {
-		var scanBoundaries, metaBoundaries []core.FunctionBoundary
+		scanCount := 0
+		for _, boundary := range boundaries {
+			if boundary.Source == core.BoundaryScan {
+				scanCount++
+			}
+		}
+		scanBoundaries := make([]core.FunctionBoundary, 0, scanCount)
+		metaBoundaries := make([]core.FunctionBoundary, 0, len(boundaries)-scanCount)
 		for _, boundary := range boundaries {
 			if boundary.Source == core.BoundaryScan {
 				scanBoundaries = append(scanBoundaries, boundary)
@@ -832,8 +849,12 @@ func truncateBoundaries(boundaries []core.FunctionBoundary, maxFunctions int, ma
 				continue
 			}
 			trusted = append(trusted, boundary)
+			if len(trusted) > 64 {
+				trusted = nil
+				break
+			}
 		}
-		if len(trusted) > 0 && len(trusted) <= 64 {
+		if len(trusted) > 0 {
 			kept := append([]core.FunctionBoundary(nil), trusted...)
 			remaining := maxFunctions - len(kept)
 			if remaining > 0 {

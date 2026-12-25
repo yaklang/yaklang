@@ -204,12 +204,30 @@ func joinLattice(a, b TypeLattice) TypeLattice {
 // SSA types are treated as ground facts. Casts, arithmetic, phis, returns and
 // internal call boundaries propagate constraints to a fixed point.
 func SolveTypeLattice(program *ssa.Program) map[int64]TypeLattice {
-	result := make(map[int64]TypeLattice)
 	if program == nil {
-		return result
+		return make(map[int64]TypeLattice)
 	}
-	values := make(map[int64]ssa.Value)
-	fixed := make(map[int64]bool)
+	estimate := 0
+	program.Funcs.ForEach(func(_ string, function *ssa.Function) bool {
+		if function == nil || function.IsExtern() {
+			return true
+		}
+		estimate += len(function.Params)
+		for _, blockID := range function.Blocks {
+			block, ok := function.GetBasicBlockByID(blockID)
+			if !ok || block == nil {
+				continue
+			}
+			estimate += len(block.Phis) + len(block.Insts)
+		}
+		return true
+	})
+	if estimate < 16 {
+		estimate = 16
+	}
+	result := make(map[int64]TypeLattice, estimate+estimate/2)
+	values := make(map[int64]ssa.Value, estimate+estimate/2)
+	fixed := make(map[int64]bool, estimate/4+8)
 	addValue := func(value ssa.Value) {
 		if value == nil {
 			return
