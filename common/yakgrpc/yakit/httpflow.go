@@ -1513,7 +1513,7 @@ func FilterHTTPFlow(db *gorm.DB, params *ypb.QueryHTTPFlowRequest) *gorm.DB {
 		db = db.Where("body_length > 0")
 	}
 	db = bizhelper.ExactQueryString(db, "runtime_id", params.GetRuntimeId())
-	db = bizhelper.ExactOrQueryStringArrayOr(db, "runtime_id", params.GetRuntimeIDs())
+	db = bizhelper.ExactQueryStringArrayIn(db, "runtime_id", params.GetRuntimeIDs())
 
 	// 搜索是否有对应的参数
 	if params.GetHaveCommonParams() {
