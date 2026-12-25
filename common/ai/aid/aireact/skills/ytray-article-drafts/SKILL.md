@@ -12,9 +12,9 @@ metadata:
 
 ## 入口和新稿归属
 
-首次 browser_list_pages 必须用空参数 {}，不要猜实例号。列表为空只补查一次 browser_list_instances。原实例 extension_ready=false 或打开失败提示 extension_not_ready 时，说明浏览器插件未接入，停止本轮。提示在 YTray 关闭并恢复原会话，恢复时已自动加载插件，之后不要再点 Chrome 扩展页的重新加载。不要再枚举环境、运行时或改用电脑控制。
+首次 browser_list_pages 必须用空参数 {}，不要猜实例号。列表只含已共享标签。恢复的后台页可能不在列表中，不能据此判断未登录。原实例不明确时只补查一次 browser_list_instances。原实例 extension_ready=false 或打开失败提示 extension_not_ready 时，说明浏览器插件未接入，停止本轮。提示在 YTray 关闭并恢复原会话，恢复时已自动加载插件，之后不要再点 Chrome 扩展页的重新加载。不要再枚举环境、运行时或改用电脑控制。
 
-读取原文，整理标题、各张图片的相对路径和前后原句。网页只用本轮已接入的 mcp_ytray-browser_browser_*，缺少时用 require_tool 加载完整工具名。下文省略 mcp_ytray-browser_ 前缀。不要调用内置插件、脚本、命令、文件服务、上传接口或外部搜索。不接管其他浏览器。用 browser_list_pages 确认已登录的实例，browser_open 使用同一 instance_id。所有创作入口、新稿编辑页、上传和草稿箱都用 background=false，隐藏时先 browser_focus 再观察。省略 group_name 让 YTray 自动归组，已有本轮平台组可传 group_id。
+读取原文，整理标题、各张图片的相对路径和前后原句。网页只用本轮已接入的 mcp_ytray-browser_browser_*，缺少时用 require_tool 加载完整工具名。下文省略 mcp_ytray-browser_ 前缀。不要调用内置插件、脚本、命令、文件服务、上传接口或外部搜索。不接管其他浏览器。目标站缺页时，用同一 instance_id 打开用户提供或页面明确展示的入口。没有已确认的入口就说明缺少共享页，继续另一站。不要反复列页或用旧稿代替新建入口。所有创作入口、新稿编辑页、上传和草稿箱都用 background=false，隐藏时先 browser_focus 再观察。省略 group_name 让 YTray 自动归组，已有本轮平台组可传 group_id。
 
 - 从用户指定的已登录页面或已确认的站内入口找新建文章、内容管理和草稿箱。只打开用户给出或页面实际展示的地址，不猜路径。点击后若页面已停止共享（page_not_shared），只核对一次共享列表，不再聚焦旧页面，不能继承跨来源授权。按本页显示的标题限制处理，需缩短时保留原意并记录实际标题。
 - 恢复的标签如果只有站点外壳，先确认可见，再检查一次标题、正文、模式切换和可编辑框架。全部缺失、尚未写入且没有旧稿标识时，可以在同一实例用 browser_open(background=false) 新开一次已观察到的原创作入口，保留原标签。禁止猜测地址、打开带稿件编号的链接或在已有内容页重复新开。新页仍缺编辑区就说明现场，继续下一站。
@@ -22,7 +22,7 @@ metadata:
 - 对 .md 或 .markdown 原稿，优先使用能保留源码的 Markdown 模式。只在确认可安全切换时点一次。dispatched 只表示点击已发出，重新观察实际目标页的模式和空白正文。source 仅表示源码框，单独的帮助、导出或文件选择控件都不能证明 Markdown 已启用。
 - 只有富文本编辑器时，先确认能用原生格式或可靠导入保留原文结构，再开始写。纯文字稿无需切换 Markdown。用户明确选择某种模式时尊重其选择。不能保留必要格式时先报告缺项，不能默默改成纯文字。
 - 标题为空也可能有旧正文。发现已有内容时保留现场，检查文件菜单或更多选项，定向查找独立的新建入口。导入不等于新建，不能向已有正文导入、清空、覆盖，也不能因为恢复了旧稿就改用另一种格式。找不到独立空白新稿时说明本站卡点，继续处理其他站点。
-- 用 browser_observe(detail=editor) 核对 editors 数组中的 kind、empty、text、images 和 truncated。确认新标题和正文都空白、可编辑后才写入。标题只显示文字、click_only 或普通 div 时，先点击标题文字再定位真正的输入框，不要直接在 div 上 type。default_title=true 表示编辑器默认标题，可用 empty_only 进行首次填写。已有真实标题、正文或图片时必须保护。操作后保留本轮文章标识和实际标题。每次观察都会更新快照。控件、capture_id 和 node_id 必须取自当前 page_id 和当前框架的同一次最新观察。切换标签或框架后重新观察，不沿用父页控件，不点无明确含义的链接。读取嵌入正文后返回主框架要指定 frame_id=0。
+- 用 browser_observe(detail=editor) 核对 editors 数组中的 kind、empty、text、images 和 truncated。确认新标题和正文都空白、可编辑后才写入。标题只显示文字、click_only 或普通 div 时，先点击标题文字再定位真正的输入框，不要直接在 div 上 type。default_title=true 表示编辑器默认标题，可用 empty_only 进行首次填写。已有真实标题、正文或图片时必须保护。操作后保留本轮文章标识和实际标题。同一页每次只发一个观察请求，等回执再决定是否还要查询。每次观察都会更新快照。控件、capture_id 和 node_id 必须取自当前 page_id 和当前框架的同一次最新观察。切换标签或框架后重新观察，不沿用父页控件，不点无明确含义的链接。读取嵌入正文后返回主框架要指定 frame_id=0。
 
 ## 插图和正文
 
