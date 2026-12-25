@@ -42,11 +42,11 @@ int main(void) {
 	var objectRows int64
 	require.NoError(t, factDB.Model(&ssadb.IrMemObject{}).
 		Where("program_name = ?", programName).Count(&objectRows).Error)
-	require.Positive(t, objectRows, "memory objects must be stored in ir_mem_objects_v1")
+	require.Positive(t, objectRows, "memory objects must be stored in ir_mem_objects_v2")
 	var edgeRows int64
 	require.NoError(t, factDB.Model(&ssadb.IrAliasEdge{}).
 		Where("program_name = ?", programName).Count(&edgeRows).Error)
-	require.Positive(t, edgeRows, "alias edges must be stored in ir_alias_edges_v1")
+	require.Positive(t, edgeRows, "alias edges must be stored in ir_alias_edges_v2")
 
 	ssaapi.ProgramCache.Remove(programName)
 	defer ssaapi.ProgramCache.Remove(programName)

@@ -62,11 +62,6 @@ func init() {
 		Write:   writeIRSchemaVersion,
 	})
 	schema.RegisterDatabasePatchChecked(schema.KEY_SCHEMA_SSA_DATABASE, ensureMySQLLongTextColumns)
-	// Memory facts are derived from the IR and written again by every compile.
-	// Stores written by the previous engine can hold rows the old write path
-	// inserted more than once; collapse them before the required unique key is
-	// installed, or every such store fails to open.
-	schema.RegisterDatabasePatchChecked(schema.KEY_SCHEMA_SSA_DATABASE, dedupeIRMemFacts)
 	// A table without its upsert conflict target cannot accept writes at all,
 	// so a missing key is reported through ErrRequiredSchemaPatch and the open
 	// fails instead of leaving a database that breaks late in a compile.
@@ -187,64 +182,6 @@ func ensureMySQLLongTextColumns(db *gorm.DB) error {
 			continue
 		}
 		log.Infof("MySQL: %s text columns changed to LONGTEXT: %s", table, strings.Join(names, ", "))
-	}
-	return errors.Join(failures...)
-}
-
-// irMemFactUniqueKeys names the derived memory-fact tables and the key their
-// required unique index enforces. Every row is a compiler fact, so a key means
-// the same fact; duplicates are an artifact of the legacy append-only write
-// path, not user data.
-var irMemFactUniqueKeys = []struct {
-	table string
-	keys  []string
-}{
-	{TableIrMemObjects, []string{"program_name", "object_id"}},
-	{TableIrMemOps, []string{"program_name", "site_id", "op_kind", "arg_ordinal"}},
-	{TableIrAliasEdges, []string{"program_name", "dst_id", "src_id", "edge_kind", "const_offset"}},
-}
-
-// dedupeIRMemFacts collapses duplicate rows in the derived memory-fact tables.
-//
-// Before the upsert path existed the engine inserted mem facts without a
-// conflict target, so a store written by main can hold the same
-// (program_name, object_id) more than once: compiling the 8 MB xxl-job project
-// with main produces 2,098 object rows for 1,986 distinct keys. The PR makes
-// these keys required, and a required key that cannot be built refuses the open;
-// without this step every such store is unopenable after the upgrade.
-//
-// The rows are derived: the next compile rewrites them through the upsert
-// path, and MemFactsSchemaVersion already makes readers treat a program without
-// the current fact version as uncovered. The IR tables (ir_types_v2,
-// ir_offsets_v2) keep the stricter rule and are never deduplicated here.
-func dedupeIRMemFacts(db *gorm.DB) error {
-	if db == nil || db.Dialect() == nil {
-		return nil
-	}
-	var failures []error
-	for _, target := range irMemFactUniqueKeys {
-		if !db.HasTable(target.table) {
-			continue
-		}
-		groupBy := make([]string, 0, len(target.keys))
-		for _, key := range target.keys {
-			groupBy = append(groupBy, QuoteIdent(db, key))
-		}
-		// The derived table wraps the aggregate because MySQL refuses to delete
-		// from a table the subquery reads; SQLite and PostgreSQL accept it too.
-		query := "DELETE FROM " + QuoteIdent(db, target.table) +
-			" WHERE " + QuoteIdent(db, "id") + " NOT IN (" +
-			"SELECT keep_id FROM (SELECT MAX(" + QuoteIdent(db, "id") + ") AS keep_id" +
-			" FROM " + QuoteIdent(db, target.table) +
-			" GROUP BY " + strings.Join(groupBy, ", ") + ") AS keepers)"
-		result := db.Exec(query)
-		if result.Error != nil {
-			failures = append(failures, fmt.Errorf("collapse duplicate %s rows: %w", target.table, result.Error))
-			continue
-		}
-		if result.RowsAffected > 0 {
-			log.Infof("SSA database: collapsed %d duplicate rows in %s before installing its unique key", result.RowsAffected, target.table)
-		}
 	}
 	return errors.Join(failures...)
 }
@@ -374,6 +311,13 @@ func deleteProgramCodeOnly(db *gorm.DB, program string) error {
 		deleteOptionalProgramRows(db, TableIrMemObjects, "program_name = ?", program),
 		deleteOptionalProgramRows(db, TableIrMemOps, "program_name = ?", program),
 		deleteOptionalProgramRows(db, TableIrAliasEdges, "program_name = ?", program),
+		// Migration leaves the v1 memory-fact tables untouched, so an upgraded
+		// shared store can still hold rows for this program. Clear them on
+		// explicit delete/recompile; a failure keeps the program catalog row so
+		// cleanup can be retried instead of orphaning the rows forever.
+		deleteOptionalProgramRows(db, TableIrMemObjectsV1, "program_name = ?", program),
+		deleteOptionalProgramRows(db, TableIrMemOpsV1, "program_name = ?", program),
+		deleteOptionalProgramRows(db, TableIrAliasEdgesV1, "program_name = ?", program),
 		deleteProgramRows(db, TableIrIndices, "program_name = ?", program),
 		deleteProgramRows(db, TableIrNamePool, "program_name = ?", program),
 		deleteProgramRows(db, TableIrSources, "program_name = ?", program),

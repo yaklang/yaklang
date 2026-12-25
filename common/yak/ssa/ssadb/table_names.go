@@ -18,9 +18,19 @@ const (
 	TableIrOffsets = "ir_offsets_v2"
 	TableIrTypes   = "ir_types_v2"
 
-	TableIrMemObjects = "ir_mem_objects_v1"
-	TableIrMemOps     = "ir_mem_ops_v1"
-	TableIrAliasEdges = "ir_alias_edges_v1"
+	// TableIrMemObjects, TableIrMemOps and TableIrAliasEdges are the v2 tables:
+	// like TableIrTypes and TableIrOffsets, the versioned names let the new
+	// required unique keys ship without touching legacy stores.
+	TableIrMemObjects = "ir_mem_objects_v2"
+	TableIrMemOps     = "ir_mem_ops_v2"
+	TableIrAliasEdges = "ir_alias_edges_v2"
+
+	// Legacy v1 memory-fact tables. Startup migration leaves them untouched,
+	// but explicit program deletion still clears their rows for that program so
+	// an upgraded store does not keep stale facts or their disk space forever.
+	TableIrMemObjectsV1 = "ir_mem_objects_v1"
+	TableIrMemOpsV1     = "ir_mem_ops_v1"
+	TableIrAliasEdgesV1 = "ir_alias_edges_v1"
 
 	TableAuditResults = "audit_results"
 	TableAuditNodes   = "audit_nodes"

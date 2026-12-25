@@ -367,7 +367,7 @@ ELF/PE/MachO
   -> Result.Program
   -> Program.FlushInstruction（内存查询）
   -> Program.SaveToDatabase（落库；内部先 flush）
-  -> ssadb（ir_programs / ir_codes / ir_indices_v1 / ir_name_pool_v1 / ir_mem_objects_v1 / ir_mem_ops_v1 / ir_alias_edges_v1）
+  -> ssadb（ir_programs / ir_codes / ir_indices_v1 / ir_name_pool_v1 / ir_mem_objects_v2 / ir_mem_ops_v2 / ir_alias_edges_v2）
   -> ssaapi.FromDatabase / ssaapi.NewProgram
   -> SyntaxFlow
 ```

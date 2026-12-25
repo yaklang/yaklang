@@ -129,3 +129,43 @@ func TestOpenAtCurrentSchemaVersionSkipsEveryDDL(t *testing.T) {
 	require.NoError(t, raw.Model(&IrType{}).Where("program_name = ?", "gate").Count(&count).Error)
 	require.EqualValues(t, 2, count, "a blocked key must not delete the duplicate rows")
 }
+
+// A store written by a newer build must be refused before AutoMigrate or any
+// patch runs. Migrating it with an older build would downgrade its recorded
+// version and replay migrations the newer schema may no longer support.
+func TestOpenRefusesFutureSchemaVersionWithoutRunningPatches(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "future.db")
+	db, err := consts.CreateSSAProjectDatabaseRaw(path)
+	require.NoError(t, err)
+	future := currentIRSchemaVersion + 10
+	require.NoError(t, db.Exec(
+		`UPDATE project_general_storages SET value = ? WHERE key = ?`,
+		strconv.Itoa(future), irSchemaVersionKey,
+	).Error)
+	require.NoError(t, nativeExec(db, "DROP TABLE "+QuoteIdent(db, TableIrNamePool)))
+	require.NoError(t, nativeExec(db, "DROP INDEX IF EXISTS "+QuoteIdent(db, irTypeUniqueIndex)))
+	for i := 0; i < 2; i++ {
+		require.NoError(t, db.Create(&IrType{ProgramName: "future", TypeId: 1, String: "dup"}).Error)
+	}
+	require.NoError(t, db.Close())
+
+	_, err = consts.CreateSSAProjectDatabaseRaw(path)
+	require.Error(t, err)
+	require.ErrorIs(t, err, schema.ErrSchemaVersionTooNew)
+	require.ErrorContains(t, err, "store version "+strconv.Itoa(future))
+	require.ErrorContains(t, err, "build version "+strconv.Itoa(currentIRSchemaVersion))
+
+	raw, err := gorm.Open("sqlite3", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = raw.Close() })
+	require.False(t, raw.HasTable(TableIrNamePool),
+		"refusing a newer store must not run AutoMigrate")
+	require.False(t, hasNamedIndex(raw, TableIrTypes, irTypeUniqueIndex),
+		"refusing a newer store must not run index patches")
+	var count int64
+	require.NoError(t, raw.Model(&IrType{}).Where("program_name = ?", "future").Count(&count).Error)
+	require.EqualValues(t, 2, count, "refusing a newer store must not modify rows")
+	stored, err := readIRSchemaVersion(raw)
+	require.NoError(t, err)
+	require.Equal(t, future, stored, "refusing a newer store must not downgrade its version")
+}

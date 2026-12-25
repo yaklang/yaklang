@@ -81,8 +81,8 @@ Each `.lowir` file starts with `#` metadata lines. The loader strips them before
 
 Store and byte-layout unit tests live in
 `common/yak/ssa/mem_fact_store_test.go`. The memory rules run against the
-relational facts in `ir_mem_objects_v1`, `ir_mem_ops_v1` and
-`ir_alias_edges_v1`.
+relational facts in `ir_mem_objects_v2`, `ir_mem_ops_v2` and
+`ir_alias_edges_v2`.
 
 ## Known gaps
 

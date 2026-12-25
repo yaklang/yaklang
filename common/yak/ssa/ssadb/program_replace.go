@@ -119,7 +119,11 @@ func deleteProgramRowsForReplacement(tx *gorm.DB, program string) error {
 			return fmt.Errorf("%s: %w", table, err)
 		}
 	}
-	for _, table := range []string{TableIrConsts, TableIrConstPool, TableIrMemObjects, TableIrMemOps, TableIrAliasEdges} {
+	for _, table := range []string{
+		TableIrConsts, TableIrConstPool,
+		TableIrMemObjects, TableIrMemOps, TableIrAliasEdges,
+		TableIrMemObjectsV1, TableIrMemOpsV1, TableIrAliasEdgesV1,
+	} {
 		if !tx.HasTable(table) {
 			continue
 		}

@@ -29,7 +29,18 @@ import (
 // ir_programs.extra_file, ir_codes.pointer and ir_codes.object_member_pairs;
 // without the bump those stores skip the patch and a large program keeps
 // failing with Error 1406 on its first big flush.
-const currentIRSchemaVersion = 4
+//
+// Version 5 renames the derived memory-fact tables to their v2 names
+// (ir_mem_objects_v2, ir_mem_ops_v2, ir_alias_edges_v2) so their required
+// unique keys are installed on empty tables without touching legacy rows.
+//
+// Rolling-upgrade gate: this build refuses a store whose recorded version is
+// newer (schema.ErrSchemaVersionTooNew), but binaries released before that
+// guard only compare for equality and replay every patch when they see a
+// newer version. Stop all older workers before opening or migrating a v5
+// shared store, and roll back from a snapshot instead of reconnecting an
+// older worker to the upgraded store.
+const currentIRSchemaVersion = 5
 
 // irSchemaVersionKey is the project_general_storages row holding the version.
 // The table is already registered for the SSA store, so no new table is needed.
