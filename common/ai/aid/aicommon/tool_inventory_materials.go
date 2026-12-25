@@ -144,7 +144,9 @@ func BuildToolInventoryData(tools []*aitool.Tool, topToolsCount int, scenarioWhi
 		return ToolInventoryData{}
 	}
 
-	candidate := PrioritizeToolsForInventory(tools, topToolsCount, scenarioWhitelist...)
+	priority := append([]string(nil), scenarioWhitelist...)
+	priority = append(priority, aitool.MCPEntryPoints(tools)...)
+	candidate := PrioritizeToolsForInventory(tools, topToolsCount, priority...)
 	display := SelectToolsByTokenBudget(candidate, ToolInventoryTokenBudget, ToolInventoryMinCount)
 	more := len(tools) - len(display)
 	if more < 0 {

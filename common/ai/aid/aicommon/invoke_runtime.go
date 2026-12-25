@@ -251,6 +251,8 @@ const (
 
 type LoopPromptAssemblyInput struct {
 	Nonce string
+	// MCPOnly selects the compact preamble for this decision request only.
+	MCPOnly bool
 	// Both modes share the same cacheable prefix. Only the dynamic section
 	// changes; compression carries instructions and the snapshot's candidates.
 	PromptMode       LoopPromptMode

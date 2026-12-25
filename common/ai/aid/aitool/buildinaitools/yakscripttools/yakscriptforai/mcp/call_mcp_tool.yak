@@ -3,7 +3,7 @@ __VERBOSE_NAME__ = "Call MCP Tool"
 __VERBOSE_NAME_ZH__ = "调用 MCP 工具"
 __KEYWORDS__ = "mcp,call,remote,tool,调用,远程,工具"
 __USAGE__ = <<<USAGE
-先用 query_mcp_tools 获取工具名和 inputSchema。server_name 是注册表精确名称，remote_tool 是远端裸名称，arguments 是符合 inputSchema 的 JSON 对象。图片通过独立媒体通道返回。isError=true 表示调用失败，仍可读取该次回包的结构化数据和图片。每次连接执行后关闭，添加后无需重启。timeout 控制单次请求秒数，默认 30。
+先用 query_mcp_tools 获取工具名和 inputSchema。server_name 是注册表精确名称，remote_tool 是远端裸名称，arguments 是符合 inputSchema 的 JSON 对象。图片通过独立媒体通道返回。isError=true 表示调用失败，仍可读取该次回包的结构化数据和图片。优先复用当前会话已启用的工具。未加载时按注册表建立短连接，添加后无需重启。timeout 控制单次请求秒数，默认 30。
 [[- if .FunctionCallMode -]]
 ```json
 {"server_name":"local-demo","remote_tool":"echo","arguments":{"message":"hello"}}

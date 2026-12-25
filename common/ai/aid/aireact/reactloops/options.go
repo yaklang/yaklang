@@ -302,6 +302,7 @@ func WithPersistentContextProvider(provider ContextProviderFunc) ReActLoopOption
 	return func(r *ReActLoop) {
 		r.persistentInstructionProvider = provider
 		r.functionCallInstructionProvider = nil
+		r.mcpOnlyInstruction = ""
 	}
 }
 
@@ -348,6 +349,12 @@ func WithOutputExample(example string) ReActLoopOption {
 }
 
 func WithPersistentInstruction(instruction string) ReActLoopOption {
+	return WithScopedMCPInstruction(instruction, "")
+}
+
+// WithScopedMCPInstruction opts the default loop into a short alternative.
+// A later custom instruction or context provider always replaces both.
+func WithScopedMCPInstruction(instruction, mcpOnly string) ReActLoopOption {
 	render := func(loop *ReActLoop, nonce string, functionCallMode bool) (string, error) {
 		_, result, err := loop.getRenderValues()
 		if err != nil {
@@ -359,6 +366,7 @@ func WithPersistentInstruction(instruction string) ReActLoopOption {
 		return utils.RenderTemplate(instruction, result)
 	}
 	return func(r *ReActLoop) {
+		r.mcpOnlyInstruction = mcpOnly
 		r.persistentInstructionProvider = func(loop *ReActLoop, nonce string) (string, error) {
 			return render(loop, nonce, false)
 		}

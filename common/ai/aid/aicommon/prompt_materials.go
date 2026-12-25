@@ -220,6 +220,8 @@ func RenderTimelineFrozenOpenWithLatestModelReplay(timeline *Timeline) TimelineF
 // ExcludeToolCache omits structured cache events and their semi snapshot, not
 // ordinary history mentioning tools or containing tool execution results.
 type TimelinePromptOptions struct {
+	// MCPTools limits duplicate result removal to the live task inventory.
+	MCPTools                 []*aitool.Tool
 	IncludeLatestModelReplay bool
 	ExcludeToolCache         bool
 	// PromoteUserInput is opt-in for main context construction. Helper and
@@ -300,6 +302,9 @@ func (timeline *Timeline) renderTimelinePromptLocked(options TimelinePromptOptio
 		rawBlocks = capOpenTimelineBlocks(rawBlocks, through)
 	}
 	promptBlocks := projectTimelineRenderableBlocksForPromptWithOptions(rawBlocks, options.IncludeLatestModelReplay, options.ImageMarkers)
+	if len(options.MCPTools) > 0 {
+		projectMCPResults(promptBlocks, options.MCPTools)
+	}
 	if options.ExcludeToolCache {
 		visible := make(TimelineRenderableBlocks, 0, len(promptBlocks))
 		for _, block := range promptBlocks {

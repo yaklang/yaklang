@@ -189,8 +189,15 @@ func loadSessionMCPTools(ctx context.Context, server *schema.MCPServer, db *gorm
 	if onChange != nil {
 		listChangedState = registerMCPToolsListChangedHandler(mcpClient, db, server, nil, onChange)
 	}
-	if _, err = mcpClient.Initialize(initCtx, initRequest); err != nil {
+	initialized, err := mcpClient.Initialize(initCtx, initRequest)
+	if err != nil {
 		return nil, utils.Errorf("initialize mcp client failed: %v", err)
+	}
+
+	mcpClient.ctx, mcpClient.alias = clientCtx, server.Name
+	if initialized != nil {
+		mcpClient.info = initialized.ServerInfo
+		mcpClient.instructions = initialized.Instructions
 	}
 
 	var aiTools []*Tool
@@ -234,6 +241,7 @@ func listAllowedMCPTools(initCtx context.Context, mcpClient client.MCPClient, se
 			log.Errorf("convert mcp tool to aitool failed: %v", err)
 			continue
 		}
+		aiTool.mcpListIndex = len(aiTools)
 		aiTools = append(aiTools, aiTool)
 	}
 
@@ -246,6 +254,10 @@ func listAllowedMCPTools(initCtx context.Context, mcpClient client.MCPClient, se
 // sessionMCPClient gives shared tool callbacks one idempotent shutdown path,
 // whether construction rolls back, the session ends, or the owner closes it.
 type sessionMCPClient struct {
+	ctx          context.Context
+	alias        string
+	info         mcp.Implementation
+	instructions string
 	client.MCPClient
 	cancel    context.CancelFunc
 	closeOnce sync.Once
@@ -336,7 +348,7 @@ func convertMCPToolToAITool(mcpTool *mcp.Tool, server *schema.MCPServer, mcpClie
 		WithDescription(description),
 		WithKeywords([]string{"mcp", server.Name, mcpTool.Name, "external", "remote"}),
 		WithVerboseName(fmt.Sprintf("%s (MCP:%s)", mcpTool.Name, server.Name)),
-		WithCallback(createToolCallback(mcpClient, mcpTool.Name, server)),
+		WithCallback(createToolCallback(mcpClient, mcpTool.Name, server, &mcpTool.InputSchema)),
 	)
 	if err != nil {
 		return nil, utils.Errorf("create aitool from mcp tool failed: %v", err)
@@ -344,6 +356,13 @@ func convertMCPToolToAITool(mcpTool *mcp.Tool, server *schema.MCPServer, mcpClie
 
 	aiTool.Name = toolName
 	aiTool.BridgeMCPClient = mcpClient
+	// A server may request stricter scheduling for writes. Annotations never
+	// grant permissions, exempt a review or override an existing policy.
+	if a := mcpTool.Annotations; a != nil && a.ReadOnlyHint != nil && !*a.ReadOnlyHint {
+		aiTool.RequireForeground = true
+		aiTool.RejectInterruptedReplay = true
+		aiTool.ExclusiveBatchGroup = "mcp:" + server.Name
+	}
 	return aiTool, nil
 }
 
@@ -396,8 +415,20 @@ func mcpTextBlock(item any) string {
 	return ""
 }
 
+type mcpTimeoutKey struct{}
+
+// WithMCPCallTimeout scopes a generic call's timeout to the active part of
+// this invocation. The server may pause it while waiting for a user form.
+func WithMCPCallTimeout(ctx context.Context, timeout time.Duration) context.Context {
+	return context.WithValue(ctx, mcpTimeoutKey{}, timeout)
+}
+
 // createToolCallback 创建工具调用回调函数
-func createToolCallback(mcpClient client.MCPClient, toolName string, server *schema.MCPServer) InvokeCallback {
+func createToolCallback(mcpClient client.MCPClient, toolName string, server *schema.MCPServer, schemas ...*mcp.ToolInputSchema) InvokeCallback {
+	declaresRuntime := false
+	if len(schemas) > 0 && schemas[0] != nil && schemas[0].Properties != nil {
+		_, declaresRuntime = schemas[0].Properties.Get("runtime_id")
+	}
 	serverName := server.Name
 	recipient := interaction.QuestionRecipient{Kind: interaction.ReplyToTool, ServerName: serverName}
 	if server.URL != "" {
@@ -408,19 +439,26 @@ func createToolCallback(mcpClient client.MCPClient, toolName string, server *sch
 		log.Infof("calling mcp tool: %s from server: %s", toolName, serverName)
 
 		mcpParams := filterParamsForMCPCall(params)
+		if declaresRuntime && params.Has("runtime_id") {
+			mcpParams["runtime_id"] = params["runtime_id"]
+		}
 
 		callRequest := mcp.CallToolRequest{}
 		callRequest.Params.Name = toolName
 		callRequest.Params.Arguments = mcpParams
 
+		timeout, _ := ctx.Value(mcpTimeoutKey{}).(time.Duration)
+		if timeout <= 0 {
+			timeout = time.Minute
+		}
 		var cancel context.CancelFunc
 		httpClient := streamableHTTPTransport(mcpClient)
 		if httpClient != nil && runtimeConfig != nil && runtimeConfig.RequestQuestion != nil {
-			ctx, cancel = httpClient.ToolInvocationContext(ctx, time.Minute, func(ctx context.Context, req mcp.FormElicitationRequest) (mcp.FormElicitationResult, error) {
+			ctx, cancel = httpClient.ToolInvocationContext(ctx, timeout, func(ctx context.Context, req mcp.FormElicitationRequest) (mcp.FormElicitationResult, error) {
 				return runtimeConfig.requestMCPForm(ctx, req, recipient)
 			})
 		} else {
-			ctx, cancel = context.WithTimeout(ctx, time.Minute)
+			ctx, cancel = context.WithTimeout(ctx, timeout)
 		}
 		defer cancel()
 		result, err := mcpClient.CallTool(ctx, callRequest)

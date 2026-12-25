@@ -122,13 +122,20 @@ func (pm *PromptManager) getLoopPromptBaseMaterials(
 	if !options.PromoteUserInput && !options.UserInputOnly {
 		materials.UserHistory = pm.UserHistoryContextWithNonce(nonce)
 	}
+	tools = aicommon.ResolvePromptCandidateTools(pm.react.config, tools)
+	scopedMCP := len(options.MCPTools) != 0
+	if !scopedMCP && options.PromoteUserInput && !options.UserInputOnly {
+		for _, tool := range tools {
+			if tool != nil && tool.BridgeMCPClient != nil && !tool.MCPPendingStub {
+				options.MCPTools = append(options.MCPTools, tool)
+			}
+		}
+	}
 	materials.PromptFrozenOpenMaterials = aicommon.BuildPromptFrozenOpenMaterialsWithOptions(pm.react.config, options)
 
 	allowPlanAndExec := pm.react.config.GetEnablePlanAndExec() && pm.react.GetCurrentPlanExecutionTask() == nil
 	allowToolCall := true
 	hasLoadCapability := false
-
-	tools = aicommon.ResolvePromptCandidateTools(pm.react.config, tools)
 
 	if loop != nil {
 		if getter := loop.AllowPlanAndExec(); getter != nil {
@@ -160,6 +167,11 @@ func (pm *PromptManager) getLoopPromptBaseMaterials(
 	if len(selection.VisibleTools) == 0 {
 		return materials, nil
 	}
+	if !options.UserInputOnly && scopedMCP {
+		if guidance := aitool.MCPToolGuidance(selection.VisibleTools); guidance != "" {
+			materials.AutoContext += "\n" + renderTaggedBlock("MCP_DOCUMENTATION", nonce, guidance)
+		}
+	}
 	materials.ToolsCount = len(selection.VisibleTools)
 	materials.TopTools = selection.DisplayTools
 	materials.TopToolsCount = len(selection.DisplayTools)
@@ -187,13 +199,17 @@ func (pm *PromptManager) AssembleLoopPrompt(tools []*aitool.Tool, input *reactlo
 	}
 	// Inputs are recorded at task ingress. Assembly only reads the Timeline;
 	// helpers keep their existing history projection through the default path.
-	base, err := pm.getLoopPromptBaseMaterials(tools, input.Nonce, pm.react.GetCurrentLoop(), aicommon.TimelinePromptOptions{
+	options := aicommon.TimelinePromptOptions{
 		IncludeLatestModelReplay: input.IncludeLatestModelReplay,
 		PromoteUserInput:         true,
 		ImageMarkers:             true,
 		UserInputOnly:            input.Lightweight,
 		ThroughID:                input.HistoryThroughID,
-	})
+	}
+	if input.MCPOnly {
+		options.MCPTools = tools
+	}
+	base, err := pm.getLoopPromptBaseMaterials(tools, input.Nonce, pm.react.GetCurrentLoop(), options)
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +250,7 @@ func (pm *PromptManager) AssembleLoopPrompt(tools []*aitool.Tool, input *reactlo
 	}
 
 	prefixMaterials.CurrentTime = ""
-	prefix, err := pm.AssemblePromptPrefix(prefixMaterials)
+	prefix, err := pm.assemblePromptPrefix(prefixMaterials, input.MCPOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -408,6 +424,12 @@ func (pm *PromptManager) NewPromptMaterials(base *reactloops.LoopPromptBaseMater
 //
 // 关键词: AssemblePromptPrefix, 5 段拼接, 按稳定性分层, AI_CACHE_FROZEN, AI_CACHE_SEMI(2)
 func (pm *PromptManager) AssemblePromptPrefix(materials *aicommon.PromptMaterials) (*reactloops.PromptPrefixAssemblyResult, error) {
+	return pm.assemblePromptPrefix(materials, false)
+}
+
+var mcpHighStatic = promptloader.MustLoad("mainloop/functioncall/mcp_high_static.txt")
+
+func (pm *PromptManager) assemblePromptPrefix(materials *aicommon.PromptMaterials, mcpOnly bool) (*reactloops.PromptPrefixAssemblyResult, error) {
 	if pm == nil {
 		return nil, fmt.Errorf("prompt manager is nil")
 	}
@@ -416,6 +438,10 @@ func (pm *PromptManager) AssemblePromptPrefix(materials *aicommon.PromptMaterial
 	}
 
 	prefixBuilder := aicommon.NewDefaultPromptPrefixBuilder()
+	if mcpOnly && materials.FunctionCallMode {
+		prefixBuilder.HighStaticTemplateName = "scoped-mcp-high-static"
+		prefixBuilder.HighStaticTemplate = mcpHighStatic
+	}
 	assembled, err := prefixBuilder.AssemblePromptPrefix(materials)
 	if err != nil {
 		return nil, err
@@ -551,7 +577,7 @@ func (pm *PromptManager) buildHighStaticObservation(
 			"Traits & Agent Systems",
 			aicommon.PromptSectionRoleHighStatic,
 			false,
-			pm.renderHighStaticPreamble(materials),
+			strings.TrimSpace(rendered),
 		),
 	}
 	section.Children = filterIncludedPromptSections(children)

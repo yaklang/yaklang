@@ -711,6 +711,23 @@ func TestPromptManager_AssemblePromptPrefix(t *testing.T) {
 	require.Equal(t, "section.timeline_open", prefix.Sections[4].Key)
 }
 
+func TestMCPPromptPrefixIsRequestLocal(t *testing.T) {
+	pm := &PromptManager{}
+	m := &aicommon.PromptMaterials{FunctionCallMode: true, TaskInstruction: "task-specific instruction", ExecutionPolicy: "session policy"}
+	before, err := pm.AssemblePromptPrefix(m)
+	require.NoError(t, err)
+	short, err := pm.assemblePromptPrefix(m, true)
+	require.NoError(t, err)
+	require.Less(t, len(short.HighStatic), len(before.HighStatic))
+	require.Contains(t, short.HighStatic, "MCP")
+	require.Contains(t, short.Prompt, m.TaskInstruction)
+	require.Contains(t, short.Prompt, m.ExecutionPolicy)
+	require.Equal(t, strings.TrimSpace(short.HighStatic), short.Sections[0].Children[0].Content)
+	after, err := pm.AssemblePromptPrefix(m)
+	require.NoError(t, err)
+	require.Equal(t, before.Prompt, after.Prompt)
+}
+
 func TestPromptManager_AssemblePromptPrefix_FrozenPartitionsInFrozenBlock(t *testing.T) {
 	react, err := NewTestReAct(
 		aicommon.WithAICallback(func(i aicommon.AICallerConfigIf, r *aicommon.AIRequest) (*aicommon.AIResponse, error) {

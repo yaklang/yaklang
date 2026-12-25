@@ -14,7 +14,7 @@ import (
 )
 
 func TestStreamableHTTPMCPFormElicitation(t *testing.T) {
-	for _, scenario := range []string{"june", "invalid_schema", "accept", "cancel", "task_cancelled", "tool_timeout", "response_timeout", "resource_timeout"} {
+	for _, scenario := range []string{"june", "limit", "invalid_schema", "accept", "cancel", "task_cancelled", "tool_timeout", "response_timeout", "resource_timeout"} {
 		t.Run(scenario, func(t *testing.T) {
 			action, version := scenario, mcp.LATEST_PROTOCOL_VERSION
 			if scenario == "june" {
@@ -29,7 +29,8 @@ func TestStreamableHTTPMCPFormElicitation(t *testing.T) {
 				Params json.RawMessage           `json:"params"`
 				Result mcp.FormElicitationResult `json:"result"`
 				Error  *struct {
-					Code int `json:"code"`
+					Code int               `json:"code"`
+					Data map[string]string `json:"data"`
 				} `json:"error"`
 			}
 			initialized := make(chan mcp.InitializeRequest, 1)
@@ -117,6 +118,9 @@ func TestStreamableHTTPMCPFormElicitation(t *testing.T) {
 				prompt <- request
 				select {
 				case <-user:
+					if scenario == "limit" {
+						return mcp.FormElicitationResult{}, fmt.Errorf("%w: private reason", mcp.ErrElicitationLimit)
+					}
 					if scenario == "invalid_schema" {
 						return mcp.FormElicitationResult{}, mcp.ErrInvalidElicitationSchema
 					}
@@ -188,6 +192,14 @@ func TestStreamableHTTPMCPFormElicitation(t *testing.T) {
 				return
 			}
 			require.NoError(t, result.err)
+			if scenario == "limit" {
+				reply := <-posted
+				require.NotNil(t, reply.Error)
+				require.Equal(t, -32603, reply.Error.Code)
+				require.Equal(t, map[string]string{"reason": "elicitation_limit"}, reply.Error.Data)
+				require.Empty(t, reply.Result.Action)
+				return
+			}
 			if scenario == "invalid_schema" {
 				reply := <-posted
 				require.NotNil(t, reply.Error)

@@ -138,6 +138,8 @@ func (c *StreamableHTTPMCPClient) replyToForm(ctx context.Context, id, params js
 		result, err := elicitation.handler(ctx, request)
 		elicitation.timeout.resume()
 		switch {
+		case errors.Is(err, mcp.ErrElicitationLimit):
+			response["error"] = map[string]any{"code": -32603, "message": "Tool question limit reached", "data": map[string]string{"reason": "elicitation_limit"}}
 		case errors.Is(err, mcp.ErrInvalidElicitationSchema):
 			response["error"] = map[string]any{"code": -32602, "message": "Unsupported or invalid form schema"}
 		case err != nil || (result.Action != "accept" && result.Action != "decline" && result.Action != "cancel"):

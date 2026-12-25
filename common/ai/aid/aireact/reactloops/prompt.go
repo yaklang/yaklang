@@ -38,6 +38,10 @@ func (r *ReActLoop) generateSchemaString(disallowExit bool, actionOperators ...*
 // representation used by this model turn.
 func (r *ReActLoop) prepareLoopActionSchemas(operator *LoopActionHandlerOperator) (string, string, error) {
 	filtered := r.getFilteredActions(operator != nil && operator.disallowLoopExit, operator)
+	return r.buildLoopActionSchemas(filtered)
+}
+
+func (r *ReActLoop) buildLoopActionSchemas(filtered []*LoopAction) (string, string, error) {
 	maxBatchCalls := r.toolBatchMaxCalls()
 	var schema, functionCallSchemas string
 	var nativeActionNames []string
@@ -331,6 +335,7 @@ type loopPromptActionSchemas struct {
 	text, native      string
 	nativeActionNames []string
 	nativeTools       []aispec.Tool
+	mcpTools          []*aitool.Tool
 }
 
 // captureLoopPromptBuildInput fixes the iteration inputs. The returned value is
@@ -495,17 +500,30 @@ func (r *ReActLoop) generateLoopPromptFromInput(input *loopPromptBuildInput) (*L
 	// iteration removes exploration tools). Build both protocols only after those
 	// transitions so the emitted schema matches the handlers for this iteration.
 	if input.actionSchemas == nil {
-		text, native, err := r.prepareLoopActionSchemas(operator)
+		actions := r.getFilteredActions(operator != nil && operator.disallowLoopExit, operator)
+		mcpTools := r.mcpOnlyPromptTools(input, tools, actions)
+		if len(mcpTools) != 0 {
+			actions = mcpPromptActions(actions)
+			if r.currentIterationIndex == 1 {
+				r.preloadMCPTools(mcpTools)
+			}
+		}
+		text, native, err := r.buildLoopActionSchemas(actions)
 		if err != nil {
 			return nil, err
 		}
 		input.actionSchemas = &loopPromptActionSchemas{
 			text: text, native: native,
+			mcpTools:          mcpTools,
 			nativeActionNames: slices.Clone(r.lastNativeActionNames),
 			nativeTools:       slices.Clone(r.lastNativeTools),
 		}
 	}
 	schema, functionCallSchemas := input.actionSchemas.text, input.actionSchemas.native
+	if len(input.actionSchemas.mcpTools) != 0 {
+		tools = input.actionSchemas.mcpTools
+		persistent = r.mcpOnlyInstruction
+	}
 	r.lastNativeActionNames = slices.Clone(input.actionSchemas.nativeActionNames)
 	r.lastNativeTools = slices.Clone(input.actionSchemas.nativeTools)
 	r.lastLoopSchema = schema
@@ -521,6 +539,7 @@ func (r *ReActLoop) generateLoopPromptFromInput(input *loopPromptBuildInput) (*L
 
 	assembly := &LoopPromptAssemblyInput{
 		Nonce:                    nonce,
+		MCPOnly:                  len(input.actionSchemas.mcpTools) != 0,
 		FunctionCallMode:         r.functionCallMode,
 		IncludeLatestModelReplay: true,
 		Lightweight:              r.useSpeedPriorityAI,

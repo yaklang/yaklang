@@ -33,7 +33,7 @@ func TestToolQuestionReturnsValidatedSubmission(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			defer cancel()
 			events := make(chan *schema.AiOutputEvent, 32)
-			cfg := NewTestConfig(ctx, WithClientUI(`{"protocol":"memfit.ui/1","questions":true}`),
+			cfg := NewTestConfig(ctx, WithClientUI(`{"protocol":"memfit.ui/1","questions":true}`), WithPerTaskUserInteractiveLimitedTimes(1),
 				WithEventHandler(func(event *schema.AiOutputEvent) { events <- event }))
 			require.NoError(t, cfg.AcquireClarification("task", true))
 			require.ErrorContains(t, cfg.CheckClarificationAllowed("task", true), "limit")
@@ -136,4 +136,33 @@ func TestToolFormTimeoutClosesTouchedQuestion(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.ErrorContains(t, cfg.AcceptQuestionAnswer(&ypb.AIInputEvent{UserInteraction: string(raw)}, nil), "already closed")
+}
+
+func TestToolQuestionBudgetIndependentAndBounded(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		explicit, role, want int64
+	}{
+		{"two approvals and renewal", 0, 0, 3},
+		{"explicit", 1, 0, 1},
+		{"role", 0, 2, 2},
+		{"stricter role", 4, 2, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := NewTestConfig(context.Background())
+			if tc.explicit > 0 {
+				require.NoError(t, WithPerTaskUserInteractiveLimitedTimes(tc.explicit)(cfg))
+			}
+			if tc.role > 0 {
+				cfg.SetClarificationPolicy(func() (bool, bool, int64) { return true, true, tc.role })
+			}
+			budget := clarificationBudget{taskID: "task", replyToTool: true}
+			for i := int64(0); i < tc.want; i++ {
+				require.NoError(t, cfg.acquireClarification(budget, true))
+			}
+			require.ErrorContains(t, cfg.acquireClarification(budget, true), "limit")
+			require.NoError(t, cfg.AcquireClarification("task", true))
+			require.NoError(t, cfg.acquireClarification(clarificationBudget{taskID: "next", replyToTool: true}, true))
+		})
+	}
 }

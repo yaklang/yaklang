@@ -276,6 +276,7 @@ type ServerCapabilities struct {
 
 // Implementation describes the name and version of an MCP implementation.
 type Implementation struct {
+	Title   string `json:"title,omitempty"`
 	Name    string `json:"name"`
 	Version string `json:"version"`
 }
