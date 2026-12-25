@@ -8,13 +8,13 @@ import (
 	cparser "github.com/yaklang/yaklang/common/yak/antlr4c/parser"
 )
 
-func TestMacroRecovery(t *testing.T) {
-	require.Nil(t, Recovery("int unrelated;"))
+func TestMacroAdapter(t *testing.T) {
+	require.Nil(t, Adapter("int unrelated;"))
 	const src = "alignas(8) int x; int table[] = { ZEND_FE(x, f(1)) ZEND_FE_END };"
-	recoverTokens := Recovery(src)
-	require.NotNil(t, recoverTokens)
+	adaptTokens := Adapter(src)
+	require.NotNil(t, adaptTokens)
 	for range 2 {
-		stream := recoverTokens(cparser.NewCLexer(antlr.NewInputStream(src)))
+		stream := adaptTokens(cparser.NewCLexer(antlr.NewInputStream(src)))
 		first := stream.NextToken()
 		require.Equal(t, cparser.CLexerAlignas, first.GetTokenType())
 		require.Equal(t, "alignas", first.GetText())

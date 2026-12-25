@@ -203,8 +203,8 @@ func Frontend(src string, cache *ssa.AntlrCache) (*cparser.CompilationUnitContex
 		return tree, nil
 	}
 	// A header macro name can also be an ordinary identifier.
-	if recoverTokens := ctokens.Recovery(src); recoverTokens != nil {
-		if fixed, retryErr := parseC(src, cache, positions.Decorate(recoverTokens)); retryErr == nil {
+	if adaptTokens := ctokens.Adapter(src); adaptTokens != nil {
+		if fixed, retryErr := parseC(src, cache, positions.Decorate(adaptTokens)); retryErr == nil {
 			return fixed, nil
 		}
 	}
