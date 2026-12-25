@@ -1,10 +1,13 @@
 package yakit
 
 import (
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
@@ -208,4 +211,69 @@ func TestModelEffortCapability_CleansUpOrphanBucketsOnConfigSave(t *testing.T) {
 	capBAfterDBReload, ok := GetModelEffortCapability(db, providerB, "m-b")
 	require.True(t, ok, "rolled-back config save must preserve providerB in SQLite")
 	assert.Equal(t, []string{"none", "low"}, capBAfterDBReload.SupportedEfforts)
+}
+
+func TestModelEffortCapability_ColdReadBackfillDoesNotOverwriteCommittedSave(t *testing.T) {
+	db := setupAIGlobalConfigTestDB(t)
+	// The cold read must hold its query connection while the callback is paused,
+	// so allow a second connection for the concurrent Save path.
+	db.DB().SetMaxOpenConns(4)
+	ClearModelEffortCapabilityCache()
+	t.Cleanup(ClearModelEffortCapabilityCache)
+
+	provider := &ypb.ThirdPartyApplicationConfig{
+		Type:    "openai",
+		APIKey:  "race-token",
+		BaseURL: "http://10.8.0.1:8000/v1",
+	}
+	require.NoError(t, SaveModelEffortCapability(db, provider, "model-a", []string{"none"}))
+	ClearModelEffortCapabilityCache()
+
+	readReached := make(chan struct{})
+	releaseRead := make(chan struct{})
+	var blockOnce sync.Once
+	const callbackName = "test:pause_model_effort_cold_read"
+	db.Callback().Query().After("gorm:query").Register(callbackName, func(*gorm.Scope) {
+		blockOnce.Do(func() {
+			close(readReached)
+			<-releaseRead
+		})
+	})
+	t.Cleanup(func() {
+		db.Callback().Query().Remove(callbackName)
+	})
+
+	getDone := make(chan struct{})
+	go func() {
+		defer close(getDone)
+		_, _ = GetModelEffortCapability(db, provider, "model-b")
+	}()
+	<-readReached
+
+	saveDone := make(chan error, 1)
+	go func() {
+		saveDone <- SaveModelEffortCapability(db, provider, "model-a", []string{"low"})
+	}()
+
+	var saveErr error
+	saveCompletedWhileColdReadPaused := false
+	select {
+	case saveErr = <-saveDone:
+		saveCompletedWhileColdReadPaused = true
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(releaseRead)
+	<-getDone
+	if !saveCompletedWhileColdReadPaused {
+		saveErr = <-saveDone
+	}
+	require.NoError(t, saveErr)
+	assert.False(t, saveCompletedWhileColdReadPaused,
+		"cold-read backfill must be serialized with SaveModelEffortCapability's commit+refresh")
+
+	capVal, ok := GetModelEffortCapability(db, provider, "model-a")
+	require.True(t, ok)
+	require.NotNil(t, capVal)
+	assert.Equal(t, []string{"low"}, capVal.SupportedEfforts,
+		"stale cold-read snapshot must not overwrite the committed capability in memory cache")
 }

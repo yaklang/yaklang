@@ -264,7 +264,7 @@ func (s *Server) ProbeReasoningEffort(ctx context.Context, req *ypb.ProbeReasoni
 		}
 	}
 
-	resp, probeRes, err := probeReasoningEffort(ctx, req, ai.Chat, ai.WithParallelStages())
+	resp, probeRes, err := probeReasoningEffort(ctx, req, ai.Chat)
 	if err != nil {
 		return nil, err
 	}

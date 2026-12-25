@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -383,15 +385,15 @@ func TestProbeModelReasoningEfforts_ParallelWaveDedupCancelAndBaseline(t *testin
 		assert.ElementsMatch(t, []string{"none", "low"}, seen)
 	})
 
-	t.Run("cancels peer goroutines immediately on transient error", func(t *testing.T) {
+	t.Run("cancels peer goroutines immediately on non-rate-limit transient error", func(t *testing.T) {
 		chat := func(msg string, opts ...aispec.AIConfigOption) (string, error) {
 			cfg := aispec.NewDefaultAIConfig(opts...)
 			if cfg.ThinkingLevel == "low" {
-				body := `{"error":{"message":"rate limit exceeded"}}`
+				body := `{"error":{"message":"upstream bad gateway"}}`
 				if cfg.RawHTTPRequestResponseCallback != nil {
-					cfg.RawHTTPRequestResponseCallback(nil, probeHTTPHeader(429), []byte(body), nil)
+					cfg.RawHTTPRequestResponseCallback(nil, probeHTTPHeader(502), []byte(body), nil)
 				}
-				return "", fmt.Errorf("AI provider returned HTTP 429: %s", body)
+				return "", fmt.Errorf("AI provider returned HTTP 502: %s", body)
 			}
 			<-cfg.Context.Done()
 			return "", cfg.Context.Err()
@@ -399,7 +401,7 @@ func TestProbeModelReasoningEfforts_ParallelWaveDedupCancelAndBaseline(t *testin
 		res := ProbeModelReasoningEffortsWithChat(context.Background(), testInternalModel(), chat, WithParallelStages())
 		assert.False(t, res.Probed)
 		assert.True(t, res.Transient)
-		assert.Contains(t, res.AbortError, "rate limit exceeded")
+		assert.Contains(t, res.AbortError, "upstream bad gateway")
 	})
 
 	t.Run("verifies baseline when all efforts reject in parallel wave", func(t *testing.T) {
@@ -430,4 +432,128 @@ func TestProbeModelReasoningEfforts_ParallelWaveDedupCancelAndBaseline(t *testin
 		assert.Empty(t, res.SupportedEfforts)
 		assert.True(t, baselineCalled)
 	})
+}
+
+func TestProbeModelReasoningEfforts_RateLimitedParallelFallsBackToSerial(t *testing.T) {
+	oldWait := effortProbeRetryWait
+	t.Cleanup(func() { effortProbeRetryWait = oldWait })
+	var waitMu sync.Mutex
+	var waitedDelay time.Duration
+	var waitCalls int
+	effortProbeRetryWait = func(ctx context.Context, delay time.Duration) error {
+		waitMu.Lock()
+		waitCalls++
+		waitedDelay = delay
+		waitMu.Unlock()
+		return ctx.Err()
+	}
+
+	var inFlight, maxInFlight atomic.Int32
+	var sawConcurrent429 atomic.Bool
+	peerSeen := make(chan struct{})
+	var peerOnce sync.Once
+	chat := func(msg string, opts ...aispec.AIConfigOption) (string, error) {
+		cfg := aispec.NewDefaultAIConfig(opts...)
+		current := inFlight.Add(1)
+		defer inFlight.Add(-1)
+		for {
+			prev := maxInFlight.Load()
+			if current <= prev || maxInFlight.CompareAndSwap(prev, current) {
+				break
+			}
+		}
+		if current > 1 {
+			sawConcurrent429.Store(true)
+			peerOnce.Do(func() { close(peerSeen) })
+			body := `{"error":{"message":"too many concurrent requests"}}`
+			if cfg.RawHTTPRequestResponseCallback != nil {
+				cfg.RawHTTPRequestResponseCallback(nil, []byte("HTTP/1.1 429 Too Many Requests\r\nRetry-After: 0\r\n\r\n"), []byte(body), nil)
+			}
+			return "", fmt.Errorf("AI provider returned HTTP 429: %s", body)
+		}
+		select {
+		case <-peerSeen:
+		case <-time.After(250 * time.Millisecond):
+		}
+		if cfg.Context != nil && cfg.Context.Err() != nil {
+			return "", cfg.Context.Err()
+		}
+		if cfg.RawHTTPResponseHeaderCallback != nil {
+			cfg.RawHTTPResponseHeaderCallback(probeHTTPHeader(200))
+		}
+		if cfg.StreamHandler != nil {
+			cfg.StreamHandler(strings.NewReader("ok"))
+		}
+		return "ok", nil
+	}
+
+	res := ProbeModelReasoningEffortsWithChat(context.Background(), testInternalModel(), chat, WithParallelStages())
+	require.True(t, res.Probed, "single-concurrency gateway must still build a capability record")
+	assert.Equal(t, aispec.CanonicalReasoningEfforts, res.SupportedEfforts)
+	assert.True(t, sawConcurrent429.Load(), "test gateway must observe the initial parallel wave")
+	assert.GreaterOrEqual(t, maxInFlight.Load(), int32(2))
+
+	waitMu.Lock()
+	assert.Equal(t, 1, waitCalls, "rate-limit fallback must wait once before serial retry")
+	assert.GreaterOrEqual(t, waitedDelay, 2*time.Second, "fallback must reuse the standard retry backoff floor")
+	waitMu.Unlock()
+}
+
+func TestProbeModelReasoningEfforts_Persistent429AbortsWithoutPollutingResult(t *testing.T) {
+	oldWait := effortProbeRetryWait
+	t.Cleanup(func() { effortProbeRetryWait = oldWait })
+	var waitCalls atomic.Int32
+	effortProbeRetryWait = func(ctx context.Context, delay time.Duration) error {
+		waitCalls.Add(1)
+		return ctx.Err()
+	}
+
+	var calls atomic.Int32
+	chat := func(msg string, opts ...aispec.AIConfigOption) (string, error) {
+		calls.Add(1)
+		cfg := aispec.NewDefaultAIConfig(opts...)
+		body := `{"error":{"message":"rate limit exceeded persistently"}}`
+		if cfg.RawHTTPRequestResponseCallback != nil {
+			cfg.RawHTTPRequestResponseCallback(nil, []byte("HTTP/1.1 429 Too Many Requests\r\nRetry-After: 0\r\n\r\n"), []byte(body), nil)
+		}
+		return "", fmt.Errorf("AI provider returned HTTP 429: %s", body)
+	}
+
+	res := ProbeModelReasoningEffortsWithChat(context.Background(), testInternalModel(), chat, WithParallelStages())
+	assert.False(t, res.Probed)
+	assert.True(t, res.Transient)
+	assert.Empty(t, res.SupportedEfforts, "429 must never be recorded as a supported effort")
+	assert.Contains(t, res.AbortError, "rate limit exceeded")
+	assert.Equal(t, int32(1), waitCalls.Load(), "fallback must run at most one serial retry")
+	assert.LessOrEqual(t, calls.Load(), int32(len(aispec.CanonicalReasoningEfforts)+1),
+		"parallel wave followed by one serial attempt must stay tightly bounded")
+	assert.GreaterOrEqual(t, calls.Load(), int32(2))
+}
+
+func TestProbeModelReasoningEfforts_RetryAfterBeyondBudgetDoesNotWait(t *testing.T) {
+	oldWait := effortProbeRetryWait
+	t.Cleanup(func() { effortProbeRetryWait = oldWait })
+	var waitCalls atomic.Int32
+	effortProbeRetryWait = func(ctx context.Context, delay time.Duration) error {
+		waitCalls.Add(1)
+		return ctx.Err()
+	}
+
+	chat := func(msg string, opts ...aispec.AIConfigOption) (string, error) {
+		cfg := aispec.NewDefaultAIConfig(opts...)
+		body := `{"error":{"message":"rate limit exceeded"}}`
+		if cfg.RawHTTPRequestResponseCallback != nil {
+			cfg.RawHTTPRequestResponseCallback(nil, []byte("HTTP/1.1 429 Too Many Requests\r\nRetry-After: 120\r\n\r\n"), []byte(body), nil)
+		}
+		return "", fmt.Errorf("AI provider returned HTTP 429: %s", body)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	start := time.Now()
+	res := ProbeModelReasoningEffortsWithChat(ctx, testInternalModel(), chat, WithParallelStages())
+	assert.False(t, res.Probed)
+	assert.True(t, res.Transient)
+	assert.Zero(t, waitCalls.Load(), "Retry-After beyond remaining context budget must abort immediately")
+	assert.Less(t, time.Since(start), time.Second)
 }
