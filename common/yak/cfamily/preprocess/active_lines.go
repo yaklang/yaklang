@@ -67,7 +67,14 @@ func walkSourceLinesWithPredefined(src string, defines map[string]string, predef
 	cond := NewConditionalStack(&MacroEnvironment{tables: tables}, defines)
 	var state macroScanState
 	var sawInclude bool
-	for offset := 0; offset < len(src); {
+	var flags buildFlags
+	var plan statementPlan
+	var lines []string
+	if expansions != nil && strings.Contains(src, "if") {
+		lines = strings.Split(src, "\n")
+		plan = planStatementConditions(lines)
+	}
+	for offset, index := 0, 0; offset < len(src); index++ {
 		start := offset
 		end := offset
 		for {
@@ -81,7 +88,9 @@ func walkSourceLinesWithPredefined(src string, defines map[string]string, predef
 			if end > start && src[end-1] == '\r' {
 				end--
 			}
-			if end == start || src[end-1] != '\\' || offset == len(src) {
+			// ExpandStandalone already spliced its input. Its remaining
+			// backslash-newlines are literal text in C++ raw strings.
+			if expansions != nil || end == start || src[end-1] != '\\' || offset == len(src) {
 				break
 			}
 		}
@@ -105,6 +114,10 @@ func walkSourceLinesWithPredefined(src string, defines map[string]string, predef
 			if err := expansions.flush(env); err != nil {
 				return false, err
 			}
+			if replacement, ok := plan.rewrite(index, cond, &flags); ok {
+				expansions.replace(start, end, replacement, true)
+				continue
+			}
 		}
 		if inactive != nil {
 			switch directive {
@@ -115,7 +128,7 @@ func walkSourceLinesWithPredefined(src string, defines map[string]string, predef
 				// earlier include left a user feature macro undefined.
 				if sawInclude {
 					for _, t := range tokenizeIfExpr(DirectiveRest(line)) {
-						if t.kind == ifTokIdent && t.text != "__cplusplus" && !cond.isMacroDefined(t.text) {
+						if t.kind == ifTokIdent && t.text != "__cplusplus" && !cond.isMacroDefined(t.text) && !flags.undefined[t.text] {
 							return false, nil
 						}
 					}
@@ -138,16 +151,27 @@ func walkSourceLinesWithPredefined(src string, defines map[string]string, predef
 		}
 		switch directive {
 		case "define":
+			if lines != nil {
+				line = flags.define(cond, lines, index, line)
+			}
 			applyDefineLineIncremental(line, &tables, env)
 			continue
 		case "undef":
-			undefineMacroIncremental(ppFirstIdent(DirectiveRest(line)), &tables, env)
+			name := ppFirstIdent(DirectiveRest(line))
+			if expansions != nil {
+				flags.undef(name)
+			}
+			undefineMacroIncremental(name, &tables, env)
 			continue
 		case "include", "":
 		default:
 			continue
 		}
 		if expansions != nil && directive == "" {
+			if skip := plan.typePrefix(index, raw); skip > 0 {
+				expansions.mask(start, start+skip)
+				start += skip
+			}
 			expansions.active(start, end, initial)
 		}
 		if visit == nil {

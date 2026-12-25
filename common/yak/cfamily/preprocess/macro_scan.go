@@ -184,6 +184,10 @@ func scanMacroSource(src string, st *macroScanState, dst *[]macroToken) {
 	var completed int
 	var chunks [][]macroToken
 	var out []macroToken
+	if dst != nil {
+		// A caller scanning one line at a time can reuse its token buffer.
+		out = (*dst)[:0]
+	}
 	var previous string
 	emit := func(tok macroToken) {
 		previous = tok.text
