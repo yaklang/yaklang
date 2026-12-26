@@ -56,6 +56,7 @@ func (s *OmniSearchClient) InitDefaultSearchers() {
 	s.searcherList[ostype.SearcherTypeUnifuncs] = searchers.NewOmniUnifuncsSearchClient()
 	s.searcherList[ostype.SearcherTypeQwen] = searchers.NewOmniQwenSearchClient()
 	s.searcherList[ostype.SearcherTypeKeenable] = searchers.NewOmniKeenableSearchClient()
+	s.searcherList[ostype.SearcherTypeTinyfish] = searchers.NewOmniTinyfishSearchClient()
 	for _, searcher := range searcherList {
 		s.searcherList[searcher.GetType()] = searcher
 	}

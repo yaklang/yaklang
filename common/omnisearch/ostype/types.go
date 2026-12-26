@@ -11,6 +11,7 @@ const (
 	SearcherTypeUnifuncs  SearcherType = "unifuncs"
 	SearcherTypeQwen      SearcherType = "qwen"
 	SearcherTypeKeenable  SearcherType = "keenable"
+	SearcherTypeTinyfish  SearcherType = "tinyfish"
 )
 
 func (s SearcherType) String() string {
