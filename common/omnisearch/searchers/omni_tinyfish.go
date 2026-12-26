@@ -1,6 +1,10 @@
 package searchers
 
-import "github.com/yaklang/yaklang/common/omnisearch/ostype"
+import (
+	"time"
+
+	"github.com/yaklang/yaklang/common/omnisearch/ostype"
+)
 
 // TinySearch answers 10 results per page, pages 0 to 10.
 const tinyfishPageSize = 10
@@ -20,8 +24,8 @@ func (c *OmniTinyfishSearchClient) Search(query string, config *ostype.SearchCon
 	if config.ApiKey != "" {
 		tinyfishConfig.APIKey = config.ApiKey
 	}
-	if config.Timeout != 0 {
-		tinyfishConfig.Timeout = config.Timeout.Seconds()
+	if config.Timeout > 0 {
+		tinyfishConfig.Timeout = tinyfishTimeoutSeconds(config.Timeout)
 	}
 	if config.BaseURL != "" {
 		tinyfishConfig.BaseURL = config.BaseURL
@@ -54,6 +58,10 @@ func (c *OmniTinyfishSearchClient) Search(query string, config *ostype.SearchCon
 	for p := firstPage; p <= lastPage; p++ {
 		response, err := client.SearchWithCustomParams(query, &TinyfishSearchRequest{Page: p})
 		if err != nil {
+			// Keep the pages already fetched when a later page fails.
+			if p > firstPage && len(window) > offset-firstPage*tinyfishPageSize {
+				break
+			}
 			return nil, err
 		}
 		window = append(window, response.Results...)
@@ -82,4 +90,12 @@ func (c *OmniTinyfishSearchClient) Search(query string, config *ostype.SearchCon
 		})
 	}
 	return res, nil
+}
+
+// Yak's omnisearch.timeout(10) arrives as Duration(10), meaning seconds.
+func tinyfishTimeoutSeconds(d time.Duration) float64 {
+	if d < time.Millisecond {
+		return float64(d)
+	}
+	return d.Seconds()
 }

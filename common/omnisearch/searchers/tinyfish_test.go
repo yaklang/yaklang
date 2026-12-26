@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/yaklang/yaklang/common/omnisearch/ostype"
@@ -154,18 +155,66 @@ func TestTinyfishSearchClient_ShortPageEndsWindow(t *testing.T) {
 	}
 }
 
-func TestTinyfishSearchClient_LongQueryIsCut(t *testing.T) {
+func TestTinyfishSearchClient_QueryAndPageLimits(t *testing.T) {
 	srv, seen := tinyfishServer(t, 1)
 	defer srv.Close()
 
 	cfg := NewDefaultTinyfishConfig()
 	cfg.APIKey = "k"
 	cfg.BaseURL = srv.URL + "/"
-	if _, err := NewTinyfishSearchClient(cfg).Search(strings.Repeat("é", 2500)); err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	client := NewTinyfishSearchClient(cfg)
+	if _, err := client.Search(strings.Repeat("é", 2000)); err != nil {
+		t.Fatalf("2000 characters should be accepted: %v", err)
 	}
 	if n := utf8.RuneCountInString((*seen)[0].URL.Query().Get("query")); n != 2000 {
 		t.Fatalf("expected 2000 runes, got %d", n)
+	}
+	if _, err := client.Search(strings.Repeat("é", 2001)); err == nil {
+		t.Fatal("expected error for a query over 2000 characters")
+	}
+	if _, err := client.SearchWithCustomParams("go", &TinyfishSearchRequest{Page: 11}); err == nil {
+		t.Fatal("expected error for page 11")
+	}
+	if len(*seen) != 1 {
+		t.Fatalf("rejected calls must not reach the server, got %d requests", len(*seen))
+	}
+}
+
+func TestTinyfishTimeoutSeconds(t *testing.T) {
+	if got := tinyfishTimeoutSeconds(10); got != 10 {
+		t.Fatalf("yak-style timeout(10) should be 10s, got %v", got)
+	}
+	if got := tinyfishTimeoutSeconds(10 * time.Second); got != 10 {
+		t.Fatalf("10*time.Second should be 10s, got %v", got)
+	}
+	if got := tinyfishTimeoutSeconds(1500 * time.Millisecond); got != 1.5 {
+		t.Fatalf("1500ms should be 1.5s, got %v", got)
+	}
+}
+
+func TestTinyfishSearchClient_LaterPageFailureKeepsFetchedResults(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.URL.Query().Get("page") == "1" {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		var results []TinyfishResult
+		for i := 0; i < 10; i++ {
+			results = append(results, TinyfishResult{Title: fmt.Sprintf("Result %d", i), URL: fmt.Sprintf("https://example.com/%d", i)})
+		}
+		_ = json.NewEncoder(w).Encode(TinyfishSearchResponse{Results: results})
+	}))
+	defer srv.Close()
+
+	opts := []ostype.SearchOption{ostype.WithApiKey("k"), ostype.WithBaseURL(srv.URL + "/"), ostype.WithPageSize(20)}
+	results, err := NewOmniTinyfishSearchClient().Search("go", ostype.NewSearchConfig(append(opts, ostype.WithPage(1))...))
+	if err != nil || len(results) != 10 || calls != 2 {
+		t.Fatalf("expected 10 kept results from 2 calls, got %d results, %d calls, err %v", len(results), calls, err)
+	}
+	if _, err := NewOmniTinyfishSearchClient().Search("go", ostype.NewSearchConfig(append(opts[:2], ostype.WithPageSize(10), ostype.WithPage(2))...)); err == nil {
+		t.Fatal("expected error when the only requested page fails")
 	}
 }
 

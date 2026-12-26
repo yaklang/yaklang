@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/yaklang/yaklang/common/utils/lowhttp"
 )
@@ -92,18 +93,17 @@ func (c *TinyfishSearchClient) SearchWithCustomParams(query string, customParams
 	if strings.TrimSpace(query) == "" {
 		return nil, errors.New("search query is required")
 	}
-	if runes := []rune(query); len(runes) > tinyfishMaxQueryRunes {
-		query = string(runes[:tinyfishMaxQueryRunes])
+	if utf8.RuneCountInString(query) > tinyfishMaxQueryRunes {
+		return nil, fmt.Errorf("search query exceeds %d characters", tinyfishMaxQueryRunes)
 	}
 
 	params := map[string]string{"query": query}
 	if customParams != nil {
+		if customParams.Page < 0 || customParams.Page > tinyfishMaxPage {
+			return nil, fmt.Errorf("page must be between 0 and %d", tinyfishMaxPage)
+		}
 		if customParams.Page > 0 {
-			page := customParams.Page
-			if page > tinyfishMaxPage {
-				page = tinyfishMaxPage
-			}
-			params["page"] = strconv.Itoa(page)
+			params["page"] = strconv.Itoa(customParams.Page)
 		}
 		if customParams.Location != "" {
 			params["location"] = customParams.Location
