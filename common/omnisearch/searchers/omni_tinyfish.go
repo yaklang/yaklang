@@ -1,0 +1,85 @@
+package searchers
+
+import "github.com/yaklang/yaklang/common/omnisearch/ostype"
+
+// TinySearch answers 10 results per page, pages 0 to 10.
+const tinyfishPageSize = 10
+
+type OmniTinyfishSearchClient struct{}
+
+func NewOmniTinyfishSearchClient() *OmniTinyfishSearchClient {
+	return &OmniTinyfishSearchClient{}
+}
+
+func (c *OmniTinyfishSearchClient) GetType() ostype.SearcherType {
+	return ostype.SearcherTypeTinyfish
+}
+
+func (c *OmniTinyfishSearchClient) Search(query string, config *ostype.SearchConfig) ([]*ostype.OmniSearchResult, error) {
+	tinyfishConfig := NewDefaultTinyfishConfig()
+	if config.ApiKey != "" {
+		tinyfishConfig.APIKey = config.ApiKey
+	}
+	if config.Timeout != 0 {
+		tinyfishConfig.Timeout = config.Timeout.Seconds()
+	}
+	if config.BaseURL != "" {
+		tinyfishConfig.BaseURL = config.BaseURL
+	}
+	if config.Proxy != "" {
+		tinyfishConfig.Proxy = config.Proxy
+	}
+
+	page := config.Page
+	if page < 1 {
+		page = 1
+	}
+	pageSize := config.PageSize
+	if pageSize < 1 {
+		pageSize = tinyfishPageSize
+	}
+
+	offset := (page - 1) * pageSize
+	firstPage := offset / tinyfishPageSize
+	if firstPage > tinyfishMaxPage {
+		return []*ostype.OmniSearchResult{}, nil
+	}
+	lastPage := (offset + pageSize - 1) / tinyfishPageSize
+	if lastPage > tinyfishMaxPage {
+		lastPage = tinyfishMaxPage
+	}
+
+	client := NewTinyfishSearchClient(tinyfishConfig)
+	var window []TinyfishResult
+	for p := firstPage; p <= lastPage; p++ {
+		response, err := client.SearchWithCustomParams(query, &TinyfishSearchRequest{Page: p})
+		if err != nil {
+			return nil, err
+		}
+		window = append(window, response.Results...)
+		if len(response.Results) < tinyfishPageSize {
+			break
+		}
+	}
+
+	skip := offset - firstPage*tinyfishPageSize
+	if skip >= len(window) {
+		return []*ostype.OmniSearchResult{}, nil
+	}
+	window = window[skip:]
+	if len(window) > pageSize {
+		window = window[:pageSize]
+	}
+
+	res := make([]*ostype.OmniSearchResult, 0, len(window))
+	for _, result := range window {
+		res = append(res, &ostype.OmniSearchResult{
+			Title:   result.Title,
+			URL:     result.URL,
+			Content: result.Snippet,
+			Age:     result.Date,
+			Source:  c.GetType().String(),
+		})
+	}
+	return res, nil
+}
