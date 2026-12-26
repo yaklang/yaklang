@@ -3,6 +3,7 @@ package searchers
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -119,7 +120,7 @@ func TestTinyfishSearchClient_PageWindowSpansTwoPages(t *testing.T) {
 	}
 }
 
-func TestTinyfishSearchClient_StopsAtLastPage(t *testing.T) {
+func TestTinyfishSearchClient_RejectsPagesPastTheLast(t *testing.T) {
 	srv, seen := tinyfishServer(t, 1000)
 	defer srv.Close()
 
@@ -129,11 +130,18 @@ func TestTinyfishSearchClient_StopsAtLastPage(t *testing.T) {
 		ostype.WithPageSize(10),
 		ostype.WithPage(12),
 	))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	if err == nil || len(results) != 0 || len(*seen) != 0 {
+		t.Fatalf("expected an error and no request past page 10, got %d results, %d requests, err %v", len(results), len(*seen), err)
 	}
-	if len(results) != 0 || len(*seen) != 0 {
-		t.Fatalf("expected no request past page 10, got %d results and %d requests", len(results), len(*seen))
+
+	results, err = NewOmniTinyfishSearchClient().Search("go", ostype.NewSearchConfig(
+		ostype.WithApiKey("k"),
+		ostype.WithBaseURL(srv.URL+"/"),
+		ostype.WithPageSize(math.MaxInt),
+		ostype.WithPage(3),
+	))
+	if err == nil || len(results) != 0 {
+		t.Fatalf("expected an out-of-range error for a huge page size, got %d results, err %v", len(results), err)
 	}
 }
 
@@ -189,6 +197,17 @@ func TestTinyfishTimeoutSeconds(t *testing.T) {
 	}
 	if got := tinyfishTimeoutSeconds(1500 * time.Millisecond); got != 1.5 {
 		t.Fatalf("1500ms should be 1.5s, got %v", got)
+	}
+
+	srv, _ := tinyfishServer(t, 3)
+	defer srv.Close()
+	results, err := NewOmniTinyfishSearchClient().Search("go", ostype.NewSearchConfig(
+		ostype.WithApiKey("k"),
+		ostype.WithBaseURL(srv.URL+"/"),
+		ostype.WithTimeout(5),
+	))
+	if err != nil || len(results) != 3 {
+		t.Fatalf("yak-style timeout(5) should not fail the request: %d results, err %v", len(results), err)
 	}
 }
 

@@ -1,13 +1,19 @@
 package searchers
 
 import (
+	"fmt"
 	"time"
+
+	"github.com/yaklang/yaklang/common/log"
 
 	"github.com/yaklang/yaklang/common/omnisearch/ostype"
 )
 
 // TinySearch answers 10 results per page, pages 0 to 10.
 const tinyfishPageSize = 10
+
+// Pages 0 to 10 give at most 110 results per query.
+const tinyfishMaxResults = (tinyfishMaxPage + 1) * tinyfishPageSize
 
 type OmniTinyfishSearchClient struct{}
 
@@ -42,11 +48,17 @@ func (c *OmniTinyfishSearchClient) Search(query string, config *ostype.SearchCon
 	if pageSize < 1 {
 		pageSize = tinyfishPageSize
 	}
+	if pageSize > tinyfishMaxResults {
+		pageSize = tinyfishMaxResults
+	}
+	if page > tinyfishMaxResults {
+		return nil, fmt.Errorf("tinyfish search returns at most %d results; page %d is out of range", tinyfishMaxResults, page)
+	}
 
 	offset := (page - 1) * pageSize
 	firstPage := offset / tinyfishPageSize
 	if firstPage > tinyfishMaxPage {
-		return []*ostype.OmniSearchResult{}, nil
+		return nil, fmt.Errorf("tinyfish search returns at most %d results; page %d is out of range", tinyfishMaxResults, page)
 	}
 	lastPage := (offset + pageSize - 1) / tinyfishPageSize
 	if lastPage > tinyfishMaxPage {
@@ -60,6 +72,7 @@ func (c *OmniTinyfishSearchClient) Search(query string, config *ostype.SearchCon
 		if err != nil {
 			// Keep the pages already fetched when a later page fails.
 			if p > firstPage && len(window) > offset-firstPage*tinyfishPageSize {
+				log.Warnf("tinyfish search page %d failed, returning earlier pages: %v", p, err)
 				break
 			}
 			return nil, err
