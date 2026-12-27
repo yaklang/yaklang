@@ -256,3 +256,74 @@ func TestTinyfishSearchClient_ErrorStatus(t *testing.T) {
 		t.Fatal("error must not contain the api key")
 	}
 }
+
+// slowTinyfishServer answers full pages after delay and counts calls.
+func slowTinyfishServer(delay time.Duration) (*httptest.Server, func() int) {
+	var mu sync.Mutex
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		time.Sleep(delay)
+		var results []TinyfishResult
+		for i := 0; i < 10; i++ {
+			results = append(results, TinyfishResult{Title: fmt.Sprintf("Result %d", i), URL: fmt.Sprintf("https://example.com/%d", i)})
+		}
+		_ = json.NewEncoder(w).Encode(TinyfishSearchResponse{Results: results})
+	}))
+	return srv, func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return calls
+	}
+}
+
+func TestTinyfishSearchClient_TimeoutCoversAllPages(t *testing.T) {
+	srv, calls := slowTinyfishServer(1200 * time.Millisecond)
+	defer srv.Close()
+
+	// Each page fits in 2s, but three pages do not.
+	start := time.Now()
+	results, err := NewOmniTinyfishSearchClient().Search("go", ostype.NewSearchConfig(
+		ostype.WithApiKey("k"),
+		ostype.WithBaseURL(srv.URL+"/"),
+		ostype.WithTimeout(2*time.Second),
+		ostype.WithPageSize(30),
+	))
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("expected the first page to be kept, got err %v", err)
+	}
+	if len(results) != 10 {
+		t.Fatalf("expected only the page that finished in time (10 results), got %d", len(results))
+	}
+	if elapsed > 3*time.Second {
+		t.Fatalf("search should end near its 2s timeout, took %v", elapsed)
+	}
+	if n := calls(); n > 2 {
+		t.Fatalf("no page should start after the timeout, got %d calls", n)
+	}
+}
+
+func TestTinyfishSearchClient_TimeoutWithNoResultsIsAnError(t *testing.T) {
+	srv, calls := slowTinyfishServer(2 * time.Second)
+	defer srv.Close()
+
+	start := time.Now()
+	_, err := NewOmniTinyfishSearchClient().Search("go", ostype.NewSearchConfig(
+		ostype.WithApiKey("k"),
+		ostype.WithBaseURL(srv.URL+"/"),
+		ostype.WithTimeout(time.Second),
+		ostype.WithPageSize(20),
+	))
+	if err == nil {
+		t.Fatal("expected an error when the first page misses the timeout")
+	}
+	if elapsed := time.Since(start); elapsed > 1800*time.Millisecond {
+		t.Fatalf("search should end near its 1s timeout, took %v", elapsed)
+	}
+	if n := calls(); n > 1 {
+		t.Fatalf("expected at most one call, got %d", n)
+	}
+}

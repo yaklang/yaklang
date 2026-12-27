@@ -1,6 +1,7 @@
 package searchers
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -66,12 +67,28 @@ func (c *OmniTinyfishSearchClient) Search(query string, config *ostype.SearchCon
 	}
 
 	client := NewTinyfishSearchClient(tinyfishConfig)
+	skip := offset - firstPage*tinyfishPageSize
+	// The timeout covers the whole search; each page gets only what is left.
+	deadline := time.Now().Add(time.Duration(tinyfishConfig.Timeout * float64(time.Second)))
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	defer cancel()
+	client.ctx = ctx
 	var window []TinyfishResult
 	for p := firstPage; p <= lastPage; p++ {
+		haveResults := p > firstPage && len(window) > skip
+		remaining := time.Until(deadline).Seconds()
+		if remaining <= 0 {
+			if haveResults {
+				log.Warnf("tinyfish search timed out before page %d, returning earlier pages", p)
+				break
+			}
+			return nil, fmt.Errorf("tinyfish search timed out after %gs", tinyfishConfig.Timeout)
+		}
+		client.Config.Timeout = remaining
 		response, err := client.SearchWithCustomParams(query, &TinyfishSearchRequest{Page: p})
 		if err != nil {
 			// Keep the pages already fetched when a later page fails.
-			if p > firstPage && len(window) > offset-firstPage*tinyfishPageSize {
+			if haveResults {
 				log.Warnf("tinyfish search page %d failed, returning earlier pages: %v", p, err)
 				break
 			}
@@ -83,7 +100,6 @@ func (c *OmniTinyfishSearchClient) Search(query string, config *ostype.SearchCon
 		}
 	}
 
-	skip := offset - firstPage*tinyfishPageSize
 	if skip >= len(window) {
 		return []*ostype.OmniSearchResult{}, nil
 	}
