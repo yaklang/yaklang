@@ -1,6 +1,7 @@
 package searchers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -59,6 +60,8 @@ type TinyfishSearchConfig struct {
 // TinyfishSearchClient is the client for TinySearch, TinyFish's web search API.
 type TinyfishSearchClient struct {
 	Config *TinyfishSearchConfig
+	// ctx, when set, bounds dialing and reading of every request.
+	ctx context.Context
 }
 
 // NewDefaultTinyfishConfig returns a default configuration for TinySearch.
@@ -131,6 +134,10 @@ func (c *TinyfishSearchClient) SearchWithCustomParams(query string, customParams
 	opts := []lowhttp.LowhttpOpt{
 		lowhttp.WithHttps(isHttps),
 		lowhttp.WithTimeoutFloat(c.Config.Timeout),
+		lowhttp.WithConnectTimeoutFloat(c.Config.Timeout),
+	}
+	if c.ctx != nil {
+		opts = append(opts, lowhttp.WithContext(c.ctx))
 	}
 	if c.Config.Proxy != "" {
 		opts = append(opts, lowhttp.WithProxy(c.Config.Proxy))
