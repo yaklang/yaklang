@@ -94,11 +94,11 @@ jobs:
           - ./common/yak/cpp/cpp2ssa/test
           - ./common/yak/objc/objc2ssa/test
           - ./common/yak/swift/swift2ssa/test
-          - ./common/yak/perl/perl2ssa/test
-          - ./common/yak/erlang/erlang2ssa/test
-          - ./common/yak/ruby/ruby2ssa/test
-          - ./common/yak/r2ssa/test
-          - ./common/yak/fortran/fortran2ssa/test
+          - ./common/yak/perl/test
+          - ./common/yak/erlang/test
+          - ./common/yak/ruby/test
+          - ./common/yak/rlang/test
+          - ./common/yak/fortran/test
     steps:
       - name: Check out code
         uses: actions/checkout@v4
