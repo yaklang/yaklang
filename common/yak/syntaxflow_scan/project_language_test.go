@@ -60,6 +60,47 @@ func TestScanProject_DetectsProjectLanguageWhenNoneGiven(t *testing.T) {
 			},
 			want: ssaconfig.SWIFT,
 		},
+		{
+			name: "perl project",
+			files: map[string]string{
+				"cpanfile":       "requires 'JSON';\n",
+				"lib/Demo.pm":    "package Demo;\n1;\n",
+				"script/demo.pl": "use strict;\nprint \"ok\\n\";\n",
+			},
+			want: ssaconfig.PERL,
+		},
+		{
+			name: "erlang project",
+			files: map[string]string{
+				"rebar.config": "{erl_opts, [debug_info]}.\n",
+				"src/demo.erl": "-module(demo).\nvalue() -> 1.\n",
+			},
+			want: ssaconfig.ERLANG,
+		},
+		{
+			name: "ruby project",
+			files: map[string]string{
+				"Gemfile":     "source 'https://rubygems.org'\n",
+				"lib/demo.rb": "class Demo\n  def value; 1; end\nend\n",
+			},
+			want: ssaconfig.RUBY,
+		},
+		{
+			name: "r project",
+			files: map[string]string{
+				"DESCRIPTION": "Package: demo\nTitle: Demo\n",
+				"R/value.R":   "value <- function() 1\n",
+			},
+			want: ssaconfig.R,
+		},
+		{
+			name: "fortran project",
+			files: map[string]string{
+				"fpm.toml":     "name = \"demo\"\n",
+				"src/main.f90": "program main\nprint *, 1\nend program main\n",
+			},
+			want: ssaconfig.FORTRAN,
+		},
 	}
 
 	for _, tc := range cases {
