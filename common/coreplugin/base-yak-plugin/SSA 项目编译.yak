@@ -65,21 +65,6 @@ if baseProgramNameFromParam != "" {
     }
 }
 
-// 通过 projectName 从数据库中获取最新的 program name
-lastProgramName = ""
-if projectName != "" {
-    lastProgramName, err = ssa.GetLatestProgramNameByProjectName(projectName)
-    if err != nil {
-        yakit.Warn("查询项目 %s 的最新程序名称失败: %v", projectName, err)
-    } else if lastProgramName != "" {
-        yakit.Info("从数据库查询到项目 %s 的最新程序名称: %s", projectName, lastProgramName)
-    } else {
-        yakit.Info("项目 %s 中没有已编译的程序", projectName)
-    }
-} else {
-    yakit.Warn("项目名称为空，跳过查询最新程序名称")
-}
-
 // 使用 withSetProgramName 覆盖 config 中可能存在的旧 program_names（同 project 多次编译时避免复用数据库中的旧 program）
 opts = [ssa.withProcess((msg, process) => {
     yakit.SetProgressEx("compile", process)
@@ -95,9 +80,14 @@ if enableIncrementalCompile {
 
     // 基础程序自动解析：优先使用配置中显式指定的 baseProgramName，否则使用上一次编译的程序名称。
     // 增量编译与重新编译（re_compile）无关：只要启用增量，就自动解析基础程序，不依赖 reCompile 开关。
-    if baseProgramName == "" && lastProgramName != "" {
-        baseProgramName = lastProgramName
-        yakit.Info("已启用增量编译，自动使用上一次编译的程序作为基础程序: %s", baseProgramName)
+    if baseProgramName == "" && projectName != "" {
+        lastProgramName, lookupErr := ssa.GetLatestProgramNameByProjectName(projectName)
+        if lookupErr != nil {
+            yakit.Warn("查询项目 %s 的最新程序名称失败: %v", projectName, lookupErr)
+        } else if lastProgramName != "" {
+            baseProgramName = lastProgramName
+            yakit.Info("已启用增量编译，自动使用上一次编译的程序作为基础程序: %s", baseProgramName)
+        }
     }
 
     if baseProgramName != "" {
