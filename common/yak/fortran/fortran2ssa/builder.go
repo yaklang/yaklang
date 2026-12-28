@@ -28,7 +28,7 @@ func CreateBuilder() ssa.Builder {
 }
 
 var fortranExts = map[string]bool{
-	".f": true, ".for": true, ".f77": true, ".f90": true, ".f95": true, ".f03": true, ".f08": true,
+	".f": true, ".for": true, ".f77": true, ".fpp": true, ".f90": true, ".f95": true, ".f03": true, ".f08": true,
 }
 
 func (s *SSABuilder) FilterFile(path string) bool {
@@ -51,13 +51,14 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder
 		return utils.Errorf("invalid Fortran AST type: %T", raw)
 	}
 	ast.Convert()
-	v := &fortranVisitor{FunctionBuilder: builder, ast: ast, lang: antlr4ast.DefaultLanguage(), src: ast.Source}
+	v := &fortranVisitor{FunctionBuilder: builder, root: builder.Function, ast: ast, lang: antlr4ast.DefaultLanguage(), src: ast.Source}
 	v.visitRoot()
 	return nil
 }
 
 type fortranVisitor struct {
 	*ssa.FunctionBuilder
+	root   *ssa.Function
 	ast    *antlr4ast.AST
 	lang   *antlr4ast.Language
 	src    []byte
