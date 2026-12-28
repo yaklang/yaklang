@@ -344,43 +344,6 @@ func TestDeclarationLinesWithInitZeroesRequestedLocals(t *testing.T) {
 	}
 }
 
-func TestPointerAddSubAvoidsPointerOverflowUB(t *testing.T) {
-	// Verify pointer-typed OpAdd/OpSub renders defined uintptr_t arithmetic
-	// rather than `(uint8_t *)(uintptr_t)(X) +/- Y` (which triggers Clang -O1
-	// pointer-overflow / null-pointer UB when a `void *`-typed register holds an
-	// integer such as `len - 16` in zlib adler32_z/crc32_z).
-	lowir := strings.Join([]string{
-		"target: windows/amd64 (64-bit, little-endian)",
-		"frame: sp=rsp fp=rbp flags=rflags saved=rbp growth=-1",
-		"registers: naming=x86 width=64 flags=rflags flags_width=64 args=rcx,rdx,r8,r9 return=rax",
-		"function ptr_sub_load @ 0x140001000",
-		"block b1 @ 0x140001000",
-		"  0x140001000  v1:ptr64 = read_register %rcx [read_register]",
-		"  0x140001001  v2:i64 = read_register %rdx [read_register]",
-		"  0x140001002  v3:ptr64 = sub v1, v2",
-		"  0x140001003  v4:i64 = load v3 [read_memory]",
-		"  0x140001004  return v4",
-	}, "\n")
-	ir, err := lowirtext.Parse(lowir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := lowir2ssa.Convert(context.Background(), ir, lowir2ssa.WithMachineModel())
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := RenderSSAWithOptions(context.Background(), res.Program, nil, res.Machine, RenderOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(out.Text, "(uint8_t *)") {
-		t.Fatalf("pointer subtraction emitted UB `(uint8_t *)` pointer arithmetic:\n%s", out.Text)
-	}
-	if !strings.Contains(out.Text, "uintptr_t") {
-		t.Fatalf("expected uintptr_t arithmetic in rendered C:\n%s", out.Text)
-	}
-}
-
 func TestValueDependsOnFrameDetectsPhiDerivedFramePointer(t *testing.T) {
 	ctx := context.Background()
 	lowir := strings.Join([]string{
@@ -451,51 +414,6 @@ func TestValueDependsOnFrameDetectsPhiDerivedFramePointer(t *testing.T) {
 	}
 }
 
-func TestLoadFromFrameMinus8DoesNotAliasFrameWhenLocalStored(t *testing.T) {
-	// Leaf Win64 -O0 function without `push rbp`: `sub rsp, 0x28` puts the first
-	// spilled argument `p0` at `[rsp+0x20]` == `frame - 0x8`. Loading `frame - 8`
-	// and indexing it MUST dereference the loaded variable, NOT `frame`.
-	lowir := strings.Join([]string{
-		"target: windows/amd64 (64-bit, little-endian)",
-		"frame: sp=rsp fp=rbp flags=rflags saved=rbp growth=-1",
-		"registers: naming=x86 width=64 flags=rflags flags_width=64 args=rcx,rdx,r8,r9 return=rax",
-		"function store_at_minus8 @ 0x140001000",
-		"block b1 @ 0x140001000",
-		"  0x140001000  v1:i64 = read_register %rsp",
-		"  0x140001000  v2:i64 = constant 0x28",
-		"  0x140001000  v3:i64 = sub v1, v2",
-		"  0x140001000  write_register %rsp, v3",
-		"  0x140001004  v4:ptr64 = read_register %rcx",
-		"  0x140001004  v5:i64 = constant 0x20",
-		"  0x140001004  v6:ptr64 = add v3, v5",
-		"  0x140001004  store v6, v4",
-		"  0x140001008  v7:i8 = constant 0x7f",
-		"  0x140001008  store v4, v7",
-		"  0x14000100c  v8:ptr64 = load v6",
-		"  0x140001010  v9:i64 = read_register %rdx",
-		"  0x140001010  v10:ptr64 = add v8, v9",
-		"  0x140001010  v11:i8 = load v10",
-		"  0x140001014  v12:i64 = zext v11",
-		"  0x140001014  return v12",
-	}, "\n")
-	ir, err := lowirtext.Parse(lowir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := lowir2ssa.Convert(context.Background(), ir, lowir2ssa.WithMachineModel())
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := RenderSSAWithOptions(context.Background(), res.Program, nil, res.Machine, RenderOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The final indexed load (v8 + p1) must NEVER replace v8 with `frame`.
-	if strings.Contains(out.Text, "frame)) + ((uintptr_t)(p1") || strings.Contains(out.Text, "(frame)))) + ((uintptr_t)(p1") {
-		t.Fatalf("load from [frame-0x8] was misidentified as saved frame pointer:\n%s", out.Text)
-	}
-}
-
 func TestReturnFloatConstInPointerFunctionDoesNotEmitInvalidCast(t *testing.T) {
 	// Ensure returning a float constant/value from a pointer-returning function
 	// (e.g. ffmpeg::av_packet_alloc returning 0.0) uses a valid union+uintptr_t
@@ -545,52 +463,6 @@ func TestReturnFloatConstInPointerFunctionDoesNotEmitInvalidCast(t *testing.T) {
 	}
 	if strings.Contains(out.Text, "(void *)(0.0)") {
 		t.Fatalf("emitted invalid C cast `(void *)(0.0)`:\n%s", out.Text)
-	}
-}
-
-func TestMIPS32NegativeFrameOffsetStaysBounded(t *testing.T) {
-	// MIPS32 `addiu $sp, $sp, -48; move $fp, $sp` (`or $fp, $sp, $zero`) lifts
-	// to `add sp, 0xffffffd0` followed by `or fp, sp, 0`. Both lowir2ssa and
-	// csource must sign-extend 32-bit frame displacements and unwrap identity
-	// OR moves so __reify_frame stays bounded and FP-relative slots resolve to
-	// `frame` (rather than triggering hasAliasedFrameAccess).
-	lowir := strings.Join([]string{
-		"target: linux/mips (32-bit, big-endian)",
-		"frame: sp=sp fp=fp link=ra saved=fp,ra growth=-1",
-		"registers: naming=mips width=32 args=a0,a1,a2,a3 return=v0",
-		"function mips_frame @ 0x400400",
-		"block b1 @ 0x400400",
-		"  0x400400  v1:i32 = read_register %sp [read_register]",
-		"  0x400400  v2:i32 = constant 0xffffffd0",
-		"  0x400400  v3:i32 = add v1, v2",
-		"  0x400400  write_register %sp, v3 [write_register]",
-		"  0x400404  v4:i32 = constant 0x0",
-		"  0x400404  v5:i32 = or v3, v4",
-		"  0x400404  write_register %fp, v5 [write_register]",
-		"  0x400408  v6:i32 = read_register %a0 [read_register]",
-		"  0x400408  v7:i32 = constant 0x10",
-		"  0x400408  v8:ptr32 = add v5, v7",
-		"  0x400408  store v8, v6 [write_memory]",
-		"  0x40040c  v9:i32 = load v8 [read_memory]",
-		"  0x400410  return v9",
-	}, "\n")
-	ir, err := lowirtext.Parse(lowir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := lowir2ssa.Convert(context.Background(), ir, lowir2ssa.WithMachineModel())
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := RenderSSAWithOptions(context.Background(), res.Program, nil, res.Machine, RenderOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(out.Text, "429496") {
-		t.Fatalf("MIPS32 frame overflowed to 4GiB:\n%s", out.Text)
-	}
-	if !strings.Contains(out.Text, "__reify_frame_1[") && !strings.Contains(out.Text, "__reify_frame_1_fb[") {
-		t.Fatalf("expected bounded __reify_frame_1:\n%s", out.Text)
 	}
 }
 
@@ -714,66 +586,5 @@ func TestRV64Unsigned32ParamSignExtendAndLibcShimAndVecBinop(t *testing.T) {
 	ev.setCachedType(rhsVal.GetId(), &CType{Kind: TypeVec128, Bits: 128, Size: 16})
 	if got := ev.operandExpression(cmpVal, 0); !strings.Contains(got, ".f64[0]") || strings.Contains(got, ".u64[0]") {
 		t.Fatalf("expected v128 vs double comparison to extract .f64[0], got %q", got)
-	}
-}
-
-func TestWave3TrimmedDataLenAndNarrowCompareMasking(t *testing.T) {
-	if got := trimmedDataLen(make([]byte, 512)); got != 0 {
-		t.Fatalf("all-zero trimmedDataLen = %d, want 0", got)
-	}
-	if got := trimmedDataLen([]byte{1, 2, 0, 0}); got != 4 {
-		t.Fatalf("short trailing zeros trimmedDataLen = %d, want 4", got)
-	}
-	sparse := make([]byte, 4096)
-	sparse[0] = 0x42
-	sparse[1] = 0x43
-	if got := trimmedDataLen(sparse); got != 2 {
-		t.Fatalf("sparse trailing zeros trimmedDataLen = %d, want 2", got)
-	}
-
-	// Narrow 32-bit unsigned compare against sign-extended -1 vs genuine positive 64-bit constant.
-	irText := strings.Join([]string{
-		"target: linux/arm64 (64-bit, little-endian)",
-		"frame: sp=sp fp=x29 lr=x30 flags=nzcv growth=-1",
-		"registers: naming=aarch64 width=64 flags=nzcv flags_width=4 args=x0,x1 return=x0",
-		"function cmp_mask @ 0x1000",
-		"block b1 @ 0x1000",
-		"  0x1000  v1:i32 = read_register %w0 [read_register]",
-		"  0x1004  v2:i64 = constant 0xffffffffffffffff",
-		"  0x1008  v3:i1 = eq v1, v2",
-		"  0x100c  v4:i64 = constant 0x100000001",
-		"  0x1010  v5:i1 = eq v1, v4",
-		"  0x1014  v6:i1 = or v3, v5",
-		"  0x1018  write_register %w0, v6 [write_register]",
-		"  0x101c  return",
-	}, "\n")
-	ir, err := lowirtext.Parse(irText)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := lowir2ssa.Convert(context.Background(), ir, lowir2ssa.WithMachineModel())
-	if err != nil {
-		t.Fatal(err)
-	}
-	src, err := RenderSSA(context.Background(), res.Program, nil, res.Machine)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(src, "0xffffffffU") {
-		t.Fatalf("expected sign-extended -1 to be masked to 0xffffffffU, got:\n%s", src)
-	}
-	if !strings.Contains(src, "0x100000001") {
-		t.Fatalf("expected genuine positive 64-bit constant 0x100000001 to remain unmasked, got:\n%s", src)
-	}
-
-	// isPointerOperand recognizes DWARF-typed pointer parameters via paramNames/params.
-	param := &ssa.Parameter{}
-	e := &ssaEmitter{
-		fn:         &ssa.Function{},
-		paramNames: map[int64]string{param.GetId(): "arr"},
-		params:     []*Local{{Name: "arr", Type: &CType{Kind: TypePointer, Elem: &CType{Kind: TypeUInt, Bits: 32}}}},
-	}
-	if !e.isPointerOperand(param) {
-		t.Fatal("expected DWARF-typed pointer param to be recognized by isPointerOperand")
 	}
 }

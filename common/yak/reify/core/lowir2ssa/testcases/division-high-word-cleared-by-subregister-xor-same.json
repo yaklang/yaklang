@@ -1,0 +1,41 @@
+{
+  "name": "division-high-word-cleared-by-subregister-xor-same",
+  "note": "XOR of the same subregister proves a zero high word for div.",
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx,r12,r13,r14,r15 growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function divide @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:i32 = read_register %edx",
+    "  0x1000  v2:i32 = read_register %edx",
+    "  0x1000  v3:i32 = xor v1, v2",
+    "  0x1000  write_register %edx, v3",
+    "  0x1002  v4:i64 = read_register %rdx",
+    "  0x1002  v5:i64 = constant 0x80",
+    "  0x1002  v6:i64 = read_register %rdi",
+    "  0x1002  v7:i64 = intrinsic @x86.div.quot, v4, v5, v6",
+    "  0x1004  return v7",
+    ""
+  ],
+  "ssair": [
+    "divide <i64> (1) arg0",
+    "type: () -> i64",
+    "entry_0: (<nil condition>)",
+    "<i32> t2 = <i32> 0",
+    "<i64> t3 = type_cast[i64] <i32> 0",
+    "<i64> t4 = <i64> 128",
+    "<i64> t5 = <i64> 128",
+    "<i64> t6 = <i64> 128 div <i64> arg0",
+    "ret <i64> t6",
+    ""
+  ],
+  "source": [
+    "uint64_t divide(uint64_t arg0) {",
+    "    v6 = 0x80 / arg0;",
+    "    return v6;",
+    "}",
+    "",
+    ""
+  ]
+}

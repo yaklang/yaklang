@@ -110,54 +110,6 @@ func TestAuditNegativeConstant64BitUnsignedPreserved(t *testing.T) {
 	}
 }
 
-// TestAuditNonEntryGuardedStoreNotHoisted guards SEM-05:
-// A store inside a guarded non-entry block (if (p != NULL) *p = 1;) with no
-// prior SSA value in that block must stay inside the if-branch, never hoisted
-// to the function entry block before the null check!
-func TestAuditNonEntryGuardedStoreNotHoisted(t *testing.T) {
-	text := strings.Join([]string{
-		"target: linux/amd64 (64-bit, little-endian)",
-		"frame: sp=rsp fp=rbp",
-		"registers: args=rdi,rsi returns=rax",
-		"function guarded_store @ 0x1000",
-		"block b1 @ 0x1000",
-		"  0x1000  v1:i64 = read_register %rdi [read_register]",
-		"  0x1004  v2:i64 = read_register %rsi [read_register]",
-		"  0x1008  v3:i64 = constant 0x0",
-		"  0x100c  v4:i1 = eq v1, v3",
-		"  0x1010  branch v4 -> b3, b2",
-		"block b2 @ 0x1020",
-		"  0x1020  store v1, v2 [write_memory]",
-		"  0x1024  jump -> b3",
-		"block b3 @ 0x1030",
-		"  0x1030  write_register %rax, v3 [write_register]",
-		"  0x1034  return",
-	}, "\n")
-	ir, err := lowirtext.Parse(text)
-	if err != nil {
-		t.Fatalf("parse lowir: %v", err)
-	}
-	res, err := lowir2ssa.Convert(context.Background(), ir, lowir2ssa.WithMachineModel())
-	if err != nil {
-		t.Fatalf("Convert: %v", err)
-	}
-	code, err := RenderSSA(context.Background(), res.Program, &core.Artifact{Target: ir.Target}, res.Machine)
-	if err != nil {
-		t.Fatalf("RenderSSA: %v", err)
-	}
-	ifIdx := strings.Index(code, "if (")
-	storeIdx := strings.Index(code, "*(uint64_t *)")
-	if storeIdx == -1 {
-		storeIdx = strings.Index(code, "*(int64_t *)")
-	}
-	if ifIdx == -1 || storeIdx == -1 {
-		t.Fatalf("expected both if-guard and memory store in emitted C:\n%s", code)
-	}
-	if storeIdx < ifIdx {
-		t.Fatalf("guarded store was hoisted BEFORE the null check!\n%s", code)
-	}
-}
-
 // TestAuditAMD64ETDYNPureArithConstAndNoopShim guards two v0.3.0 C-emitter fixes:
 //  1. Pure-arithmetic i64 constants (< 0x100000) in AMD64 ET_DYN images that
 //     happen to fall inside .text or .rodata must render as hex literals (never

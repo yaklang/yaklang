@@ -1,0 +1,50 @@
+{
+  "name": "forwarded-used-register-arguments",
+  "note": "A direct call forwards untouched register arguments.",
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx,r12,r13,r14,r15 growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function wrapper @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:i64 = read_register %rdx",
+    "  0x1001  write_register %rcx, v1",
+    "  0x1002  v2:i64 = read_register %rdi",
+    "  0x1003  branch v2 -> b2, b3",
+    "block b2 @ 0x1010",
+    "  0x1010  v3:i64 = constant 0x19",
+    "  0x1011  write_register %rsi, v3",
+    "  0x1012  call @helper",
+    "  0x1013  return",
+    "block b3 @ 0x1020",
+    "  0x1020  return",
+    ""
+  ],
+  "ssair": [
+    "extern helper",
+    "wrapper <i64> (1) arg0, <i64> (2) arg2",
+    "type: () -> any",
+    "entry_0: (<nil condition>)",
+    "If [<i64> arg0] true -> b2_1, false -> b3_2",
+    "b2_1: <- entry_0  (<nil condition>)",
+    "<i64> t3 = <i64> 25",
+    "<any> t4 = call <any> helper (<i64> arg0, <i64> 25, <i64> arg2, <i64> arg2) binding[] member[]",
+    "ret <any> t4",
+    "b3_2: <- entry_0  (<nil condition>)",
+    "ret <any> t5",
+    ""
+  ],
+  "source": [
+    "void wrapper(uint64_t arg0, uint64_t arg2) {",
+    "    v3 = undefined; /* undefined source */",
+    "    if (arg0) {",
+    "      v6 = helper(arg0, 0x19, arg2, arg2);",
+    "      return v6;",
+    "    } else {",
+    "      return v3;",
+    "    }",
+    "}",
+    "",
+    ""
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "name": "tail-call-forwards-arm64-sparse-rewrite",
+  "note": "A tail call forwards rewritten ARM64 argument registers.",
+  "lowir": [
+    "target: linux/arm64 (64-bit, little-endian)",
+    "frame: sp=sp fp=x29 link=x30 flags=nzcv saved=x19,x20,x21,x22,x23,x24,x25,x26,x27,x28,x29,x30 growth=-1",
+    "registers: naming=aarch64 width=64 flags=nzcv flags_width=32 args=x0,x1,x2,x3,x4,x5,x6,x7 return=x0",
+    "function wrapper @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:i64 = read_register %x2",
+    "  0x1004  write_register %x5, v1",
+    "  0x1008  jump 0x2000",
+    ""
+  ],
+  "ssair": [
+    "extern sub_0x2000",
+    "wrapper <any> (1) arg0, <any> (2) arg1, <i64> (3) arg2, <any> (4) arg3, <any> (5) arg4, <any> (6) arg6, <any> (7) arg7",
+    "type: () -> any",
+    "entry_0: (<nil condition>)",
+    "<any> t8 = call <any> sub_0x2000 (<any> arg0, <any> arg1, <i64> arg2, <any> arg3, <any> arg4, <i64> arg2, <any> arg6, <any> arg7) binding[] member[]",
+    "ret <any> t8",
+    ""
+  ],
+  "source": [
+    "void wrapper(uint64_t arg0, uint64_t arg1, uint64_t arg2, uint64_t arg3, uint64_t arg4, uint64_t arg6, uint64_t arg7) {",
+    "    v8 = sub_0x2000(arg0, arg1, arg2, arg3, arg4, arg2, arg6, arg7);",
+    "    return v8;",
+    "}",
+    "",
+    ""
+  ]
+}

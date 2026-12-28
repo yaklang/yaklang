@@ -1,0 +1,39 @@
+{
+  "name": "tail-call-forwards-x86-shuffle",
+  "note": "A tail call forwards rewritten x86 argument registers.",
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx,r12,r13,r14,r15 growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function wrapper @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:i64 = read_register %rcx",
+    "  0x1001  write_register %r8, v1",
+    "  0x1002  v2:i64 = read_register %rdx",
+    "  0x1003  write_register %rcx, v2",
+    "  0x1004  v3:i64 = read_register %rsi",
+    "  0x1005  write_register %rdx, v3",
+    "  0x1006  v4:i64 = constant 0x0",
+    "  0x1007  write_register %rsi, v4",
+    "  0x1008  jump 0x2000",
+    ""
+  ],
+  "ssair": [
+    "extern sub_0x2000",
+    "wrapper <any> (1) arg0, <i64> (2) arg1, <i64> (3) arg2, <i64> (4) arg3, <any> (5) arg5",
+    "type: () -> any",
+    "entry_0: (<nil condition>)",
+    "<i64> t6 = <i64> 0",
+    "<any> t7 = call <any> sub_0x2000 (<any> arg0, <i64> 0, <i64> arg1, <i64> arg2, <i64> arg3, <any> arg5) binding[] member[]",
+    "ret <any> t7",
+    ""
+  ],
+  "source": [
+    "void wrapper(uint64_t arg0, uint64_t arg1, uint64_t arg2, uint64_t arg3, uint64_t arg5) {",
+    "    v7 = sub_0x2000(arg0, 0x0, arg1, arg2, arg3, arg5);",
+    "    return v7;",
+    "}",
+    "",
+    ""
+  ]
+}

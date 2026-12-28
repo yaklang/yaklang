@@ -1,9 +1,12 @@
 package lowir2ssa
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"encoding/json"
+	"flag"
+	"os"
 	"strings"
 	"testing"
 
@@ -18,13 +21,45 @@ var testcases embed.FS
 
 // lowIRCase is one conversion fixture. LowIR, SSAIR and source are stored as the
 // lines of the text they hold, so a diff shows one changed line instead of the
-// whole document.
+// whole document. Convert optionally enables converter options for the case.
 type lowIRCase struct {
-	Name   string   `json:"name"`
-	LowIR  []string `json:"lowir"`
-	SSAIR  []string `json:"ssair"`
-	Source []string `json:"source"`
+	Name    string               `json:"name"`
+	Note    string               `json:"note,omitempty"`
+	LowIR   []string             `json:"lowir"`
+	Convert *lowIRConvertOptions `json:"convert,omitempty"`
+	SSAIR   []string             `json:"ssair"`
+	Source  []string             `json:"source"`
+	file    string
 }
+
+type lowIRConvertOptions struct {
+	MachineModel  bool `json:"machine_model,omitempty"`
+	LivenessPrune bool `json:"liveness_prune,omitempty"`
+	SimplifyPhis  bool `json:"simplify_phis,omitempty"`
+	NativeSelect  bool `json:"native_select,omitempty"`
+}
+
+func (c *lowIRConvertOptions) options() []Option {
+	if c == nil {
+		return nil
+	}
+	var options []Option
+	if c.MachineModel {
+		options = append(options, WithMachineModel())
+	}
+	if c.LivenessPrune {
+		options = append(options, WithLivenessPrune(true))
+	}
+	if c.SimplifyPhis {
+		options = append(options, WithSimplifyPhis(true))
+	}
+	if c.NativeSelect {
+		options = append(options, WithNativeSelect(true))
+	}
+	return options
+}
+
+var updateLowIRFixtures = flag.Bool("update", false, "rewrite JSON fixture expectations")
 
 func loadLowIRCases(t *testing.T) []lowIRCase {
 	t.Helper()
@@ -48,9 +83,24 @@ func loadLowIRCases(t *testing.T) []lowIRCase {
 		if single.Name == "" {
 			single.Name = strings.TrimSuffix(entry.Name(), ".json")
 		}
+		single.file = "testcases/" + entry.Name()
 		cases = append(cases, single)
 	}
 	return cases
+}
+
+func writeLowIRFixture(t *testing.T, testCase lowIRCase) {
+	t.Helper()
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(testCase); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(testCase.file, buffer.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestConvertRejectsFunctionWithoutBlocks(t *testing.T) {
@@ -91,16 +141,23 @@ func TestLowIRToSSAIRFixtures(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			result, err := Convert(context.Background(), ir)
+			result, err := Convert(context.Background(), ir, tc.Convert.options()...)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, want := normalizeIndent(Text(result.Program)), normalizeIndent(strings.Join(tc.SSAIR, "\n")); got != want {
-				t.Fatalf("SSAIR mismatch:\n--- want ---\n%s\n--- got ---\n%s", want, got)
-			}
+			gotSSA := normalizeIndent(Text(result.Program))
 			source, err := ssa2source.RenderText(context.Background(), result.Program)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if *updateLowIRFixtures {
+				tc.SSAIR = strings.Split(gotSSA, "\n")
+				tc.Source = strings.Split(source, "\n")
+				writeLowIRFixture(t, tc)
+				return
+			}
+			if want := normalizeIndent(strings.Join(tc.SSAIR, "\n")); gotSSA != want {
+				t.Fatalf("SSAIR mismatch:\n--- want ---\n%s\n--- got ---\n%s", want, gotSSA)
 			}
 			if want := strings.Join(tc.Source, "\n"); source != want {
 				t.Fatalf("source mismatch:\n--- want ---\n%s\n--- got ---\n%s", want, source)
@@ -124,7 +181,7 @@ func TestConvertIsDeterministic(t *testing.T) {
 		}
 		first := ""
 		for round := 0; round < rounds; round++ {
-			result, err := Convert(context.Background(), ir)
+			result, err := Convert(context.Background(), ir, tc.Convert.options()...)
 			if err != nil {
 				t.Fatalf("%s: %v", tc.Name, err)
 			}

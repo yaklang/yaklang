@@ -1,0 +1,73 @@
+{
+  "name": "non-negative-frame-spill-recovery",
+  "note": "Non-negative frame spills recover a three-field layout.",
+  "lowir": [
+    "target: windows/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx,rdi,rsi growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rcx,rdx,r8,r9 return=rax",
+    "function use_pod_o0 @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:ptr64 = read_register %rsp [read_register]",
+    "  0x1001  v2:i64 = constant 0x28",
+    "  0x1002  v3:ptr64 = sub v1, v2",
+    "  0x1003  write_register %rsp, v3 [write_register]",
+    "  0x1004  v4:ptr64 = read_register %rcx [read_register]",
+    "  0x1005  v5:i64 = constant 0x20",
+    "  0x1006  v6:ptr64 = add v3, v5",
+    "  0x1007  store v6, v4 [write_memory]",
+    "  0x1008  v7:ptr64 = load v6 [read_memory]",
+    "  0x1009  v8:i32 = load v7 [read_memory]",
+    "  0x100a  v9:i32 = constant 0x1",
+    "  0x100b  v10:i32 = add v8, v9",
+    "  0x100c  store v7, v10 [write_memory]",
+    "  0x100d  v11:ptr64 = load v6 [read_memory]",
+    "  0x100e  v12:i64 = constant 0x4",
+    "  0x100f  v13:ptr64 = add v11, v12",
+    "  0x1010  v14:i8 = load v13 [read_memory]",
+    "  0x1011  v15:i64 = constant 0x8",
+    "  0x1012  v16:ptr64 = add v11, v15",
+    "  0x1013  v17:i64 = load v16 [read_memory]",
+    "  0x1014  v18:ptr64 = load v6 [read_memory]",
+    "  0x1015  v19:i32 = load v18 [read_memory]",
+    "  0x1016  return v17",
+    ""
+  ],
+  "expected": {
+    "structs": [
+      {
+        "size": 16,
+        "fields": [
+          {
+            "offset": 0,
+            "size": 4,
+            "kind": "int",
+            "stride": 0,
+            "count": 0,
+            "function_pointer": false,
+            "unsigned": false
+          },
+          {
+            "offset": 4,
+            "size": 1,
+            "kind": "uint",
+            "stride": 0,
+            "count": 0,
+            "function_pointer": false,
+            "unsigned": false
+          },
+          {
+            "offset": 8,
+            "size": 8,
+            "kind": "int",
+            "stride": 0,
+            "count": 0,
+            "function_pointer": false,
+            "unsigned": false
+          }
+        ],
+        "union": false,
+        "recursive": false
+      }
+    ]
+  }
+}

@@ -22,7 +22,7 @@ func TestTrimArrayBaseLargeOffsetDoesNotBlowUp(t *testing.T) {
 		{Offset: 0x140008000, Size: 8, Kind: KindInt},
 	}
 	started := time.Now()
-	got := trimArrayBase(fields, 8)
+	got := trimArrayBase(fields, 8, nil)
 	elapsed := time.Since(started)
 	require.Less(t, elapsed, 200*time.Millisecond, "trimArrayBase took %v on large offset", elapsed)
 	require.Len(t, got, 3)
@@ -41,7 +41,7 @@ func TestTrimArrayBaseExactParity(t *testing.T) {
 		{Offset: 72, Size: 4, Kind: KindInt},
 		{Offset: 80, Size: 8, Kind: KindPointer},
 	}
-	trimmed := trimArrayBase(repeated, 8)
+	trimmed := trimArrayBase(repeated, 8, nil)
 	require.Len(t, trimmed, 3)
 	require.Equal(t, int64(0), trimmed[0].Offset)
 	require.Equal(t, int64(8), trimmed[1].Offset)
@@ -55,7 +55,7 @@ func TestTrimArrayBaseExactParity(t *testing.T) {
 		{Offset: 40, Size: 8, Kind: KindInt}, // size 8 != 4
 		{Offset: 96, Size: 8, Kind: KindInt},
 	}
-	kept := trimArrayBase(mismatched, 8)
+	kept := trimArrayBase(mismatched, 8, nil)
 	require.Len(t, kept, len(mismatched))
 }
 
@@ -249,6 +249,6 @@ func BenchmarkTrimArrayBaseLargeOffset(b *testing.B) {
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = trimArrayBase(fields, 8)
+		_ = trimArrayBase(fields, 8, nil)
 	}
 }
