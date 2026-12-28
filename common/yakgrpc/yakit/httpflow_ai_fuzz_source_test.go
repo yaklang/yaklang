@@ -122,27 +122,72 @@ func TestQueryHTTPFlow_ManyRuntimeIDs(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	require.NoError(t, db.AutoMigrate(&schema.HTTPFlow{}).Error)
 
-	runtimeIDs := make([]string, 1205)
+	// 超过 SQLite 默认单语句参数上限 32766；过滤、计数和分页都在同一条查询上执行。
+	const runtimeIDCount = 40000
+	runtimeIDs := make([]string, runtimeIDCount)
 	for i := range runtimeIDs {
-		runtimeIDs[i] = fmt.Sprintf("runtime-%d", i)
+		runtimeIDs[i] = fmt.Sprintf("runtime-%05d", i)
 	}
-	for _, index := range []int{0, 600, 1200} {
-		require.NoError(t, db.Create(&schema.HTTPFlow{
-			Url:        fmt.Sprintf("http://example.test/%d", index),
-			Path:       fmt.Sprintf("/%d", index),
-			Method:     "GET",
-			SourceType: schema.HTTPFlow_SourceType_SCAN,
-			RuntimeId:  runtimeIDs[index],
+	createFlow := func(runtimeID, sourceType, path, url, method string) *schema.HTTPFlow {
+		flow := &schema.HTTPFlow{
+			Url:        url,
+			Path:       path,
+			Method:     method,
+			SourceType: sourceType,
+			RuntimeId:  runtimeID,
 			Hash:       uuid.NewString(),
-		}).Error)
+		}
+		require.NoError(t, db.Create(flow).Error)
+		return flow
 	}
+	first := createFlow(runtimeIDs[0], schema.HTTPFlow_SourceType_SCAN, "/match-1", "http://example.test/match-1", "GET")
+	second := createFlow(runtimeIDs[15000], schema.HTTPFlow_SourceType_SCAN, "/match-2", "http://example.test/match-2?marker=needle", "GET")
+	excludedSource := createFlow(runtimeIDs[32766], schema.HTTPFlow_SourceType_MITM, "/excluded-source", "http://example.test/excluded-source", "GET")
+	third := createFlow(runtimeIDs[39999], schema.HTTPFlow_SourceType_SCAN, "/match-3", "http://example.test/match-3", "GET")
+	createFlow("runtime-outside", schema.HTTPFlow_SourceType_SCAN, "/excluded-runtime", "http://example.test/excluded-runtime", "GET")
+	postMatch := createFlow(runtimeIDs[39998], schema.HTTPFlow_SourceType_SCAN, "/match-post", "http://example.test/match-post", "POST")
+	_ = excludedSource
+	_ = postMatch
 
-	paging, flows, err := QueryHTTPFlow(db, &ypb.QueryHTTPFlowRequest{
+	page1, flows, err := QueryHTTPFlow(db, &ypb.QueryHTTPFlowRequest{
 		SourceType: schema.HTTPFlow_SourceType_SCAN,
+		RuntimeIDs: runtimeIDs,
+		Pagination: &ypb.Paging{Page: 1, Limit: 2, Order: "asc", OrderBy: "Id"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, 4, page1.TotalRecord)
+	require.Len(t, flows, 2)
+	require.Equal(t, []uint{first.ID, second.ID}, []uint{flows[0].ID, flows[1].ID})
+
+	page2, flows, err := QueryHTTPFlow(db, &ypb.QueryHTTPFlowRequest{
+		SourceType: schema.HTTPFlow_SourceType_SCAN,
+		RuntimeIDs: runtimeIDs,
+		Pagination: &ypb.Paging{Page: 2, Limit: 2, Order: "asc", OrderBy: "Id"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, 4, page2.TotalRecord)
+	require.Len(t, flows, 2)
+	require.Equal(t, []uint{third.ID, postMatch.ID}, []uint{flows[0].ID, flows[1].ID})
+
+	keywordPaging, flows, err := QueryHTTPFlow(db, &ypb.QueryHTTPFlowRequest{
+		SourceType: schema.HTTPFlow_SourceType_SCAN,
+		RuntimeIDs: runtimeIDs,
+		Keyword:    "needle",
+		Pagination: &ypb.Paging{Page: 1, Limit: 10, Order: "asc", OrderBy: "Id"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, keywordPaging.TotalRecord)
+	require.Len(t, flows, 1)
+	require.Equal(t, second.ID, flows[0].ID)
+
+	methodPaging, flows, err := QueryHTTPFlow(db, &ypb.QueryHTTPFlowRequest{
+		SourceType: schema.HTTPFlow_SourceType_SCAN,
+		Methods:    "POST",
 		RuntimeIDs: runtimeIDs,
 		Pagination: &ypb.Paging{Page: 1, Limit: 10, Order: "asc", OrderBy: "Id"},
 	})
 	require.NoError(t, err)
-	require.Equal(t, 3, paging.TotalRecord)
-	require.Len(t, flows, 3)
+	require.Equal(t, 1, methodPaging.TotalRecord)
+	require.Len(t, flows, 1)
+	require.Equal(t, postMatch.ID, flows[0].ID)
 }

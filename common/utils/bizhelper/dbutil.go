@@ -577,29 +577,51 @@ func ExactQueryStringArrayOr(db *gorm.DB, field string, s []string) *gorm.DB {
 	return ExactQueryArrayOr(db, field, raw)
 }
 
-const exactQueryStringArrayInBatchSize = 500
+const exactQueryStringArrayInFallbackLimit = 500
 
-// ExactQueryStringArrayIn match field IN (values), batching values to avoid
-// generating one equality predicate and one bind variable per element.
+// exactQueryStringArrayInClause builds the IN predicate for a dialect.
+// SQLite binds one JSON array parameter and expands it with json_each(), so
+// the statement has one bind variable regardless of len(values); chunking IN
+// lists cannot do that because GORM expands every element of a slice argument
+// into its own bind variable. Other dialects keep the bounded IN form and
+// return a diagnosable error when the list exceeds the limit instead of
+// silently truncating or hitting the driver's bind-variable ceiling.
+func exactQueryStringArrayInClause(dialect, field string, s []string) (string, []interface{}, error) {
+	if strings.HasPrefix(strings.ToLower(dialect), "sqlite") {
+		raw, err := json.Marshal(s)
+		if err != nil {
+			return "", nil, utils.Errorf("encode %s filter values as JSON failed: %s", field, err)
+		}
+		return fmt.Sprintf("%s IN (SELECT value FROM json_each(?))", field), []interface{}{string(raw)}, nil
+	}
+	if len(s) > exactQueryStringArrayInFallbackLimit {
+		return "", nil, utils.Errorf(
+			"dialect %q supports at most %d values in %s IN filter, got %d",
+			dialect, exactQueryStringArrayInFallbackLimit, field, len(s),
+		)
+	}
+	return fmt.Sprintf("%s IN (?)", field), []interface{}{s}, nil
+}
+
+// ExactQueryStringArrayIn matches field IN (values) without growing the number
+// of SQL bind variables on SQLite. This keeps large RuntimeIDs filters below
+// SQLite's single-statement variable limit and allows count/pagination to run
+// on the same query.
 func ExactQueryStringArrayIn(db *gorm.DB, field string, s []string) *gorm.DB {
-	if len(s) <= 0 {
+	if len(s) <= 0 || db == nil {
 		return db
 	}
 
-	var (
-		querys []string
-		items  []interface{}
-	)
-	for start := 0; start < len(s); start += exactQueryStringArrayInBatchSize {
-		end := start + exactQueryStringArrayInBatchSize
-		if end > len(s) {
-			end = len(s)
-		}
-		querys = append(querys, fmt.Sprintf("( %v IN (?) )", field))
-		items = append(items, s[start:end])
+	dialect := ""
+	if db.Dialect() != nil {
+		dialect = db.Dialect().GetName()
 	}
-
-	return db.Where(strings.Join(querys, " OR "), items...)
+	query, args, err := exactQueryStringArrayInClause(dialect, field, s)
+	if err != nil {
+		db.AddError(err)
+		return db
+	}
+	return db.Where(query, args...)
 }
 
 func ExactOrQueryStringArrayOr(db *gorm.DB, field string, s []string) *gorm.DB {
