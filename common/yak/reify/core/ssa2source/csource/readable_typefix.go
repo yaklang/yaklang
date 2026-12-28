@@ -198,6 +198,51 @@ func collectReadablePointerConversionEdits(e *ssaEmitter, text string) []textEdi
 	return edits
 }
 
+func readableTopLevelSemi(masked string, start int) int {
+	paren, bracket, brace := 0, 0, 0
+	var quote byte
+	for i := start; i < len(masked); i++ {
+		c := masked[i]
+		if quote != 0 {
+			if c == '\\' {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'':
+			quote = c
+		case '(':
+			paren++
+		case ')':
+			if paren > 0 {
+				paren--
+			}
+		case '[':
+			bracket++
+		case ']':
+			if bracket > 0 {
+				bracket--
+			}
+		case '{':
+			brace++
+		case '}':
+			if brace > 0 {
+				brace--
+			}
+		case ';':
+			if paren == 0 && bracket == 0 && brace == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
 func readablePointerLineEdit(e *ssaEmitter, scopes []renderedDeclScope, returns map[string]renderedDeclInfo, scope renderedDeclScope, lineStart int, lineMasked, lineText string) (textEdit, bool) {
 	lead := 0
 	for lead < len(lineMasked) && (lineMasked[lead] == ' ' || lineMasked[lead] == '\t') {
@@ -212,11 +257,10 @@ func readablePointerLineEdit(e *ssaEmitter, scopes []renderedDeclScope, returns 
 	if lead >= len(lineMasked) {
 		return textEdit{}, false
 	}
-	semiRel := strings.IndexByte(lineMasked[lead:], ';')
-	if semiRel < 0 {
+	semi := readableTopLevelSemi(lineMasked, lead)
+	if semi < 0 {
 		return textEdit{}, false
 	}
-	semi := lead + semiRel
 	if strings.HasPrefix(lineMasked[lead:], "return") &&
 		(lead+6 == len(lineMasked) || !isIdentByte(lineMasked[lead+6])) {
 		exprStart := lead + 6
@@ -242,7 +286,10 @@ func readablePointerLineEdit(e *ssaEmitter, scopes []renderedDeclScope, returns 
 			return textEdit{start: lineStart + exprStart, end: lineStart + semi, text: fn + "(" + exprText + ")"}, true
 		}
 		if info.pointer {
-			if readableNullPointerText(exprText) || readablePointerLikeExpr(e, scopes, returns, lineStart+exprStart, exprText) {
+			if readableNullPointerText(exprText) {
+				return textEdit{}, false
+			}
+			if ptrInfo, ok := renderedPointerInfo(e, scopes, returns, lineStart+exprStart, exprText); ok && ptrInfo.pointer && renderedPointerTypesCompatible(info, ptrInfo) {
 				return textEdit{}, false
 			}
 			repl := "__reify_ptr(" + exprText + ")"
@@ -285,7 +332,7 @@ func readablePointerLineEdit(e *ssaEmitter, scopes []renderedDeclScope, returns 
 	if exprStart >= semi {
 		return textEdit{}, false
 	}
-	info, found := scope.decls[name]
+	info, found := lookupRenderedDecl(scopes, lineStart, name, e.declNameTypes)
 	if !found {
 		return textEdit{}, false
 	}
@@ -301,11 +348,14 @@ func readablePointerLineEdit(e *ssaEmitter, scopes []renderedDeclScope, returns 
 		return textEdit{start: lineStart + exprStart, end: lineStart + semi, text: fn + "(" + exprText + ")"}, true
 	}
 	ptrLike := readablePointerLikeExpr(e, scopes, returns, lineStart+exprStart, exprText)
-	if info.pointer {
-		if readableNullPointerText(exprText) {
+	if ptrInfo, ok := renderedPointerInfo(e, scopes, returns, lineStart+exprStart, exprText); ok && ptrInfo.pointer {
+		ptrLike = true
+		if info.pointer && renderedPointerTypesCompatible(info, ptrInfo) {
 			return textEdit{}, false
 		}
-		if ptrLike && !readablePointerAssignmentNeedsVoidCast(e, scopes, returns, lineStart+exprStart, info, exprText) {
+	}
+	if info.pointer {
+		if readableNullPointerText(exprText) {
 			return textEdit{}, false
 		}
 		repl := "__reify_ptr(" + exprText + ")"
@@ -327,13 +377,27 @@ func readablePointerAssignmentNeedsVoidCast(e *ssaEmitter, scopes []renderedDecl
 	for strings.HasPrefix(expr, "(") && matchingParen(expr, 0) == len(expr)-1 {
 		expr = strings.TrimSpace(expr[1 : len(expr)-1])
 	}
-	if expr == "" || target.typeTag == "" || target.typeTag == "void" {
+	if expr == "" || !target.pointer {
+		return false
+	}
+	if info, ok := renderedPointerInfo(e, scopes, returns, pos, expr); ok {
+		if info.pointer {
+			return !renderedPointerTypesCompatible(target, info)
+		}
+	}
+	if target.voidPointer || target.typeTag == "void" {
 		return false
 	}
 	if strings.HasPrefix(expr, "\"") {
 		return target.typeTag != "char"
 	}
 	if strings.Contains(expr, "->field_") || strings.Contains(expr, ".field_") {
+		if pos := strings.LastIndexAny(expr, ">."); pos >= 0 {
+			field := strings.TrimSpace(expr[pos+1:])
+			if strings.HasSuffix(field, "_ptr") {
+				return false
+			}
+		}
 		return true
 	}
 	if strings.HasPrefix(expr, "__reify_ptr_struct_") {
@@ -1744,6 +1808,7 @@ var stdlibExternPointerReturns = func() map[string]bool {
 type readableFuncSignature struct {
 	params   []renderedDeclInfo
 	variadic bool
+	oldStyle bool
 }
 
 // collectReadableRawStorePointerEdits handles raw cast-dereference stores whose
@@ -2206,6 +2271,9 @@ func parseRenderedFunctionParamSignatures(text, masked string) map[string]readab
 			continue
 		}
 		sig := readableFuncSignature{}
+		if strings.TrimSpace(line[open+1:close]) == "" && strings.HasSuffix(lineMasked, ";") {
+			sig.oldStyle = true
+		}
 		for _, part := range splitTopLevelCommas(line[open+1 : close]) {
 			part = strings.TrimSpace(part)
 			if part == "" {
@@ -2224,6 +2292,25 @@ func parseRenderedFunctionParamSignatures(text, masked string) map[string]readab
 			}
 		}
 		result[name] = sig
+		if strings.HasSuffix(lineMasked, ";") && close+1 < len(lineMasked) {
+			for _, tail := range strings.Split(lineMasked[close+1:], ",") {
+				tail = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(tail), ";"))
+				tail = strings.TrimLeft(tail, "* \t")
+				open2 := strings.IndexByte(tail, '(')
+				if open2 <= 0 {
+					continue
+				}
+				name2 := strings.TrimSpace(tail[:open2])
+				if !isCIdentifier(name2) {
+					continue
+				}
+				close2 := matchingParen(tail, open2)
+				if close2 <= open2 || strings.TrimSpace(tail[open2+1:close2]) != "" {
+					continue
+				}
+				result[name2] = readableFuncSignature{oldStyle: true}
+			}
+		}
 	}
 	return result
 }
@@ -2232,18 +2319,55 @@ func ctypeRenderedInfo(t *CType) renderedDeclInfo {
 	if t == nil {
 		return renderedDeclInfo{}
 	}
-	switch t.Kind {
-	case TypePointer, TypeArray:
-		return renderedDeclInfo{pointer: true}
-	case TypeVoid:
-		return renderedDeclInfo{voidBase: true}
-	case TypeVec128:
-		return renderedDeclInfo{v128: true}
-	case TypeInt, TypeUInt, TypeBool:
-		if t.Bits > 0 {
-			return renderedDeclInfo{integer: true, bits: t.Bits, signed: t.Signed}
+	depth := 0
+	for t != nil && (t.Kind == TypePointer || t.Kind == TypeArray) {
+		depth++
+		t = t.Elem
+	}
+	if depth > 0 {
+		info := renderedDeclInfo{pointer: true, pointerDepth: depth}
+		if t != nil {
+			switch t.Kind {
+			case TypeVoid:
+				info.typeTag = "void"
+				info.voidPointer = depth == 1
+			case TypeStruct:
+				if t.Union {
+					info.typeTag = "union " + t.Name
+				} else {
+					info.typeTag = "struct " + t.Name
+				}
+			default:
+				if t.Alias != "" {
+					info.typeTag = t.Alias
+				} else {
+					info.typeTag = CTypeName(t)
+				}
+			}
 		}
-		return renderedDeclInfo{integer: true}
+		return info
+	}
+	if t == nil {
+		return renderedDeclInfo{}
+	}
+	switch t.Kind {
+	case TypeVoid:
+		return renderedDeclInfo{voidBase: true, typeTag: "void"}
+	case TypeVec128:
+		return renderedDeclInfo{v128: true, typeTag: "__reify_v128_t"}
+	case TypeStruct:
+		if t.Union {
+			return renderedDeclInfo{typeTag: "union " + t.Name}
+		}
+		return renderedDeclInfo{typeTag: "struct " + t.Name}
+	case TypeInt, TypeUInt, TypeBool, TypeChar:
+		name := CTypeName(t)
+		if t.Bits > 0 {
+			return renderedDeclInfo{integer: true, bits: t.Bits, signed: t.Signed, typeTag: name}
+		}
+		return renderedDeclInfo{integer: true, typeTag: name}
+	case TypeFloat:
+		return renderedDeclInfo{floatBits: t.Bits, typeTag: CTypeName(t)}
 	}
 	return renderedDeclInfo{}
 }
@@ -2267,6 +2391,14 @@ func funcdefRenderedInfo(t funcdefs.Type) renderedDeclInfo {
 }
 
 func readableCallParams(e *ssaEmitter, name string, sigs map[string]readableFuncSignature) ([]renderedDeclInfo, bool) {
+	if e != nil && e.isWordExtern(name) && !renderedExternHasTypedDeclaration(e, name) {
+		return []renderedDeclInfo{}, true
+	}
+	if e != nil && e.externDecls != nil && !renderedExternHasTypedDeclaration(e, name) {
+		if decl, ok := e.externDecls[name]; ok && strings.HasSuffix(decl, "|") {
+			return []renderedDeclInfo{}, true
+		}
+	}
 	if sig, ok := sigs[name]; ok {
 		return sig.params, true
 	}
@@ -2467,10 +2599,10 @@ func collectReadableCallArgumentEdits(e *ssaEmitter, text string) []textEdit {
 				repl := ""
 				switch {
 				case info.pointer:
-					if readableNullPointerText(arg) || strings.HasPrefix(arg, "\"") || readableSkipPointerWrapped(arg) {
+					if readableNullPointerText(arg) || readableSkipPointerWrapped(arg) {
 						continue
 					}
-					if info.voidPointer && readablePointerLikeExpr(e, scopes, returns, argStart, arg) {
+					if argInfo, ok := renderedPointerInfo(e, scopes, returns, argStart, arg); ok && argInfo.pointer && renderedPointerTypesCompatible(info, argInfo) {
 						continue
 					}
 					repl = "__reify_ptr(" + arg + ")"

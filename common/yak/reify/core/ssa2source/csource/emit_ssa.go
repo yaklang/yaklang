@@ -156,6 +156,10 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 		probe.wordExterns = nil
 		probe.externPrototypes()
 		e.wordExterns = append([]string(nil), probe.wordExterns...)
+		e.wordExternSet = make(map[string]bool, len(e.wordExterns))
+		for _, name := range e.wordExterns {
+			e.wordExternSet[name] = true
+		}
 	}
 	var bodyBuf bytes.Buffer
 	savedOut := e.out
@@ -220,6 +224,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 				collectReadablePointerMemberAssignmentEdits,
 			}},
 			{rounds: 2, collectors: []readableEditCollector{collectReadableV128IntArgEdits}},
+			{rounds: 2, collectors: []readableEditCollector{collectReadableOldStyleCallArgEdits}},
 			{rounds: 2, collectors: []readableEditCollector{
 				func(_ *ssaEmitter, text string) []textEdit { return collectReadableUnionSyntaxEdits(text) },
 			}},
@@ -227,6 +232,11 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 			{rounds: 4, collectors: []readableEditCollector{collectReadableCompactEdits}},
 			{rounds: 2, collectors: []readableEditCollector{collectReadableLiteralCastEdits}},
 			{rounds: 2, collectors: []readableEditCollector{collectReadableTailBlockEdits}},
+			{rounds: 8, collectors: []readableEditCollector{collectReadableMacroCleanupEdits}},
+			{rounds: 12, collectors: []readableEditCollector{collectReadableBranchCleanupEdits}},
+			{rounds: 2, collectors: []readableEditCollector{collectReadableDeadCodeEdits}},
+			{rounds: 1, collectors: []readableEditCollector{collectReadableNativeMacroEdits}},
+			{rounds: 1, collectors: []readableEditCollector{collectReadableLineWrapEdits}},
 		}
 		bodyText = e.runReadableEditGroups(bodyText, groups)
 	}
@@ -246,6 +256,9 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 	e.header()
 	headerText := e.out.String()
 	headerText, _ = simplifyRenderedCWithReadable(headerText, nil, e.p.bits, e.readableC)
+	if e.readableC {
+		headerText = wrapReadableFinalText(e, headerText)
+	}
 	e.out.Reset()
 	e.out.WriteString(headerText)
 	headerLen := e.out.Len()
@@ -269,6 +282,9 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 		if options.LineAddresses {
 			text, sourceMap = annotateSourceLineAddresses(text, sourceMap)
 		}
+	}
+	if e.readableC && e.skipSourceMap {
+		text = wrapReadableFinalText(e, text)
 	}
 	rendered := &RenderedSource{Text: text, Diagnostics: e.diags, Partial: e.partial, SourceMap: sourceMap, DedupPairs: e.dedupPairs}
 	if e.data.external {
@@ -318,6 +334,7 @@ type ssaEmitter struct {
 	declaredExterns map[string]bool
 	externDecls     map[string]string
 	wordExterns     []string // fallback declarations returning uint64_t
+	wordExternSet   map[string]bool
 	// Only a printed prototype guarantees implicit conversion of fixed arguments.
 	typedExterns  map[string]*Function
 	absoluteUses  map[absoluteAccess]int
@@ -367,6 +384,7 @@ type ssaEmitter struct {
 	cppEHDescCode      string
 	activeStorePlan    *storeCoalescePlan
 	unfoldPureIDs      []int64
+	wrapParent         uint16
 	addrWalks          int
 	addrBudgetDiag     bool
 	exprFoldDiag       bool
@@ -386,6 +404,8 @@ type ssaEmitter struct {
 	readableCacheScopes      []renderedDeclScope
 	readableCacheScopesValid bool
 	readableCacheValid       bool
+	cleanupLineBuf           []cleanupLine
+	compactLineBuf           []compactLine
 	readableMaskBuffers      [2][]byte
 	readableMaskNext         int
 	inReturn                 bool
@@ -1139,6 +1159,20 @@ func (e *ssaEmitter) header() {
 		e.out.WriteString("static size_t __reify_sp32 __attribute__((unused)) = 0;\n")
 		e.out.WriteString("static inline void __reify_sp32_restore(size_t *saved) __attribute__((unused));\n")
 		e.out.WriteString("static inline void __reify_sp32_restore(size_t *saved) { __reify_sp32 = *saved; }\n")
+		if e.readableC {
+			e.out.WriteString("static inline uint8_t *__reify_frame32(uint8_t *fb, size_t total, size_t aligned, size_t *saved) __attribute__((unused));\n")
+			e.out.WriteString("static inline uint8_t *__reify_frame32(uint8_t *fb, size_t total, size_t aligned, size_t *saved) {\n")
+			e.out.WriteString("    *saved = __reify_sp32;\n")
+			e.out.WriteString("    uint8_t *arr = (__reify_sp32 + aligned <= sizeof(__reify_stack32)) ? (__reify_stack32 + __reify_sp32) : fb;\n")
+			e.out.WriteString("    if (arr != fb) __reify_sp32 += aligned;\n")
+			e.out.WriteString("    memset(arr, 0, total);\n")
+			e.out.WriteString("    return arr;\n")
+			e.out.WriteString("}\n")
+			e.out.WriteString("#define __REIFY_FRAME32(fb, fptr, save, total, aligned, off) \\\n")
+			e.out.WriteString("    __attribute__((cleanup(__reify_sp32_restore))) size_t save = __reify_sp32; \\\n")
+			e.out.WriteString("    uint8_t fb[total]; \\\n")
+			e.out.WriteString("    uint8_t *fptr = __reify_frame32(fb, total, aligned, &save) + (off)\n")
+		}
 	}
 	if tls || gs {
 		e.out.WriteString("static __attribute__((constructor)) void __reify_init_tls(void) {\n")
@@ -2358,6 +2392,21 @@ func mergeCallParams(left, right []*Local) []*Local {
 		}
 	}
 	return result
+}
+
+func (e *ssaEmitter) isWordExtern(name string) bool {
+	if e == nil {
+		return false
+	}
+	if e.wordExternSet != nil {
+		return e.wordExternSet[name]
+	}
+	for _, candidate := range e.wordExterns {
+		if candidate == name {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *ssaEmitter) externPrototypes() {
@@ -3767,12 +3816,16 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 		} else if e.frameUsed && (usedFrame || usedArr) {
 			if e.p != nil && e.p.bits == 32 && !e.noExterns {
 				aligned := (total + 15) &^ 15
-				fmt.Fprintf(&e.out, "    __attribute__((cleanup(__reify_sp32_restore))) size_t __reify_sp_save_%d = __reify_sp32;\n", e.frameID)
-				fmt.Fprintf(&e.out, "    uint8_t %s_fb[%d];\n", frameArrName, total)
-				fmt.Fprintf(&e.out, "    uint8_t *%s = (__reify_sp32 + %d <= sizeof(__reify_stack32)) ? (__reify_stack32 + __reify_sp32) : %s_fb;\n", frameArrName, aligned, frameArrName)
-				fmt.Fprintf(&e.out, "    if (%s != %s_fb) __reify_sp32 += %d;\n", frameArrName, frameArrName, aligned)
-				fmt.Fprintf(&e.out, "    memset(%s, 0, %d);\n", frameArrName, total)
-				fmt.Fprintf(&e.out, "    uint8_t *frame = %s + %d;\n", frameArrName, e.frameSize)
+				if e.readableC && !isUsedIdent(frameArrName) {
+					fmt.Fprintf(&e.out, "    __REIFY_FRAME32(%s_fb, frame, __reify_sp_save_%d, %d, %d, %d);\n", frameArrName, e.frameID, total, aligned, e.frameSize)
+				} else {
+					fmt.Fprintf(&e.out, "    __attribute__((cleanup(__reify_sp32_restore))) size_t __reify_sp_save_%d = __reify_sp32;\n", e.frameID)
+					fmt.Fprintf(&e.out, "    uint8_t %s_fb[%d];\n", frameArrName, total)
+					fmt.Fprintf(&e.out, "    uint8_t *%s = (__reify_sp32 + %d <= sizeof(__reify_stack32)) ? (__reify_stack32 + __reify_sp32) : %s_fb;\n", frameArrName, aligned, frameArrName)
+					fmt.Fprintf(&e.out, "    if (%s != %s_fb) __reify_sp32 += %d;\n", frameArrName, frameArrName, aligned)
+					fmt.Fprintf(&e.out, "    memset(%s, 0, %d);\n", frameArrName, total)
+					fmt.Fprintf(&e.out, "    uint8_t *frame = %s + %d;\n", frameArrName, e.frameSize)
+				}
 				frameDeclared = true
 			} else if e.p != nil && e.p.bits == 64 && usedFrame {
 				fmt.Fprintf(&e.out, "    uint8_t *frame = (uint8_t[%d]){0} + %d;\n", total, e.frameSize)
@@ -3793,12 +3846,16 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 		if e.p != nil && e.p.bits == 32 && !e.noExterns {
 			frameArrName := fmt.Sprintf("__reify_frame_%d", e.frameID)
 			aligned := (total + 15) &^ 15
-			fmt.Fprintf(&e.out, "    __attribute__((cleanup(__reify_sp32_restore))) size_t __reify_sp_save_%d = __reify_sp32;\n", e.frameID)
-			fmt.Fprintf(&e.out, "    uint8_t %s_fb[%d];\n", frameArrName, total)
-			fmt.Fprintf(&e.out, "    uint8_t *%s = (__reify_sp32 + %d <= sizeof(__reify_stack32)) ? (__reify_stack32 + __reify_sp32) : %s_fb;\n", frameArrName, aligned, frameArrName)
-			fmt.Fprintf(&e.out, "    if (%s != %s_fb) __reify_sp32 += %d;\n", frameArrName, frameArrName, aligned)
-			fmt.Fprintf(&e.out, "    memset(%s, 0, %d);\n", frameArrName, total)
-			fmt.Fprintf(&e.out, "    uint8_t *frame = %s + %d;\n", frameArrName, e.frameSize)
+			if e.readableC && !isUsedIdent(frameArrName) {
+				fmt.Fprintf(&e.out, "    __REIFY_FRAME32(%s_fb, frame, __reify_sp_save_%d, %d, %d, %d);\n", frameArrName, e.frameID, total, aligned, e.frameSize)
+			} else {
+				fmt.Fprintf(&e.out, "    __attribute__((cleanup(__reify_sp32_restore))) size_t __reify_sp_save_%d = __reify_sp32;\n", e.frameID)
+				fmt.Fprintf(&e.out, "    uint8_t %s_fb[%d];\n", frameArrName, total)
+				fmt.Fprintf(&e.out, "    uint8_t *%s = (__reify_sp32 + %d <= sizeof(__reify_stack32)) ? (__reify_stack32 + __reify_sp32) : %s_fb;\n", frameArrName, aligned, frameArrName)
+				fmt.Fprintf(&e.out, "    if (%s != %s_fb) __reify_sp32 += %d;\n", frameArrName, frameArrName, aligned)
+				fmt.Fprintf(&e.out, "    memset(%s, 0, %d);\n", frameArrName, total)
+				fmt.Fprintf(&e.out, "    uint8_t *frame = %s + %d;\n", frameArrName, e.frameSize)
+			}
 		} else {
 			fmt.Fprintf(&e.out, "    uint8_t *frame = (uint8_t[%d]){0} + %d;\n", total, e.frameSize)
 		}
@@ -3950,7 +4007,8 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 			continue
 		}
 		emittedDecl = true
-		e.out.WriteString("    ")
+		var line strings.Builder
+		line.WriteString("    ")
 		pointerGroup := strings.Contains(prefix, "*")
 		if !pointerGroup {
 			for _, d := range items {
@@ -3961,29 +4019,33 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 			}
 		}
 		if needsVolatile && !pointerGroup && !strings.Contains(prefix, "reify_v128") && !strings.HasPrefix(prefix, "struct ") && !strings.HasPrefix(prefix, "union ") {
-			e.out.WriteString("volatile ")
+			line.WriteString("volatile ")
 		}
-		e.out.WriteString(prefix)
+		line.WriteString(prefix)
 		isAggPrefix := strings.HasPrefix(prefix, "struct ") || strings.HasPrefix(prefix, "union ") || strings.Contains(prefix, "reify_v128")
 		for i, d := range items {
 			if i > 0 {
-				e.out.WriteString(", ")
+				line.WriteString(", ")
 			}
 			if d.custom != "" {
-				e.out.WriteString(d.custom)
+				line.WriteString(d.custom)
 			} else {
-				e.out.WriteByte('v')
-				e.out.Write(strconv.AppendInt(numBuf[:0], d.id, 10))
+				line.WriteByte('v')
+				line.Write(strconv.AppendInt(numBuf[:0], d.id, 10))
 			}
 			if d.initZero {
 				if (isAggPrefix && !strings.Contains(d.custom, "*")) || strings.Contains(d.custom, "[") {
-					e.out.WriteString(" = {0}")
+					line.WriteString(" = {0}")
 				} else {
-					e.out.WriteString(" = 0")
+					line.WriteString(" = 0")
 				}
 			}
 		}
-		e.out.WriteString(";\n")
+		line.WriteByte(';')
+		for _, wrapped := range wrapStatement(line.String()) {
+			e.out.WriteString(wrapped)
+			e.out.WriteByte('\n')
+		}
 	}
 	seenMissing := make(map[string]bool, len(e.missingArgs))
 	for _, input := range e.missingArgs {
@@ -4956,11 +5018,11 @@ func (e *ssaEmitter) planDeadFrameStores() {
 		return
 	}
 	escapes := e.computeFrameEscapes()
-	// Once any frame-derived pointer escapes to a call, a return, or memory,
-	// the callee can reach arbitrary slots relative to that pointer. Keeping
-	// dead-store elimination to fully non-escaping frames avoids unsound
-	// removals when only one escaped offset is known.
-	if escapes.allEscape || len(escapes.offsets) != 0 {
+	// A fully escaping frame (dynamic offset, whole-object escape) can reach
+	// every slot. A specific call argument such as `frame - 0x20` only makes
+	// overlapping slots observable; unrelated dead prologue spills stay
+	// removable even when a later call receives another frame address.
+	if escapes.allEscape {
 		return
 	}
 	type frameSpan struct{ start, end int64 }
@@ -5028,6 +5090,14 @@ func (e *ssaEmitter) planDeadFrameStores() {
 		end := info.disp + width
 		if escapes.escapesSlot(info.disp, width) {
 			continue
+		}
+		if len(escapes.offsets) != 0 {
+			// An escaping frame pointer may be traversed by its callee, so keep
+			// constant local data (strings, zero-initialized buffers) intact for
+			// contiguous-store coalescing and callee visibility.
+			if _, isConst := ssa.ToConstInst(eff.Value); isConst {
+				continue
+			}
 		}
 		observed := false
 		if len(loads) != 0 {
@@ -6724,8 +6794,19 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 			}
 		}
 		operator := binaryOperator(binop.Op)
+		wrapWidth := e.wrapWidth(binop)
+		prevWrapParent := e.wrapParent
+		if wrapWidth != 0 {
+			e.wrapParent = uint16(wrapWidth)
+		}
 		leftText := e.operandExpression(left, depth+1)
+		if wrapWidth != 0 && binop.Op != ssa.OpShl {
+			e.wrapParent = uint16(wrapWidth)
+		} else if wrapWidth != 0 {
+			e.wrapParent = prevWrapParent
+		}
 		rightText := e.operandExpression(right, depth+1)
+		e.wrapParent = prevWrapParent
 		vecBinopExtract := func(text string, other ssa.Value) string {
 			dt := e.cType(binop.GetType())
 			if dt == nil || dt.Kind != TypeFloat {
@@ -6749,7 +6830,7 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 		if e.isVec128Value(right) {
 			rightText = vecBinopExtract(rightText, left)
 		}
-		if width := e.wrapWidth(binop); width != 0 {
+		if width := wrapWidth; width != 0 {
 			// Widen before multiplication and left shift to avoid signed
 			// overflow when C promotes two small unsigned integers to int.
 			if e.pointerArithmeticText(leftText) {
@@ -6758,6 +6839,16 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 				leftText = e.uint64Text(left, leftText)
 			}
 			rightText = e.integerOperandText(right, rightText)
+			if e.readableC {
+				switch width {
+				case 8:
+					return fmt.Sprintf("((uint8_t)(%s %s %s))", leftText, operator, rightText)
+				case 16:
+					return fmt.Sprintf("((uint16_t)(%s %s %s))", leftText, operator, rightText)
+				case 32:
+					return fmt.Sprintf("((uint32_t)(%s %s %s))", leftText, operator, rightText)
+				}
+			}
 			return fmt.Sprintf("((%s %s %s) & 0x%xULL)", leftText, operator, rightText, uint64(1)<<width-1)
 		}
 		// The two operands can be different SSA ids with the same spelling
@@ -8521,7 +8612,7 @@ func (e *ssaEmitter) loadText(info addressInfo, typ *CType, effect *ssamachine.E
 	if info.isAbsolute && (targetType == nil || (targetType.Kind != TypeStruct && targetType.Kind != TypeArray)) {
 		if imported, ok := e.importSlotValue(info.absolute); ok {
 			value = imported
-			from = &CType{Kind: TypeUInt, Bits: 64, Size: 8}
+			from = cTypeU64
 		}
 	}
 	if targetType != nil && (targetType.Kind == TypeStruct || targetType.Kind == TypeArray) {
@@ -8614,7 +8705,7 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 			if imported, ok := e.importSlotValue(info.absolute); ok {
 				value = imported
 				isImportedSlot = true
-				from = &CType{Kind: TypeUInt, Bits: 64, Size: 8}
+				from = cTypeU64
 			}
 		}
 		resType := e.valueType(effect.Result.GetId())
@@ -11140,6 +11231,9 @@ func (e *ssaEmitter) indexText(index string) string {
 			return inner
 		}
 		return fmt.Sprintf("((uintptr_t)(%s))", index)
+	}
+	if strings.Contains(index, ".ptr[") {
+		return fmt.Sprintf("((uint64_t)(%s))", index)
 	}
 	if typ := e.declaredType(index); typ != nil && (typ.Kind == TypePointer || typ.Kind == TypeArray || typ.Kind == TypeVoid) {
 		return fmt.Sprintf("((uint64_t)(%s))", index)

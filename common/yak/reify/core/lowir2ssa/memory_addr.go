@@ -740,4 +740,12 @@ func (c *converter) computeStaticFrameOffsets(function core.Function) {
 			c.staticFrameValOff[id] = d.off
 		}
 	}
+	if c.staticSPInOff == nil {
+		c.staticSPInOff = make(map[core.BlockID]int64, len(inState))
+	}
+	for bid, st := range inState {
+		if st.sp.state == 1 {
+			c.staticSPInOff[bid] = st.sp.off
+		}
+	}
 }

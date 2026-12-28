@@ -10,7 +10,11 @@ type compactLine struct {
 }
 
 func splitCompactLines(text string) []compactLine {
-	var lines []compactLine
+	return splitCompactLinesInto(text, nil)
+}
+
+func splitCompactLinesInto(text string, lines []compactLine) []compactLine {
+	lines = lines[:0]
 	for start := 0; start < len(text); {
 		nl := strings.IndexByte(text[start:], '\n')
 		end := len(text)
@@ -167,15 +171,21 @@ func compactLooksLikeDeclaration(t string) bool {
 	return false
 }
 
-const compactMaxBlockLines = 8
-const compactMaxCombinedLen = 320
+const compactMaxBlockLines = 2
+const compactMaxCombinedLen = 140
 
 // collectReadableCompactEdits compacts trivial brace blocks into one physical
 // line. A single simple statement needs no braces; up to three short direct
 // statements keep their braces. Adjacent else arms stay attached so repeated
 // rounds collapse small control-flow skeletons without changing scope.
-func collectReadableCompactEdits(_ *ssaEmitter, text string) []textEdit {
-	lines := splitCompactLines(text)
+func collectReadableCompactEdits(e *ssaEmitter, text string) []textEdit {
+	var lines []compactLine
+	if e != nil {
+		lines = splitCompactLinesInto(text, e.compactLineBuf[:0])
+		e.compactLineBuf = lines
+	} else {
+		lines = splitCompactLines(text)
+	}
 	var edits []textEdit
 	for i := 0; i < len(lines); i++ {
 		header := lines[i]

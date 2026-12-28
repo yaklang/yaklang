@@ -243,7 +243,11 @@ type tailCloneResult struct {
 }
 
 func tailCloneLines(body string) []tailCloneRec {
-	var out []tailCloneRec
+	return tailCloneLinesInto(body, nil)
+}
+
+func tailCloneLinesInto(body string, out []tailCloneRec) []tailCloneRec {
+	out = out[:0]
 	for start := 0; start < len(body); {
 		nl := strings.IndexByte(body[start:], '\n')
 		end := len(body)
@@ -274,6 +278,63 @@ func tailScopeClass(kind string) string {
 	}
 }
 
+func tailSiteIndent(text string, pos int) int {
+	if pos > len(text) {
+		pos = len(text)
+	}
+	start := strings.LastIndexByte(text[:pos], '\n') + 1
+	i := start
+	for i < len(text) && (text[i] == ' ' || text[i] == '\t') {
+		i++
+	}
+	return i - start
+}
+
+func tailDedentChunk(chunk string, base int) string {
+	if base <= 0 || !strings.Contains(chunk, "\n") {
+		return chunk
+	}
+	lines := strings.Split(chunk, "\n")
+	for i := 1; i < len(lines); i++ {
+		line := lines[i]
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		n := 0
+		for n < len(line) && n < base && (line[n] == ' ' || line[n] == '\t') {
+			n++
+		}
+		lines[i] = line[n:]
+	}
+	return strings.Join(lines, "\n")
+}
+
+func tailFormatClone(text string, siteIndent int) string {
+	text = strings.TrimSpace(text)
+	if !strings.Contains(text, "\n") {
+		inline := "{ " + text + " }"
+		if siteIndent+len(inline) <= compactMaxCombinedLen {
+			return inline
+		}
+	}
+	indent := strings.Repeat(" ", siteIndent)
+	inner := strings.Repeat(" ", siteIndent+4)
+	var b strings.Builder
+	b.WriteString("{\n")
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimRight(line, " \t")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		b.WriteString(inner)
+		b.WriteString(line)
+		b.WriteByte('\n')
+	}
+	b.WriteString(indent)
+	b.WriteByte('}')
+	return b.String()
+}
+
 // tailCompoundGotoEditsMasked replaces gotos to small terminal tail blocks
 // with a flattened copy of the block. A tail may contain simple statements,
 // balanced blocks and if/else trees; nested forward gotos inside a copied
@@ -282,13 +343,24 @@ func tailScopeClass(kind string) string {
 // original code. Newlines inside a copy become spaces to keep the line metric
 // and emitted layout stable.
 func tailCompoundGotoEditsMasked(body, masked string, maxStmts, maxBytes, cloneBudget int) []textEdit {
+	return tailCompoundGotoEditsMaskedInto(body, masked, maxStmts, maxBytes, cloneBudget, nil)
+}
+
+func tailCompoundGotoEditsMaskedInto(body, masked string, maxStmts, maxBytes, cloneBudget int, lineBuf *[]tailCloneRec) []textEdit {
 	if !strings.Contains(body, "goto L_") {
 		return nil
 	}
 	if len(masked) != len(body) {
 		masked = maskRenderedC(body, codeSpans(body))
 	}
-	lines := tailCloneLines(body)
+	var reuse []tailCloneRec
+	if lineBuf != nil {
+		reuse = *lineBuf
+	}
+	lines := tailCloneLinesInto(body, reuse)
+	if lineBuf != nil {
+		*lineBuf = lines
+	}
 	lineAt := make([]int, len(lines)+1)
 	for i, rec := range lines {
 		lineAt[i] = rec.start
@@ -408,6 +480,9 @@ func tailCompoundGotoEditsMasked(body, masked string, maxStmts, maxBytes, cloneB
 			if chunk == "" {
 				return reject()
 			}
+			if baseIndent := tailSiteIndent(body, pos); baseIndent > 0 {
+				chunk = tailDedentChunk(chunk, baseIndent)
+			}
 			chunkKind := st.kind
 			if strings.Contains(masked[pos:st.end], "goto L_") {
 				expanded, expandedKind, ok := expandTailGotos(chunk, labelStart)
@@ -437,7 +512,7 @@ func tailCompoundGotoEditsMasked(body, masked string, maxStmts, maxBytes, cloneB
 		if kind != "return" && kind != "break" && kind != "continue" && kind != "noreturn" {
 			return reject()
 		}
-		text := strings.NewReplacer("\r", " ", "\n", " ").Replace(strings.Join(chunks, " "))
+		text := strings.TrimSpace(strings.ReplaceAll(strings.Join(chunks, "\n"), "\r", ""))
 		res := tailCloneResult{ok: true, start: labelStart, text: text, kind: kind}
 		cache[name] = res
 		return res
@@ -456,8 +531,9 @@ func tailCompoundGotoEditsMasked(body, masked string, maxStmts, maxBytes, cloneB
 			continue
 		}
 		// Wrapping in braces handles inline if/goto bodies, declarations and
-		// compound statements safely.
-		inline := "{ " + res.text + " }"
+		// compound statements safely. Multi-statement tails keep their own
+		// lines so one cloned tail cannot create a huge single line.
+		inline := tailFormatClone(res.text, tailSiteIndent(body, jump.start))
 		sites = append(sites, cloneSite{start: jump.start, end: jump.end, res: res, inline: inline})
 	}
 	if len(sites) == 0 {

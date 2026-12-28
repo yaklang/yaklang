@@ -3,15 +3,16 @@ package csource
 import "strings"
 
 type renderedDeclInfo struct {
-	pointer     bool
-	voidBase    bool
-	voidPointer bool
-	integer     bool
-	bits        int64
-	signed      bool
-	v128        bool
-	floatBits   int64
-	typeTag     string
+	pointer      bool
+	pointerDepth int
+	voidBase     bool
+	voidPointer  bool
+	integer      bool
+	bits         int64
+	signed       bool
+	v128         bool
+	floatBits    int64
+	typeTag      string
 }
 
 type renderedDeclScope struct {
@@ -25,10 +26,12 @@ type renderedDeclScope struct {
 // body. The readable passes run after parallel workers have finished, so the
 // worker-local declaration type map is not available on the coordinator.
 func parseRenderedDeclScopes(text, masked string) []renderedDeclScope {
-	var scopes []renderedDeclScope
+	estimate := strings.Count(text, "\nstatic ") + 1
+	scopes := make([]renderedDeclScope, 0, estimate)
 	textOff, maskedOff := 0, 0
 	depth := 0
 	cur := -1
+	pendingDecl := ""
 	for textOff < len(text) {
 		textEnd := textOff + strings.IndexByte(text[textOff:], '\n')
 		if textEnd < textOff {
@@ -46,20 +49,32 @@ func parseRenderedDeclScopes(text, masked string) []renderedDeclScope {
 		lineMasked := strings.TrimRight(masked[maskedOff:maskedEnd], "\r\n")
 		trimmedMasked := strings.TrimSpace(lineMasked)
 		trimmedText := strings.TrimSpace(lineText)
-		if depth == 0 && trimmedMasked != "" && strings.HasSuffix(trimmedMasked, "{") && strings.Contains(trimmedMasked, "(") {
+		headerLine := depth == 0 && trimmedMasked != "" && strings.HasSuffix(trimmedMasked, "{") && strings.Contains(trimmedMasked, "(")
+		if headerLine {
 			scope := renderedDeclScope{
 				start:      textOff,
-				decls:      map[string]renderedDeclInfo{},
+				decls:      make(map[string]renderedDeclInfo, 8),
 				returnInfo: parseRenderedReturnInfo(lineText),
 			}
 			scopes = append(scopes, scope)
 			cur = len(scopes) - 1
+			pendingDecl = ""
 			parseRenderedParams(scopes[cur].decls, lineText)
 		}
-		if cur >= 0 && trimmedMasked != "" && trimmedText != "" {
+		if cur >= 0 && !headerLine && trimmedMasked != "" && trimmedText != "" {
 			trimmedText = strings.TrimSpace(lineText)
 			if trimmedText != "" && !strings.HasPrefix(trimmedText, "//") && !strings.HasPrefix(trimmedText, "/*") {
-				parseRenderedDeclarations(scopes[cur].decls, trimmedText)
+				if pendingDecl == "" {
+					pendingDecl = trimmedText
+				} else {
+					pendingDecl += " " + trimmedText
+				}
+				if strings.Contains(pendingDecl, ";") {
+					parseRenderedDeclarations(scopes[cur].decls, pendingDecl)
+					pendingDecl = ""
+				} else if strings.HasSuffix(trimmedText, "{") || strings.HasPrefix(trimmedText, "}") {
+					pendingDecl = ""
+				}
 			}
 		}
 		depth += strings.Count(lineMasked, "{") - strings.Count(lineMasked, "}")
@@ -67,6 +82,7 @@ func parseRenderedDeclScopes(text, masked string) []renderedDeclScope {
 			depth = 0
 			scopes[cur].end = textEnd
 			cur = -1
+			pendingDecl = ""
 		}
 		textOff = textEnd
 		maskedOff = maskedEnd
@@ -108,6 +124,38 @@ func parseRenderedReturnInfo(header string) renderedDeclInfo {
 	return info
 }
 
+func eachTopLevelCommaPart(text string, visit func(string)) {
+	start, paren, bracket, brace := 0, 0, 0, 0
+	for i := 0; i < len(text); i++ {
+		switch text[i] {
+		case '(':
+			paren++
+		case ')':
+			if paren > 0 {
+				paren--
+			}
+		case '[':
+			bracket++
+		case ']':
+			if bracket > 0 {
+				bracket--
+			}
+		case '{':
+			brace++
+		case '}':
+			if brace > 0 {
+				brace--
+			}
+		case ',':
+			if paren == 0 && bracket == 0 && brace == 0 {
+				visit(text[start:i])
+				start = i + 1
+			}
+		}
+	}
+	visit(text[start:])
+}
+
 func parseRenderedParams(decls map[string]renderedDeclInfo, header string) {
 	open := strings.IndexByte(header, '(')
 	if open < 0 {
@@ -117,35 +165,36 @@ func parseRenderedParams(decls map[string]renderedDeclInfo, header string) {
 	if close <= open {
 		return
 	}
-	for _, part := range splitTopLevelCommas(header[open+1 : close]) {
+	eachTopLevelCommaPart(header[open+1:close], func(part string) {
 		part = strings.TrimSpace(part)
 		if part == "" || part == "void" {
-			continue
+			return
 		}
 		base, rest, ok := consumeRenderedBaseType(part)
 		if !ok {
-			continue
+			return
 		}
 		if name, info, ok := parseRenderedDeclPart(base, rest); ok {
 			decls[name] = info
 		}
-	}
+	})
 }
 
 func parseRenderedDeclarations(decls map[string]renderedDeclInfo, line string) {
-	if !strings.HasSuffix(strings.TrimSpace(line), ";") {
+	line = strings.TrimSpace(line)
+	if !strings.HasSuffix(line, ";") {
 		return
 	}
-	body := strings.TrimSuffix(strings.TrimSpace(line), ";")
+	body := strings.TrimSuffix(line, ";")
 	base, rest, ok := consumeRenderedBaseType(body)
 	if !ok || strings.TrimSpace(rest) == "" {
 		return
 	}
-	for _, part := range splitTopLevelCommas(rest) {
+	eachTopLevelCommaPart(rest, func(part string) {
 		if name, itemInfo, ok := parseRenderedDeclPart(base, strings.TrimSpace(part)); ok {
 			decls[name] = itemInfo
 		}
-	}
+	})
 }
 
 func consumeRenderedTypePrefix(s string) (renderedDeclInfo, string, bool) {
@@ -155,11 +204,12 @@ func consumeRenderedTypePrefix(s string) (renderedDeclInfo, string, bool) {
 	}
 	for strings.HasPrefix(rest, "*") {
 		base.pointer = true
+		base.pointerDepth++
 		base.integer = false
 		base.bits = 0
-		base.voidPointer = base.voidBase
 		rest = strings.TrimSpace(rest[1:])
 	}
+	base.voidPointer = base.pointer && base.pointerDepth == 1 && base.voidBase
 	return base, rest, true
 }
 
@@ -251,7 +301,15 @@ func renderedBaseScalar(tok string) (renderedDeclInfo, bool) {
 	case "uintptr_t", "intptr_t", "size_t":
 		return renderedDeclInfo{integer: true, bits: 64}, true
 	case "__reify_alias_ptr":
-		return renderedDeclInfo{}, true
+		return renderedDeclInfo{voidPointer: true}, true
+	case "FILE":
+		return renderedDeclInfo{typeTag: "FILE"}, true
+	case "bool", "_Bool":
+		return renderedDeclInfo{integer: true, bits: 8}, true
+	case "long":
+		return renderedDeclInfo{integer: true, bits: 64, signed: true}, true
+	case "unsigned long":
+		return renderedDeclInfo{integer: true, bits: 64}, true
 	}
 	return renderedDeclInfo{}, false
 }
@@ -259,8 +317,11 @@ func renderedBaseScalar(tok string) (renderedDeclInfo, bool) {
 func parseRenderedDeclPart(base renderedDeclInfo, part string) (string, renderedDeclInfo, bool) {
 	part = strings.TrimSpace(part)
 	info := base
+	stars := 0
 	for strings.HasPrefix(part, "*") {
 		info.pointer = true
+		info.pointerDepth++
+		stars++
 		info.integer = false
 		part = strings.TrimSpace(part[1:])
 	}
@@ -276,13 +337,18 @@ func parseRenderedDeclPart(base renderedDeclInfo, part string) (string, rendered
 	tail := strings.TrimSpace(part[end:])
 	if strings.HasPrefix(tail, "[") {
 		info.pointer = true
+		if info.pointerDepth == 0 {
+			info.pointerDepth = 1
+		}
 		info.integer = false
 		info.bits = 0
 	}
 	if info.pointer {
 		info.integer = false
 		info.bits = 0
-		info.voidPointer = info.voidBase
+		info.voidPointer = stars == 1 && base.voidBase && info.pointerDepth == 1
+	} else {
+		info.voidPointer = false
 	}
 	return name, info, name != ""
 }

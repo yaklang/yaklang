@@ -915,7 +915,7 @@ func (e *ssaEmitter) constCType(constant *ssa.ConstInst) *CType {
 	case uint8:
 		return e.numericConstCType(uint64(raw))
 	}
-	return &CType{Kind: TypeUInt, Bits: 64, Size: 8}
+	return cTypeU64
 }
 
 // numericConstCType answers the C type of a numeric literal that may render as
@@ -930,7 +930,7 @@ func (e *ssaEmitter) numericConstCType(value uint64) *CType {
 	if _, _, ok := e.data.ensure(value); ok {
 		return e.bytePointerType()
 	}
-	return &CType{Kind: TypeUInt, Bits: 64, Size: 8}
+	return cTypeU64
 }
 
 // isVoidPointerCType reports a pointer to void, the type every object pointer
@@ -1109,7 +1109,18 @@ func (e *ssaEmitter) pointerArithmeticText(text string) bool {
 // which is how LowIR adds offsets. It names an unknown pointer honestly, and
 // unlike uint8_t * it counts as a typed C type.
 func (e *ssaEmitter) bytePointerType() *CType {
-	return &CType{Kind: TypePointer, Elem: &CType{Kind: TypeChar, Bits: 8, Size: 1}, Size: e.p.pointerSize}
+	if e != nil && e.p != nil {
+		if e.p.pointerSize == 4 {
+			return cTypeBytePtr4
+		}
+		if e.p.pointerSize == 8 {
+			return cTypeBytePtr8
+		}
+	}
+	if e != nil && e.p != nil {
+		return &CType{Kind: TypePointer, Elem: cTypeByte, Size: e.p.pointerSize}
+	}
+	return cTypeBytePtr8
 }
 
 // derefText renders an lvalue of type pointee at address. The cast is written

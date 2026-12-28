@@ -605,8 +605,11 @@ var (
 	cTypeBool     = &CType{Kind: TypeBool, Bits: 1, Size: 1}
 	cTypeChar     = &CType{Kind: TypeChar, Bits: 8, Size: 1, Signed: true}
 	cTypeUChar    = &CType{Kind: TypeChar, Bits: 8, Size: 1}
+	cTypeByte     = &CType{Kind: TypeChar, Bits: 8, Size: 1}
 	cTypeCharPtr4 = &CType{Kind: TypePointer, Elem: cTypeChar, Size: 4}
 	cTypeCharPtr8 = &CType{Kind: TypePointer, Elem: cTypeChar, Size: 8}
+	cTypeBytePtr4 = &CType{Kind: TypePointer, Elem: cTypeByte, Size: 4}
+	cTypeBytePtr8 = &CType{Kind: TypePointer, Elem: cTypeByte, Size: 8}
 	cTypeF32      = &CType{Kind: TypeFloat, Bits: 32, Size: 4}
 	cTypeF64      = &CType{Kind: TypeFloat, Bits: 64, Size: 8}
 	cTypeVec128   = &CType{Kind: TypeVec128, Bits: 128, Size: 16}
@@ -1117,7 +1120,7 @@ func (l *dwarfLoader) convertDepth(raw dwarf.Type, offset dwarf.Offset, depth in
 	default:
 		size := int64(raw.Size())
 		if size <= 0 {
-			return &CType{Kind: TypeUInt, Bits: 64, Size: 8}
+			return cTypeU64
 		}
 		return &CType{Kind: TypeUInt, Bits: size * 8, Size: size}
 	}

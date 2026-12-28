@@ -770,7 +770,16 @@ func finishLiftFromParsed(ctx context.Context, artifact *core.Artifact, parsed *
 	}
 	// A load from a table of addresses names the object it points at, so the
 	// converter reads the table through the artifact.
-	convertOptions = append(convertOptions, lowir2ssa.WithPointerReader(pointerReader(artifact)), lowir2ssa.WithReadOnlyChecker(readOnlyChecker(artifact)))
+	convertOptions = append(convertOptions,
+		lowir2ssa.WithPointerReader(pointerReader(artifact)),
+		lowir2ssa.WithReadOnlyChecker(readOnlyChecker(artifact)),
+		lowir2ssa.WithStringReader(func(address uint64) (string, bool) {
+			if artifact == nil {
+				return "", false
+			}
+			return artifact.StringAt(address, 256)
+		}),
+	)
 	if artifact.Image != nil && len(artifact.Image.GuardCFDispatches) > 0 {
 		convertOptions = append(convertOptions, lowir2ssa.WithGuardCFDispatch(artifact.Image.GuardCFDispatches...))
 	}
