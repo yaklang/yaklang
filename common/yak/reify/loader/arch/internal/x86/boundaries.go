@@ -700,6 +700,9 @@ func (s *boundaryScanner) scanGap(region *core.Region, start, end uint64) error 
 	if region == nil {
 		return nil
 	}
+	if s.profile.Mode == 64 {
+		return s.scanGap64(region, start, end)
+	}
 	foundPrologue := false
 	steps := 0
 	for address := start; address < end; {
@@ -757,6 +760,108 @@ func (s *boundaryScanner) scanGap(region *core.Region, start, end uint64) error 
 	return nil
 }
 
+func prologueLen64Bytes(data []byte) int {
+	if len(data) >= 4 && data[0] == 0xf3 && data[1] == 0x0f && data[2] == 0x1e && (data[3] == 0xfa || data[3] == 0xfb) {
+		return 4
+	}
+	if len(data) >= 4 && data[0] == 0x55 && data[1] == 0x48 && ((data[2] == 0x89 && data[3] == 0xe5) || (data[2] == 0x8b && data[3] == 0xec)) {
+		return 4
+	}
+	return 0
+}
+
+// scanGap64 scans 64-bit gaps in chunks. Only ENDBR and `push rbp; mov rbp,
+// rsp` are recognized prologues in 64-bit mode, so bytes that cannot start
+// either marker are skipped without a per-byte reader lookup.
+func (s *boundaryScanner) scanGap64(region *core.Region, start, end uint64) error {
+	foundPrologue := false
+	steps := 0
+	address := start
+	carry := 0
+	for address < end {
+		data := s.readBytesAt(region, address, 12)
+		if len(data) == 0 {
+			break
+		}
+		limit := len(data)
+		if uint64(limit) > end-address {
+			limit = int(end - address)
+		}
+		window := data[:limit]
+		i := carry
+		carry = 0
+		for i < limit {
+			steps++
+			if steps&4095 == 0 {
+				if err := s.ctxErr(); err != nil {
+					return err
+				}
+			}
+			b0 := window[i]
+			if b0 != 0xf3 && b0 != 0x55 {
+				i++
+				continue
+			}
+			plen := 0
+			if limit-i >= 4 {
+				plen = prologueLen64Bytes(window[i:])
+			} else if i+4 <= len(data) {
+				plen = prologueLen64Bytes(data[i:])
+			} else {
+				plen = s.prologueLen(region, address+uint64(i))
+			}
+			if plen <= 0 {
+				i++
+				continue
+			}
+			addr := address + uint64(i)
+			if _, exists := s.entries[addr]; !exists {
+				s.add(addr, 0, "", core.BoundaryScan, priorityScan)
+			}
+			foundPrologue = true
+			if i+plen > limit {
+				carry = i + plen - limit
+				break
+			}
+			i += plen
+		}
+		address += uint64(limit)
+	}
+	if foundPrologue {
+		return nil
+	}
+	for address := start; address < end; {
+		steps++
+		if steps&4095 == 0 {
+			if err := s.ctxErr(); err != nil {
+				return err
+			}
+		}
+		data := s.readBytesAt(region, address, 1)
+		if len(data) == 0 {
+			return nil
+		}
+		if data[0] == 0xcc || data[0] == 0x90 || data[0] == 0x00 {
+			address++
+			continue
+		}
+		if address%16 != 0 {
+			address++
+			continue
+		}
+		inst, ok := s.decodeInRegion(region, address)
+		if !ok || inst.Op == x86asm.NOP || inst.Op == x86asm.INT {
+			address++
+			continue
+		}
+		if _, exists := s.entries[address]; !exists {
+			s.add(address, 0, "", core.BoundaryScan, priorityScan)
+		}
+		return nil
+	}
+	return nil
+}
+
 // hasFunctionPrologue recognizes common function prologue markers on x86-64
 // and 32-bit x86 (CET endbr, standard frame prologues, MSVC 32-bit hotpatch
 // `mov edi, edi; push ebp; mov ebp, esp`, and MSVC 32-bit SEH prologues).
@@ -766,14 +871,11 @@ func (s *boundaryScanner) hasFunctionPrologue(region *core.Region, address uint6
 
 func (s *boundaryScanner) prologueLen(region *core.Region, address uint64) int {
 	data := s.readBytesAt(region, address, 12)
+	if s.profile.Mode == 64 {
+		return prologueLen64Bytes(data)
+	}
 	if len(data) >= 4 && data[0] == 0xf3 && data[1] == 0x0f && data[2] == 0x1e && (data[3] == 0xfa || data[3] == 0xfb) {
 		return 4
-	}
-	if s.profile.Mode == 64 {
-		if len(data) >= 4 && data[0] == 0x55 && data[1] == 0x48 && ((data[2] == 0x89 && data[3] == 0xe5) || (data[2] == 0x8b && data[3] == 0xec)) {
-			return 4
-		}
-		return 0
 	}
 	if s.profile.Mode == 16 {
 		// Standard 16-bit DOS/real-mode frame prologue: push bp; mov bp, sp.

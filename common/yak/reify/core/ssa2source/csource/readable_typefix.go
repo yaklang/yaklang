@@ -165,7 +165,7 @@ func collectReadablePointerConversionEdits(e *ssaEmitter, text string) []textEdi
 	if len(scopes) == 0 {
 		return nil
 	}
-	returns := parseRenderedFunctionReturns(text, masked)
+	returns := e.readableFunctionReturns(text, masked)
 	var edits []textEdit
 	for _, scope := range scopes {
 		for off := scope.start; off < scope.end; {
@@ -1826,7 +1826,7 @@ func collectReadableRawStorePointerEdits(e *ssaEmitter, text string) []textEdit 
 	if len(scopes) == 0 {
 		return nil
 	}
-	returns := parseRenderedFunctionReturns(text, masked)
+	returns := e.readableFunctionReturns(text, masked)
 	ptrBits := readablePtrBitsMacro(e)
 	var edits []textEdit
 	for _, scope := range scopes {
@@ -2041,7 +2041,7 @@ func collectReadablePointerMemberAssignmentEdits(e *ssaEmitter, text string) []t
 	if len(scopes) == 0 {
 		return nil
 	}
-	returns := parseRenderedFunctionReturns(text, masked)
+	returns := e.readableFunctionReturns(text, masked)
 	var edits []textEdit
 	for _, scope := range scopes {
 		for pos := scope.start; pos < scope.end; {
@@ -2135,7 +2135,7 @@ func collectReadablePointerCallOperandEdits(e *ssaEmitter, text string) []textEd
 	if len(scopes) == 0 {
 		return nil
 	}
-	returns := parseRenderedFunctionReturns(text, masked)
+	returns := e.readableFunctionReturns(text, masked)
 	ptrBits := readablePtrBitsMacro(e)
 	var edits []textEdit
 	for _, scope := range scopes {
@@ -2522,7 +2522,7 @@ func collectReadableCallArgumentEdits(e *ssaEmitter, text string) []textEdit {
 		return nil
 	}
 	sigs := parseRenderedFunctionParamSignatures(text, masked)
-	returns := parseRenderedFunctionReturns(text, masked)
+	returns := e.readableFunctionReturns(text, masked)
 	paramCache := make(map[string][]renderedDeclInfo)
 	var edits []textEdit
 	for _, scope := range scopes {
@@ -2652,7 +2652,7 @@ func collectReadableV128IntArgEdits(e *ssaEmitter, text string) []textEdit {
 	if len(scopes) == 0 {
 		return nil
 	}
-	returns := parseRenderedFunctionReturns(text, masked)
+	returns := e.readableFunctionReturns(text, masked)
 	var edits []textEdit
 	lastEnd := 0
 	for i := 0; i < len(masked); {
@@ -2780,7 +2780,7 @@ func collectReadableFpBitOperandEdits(e *ssaEmitter, text string) []textEdit {
 	if len(scopes) == 0 {
 		return nil
 	}
-	returns := parseRenderedFunctionReturns(text, masked)
+	returns := e.readableFunctionReturns(text, masked)
 	var edits []textEdit
 	seen := map[int]bool{}
 	add := func(start, end int, bits int64) {
