@@ -6,6 +6,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/planscan"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
@@ -24,12 +25,16 @@ func (s *SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []s
 	fileScans := make(map[string]csharpFileScan)
 	globalFiles := make(map[string]bool)
 	globalDirectives := make([]string, 0)
+	session, err := planscan.OpenSession(csharpPlanRules, csharpPlanRules.Allowed(opts.IncludeDependencies))
+	if err != nil {
+		return nil, nil
+	}
 	for _, file := range files {
 		if !strings.EqualFold(fs.Ext(file), ".cs") {
 			continue
 		}
 		cacheKey := ssa.NormalizeUnitPath(fs, file)
-		scan := scanCSharpFile(ssa.ReadUnitSource(fs, file))
+		scan := scanCSharpFileWithSession(session, ssa.ReadUnitSource(fs, file))
 		fileScans[cacheKey] = scan
 		if len(scan.globalDirectives) == 0 {
 			continue
@@ -37,6 +42,7 @@ func (s *SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []s
 		globalFiles[file] = true
 		globalDirectives = append(globalDirectives, scan.globalDirectives...)
 	}
+	session.Close()
 	// Replace, rather than append, so reusing an SSABuilder cannot carry
 	// globals into the next project.
 	s.prepareGlobalUsings(globalDirectives)

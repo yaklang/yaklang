@@ -4,15 +4,37 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
+	"github.com/yaklang/minirehs"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/planscan"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
 const kotlinMaxFilesPerUnit = 64
+
+const (
+	kotlinRulePackage minirehs.PatternID = iota
+	kotlinRuleImport
+)
+
+var kotlinPlanRules = planscan.MustRuleSet("kotlin",
+	planscan.Rule{
+		ID:   kotlinRulePackage,
+		Expr: `(?m)^[ \t]*package[ \t]+[^\r\n;{]+`,
+	},
+	planscan.Rule{
+		ID:             kotlinRuleImport,
+		Expr:           `(?m)^[ \t]*import[ \t]+[^\r\n;]+`,
+		DependencyOnly: true,
+	},
+)
+
+var kotlinMaskConfig = planscan.MaskConfig{
+	NestedBlockComments: true,
+	KeepBackticks:       true,
+}
 
 type kotlinFileScan struct {
 	pkg       string
@@ -20,210 +42,139 @@ type kotlinFileScan struct {
 	qualified []string
 }
 
-type kotlinToken struct {
-	kind byte // 'i' identifier, 's' symbol/newline
-	text string
-}
-
-func isKotlinIdentStart(r rune) bool {
-	return r == '_' || r == '$' || unicode.IsLetter(r)
-}
-
-func isKotlinIdentPart(r rune) bool {
-	return r == '_' || r == '$' || unicode.IsLetter(r) || unicode.IsDigit(r)
-}
-
-func lexKotlin(src string) []kotlinToken {
-	var tokens []kotlinToken
-	for i := 0; i < len(src); {
-		c := src[i]
-		switch {
-		case c == ' ' || c == '\t' || c == '\r':
+func parseKotlinDottedText(text string) string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return ""
+	}
+	var parts []string
+	for i := 0; i < len(text); {
+		for i < len(text) && (text[i] == ' ' || text[i] == '\t') {
 			i++
-		case c == '\n':
-			tokens = append(tokens, kotlinToken{kind: 's', text: "\n"})
-			i++
-		case c == '/' && i+1 < len(src) && src[i+1] == '/':
-			i += 2
-			for i < len(src) && src[i] != '\n' {
-				i++
-			}
-		case c == '/' && i+1 < len(src) && src[i+1] == '*':
-			i += 2
-			depth := 1
-			for i < len(src) && depth > 0 {
-				if i+1 < len(src) && src[i] == '/' && src[i+1] == '*' {
-					depth++
-					i += 2
-					continue
-				}
-				if i+1 < len(src) && src[i] == '*' && src[i+1] == '/' {
-					depth--
-					i += 2
-					continue
-				}
-				i++
-			}
-		case c == '"':
-			triple := i+2 < len(src) && src[i+1] == '"' && src[i+2] == '"'
-			if triple {
-				i += 3
-				for i < len(src) {
-					if i+2 < len(src) && src[i] == '"' && src[i+1] == '"' && src[i+2] == '"' {
-						i += 3
-						break
-					}
-					i++
-				}
-			} else {
-				i++
-				for i < len(src) {
-					if src[i] == '\\' {
-						i += 2
-						continue
-					}
-					if src[i] == '"' {
-						i++
-						break
-					}
-					if src[i] == '\n' {
-						break
-					}
-					i++
-				}
-			}
-		case c == '\'':
-			i++
-			for i < len(src) {
-				if src[i] == '\\' {
-					i += 2
-					continue
-				}
-				if src[i] == '\'' {
-					i++
-					break
-				}
-				if src[i] == '\n' {
-					break
-				}
-				i++
-			}
-		case c == '`':
+		}
+		if i >= len(text) {
+			break
+		}
+		var part string
+		if text[i] == '`' {
 			i++
 			start := i
-			for i < len(src) && src[i] != '`' {
+			for i < len(text) && text[i] != '`' {
 				i++
 			}
-			if i < len(src) {
-				tokens = append(tokens, kotlinToken{kind: 'i', text: src[start:i]})
-				i++
+			if i >= len(text) {
+				break
 			}
-		default:
-			r, size := utf8.DecodeRuneInString(src[i:])
-			if isKotlinIdentStart(r) {
-				start := i
-				i += size
-				for i < len(src) {
-					r, size = utf8.DecodeRuneInString(src[i:])
-					if !isKotlinIdentPart(r) {
-						break
-					}
-					i += size
-				}
-				tokens = append(tokens, kotlinToken{kind: 'i', text: src[start:i]})
-				continue
-			}
-			if unicode.IsDigit(r) {
-				start := i
-				i += size
-				for i < len(src) {
-					r, size = utf8.DecodeRuneInString(src[i:])
-					if !isKotlinIdentPart(r) {
-						break
-					}
-					i += size
-				}
-				tokens = append(tokens, kotlinToken{kind: 's', text: src[start:i]})
-				continue
-			}
-			tokens = append(tokens, kotlinToken{kind: 's', text: string(r)})
-			i += size
-		}
-	}
-	return tokens
-}
-
-func parseKotlinDotted(tokens []kotlinToken, i int) (string, int, bool) {
-	var parts []string
-	if i >= len(tokens) || tokens[i].kind != 'i' {
-		return "", i, false
-	}
-	parts = append(parts, tokens[i].text)
-	i++
-	for i+1 < len(tokens) && tokens[i].kind == 's' && tokens[i].text == "." && tokens[i+1].kind == 'i' {
-		parts = append(parts, tokens[i+1].text)
-		i += 2
-	}
-	return strings.Join(parts, "."), i, true
-}
-
-func scanKotlinFile(src string, includeDependencies bool) kotlinFileScan {
-	tokens := lexKotlin(src)
-	scan := kotlinFileScan{}
-	braceDepth := 0
-	for i := 0; i < len(tokens); {
-		tok := tokens[i]
-		if tok.kind == 's' && tok.text == "{" {
-			braceDepth++
+			part = text[start:i]
 			i++
-			continue
-		}
-		if tok.kind == 's' && tok.text == "}" {
-			if braceDepth > 0 {
-				braceDepth--
+		} else {
+			start := i
+			for i < len(text) {
+				c := text[i]
+				if c == '_' || c == '$' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
+					i++
+					continue
+				}
+				break
 			}
+			if i == start {
+				break
+			}
+			part = text[start:i]
+		}
+		if part == "" {
+			break
+		}
+		parts = append(parts, part)
+		for i < len(text) && (text[i] == ' ' || text[i] == '\t') {
 			i++
-			continue
 		}
-		if braceDepth == 0 && tok.kind == 'i' && tok.text == "package" {
-			if pkg, next, ok := parseKotlinDotted(tokens, i+1); ok {
-				scan.pkg = strings.Clone(pkg)
-				i = next
-			} else {
-				i++
-			}
-			for i < len(tokens) && !(tokens[i].kind == 's' && (tokens[i].text == "\n" || tokens[i].text == ";")) {
-				i++
-			}
-			continue
-		}
-		if braceDepth == 0 && tok.kind == 'i' && tok.text == "import" {
-			if raw, next, ok := parseKotlinDotted(tokens, i+1); ok {
-				i = next
-				if i+1 < len(tokens) && tokens[i].kind == 's' && tokens[i].text == "." && tokens[i+1].kind == 's' && tokens[i+1].text == "*" {
-					i += 2
-				}
-				if includeDependencies {
-					scan.imports = append(scan.imports, strings.Clone(raw))
-				}
-			} else {
-				i++
-			}
-			for i < len(tokens) && !(tokens[i].kind == 's' && (tokens[i].text == "\n" || tokens[i].text == ";")) {
-				i++
-			}
-			continue
-		}
-		if includeDependencies && tok.kind == 'i' {
-			if raw, next, ok := parseKotlinDotted(tokens, i); ok && strings.Contains(raw, ".") {
-				scan.qualified = append(scan.qualified, strings.Clone(raw))
-				i = next
-				continue
-			}
+		if i >= len(text) || text[i] != '.' {
+			break
 		}
 		i++
 	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, ".")
+}
+
+func kotlinImportPath(snippet string) string {
+	snippet = strings.TrimSpace(snippet)
+	if !strings.HasPrefix(snippet, "import") {
+		return ""
+	}
+	snippet = strings.TrimSpace(strings.TrimPrefix(snippet, "import"))
+	if idx := strings.Index(snippet, " as "); idx >= 0 {
+		snippet = strings.TrimSpace(snippet[:idx])
+	}
+	if strings.HasSuffix(snippet, ".*") {
+		snippet = strings.TrimSpace(strings.TrimSuffix(snippet, ".*"))
+	}
+	return parseKotlinDottedText(snippet)
+}
+
+func kotlinPackagePath(snippet string) string {
+	snippet = strings.TrimSpace(snippet)
+	if !strings.HasPrefix(snippet, "package") {
+		return ""
+	}
+	return parseKotlinDottedText(strings.TrimSpace(strings.TrimPrefix(snippet, "package")))
+}
+
+func scanKotlinFileWithSession(session *planscan.Session, src []byte, includeDependencies bool) kotlinFileScan {
+	scan := kotlinFileScan{}
+	masked, matches, err := session.ScanSource(src, planscan.CommentFamilyC, kotlinMaskConfig)
+	if err != nil {
+		return scan
+	}
+	type span struct{ from, to int }
+	var decls []span
+	for _, m := range matches {
+		frag := string(planscan.MaskedSlice(masked, m))
+		switch m.ID {
+		case kotlinRulePackage:
+			decls = append(decls, span{m.From, m.To})
+			if pkg := kotlinPackagePath(frag); pkg != "" {
+				scan.pkg = strings.Clone(pkg)
+			}
+		case kotlinRuleImport:
+			decls = append(decls, span{m.From, m.To})
+			if includeDependencies {
+				if raw := kotlinImportPath(frag); raw != "" {
+					scan.imports = append(scan.imports, strings.Clone(raw))
+				}
+			}
+		}
+	}
+	if !includeDependencies {
+		return scan
+	}
+	code := planscan.MaskCommentsAndStrings(src, planscan.CommentFamilyC, kotlinMaskConfig)
+	for _, ref := range planscan.ScanQualifiedRefsWithOffsets(code) {
+		skip := false
+		for _, d := range decls {
+			if ref.Offset >= d.from && ref.Offset < d.to {
+				skip = true
+				break
+			}
+		}
+		if !skip {
+			scan.qualified = append(scan.qualified, strings.Clone(ref.Raw))
+		}
+	}
 	return scan
+}
+
+func scanKotlinFile(src string, includeDependencies bool) kotlinFileScan {
+	allowed := kotlinPlanRules.Allowed(includeDependencies)
+	session, err := planscan.OpenSession(kotlinPlanRules, allowed)
+	if err != nil {
+		return kotlinFileScan{}
+	}
+	defer session.Close()
+	return scanKotlinFileWithSession(session, []byte(src), includeDependencies)
 }
 
 func resolveKotlinImport(packageToKey map[string]string, raw string) string {
@@ -246,13 +197,18 @@ func (*SSABuilder) CompileCapabilities() ssa.CompileCapabilities {
 	return ssa.CompileCapabilities{DependencyGraphComplete: true}
 }
 
-// PlanCompileUnits scans each Kotlin file once. Files with a package header
-// form package units; scripts and package-less files stay directory units.
+// PlanCompileUnits scans each Kotlin file once with minirehs. Files with a
+// package header form package units; scripts and package-less files stay
+// directory units.
 func (*SSABuilder) PlanCompileUnits(fs fi.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
 	sort.Strings(files)
 	scans := make(map[string]kotlinFileScan)
 	units := make(map[string]*ssa.CompileUnit)
 	order := make([]*ssa.CompileUnit, 0)
+	session, err := planscan.OpenSession(kotlinPlanRules, kotlinPlanRules.Allowed(opts.IncludeDependencies))
+	if err == nil {
+		defer session.Close()
+	}
 	add := func(key, unitPath, file string) {
 		if key == "" {
 			key = "unit:" + ssa.NormalizeUnitPath(fs, unitPath)
@@ -290,8 +246,8 @@ func (*SSABuilder) PlanCompileUnits(fs fi.FileSystem, files []string, opts ssa.U
 		if ext == ".kt" || ext == ".kts" {
 			needScan := ext == ".kt" || opts.IncludeDependencies
 			var scan kotlinFileScan
-			if needScan {
-				scan = scanKotlinFile(ssa.ReadUnitSource(fs, file), opts.IncludeDependencies)
+			if needScan && session != nil {
+				scan = scanKotlinFileWithSession(session, []byte(ssa.ReadUnitSource(fs, file)), opts.IncludeDependencies)
 				scans[ssa.NormalizeUnitPath(fs, file)] = scan
 			}
 			if ext == ".kt" && scan.pkg != "" {

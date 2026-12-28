@@ -1,31 +1,51 @@
 package java2ssa
 
 import (
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
-	"text/scanner"
 
+	"github.com/yaklang/minirehs"
 	"github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/yak/java/template2java"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/planscan"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
-var (
-	javaPackageRe      = regexp.MustCompile(`(?m)^\s*package\s+([A-Za-z_][A-Za-z0-9_.]*)\s*;`)
-	javaImportRe       = regexp.MustCompile(`(?m)^\s*import\s+(?:static\s+)?([A-Za-z_][A-Za-z0-9_.]*)(?:\.\*)?\s*;`)
-	javaStringRe       = regexp.MustCompile(`"((?:\\.|[^"\\])*)"`)
-	javaClassForNameRe = regexp.MustCompile(`\bClass\s*\.\s*forName\s*\(\s*"([^"]+)"`)
+const (
+	javaRulePackage minirehs.PatternID = iota
+	javaRuleImport
+	javaRuleClassForName
+	javaRuleSpringBoot
+	javaRuleComponentScan
+)
 
-	// Spring scans packages at startup. The convention is static, so the graph
-	// must encode it: an application class otherwise looks reachable only from
-	// itself and entry pruning would compile a single file.
-	javaSpringBootAppRe  = regexp.MustCompile(`@SpringBootApplication\b`)
-	javaSpringBootArgsRe = regexp.MustCompile(`(?s)@SpringBootApplication\s*\(([^)]*)\)`)
-	javaComponentScanRe  = regexp.MustCompile(`(?s)@ComponentScan\s*\(([^)]*)\)`)
-	javaQuotedLiteralRe  = regexp.MustCompile(`"([^"]*)"`)
+var javaPlanRules = planscan.MustRuleSet("java",
+	planscan.Rule{
+		ID:   javaRulePackage,
+		Expr: `(?m)^[ \t]*package[ \t]+[A-Za-z_][A-Za-z0-9_.]*[ \t]*;`,
+	},
+	planscan.Rule{
+		ID:             javaRuleImport,
+		Expr:           `(?m)^[ \t]*import[ \t]+(?:static[ \t]+)?[A-Za-z_][A-Za-z0-9_.]*(?:\.\*)?[ \t]*;`,
+		DependencyOnly: true,
+	},
+	planscan.Rule{
+		ID:             javaRuleClassForName,
+		Expr:           `\bClass\s*\.\s*forName\s*\(\s*"[^"]+"`,
+		DependencyOnly: true,
+	},
+	planscan.Rule{
+		ID:             javaRuleSpringBoot,
+		Expr:           `@SpringBootApplication\b(?:\s*\([^)]*\))?`,
+		DependencyOnly: true,
+	},
+	planscan.Rule{
+		ID:             javaRuleComponentScan,
+		Expr:           `@ComponentScan\s*\([^)]*\)`,
+		DependencyOnly: true,
+	},
 )
 
 var javaTemplateExtensions = []string{".jsp", ".jspx", ".ftl", ".ftlh", ".ftlx", ".vm", ".vtl", ".html", ".htm"}
@@ -56,27 +76,128 @@ type javaFileScan struct {
 	templateLiterals []string
 }
 
-func scanJavaFile(src string, includeDependencies bool) javaFileScan {
-	scan := javaFileScan{pkg: strings.Clone(javaPackageOf(src))}
-	if !includeDependencies {
+func javaPackageFromSnippet(frag string) string {
+	frag = strings.TrimSpace(frag)
+	if !strings.HasPrefix(frag, "package") {
+		return ""
+	}
+	rest := strings.TrimSpace(strings.TrimPrefix(frag, "package"))
+	rest = strings.TrimSpace(strings.TrimSuffix(rest, ";"))
+	if rest == "" {
+		return ""
+	}
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
+		if c == '_' || c == '.' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
+			continue
+		}
+		return ""
+	}
+	return rest
+}
+
+func javaImportFromSnippet(frag string) string {
+	frag = strings.TrimSpace(frag)
+	if !strings.HasPrefix(frag, "import") {
+		return ""
+	}
+	rest := strings.TrimSpace(strings.TrimPrefix(frag, "import"))
+	if strings.HasPrefix(rest, "static") {
+		rest = strings.TrimSpace(strings.TrimPrefix(rest, "static"))
+	}
+	rest = strings.TrimSpace(strings.TrimSuffix(rest, ";"))
+	rest = strings.TrimSpace(strings.TrimSuffix(rest, ".*"))
+	if rest == "" {
+		return ""
+	}
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
+		if c == '_' || c == '.' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
+			continue
+		}
+		return ""
+	}
+	return rest
+}
+
+func scanJavaFileWithSession(session *planscan.Session, src []byte, includeDependencies, collectTemplates bool) javaFileScan {
+	scan := javaFileScan{}
+	masked, matches, err := session.ScanSource(src, planscan.CommentFamilyC, planscan.MaskConfig{})
+	if err != nil {
 		return scan
 	}
-	for _, match := range javaImportRe.FindAllStringSubmatch(src, -1) {
-		scan.imports = append(scan.imports, strings.Clone(match[1]))
+	var springBoot bool
+	var springMatches []string
+	var componentScanArgs []string
+	for _, m := range matches {
+		frag := string(planscan.MaskedSlice(masked, m))
+		switch m.ID {
+		case javaRulePackage:
+			if scan.pkg == "" {
+				scan.pkg = strings.Clone(javaPackageFromSnippet(frag))
+			}
+		case javaRuleImport:
+			if includeDependencies {
+				if raw := javaImportFromSnippet(frag); raw != "" {
+					scan.imports = append(scan.imports, strings.Clone(raw))
+				}
+			}
+		case javaRuleClassForName:
+			if includeDependencies {
+				if lit := planscan.FirstStringLiteral(frag); lit != "" {
+					scan.forName = append(scan.forName, strings.Clone(strings.TrimSpace(lit)))
+				}
+			}
+		case javaRuleSpringBoot:
+			springBoot = true
+			if idx := strings.Index(frag, "("); idx >= 0 {
+				springMatches = append(springMatches, frag[idx:])
+			}
+		case javaRuleComponentScan:
+			componentScanArgs = append(componentScanArgs, frag)
+		}
 	}
-	for _, raw := range javaQualifiedReferences(src) {
-		scan.qualified = append(scan.qualified, strings.Clone(raw))
+	if includeDependencies && (springBoot || len(componentScanArgs) > 0) {
+		explicit := false
+		collect := func(snippet string) {
+			for _, lit := range planscan.StringLiterals([]byte(snippet)) {
+				if pkg := strings.TrimSpace(lit); pkg != "" {
+					scan.scanPackages = append(scan.scanPackages, pkg)
+					explicit = true
+				}
+			}
+		}
+		for _, snippet := range springMatches {
+			collect(snippet)
+		}
+		for _, snippet := range componentScanArgs {
+			collect(snippet)
+		}
+		if !explicit && springBoot && scan.pkg != "" {
+			scan.scanPackages = append(scan.scanPackages, scan.pkg)
+		}
 	}
-	for _, match := range javaClassForNameRe.FindAllStringSubmatch(src, -1) {
-		scan.forName = append(scan.forName, strings.Clone(strings.TrimSpace(match[1])))
+	if includeDependencies {
+		for _, raw := range javaQualifiedReferences(string(src)) {
+			scan.qualified = append(scan.qualified, strings.Clone(raw))
+		}
 	}
-	for _, base := range javaComponentScanPackages(src, scan.pkg) {
-		scan.scanPackages = append(scan.scanPackages, strings.Clone(base))
-	}
-	for _, match := range javaStringRe.FindAllStringSubmatch(src, -1) {
-		scan.templateLiterals = append(scan.templateLiterals, strings.Clone(javaUnquoteLight(match[1])))
+	if includeDependencies && collectTemplates {
+		for _, raw := range planscan.StringLiterals(masked) {
+			scan.templateLiterals = append(scan.templateLiterals, strings.Clone(javaUnquoteLight(raw)))
+		}
 	}
 	return scan
+}
+
+func scanJavaFile(src string, includeDependencies bool) javaFileScan {
+	allowed := javaPlanRules.Allowed(includeDependencies)
+	session, err := planscan.OpenSession(javaPlanRules, allowed)
+	if err != nil {
+		return javaFileScan{}
+	}
+	defer session.Close()
+	return scanJavaFileWithSession(session, []byte(src), includeDependencies, true)
 }
 
 // PlanCompileUnits groups .java files by declared package and resources by
@@ -131,11 +252,25 @@ func (*SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []str
 			unit.Bytes += info.Size()
 		}
 	}
+	hasTemplates := false
+	for _, file := range files {
+		if isJavaTemplatePath(file) {
+			hasTemplates = true
+			break
+		}
+	}
+	session, sessionErr := planscan.OpenSession(javaPlanRules, javaPlanRules.Allowed(opts.IncludeDependencies))
+	if sessionErr == nil {
+		defer session.Close()
+	}
 	for _, file := range files {
 		unitPath := ssa.UnitDir(fs, file)
 		key := "dir:" + ssa.NormalizeUnitPath(fs, unitPath)
 		if strings.EqualFold(fs.Ext(file), ".java") {
-			scan := scanJavaFile(ssa.ReadUnitSource(fs, file), opts.IncludeDependencies)
+			var scan javaFileScan
+			if session != nil {
+				scan = scanJavaFileWithSession(session, []byte(ssa.ReadUnitSource(fs, file)), opts.IncludeDependencies, hasTemplates)
+			}
 			scans[ssa.NormalizeUnitPath(fs, file)] = scan
 			if scan.pkg != "" {
 				key = "java:" + scan.pkg
@@ -238,37 +373,28 @@ func scanJavaPackage(fs filesys_interface.FileSystem, file string) string {
 }
 
 func javaPackageOf(src string) string {
-	match := javaPackageRe.FindStringSubmatch(src)
-	if len(match) < 2 {
+	session, err := planscan.OpenSession(javaPlanRules, javaPlanRules.Allowed(false))
+	if err != nil {
 		return ""
 	}
-	return match[1]
+	defer session.Close()
+	return scanJavaFileWithSession(session, []byte(src), false, false).pkg
 }
 
 // javaComponentScanPackages returns the packages a Spring application scans at
 // startup. @SpringBootApplication defaults to the declaring class's package;
 // an explicit scanBasePackages or @ComponentScan basePackages overrides it.
 func javaComponentScanPackages(src, declaredPackage string) []string {
-	var packages []string
-	explicit := false
-	collect := func(arguments string) {
-		for _, literal := range javaQuotedLiteralRe.FindAllStringSubmatch(arguments, -1) {
-			if pkg := strings.TrimSpace(literal[1]); pkg != "" {
-				packages = append(packages, pkg)
-				explicit = true
-			}
-		}
+	session, err := planscan.OpenSession(javaPlanRules, javaPlanRules.Allowed(true))
+	if err != nil {
+		return nil
 	}
-	if match := javaSpringBootArgsRe.FindStringSubmatch(src); match != nil {
-		collect(match[1])
+	defer session.Close()
+	scan := scanJavaFileWithSession(session, []byte(src), true, false)
+	if len(scan.scanPackages) == 0 {
+		return nil
 	}
-	for _, match := range javaComponentScanRe.FindAllStringSubmatch(src, -1) {
-		collect(match[1])
-	}
-	if !explicit && declaredPackage != "" && javaSpringBootAppRe.MatchString(src) {
-		packages = append(packages, declaredPackage)
-	}
-	return packages
+	return append([]string(nil), scan.scanPackages...)
 }
 
 func resolveJavaImport(packageToKey map[string]string, raw string) string {
@@ -285,43 +411,11 @@ func resolveJavaImport(packageToKey map[string]string, raw string) string {
 	return ""
 }
 
-// Scan identifiers rather than matching arbitrary source text, so comments,
-// string literals and character literals cannot invent package dependencies.
-// This is a conservative graph pass; the Java frontend remains the parser.
+// Scan identifiers in code-masked source so comments, string literals and
+// character literals cannot invent package dependencies.
 func javaQualifiedReferences(source string) []string {
-	var lex scanner.Scanner
-	lex.Init(strings.NewReader(source))
-	lex.Mode = scanner.ScanIdents | scanner.ScanStrings | scanner.ScanChars | scanner.ScanComments | scanner.SkipComments
-	lex.Error = func(*scanner.Scanner, string) {} // Java escapes are validated by the frontend.
-	var refs []string
-	var name strings.Builder
-	expectIdent := true
-	qualified := false
-	flush := func() {
-		if qualified {
-			refs = append(refs, strings.TrimSuffix(name.String(), "."))
-		}
-		name.Reset()
-		expectIdent = true
-		qualified = false
-	}
-	for tok := lex.Scan(); tok != scanner.EOF; tok = lex.Scan() {
-		if tok == scanner.Ident {
-			if !expectIdent {
-				flush()
-			}
-			name.WriteString(lex.TokenText())
-			expectIdent = false
-		} else if tok == '.' && !expectIdent {
-			name.WriteByte('.')
-			expectIdent = true
-			qualified = true
-		} else {
-			flush()
-		}
-	}
-	flush()
-	return refs
+	masked := planscan.MaskCommentsAndStrings([]byte(source), planscan.CommentFamilyC, planscan.MaskConfig{})
+	return planscan.ScanQualifiedRefs(masked)
 }
 
 type javaTemplateIndex struct {

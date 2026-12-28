@@ -1,11 +1,12 @@
 package python2ssa
 
 import (
-	"regexp"
 	"strings"
 
+	"github.com/yaklang/minirehs"
 	"github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/planscan"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
@@ -26,10 +27,24 @@ func (*SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []str
 	if !opts.IncludeDependencies {
 		return units, nil
 	}
-	return units, pythonUnitDependencies(fs, units)
+	session, err := planscan.OpenSession(pyPlanRules, pyPlanRules.Allowed(true))
+	if err != nil {
+		return units, nil
+	}
+	defer session.Close()
+	return units, pythonUnitDependenciesWithSession(session, fs, units)
 }
 
 func pythonUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []ssa.UnitRef {
+	session, err := planscan.OpenSession(pyPlanRules, pyPlanRules.Allowed(true))
+	if err != nil {
+		return nil
+	}
+	defer session.Close()
+	return pythonUnitDependenciesWithSession(session, fs, units)
+}
+
+func pythonUnitDependenciesWithSession(session *planscan.Session, fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []ssa.UnitRef {
 	pathToKey := pythonImportPathIndex(fs, units)
 	var edges []ssa.UnitRef
 	addEdge := func(from, to, raw string) {
@@ -44,7 +59,7 @@ func pythonUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.Compil
 				continue
 			}
 			src := ssa.ReadUnitSource(fs, file)
-			imports := scanPyImportEdges(src)
+			imports := scanPyImportEdgesWithSession(session, []byte(src))
 			for _, imp := range imports {
 				switch imp.kind {
 				case pyImportRelative:
@@ -158,11 +173,6 @@ func pythonImportPathIndex(fs filesys_interface.FileSystem, units []*ssa.Compile
 	return index.Values()
 }
 
-var (
-	pyModuleNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]*$`)
-	pyImportAsRe   = regexp.MustCompile(`\s+as\s+[A-Za-z_][A-Za-z0-9_]*$`)
-)
-
 // resolvePyRelativeImport resolves a relative import ("from <dots><module> import ...")
 // to a unit key. dots is one or more "." characters: each dot ascends one
 // directory level from the importing file's package; the first dot refers to
@@ -253,9 +263,12 @@ func splitPyImportNames(s string) []string {
 	var names []string
 	for _, part := range strings.Split(s, ",") {
 		part = strings.TrimSpace(part)
-		part = pyImportAsRe.ReplaceAllString(part, "")
-		part = strings.TrimSpace(part)
-		if part == "" || !pyModuleNameRe.MatchString(part) {
+		if fields := strings.Fields(part); len(fields) >= 2 && fields[1] == "as" {
+			part = fields[0]
+		} else if len(fields) == 1 {
+			part = fields[0]
+		}
+		if part == "" || !pyValidModuleName(part) {
 			continue
 		}
 		names = append(names, part)
@@ -263,58 +276,162 @@ func splitPyImportNames(s string) []string {
 	return names
 }
 
-// ---- regex-based import scanning (plan phase, no ANTLR) ----
-//
-// PlanCompileUnits dependency extraction runs over every source file before any
-// unit is built, so this step has to stay cheap: parsing each file with the
-// Python grammar here would parse every .py file twice (plan + batch) and grow
-// the shared static ANTLR caches for no lasting benefit. These scanners recover
-// the same edges the AST walk produced for every construct the corpus and the
-// test suite exercise:
-//
-//	import a.b, c.d as e             absolute, aliased, comma lists
-//	from a.b import c                absolute
-//	from . import x                  relative without a module
-//	from ..pkg.mod import x          relative with a dotted module
-//	from pkg import (x, y)           parenthesized / multi-line name lists
-//	import os; from b import c       semicolon-separated simple statements
-//	__import__("m"), importlib.import_module("m"), import_module("m", package="p")
-//
-// and, like the AST walk did, import-like text inside comments, one-line
-// strings and docstrings is ignored, as are dynamic calls whose argument is not
-// a plain string literal (variables, f-strings) or whose callee is some other
-// attribute (myobj.import_module).
+func pyValidModuleName(s string) bool {
+	if s == "" {
+		return false
+	}
+	first := s[0]
+	if !(first == '_' || first >= 'a' && first <= 'z' || first >= 'A' && first <= 'Z') {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		if c == '_' || c == '.' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
+			continue
+		}
+		return false
+	}
+	return true
+}
 
-var (
-	// pyTrimSpaceRe strips whitespace around a captured dotted receiver.
-	pyTrimSpaceRe = strings.NewReplacer(" ", "", "\t", "")
-
-	// pyFromImportRe captures the module part of a from-statement. Alternation
-	// order matters: the relative forms come first so "from .. import x" is not
-	// swallowed by the absolute pattern, and the dotted-suffix form comes before
-	// the bare-dots form so "from .pkg import x" keeps its module.
-	pyFromImportRe = regexp.MustCompile(`^from[ \t]+(\.+[A-Za-z_][A-Za-z0-9_.]*|\.+|[A-Za-z_][A-Za-z0-9_.]*)[ \t]+import\b`)
-	// pyPlainImportRe captures the tail of an import statement; the tail is split
-	// into module names by splitPyImportNames.
-	pyPlainImportRe = regexp.MustCompile(`^import[ \t]+(.*)$`)
-	// pyDynamicImportRe captures an optional dotted receiver, the callee name and
-	// the string-literal argument, plus an optional package= literal. The literal
-	// must be the whole first argument: after its closing quote only a comma or
-	// the call's closing paren may follow. That rejects expressions such as
-	// import_module(".".join(parts)), which are not plain string literals. The
-	// package bridge stops at ')' and ';' so a following statement on the same
-	// line cannot donate its package= to this call.
-	// Go's regexp has no lookbehind, so a leading non-word/non-dot guard is
-	// matched explicitly and the receiver is validated in code.
-	pyDynamicImportRe = regexp.MustCompile(
-		`(?:^|[^\w.])((?:[A-Za-z_][A-Za-z0-9_]*[ \t]*\.[ \t]*)?)(?:__import__|import_module)` +
-			`[ \t]*\([ \t]*('[^'\n]*'|"[^"\n]*")[ \t]*(?:,|\))` +
-			`(?:[^);\n]*?package[ \t]*=[ \t]*('[^'\n]*'|"[^"\n]*"))?`)
+const (
+	pyRuleFrom minirehs.PatternID = iota
+	pyRuleImport
+	pyRuleDynamic
 )
 
-// scanPyImportEdges collects the import edges of a single source file without
-// building a syntax tree.
-func scanPyImportEdges(src string) []pyImportEdge {
+var pyPlanRules = planscan.MustRuleSet("python",
+	planscan.Rule{
+		ID:   pyRuleFrom,
+		Expr: `(?m)(?:^|;)[ \t]*from[ \t]+[^;\r\n#]+import\b`,
+	},
+	planscan.Rule{
+		ID:   pyRuleImport,
+		Expr: `(?m)(?:^|;)[ \t]*import[ \t]+[^;\r\n#]+`,
+	},
+	planscan.Rule{
+		ID:   pyRuleDynamic,
+		Expr: `(?:__import__|import_module)[ \t]*\([^)\r\n]+`,
+	},
+)
+
+func parsePyLiteralAt(s string, i int) (string, int, bool) {
+	if i >= len(s) || (s[i] != '\'' && s[i] != '"') {
+		return "", i, false
+	}
+	if strings.HasPrefix(s[i:], string([]byte{s[i], s[i], s[i]})) {
+		return "", i, false
+	}
+	quote := s[i]
+	i++
+	start := i
+	for i < len(s) {
+		if s[i] == '\\' {
+			i += 2
+			continue
+		}
+		if s[i] == quote {
+			return unescapePyString(s[start:i]), i + 1, true
+		}
+		if s[i] == '\n' {
+			return "", start, false
+		}
+		i++
+	}
+	return "", start, false
+}
+
+func pyDynamicArgSnippet(frag string) (string, bool) {
+	open := strings.IndexByte(frag, '(')
+	if open < 0 {
+		return "", false
+	}
+	rest := strings.TrimLeft(frag[open+1:], " \t")
+	first, end, ok := parsePyLiteralAt(rest, 0)
+	if !ok || first == "" {
+		return "", false
+	}
+	rest = strings.TrimLeft(rest[end:], " \t")
+	if rest != "" && rest[0] != ',' {
+		return "", false
+	}
+	return first, true
+}
+
+func pyDynamicPkgSnippet(frag string) string {
+	open := strings.IndexByte(frag, '(')
+	if open < 0 {
+		return ""
+	}
+	rest := frag[open+1:]
+	for i := 0; i < len(rest); {
+		if strings.HasPrefix(rest[i:], "package") {
+			beforeOK := i == 0 || !(rest[i-1] == '_' || rest[i-1] >= 'a' && rest[i-1] <= 'z' || rest[i-1] >= 'A' && rest[i-1] <= 'Z' || rest[i-1] >= '0' && rest[i-1] <= '9')
+			after := i + len("package")
+			afterOK := after >= len(rest) || !(rest[after] == '_' || rest[after] >= 'a' && rest[after] <= 'z' || rest[after] >= 'A' && rest[after] <= 'Z' || rest[after] >= '0' && rest[after] <= '9')
+			if beforeOK && afterOK {
+				j := after
+				for j < len(rest) && (rest[j] == ' ' || rest[j] == '\t') {
+					j++
+				}
+				if j < len(rest) && rest[j] == '=' {
+					j++
+					for j < len(rest) && (rest[j] == ' ' || rest[j] == '\t') {
+						j++
+					}
+					if pkg, _, ok := parsePyLiteralAt(rest, j); ok {
+						return pkg
+					}
+				}
+			}
+		}
+		i++
+	}
+	return ""
+}
+
+func pyDynamicReceiverOK(masked []byte, offset int) bool {
+	if offset < 0 || offset > len(masked) {
+		return false
+	}
+	i := offset - 1
+	for i >= 0 && (masked[i] == ' ' || masked[i] == '\t' || masked[i] == '\r' || masked[i] == '\n') {
+		i--
+	}
+	if i < 0 {
+		return true
+	}
+	c := masked[i]
+	if c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c >= 0x80 {
+		// Part of a larger identifier, not a standalone callee.
+		return false
+	}
+	if c != '.' {
+		return true
+	}
+	j := i - 1
+	for j >= 0 && (masked[j] == ' ' || masked[j] == '\t' || masked[j] == '\r' || masked[j] == '\n') {
+		j--
+	}
+	if j < 0 || !(masked[j] == '_' || masked[j] >= 'a' && masked[j] <= 'z' || masked[j] >= 'A' && masked[j] <= 'Z') {
+		return false
+	}
+	end := j + 1
+	for j >= 0 && (masked[j] == '_' || masked[j] >= 'a' && masked[j] <= 'z' || masked[j] >= 'A' && masked[j] <= 'Z' || masked[j] >= '0' && masked[j] <= '9') {
+		j--
+	}
+	receiver := string(masked[j+1 : end])
+	if receiver != "importlib" {
+		return false
+	}
+	k := j
+	for k >= 0 && (masked[k] == ' ' || masked[k] == '\t' || masked[k] == '\r' || masked[k] == '\n') {
+		k--
+	}
+	return k < 0 || masked[k] != '.'
+}
+
+func scanPyImportEdgesWithSession(session *planscan.Session, src []byte) []pyImportEdge {
 	var edges []pyImportEdge
 	seen := make(map[string]bool)
 	add := func(edge pyImportEdge) {
@@ -325,128 +442,65 @@ func scanPyImportEdges(src string) []pyImportEdge {
 		seen[key] = true
 		edges = append(edges, edge)
 	}
-
-	// Statements are matched against text where comments and string bodies are
-	// blanked, so only real import statements remain.
-	code := pyBlankNonCode(src, true)
-	for _, line := range strings.Split(code, "\n") {
-		// A line may hold several simple statements: "import os; from b import c".
-		for _, stmt := range strings.Split(line, ";") {
-			stmt = strings.TrimSpace(stmt)
-			if stmt == "" {
-				continue
-			}
-			if m := pyFromImportRe.FindStringSubmatch(stmt); m != nil {
-				target := m[1]
-				if strings.HasPrefix(target, ".") {
-					dots := strings.TrimLeft(target, ".")
-					add(pyImportEdge{
-						kind:   pyImportRelative,
-						dots:   target[:len(target)-len(dots)],
-						module: dots,
-					})
-				} else {
-					add(pyImportEdge{kind: pyImportAbsolute, module: target})
-				}
-				continue
-			}
-			if m := pyPlainImportRe.FindStringSubmatch(stmt); m != nil {
-				for _, mod := range splitPyImportNames(m[1]) {
-					add(pyImportEdge{kind: pyImportAbsolute, module: mod})
-				}
-			}
-		}
+	masked, matches, err := session.ScanSource(src, planscan.CommentFamilyHash, planscan.MaskConfig{})
+	if err != nil {
+		return edges
 	}
-
-	// Dynamic calls need their string literal, so scan text that keeps one-line
-	// strings but still blanks comments and docstrings.
-	dyn := pyBlankNonCode(src, false)
-	for _, m := range pyDynamicImportRe.FindAllStringSubmatch(dyn, -1) {
-		switch receiver := pyTrimSpaceRe.Replace(m[1]); receiver {
-		case "", "importlib.":
-		default:
-			continue
+	for _, m := range matches {
+		frag := string(planscan.MaskedSlice(masked, m))
+		switch m.ID {
+		case pyRuleFrom:
+			frag = strings.TrimLeft(frag, " \t;")
+			if !strings.HasPrefix(frag, "from") {
+				continue
+			}
+			keyword := strings.LastIndex(frag, "import")
+			if keyword < 0 {
+				continue
+			}
+			target := strings.TrimSpace(strings.TrimSpace(strings.TrimPrefix(frag[:keyword], "from")))
+			if target == "" {
+				continue
+			}
+			if strings.HasPrefix(target, ".") {
+				dots := strings.TrimLeft(target, ".")
+				add(pyImportEdge{
+					kind:   pyImportRelative,
+					dots:   target[:len(target)-len(dots)],
+					module: dots,
+				})
+			} else if pyValidModuleName(target) {
+				add(pyImportEdge{kind: pyImportAbsolute, module: target})
+			}
+		case pyRuleImport:
+			frag = strings.TrimLeft(frag, " \t;")
+			if !strings.HasPrefix(frag, "import") {
+				continue
+			}
+			tail := strings.TrimSpace(strings.TrimPrefix(frag, "import"))
+			for _, mod := range splitPyImportNames(tail) {
+				add(pyImportEdge{kind: pyImportAbsolute, module: mod})
+			}
+		case pyRuleDynamic:
+			if !pyDynamicReceiverOK(masked, m.From) {
+				continue
+			}
+			mod, ok := pyDynamicArgSnippet(frag)
+			if !ok || mod == "" {
+				continue
+			}
+			pkg := pyDynamicPkgSnippet(frag)
+			add(pyImportEdge{kind: pyImportDynamic, module: mod, pkg: pkg})
 		}
-		mod := unescapePyString(strings.Trim(m[2], "\"'"))
-		if mod == "" {
-			continue
-		}
-		pkg := ""
-		if m[3] != "" {
-			pkg = unescapePyString(strings.Trim(m[3], "\"'"))
-		}
-		add(pyImportEdge{kind: pyImportDynamic, module: mod, pkg: pkg})
 	}
 	return edges
 }
 
-// pyBlankNonCode copies src and replaces comment text with spaces. When
-// blankStrings is set, one-line string bodies are blanked too. Triple-quoted
-// bodies are always blanked, because a docstring can hold import-looking lines
-// at column zero. Delimiters are kept and every scan advances past them, so
-// quotes inside comments (common in license headers) cannot cascade.
-func pyBlankNonCode(src string, blankStrings bool) string {
-	out := []byte(src)
-	blank := func(from, to int) {
-		for i := from; i < to && i < len(out); i++ {
-			if out[i] != '\n' && out[i] != '\r' {
-				out[i] = ' '
-			}
-		}
+func scanPyImportEdges(src string) []pyImportEdge {
+	session, err := planscan.OpenSession(pyPlanRules, pyPlanRules.Allowed(true))
+	if err != nil {
+		return nil
 	}
-	for i := 0; i < len(out); {
-		c := out[i]
-		switch {
-		case c == '#':
-			end := i
-			for end < len(out) && out[end] != '\n' {
-				end++
-			}
-			blank(i, end)
-			i = end
-		case c == '"' || c == '\'':
-			triple := i+2 < len(out) && out[i+1] == c && out[i+2] == c
-			closerLen, body := 1, i+1
-			if triple {
-				closerLen, body = 3, i+3
-			}
-			end := pyStringBodyEnd(out, body, c, triple)
-			if triple || blankStrings {
-				blank(body, end)
-			}
-			if end >= len(out) {
-				return string(out)
-			}
-			i = end + closerLen
-		default:
-			i++
-		}
-	}
-	return string(out)
-}
-
-// pyStringBodyEnd returns the index of the closing delimiter of a string
-// literal whose content starts at body, honouring backslash escapes. A
-// single-line literal also ends at end of line, so an unterminated quote cannot
-// swallow the rest of the file. Byte comparisons only: this runs per character.
-func pyStringBodyEnd(out []byte, body int, quote byte, triple bool) int {
-	for i := body; i < len(out); i++ {
-		if out[i] == '\\' {
-			i++
-			continue
-		}
-		if out[i] == '\n' && !triple {
-			return i
-		}
-		if out[i] != quote {
-			continue
-		}
-		if !triple {
-			return i
-		}
-		if i+2 < len(out) && out[i+1] == quote && out[i+2] == quote {
-			return i
-		}
-	}
-	return len(out)
+	defer session.Close()
+	return scanPyImportEdgesWithSession(session, []byte(src))
 }

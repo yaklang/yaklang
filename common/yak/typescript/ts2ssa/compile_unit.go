@@ -1,19 +1,35 @@
 package ts2ssa
 
 import (
-	"regexp"
 	"sort"
 	"strings"
 
+	"github.com/yaklang/minirehs"
 	"github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/planscan"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
-var (
-	jsImportRe        = regexp.MustCompile(`(?m)^\s*(?:import(?:\s+type)?(?:\s+[^'";]+?\s+from)?|export(?:\s+type)?\s+[^'";]+?\s+from)\s*['"]([^'"]+)['"]`)
-	jsRequireRe       = regexp.MustCompile(`\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)`)
-	jsDynamicImportRe = regexp.MustCompile(`\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)`)
+const (
+	jsRuleImportExport minirehs.PatternID = iota
+	jsRuleRequire
+	jsRuleDynImport
+)
+
+var jsPlanRules = planscan.MustRuleSet("typescript",
+	planscan.Rule{
+		ID:   jsRuleImportExport,
+		Expr: `(?m)^[ \t]*(?:import(?:\s+type)?(?:\s+[^'";]+?\s+from)?|export(?:\s+type)?\s+[^'";]+?\s+from)\s*['"][^'"]+['"]`,
+	},
+	planscan.Rule{
+		ID:   jsRuleRequire,
+		Expr: `\brequire\s*\(\s*['"][^'"]+['"]\s*\)`,
+	},
+	planscan.Rule{
+		ID:   jsRuleDynImport,
+		Expr: `\bimport\s*\(\s*['"][^'"]+['"]\s*\)`,
+	},
 )
 
 var jsModuleExtensions = []string{".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs", ".json"}
@@ -39,6 +55,15 @@ func (*SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []str
 }
 
 func jsUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []ssa.UnitRef {
+	session, err := planscan.OpenSession(jsPlanRules, jsPlanRules.Allowed(true))
+	if err != nil {
+		return nil
+	}
+	defer session.Close()
+	return jsUnitDependenciesWithSession(session, fs, units)
+}
+
+func jsUnitDependenciesWithSession(session *planscan.Session, fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []ssa.UnitRef {
 	pathToKey := ssa.UnitPathIndex(units)
 	fileToKey := ssa.UnitFileIndex(fs, units)
 	var edges []ssa.UnitRef
@@ -49,7 +74,7 @@ func jsUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUni
 				continue
 			}
 			src := ssa.ReadUnitSource(fs, file)
-			for _, raw := range scanJSImportSpecs(src) {
+			for _, raw := range scanJSImportSpecsWithSession(session, src) {
 				if !strings.HasPrefix(raw, ".") {
 					continue
 				}
@@ -62,7 +87,28 @@ func jsUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUni
 	return ssa.DedupeUnitRefs(edges)
 }
 
-func scanJSImportSpecs(src string) []string {
+func jsLiteralFromSnippet(snippet string) string {
+	for i := 0; i < len(snippet); i++ {
+		q := snippet[i]
+		if q != '\'' && q != '"' {
+			continue
+		}
+		start := i + 1
+		for i = start; i < len(snippet); i++ {
+			if snippet[i] == '\\' {
+				i++
+				continue
+			}
+			if snippet[i] == q {
+				return snippet[start:i]
+			}
+		}
+		return ""
+	}
+	return ""
+}
+
+func scanJSImportSpecsWithSession(session *planscan.Session, src string) []string {
 	seen := make(map[string]struct{})
 	var ret []string
 	add := func(raw string) {
@@ -76,15 +122,23 @@ func scanJSImportSpecs(src string) []string {
 		seen[raw] = struct{}{}
 		ret = append(ret, raw)
 	}
-	for _, match := range jsImportRe.FindAllStringSubmatch(src, -1) {
-		add(match[1])
+	masked, matches, err := session.ScanSource([]byte(src), planscan.CommentFamilyC, planscan.MaskConfig{})
+	if err != nil {
+		return nil
 	}
-	for _, match := range jsRequireRe.FindAllStringSubmatch(src, -1) {
-		add(match[1])
-	}
-	for _, match := range jsDynamicImportRe.FindAllStringSubmatch(src, -1) {
-		add(match[1])
+	for _, m := range matches {
+		snippet := string(planscan.MaskedSlice(masked, m))
+		add(jsLiteralFromSnippet(snippet))
 	}
 	sort.Strings(ret)
 	return ret
+}
+
+func scanJSImportSpecs(src string) []string {
+	session, err := planscan.OpenSession(jsPlanRules, jsPlanRules.Allowed(true))
+	if err != nil {
+		return nil
+	}
+	defer session.Close()
+	return scanJSImportSpecsWithSession(session, src)
 }

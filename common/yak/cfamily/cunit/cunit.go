@@ -5,10 +5,11 @@ package cunit
 import (
 	"strings"
 
+	"github.com/yaklang/minirehs"
 	"github.com/yaklang/yaklang/common/utils/filesys"
 	"github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
-	"github.com/yaklang/yaklang/common/yak/cfamily/preprocess"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/planscan"
 )
 
 // IncludeExtCandidates are extensions tried when an include path has no
@@ -30,24 +31,125 @@ func ReadSourceRaw(fs filesys_interface.FileSystem, file string) ([]byte, error)
 	return data, err
 }
 
+const cunitRuleInclude minirehs.PatternID = 0
+
+var cunitPlanRules = planscan.MustRuleSet("cfamily",
+	planscan.Rule{
+		ID:   cunitRuleInclude,
+		Expr: `(?m)^[ \t]*#[ \t]*include\b(?:[^\r\n]*\\\r?\n)*[^\r\n]*`,
+	},
+)
+
+func joinCIncludeLine(s string) string {
+	if !strings.Contains(s, "\\") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' {
+			if i+1 < len(s) && s[i+1] == '\n' {
+				i++
+				continue
+			}
+			if i+2 < len(s) && s[i+1] == '\r' && s[i+2] == '\n' {
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func parseCIncludeDirective(snippet string, hasMacro *bool) (string, bool) {
+	line := joinCIncludeLine(snippet)
+	i := 0
+	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+		i++
+	}
+	if i >= len(line) || line[i] != '#' {
+		return "", false
+	}
+	i++
+	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+		i++
+	}
+	if !strings.HasPrefix(line[i:], "include") {
+		return "", false
+	}
+	i += len("include")
+	if i < len(line) && (line[i] == '_' || line[i] >= 'a' && line[i] <= 'z' || line[i] >= 'A' && line[i] <= 'Z' || line[i] >= '0' && line[i] <= '9') {
+		return "", false
+	}
+	for i < len(line) && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r' || line[i] == '\n') {
+		i++
+	}
+	if i >= len(line) {
+		return "", false
+	}
+	switch line[i] {
+	case '"':
+		start := i + 1
+		j := start
+		for j < len(line) && line[j] != '"' {
+			if line[j] == '\\' && j+1 < len(line) {
+				j += 2
+				continue
+			}
+			if line[j] == '\n' || line[j] == '\r' {
+				return "", false
+			}
+			j++
+		}
+		if j < len(line) && line[j] == '"' {
+			return line[start:j], true
+		}
+		return "", false
+	case '<':
+		start := i + 1
+		j := start
+		for j < len(line) && line[j] != '>' && line[j] != '\n' && line[j] != '\r' {
+			j++
+		}
+		if j < len(line) && line[j] == '>' {
+			return line[start:j], true
+		}
+		return "", false
+	default:
+		if hasMacro != nil {
+			*hasMacro = true
+		}
+		return "", false
+	}
+}
+
+func scanCIncludesWithSession(session *planscan.Session, src []byte) ([]string, bool) {
+	masked, matches, err := session.ScanSource(src, planscan.CommentFamilyC, planscan.MaskConfig{})
+	if err != nil {
+		return nil, false
+	}
+	var paths []string
+	hasMacro := false
+	for _, m := range matches {
+		snippet := string(planscan.MaskedSlice(masked, m))
+		if raw, ok := parseCIncludeDirective(snippet, &hasMacro); ok {
+			paths = append(paths, raw)
+		}
+	}
+	return paths, hasMacro
+}
+
 // HasMacroInclude reports whether src contains an #include whose operand is
 // not a literal "..." / <...> path, i.e. a path only macro expansion can
 // resolve.
 func HasMacroInclude(src string) bool {
-	for _, line := range preprocess.JoinLogicalLines(src) {
-		if preprocess.DirectiveName(line) != "include" {
-			continue
-		}
-		if _, _, ok := preprocess.ParseIncludePath(line); ok {
-			continue
-		}
-		rest := preprocess.DirectiveRest(line)
-		if rest == "" || strings.HasPrefix(rest, "//") || strings.HasPrefix(rest, "/*") {
-			continue
-		}
-		return true
+	session, err := planscan.OpenSession(cunitPlanRules, cunitPlanRules.Allowed(true))
+	if err != nil {
+		return false
 	}
-	return false
+	defer session.Close()
+	_, hasMacro := scanCIncludesWithSession(session, []byte(src))
+	return hasMacro
 }
 
 // ResolveInclude maps an include path to its owning compile unit. It tries the
@@ -112,6 +214,11 @@ func IncludeEdges(fs filesys_interface.FileSystem, units []*ssa.CompileUnit, ext
 	}
 	fileToKey := ssa.UnitFileIndex(fs, units)
 	pathToKey := ssa.UnitPathIndex(units)
+	session, err := planscan.OpenSession(cunitPlanRules, cunitPlanRules.Allowed(true))
+	if err != nil {
+		return nil
+	}
+	defer session.Close()
 	var edges []ssa.UnitRef
 	for _, unit := range units {
 		if unit == nil {
@@ -125,15 +232,11 @@ func IncludeEdges(fs filesys_interface.FileSystem, units []*ssa.CompileUnit, ext
 			if err != nil {
 				continue
 			}
-			src := string(data)
-			if HasMacroInclude(src) {
-				src = ssa.ReadUnitSource(fs, file)
+			paths, hasMacro := scanCIncludesWithSession(session, data)
+			if hasMacro {
+				paths, _ = scanCIncludesWithSession(session, []byte(ssa.ReadUnitSource(fs, file)))
 			}
-			for _, line := range preprocess.JoinLogicalLines(src) {
-				raw, _, ok := preprocess.ParseIncludePath(line)
-				if !ok {
-					continue
-				}
+			for _, raw := range paths {
 				if to := ResolveInclude(fs, fileToKey, pathToKey, file, raw, extCandidates); to != "" && to != unit.Key {
 					edges = append(edges, ssa.UnitRef{From: unit.Key, To: to, Kind: "include", Raw: raw})
 				}
