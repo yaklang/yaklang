@@ -627,6 +627,8 @@ func (r *ReActLoop) ExecuteWithExistedTask(task aicommon.AIStatefulTask) (finalE
 	} else {
 		r.GetInvoker().AddToTimeline(aicommon.TIMELINE_ITEM_TYPE_CURRENT_TASK_USER_INPUT, task.GetOriginUserInput())
 	}
+	closeTaskClarifications := r.beginTaskClarifications(task)
+	defer closeTaskClarifications()
 
 	// 启动主循环卡死兜底观察 goroutine: 周期性比对 lastIterationTickAt,
 	// 长时间无推进就 emit timeline + dump goroutine stack. 不会主动 abort
@@ -704,6 +706,7 @@ LOOP:
 		// when the current iteration is below GoalMinIterations, causing finish to
 		// be removed from the schema. Idempotent via DisallowNextLoopExit's Once.
 		r.ApplyGoalModeGate(operator, iterationCount)
+		r.prepareClarificationIteration(maxIterations)
 		buildInput := r.captureLoopPromptBuildInput(
 			nonce,
 			taskInput,
@@ -880,6 +883,10 @@ LOOP:
 			continue LOOP
 		}
 
+		if !compressionOnly && task.GetContext().Err() == nil {
+			r.confirmClarificationPromptRevision()
+		}
+
 		// 文本协议校验通过后，再记录本轮 reasoning 和 decision。
 		// 无效输出不能被记录成已经接受的工作。
 		if r.promptMode != aicommon.LoopPromptModeCompressContext && !compressionOnly && stopReason != LoopStopToolCalls {
@@ -933,11 +940,13 @@ LOOP:
 		}
 		postOp := r.doneCurrentIteration(iterationCount, task)
 		if postOp.ShouldEndIteration() {
-			if reason := r.tryFinishSubAgents(); reason != "" {
-				operator = newLoopActionHandlerOperator(task)
-				operator.Feedback(reason)
-				operator.Continue()
-				continue LOOP
+			if _, isErr := postOp.GetEndReason().(error); !isErr {
+				if reason := r.admitLoopExit(operator); reason != "" {
+					operator = newLoopActionHandlerOperator(task)
+					operator.Feedback(reason)
+					operator.Continue()
+					continue LOOP
+				}
 			}
 			log.Infof("Loop ending due to post-iteration operator request: %v", postOp.GetEndReason())
 			needSummary.SetTo(true)

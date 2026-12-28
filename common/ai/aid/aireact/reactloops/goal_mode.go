@@ -61,7 +61,7 @@ func (r *ReActLoop) ShouldBlockFinishAtIteration(iteration int) bool {
 	if iteration <= 0 {
 		return true
 	}
-	return iteration-r.subAgentControlIterations < minIterations
+	return iteration-r.subAgentControlIterations-r.clarificationControlIterations < minIterations
 }
 
 // ApplyGoalModeGate enforces the goal-mode finish gate for the given iteration

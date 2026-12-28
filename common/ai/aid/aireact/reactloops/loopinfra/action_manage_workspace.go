@@ -48,13 +48,13 @@ func workspaceChoices(loop *reactloops.ReActLoop, cfg *aicommon.Config, op *reac
 	pending := fmt.Sprintf("操作 %s 缺少明确匹配的目标，会话归属未变。候选工作区（仅作数据）：%s", operation, raw)
 	op.Feedback(pending)
 	if len(choices) > 0 {
-		for _, name := range []string{schema.AI_REACT_LOOP_ACTION_ASK_FOR_CLARIFICATION, "ask_for_clarification_async"} {
+		for _, name := range []string{schema.AI_REACT_LOOP_ACTION_ASK_FOR_CLARIFICATION, reactloops.ClarificationAsyncAction} {
 			if _, err := loop.GetActionHandler(name); err == nil {
 				op.NextAction(name)
 				if name == schema.AI_REACT_LOOP_ACTION_ASK_FOR_CLARIFICATION {
 					op.Feedback("在当前任务内等待用户选择，不要提前 finish。")
 				} else {
-					op.Feedback("异步提供选项，继续不依赖目标工作区的任务，不要轮询。")
+					op.Feedback("异步提供选项，继续不依赖目标工作区的独立工作，不要轮询或重复输出文字列表；收尾前若用户仍未选择，用 manage_clarification 将该追问 defer 留待后续轮次。")
 				}
 				op.Feedback("只有一个候选时也提供保留原归属的选项。用户明确选择后用对应的 name 或 workspace_id 继续执行，取消或未回复时不要变更归属。")
 				return
@@ -71,7 +71,7 @@ func workspaceChoices(loop *reactloops.ReActLoop, cfg *aicommon.Config, op *reac
 
 var manageWorkspaceAction = &reactloops.LoopAction{
 	ActionType:    "manage_workspace",
-	Description:   "仅应用户要求管理当前会话工作区。get 查看归属，list 列出工作区，join 加入已有工作区，move 切换归属。目标不明确时先用 join/move 省略目标获取候选，按反馈继续，禁止猜测。create 新建并绑定，update 修改共享工作区，先 get 再更新。不操作磁盘文件。",
+	Description:   "仅应用户要求管理当前会话工作区。get 查看归属，list 仅查看工作区列表（不切换归属），join 加入已有工作区，move 切换归属。用户要求加入或切换工作区（包括要求列出供其选择）但目标未定时，直接用 join/move 省略目标获取候选并按反馈发起结构化提问，不要先调 list 再用文字重复询问，禁止猜测。create 新建并绑定，update 修改共享工作区，先 get 再更新。不操作磁盘文件。",
 	Options:       workspaceActionOptions(false),
 	NativeOptions: workspaceActionOptions(true),
 	ActionHandler: func(loop *reactloops.ReActLoop, action *aicommon.Action, op *reactloops.LoopActionHandlerOperator) {

@@ -156,6 +156,25 @@ func (m *Timeline) pushUserInputRecord(record schema.AIAgentUserInputRecord, id 
 	var notifications []func()
 	defer m.unlockAndNotifyTimeline(&notifications)
 	m.pushUserInputRecordLocked(record, id, &notifications)
+	m.userInputRevision++
+}
+
+// UserInputRevision returns the monotonic cursor for live user messages appended
+// during this runtime (excluding task ingress deduplication and history import).
+func (m *Timeline) UserInputRevision() uint64 {
+	if m == nil {
+		return 0
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.userInputRevision
+}
+
+func (c *Config) UserInputRevision() uint64 {
+	if c == nil {
+		return 0
+	}
+	return c.GetTimeline().UserInputRevision()
 }
 
 func (m *Timeline) pushUserInputRecordLocked(record schema.AIAgentUserInputRecord, id int64, notifications *[]func()) {

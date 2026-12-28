@@ -538,7 +538,8 @@ func (r *ReActLoop) generateLoopPromptFromInput(input *loopPromptBuildInput) (*L
 		InjectedMemory:           memory,
 		TodoCheckpoint:           todoCheckpoint,
 	}
-	assemble := func() (*LoopPromptAssemblyResult, *imagePromptSnapshot, error) {
+	assemble := func() (*LoopPromptAssemblyResult, *imagePromptSnapshot, aicommon.ClarificationRevision, error) {
+		clarificationRev := r.snapshotClarificationPromptRevision(assembly.PromptMode)
 		// Custom assemblers may not report a watermark. Capture a conservative
 		// boundary before rendering so their in-flight writes are still protected.
 		var fallbackThroughID int64
@@ -552,10 +553,10 @@ func (r *ReActLoop) generateLoopPromptFromInput(input *loopPromptBuildInput) (*L
 		}
 		result, err := r.invoker.AssembleLoopPrompt(tools, assembly)
 		if err != nil {
-			return nil, nil, utils.Wrap(err, "assemble loop prompt failed")
+			return nil, nil, clarificationRev, utils.Wrap(err, "assemble loop prompt failed")
 		}
 		if result == nil {
-			return nil, nil, utils.Error("assemble loop prompt returned nil result")
+			return nil, nil, clarificationRev, utils.Error("assemble loop prompt returned nil result")
 		}
 		result.Mode = assembly.PromptMode
 		if result.TimelineThroughID == nil {
@@ -574,7 +575,7 @@ func (r *ReActLoop) generateLoopPromptFromInput(input *loopPromptBuildInput) (*L
 		}
 		images, err := r.prepareImages(ctx, result.Images, result.Prompt, toolSchema)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, clarificationRev, err
 		}
 		if images != nil {
 			// Keep image markers only for images that survived the request
@@ -598,21 +599,23 @@ func (r *ReActLoop) generateLoopPromptFromInput(input *loopPromptBuildInput) (*L
 				images.inputLimit = aicommon.TimelineCompressionMaxInputTokens
 			}
 		}
-		return result, images, nil
+		return result, images, clarificationRev, nil
 	}
 	// Pick the text and attachments together. Failed compression cannot replace
 	// the attachment snapshot of the ordinary request.
-	finish := func(result *LoopPromptAssemblyResult, images *imagePromptSnapshot) *LoopPromptAssemblyResult {
+	finish := func(result *LoopPromptAssemblyResult, images *imagePromptSnapshot, clarificationRev aicommon.ClarificationRevision) *LoopPromptAssemblyResult {
 		r.imagePrompt = images
+		r.commitClarificationPromptAssembly(clarificationRev, result.Mode)
 		return r.commitSubAgentPromptAssembly(input, result)
 	}
 	limit := r.wholePromptTokenLimit()
-	normalResult, normalImages, err := assemble()
+	normalResult, normalImages, normalClarificationRev, err := assemble()
 	if err != nil {
 		return nil, err
 	}
 	result := normalResult
 	images := normalImages
+	clarificationRev := normalClarificationRev
 	promptTokens := normalImages.totalTokens(normalResult.Prompt)
 	imageOverflow := false
 	if c := aicommon.ImageConfigFrom(r.config); c != nil && normalImages != nil {
@@ -639,27 +642,27 @@ func (r *ReActLoop) generateLoopPromptFromInput(input *loopPromptBuildInput) (*L
 		if guideErr != nil || strings.TrimSpace(guide) == "" {
 			r.recordContextCompressionFailure("rendering the compression guide", guideErr)
 			r.emitContextCompressionUnavailable(promptTokens, limit, guideErr)
-			return finish(normalResult, normalImages), nil
+			return finish(normalResult, normalImages, normalClarificationRev), nil
 		}
 		instructions, err := aicommon.RenderPromptTemplate("timeline-compression", compressContextDynamicText,
 			map[string]any{"FunctionCallMode": r.functionCallMode})
 		if err != nil {
 			r.recordContextCompressionFailure("rendering the compression instructions", err)
 			r.emitContextCompressionRuntimeWarning("rendering the compression instructions", err)
-			return finish(normalResult, normalImages), nil
+			return finish(normalResult, normalImages, normalClarificationRev), nil
 		}
 		assembly.PromptMode = aicommon.LoopPromptModeCompressContext
 		assembly.CompressionGuide = strings.TrimSpace(instructions) + "\n\n" + guide
-		result, images, err = assemble()
+		result, images, clarificationRev, err = assemble()
 		if err != nil {
 			r.recordContextCompressionFailure("assembling the compression prompt", err)
 			r.emitContextCompressionRuntimeWarning("assembling the compression prompt", err)
-			return finish(normalResult, normalImages), nil
+			return finish(normalResult, normalImages, normalClarificationRev), nil
 		}
 		if images != nil && len(images.inputs) == 0 && normalImages != nil && normalImages.omitted == 0 {
 			// The compression guide alone left no space for the visual
 			// evidence, while the ordinary request can still carry it.
-			return finish(normalResult, normalImages), nil
+			return finish(normalResult, normalImages, normalClarificationRev), nil
 		}
 		compressionPromptLimit := r.contextCompressionPromptTokenLimit()
 		compressionPromptTokens := images.totalTokens(result.Prompt)
@@ -670,7 +673,7 @@ func (r *ReActLoop) generateLoopPromptFromInput(input *loopPromptBuildInput) (*L
 			)
 		}
 	}
-	return finish(result, images), nil
+	return finish(result, images, clarificationRev), nil
 }
 
 func (r *ReActLoop) commitSubAgentPromptAssembly(input *loopPromptBuildInput, result *LoopPromptAssemblyResult) *LoopPromptAssemblyResult {
