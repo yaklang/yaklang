@@ -68,7 +68,7 @@ cstyle_for_statement
     ;
 
 for_statement
-    : (FOR | FOREACH) MY? variable=decl_var LPAREN list=expression RPAREN block=block_stmt
+    : (FOR | FOREACH) MY? variable=decl_var? LPAREN list=list_expression RPAREN block=block_stmt
     ;
 
 decl_var
@@ -78,8 +78,16 @@ decl_var
     | LPAREN (decl_var (COMMA decl_var)*)? RPAREN
     ;
 
+builtin_name
+    : SHIFT_KW | POP_KW | PUSH_KW | UNSHIFT_KW | KEYS_KW | VALUES_KW | EACH_KW
+    | DEFINED_KW | EXISTS_KW | DELETE_KW | SCALAR_KW | REF_KW | LENGTH_KW
+    | CHMP_KW | CHOP_KW | DIE_KW | WARN_KW | JOIN_KW | SPLIT_KW | SPRINTF_KW
+    | INT_KW | ABS_KW | SQRT_KW | UC_KW | LC_KW | SPLICE_KW | BLESS_KW
+    ;
+
 bareword_ref
     : BARE (COLON COLON BARE)*
+    | builtin_name (COLON COLON BARE)*
     | output_command
     ;
 
@@ -93,6 +101,7 @@ list_expression
 
 expression
     : function=bareword_ref LPAREN arguments=list_expression? RPAREN #function_call_expression
+    | function=builtin_name (LPAREN arguments=list_expression? RPAREN | arguments=list_expression)? #builtin_call_expression
     | function=output_command arguments=list_expression #ambiguous_function_call_expression
     | operand=expression INC #postinc_expression
     | operand=expression DEC #postdec_expression
@@ -101,9 +110,11 @@ expression
     | array=expression LBRACK index=expression RBRACK #array_element_expression
     | hash=expression LBRACE key=expression RBRACE #hash_element_expression
     | invocant=expression ARROW method=bareword_ref (LPAREN arguments=list_expression? RPAREN)? #method_call_expression
+    | invocant=expression ARROW LBRACE key=expression RBRACE #hash_deref_expression
+    | invocant=expression ARROW LBRACK index=expression RBRACK #array_deref_expression
     | <assoc=right> left=expression operator=POW right=expression #binary_expression
     | operator=(BANG | MINUS | PLUS | TILDE) operand=expression #unary_expression
-    | left=expression operator=(STAR | SLASH | PERCENT) right=expression #binary_expression
+    | left=expression operator=(STAR | SLASH | PERCENT | OPWORD_X) right=expression #binary_expression
     | left=expression operator=(PLUS | MINUS | CONCAT) right=expression #binary_expression
     | left=expression operator=(LSHIFT | RSHIFT) right=expression #binary_expression
     | left=expression operator=(LT | LE | GT | GE) right=expression #binary_expression
@@ -124,13 +135,16 @@ expression
     | LOCAL variables+=decl_var (COMMA variables+=decl_var)* #variable_declaration
     | STATE variables+=decl_var (COMMA variables+=decl_var)* #variable_declaration
     | RETURN expression? #return_expression
+    | SUB body=block_stmt #anonymous_sub_expression
     | loopex=(LAST | NEXT | REDO) #loopex_expression
     | SCALAR #scalar
     | ARRAY_VAR #array
     | HASH_VAR #hash
     | NUMBER #number
     | (SQ_STRING | DQ_STRING) #string_literal
+    | BARE COLON COLON BARE (COLON COLON BARE)* #qualified_bareword
     | BARE #bareword
+    | OPWORD_X #bareword
     ;
 
 OUTPUT: 'print' | 'say' | 'println';
@@ -251,15 +265,15 @@ OPWORD_X
     ;
 
 SCALAR
-    : '$' ([A-Za-z_] [A-Za-z0-9_]* | [0-9]+ | '!' | '@' | '?' | '/' | '\\' | '_')
+    : '$' ([A-Za-z_] [A-Za-z0-9_]* ('::' [A-Za-z_] [A-Za-z0-9_]*)* | [0-9]+ | '!' | '@' | '?' | '/' | '\\' | '_')
     ;
 
 ARRAY_VAR
-    : '@' [A-Za-z_] [A-Za-z0-9_]*
+    : '@' [A-Za-z_] [A-Za-z0-9_]* ('::' [A-Za-z_] [A-Za-z0-9_]*)*
     ;
 
 HASH_VAR
-    : '%' [A-Za-z_] [A-Za-z0-9_]*
+    : '%' [A-Za-z_] [A-Za-z0-9_]* ('::' [A-Za-z_] [A-Za-z0-9_]*)*
     ;
 
 DQ_STRING
@@ -275,6 +289,34 @@ NUMBER
     | '0b' [01_]+
     | [0-9]+ ('_' [0-9]+)* ('.' [0-9]+)? ([eE] [+-]? [0-9]+)?
     ;
+
+SHIFT_KW: 'shift';
+POP_KW: 'pop';
+PUSH_KW: 'push';
+UNSHIFT_KW: 'unshift';
+KEYS_KW: 'keys';
+VALUES_KW: 'values';
+EACH_KW: 'each';
+DEFINED_KW: 'defined';
+EXISTS_KW: 'exists';
+DELETE_KW: 'delete';
+SCALAR_KW: 'scalar';
+REF_KW: 'ref';
+LENGTH_KW: 'length';
+CHMP_KW: 'chomp';
+CHOP_KW: 'chop';
+DIE_KW: 'die';
+WARN_KW: 'warn';
+JOIN_KW: 'join';
+SPLIT_KW: 'split';
+SPRINTF_KW: 'sprintf';
+INT_KW: 'int';
+SPLICE_KW: 'splice';
+BLESS_KW: 'bless';
+ABS_KW: 'abs';
+SQRT_KW: 'sqrt';
+UC_KW: 'uc';
+LC_KW: 'lc';
 
 BARE
     : [A-Za-z_] [A-Za-z0-9_]*

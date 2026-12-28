@@ -8,8 +8,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/utils"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
-	"github.com/yaklang/yaklang/common/yak/antlr4ast"
-	perlparser "github.com/yaklang/yaklang/common/yak/perl/perl2ssa/parser"
+	perlparser "github.com/yaklang/yaklang/common/yak/perl/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
@@ -25,6 +24,9 @@ func CreateBuilder() ssa.Builder {
 	builder := &SSABuilder{PreHandlerBase: ssa.NewPreHandlerBase()}
 	builder.WithLanguageConfigOpts(
 		ssa.WithLanguageConfigBind(true),
+		ssa.WithLanguageConfigSupportClass(true),
+		ssa.WithLanguageConfigIsSupportClassStaticModifier(true),
+		ssa.WithLanguageConfigAllowStaticMemberAccessByInstance(true),
 		ssa.WithLanguageConfigVirtualImport(true),
 		ssa.WithLanguageBuilder(builder),
 	)
@@ -103,13 +105,7 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder
 	if !ok || ast == nil {
 		return utils.Errorf("invalid Perl AST type: %T", raw)
 	}
-	v := &perlVisitor{FunctionBuilder: builder, root: builder.Function, ast: antlr4ast.Convert(ast)}
+	v := &perlVisitor{FunctionBuilder: builder, root: builder.Function, ast: ast}
 	v.visitRoot()
 	return nil
-}
-
-type perlVisitor struct {
-	*ssa.FunctionBuilder
-	root *ssa.Function
-	ast  *antlr4ast.Node
 }
