@@ -1,6 +1,7 @@
 package php2ssa
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/yaklang/minirehs"
@@ -59,87 +60,44 @@ const (
 	phpIncludeDynamic
 )
 
-func phpSkipSpace(s string, i int) int {
-	for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n') {
-		i++
-	}
-	return i
-}
+var (
+	phpIncludeLeadRe   = regexp.MustCompile(`(?i)^\s*(?:require|include)(?:_once)?\s*`)
+	phpDirConcatRe     = regexp.MustCompile(`^\s*\(?\s*(?:__DIR__|dirname\s*\(\s*__FILE__\s*\))\s*\.\s*(?:"((?:\\.|[^"\\\r\n])*)"|'((?:\\.|[^'\\\r\n])*)')`)
+	phpLiteralTargetRe = regexp.MustCompile(`^\s*\(?\s*(?:"((?:\\.|[^"\\\r\n])*)"|'((?:\\.|[^'\\\r\n])*)')`)
+)
 
-func phpReadQuoted(s string, i int) (string, int, bool) {
-	if i >= len(s) || (s[i] != '\'' && s[i] != '"') {
-		return "", i, false
+func phpFirstGroup(m []string) string {
+	if len(m) > 1 && m[1] != "" {
+		return m[1]
 	}
-	quote := s[i]
-	start := i + 1
-	end := start
-	for end < len(s) && s[end] != quote && s[end] != '\r' && s[end] != '\n' {
-		end++
+	if len(m) > 2 {
+		return m[2]
 	}
-	if end >= len(s) || s[end] != quote {
-		return "", i, false
-	}
-	return s[start:end], end + 1, true
+	return ""
 }
 
 func phpParseIncludeSnippet(snippet string) (raw string, kind int, ok bool) {
-	i := 0
-	// Move past require/include and optional _once.
-	for i < len(snippet) && (snippet[i] == '_' || snippet[i] >= 'a' && snippet[i] <= 'z' || snippet[i] >= 'A' && snippet[i] <= 'Z') {
-		i++
-	}
-	i = phpSkipSpace(snippet, i)
-	if i < len(snippet) && snippet[i] == '(' {
-		i++
-		i = phpSkipSpace(snippet, i)
-	}
-	if i >= len(snippet) {
+	loc := phpIncludeLeadRe.FindStringIndex(snippet)
+	if loc == nil {
 		return "", phpIncludeDynamic, false
 	}
-	// __DIR__ . "relative"
-	if strings.HasPrefix(snippet[i:], "__DIR__") {
-		j := phpSkipSpace(snippet, i+len("__DIR__"))
-		if j < len(snippet) && snippet[j] == '.' {
-			j = phpSkipSpace(snippet, j+1)
-			if lit, _, ok := phpReadQuoted(snippet, j); ok {
-				return lit, phpIncludeDir, true
-			}
-		}
-		return "", phpIncludeDynamic, true
+	rest := snippet[loc[1]:]
+	if match := phpDirConcatRe.FindStringSubmatch(rest); match != nil {
+		return phpFirstGroup(match), phpIncludeDir, true
 	}
-	// dirname(__FILE__) . "relative"
-	if strings.HasPrefix(snippet[i:], "dirname") {
-		j := phpSkipSpace(snippet, i+len("dirname"))
-		if j < len(snippet) && snippet[j] == '(' {
-			j = phpSkipSpace(snippet, j+1)
-			if strings.HasPrefix(snippet[j:], "__FILE__") {
-				j = phpSkipSpace(snippet, j+len("__FILE__"))
-				if j < len(snippet) && snippet[j] == ')' {
-					j = phpSkipSpace(snippet, j+1)
-					if j < len(snippet) && snippet[j] == '.' {
-						j = phpSkipSpace(snippet, j+1)
-						if lit, _, ok := phpReadQuoted(snippet, j); ok {
-							return lit, phpIncludeDir, true
-						}
-					}
-				}
-			}
-		}
-		return "", phpIncludeDynamic, true
-	}
-	if lit, _, ok := phpReadQuoted(snippet, i); ok {
-		return lit, phpIncludeLiteral, true
+	if match := phpLiteralTargetRe.FindStringSubmatch(rest); match != nil {
+		return phpFirstGroup(match), phpIncludeLiteral, true
 	}
 	return "", phpIncludeDynamic, true
 }
 
 func scanPHPIncludesWithSession(session *planscan.Session, src []byte) (literals []string, dirs []string, dynamic bool) {
-	masked, matches, err := session.ScanSource(src, planscan.CommentFamilyC, planscan.MaskConfig{HashComments: true})
+	res, err := session.ScanSource(src, planscan.CommentFamilyC, planscan.MaskConfig{HashComments: true})
 	if err != nil {
 		return nil, nil, false
 	}
-	for _, m := range matches {
-		snippet := string(planscan.MaskedSlice(masked, m))
+	for _, m := range res.Matches {
+		snippet := string(res.Masked[m.From:m.To])
 		raw, kind, ok := phpParseIncludeSnippet(snippet)
 		if !ok {
 			dynamic = true

@@ -3,6 +3,7 @@
 package cunit
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/yaklang/minirehs"
@@ -40,107 +41,40 @@ var cunitPlanRules = planscan.MustRuleSet("cfamily",
 	},
 )
 
-func joinCIncludeLine(s string) string {
-	if !strings.Contains(s, "\\") {
-		return s
-	}
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\\' {
-			if i+1 < len(s) && s[i+1] == '\n' {
-				i++
-				continue
-			}
-			if i+2 < len(s) && s[i+1] == '\r' && s[i+2] == '\n' {
-				i += 2
-				continue
-			}
-		}
-		b.WriteByte(s[i])
-	}
-	return b.String()
-}
+var (
+	cIncludePathRe = regexp.MustCompile(`(?i)^[ \t]*#[ \t]*(?:include|import)\b[ \t]*(?:"((?:\\.|[^"\\\r\n])*)"|<([^>\r\n]*)>)`)
+	cIncludeHeadRe = regexp.MustCompile(`(?i)^[ \t]*#[ \t]*(?:include|import)\b`)
+)
 
 // ParseIncludeDirective parses a scanned #include or #import directive snippet.
 // It returns the literal include path when present. A non-literal operand sets
 // hasMacro and returns false so callers can fall back to preprocessed source.
 func ParseIncludeDirective(snippet string, hasMacro *bool) (string, bool) {
-	line := joinCIncludeLine(snippet)
-	i := 0
-	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
-		i++
-	}
-	if i >= len(line) || line[i] != '#' {
-		return "", false
-	}
-	i++
-	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
-		i++
-	}
-	keywordLen := 0
-	switch {
-	case strings.HasPrefix(line[i:], "include"):
-		keywordLen = len("include")
-	case strings.HasPrefix(line[i:], "import"):
-		keywordLen = len("import")
-	default:
-		return "", false
-	}
-	i += keywordLen
-	if i < len(line) && (line[i] == '_' || line[i] >= 'a' && line[i] <= 'z' || line[i] >= 'A' && line[i] <= 'Z' || line[i] >= '0' && line[i] <= '9') {
-		return "", false
-	}
-	for i < len(line) && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r' || line[i] == '\n') {
-		i++
-	}
-	if i >= len(line) {
-		return "", false
-	}
-	switch line[i] {
-	case '"':
-		start := i + 1
-		j := start
-		for j < len(line) && line[j] != '"' {
-			if line[j] == '\\' && j+1 < len(line) {
-				j += 2
-				continue
-			}
-			if line[j] == '\n' || line[j] == '\r' {
-				return "", false
-			}
-			j++
+	line := strings.ReplaceAll(snippet, "\\\r\n", "")
+	line = strings.ReplaceAll(line, "\\\n", "")
+	if m := cIncludePathRe.FindStringSubmatch(line); m != nil {
+		if m[1] != "" {
+			return m[1], true
 		}
-		if j < len(line) && line[j] == '"' {
-			return line[start:j], true
-		}
-		return "", false
-	case '<':
-		start := i + 1
-		j := start
-		for j < len(line) && line[j] != '>' && line[j] != '\n' && line[j] != '\r' {
-			j++
-		}
-		if j < len(line) && line[j] == '>' {
-			return line[start:j], true
-		}
-		return "", false
-	default:
+		return m[2], true
+	}
+	if loc := cIncludeHeadRe.FindStringIndex(line); loc != nil && strings.TrimSpace(line[loc[1]:]) != "" {
 		if hasMacro != nil {
 			*hasMacro = true
 		}
-		return "", false
 	}
+	return "", false
 }
 
 func scanCIncludesWithSession(session *planscan.Session, src []byte) ([]string, bool) {
-	masked, matches, err := session.ScanSource(src, planscan.CommentFamilyC, planscan.MaskConfig{})
+	res, err := session.ScanSource(src, planscan.CommentFamilyC, planscan.MaskConfig{})
 	if err != nil {
 		return nil, false
 	}
 	var paths []string
 	hasMacro := false
-	for _, m := range matches {
-		snippet := string(planscan.MaskedSlice(masked, m))
+	for _, m := range res.Matches {
+		snippet := string(res.Masked[m.From:m.To])
 		if raw, ok := ParseIncludeDirective(snippet, &hasMacro); ok {
 			paths = append(paths, raw)
 		}

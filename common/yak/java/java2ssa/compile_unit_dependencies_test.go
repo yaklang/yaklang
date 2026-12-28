@@ -7,10 +7,11 @@ import (
 	"github.com/yaklang/yaklang/common/utils/filesys"
 	"github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/planscan"
 )
 
 func TestJavaQualifiedReferencesIgnoreLiteralsAndComments(t *testing.T) {
-	refs := javaQualifiedReferences(`package app;
+	source := []byte(`package app;
 import dep.api.*;
 class C extends base.Parent {
   nested.pkg.Type x;
@@ -18,6 +19,8 @@ class C extends base.Parent {
   // missing.one.Type x;
   /* missing.two.Type x; */
 }`)
+	masked := planscan.MaskCommentsAndStrings(source, planscan.CommentFamilyC, planscan.MaskConfig{})
+	refs := javaQualifiedReferences(masked)
 	require.ElementsMatch(t, []string{"dep.api", "base.Parent", "nested.pkg.Type"}, refs)
 }
 

@@ -1,6 +1,7 @@
 package scala2ssa
 
 import (
+	"regexp"
 	"sort"
 	"strings"
 
@@ -43,7 +44,7 @@ var scalaPlanRules = planscan.MustRuleSet("scala",
 	},
 	planscan.Rule{
 		ID:             scalaRuleImport,
-		Expr:           `(?m)^[ \t]*import[ \t]+[^\r\n;]+`,
+		Expr:           `(?ms)^[ \t]*import[ \t]+[^\r\n;{]+(?:\{[^}]*\})?`,
 		DependencyOnly: true,
 	},
 	planscan.Rule{
@@ -55,419 +56,168 @@ var scalaPlanRules = planscan.MustRuleSet("scala",
 
 var scalaMaskConfig = planscan.MaskConfig{NestedBlockComments: true, KeepBackticks: true}
 
-func scalaSkipSpace(s string, i int) int {
-	for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n') {
-		i++
-	}
-	return i
-}
+const scalaIdentPattern = "`[^`\\r\\n]+`|[A-Za-z_$][A-Za-z0-9_$]*"
+const scalaDottedPattern = "(?:" + scalaIdentPattern + ")(?:\\s*\\.\\s*(?:" + scalaIdentPattern + "))*"
 
-func scalaReadIdent(s string, i int) (string, int, bool) {
-	if i >= len(s) {
-		return "", i, false
-	}
-	if s[i] == '`' {
-		start := i + 1
-		end := start
-		for end < len(s) && s[end] != '`' && s[end] != '\n' && s[end] != '\r' {
-			end++
-		}
-		if end >= len(s) || s[end] != '`' {
-			return "", i, false
-		}
-		return s[start:end], end + 1, true
-	}
-	start := i
-	c := s[i]
-	if !(c == '_' || c == '$' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80) {
-		return "", i, false
-	}
-	i++
-	for i < len(s) {
-		c = s[i]
-		if c == '_' || c == '$' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c >= 0x80 {
-			i++
-			continue
-		}
-		break
-	}
-	return s[start:i], i, true
-}
+var (
+	scalaPkgObjParseRe  = regexp.MustCompile("^\\s*package\\s+object\\s+(" + scalaIdentPattern + ")")
+	scalaPkgObjHeadRe   = regexp.MustCompile(`^\s*package\s+object\b`)
+	scalaPkgParseRe     = regexp.MustCompile(`(?s)^\s*package\s+(.+?)\s*$`)
+	scalaDottedRe       = regexp.MustCompile("^" + scalaDottedPattern + "$")
+	scalaPathDotSpaceRe = regexp.MustCompile(`\s*\.\s*`)
+	scalaDeclParseRe    = regexp.MustCompile("^\\s*(?:object|class|trait|enum)\\s+(" + scalaIdentPattern + ")")
+	scalaNextBraceRe    = regexp.MustCompile(`^\s*\{`)
+	scalaBraceRe        = regexp.MustCompile(`[{}]`)
+	scalaPrevDotRe      = regexp.MustCompile(`\.[ \t\r\n]*$`)
+	scalaDeclKeywordRe  = regexp.MustCompile(`\b(?:object|class|trait|enum|def|val|var|type)\b`)
+	scalaImportClauseRe = regexp.MustCompile("(?s)(?:^|,)\\s*(" + scalaDottedPattern + `)(?:\s*\.\s*\{([^}]*)\})?`)
+	scalaSelectorPathRe = regexp.MustCompile("^(" + scalaDottedPattern + ")")
+	scalaCallRefRe      = regexp.MustCompile(`\b(?:new\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\s*[(\[]`)
+)
 
-func scalaParseDottedText(text string) (string, bool) {
-	s := strings.TrimSpace(text)
-	i := 0
-	var parts []string
-	for i < len(s) {
-		i = scalaSkipSpace(s, i)
-		word, next, ok := scalaReadIdent(s, i)
-		if !ok {
-			return "", false
-		}
-		parts = append(parts, word)
-		i = scalaSkipSpace(s, next)
-		if i >= len(s) {
-			break
-		}
-		if s[i] != '.' {
-			return "", false
-		}
-		i++
-		i = scalaSkipSpace(s, i)
-		if i >= len(s) {
-			return "", false
-		}
-	}
-	if len(parts) == 0 {
-		return "", false
-	}
-	return strings.Join(parts, "."), true
-}
-
-func scalaParsePkgObjText(snippet string) string {
-	i := strings.Index(snippet, "package")
-	if i < 0 {
-		return ""
-	}
-	i = scalaSkipSpace(snippet, i+len("package"))
-	word, next, ok := scalaReadIdent(snippet, i)
-	if !ok || word != "object" {
-		return ""
-	}
-	i = scalaSkipSpace(snippet, next)
-	word, _, ok = scalaReadIdent(snippet, i)
-	if !ok {
-		return ""
-	}
-	return word
-}
-
-func scalaParseDeclName(snippet string) (string, int, int, bool) {
-	i := 0
-	for i < len(snippet) {
-		c := snippet[i]
-		if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
-			i++
-			continue
-		}
-		break
-	}
-	word, next, ok := scalaReadIdent(snippet, i)
-	if !ok || (word != "object" && word != "class" && word != "trait" && word != "enum") {
-		return "", 0, 0, false
-	}
-	i = next
-	for i < len(snippet) && (snippet[i] == ' ' || snippet[i] == '\t') {
-		i++
-	}
-	nameStart := i
-	name, next, ok := scalaReadIdent(snippet, i)
-	if !ok {
-		return "", 0, 0, false
-	}
-	return name, nameStart, next, true
-}
-
-func scalaSelectorText(prefix, inner string) []string {
-	var out []string
-	depth := 0
-	start := 0
-	var parts []string
-	for i := 0; i < len(inner); i++ {
-		switch inner[i] {
-		case '{':
-			depth++
-		case '}':
-			if depth > 0 {
-				depth--
-			}
-		case ',':
-			if depth == 0 {
-				parts = append(parts, inner[start:i])
-				start = i + 1
-			}
-		}
-	}
-	parts = append(parts, inner[start:])
-	for _, part := range parts {
-		sel := strings.TrimSpace(part)
-		if sel == "" {
-			continue
-		}
-		if sel == "*" {
-			out = append(out, prefix+".*")
-			continue
-		}
-		if sel == "_" {
-			out = append(out, prefix+"._")
-			continue
-		}
-		if sel == "given" || strings.HasPrefix(sel, "given ") || strings.HasPrefix(sel, "given\t") || strings.HasPrefix(sel, "given\n") {
-			out = append(out, prefix+".given")
-			continue
-		}
-		// Selector path up to an alias arrow / keyword / whitespace.
-		i := 0
-		var segs []string
-		valid := true
-		for {
-			word, next, ok := scalaReadIdent(sel, i)
-			if !ok {
-				valid = false
-				break
-			}
-			if word == "given" && len(segs) == 0 {
-				out = append(out, prefix+".given")
-				valid = false
-				break
-			}
-			segs = append(segs, word)
-			i = scalaSkipSpace(sel, next)
-			if i < len(sel) && sel[i] == '.' {
-				i = scalaSkipSpace(sel, i+1)
-				continue
-			}
-			break
-		}
-		if valid && len(segs) > 0 {
-			out = append(out, prefix+"."+strings.Join(segs, "."))
-		}
-	}
-	return out
-}
-
-func scalaImportClauseText(clause string) []string {
-	s := strings.TrimSpace(clause)
-	if s == "" {
-		return nil
-	}
-	var out []string
-	var prefix []string
-	join := func() string { return strings.Join(prefix, ".") }
-	i := 0
-	for i < len(s) {
-		i = scalaSkipSpace(s, i)
-		if i >= len(s) {
-			break
-		}
-		c := s[i]
-		if c == '.' {
-			i = scalaSkipSpace(s, i+1)
-			if i < len(s) && s[i] == '{' {
-				depth := 1
-				j := i + 1
-				for j < len(s) && depth > 0 {
-					if s[j] == '{' {
-						depth++
-					} else if s[j] == '}' {
-						depth--
-						if depth == 0 {
-							break
-						}
-					}
-					j++
-				}
-				if depth != 0 {
-					return append(out, join())
-				}
-				return append(out, scalaSelectorText(join(), s[i+1:j])...)
-			}
-			if i < len(s) && s[i] == '*' {
-				return append(out, join()+".*")
-			}
-			if i < len(s) && s[i] == '_' {
-				if i+1 >= len(s) || !(s[i+1] == '_' || s[i+1] == '$' || s[i+1] >= 'a' && s[i+1] <= 'z' || s[i+1] >= 'A' && s[i+1] <= 'Z' || s[i+1] >= '0' && s[i+1] <= '9' || s[i+1] >= 0x80) {
-					return append(out, join()+"._")
-				}
-			}
-			continue
-		}
-		word, next, ok := scalaReadIdent(s, i)
-		if !ok {
-			break
-		}
-		if word == "as" {
-			if len(prefix) > 0 {
-				out = append(out, join())
-			}
-			return out
-		}
-		if word == "given" {
-			if len(prefix) > 0 {
-				out = append(out, join()+".given")
-			}
-			return out
-		}
-		if word == "_" && len(prefix) == 0 {
-			return out
-		}
-		prefix = append(prefix, word)
-		i = next
-	}
-	if len(prefix) > 0 {
-		out = append(out, join())
-	}
-	return out
-}
-
-func scalaSplitImportClauses(text string) []string {
-	var parts []string
-	depth := 0
-	start := 0
-	for i := 0; i < len(text); i++ {
-		switch text[i] {
-		case '{':
-			depth++
-		case '}':
-			if depth > 0 {
-				depth--
-			}
-		case ',':
-			if depth == 0 {
-				parts = append(parts, text[start:i])
-				start = i + 1
-			}
-		}
-	}
-	parts = append(parts, text[start:])
-	return parts
+func cleanScalaPath(raw string) string {
+	raw = scalaPathDotSpaceRe.ReplaceAllString(strings.TrimSpace(raw), ".")
+	return strings.ReplaceAll(raw, "`", "")
 }
 
 func scalaParseImportText(stmt string) []string {
-	s := strings.TrimSpace(stmt)
-	s = strings.TrimPrefix(s, "import")
-	s = strings.TrimSpace(s)
-	s = strings.TrimSuffix(s, ";")
+	s := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(stmt), "import"))
+	s = strings.TrimSpace(strings.TrimSuffix(s, ";"))
 	var out []string
-	for _, clause := range scalaSplitImportClauses(s) {
-		out = append(out, scalaImportClauseText(clause)...)
+	for _, loc := range scalaImportClauseRe.FindAllStringSubmatchIndex(s, -1) {
+		prefix := cleanScalaPath(s[loc[2]:loc[3]])
+		if prefix == "" {
+			continue
+		}
+		if loc[4] < 0 {
+			out = append(out, prefix)
+			continue
+		}
+		for _, sel := range strings.Split(s[loc[4]:loc[5]], ",") {
+			sel = strings.TrimSpace(sel)
+			if sel == "" {
+				continue
+			}
+			switch {
+			case sel == "*":
+				out = append(out, prefix+".*")
+			case sel == "_":
+				out = append(out, prefix+"._")
+			case sel == "given" || strings.HasPrefix(sel, "given ") || strings.HasPrefix(sel, "given\t") || strings.HasPrefix(sel, "given\n"):
+				out = append(out, prefix+".given")
+			default:
+				match := scalaSelectorPathRe.FindStringSubmatch(sel)
+				if match == nil {
+					continue
+				}
+				path := cleanScalaPath(match[1])
+				if path != "" {
+					out = append(out, prefix+"."+path)
+				}
+			}
+		}
 	}
 	return out
-}
-
-func scalaLookaheadBrace(code []byte, pos int) int {
-	for pos < len(code) {
-		switch code[pos] {
-		case ' ', '\t', '\r', '\n':
-			pos++
-		default:
-			if code[pos] == '{' {
-				return pos
-			}
-			return -1
-		}
-	}
-	return -1
-}
-
-func scalaPreviousMeaningful(code []byte, pos int) byte {
-	for pos > 0 {
-		pos--
-		switch code[pos] {
-		case ' ', '\t', '\r', '\n':
-			continue
-		default:
-			return code[pos]
-		}
-	}
-	return 0
-}
-
-type scalaPkgEvent struct {
-	pos int
-	pkg string
-}
-
-type scalaSkipRange struct {
-	start int
-	end   int
-}
-
-func scalaIdentStartForPrimary(c byte) bool {
-	return c == '_' || c == '$' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
-}
-
-func scalaIdentPartForPrimary(c byte) bool {
-	return scalaIdentStartForPrimary(c) || c >= '0' && c <= '9'
-}
-
-func scalaInSkipRanges(ranges []scalaSkipRange, offset int) bool {
-	for _, r := range ranges {
-		if offset >= r.start && offset < r.end {
-			return true
-		}
-	}
-	return false
 }
 
 func scanScalaFileWithSession(session *planscan.Session, src string, includeDependencies bool) scalaFileScan {
 	scan := scalaFileScan{}
-	raw := []byte(src)
-	masked, matches, err := session.ScanSource(raw, planscan.CommentFamilyC, scalaMaskConfig)
+	res, err := session.ScanSource([]byte(src), planscan.CommentFamilyC, scalaMaskConfig)
 	if err != nil {
 		return scan
 	}
-	code := planscan.MaskCommentsAndStrings(raw, planscan.CommentFamilyC, scalaMaskConfig)
+	code := res.Code
+	codeStr := string(code)
+	braces := scalaBraceRe.FindAllIndex(code, -1)
 	currentPkg := ""
-	var braceStack []string
-	events := []scalaPkgEvent{{pos: 0, pkg: ""}}
-	recordPkg := func(pos int, pkg string) {
-		if len(events) > 0 && events[len(events)-1].pkg == pkg {
+	var stack []string
+	var eventPos []int
+	var eventPkg []string
+	record := func(pos int, pkg string) {
+		if len(eventPkg) > 0 && eventPkg[len(eventPkg)-1] == pkg {
 			return
 		}
-		events = append(events, scalaPkgEvent{pos: pos, pkg: pkg})
+		eventPos = append(eventPos, pos)
+		eventPkg = append(eventPkg, pkg)
 	}
-	var skipRanges []scalaSkipRange
+	record(0, "")
 	appendPackage := func(pkg string) {
-		if pkg == "" {
-			return
+		if pkg != "" {
+			scan.packages = appendUniqueScala(scan.packages, pkg)
 		}
-		scan.packages = appendUniqueScala(scan.packages, pkg)
 	}
-	cursor := 0
+	var skipSpans [][2]int
+	inSkip := func(offset int) bool {
+		for _, span := range skipSpans {
+			if offset >= span[0] && offset < span[1] {
+				return true
+			}
+		}
+		return false
+	}
+	packageAt := func(offset int) string {
+		pkg := ""
+		for i, pos := range eventPos {
+			if pos <= offset {
+				pkg = eventPkg[i]
+			} else {
+				break
+			}
+		}
+		return pkg
+	}
+	cursor, braceIdx := 0, 0
 	advanceBraces := func(to int) {
 		if to > len(code) {
 			to = len(code)
 		}
-		for cursor < to {
-			switch code[cursor] {
-			case '{':
-				braceStack = append(braceStack, currentPkg)
-			case '}':
-				if len(braceStack) > 0 {
-					currentPkg = braceStack[len(braceStack)-1]
-					braceStack = braceStack[:len(braceStack)-1]
-					recordPkg(cursor+1, currentPkg)
+		for braceIdx < len(braces) && braces[braceIdx][0] < to {
+			pos := braces[braceIdx][0]
+			if pos >= cursor {
+				if code[pos] == '{' {
+					stack = append(stack, currentPkg)
+				} else if len(stack) > 0 {
+					currentPkg = stack[len(stack)-1]
+					stack = stack[:len(stack)-1]
+					record(pos+1, currentPkg)
 				}
+				cursor = pos + 1
 			}
-			cursor++
+			braceIdx++
+		}
+		if to > cursor {
+			cursor = to
 		}
 	}
-	handlePackageBrace := func(m minirehs.Match, effective string) (int, bool) {
-		look := scalaLookaheadBrace(code, m.To)
-		if look >= 0 {
-			braceStack = append(braceStack, currentPkg)
+	handlePackage := func(m minirehs.Match, effective string) {
+		if loc := scalaNextBraceRe.FindIndex(code[m.To:]); loc != nil && loc[0] == 0 {
+			bracePos := m.To + loc[1] - 1
+			stack = append(stack, currentPkg)
 			currentPkg = effective
-			recordPkg(look+1, currentPkg)
-			return look + 1, true
+			record(bracePos+1, currentPkg)
+			skipSpans = append(skipSpans, [2]int{m.From, bracePos + 1})
+			cursor = bracePos + 1
+			return
 		}
 		currentPkg = effective
-		recordPkg(m.To, currentPkg)
-		return m.To, false
+		record(m.To, currentPkg)
+		skipSpans = append(skipSpans, [2]int{m.From, m.To})
+		cursor = m.To
 	}
-	for _, m := range matches {
+	for _, m := range res.Matches {
 		if m.From < cursor {
 			continue
 		}
 		advanceBraces(m.From)
-		snippet := string(planscan.MaskedSlice(masked, m))
+		snippet := string(res.Masked[m.From:m.To])
 		switch m.ID {
 		case scalaRulePkgObj:
-			name := scalaParsePkgObjText(snippet)
-			if name == "" {
+			match := scalaPkgObjParseRe.FindStringSubmatch(snippet)
+			if match == nil {
 				cursor = m.To
 				continue
 			}
+			name := strings.ReplaceAll(match[1], "`", "")
 			effective := name
 			if currentPkg != "" {
 				effective = currentPkg + "." + name
@@ -477,129 +227,67 @@ func scanScalaFileWithSession(session *planscan.Session, src string, includeDepe
 			if scan.primary == "" {
 				scan.primary = effective
 			}
-			end, _ := handlePackageBrace(m, effective)
-			skipRanges = append(skipRanges, scalaSkipRange{start: m.From, end: end})
-			cursor = end
+			handlePackage(m, effective)
 		case scalaRulePkg:
-			rest := strings.TrimSpace(strings.TrimPrefix(strings.TrimLeft(snippet, " \t"), "package"))
-			if strings.HasPrefix(rest, "object") {
-				// package object is handled by scalaRulePkgObj.
+			if scalaPkgObjHeadRe.MatchString(snippet) {
+				cursor = m.To
 				continue
 			}
-			name, ok := scalaParseDottedText(rest)
-			if !ok {
+			match := scalaPkgParseRe.FindStringSubmatch(snippet)
+			if match == nil {
+				cursor = m.To
 				continue
 			}
+			rawName := strings.TrimSpace(match[1])
+			if !scalaDottedRe.MatchString(rawName) {
+				cursor = m.To
+				continue
+			}
+			name := cleanScalaPath(rawName)
 			effective := name
 			if currentPkg != "" {
 				effective = currentPkg + "." + name
 			}
 			appendPackage(effective)
-			end, _ := handlePackageBrace(m, effective)
-			skipRanges = append(skipRanges, scalaSkipRange{start: m.From, end: end})
-			cursor = end
+			handlePackage(m, effective)
 		case scalaRuleImport:
-			extEnd := m.To
-			depth := 0
-			for i := m.From; i < m.To && i < len(masked); i++ {
-				if masked[i] == '{' {
-					depth++
-				} else if masked[i] == '}' && depth > 0 {
-					depth--
-				}
-			}
-			if depth > 0 {
-				for pos := m.To; pos < len(code); pos++ {
-					if code[pos] == '{' {
-						depth++
-					} else if code[pos] == '}' {
-						depth--
-						if depth == 0 {
-							extEnd = pos + 1
-							break
-						}
-					}
-				}
-				if extEnd == m.To {
-					extEnd = len(code)
-				}
-			}
-			if extEnd > len(masked) {
-				extEnd = len(masked)
-			}
 			if includeDependencies {
-				stmt := string(masked[m.From:extEnd])
-				for _, rawImport := range scalaParseImportText(stmt) {
+				for _, rawImport := range scalaParseImportText(snippet) {
 					scan.imports = append(scan.imports, scalaRawRef{raw: strings.Clone(rawImport), pkg: currentPkg})
 				}
 			}
-			skipRanges = append(skipRanges, scalaSkipRange{start: m.From, end: extEnd})
-			cursor = extEnd
+			skipSpans = append(skipSpans, [2]int{m.From, m.To})
+			cursor = m.To
 		case scalaRuleDecl:
-			if scalaPreviousMeaningful(code, m.From) == '.' {
+			if scalaPrevDotRe.Match(code[:m.From]) {
 				cursor = m.To
 				continue
 			}
-			name, nameStart, _, ok := scalaParseDeclName(snippet)
-			if !ok {
+			match := scalaDeclParseRe.FindStringSubmatch(snippet)
+			if match == nil {
 				cursor = m.To
 				continue
 			}
+			name := strings.ReplaceAll(match[1], "`", "")
 			scan.decls = appendUniqueScala(scan.decls, name)
 			if scan.primary == "" && currentPkg != "" {
 				scan.primary = currentPkg
 			}
-			skipRanges = append(skipRanges, scalaSkipRange{start: m.From + nameStart, end: m.To})
+			skipSpans = append(skipSpans, [2]int{m.From, m.To})
 			cursor = m.To
 		default:
 			cursor = m.To
 		}
 	}
 	advanceBraces(len(code))
-	packageAt := func(offset int) string {
-		pkg := ""
-		for _, ev := range events {
-			if ev.pos <= offset {
-				pkg = ev.pkg
-			} else {
-				break
-			}
-		}
-		return pkg
-	}
-	inSkip := func(offset int) bool {
-		for _, r := range skipRanges {
-			if offset >= r.start && offset < r.end {
-				return true
-			}
-		}
-		return false
-	}
 	if scan.primary == "" && len(scan.packages) > 0 {
-		// Mirror the old setPrimary trigger on declaration keywords without a
-		// full tokenizer. This keeps AST-only partitioning identical when the
-		// dependency-only declaration rule is disabled.
-		declKeywords := map[string]bool{
-			"object": true, "class": true, "trait": true, "enum": true,
-			"def": true, "val": true, "var": true, "type": true,
-		}
-		for i := 0; i < len(code) && scan.primary == ""; {
-			if !scalaIdentStartForPrimary(code[i]) {
-				i++
+		for _, loc := range scalaDeclKeywordRe.FindAllStringIndex(codeStr, -1) {
+			if inSkip(loc[0]) {
 				continue
 			}
-			start := i
-			i++
-			for i < len(code) && scalaIdentPartForPrimary(code[i]) {
-				i++
-			}
-			if inSkip(start) {
-				continue
-			}
-			if declKeywords[string(code[start:i])] {
-				if pkg := packageAt(start); pkg != "" {
-					scan.primary = pkg
-				}
+			if pkg := packageAt(loc[0]); pkg != "" {
+				scan.primary = pkg
+				break
 			}
 		}
 	}
@@ -609,12 +297,16 @@ func scanScalaFileWithSession(session *planscan.Session, src string, includeDepe
 	if !includeDependencies {
 		return scan
 	}
-	for _, ref := range planscan.ScanQualifiedRefsWithOffsets(code) {
-		if inSkip(ref.Offset) {
+	for _, loc := range planscan.QualifiedRefRe.FindAllStringSubmatchIndex(codeStr, -1) {
+		if inSkip(loc[0]) {
 			continue
 		}
-		scan.qualified = append(scan.qualified, scalaRawRef{raw: strings.Clone(ref.Raw), pkg: packageAt(ref.Offset)})
-		root := ref.Raw
+		raw := strings.ReplaceAll(codeStr[loc[0]:loc[1]], "`", "")
+		if raw == "" {
+			continue
+		}
+		scan.qualified = append(scan.qualified, scalaRawRef{raw: strings.Clone(raw), pkg: packageAt(loc[0])})
+		root := raw
 		if dot := strings.IndexByte(root, '.'); dot >= 0 {
 			root = root[:dot]
 		}
@@ -622,81 +314,16 @@ func scanScalaFileWithSession(session *planscan.Session, src string, includeDepe
 			scan.refs = appendUniqueScala(scan.refs, strings.Clone(root))
 		}
 	}
-	// Single-identifier call/new references feed package-less directory
-	// template matching, which the old token pass collected alongside chains.
-	scalaIdentByte := func(c byte) bool {
-		return c == '_' || c == '$' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c >= 0x80
-	}
-	scalaIdentStartByte := func(c byte) bool {
-		return c == '_' || c == '$' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
-	}
-	for i := 0; i < len(code); {
-		if code[i] == '`' {
-			j := i + 1
-			for j < len(code) && code[j] != '`' && code[j] != '\n' && code[j] != '\r' {
-				j++
-			}
-			if j < len(code) && code[j] == '`' {
-				name := string(code[i+1 : j])
-				if !inSkip(i) && name != "" {
-					prev := scalaPreviousMeaningful(code, i)
-					after := scalaSkipSpace(string(code[j+1:]), 0)
-					nextChar := byte(0)
-					if j+1+after < len(code) {
-						nextChar = code[j+1+after]
-					}
-					if prev != '.' && nextChar != '.' && (nextChar == '(' || nextChar == '[' || scalaPrevWordIsNew(code, i)) {
-						scan.refs = appendUniqueScala(scan.refs, strings.Clone(name))
-					}
-				}
-				i = j + 1
-				continue
-			}
-			i++
+	for _, loc := range scalaCallRefRe.FindAllStringSubmatchIndex(codeStr, -1) {
+		if inSkip(loc[0]) || scalaPrevDotRe.Match(code[:loc[0]]) {
 			continue
 		}
-		if !scalaIdentStartByte(code[i]) {
-			i++
-			continue
-		}
-		start := i
-		i++
-		for i < len(code) && scalaIdentByte(code[i]) {
-			i++
-		}
-		if inSkip(start) {
-			continue
-		}
-		prev := scalaPreviousMeaningful(code, start)
-		next := scalaSkipSpace(string(code[i:]), 0)
-		nextChar := byte(0)
-		if i+next < len(code) {
-			nextChar = code[i+next]
-		}
-		if prev == '.' || nextChar == '.' {
-			continue
-		}
-		if nextChar == '(' || nextChar == '[' || scalaPrevWordIsNew(code, start) {
-			scan.refs = appendUniqueScala(scan.refs, strings.Clone(string(code[start:i])))
+		name := codeStr[loc[2]:loc[3]]
+		if name != "" {
+			scan.refs = appendUniqueScala(scan.refs, strings.Clone(name))
 		}
 	}
 	return scan
-}
-
-func scalaPrevWordIsNew(code []byte, start int) bool {
-	i := start - 1
-	for i >= 0 && (code[i] == ' ' || code[i] == '\t' || code[i] == '\r' || code[i] == '\n') {
-		i--
-	}
-	if i < 2 || code[i] != 'w' {
-		return false
-	}
-	end := i + 1
-	i -= 2
-	if i < 0 || code[i] != 'n' || (i > 0 && (code[i-1] == '_' || code[i-1] >= 'a' && code[i-1] <= 'z' || code[i-1] >= 'A' && code[i-1] <= 'Z' || code[i-1] >= '0' && code[i-1] <= '9')) {
-		return false
-	}
-	return string(code[i:end]) == "new"
 }
 
 func scanScalaFile(src string, includeDependencies bool) scalaFileScan {

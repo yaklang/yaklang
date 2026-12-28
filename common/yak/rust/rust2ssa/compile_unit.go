@@ -2,6 +2,7 @@ package rust2ssa
 
 import (
 	"path"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -65,332 +66,149 @@ var rustPlanRules = planscan.MustRuleSet("rust",
 
 var rustMaskConfig = planscan.MaskConfig{NestedBlockComments: true, RustLifetimes: true}
 
-func rustDecodePathAttr(snippet string) string {
-	eq := strings.IndexByte(snippet, '=')
-	if eq < 0 {
+var (
+	rustPathAttrParseRe = regexp.MustCompile(`(?s)#\s*!?\s*\[\s*path\s*=\s*(?:"((?:\\.|[^"\\\r\n])*)"|r#*"([^"\r\n]*)"#*)`)
+	rustModParseRe      = regexp.MustCompile(`^\s*mod\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*(;|\{)`)
+	rustExternCrateRe   = regexp.MustCompile(`^\s*extern\s+crate\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)`)
+	rustUseLeadRe       = regexp.MustCompile(`^(?:::\s*)+`)
+	rustUseRootRe       = regexp.MustCompile(`^(?:::)?(?:r#)?([A-Za-z_][A-Za-z0-9_]*)`)
+	rustUseRootListRe   = regexp.MustCompile(`(?:^|,)\s*(?:::)?(?:r#)?([A-Za-z_][A-Za-z0-9_]*)`)
+	rustUseInnerBlockRe = regexp.MustCompile(`\{[^{}]*\}`)
+	rustModGapRe        = regexp.MustCompile(`^(?:\s+|pub\b|unsafe\b|async\b|extern\b|crate\b|self\b|super\b|#\s*!?\[[^\]]*\]|\])*$`)
+	rustBraceRe         = regexp.MustCompile(`[{}]`)
+)
+
+func rustPathAttrValue(snippet string) string {
+	match := rustPathAttrParseRe.FindStringSubmatch(snippet)
+	if match == nil {
 		return ""
 	}
-	value := strings.TrimSpace(snippet[eq+1:])
-	if value == "" {
-		return ""
-	}
-	if strings.HasPrefix(value, "\"") {
-		end := 1
-		for end < len(value) {
-			if value[end] == '\\' {
-				end += 2
-				continue
-			}
-			if value[end] == '"' {
-				raw := value[:end+1]
-				if decoded, err := strconv.Unquote(raw); err == nil && len(decoded) <= 512 {
-					return decoded
-				}
-				if len(raw) <= 514 {
-					return raw[1 : len(raw)-1]
-				}
-				return ""
-			}
-			end++
+	if match[1] != "" {
+		raw := `"` + match[1] + `"`
+		if decoded, err := strconv.Unquote(raw); err == nil && len(decoded) <= 512 {
+			return decoded
+		}
+		if len(raw) <= 514 {
+			return raw[1 : len(raw)-1]
 		}
 		return ""
 	}
-	if strings.HasPrefix(value, "r") {
-		i := 1
-		hashes := 0
-		for i < len(value) && value[i] == '#' {
-			hashes++
-			i++
-		}
-		if i >= len(value) || value[i] != '"' {
-			return ""
-		}
-		start := i + 1
-		j := start
-		for j < len(value) {
-			if value[j] == '"' {
-				k := j + 1
-				for n := 0; n < hashes && k < len(value) && value[k] == '#'; n++ {
-					k++
-				}
-				if k == j+1+hashes {
-					if j-start > 512 {
-						return ""
-					}
-					return value[start:j]
-				}
-			}
-			j++
-		}
+	if len(match[2]) > 512 {
+		return ""
 	}
-	return ""
+	return match[2]
 }
 
 func rustUseRootsText(snippet string) []string {
 	s := strings.TrimSpace(snippet)
-	if strings.HasPrefix(s, "use") {
-		s = strings.TrimSpace(s[len("use"):])
-	}
+	s = strings.TrimSpace(strings.TrimPrefix(s, "use"))
 	s = strings.TrimSpace(strings.TrimSuffix(s, ";"))
-	roots := rustUseRootsExpr(s)
-	return roots
-}
-
-func rustTrimUseExpr(s string) string {
-	for len(s) > 0 && (s[0] == ' ' || s[0] == '\t' || s[0] == '\r' || s[0] == '\n') {
-		s = s[1:]
-	}
-	for len(s) > 0 && (s[len(s)-1] == ' ' || s[len(s)-1] == '\t' || s[len(s)-1] == '\r' || s[len(s)-1] == '\n') {
-		s = s[:len(s)-1]
-	}
-	return s
-}
-
-func rustUseRootsExpr(s string) []string {
-	s = rustTrimUseExpr(s)
-	for strings.HasPrefix(s, "::") {
-		s = rustTrimUseExpr(s[2:])
-	}
+	s = rustUseLeadRe.ReplaceAllString(s, "")
 	if s == "" {
 		return nil
 	}
-	if s[0] == '{' {
-		depth := 0
-		end := -1
-		for i := 0; i < len(s); i++ {
-			switch s[i] {
-			case '{':
-				depth++
-			case '}':
-				depth--
-				if depth == 0 {
-					end = i
-				}
-			}
-			if end >= 0 {
-				break
-			}
-		}
-		if end <= 1 {
-			return nil
-		}
-		inner := s[1:end]
+	if strings.HasPrefix(s, "{") {
+		inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(s, "{"), "}"))
+		inner = rustUseInnerBlockRe.ReplaceAllString(inner, "")
 		var out []string
-		for _, part := range rustSplitUseTopLevel(inner) {
-			out = append(out, rustUseRootsExpr(part)...)
+		for _, match := range rustUseRootListRe.FindAllStringSubmatch(inner, -1) {
+			if match[1] != "" {
+				out = append(out, match[1])
+			}
 		}
 		return out
 	}
-	i := 0
-	if strings.HasPrefix(s, "r#") {
-		i = 2
-	}
-	start := i
-	for i < len(s) {
-		c := s[i]
-		if c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || i > start && c >= '0' && c <= '9' || c >= 0x80 {
-			i++
-			continue
-		}
-		break
-	}
-	if i == start {
+	match := rustUseRootRe.FindStringSubmatch(strings.TrimLeft(s, " \t\r\n"))
+	if match == nil {
 		return nil
 	}
-	return []string{s[start:i]}
+	return []string{match[1]}
 }
 
-func rustSplitUseTopLevel(s string) []string {
-	var parts []string
-	depth := 0
-	start := 0
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case '{':
-			depth++
-		case '}':
-			if depth > 0 {
-				depth--
-			}
-		case ',':
-			if depth == 0 {
-				parts = append(parts, s[start:i])
-				start = i + 1
-			}
-		}
-	}
-	parts = append(parts, s[start:])
-	return parts
-}
-
-func rustParseModSnippet(snippet string) (name string, external bool, ok bool) {
-	rest := strings.TrimSpace(snippet)
-	if !strings.HasPrefix(rest, "mod") {
+func rustModInfo(snippet string) (name string, external bool, ok bool) {
+	match := rustModParseRe.FindStringSubmatch(snippet)
+	if match == nil {
 		return "", false, false
 	}
-	rest = strings.TrimSpace(rest[len("mod"):])
-	rest = strings.TrimPrefix(rest, "r#")
-	start := 0
-	i := 0
-	for i < len(rest) {
-		c := rest[i]
-		if c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || i > 0 && c >= '0' && c <= '9' || c >= 0x80 {
-			i++
-			continue
-		}
-		break
-	}
-	if i == start {
-		return "", false, false
-	}
-	name = rest[start:i]
-	tail := strings.TrimSpace(rest[i:])
-	if tail == ";" {
-		return name, true, true
-	}
-	if tail == "{" {
-		return name, false, true
-	}
-	return "", false, false
+	return match[1], match[2] == ";", true
 }
 
 func rustParseExternCrate(snippet string) string {
-	fields := strings.Fields(snippet)
-	if len(fields) < 3 || fields[0] != "extern" || fields[1] != "crate" {
+	match := rustExternCrateRe.FindStringSubmatch(snippet)
+	if match == nil {
 		return ""
 	}
-	name := strings.TrimPrefix(fields[2], "r#")
-	if name == "" {
-		return ""
-	}
-	return name
+	return match[1]
 }
 
-func rustGapAllowsMod(code []byte, from, to int) bool {
+func rustModGapAllowed(code []byte, from, to int) bool {
 	if from < 0 {
 		from = 0
 	}
 	if to > len(code) {
 		to = len(code)
 	}
-	i := from
-	nextWord := func() (string, int, bool) {
-		for i < to && (code[i] == ' ' || code[i] == '\t' || code[i] == '\r' || code[i] == '\n') {
-			i++
-		}
-		if i >= to {
-			return "", i, false
-		}
-		c := code[i]
-		if !(c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80) {
-			return "", i, false
-		}
-		start := i
-		i++
-		for i < to {
-			c = code[i]
-			if c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c >= 0x80 {
-				i++
-				continue
-			}
-			break
-		}
-		return string(code[start:i]), i, true
+	if from > to {
+		return false
 	}
-	for i < to {
-		for i < to && (code[i] == ' ' || code[i] == '\t' || code[i] == '\r' || code[i] == '\n') {
-			i++
-		}
-		if i >= to {
-			break
-		}
-		switch code[i] {
-		case '#':
-			i++
-			if i < to && code[i] == '!' {
-				i++
-			}
-			for i < to && (code[i] == ' ' || code[i] == '\t') {
-				i++
-			}
-			if i < to && code[i] == '[' {
-				depth := 1
-				i++
-				for i < to && depth > 0 {
-					if code[i] == '[' {
-						depth++
-					} else if code[i] == ']' {
-						depth--
-					}
-					i++
-				}
-			}
-		case '_', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
-			'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z':
-			word, _, _ := nextWord()
-			switch word {
-			case "pub", "unsafe", "async", "extern", "crate", "self", "super":
-			default:
-				return false
-			}
-		default:
-			i++
-		}
-	}
-	return true
+	return rustModGapRe.Match(code[from:to])
 }
 
 func rustScanWithSession(session *planscan.Session, src string) rustFileScan {
 	scan := rustFileScan{}
-	raw := []byte(src)
-	masked, matches, err := session.ScanSource(raw, planscan.CommentFamilyC, rustMaskConfig)
+	res, err := session.ScanSource([]byte(src), planscan.CommentFamilyC, rustMaskConfig)
 	if err != nil {
 		return scan
 	}
-	code := planscan.MaskCommentsAndStrings(raw, planscan.CommentFamilyC, rustMaskConfig)
+	code := res.Code
+	braces := rustBraceRe.FindAllIndex(code, -1)
 	var braceStack []string
 	var inlineModules []string
-	cursor := 0
+	cursor, braceIdx := 0, 0
 	advanceBraces := func(to int) {
 		if to > len(code) {
 			to = len(code)
 		}
-		for cursor < to {
-			switch code[cursor] {
-			case '{':
-				braceStack = append(braceStack, "")
-			case '}':
-				if len(braceStack) > 0 {
+		for braceIdx < len(braces) && braces[braceIdx][0] < to {
+			pos := braces[braceIdx][0]
+			if pos >= cursor {
+				if code[pos] == '{' {
+					braceStack = append(braceStack, "")
+				} else if len(braceStack) > 0 {
 					name := braceStack[len(braceStack)-1]
 					braceStack = braceStack[:len(braceStack)-1]
 					if name != "" && len(inlineModules) > 0 && inlineModules[len(inlineModules)-1] == name {
 						inlineModules = inlineModules[:len(inlineModules)-1]
 					}
 				}
+				cursor = pos + 1
 			}
-			cursor++
+			braceIdx++
+		}
+		if to > cursor {
+			cursor = to
 		}
 	}
 	pendingPath := ""
 	pendingEnd := 0
-	for _, m := range matches {
+	for _, m := range res.Matches {
 		if m.From < cursor {
 			continue
 		}
 		advanceBraces(m.From)
-		snippet := string(planscan.MaskedSlice(masked, m))
+		snippet := string(res.Masked[m.From:m.To])
 		switch m.ID {
 		case rustRulePathAttr:
-			if pathValue := rustDecodePathAttr(snippet); pathValue != "" {
+			if pathValue := rustPathAttrValue(snippet); pathValue != "" {
 				pendingPath = pathValue
 				pendingEnd = m.To
 			}
 			cursor = m.To
 		case rustRuleMod:
-			if pendingPath != "" && !rustGapAllowsMod(code, pendingEnd, m.From) {
+			if pendingPath != "" && !rustModGapAllowed(code, pendingEnd, m.From) {
 				pendingPath = ""
 			}
-			name, external, ok := rustParseModSnippet(snippet)
+			name, external, ok := rustModInfo(snippet)
 			if !ok {
 				pendingPath = ""
 				cursor = m.To

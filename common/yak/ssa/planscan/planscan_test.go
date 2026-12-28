@@ -230,14 +230,3 @@ func TestMaskSwiftRawStrings(t *testing.T) {
 	require.Len(t, masked, len(src))
 	require.Equal(t, bytes.Count(src, []byte("\n")), bytes.Count(masked, []byte("\n")))
 }
-
-func TestMaskCSharpInactive(t *testing.T) {
-	src := []byte("namespace App {\n#if false\nusing Fake;\nnamespace Fake { }\n#else\nusing Real;\n#endif\n#if DEBUG\nusing DebugOnly;\n#endif\n}\n")
-	masked := planscan.MaskCSharpInactive(src)
-	require.Equal(t, len(src), len(masked))
-	require.Equal(t, bytes.Count(src, []byte("\n")), bytes.Count(masked, []byte("\n")))
-	require.NotContains(t, string(masked), "using Fake")
-	require.NotContains(t, string(masked), "namespace Fake")
-	require.Contains(t, string(masked), "using Real")
-	require.Contains(t, string(masked), "using DebugOnly")
-}

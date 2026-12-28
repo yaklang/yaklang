@@ -1,6 +1,7 @@
 package java2ssa
 
 import (
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -76,61 +77,55 @@ type javaFileScan struct {
 	templateLiterals []string
 }
 
+var (
+	javaPackageParseRe = regexp.MustCompile(`(?m)^\s*package\s+([A-Za-z_][A-Za-z0-9_.]*)\s*;`)
+	javaImportParseRe  = regexp.MustCompile(`(?m)^\s*import\s+(?:static\s+)?([A-Za-z_][A-Za-z0-9_.]*(?:\.\*)?)\s*;`)
+)
+
 func javaPackageFromSnippet(frag string) string {
-	frag = strings.TrimSpace(frag)
-	if !strings.HasPrefix(frag, "package") {
+	match := javaPackageParseRe.FindStringSubmatch(frag)
+	if match == nil {
 		return ""
 	}
-	rest := strings.TrimSpace(strings.TrimPrefix(frag, "package"))
-	rest = strings.TrimSpace(strings.TrimSuffix(rest, ";"))
-	if rest == "" {
-		return ""
-	}
-	for i := 0; i < len(rest); i++ {
-		c := rest[i]
-		if c == '_' || c == '.' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
-			continue
-		}
-		return ""
-	}
-	return rest
+	return match[1]
 }
 
 func javaImportFromSnippet(frag string) string {
-	frag = strings.TrimSpace(frag)
-	if !strings.HasPrefix(frag, "import") {
+	match := javaImportParseRe.FindStringSubmatch(frag)
+	if match == nil {
 		return ""
 	}
-	rest := strings.TrimSpace(strings.TrimPrefix(frag, "import"))
-	if strings.HasPrefix(rest, "static") {
-		rest = strings.TrimSpace(strings.TrimPrefix(rest, "static"))
-	}
-	rest = strings.TrimSpace(strings.TrimSuffix(rest, ";"))
-	rest = strings.TrimSpace(strings.TrimSuffix(rest, ".*"))
-	if rest == "" {
+	return strings.TrimSuffix(match[1], ".*")
+}
+
+func javaFirstStringLiteral(s string) string {
+	match := planscan.DoubleQuotedRe.FindStringSubmatch(s)
+	if match == nil {
 		return ""
 	}
-	for i := 0; i < len(rest); i++ {
-		c := rest[i]
-		if c == '_' || c == '.' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
-			continue
-		}
-		return ""
+	return match[1]
+}
+
+func javaStringLiterals(s string) []string {
+	matches := planscan.DoubleQuotedRe.FindAllStringSubmatch(s, -1)
+	out := make([]string, 0, len(matches))
+	for _, match := range matches {
+		out = append(out, match[1])
 	}
-	return rest
+	return out
 }
 
 func scanJavaFileWithSession(session *planscan.Session, src []byte, includeDependencies, collectTemplates bool) javaFileScan {
 	scan := javaFileScan{}
-	masked, matches, err := session.ScanSource(src, planscan.CommentFamilyC, planscan.MaskConfig{})
+	res, err := session.ScanSource(src, planscan.CommentFamilyC, planscan.MaskConfig{})
 	if err != nil {
 		return scan
 	}
 	var springBoot bool
 	var springMatches []string
 	var componentScanArgs []string
-	for _, m := range matches {
-		frag := string(planscan.MaskedSlice(masked, m))
+	for _, m := range res.Matches {
+		frag := string(res.Masked[m.From:m.To])
 		switch m.ID {
 		case javaRulePackage:
 			if scan.pkg == "" {
@@ -144,7 +139,7 @@ func scanJavaFileWithSession(session *planscan.Session, src []byte, includeDepen
 			}
 		case javaRuleClassForName:
 			if includeDependencies {
-				if lit := planscan.FirstStringLiteral(frag); lit != "" {
+				if lit := javaFirstStringLiteral(frag); lit != "" {
 					scan.forName = append(scan.forName, strings.Clone(strings.TrimSpace(lit)))
 				}
 			}
@@ -160,7 +155,7 @@ func scanJavaFileWithSession(session *planscan.Session, src []byte, includeDepen
 	if includeDependencies && (springBoot || len(componentScanArgs) > 0) {
 		explicit := false
 		collect := func(snippet string) {
-			for _, lit := range planscan.StringLiterals([]byte(snippet)) {
+			for _, lit := range javaStringLiterals(snippet) {
 				if pkg := strings.TrimSpace(lit); pkg != "" {
 					scan.scanPackages = append(scan.scanPackages, pkg)
 					explicit = true
@@ -178,12 +173,10 @@ func scanJavaFileWithSession(session *planscan.Session, src []byte, includeDepen
 		}
 	}
 	if includeDependencies {
-		for _, raw := range javaQualifiedReferences(string(src)) {
-			scan.qualified = append(scan.qualified, strings.Clone(raw))
-		}
+		scan.qualified = append(scan.qualified, javaQualifiedReferences(res.Code)...)
 	}
 	if includeDependencies && collectTemplates {
-		for _, raw := range planscan.StringLiterals(masked) {
+		for _, raw := range javaStringLiterals(string(res.Masked)) {
 			scan.templateLiterals = append(scan.templateLiterals, strings.Clone(javaUnquoteLight(raw)))
 		}
 	}
@@ -411,11 +404,19 @@ func resolveJavaImport(packageToKey map[string]string, raw string) string {
 	return ""
 }
 
-// Scan identifiers in code-masked source so comments, string literals and
-// character literals cannot invent package dependencies.
-func javaQualifiedReferences(source string) []string {
-	masked := planscan.MaskCommentsAndStrings([]byte(source), planscan.CommentFamilyC, planscan.MaskConfig{})
-	return planscan.ScanQualifiedRefs(masked)
+// javaQualifiedReferences extracts dotted identifier chains from code-masked
+// source so comments, strings and character literals cannot invent packages.
+func javaQualifiedReferences(code []byte) []string {
+	var out []string
+	seen := make(map[string]struct{})
+	for _, raw := range planscan.QualifiedRefRe.FindAllString(string(code), -1) {
+		if _, ok := seen[raw]; ok {
+			continue
+		}
+		seen[raw] = struct{}{}
+		out = append(out, raw)
+	}
+	return out
 }
 
 type javaTemplateIndex struct {
