@@ -255,7 +255,7 @@ func TestDriverDoDownloadResource(t *testing.T) {
 
 func TestDriverStreamOnboardingStart(t *testing.T) {
 	driver := &Driver{
-		onboard: func(timeoutSeconds int, opts map[string]string, handler notify.OnboardingHandler) error {
+		onboard: func(ctx context.Context, timeoutSeconds int, opts map[string]string, handler notify.OnboardingHandler) error {
 			if timeoutSeconds != 42 {
 				t.Fatalf("timeout = %d", timeoutSeconds)
 			}

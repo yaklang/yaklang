@@ -19,6 +19,7 @@ type Client struct {
 	tokens *tokenManager
 	cfg    *notify.SendConfig
 
+	ownerID      string // 接收时区分扫码返回的 staffId 和旧配置保存的 senderId
 	eventHandler notify.EventHandler
 }
 

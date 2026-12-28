@@ -157,7 +157,13 @@ func buildOnboardingWelcomeRequest(platform notify.PlatformType, ownerID string,
 			msg.Markdown = firstNonEmptyString(card.Markdown, card.Content)
 		}
 	}
-	return buildMessageRequest(platform, notify.ActionMessagesSend, ownerID, "", inferFeishuReceiveIDType(ownerID), msg)
+	req, err := buildMessageRequest(platform, notify.ActionMessagesSend, ownerID, "", inferFeishuReceiveIDType(ownerID), msg)
+	if err != nil {
+		return nil, err
+	}
+	// 钉钉主动欢迎消息发给扫码人的 staffId，不能把它当作群 conversationId。
+	req.Target.Kind = notify.TargetUser
+	return req, nil
 }
 
 func firstNonEmptyString(values ...string) string {

@@ -75,7 +75,8 @@ type Engine struct {
 	// callbackAuth 卡片按钮回调的签名验签器（Phase 3）。Start 时初始化。
 	callbackAuth *CallbackAuth
 
-	started bool
+	started             bool
+	onPlatformConnected func(context.Context, *credential.BotConfig)
 }
 
 // platformState 记录一个平台的监听状态。
@@ -91,6 +92,8 @@ type platformState struct {
 
 // Config 是构造 Engine 的参数。
 type Config struct {
+	// OnPlatformConnected 在平台的长连接握手成功后调用，重连成功也会触发。
+	OnPlatformConnected          func(context.Context, *credential.BotConfig)
 	Platforms                    []string // 只监听这些平台；空 = 所有已配置且 Enabled 的 bot
 	SessionIdleTimeoutSeconds    int      // 会话空闲超时秒数（默认 1800）
 	ReplyQuote                   bool     // bot 回复时是否引用用户消息（默认 true）
@@ -137,6 +140,7 @@ func New(cfg Config) *Engine {
 	reviewPolicy := normalizeReviewPolicy(cfg.ReviewPolicy)
 	riskScore := normalizeAIReviewRiskControlScore(cfg.AIReviewRiskControlScore)
 	return &Engine{
+		onPlatformConnected:          cfg.OnPlatformConnected,
 		sessions:                     map[string]*imSession{},
 		platforms:                    map[string]*platformState{},
 		stateWatchers:                map[int]chan *ypb.IMControlStateEvent{},
@@ -269,7 +273,7 @@ func (e *Engine) Start() error {
 		}
 		if err := e.startReceive(platform, bot); err != nil {
 			log.Errorf("im engine: start receive for %s failed: %v", platform, err)
-			e.setPlatformState(string(platform), false, err.Error())
+			e.setPlatformState(e.ctx, string(platform), false, err.Error())
 			continue
 		}
 		started++
@@ -306,7 +310,7 @@ func (e *Engine) startReceive(platform notify.PlatformType, bot *credential.BotC
 	client := notify.NewClient(notify.WithRegistry(reg), notify.WithSendConfig(sendCfg))
 
 	ctx, cancel := context.WithCancel(e.ctx)
-	e.setPlatformState(string(platform), false, "connecting")
+	e.setPlatformState(ctx, string(platform), false, "connecting")
 	e.setPlatformCancel(string(platform), cancel)
 
 	go func() {
@@ -314,32 +318,42 @@ func (e *Engine) startReceive(platform notify.PlatformType, bot *credential.BotC
 		err := client.Stream(ctx, &notify.Request{
 			Platform: notify.Platform(platform),
 			Action:   notify.ActionEventsReceive,
+			Options:  notify.Options{"owner_id": bot.OwnerID},
 		}, func(ev notify.Event) {
+			if ctx.Err() != nil {
+				return
+			}
 			eventPlatform := string(ev.Platform)
 			if eventPlatform == "" {
 				eventPlatform = string(platform)
 			}
 			switch ev.Type {
 			case notify.EventConnected:
-				e.setPlatformState(eventPlatform, true, "connected")
+				e.setPlatformState(ctx, eventPlatform, true, "connected")
+				if e.onPlatformConnected != nil {
+					e.onPlatformConnected(ctx, bot)
+				}
 				return
 			case notify.EventError:
 				message := "reconnecting"
 				if ev.Err != nil {
 					message = fmt.Sprintf("reconnecting: %v", ev.Err)
 				}
-				e.setPlatformState(eventPlatform, false, message)
+				e.setPlatformState(ctx, eventPlatform, false, message)
 				return
 			}
 			if ev.Message != nil {
 				e.handleMessage(ev.Message)
 			}
 		})
+		if ctx.Err() != nil {
+			return
+		}
 		if err != nil && err != context.Canceled {
 			log.Warnf("im engine: %s receive loop exited: %v", platform, err)
-			e.setPlatformState(string(platform), false, fmt.Sprintf("disconnected: %v", err))
+			e.setPlatformState(ctx, string(platform), false, fmt.Sprintf("disconnected: %v", err))
 		} else {
-			e.setPlatformState(string(platform), false, "stopped")
+			e.setPlatformState(ctx, string(platform), false, "stopped")
 		}
 	}()
 	return nil
@@ -850,7 +864,7 @@ func (e *Engine) RestartPlatform(platform string) error {
 	if bot == nil || !bot.Enabled {
 		// bot 被删除或禁用，只停止不重启
 		log.Infof("im engine: platform %s stopped (bot removed or disabled)", platform)
-		e.setPlatformState(platform, false, "bot removed or disabled")
+		e.setPlatformState(e.ctx, platform, false, "bot removed or disabled")
 		return nil
 	}
 	if !isPlatformReceivable(p) {
@@ -1063,9 +1077,13 @@ func (e *Engine) platformAllowed(platform string) bool {
 	return false
 }
 
-func (e *Engine) setPlatformState(platform string, connected bool, message string) {
+func (e *Engine) setPlatformState(ctx context.Context, platform string, connected bool, message string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	// 旧连接退出时可能已有新连接，不能让迟到的事件覆盖新状态。
+	if ctx.Err() != nil {
+		return
+	}
 	ps, ok := e.platforms[platform]
 	if !ok {
 		ps = &platformState{platform: platform, configured: true, enabled: true}

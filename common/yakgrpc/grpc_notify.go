@@ -79,16 +79,28 @@ func (s *Server) SaveIMBot(ctx context.Context, req *ypb.SaveIMBotRequest) (*ypb
 	}
 	bot := pbToBot(req.GetBot())
 	bot.ClearOwnerID = req.GetClearOwnerId()
+	imEngineMu.Lock()
+	defer imEngineMu.Unlock()
+	previous, err := credential.GetBotConfig(bot.Platform)
+	if err != nil {
+		return nil, err
+	}
 	saved, err := credential.SaveBotConfig(bot)
 	if err != nil {
 		return nil, err
 	}
-	// 凭证变更后，如果 IM Engine 在运行，自动刷新该平台的监听（用新凭证重建长连接）
-	s.tryRestartIMPlatform(saved.Platform)
-	if saved.OwnerID != "" {
-		s.scheduleIMOnboardingWelcome(saved)
-	} else {
-		clearPendingIMOnboardingWelcome(saved.Platform)
+	// 权限等设置由消息处理时读取，无须断开长连接或重复欢迎。
+	if previous == nil || previous.Enabled != saved.Enabled || previous.AppID != saved.AppID ||
+		previous.AppSecret != saved.AppSecret || previous.RobotSecret != saved.RobotSecret ||
+		previous.BaseURL != saved.BaseURL || previous.OwnerID != saved.OwnerID {
+		delete(s.pendingIMWelcomes, saved.Platform)
+		if saved.Enabled && saved.OwnerID != "" {
+			if s.pendingIMWelcomes == nil {
+				s.pendingIMWelcomes = make(map[string]imWelcomeTarget)
+			}
+			s.pendingIMWelcomes[saved.Platform] = imWelcomeTarget{appID: saved.AppID, ownerID: saved.OwnerID}
+		}
+		s.restartIMPlatformLocked(saved.Platform)
 	}
 	return &ypb.SaveIMBotResponse{Bot: botToPB(saved)}, nil
 }
@@ -111,12 +123,14 @@ func (s *Server) DeleteIMBot(ctx context.Context, req *ypb.DeleteIMBotRequest) (
 	if req == nil || req.GetPlatform() == "" {
 		return nil, fmt.Errorf("platform is required")
 	}
+	imEngineMu.Lock()
+	defer imEngineMu.Unlock()
 	if err := credential.DeleteBotConfig(req.GetPlatform()); err != nil {
 		return nil, err
 	}
-	clearPendingIMOnboardingWelcome(req.GetPlatform())
+	delete(s.pendingIMWelcomes, req.GetPlatform())
 	// bot 删除后，如果 IM Engine 在运行，停止该平台的监听
-	s.tryRestartIMPlatform(req.GetPlatform())
+	s.restartIMPlatformLocked(req.GetPlatform())
 	return &ypb.DeleteIMBotResponse{}, nil
 }
 

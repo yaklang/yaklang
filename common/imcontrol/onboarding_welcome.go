@@ -17,6 +17,13 @@ func (e *Engine) BuildOnboardingWelcomeCardForMessage(platform notify.PlatformTy
 }
 
 func (e *Engine) buildOnboardingWelcomeCard(platform notify.PlatformType, ownerID string, inbound *notify.InboundMessage, includeActions bool) *notify.Card {
+	// 钉钉已在授权时单独发送进度提示。连接后只发一次简短确认，
+	// 不在手机通知里展示所有者 ID 和配置详情。首次私聊补绑也使用相同文案。
+	if platform == notify.PlatformDingTalk {
+		const title = "Yak Agent 已连接"
+		const text = title + "\n\n现在可以发消息了。发送 /status 查看状态，发送 /help 查看帮助。"
+		return &notify.Card{Title: title, Content: text, Markdown: text}
+	}
 	ownerID = strings.TrimSpace(ownerID)
 	msg := &notify.InboundMessage{
 		Platform: platform,

@@ -71,6 +71,9 @@ func (c *Client) Start(ctx context.Context, handler func(*notify.InboundMessage)
 			return err
 		}
 		err := c.runLCOnce(ctx, cfg, handler)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err == nil {
 			err = errors.New("connection closed; reconnecting")
 		}
@@ -107,14 +110,14 @@ func (c *Client) fetchWSEndpoint(ctx context.Context, cfg *notify.SendConfig) (w
 	url := c.base() + "/callback/ws/endpoint"
 	headers := jsonHeaders()
 	headers["locale"] = "zh"
+	opts := append(buildHTTPOpts(cfg.Proxy, cfg.Timeout), lowhttp.WithContext(ctx), lowhttp.WithSaveHTTPFlow(false))
 	result, rerr := httpclient.Do("POST", url, headers, nil,
-		map[string]string{"AppID": cfg.AppID, "AppSecret": cfg.AppSecret},
-		buildHTTPOpts(cfg.Proxy, cfg.Timeout)...)
+		map[string]string{"AppID": cfg.AppID, "AppSecret": cfg.AppSecret}, opts...)
 	if rerr != nil {
 		return "", 0, rerr
 	}
 	if result.StatusCode != 200 {
-		return "", 0, fmt.Errorf("ws endpoint status %d: %s", result.StatusCode, string(result.Body))
+		return "", 0, fmt.Errorf("ws endpoint status %d", result.StatusCode)
 	}
 	var resp EndpointResp
 	if err := json.Unmarshal(result.Body, &resp); err != nil {

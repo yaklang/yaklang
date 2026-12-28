@@ -1,6 +1,7 @@
 package imcontrol
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 	"time"
@@ -8,6 +9,18 @@ import (
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/notify"
 )
+
+func TestPlatformStateIgnoresReplacedConnection(t *testing.T) {
+	engine := New(Config{})
+	old, cancel := context.WithCancel(context.Background())
+	cancel()
+	engine.setPlatformState(context.Background(), "dingtalk", true, "connected")
+	engine.setPlatformState(old, "dingtalk", false, "stopped")
+	platforms := engine.State().GetPlatforms()
+	if len(platforms) != 1 || !platforms[0].GetConnected() {
+		t.Fatalf("stale event overwrote connection state: %v", platforms)
+	}
+}
 
 func setupIMEngineTestDB(t *testing.T) {
 	t.Helper()

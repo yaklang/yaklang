@@ -14,7 +14,11 @@ import (
 // imEngineMu 保护 Server.imEngine 的并发访问。
 var imEngineMu sync.Mutex
 var imEngineLifecycleCh = make(chan struct{})
-var pendingIMOnboardingWelcomes = map[string]*credential.BotConfig{}
+
+// 等待握手时只记录目标，凭证使用实际建立连接的那份配置。
+type imWelcomeTarget struct {
+	appID, ownerID string
+}
 
 func signalIMEngineLifecycleLocked() {
 	close(imEngineLifecycleCh)
@@ -43,6 +47,7 @@ func (s *Server) StartIMControl(ctx context.Context, req *ypb.StartIMControlRequ
 	}
 
 	cfg := imcontrol.Config{
+		OnPlatformConnected:       s.onIMPlatformConnected,
 		Platforms:                 req.GetPlatforms(),
 		SessionIdleTimeoutSeconds: int(req.GetSessionIdleTimeoutSeconds()),
 		ReplyQuote:                req.GetReplyQuote(),       // 默认 false；grpc 层在 proto 默认值下取 false
@@ -64,11 +69,7 @@ func (s *Server) StartIMControl(ctx context.Context, req *ypb.StartIMControlRequ
 		}, nil
 	}
 	s.imEngine = engine
-	pendingWelcomes := drainPendingIMOnboardingWelcomesLocked()
 	signalIMEngineLifecycleLocked()
-	for _, bot := range pendingWelcomes {
-		sendIMOnboardingWelcomeAsync(engine, bot)
-	}
 
 	return &ypb.StartIMControlResponse{
 		Started: true,
@@ -97,59 +98,24 @@ func (s *Server) StopIMControl(ctx context.Context, req *ypb.StopIMControlReques
 	}, nil
 }
 
-func cloneIMBotConfig(bot *credential.BotConfig) *credential.BotConfig {
-	if bot == nil {
-		return nil
-	}
-	cloned := *bot
-	return &cloned
-}
-
-func drainPendingIMOnboardingWelcomesLocked() []*credential.BotConfig {
-	if len(pendingIMOnboardingWelcomes) == 0 {
-		return nil
-	}
-	out := make([]*credential.BotConfig, 0, len(pendingIMOnboardingWelcomes))
-	for platform, bot := range pendingIMOnboardingWelcomes {
-		out = append(out, cloneIMBotConfig(bot))
-		delete(pendingIMOnboardingWelcomes, platform)
-	}
-	return out
-}
-
-func sendIMOnboardingWelcomeAsync(engine *imcontrol.Engine, bot *credential.BotConfig) {
-	if engine == nil || bot == nil {
-		return
-	}
-	go func() {
-		if err := engine.SendOnboardingWelcome(bot); err != nil {
-			log.Warnf("im onboarding: send owner welcome failed for %s/%s: %v", bot.Platform, bot.OwnerID, err)
-		}
-	}()
-}
-
-func (s *Server) scheduleIMOnboardingWelcome(bot *credential.BotConfig) {
-	if bot == nil || bot.OwnerID == "" || !bot.Enabled {
-		return
-	}
+// onIMPlatformConnected 只在本次绑定首次握手成功后发送一次欢迎消息。
+// 引擎重启、旧连接晚到的回调和自动重连都不应触发重复发送。
+func (s *Server) onIMPlatformConnected(ctx context.Context, bot *credential.BotConfig) {
 	imEngineMu.Lock()
 	engine := s.imEngine
-	if engine == nil {
-		pendingIMOnboardingWelcomes[bot.Platform] = cloneIMBotConfig(bot)
+	target, pending := s.pendingIMWelcomes[bot.Platform]
+	if ctx.Err() != nil || engine == nil || !pending || target.appID != bot.AppID || target.ownerID != bot.OwnerID {
 		imEngineMu.Unlock()
 		return
 	}
+	delete(s.pendingIMWelcomes, bot.Platform)
 	imEngineMu.Unlock()
-	sendIMOnboardingWelcomeAsync(engine, cloneIMBotConfig(bot))
-}
 
-func clearPendingIMOnboardingWelcome(platform string) {
-	if platform == "" {
-		return
-	}
-	imEngineMu.Lock()
-	delete(pendingIMOnboardingWelcomes, platform)
-	imEngineMu.Unlock()
+	go func() {
+		if err := engine.SendOnboardingWelcome(bot); err != nil {
+			log.Warnf("im onboarding: send owner welcome failed for %s: %v", bot.Platform, err)
+		}
+	}()
 }
 
 // SubscribeIMControlState 订阅 IM 远程控制引擎运行状态。
@@ -246,21 +212,11 @@ func buildIMRuntimePlatformConfigs(configs []*ypb.IMControlRuntimeConfig) map[st
 	return out
 }
 
-// tryRestartIMPlatform 在 bot 凭证变更（保存/删除）后，如果 IM Engine 在运行，
-// 自动用最新凭证重启该平台的监听。失败只记日志，不影响凭证保存操作本身。
-func (s *Server) tryRestartIMPlatform(platform string) {
-	if platform == "" {
-		return
-	}
-	imEngineMu.Lock()
-	engine := s.imEngine
-	imEngineMu.Unlock()
-	if engine == nil {
-		return // IM Engine 未运行，无需刷新
-	}
-	go func() {
-		if err := engine.RestartPlatform(platform); err != nil {
+// 调用方持有 imEngineMu。RestartPlatform 只同步刷新配置，网络连接在后台建立。
+func (s *Server) restartIMPlatformLocked(platform string) {
+	if s.imEngine != nil {
+		if err := s.imEngine.RestartPlatform(platform); err != nil {
 			log.Warnf("auto-restart IM platform %s failed: %v", platform, err)
 		}
-	}()
+	}
 }
