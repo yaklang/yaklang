@@ -12,6 +12,9 @@ func (v *fortranVisitor) text(n *antlr4ast.Node) string {
 	if n == nil {
 		return ""
 	}
+	if isFortranIdentifier(n, v.lang) {
+		return strings.ToLower(n.Text(v.src))
+	}
 	return n.Text(v.src)
 }
 
@@ -47,10 +50,12 @@ func (v *fortranVisitor) visitRoot() {
 			name := v.procName(n)
 			if name != "" {
 				if _, ok := v.funcs[n]; !ok {
-					fn := v.NewFunc(name)
-					v.funcs[n] = fn
-					v.AssignVariable(v.CreateVariable(name), fn)
-					v.GetProgram().SetExportValue(name, fn)
+					antlr4ast.WithRange(v.FunctionBuilder, n, func() {
+						fn := v.NewFunc(name)
+						v.funcs[n] = fn
+						v.AssignVariable(v.CreateVariable(name), fn)
+						v.GetProgram().SetExportValue(name, fn)
+					})
 				}
 			}
 		}
@@ -88,7 +93,7 @@ func (v *fortranVisitor) procName(n *antlr4ast.Node) string {
 }
 
 func (v *fortranVisitor) visitStmt(n *antlr4ast.Node) {
-	if n == nil || v.IsStop() {
+	if n == nil || v.IsStop() || v.IsBlockFinish() {
 		return
 	}
 	antlr4ast.WithRange(v.FunctionBuilder, n, func() {
@@ -109,7 +114,7 @@ func (v *fortranVisitor) visitStmtInner(n *antlr4ast.Node) {
 		}
 	case "subroutine", "function":
 		v.fillProcedure(n)
-	case "variable_declaration", "use_statement", "implicit_statement", "import_statement",
+	case "other_statement", "unmatched_end", "variable_declaration", "use_statement", "implicit_statement", "import_statement",
 		"interface", "derived_type_definition", "module_procedure", "comment":
 		// Declarations are handled lazily by reads/assignments.
 	case "assignment_statement":
@@ -135,7 +140,10 @@ func (v *fortranVisitor) visitStmtInner(n *antlr4ast.Node) {
 	case "do_loop":
 		v.visitDoLoop(n)
 	case "return_statement":
-		v.EmitReturn(nil)
+		// A return in a source fragment must not terminate the project builder.
+		if v.Function != v.root {
+			v.EmitReturn(nil)
+		}
 	case "call_statement":
 		v.evalSubroutineCall(n)
 	default:
@@ -216,12 +224,15 @@ func (v *fortranVisitor) fillProcedure(n *antlr4ast.Node) {
 		}
 		v.visitStmt(c)
 	}
-	if resultName != "" {
-		v.EmitReturn([]ssa.Value{v.readVar(resultName)})
-	} else if n.Type(v.lang) == "function" {
-		v.EmitReturn([]ssa.Value{v.EmitConstInstNil()})
-	} else {
-		v.EmitReturn(nil)
+	if !v.IsBlockFinish() {
+		if n.Type(v.lang) == "function" {
+			if resultName == "" {
+				resultName = v.procName(n)
+			}
+			v.EmitReturn([]ssa.Value{v.readVar(resultName)})
+		} else {
+			v.EmitReturn(nil)
+		}
 	}
 	v.Finish()
 	v.FunctionBuilder = v.PopFunction()
@@ -438,7 +449,7 @@ func (v *fortranVisitor) argList(n *antlr4ast.Node) []ssa.Value {
 			args = append(args, v.argList(c)...)
 			continue
 		}
-		if c.Type(v.lang) == "comment" || c.Type(v.lang) == "comma" {
+		if c.Type(v.lang) == "ident" { // keyword, not the argument value
 			continue
 		}
 		args = append(args, v.eval(c))

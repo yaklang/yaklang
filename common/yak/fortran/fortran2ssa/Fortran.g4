@@ -3,54 +3,29 @@ grammar Fortran;
 options { caseInsensitive = true; }
 
 translation_unit
-    : NL* (program NL* | module NL* | subroutine NL* | function NL* | statement NL*)* EOF
+    : (NL | program NL | module NL | subroutine NL | function NL | statement NL | unmatched_end NL)* EOF
     ;
 
-fallback_file
-    : NL* (~EOF)* EOF
-    ;
-
-anyLine
-    : ~(NL | EOF)+ NL?
-    ;
-
-unknownLine
-    : ~(END | ENDPROGRAM | ENDMODULE | ENDSUBROUTINE | ENDFUNCTION | ENDIF | ENDDO | NL | EOF)
-      (~(NL | EOF))*
-      (NL | EOF)?
+// Each alternative consumes exactly one terminating newline. Keep directives,
+// extensions and fragments local rather than discarding an entire source file.
+unmatched_end
+    : (END | ENDPROGRAM | ENDMODULE | ENDSUBROUTINE | ENDFUNCTION) ~NL*
     ;
 
 program
-    : program_statement NL*
-      ( statement NL*
-      | subroutine NL*
-      | function NL*
-      | module NL*
-      | contains_statement NL*
-      )*
-      end_program_statement? NL*
+    : program_statement NL (NL | subroutine NL | function NL | statement NL)* end_program_statement
     ;
 
 module
-    : module_statement NL*
-      ( statement NL*
-      | subroutine NL*
-      | function NL*
-      | contains_statement NL*
-      )*
-      end_module_statement? NL*
+    : module_statement NL (NL | subroutine NL | function NL | statement NL)* end_module_statement
     ;
 
 subroutine
-    : subroutine_statement NL*
-      ( statement NL* )*
-      end_subroutine_statement? NL*
+    : subroutine_statement NL (NL | statement NL)* end_subroutine_statement
     ;
 
 function
-    : function_statement NL*
-      ( statement NL* )*
-      end_function_statement? NL*
+    : function_statement NL (NL | statement NL)* end_function_statement
     ;
 
 program_statement
@@ -83,23 +58,19 @@ function_result
     ;
 
 end_program_statement
-    : END PROGRAM ident? | ENDPROGRAM ident?
+    : END (PROGRAM ident?)? | ENDPROGRAM ident?
     ;
 
 end_module_statement
-    : END MODULE ident? | ENDMODULE ident?
+    : END (MODULE ident?)? | ENDMODULE ident?
     ;
 
 end_subroutine_statement
-    : END SUBROUTINE ident? | ENDSUBROUTINE ident?
+    : END (SUBROUTINE ident?)? | ENDSUBROUTINE ident?
     ;
 
 end_function_statement
-    : END FUNCTION ident? | ENDFUNCTION ident?
-    ;
-
-contains_statement
-    : CONTAINS
+    : END (FUNCTION ident?)? | ENDFUNCTION ident?
     ;
 
 statement
@@ -110,16 +81,19 @@ statement
     | READ '(' control_list ')' output_item_list? #read_statement
     | CALL sub_name=ident arguments=argument_list? #call_statement
     | RETURN #return_statement
+    | CONTAINS #contains_statement
     | USE (~NL)* #use_statement
     | IMPLICIT (~NL)* #implicit_statement
     | (INTEGER | REAL | LOGICAL | CHARACTER | DOUBLE | TYPE | CLASS | PROCEDURE) (~NL)* #variable_declaration
-    | IF '(' condition=expression ')' THEN NL*
-      (statement NL*)*
+    | IF '(' condition=expression ')' THEN NL
+      (NL | statement NL)*
       elseif_clause*
       else_clause?
       end_if_statement #if_statement
     | IF '(' condition=expression ')' statement #if_statement
-    | do_statement NL* (statement NL*)* end_do_loop_statement #do_loop
+    | do_statement NL (NL | statement NL)* end_do_loop_statement #do_loop
+    | END (TYPE | ID) ~NL* #other_statement
+    | ~(END | ENDPROGRAM | ENDMODULE | ENDSUBROUTINE | ENDFUNCTION | NL) ~NL* #other_statement
     ;
 
 do_statement
@@ -141,13 +115,13 @@ end_do_loop_statement
     ;
 
 elseif_clause
-    : ELSEIF '(' condition=expression ')' THEN NL*
-      (statement NL*)*
+    : (ELSEIF | ELSE IF) '(' condition=expression ')' THEN NL
+      (NL | statement NL)*
     ;
 
 else_clause
-    : ELSE NL*
-      (statement NL*)*
+    : ELSE NL
+      (NL | statement NL)*
     ;
 
 end_if_statement
@@ -189,7 +163,7 @@ parenthesized_expression
     ;
 
 argument_list
-    : '(' (expression (',' expression)*)? ')'
+    : '(' ((ident '=')? expression (',' (ident '=')? expression)*)? ')'
     ;
 
 ident
@@ -248,16 +222,17 @@ RESULT: 'result';
 RECURSIVE: 'recursive';
 PURE: 'pure';
 ELEMENTAL: 'elemental';
-REAL_LITERAL: ([0-9]+ '.' [0-9]* | '.' [0-9]+) ([eEdD] [+-]? [0-9]+)? ('_' [A-Za-z0-9]+)?
-            | [0-9]+ [eEdD] [+-]? [0-9]+ ('_' [A-Za-z0-9]+)?;
-INT_LITERAL: [0-9]+ ('_' [A-Za-z0-9]+)?;
-STRING_LITERAL: '\'' ('\'\'' | ~'\'')* '\''
-              | '"' ('""' | ~'"')* '"';
-ID: [A-Za-z_] [A-Za-z0-9_]*;
+REAL_LITERAL: ([0-9]+ '.' [0-9]* | '.' [0-9]+) ([ed] [+-]? [0-9]+)? ('_' [a-z0-9]+)?
+            | [0-9]+ [ed] [+-]? [0-9]+ ('_' [a-z0-9]+)?;
+INT_LITERAL: [0-9]+ ('_' [a-z0-9]+)?;
+fragment STRING_CONT: '&' [ \t]* '\r'? '\n' [ \t]* '&';
+STRING_LITERAL: '\'' ('\'\'' | STRING_CONT | ~['\r\n])* '\''
+              | '"' ('""' | STRING_CONT | ~["\r\n])* '"';
+ID: [a-z_] [a-z0-9_]*;
 COMMENT: '!' ~[\r\n]* -> skip;
 WS: [ \t\u000C]+ -> skip;
 NL: '\r'? '\n';
 SEMI: ';' -> type(NL);
-LINE_CONT: '&' [ \t]* ([eE]? '!' ~[\r\n]*)? '\r'? '\n' -> skip;
+LINE_CONT: '&' [ \t]* ('!' ~[\r\n]*)? '\r'? '\n' -> skip;
 LEAD_CONT: '&' [ \t]* -> skip;
-OTHER: . -> skip;
+OTHER: .;
