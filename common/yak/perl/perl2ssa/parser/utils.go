@@ -10,6 +10,10 @@ func (p *PerlParser) SetInterpreter(atn *antlr.ATN, decisionToDFA []*antlr.DFA, 
 	p.Interpreter = antlr.NewParserATNSimulator(p, atn, decisionToDFA, predictionContextCache)
 }
 
+// Let the full-context parser disambiguate brace and list expressions before
+// invoking token insertion/deletion. Statement recovery is part of the grammar.
+func (*PerlParser) SupportsFastLL() bool { return true }
+
 func (p *PerlParser) ReleaseParseState() {
 	p.SetTokenStream(nil)
 	p.SetError(nil)

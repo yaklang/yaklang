@@ -32,7 +32,8 @@ var PerlParserStaticData struct {
 func perlParserInit() {
 	staticData := &PerlParserStaticData
 	staticData.LiteralNames = []string{
-		"", "'return'", "'sub'", "'my'", "'our'", "'local'", "'state'", "'if'",
+		"", "", "'use'", "'package'", "'require'", "'no'", "'++'", "'--'", "'=>'",
+		"'return'", "'sub'", "'my'", "'our'", "'local'", "'state'", "'if'",
 		"'elsif'", "'else'", "'unless'", "'while'", "'until'", "'for'", "'foreach'",
 		"'last'", "'next'", "'redo'", "'and'", "'or'", "'not'", "'eq'", "'ne'",
 		"'lt'", "'le'", "'gt'", "'ge'", "'x'", "", "", "", "", "", "", "", "",
@@ -42,7 +43,8 @@ func perlParserInit() {
 		"'?'", "':'", "';'", "','", "'('", "')'", "'['", "']'", "'{'", "'}'",
 	}
 	staticData.SymbolicNames = []string{
-		"", "RETURN", "SUB", "MY", "OUR", "LOCAL", "STATE", "IF", "ELSIF", "ELSE",
+		"", "OUTPUT", "USE", "PACKAGE", "REQUIRE", "NO", "INC", "DEC", "FAT_ARROW",
+		"RETURN", "SUB", "MY", "OUR", "LOCAL", "STATE", "IF", "ELSIF", "ELSE",
 		"UNLESS", "WHILE", "UNTIL", "FOR", "FOREACH", "LAST", "NEXT", "REDO",
 		"AND", "OR", "NOT", "EQ_STR", "NE_STR", "LT_STR", "LE_STR", "GT_STR",
 		"GE_STR", "OPWORD_X", "SCALAR", "ARRAY_VAR", "HASH_VAR", "DQ_STRING",
@@ -54,162 +56,192 @@ func perlParserInit() {
 		"RBRACE", "COMMENT", "WS", "ANY",
 	}
 	staticData.RuleNames = []string{
-		"source_file", "fallback_file", "statement", "expression_statement",
-		"subroutine_declaration_statement", "block_stmt", "conditional_statement",
-		"elsif_clause", "else_clause", "loop_statement", "cstyle_for_statement",
-		"for_statement", "decl_var", "bareword_ref", "list_expression", "expression",
+		"source_file", "statement", "other_statement", "import_statement", "postfix_conditional_statement",
+		"expression_statement", "subroutine_declaration_statement", "block_stmt",
+		"conditional_statement", "elsif_clause", "else_clause", "loop_statement",
+		"cstyle_for_statement", "for_statement", "decl_var", "bareword_ref",
+		"output_command", "list_expression", "expression",
 	}
 	staticData.PredictionContextCache = antlr.NewPredictionContextCache()
 	staticData.serializedATN = []int32{
-		4, 1, 76, 312, 2, 0, 7, 0, 2, 1, 7, 1, 2, 2, 7, 2, 2, 3, 7, 3, 2, 4, 7,
+		4, 1, 84, 366, 2, 0, 7, 0, 2, 1, 7, 1, 2, 2, 7, 2, 2, 3, 7, 3, 2, 4, 7,
 		4, 2, 5, 7, 5, 2, 6, 7, 6, 2, 7, 7, 7, 2, 8, 7, 8, 2, 9, 7, 9, 2, 10, 7,
 		10, 2, 11, 7, 11, 2, 12, 7, 12, 2, 13, 7, 13, 2, 14, 7, 14, 2, 15, 7, 15,
-		1, 0, 5, 0, 34, 8, 0, 10, 0, 12, 0, 37, 9, 0, 1, 0, 1, 0, 1, 1, 5, 1, 42,
-		8, 1, 10, 1, 12, 1, 45, 9, 1, 1, 1, 1, 1, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2,
-		1, 2, 1, 2, 1, 2, 3, 2, 57, 8, 2, 1, 3, 1, 3, 1, 3, 1, 4, 1, 4, 1, 4, 1,
-		4, 1, 5, 1, 5, 5, 5, 68, 8, 5, 10, 5, 12, 5, 71, 9, 5, 1, 5, 1, 5, 1, 6,
-		1, 6, 1, 6, 1, 6, 1, 6, 1, 6, 5, 6, 81, 8, 6, 10, 6, 12, 6, 84, 9, 6, 1,
-		6, 3, 6, 87, 8, 6, 1, 7, 1, 7, 1, 7, 1, 7, 1, 7, 1, 7, 1, 8, 1, 8, 1, 8,
-		1, 9, 1, 9, 1, 9, 1, 9, 1, 9, 1, 9, 1, 9, 1, 9, 1, 9, 1, 9, 1, 9, 1, 9,
-		3, 9, 110, 8, 9, 1, 10, 1, 10, 1, 10, 3, 10, 115, 8, 10, 1, 10, 1, 10,
-		3, 10, 119, 8, 10, 1, 10, 1, 10, 3, 10, 123, 8, 10, 1, 10, 1, 10, 1, 10,
-		1, 11, 1, 11, 3, 11, 130, 8, 11, 1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 1,
-		11, 1, 12, 1, 12, 1, 12, 1, 12, 1, 12, 1, 12, 1, 12, 5, 12, 145, 8, 12,
-		10, 12, 12, 12, 148, 9, 12, 3, 12, 150, 8, 12, 1, 12, 3, 12, 153, 8, 12,
-		1, 13, 1, 13, 1, 14, 1, 14, 1, 14, 5, 14, 160, 8, 14, 10, 14, 12, 14, 163,
-		9, 14, 1, 15, 1, 15, 1, 15, 1, 15, 3, 15, 169, 8, 15, 1, 15, 1, 15, 3,
-		15, 173, 8, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 3, 15,
-		182, 8, 15, 1, 15, 1, 15, 1, 15, 3, 15, 187, 8, 15, 1, 15, 1, 15, 1, 15,
-		1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 5, 15, 198, 8, 15, 10, 15, 12,
-		15, 201, 9, 15, 1, 15, 1, 15, 1, 15, 1, 15, 5, 15, 207, 8, 15, 10, 15,
-		12, 15, 210, 9, 15, 1, 15, 1, 15, 1, 15, 1, 15, 5, 15, 216, 8, 15, 10,
-		15, 12, 15, 219, 9, 15, 1, 15, 1, 15, 1, 15, 1, 15, 5, 15, 225, 8, 15,
-		10, 15, 12, 15, 228, 9, 15, 1, 15, 1, 15, 3, 15, 232, 8, 15, 1, 15, 1,
-		15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 3, 15, 241, 8, 15, 1, 15, 1, 15,
-		1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1,
-		15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15,
-		1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1,
-		15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15,
-		1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 1,
-		15, 1, 15, 1, 15, 1, 15, 1, 15, 1, 15, 3, 15, 303, 8, 15, 1, 15, 1, 15,
-		5, 15, 307, 8, 15, 10, 15, 12, 15, 310, 9, 15, 1, 15, 0, 1, 30, 16, 0,
-		2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 0, 14, 0, 1, 1,
-		0, 13, 14, 2, 0, 54, 55, 59, 60, 1, 0, 15, 17, 1, 0, 31, 32, 1, 0, 56,
-		58, 2, 0, 51, 51, 54, 55, 1, 0, 47, 48, 2, 0, 40, 41, 52, 53, 1, 0, 23,
-		26, 3, 0, 21, 22, 38, 39, 42, 44, 1, 0, 61, 63, 2, 0, 18, 18, 45, 45, 2,
-		0, 19, 19, 46, 46, 362, 0, 35, 1, 0, 0, 0, 2, 43, 1, 0, 0, 0, 4, 56, 1,
-		0, 0, 0, 6, 58, 1, 0, 0, 0, 8, 61, 1, 0, 0, 0, 10, 65, 1, 0, 0, 0, 12,
-		74, 1, 0, 0, 0, 14, 88, 1, 0, 0, 0, 16, 94, 1, 0, 0, 0, 18, 109, 1, 0,
-		0, 0, 20, 111, 1, 0, 0, 0, 22, 127, 1, 0, 0, 0, 24, 152, 1, 0, 0, 0, 26,
-		154, 1, 0, 0, 0, 28, 156, 1, 0, 0, 0, 30, 240, 1, 0, 0, 0, 32, 34, 3, 4,
-		2, 0, 33, 32, 1, 0, 0, 0, 34, 37, 1, 0, 0, 0, 35, 33, 1, 0, 0, 0, 35, 36,
-		1, 0, 0, 0, 36, 38, 1, 0, 0, 0, 37, 35, 1, 0, 0, 0, 38, 39, 5, 0, 0, 1,
-		39, 1, 1, 0, 0, 0, 40, 42, 8, 0, 0, 0, 41, 40, 1, 0, 0, 0, 42, 45, 1, 0,
-		0, 0, 43, 41, 1, 0, 0, 0, 43, 44, 1, 0, 0, 0, 44, 46, 1, 0, 0, 0, 45, 43,
-		1, 0, 0, 0, 46, 47, 5, 0, 0, 1, 47, 3, 1, 0, 0, 0, 48, 57, 3, 6, 3, 0,
-		49, 57, 3, 8, 4, 0, 50, 57, 3, 12, 6, 0, 51, 57, 3, 18, 9, 0, 52, 57, 3,
-		20, 10, 0, 53, 57, 3, 22, 11, 0, 54, 57, 3, 10, 5, 0, 55, 57, 5, 66, 0,
-		0, 56, 48, 1, 0, 0, 0, 56, 49, 1, 0, 0, 0, 56, 50, 1, 0, 0, 0, 56, 51,
-		1, 0, 0, 0, 56, 52, 1, 0, 0, 0, 56, 53, 1, 0, 0, 0, 56, 54, 1, 0, 0, 0,
-		56, 55, 1, 0, 0, 0, 57, 5, 1, 0, 0, 0, 58, 59, 3, 30, 15, 0, 59, 60, 5,
-		66, 0, 0, 60, 7, 1, 0, 0, 0, 61, 62, 5, 2, 0, 0, 62, 63, 3, 26, 13, 0,
-		63, 64, 3, 10, 5, 0, 64, 9, 1, 0, 0, 0, 65, 69, 5, 72, 0, 0, 66, 68, 3,
-		4, 2, 0, 67, 66, 1, 0, 0, 0, 68, 71, 1, 0, 0, 0, 69, 67, 1, 0, 0, 0, 69,
-		70, 1, 0, 0, 0, 70, 72, 1, 0, 0, 0, 71, 69, 1, 0, 0, 0, 72, 73, 5, 73,
-		0, 0, 73, 11, 1, 0, 0, 0, 74, 75, 5, 7, 0, 0, 75, 76, 5, 68, 0, 0, 76,
-		77, 3, 30, 15, 0, 77, 78, 5, 69, 0, 0, 78, 82, 3, 10, 5, 0, 79, 81, 3,
-		14, 7, 0, 80, 79, 1, 0, 0, 0, 81, 84, 1, 0, 0, 0, 82, 80, 1, 0, 0, 0, 82,
-		83, 1, 0, 0, 0, 83, 86, 1, 0, 0, 0, 84, 82, 1, 0, 0, 0, 85, 87, 3, 16,
-		8, 0, 86, 85, 1, 0, 0, 0, 86, 87, 1, 0, 0, 0, 87, 13, 1, 0, 0, 0, 88, 89,
-		5, 8, 0, 0, 89, 90, 5, 68, 0, 0, 90, 91, 3, 30, 15, 0, 91, 92, 5, 69, 0,
-		0, 92, 93, 3, 10, 5, 0, 93, 15, 1, 0, 0, 0, 94, 95, 5, 9, 0, 0, 95, 96,
-		3, 10, 5, 0, 96, 17, 1, 0, 0, 0, 97, 98, 5, 11, 0, 0, 98, 99, 5, 68, 0,
-		0, 99, 100, 3, 30, 15, 0, 100, 101, 5, 69, 0, 0, 101, 102, 3, 10, 5, 0,
-		102, 110, 1, 0, 0, 0, 103, 104, 5, 12, 0, 0, 104, 105, 5, 68, 0, 0, 105,
-		106, 3, 30, 15, 0, 106, 107, 5, 69, 0, 0, 107, 108, 3, 10, 5, 0, 108, 110,
-		1, 0, 0, 0, 109, 97, 1, 0, 0, 0, 109, 103, 1, 0, 0, 0, 110, 19, 1, 0, 0,
-		0, 111, 112, 5, 13, 0, 0, 112, 114, 5, 68, 0, 0, 113, 115, 3, 30, 15, 0,
-		114, 113, 1, 0, 0, 0, 114, 115, 1, 0, 0, 0, 115, 116, 1, 0, 0, 0, 116,
-		118, 5, 66, 0, 0, 117, 119, 3, 30, 15, 0, 118, 117, 1, 0, 0, 0, 118, 119,
-		1, 0, 0, 0, 119, 120, 1, 0, 0, 0, 120, 122, 5, 66, 0, 0, 121, 123, 3, 30,
-		15, 0, 122, 121, 1, 0, 0, 0, 122, 123, 1, 0, 0, 0, 123, 124, 1, 0, 0, 0,
-		124, 125, 5, 69, 0, 0, 125, 126, 3, 10, 5, 0, 126, 21, 1, 0, 0, 0, 127,
-		129, 7, 1, 0, 0, 128, 130, 5, 3, 0, 0, 129, 128, 1, 0, 0, 0, 129, 130,
-		1, 0, 0, 0, 130, 131, 1, 0, 0, 0, 131, 132, 3, 24, 12, 0, 132, 133, 5,
-		68, 0, 0, 133, 134, 3, 30, 15, 0, 134, 135, 5, 69, 0, 0, 135, 136, 3, 10,
-		5, 0, 136, 23, 1, 0, 0, 0, 137, 153, 5, 28, 0, 0, 138, 153, 5, 29, 0, 0,
-		139, 153, 5, 30, 0, 0, 140, 149, 5, 68, 0, 0, 141, 146, 3, 24, 12, 0, 142,
-		143, 5, 67, 0, 0, 143, 145, 3, 24, 12, 0, 144, 142, 1, 0, 0, 0, 145, 148,
-		1, 0, 0, 0, 146, 144, 1, 0, 0, 0, 146, 147, 1, 0, 0, 0, 147, 150, 1, 0,
-		0, 0, 148, 146, 1, 0, 0, 0, 149, 141, 1, 0, 0, 0, 149, 150, 1, 0, 0, 0,
-		150, 151, 1, 0, 0, 0, 151, 153, 5, 69, 0, 0, 152, 137, 1, 0, 0, 0, 152,
-		138, 1, 0, 0, 0, 152, 139, 1, 0, 0, 0, 152, 140, 1, 0, 0, 0, 153, 25, 1,
-		0, 0, 0, 154, 155, 5, 34, 0, 0, 155, 27, 1, 0, 0, 0, 156, 161, 3, 30, 15,
-		0, 157, 158, 5, 67, 0, 0, 158, 160, 3, 30, 15, 0, 159, 157, 1, 0, 0, 0,
-		160, 163, 1, 0, 0, 0, 161, 159, 1, 0, 0, 0, 161, 162, 1, 0, 0, 0, 162,
-		29, 1, 0, 0, 0, 163, 161, 1, 0, 0, 0, 164, 165, 6, 15, -1, 0, 165, 166,
-		3, 26, 13, 0, 166, 168, 5, 68, 0, 0, 167, 169, 3, 28, 14, 0, 168, 167,
-		1, 0, 0, 0, 168, 169, 1, 0, 0, 0, 169, 170, 1, 0, 0, 0, 170, 172, 5, 69,
-		0, 0, 171, 173, 3, 10, 5, 0, 172, 171, 1, 0, 0, 0, 172, 173, 1, 0, 0, 0,
-		173, 241, 1, 0, 0, 0, 174, 175, 3, 26, 13, 0, 175, 176, 3, 30, 15, 34,
-		176, 241, 1, 0, 0, 0, 177, 178, 7, 2, 0, 0, 178, 241, 3, 30, 15, 29, 179,
-		181, 5, 72, 0, 0, 180, 182, 3, 28, 14, 0, 181, 180, 1, 0, 0, 0, 181, 182,
-		1, 0, 0, 0, 182, 183, 1, 0, 0, 0, 183, 241, 5, 73, 0, 0, 184, 186, 5, 70,
-		0, 0, 185, 187, 3, 28, 14, 0, 186, 185, 1, 0, 0, 0, 186, 187, 1, 0, 0,
-		0, 187, 188, 1, 0, 0, 0, 188, 241, 5, 71, 0, 0, 189, 190, 5, 68, 0, 0,
-		190, 191, 3, 30, 15, 0, 191, 192, 5, 69, 0, 0, 192, 241, 1, 0, 0, 0, 193,
-		194, 5, 3, 0, 0, 194, 199, 3, 24, 12, 0, 195, 196, 5, 67, 0, 0, 196, 198,
-		3, 24, 12, 0, 197, 195, 1, 0, 0, 0, 198, 201, 1, 0, 0, 0, 199, 197, 1,
-		0, 0, 0, 199, 200, 1, 0, 0, 0, 200, 241, 1, 0, 0, 0, 201, 199, 1, 0, 0,
-		0, 202, 203, 5, 4, 0, 0, 203, 208, 3, 24, 12, 0, 204, 205, 5, 67, 0, 0,
-		205, 207, 3, 24, 12, 0, 206, 204, 1, 0, 0, 0, 207, 210, 1, 0, 0, 0, 208,
-		206, 1, 0, 0, 0, 208, 209, 1, 0, 0, 0, 209, 241, 1, 0, 0, 0, 210, 208,
-		1, 0, 0, 0, 211, 212, 5, 5, 0, 0, 212, 217, 3, 24, 12, 0, 213, 214, 5,
-		67, 0, 0, 214, 216, 3, 24, 12, 0, 215, 213, 1, 0, 0, 0, 216, 219, 1, 0,
-		0, 0, 217, 215, 1, 0, 0, 0, 217, 218, 1, 0, 0, 0, 218, 241, 1, 0, 0, 0,
-		219, 217, 1, 0, 0, 0, 220, 221, 5, 6, 0, 0, 221, 226, 3, 24, 12, 0, 222,
-		223, 5, 67, 0, 0, 223, 225, 3, 24, 12, 0, 224, 222, 1, 0, 0, 0, 225, 228,
-		1, 0, 0, 0, 226, 224, 1, 0, 0, 0, 226, 227, 1, 0, 0, 0, 227, 241, 1, 0,
-		0, 0, 228, 226, 1, 0, 0, 0, 229, 231, 5, 1, 0, 0, 230, 232, 3, 30, 15,
-		0, 231, 230, 1, 0, 0, 0, 231, 232, 1, 0, 0, 0, 232, 241, 1, 0, 0, 0, 233,
-		241, 7, 3, 0, 0, 234, 241, 5, 28, 0, 0, 235, 241, 5, 29, 0, 0, 236, 241,
-		5, 30, 0, 0, 237, 241, 5, 33, 0, 0, 238, 241, 7, 4, 0, 0, 239, 241, 5,
-		34, 0, 0, 240, 164, 1, 0, 0, 0, 240, 174, 1, 0, 0, 0, 240, 177, 1, 0, 0,
-		0, 240, 179, 1, 0, 0, 0, 240, 184, 1, 0, 0, 0, 240, 189, 1, 0, 0, 0, 240,
-		193, 1, 0, 0, 0, 240, 202, 1, 0, 0, 0, 240, 211, 1, 0, 0, 0, 240, 220,
-		1, 0, 0, 0, 240, 229, 1, 0, 0, 0, 240, 233, 1, 0, 0, 0, 240, 234, 1, 0,
-		0, 0, 240, 235, 1, 0, 0, 0, 240, 236, 1, 0, 0, 0, 240, 237, 1, 0, 0, 0,
-		240, 238, 1, 0, 0, 0, 240, 239, 1, 0, 0, 0, 241, 308, 1, 0, 0, 0, 242,
-		243, 10, 30, 0, 0, 243, 244, 5, 36, 0, 0, 244, 307, 3, 30, 15, 30, 245,
-		246, 10, 28, 0, 0, 246, 247, 7, 5, 0, 0, 247, 307, 3, 30, 15, 29, 248,
-		249, 10, 27, 0, 0, 249, 250, 7, 6, 0, 0, 250, 307, 3, 30, 15, 28, 251,
-		252, 10, 26, 0, 0, 252, 253, 7, 7, 0, 0, 253, 307, 3, 30, 15, 27, 254,
-		255, 10, 25, 0, 0, 255, 256, 7, 8, 0, 0, 256, 307, 3, 30, 15, 26, 257,
-		258, 10, 24, 0, 0, 258, 259, 7, 9, 0, 0, 259, 307, 3, 30, 15, 25, 260,
-		261, 10, 23, 0, 0, 261, 262, 7, 10, 0, 0, 262, 307, 3, 30, 15, 24, 263,
-		264, 10, 22, 0, 0, 264, 265, 7, 11, 0, 0, 265, 307, 3, 30, 15, 23, 266,
-		267, 10, 21, 0, 0, 267, 268, 7, 12, 0, 0, 268, 307, 3, 30, 15, 22, 269,
-		270, 10, 20, 0, 0, 270, 271, 7, 13, 0, 0, 271, 307, 3, 30, 15, 21, 272,
-		273, 10, 19, 0, 0, 273, 274, 5, 50, 0, 0, 274, 307, 3, 30, 15, 20, 275,
-		276, 10, 18, 0, 0, 276, 277, 5, 64, 0, 0, 277, 278, 3, 30, 15, 0, 278,
-		279, 5, 65, 0, 0, 279, 280, 3, 30, 15, 19, 280, 307, 1, 0, 0, 0, 281, 282,
-		10, 17, 0, 0, 282, 283, 5, 37, 0, 0, 283, 307, 3, 30, 15, 17, 284, 285,
-		10, 16, 0, 0, 285, 286, 5, 35, 0, 0, 286, 307, 3, 30, 15, 17, 287, 288,
-		10, 33, 0, 0, 288, 289, 5, 70, 0, 0, 289, 290, 3, 30, 15, 0, 290, 291,
-		5, 71, 0, 0, 291, 307, 1, 0, 0, 0, 292, 293, 10, 32, 0, 0, 293, 294, 5,
-		72, 0, 0, 294, 295, 3, 30, 15, 0, 295, 296, 5, 73, 0, 0, 296, 307, 1, 0,
-		0, 0, 297, 298, 10, 31, 0, 0, 298, 299, 5, 49, 0, 0, 299, 300, 3, 26, 13,
-		0, 300, 302, 5, 68, 0, 0, 301, 303, 3, 28, 14, 0, 302, 301, 1, 0, 0, 0,
-		302, 303, 1, 0, 0, 0, 303, 304, 1, 0, 0, 0, 304, 305, 5, 69, 0, 0, 305,
-		307, 1, 0, 0, 0, 306, 242, 1, 0, 0, 0, 306, 245, 1, 0, 0, 0, 306, 248,
-		1, 0, 0, 0, 306, 251, 1, 0, 0, 0, 306, 254, 1, 0, 0, 0, 306, 257, 1, 0,
-		0, 0, 306, 260, 1, 0, 0, 0, 306, 263, 1, 0, 0, 0, 306, 266, 1, 0, 0, 0,
-		306, 269, 1, 0, 0, 0, 306, 272, 1, 0, 0, 0, 306, 275, 1, 0, 0, 0, 306,
-		281, 1, 0, 0, 0, 306, 284, 1, 0, 0, 0, 306, 287, 1, 0, 0, 0, 306, 292,
-		1, 0, 0, 0, 306, 297, 1, 0, 0, 0, 307, 310, 1, 0, 0, 0, 308, 306, 1, 0,
-		0, 0, 308, 309, 1, 0, 0, 0, 309, 31, 1, 0, 0, 0, 310, 308, 1, 0, 0, 0,
-		28, 35, 43, 56, 69, 82, 86, 109, 114, 118, 122, 129, 146, 149, 152, 161,
-		168, 172, 181, 186, 199, 208, 217, 226, 231, 240, 302, 306, 308,
+		2, 16, 7, 16, 2, 17, 7, 17, 2, 18, 7, 18, 1, 0, 1, 0, 5, 0, 41, 8, 0, 10,
+		0, 12, 0, 44, 9, 0, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+		1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 1, 59, 8, 1, 1, 2, 4, 2, 62, 8, 2, 11, 2,
+		12, 2, 63, 1, 3, 1, 3, 5, 3, 68, 8, 3, 10, 3, 12, 3, 71, 9, 3, 1, 3, 1,
+		3, 1, 4, 1, 4, 1, 4, 1, 4, 1, 4, 1, 5, 1, 5, 1, 5, 1, 6, 1, 6, 1, 6, 1,
+		6, 5, 6, 87, 8, 6, 10, 6, 12, 6, 90, 9, 6, 1, 6, 3, 6, 93, 8, 6, 1, 6,
+		1, 6, 1, 7, 1, 7, 5, 7, 99, 8, 7, 10, 7, 12, 7, 102, 9, 7, 1, 7, 1, 7,
+		1, 8, 1, 8, 1, 8, 1, 8, 1, 8, 1, 8, 5, 8, 112, 8, 8, 10, 8, 12, 8, 115,
+		9, 8, 1, 8, 3, 8, 118, 8, 8, 1, 9, 1, 9, 1, 9, 1, 9, 1, 9, 1, 9, 1, 10,
+		1, 10, 1, 10, 1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 1,
+		11, 1, 11, 1, 11, 1, 11, 3, 11, 141, 8, 11, 1, 12, 1, 12, 1, 12, 3, 12,
+		146, 8, 12, 1, 12, 1, 12, 3, 12, 150, 8, 12, 1, 12, 1, 12, 3, 12, 154,
+		8, 12, 1, 12, 1, 12, 1, 12, 1, 13, 1, 13, 3, 13, 161, 8, 13, 1, 13, 1,
+		13, 1, 13, 1, 13, 1, 13, 1, 13, 1, 14, 1, 14, 1, 14, 1, 14, 1, 14, 1, 14,
+		1, 14, 5, 14, 176, 8, 14, 10, 14, 12, 14, 179, 9, 14, 3, 14, 181, 8, 14,
+		1, 14, 3, 14, 184, 8, 14, 1, 15, 1, 15, 1, 15, 1, 15, 5, 15, 190, 8, 15,
+		10, 15, 12, 15, 193, 9, 15, 1, 15, 3, 15, 196, 8, 15, 1, 16, 1, 16, 1,
+		17, 1, 17, 1, 17, 5, 17, 203, 8, 17, 10, 17, 12, 17, 206, 9, 17, 1, 17,
+		3, 17, 209, 8, 17, 1, 18, 1, 18, 1, 18, 1, 18, 3, 18, 215, 8, 18, 1, 18,
+		1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1,
+		18, 1, 18, 3, 18, 230, 8, 18, 1, 18, 1, 18, 1, 18, 3, 18, 235, 8, 18, 1,
+		18, 1, 18, 1, 18, 3, 18, 240, 8, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18,
+		5, 18, 247, 8, 18, 10, 18, 12, 18, 250, 9, 18, 1, 18, 1, 18, 1, 18, 1,
+		18, 5, 18, 256, 8, 18, 10, 18, 12, 18, 259, 9, 18, 1, 18, 1, 18, 1, 18,
+		1, 18, 5, 18, 265, 8, 18, 10, 18, 12, 18, 268, 9, 18, 1, 18, 1, 18, 1,
+		18, 1, 18, 5, 18, 274, 8, 18, 10, 18, 12, 18, 277, 9, 18, 1, 18, 1, 18,
+		3, 18, 281, 8, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 3,
+		18, 290, 8, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18,
+		1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1,
+		18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18,
+		1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1,
+		18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18,
+		1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1, 18, 1,
+		18, 1, 18, 1, 18, 1, 18, 3, 18, 356, 8, 18, 1, 18, 3, 18, 359, 8, 18, 5,
+		18, 361, 8, 18, 10, 18, 12, 18, 364, 9, 18, 1, 18, 0, 1, 36, 19, 0, 2,
+		4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 0, 20,
+		2, 0, 74, 74, 80, 81, 1, 0, 2, 5, 1, 0, 74, 74, 2, 0, 15, 15, 18, 18, 1,
+		0, 77, 77, 1, 1, 81, 81, 1, 0, 21, 22, 2, 0, 8, 8, 75, 75, 2, 0, 62, 63,
+		67, 68, 1, 0, 23, 25, 1, 0, 39, 40, 1, 0, 64, 66, 2, 0, 59, 59, 62, 63,
+		1, 0, 55, 56, 2, 0, 48, 49, 60, 61, 1, 0, 31, 34, 3, 0, 29, 30, 46, 47,
+		50, 52, 1, 0, 69, 71, 2, 0, 26, 26, 53, 53, 2, 0, 27, 27, 54, 54, 428,
+		0, 42, 1, 0, 0, 0, 2, 58, 1, 0, 0, 0, 4, 61, 1, 0, 0, 0, 6, 65, 1, 0, 0,
+		0, 8, 74, 1, 0, 0, 0, 10, 79, 1, 0, 0, 0, 12, 82, 1, 0, 0, 0, 14, 96, 1,
+		0, 0, 0, 16, 105, 1, 0, 0, 0, 18, 119, 1, 0, 0, 0, 20, 125, 1, 0, 0, 0,
+		22, 140, 1, 0, 0, 0, 24, 142, 1, 0, 0, 0, 26, 158, 1, 0, 0, 0, 28, 183,
+		1, 0, 0, 0, 30, 195, 1, 0, 0, 0, 32, 197, 1, 0, 0, 0, 34, 199, 1, 0, 0,
+		0, 36, 289, 1, 0, 0, 0, 38, 41, 3, 2, 1, 0, 39, 41, 5, 81, 0, 0, 40, 38,
+		1, 0, 0, 0, 40, 39, 1, 0, 0, 0, 41, 44, 1, 0, 0, 0, 42, 40, 1, 0, 0, 0,
+		42, 43, 1, 0, 0, 0, 43, 45, 1, 0, 0, 0, 44, 42, 1, 0, 0, 0, 45, 46, 5,
+		0, 0, 1, 46, 1, 1, 0, 0, 0, 47, 59, 3, 10, 5, 0, 48, 59, 3, 12, 6, 0, 49,
+		59, 3, 16, 8, 0, 50, 59, 3, 22, 11, 0, 51, 59, 3, 24, 12, 0, 52, 59, 3,
+		26, 13, 0, 53, 59, 3, 14, 7, 0, 54, 59, 3, 6, 3, 0, 55, 59, 3, 8, 4, 0,
+		56, 59, 5, 74, 0, 0, 57, 59, 3, 4, 2, 0, 58, 47, 1, 0, 0, 0, 58, 48, 1,
+		0, 0, 0, 58, 49, 1, 0, 0, 0, 58, 50, 1, 0, 0, 0, 58, 51, 1, 0, 0, 0, 58,
+		52, 1, 0, 0, 0, 58, 53, 1, 0, 0, 0, 58, 54, 1, 0, 0, 0, 58, 55, 1, 0, 0,
+		0, 58, 56, 1, 0, 0, 0, 58, 57, 1, 0, 0, 0, 59, 3, 1, 0, 0, 0, 60, 62, 8,
+		0, 0, 0, 61, 60, 1, 0, 0, 0, 62, 63, 1, 0, 0, 0, 63, 61, 1, 0, 0, 0, 63,
+		64, 1, 0, 0, 0, 64, 5, 1, 0, 0, 0, 65, 69, 7, 1, 0, 0, 66, 68, 8, 2, 0,
+		0, 67, 66, 1, 0, 0, 0, 68, 71, 1, 0, 0, 0, 69, 67, 1, 0, 0, 0, 69, 70,
+		1, 0, 0, 0, 70, 72, 1, 0, 0, 0, 71, 69, 1, 0, 0, 0, 72, 73, 5, 74, 0, 0,
+		73, 7, 1, 0, 0, 0, 74, 75, 3, 36, 18, 0, 75, 76, 7, 3, 0, 0, 76, 77, 3,
+		36, 18, 0, 77, 78, 5, 74, 0, 0, 78, 9, 1, 0, 0, 0, 79, 80, 3, 36, 18, 0,
+		80, 81, 5, 74, 0, 0, 81, 11, 1, 0, 0, 0, 82, 83, 5, 10, 0, 0, 83, 92, 3,
+		30, 15, 0, 84, 88, 5, 76, 0, 0, 85, 87, 8, 4, 0, 0, 86, 85, 1, 0, 0, 0,
+		87, 90, 1, 0, 0, 0, 88, 86, 1, 0, 0, 0, 88, 89, 1, 0, 0, 0, 89, 91, 1,
+		0, 0, 0, 90, 88, 1, 0, 0, 0, 91, 93, 5, 77, 0, 0, 92, 84, 1, 0, 0, 0, 92,
+		93, 1, 0, 0, 0, 93, 94, 1, 0, 0, 0, 94, 95, 3, 14, 7, 0, 95, 13, 1, 0,
+		0, 0, 96, 100, 5, 80, 0, 0, 97, 99, 3, 2, 1, 0, 98, 97, 1, 0, 0, 0, 99,
+		102, 1, 0, 0, 0, 100, 98, 1, 0, 0, 0, 100, 101, 1, 0, 0, 0, 101, 103, 1,
+		0, 0, 0, 102, 100, 1, 0, 0, 0, 103, 104, 7, 5, 0, 0, 104, 15, 1, 0, 0,
+		0, 105, 106, 7, 3, 0, 0, 106, 107, 5, 76, 0, 0, 107, 108, 3, 36, 18, 0,
+		108, 109, 5, 77, 0, 0, 109, 113, 3, 14, 7, 0, 110, 112, 3, 18, 9, 0, 111,
+		110, 1, 0, 0, 0, 112, 115, 1, 0, 0, 0, 113, 111, 1, 0, 0, 0, 113, 114,
+		1, 0, 0, 0, 114, 117, 1, 0, 0, 0, 115, 113, 1, 0, 0, 0, 116, 118, 3, 20,
+		10, 0, 117, 116, 1, 0, 0, 0, 117, 118, 1, 0, 0, 0, 118, 17, 1, 0, 0, 0,
+		119, 120, 5, 16, 0, 0, 120, 121, 5, 76, 0, 0, 121, 122, 3, 36, 18, 0, 122,
+		123, 5, 77, 0, 0, 123, 124, 3, 14, 7, 0, 124, 19, 1, 0, 0, 0, 125, 126,
+		5, 17, 0, 0, 126, 127, 3, 14, 7, 0, 127, 21, 1, 0, 0, 0, 128, 129, 5, 19,
+		0, 0, 129, 130, 5, 76, 0, 0, 130, 131, 3, 36, 18, 0, 131, 132, 5, 77, 0,
+		0, 132, 133, 3, 14, 7, 0, 133, 141, 1, 0, 0, 0, 134, 135, 5, 20, 0, 0,
+		135, 136, 5, 76, 0, 0, 136, 137, 3, 36, 18, 0, 137, 138, 5, 77, 0, 0, 138,
+		139, 3, 14, 7, 0, 139, 141, 1, 0, 0, 0, 140, 128, 1, 0, 0, 0, 140, 134,
+		1, 0, 0, 0, 141, 23, 1, 0, 0, 0, 142, 143, 5, 21, 0, 0, 143, 145, 5, 76,
+		0, 0, 144, 146, 3, 36, 18, 0, 145, 144, 1, 0, 0, 0, 145, 146, 1, 0, 0,
+		0, 146, 147, 1, 0, 0, 0, 147, 149, 5, 74, 0, 0, 148, 150, 3, 36, 18, 0,
+		149, 148, 1, 0, 0, 0, 149, 150, 1, 0, 0, 0, 150, 151, 1, 0, 0, 0, 151,
+		153, 5, 74, 0, 0, 152, 154, 3, 36, 18, 0, 153, 152, 1, 0, 0, 0, 153, 154,
+		1, 0, 0, 0, 154, 155, 1, 0, 0, 0, 155, 156, 5, 77, 0, 0, 156, 157, 3, 14,
+		7, 0, 157, 25, 1, 0, 0, 0, 158, 160, 7, 6, 0, 0, 159, 161, 5, 11, 0, 0,
+		160, 159, 1, 0, 0, 0, 160, 161, 1, 0, 0, 0, 161, 162, 1, 0, 0, 0, 162,
+		163, 3, 28, 14, 0, 163, 164, 5, 76, 0, 0, 164, 165, 3, 36, 18, 0, 165,
+		166, 5, 77, 0, 0, 166, 167, 3, 14, 7, 0, 167, 27, 1, 0, 0, 0, 168, 184,
+		5, 36, 0, 0, 169, 184, 5, 37, 0, 0, 170, 184, 5, 38, 0, 0, 171, 180, 5,
+		76, 0, 0, 172, 177, 3, 28, 14, 0, 173, 174, 5, 75, 0, 0, 174, 176, 3, 28,
+		14, 0, 175, 173, 1, 0, 0, 0, 176, 179, 1, 0, 0, 0, 177, 175, 1, 0, 0, 0,
+		177, 178, 1, 0, 0, 0, 178, 181, 1, 0, 0, 0, 179, 177, 1, 0, 0, 0, 180,
+		172, 1, 0, 0, 0, 180, 181, 1, 0, 0, 0, 181, 182, 1, 0, 0, 0, 182, 184,
+		5, 77, 0, 0, 183, 168, 1, 0, 0, 0, 183, 169, 1, 0, 0, 0, 183, 170, 1, 0,
+		0, 0, 183, 171, 1, 0, 0, 0, 184, 29, 1, 0, 0, 0, 185, 191, 5, 42, 0, 0,
+		186, 187, 5, 73, 0, 0, 187, 188, 5, 73, 0, 0, 188, 190, 5, 42, 0, 0, 189,
+		186, 1, 0, 0, 0, 190, 193, 1, 0, 0, 0, 191, 189, 1, 0, 0, 0, 191, 192,
+		1, 0, 0, 0, 192, 196, 1, 0, 0, 0, 193, 191, 1, 0, 0, 0, 194, 196, 3, 32,
+		16, 0, 195, 185, 1, 0, 0, 0, 195, 194, 1, 0, 0, 0, 196, 31, 1, 0, 0, 0,
+		197, 198, 5, 1, 0, 0, 198, 33, 1, 0, 0, 0, 199, 204, 3, 36, 18, 0, 200,
+		201, 7, 7, 0, 0, 201, 203, 3, 36, 18, 0, 202, 200, 1, 0, 0, 0, 203, 206,
+		1, 0, 0, 0, 204, 202, 1, 0, 0, 0, 204, 205, 1, 0, 0, 0, 205, 208, 1, 0,
+		0, 0, 206, 204, 1, 0, 0, 0, 207, 209, 5, 75, 0, 0, 208, 207, 1, 0, 0, 0,
+		208, 209, 1, 0, 0, 0, 209, 35, 1, 0, 0, 0, 210, 211, 6, 18, -1, 0, 211,
+		212, 3, 30, 15, 0, 212, 214, 5, 76, 0, 0, 213, 215, 3, 34, 17, 0, 214,
+		213, 1, 0, 0, 0, 214, 215, 1, 0, 0, 0, 215, 216, 1, 0, 0, 0, 216, 217,
+		5, 77, 0, 0, 217, 290, 1, 0, 0, 0, 218, 219, 3, 32, 16, 0, 219, 220, 3,
+		34, 17, 0, 220, 290, 1, 0, 0, 0, 221, 222, 5, 6, 0, 0, 222, 290, 3, 36,
+		18, 35, 223, 224, 5, 7, 0, 0, 224, 290, 3, 36, 18, 34, 225, 226, 7, 8,
+		0, 0, 226, 290, 3, 36, 18, 29, 227, 229, 5, 80, 0, 0, 228, 230, 3, 34,
+		17, 0, 229, 228, 1, 0, 0, 0, 229, 230, 1, 0, 0, 0, 230, 231, 1, 0, 0, 0,
+		231, 290, 5, 81, 0, 0, 232, 234, 5, 78, 0, 0, 233, 235, 3, 34, 17, 0, 234,
+		233, 1, 0, 0, 0, 234, 235, 1, 0, 0, 0, 235, 236, 1, 0, 0, 0, 236, 290,
+		5, 79, 0, 0, 237, 239, 5, 76, 0, 0, 238, 240, 3, 34, 17, 0, 239, 238, 1,
+		0, 0, 0, 239, 240, 1, 0, 0, 0, 240, 241, 1, 0, 0, 0, 241, 290, 5, 77, 0,
+		0, 242, 243, 5, 11, 0, 0, 243, 248, 3, 28, 14, 0, 244, 245, 5, 75, 0, 0,
+		245, 247, 3, 28, 14, 0, 246, 244, 1, 0, 0, 0, 247, 250, 1, 0, 0, 0, 248,
+		246, 1, 0, 0, 0, 248, 249, 1, 0, 0, 0, 249, 290, 1, 0, 0, 0, 250, 248,
+		1, 0, 0, 0, 251, 252, 5, 12, 0, 0, 252, 257, 3, 28, 14, 0, 253, 254, 5,
+		75, 0, 0, 254, 256, 3, 28, 14, 0, 255, 253, 1, 0, 0, 0, 256, 259, 1, 0,
+		0, 0, 257, 255, 1, 0, 0, 0, 257, 258, 1, 0, 0, 0, 258, 290, 1, 0, 0, 0,
+		259, 257, 1, 0, 0, 0, 260, 261, 5, 13, 0, 0, 261, 266, 3, 28, 14, 0, 262,
+		263, 5, 75, 0, 0, 263, 265, 3, 28, 14, 0, 264, 262, 1, 0, 0, 0, 265, 268,
+		1, 0, 0, 0, 266, 264, 1, 0, 0, 0, 266, 267, 1, 0, 0, 0, 267, 290, 1, 0,
+		0, 0, 268, 266, 1, 0, 0, 0, 269, 270, 5, 14, 0, 0, 270, 275, 3, 28, 14,
+		0, 271, 272, 5, 75, 0, 0, 272, 274, 3, 28, 14, 0, 273, 271, 1, 0, 0, 0,
+		274, 277, 1, 0, 0, 0, 275, 273, 1, 0, 0, 0, 275, 276, 1, 0, 0, 0, 276,
+		290, 1, 0, 0, 0, 277, 275, 1, 0, 0, 0, 278, 280, 5, 9, 0, 0, 279, 281,
+		3, 36, 18, 0, 280, 279, 1, 0, 0, 0, 280, 281, 1, 0, 0, 0, 281, 290, 1,
+		0, 0, 0, 282, 290, 7, 9, 0, 0, 283, 290, 5, 36, 0, 0, 284, 290, 5, 37,
+		0, 0, 285, 290, 5, 38, 0, 0, 286, 290, 5, 41, 0, 0, 287, 290, 7, 10, 0,
+		0, 288, 290, 5, 42, 0, 0, 289, 210, 1, 0, 0, 0, 289, 218, 1, 0, 0, 0, 289,
+		221, 1, 0, 0, 0, 289, 223, 1, 0, 0, 0, 289, 225, 1, 0, 0, 0, 289, 227,
+		1, 0, 0, 0, 289, 232, 1, 0, 0, 0, 289, 237, 1, 0, 0, 0, 289, 242, 1, 0,
+		0, 0, 289, 251, 1, 0, 0, 0, 289, 260, 1, 0, 0, 0, 289, 269, 1, 0, 0, 0,
+		289, 278, 1, 0, 0, 0, 289, 282, 1, 0, 0, 0, 289, 283, 1, 0, 0, 0, 289,
+		284, 1, 0, 0, 0, 289, 285, 1, 0, 0, 0, 289, 286, 1, 0, 0, 0, 289, 287,
+		1, 0, 0, 0, 289, 288, 1, 0, 0, 0, 290, 362, 1, 0, 0, 0, 291, 292, 10, 30,
+		0, 0, 292, 293, 5, 44, 0, 0, 293, 361, 3, 36, 18, 30, 294, 295, 10, 28,
+		0, 0, 295, 296, 7, 11, 0, 0, 296, 361, 3, 36, 18, 29, 297, 298, 10, 27,
+		0, 0, 298, 299, 7, 12, 0, 0, 299, 361, 3, 36, 18, 28, 300, 301, 10, 26,
+		0, 0, 301, 302, 7, 13, 0, 0, 302, 361, 3, 36, 18, 27, 303, 304, 10, 25,
+		0, 0, 304, 305, 7, 14, 0, 0, 305, 361, 3, 36, 18, 26, 306, 307, 10, 24,
+		0, 0, 307, 308, 7, 15, 0, 0, 308, 361, 3, 36, 18, 25, 309, 310, 10, 23,
+		0, 0, 310, 311, 7, 16, 0, 0, 311, 361, 3, 36, 18, 24, 312, 313, 10, 22,
+		0, 0, 313, 314, 7, 17, 0, 0, 314, 361, 3, 36, 18, 23, 315, 316, 10, 21,
+		0, 0, 316, 317, 7, 18, 0, 0, 317, 361, 3, 36, 18, 22, 318, 319, 10, 20,
+		0, 0, 319, 320, 7, 19, 0, 0, 320, 361, 3, 36, 18, 21, 321, 322, 10, 19,
+		0, 0, 322, 323, 5, 58, 0, 0, 323, 361, 3, 36, 18, 20, 324, 325, 10, 18,
+		0, 0, 325, 326, 5, 72, 0, 0, 326, 327, 3, 36, 18, 0, 327, 328, 5, 73, 0,
+		0, 328, 329, 3, 36, 18, 19, 329, 361, 1, 0, 0, 0, 330, 331, 10, 17, 0,
+		0, 331, 332, 5, 45, 0, 0, 332, 361, 3, 36, 18, 17, 333, 334, 10, 16, 0,
+		0, 334, 335, 5, 43, 0, 0, 335, 361, 3, 36, 18, 17, 336, 337, 10, 37, 0,
+		0, 337, 361, 5, 6, 0, 0, 338, 339, 10, 36, 0, 0, 339, 361, 5, 7, 0, 0,
+		340, 341, 10, 33, 0, 0, 341, 342, 5, 78, 0, 0, 342, 343, 3, 36, 18, 0,
+		343, 344, 5, 79, 0, 0, 344, 361, 1, 0, 0, 0, 345, 346, 10, 32, 0, 0, 346,
+		347, 5, 80, 0, 0, 347, 348, 3, 36, 18, 0, 348, 349, 5, 81, 0, 0, 349, 361,
+		1, 0, 0, 0, 350, 351, 10, 31, 0, 0, 351, 352, 5, 57, 0, 0, 352, 358, 3,
+		30, 15, 0, 353, 355, 5, 76, 0, 0, 354, 356, 3, 34, 17, 0, 355, 354, 1,
+		0, 0, 0, 355, 356, 1, 0, 0, 0, 356, 357, 1, 0, 0, 0, 357, 359, 5, 77, 0,
+		0, 358, 353, 1, 0, 0, 0, 358, 359, 1, 0, 0, 0, 359, 361, 1, 0, 0, 0, 360,
+		291, 1, 0, 0, 0, 360, 294, 1, 0, 0, 0, 360, 297, 1, 0, 0, 0, 360, 300,
+		1, 0, 0, 0, 360, 303, 1, 0, 0, 0, 360, 306, 1, 0, 0, 0, 360, 309, 1, 0,
+		0, 0, 360, 312, 1, 0, 0, 0, 360, 315, 1, 0, 0, 0, 360, 318, 1, 0, 0, 0,
+		360, 321, 1, 0, 0, 0, 360, 324, 1, 0, 0, 0, 360, 330, 1, 0, 0, 0, 360,
+		333, 1, 0, 0, 0, 360, 336, 1, 0, 0, 0, 360, 338, 1, 0, 0, 0, 360, 340,
+		1, 0, 0, 0, 360, 345, 1, 0, 0, 0, 360, 350, 1, 0, 0, 0, 361, 364, 1, 0,
+		0, 0, 362, 360, 1, 0, 0, 0, 362, 363, 1, 0, 0, 0, 363, 37, 1, 0, 0, 0,
+		364, 362, 1, 0, 0, 0, 36, 40, 42, 58, 63, 69, 88, 92, 100, 113, 117, 140,
+		145, 149, 153, 160, 177, 180, 183, 191, 195, 204, 208, 214, 229, 234, 239,
+		248, 257, 266, 275, 280, 289, 355, 358, 360, 362,
 	}
 	deserializer := antlr.NewATNDeserializer(nil)
 	staticData.atn = deserializer.Deserialize(staticData.serializedATN)
@@ -248,102 +280,113 @@ func NewPerlParser(input antlr.TokenStream) *PerlParser {
 // PerlParser tokens.
 const (
 	PerlParserEOF             = antlr.TokenEOF
-	PerlParserRETURN          = 1
-	PerlParserSUB             = 2
-	PerlParserMY              = 3
-	PerlParserOUR             = 4
-	PerlParserLOCAL           = 5
-	PerlParserSTATE           = 6
-	PerlParserIF              = 7
-	PerlParserELSIF           = 8
-	PerlParserELSE            = 9
-	PerlParserUNLESS          = 10
-	PerlParserWHILE           = 11
-	PerlParserUNTIL           = 12
-	PerlParserFOR             = 13
-	PerlParserFOREACH         = 14
-	PerlParserLAST            = 15
-	PerlParserNEXT            = 16
-	PerlParserREDO            = 17
-	PerlParserAND             = 18
-	PerlParserOR              = 19
-	PerlParserNOT             = 20
-	PerlParserEQ_STR          = 21
-	PerlParserNE_STR          = 22
-	PerlParserLT_STR          = 23
-	PerlParserLE_STR          = 24
-	PerlParserGT_STR          = 25
-	PerlParserGE_STR          = 26
-	PerlParserOPWORD_X        = 27
-	PerlParserSCALAR          = 28
-	PerlParserARRAY_VAR       = 29
-	PerlParserHASH_VAR        = 30
-	PerlParserDQ_STRING       = 31
-	PerlParserSQ_STRING       = 32
-	PerlParserNUMBER          = 33
-	PerlParserBARE            = 34
-	PerlParserCOMPOUND_ASSIGN = 35
-	PerlParserPOW             = 36
-	PerlParserASSIGN          = 37
-	PerlParserEQ              = 38
-	PerlParserNEQ             = 39
-	PerlParserLE              = 40
-	PerlParserGE              = 41
-	PerlParserCMP             = 42
-	PerlParserMATCH           = 43
-	PerlParserNMATCH          = 44
-	PerlParserANDAND          = 45
-	PerlParserOROR            = 46
-	PerlParserLSHIFT          = 47
-	PerlParserRSHIFT          = 48
-	PerlParserARROW           = 49
-	PerlParserRANGE           = 50
-	PerlParserCONCAT          = 51
-	PerlParserLT              = 52
-	PerlParserGT              = 53
-	PerlParserPLUS            = 54
-	PerlParserMINUS           = 55
-	PerlParserSTAR            = 56
-	PerlParserSLASH           = 57
-	PerlParserPERCENT         = 58
-	PerlParserBANG            = 59
-	PerlParserTILDE           = 60
-	PerlParserAMP             = 61
-	PerlParserPIPE            = 62
-	PerlParserCARET           = 63
-	PerlParserQUESTION        = 64
-	PerlParserCOLON           = 65
-	PerlParserSEMI            = 66
-	PerlParserCOMMA           = 67
-	PerlParserLPAREN          = 68
-	PerlParserRPAREN          = 69
-	PerlParserLBRACK          = 70
-	PerlParserRBRACK          = 71
-	PerlParserLBRACE          = 72
-	PerlParserRBRACE          = 73
-	PerlParserCOMMENT         = 74
-	PerlParserWS              = 75
-	PerlParserANY             = 76
+	PerlParserOUTPUT          = 1
+	PerlParserUSE             = 2
+	PerlParserPACKAGE         = 3
+	PerlParserREQUIRE         = 4
+	PerlParserNO              = 5
+	PerlParserINC             = 6
+	PerlParserDEC             = 7
+	PerlParserFAT_ARROW       = 8
+	PerlParserRETURN          = 9
+	PerlParserSUB             = 10
+	PerlParserMY              = 11
+	PerlParserOUR             = 12
+	PerlParserLOCAL           = 13
+	PerlParserSTATE           = 14
+	PerlParserIF              = 15
+	PerlParserELSIF           = 16
+	PerlParserELSE            = 17
+	PerlParserUNLESS          = 18
+	PerlParserWHILE           = 19
+	PerlParserUNTIL           = 20
+	PerlParserFOR             = 21
+	PerlParserFOREACH         = 22
+	PerlParserLAST            = 23
+	PerlParserNEXT            = 24
+	PerlParserREDO            = 25
+	PerlParserAND             = 26
+	PerlParserOR              = 27
+	PerlParserNOT             = 28
+	PerlParserEQ_STR          = 29
+	PerlParserNE_STR          = 30
+	PerlParserLT_STR          = 31
+	PerlParserLE_STR          = 32
+	PerlParserGT_STR          = 33
+	PerlParserGE_STR          = 34
+	PerlParserOPWORD_X        = 35
+	PerlParserSCALAR          = 36
+	PerlParserARRAY_VAR       = 37
+	PerlParserHASH_VAR        = 38
+	PerlParserDQ_STRING       = 39
+	PerlParserSQ_STRING       = 40
+	PerlParserNUMBER          = 41
+	PerlParserBARE            = 42
+	PerlParserCOMPOUND_ASSIGN = 43
+	PerlParserPOW             = 44
+	PerlParserASSIGN          = 45
+	PerlParserEQ              = 46
+	PerlParserNEQ             = 47
+	PerlParserLE              = 48
+	PerlParserGE              = 49
+	PerlParserCMP             = 50
+	PerlParserMATCH           = 51
+	PerlParserNMATCH          = 52
+	PerlParserANDAND          = 53
+	PerlParserOROR            = 54
+	PerlParserLSHIFT          = 55
+	PerlParserRSHIFT          = 56
+	PerlParserARROW           = 57
+	PerlParserRANGE           = 58
+	PerlParserCONCAT          = 59
+	PerlParserLT              = 60
+	PerlParserGT              = 61
+	PerlParserPLUS            = 62
+	PerlParserMINUS           = 63
+	PerlParserSTAR            = 64
+	PerlParserSLASH           = 65
+	PerlParserPERCENT         = 66
+	PerlParserBANG            = 67
+	PerlParserTILDE           = 68
+	PerlParserAMP             = 69
+	PerlParserPIPE            = 70
+	PerlParserCARET           = 71
+	PerlParserQUESTION        = 72
+	PerlParserCOLON           = 73
+	PerlParserSEMI            = 74
+	PerlParserCOMMA           = 75
+	PerlParserLPAREN          = 76
+	PerlParserRPAREN          = 77
+	PerlParserLBRACK          = 78
+	PerlParserRBRACK          = 79
+	PerlParserLBRACE          = 80
+	PerlParserRBRACE          = 81
+	PerlParserCOMMENT         = 82
+	PerlParserWS              = 83
+	PerlParserANY             = 84
 )
 
 // PerlParser rules.
 const (
 	PerlParserRULE_source_file                      = 0
-	PerlParserRULE_fallback_file                    = 1
-	PerlParserRULE_statement                        = 2
-	PerlParserRULE_expression_statement             = 3
-	PerlParserRULE_subroutine_declaration_statement = 4
-	PerlParserRULE_block_stmt                       = 5
-	PerlParserRULE_conditional_statement            = 6
-	PerlParserRULE_elsif_clause                     = 7
-	PerlParserRULE_else_clause                      = 8
-	PerlParserRULE_loop_statement                   = 9
-	PerlParserRULE_cstyle_for_statement             = 10
-	PerlParserRULE_for_statement                    = 11
-	PerlParserRULE_decl_var                         = 12
-	PerlParserRULE_bareword_ref                     = 13
-	PerlParserRULE_list_expression                  = 14
-	PerlParserRULE_expression                       = 15
+	PerlParserRULE_statement                        = 1
+	PerlParserRULE_other_statement                  = 2
+	PerlParserRULE_import_statement                 = 3
+	PerlParserRULE_postfix_conditional_statement    = 4
+	PerlParserRULE_expression_statement             = 5
+	PerlParserRULE_subroutine_declaration_statement = 6
+	PerlParserRULE_block_stmt                       = 7
+	PerlParserRULE_conditional_statement            = 8
+	PerlParserRULE_elsif_clause                     = 9
+	PerlParserRULE_else_clause                      = 10
+	PerlParserRULE_loop_statement                   = 11
+	PerlParserRULE_cstyle_for_statement             = 12
+	PerlParserRULE_for_statement                    = 13
+	PerlParserRULE_decl_var                         = 14
+	PerlParserRULE_bareword_ref                     = 15
+	PerlParserRULE_output_command                   = 16
+	PerlParserRULE_list_expression                  = 17
+	PerlParserRULE_expression                       = 18
 )
 
 // ISource_fileContext is an interface to support dynamic dispatch.
@@ -357,6 +400,8 @@ type ISource_fileContext interface {
 	EOF() antlr.TerminalNode
 	AllStatement() []IStatementContext
 	Statement(i int) IStatementContext
+	AllRBRACE() []antlr.TerminalNode
+	RBRACE(i int) antlr.TerminalNode
 
 	// IsSource_fileContext differentiates from other interfaces.
 	IsSource_fileContext()
@@ -432,6 +477,14 @@ func (s *Source_fileContext) Statement(i int) IStatementContext {
 	return nil
 }
 
+func (s *Source_fileContext) AllRBRACE() []antlr.TerminalNode {
+	return s.GetTokens(PerlParserRBRACE)
+}
+
+func (s *Source_fileContext) RBRACE(i int) antlr.TerminalNode {
+	return s.GetToken(PerlParserRBRACE, i)
+}
+
 func (s *Source_fileContext) GetRuleContext() antlr.RuleContext {
 	return s
 }
@@ -450,140 +503,44 @@ func (p *PerlParser) Source_file() (localctx ISource_fileContext) {
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
-	p.SetState(35)
+	p.SetState(42)
 	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
 
-	for ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&1783425486530279678) != 0) || ((int64((_la-66)) & ^0x3f) == 0 && ((int64(1)<<(_la-66))&85) != 0) {
+	for ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-2) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&2097151) != 0) {
+		p.SetState(40)
 		{
-			p.SetState(32)
-			p.Statement()
-		}
+			_lookahead := p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
 
-		p.SetState(37)
-		_la = p.SyncLA1For(p)
-		if p.HasError() {
-			goto errorExit
-		}
+			switch _lookahead {
+			case PerlParserOUTPUT, PerlParserUSE, PerlParserPACKAGE, PerlParserREQUIRE, PerlParserNO, PerlParserINC, PerlParserDEC, PerlParserFAT_ARROW, PerlParserRETURN, PerlParserSUB, PerlParserMY, PerlParserOUR, PerlParserLOCAL, PerlParserSTATE, PerlParserIF, PerlParserELSIF, PerlParserELSE, PerlParserUNLESS, PerlParserWHILE, PerlParserUNTIL, PerlParserFOR, PerlParserFOREACH, PerlParserLAST, PerlParserNEXT, PerlParserREDO, PerlParserAND, PerlParserOR, PerlParserNOT, PerlParserEQ_STR, PerlParserNE_STR, PerlParserLT_STR, PerlParserLE_STR, PerlParserGT_STR, PerlParserGE_STR, PerlParserOPWORD_X, PerlParserSCALAR, PerlParserARRAY_VAR, PerlParserHASH_VAR, PerlParserDQ_STRING, PerlParserSQ_STRING, PerlParserNUMBER, PerlParserBARE, PerlParserCOMPOUND_ASSIGN, PerlParserPOW, PerlParserASSIGN, PerlParserEQ, PerlParserNEQ, PerlParserLE, PerlParserGE, PerlParserCMP, PerlParserMATCH, PerlParserNMATCH, PerlParserANDAND, PerlParserOROR, PerlParserLSHIFT, PerlParserRSHIFT, PerlParserARROW, PerlParserRANGE, PerlParserCONCAT, PerlParserLT, PerlParserGT, PerlParserPLUS, PerlParserMINUS, PerlParserSTAR, PerlParserSLASH, PerlParserPERCENT, PerlParserBANG, PerlParserTILDE, PerlParserAMP, PerlParserPIPE, PerlParserCARET, PerlParserQUESTION, PerlParserCOLON, PerlParserSEMI, PerlParserCOMMA, PerlParserLPAREN, PerlParserRPAREN, PerlParserLBRACK, PerlParserRBRACK, PerlParserLBRACE, PerlParserCOMMENT, PerlParserWS, PerlParserANY:
+				{
+					p.SetState(38)
+					p.Statement()
+				}
 
-	}
-	{
-		p.SetState(38)
-		p.MatchFast(PerlParserEOF)
-		if p.HasError() {
-			// Recognition error - abort rule
-			goto errorExit
-		}
-	}
+			case PerlParserRBRACE:
+				{
+					p.SetState(39)
+					p.MatchFast(PerlParserRBRACE)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
 
-errorExit:
-	if p.HasError() {
-		v := p.GetError()
-		localctx.SetException(v)
-		p.GetErrorHandler().ReportError(p, v)
-		p.GetErrorHandler().Recover(p, v)
-		p.SetError(nil)
-	}
-	p.ExitRule()
-	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
-}
-
-// IFallback_fileContext is an interface to support dynamic dispatch.
-type IFallback_fileContext interface {
-	antlr.ParserRuleContext
-
-	// GetParser returns the parser.
-	GetParser() antlr.Parser
-
-	// Getter signatures
-	AllEOF() []antlr.TerminalNode
-	EOF(i int) antlr.TerminalNode
-
-	// IsFallback_fileContext differentiates from other interfaces.
-	IsFallback_fileContext()
-}
-
-type Fallback_fileContext struct {
-	antlr.BaseParserRuleContext
-	parser antlr.Parser
-}
-
-func NewEmptyFallback_fileContext() *Fallback_fileContext {
-	var p = new(Fallback_fileContext)
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = PerlParserRULE_fallback_file
-	return p
-}
-
-func InitEmptyFallback_fileContext(p *Fallback_fileContext) {
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = PerlParserRULE_fallback_file
-}
-
-func (*Fallback_fileContext) IsFallback_fileContext() {}
-
-func NewFallback_fileContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *Fallback_fileContext {
-	var p = new(Fallback_fileContext)
-
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, parent, invokingState)
-
-	p.parser = parser
-	p.RuleIndex = PerlParserRULE_fallback_file
-
-	return p
-}
-
-func (s *Fallback_fileContext) GetParser() antlr.Parser { return s.parser }
-
-func (s *Fallback_fileContext) AllEOF() []antlr.TerminalNode {
-	return s.GetTokens(PerlParserEOF)
-}
-
-func (s *Fallback_fileContext) EOF(i int) antlr.TerminalNode {
-	return s.GetToken(PerlParserEOF, i)
-}
-
-func (s *Fallback_fileContext) GetRuleContext() antlr.RuleContext {
-	return s
-}
-
-func (s *Fallback_fileContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
-	return antlr.TreesStringTree(s, ruleNames, recog)
-}
-
-func (p *PerlParser) Fallback_file() (localctx IFallback_fileContext) {
-	this := p
-	_ = this
-
-	localctx = NewFallback_fileContext(p, p.GetParserRuleContext(), p.GetState())
-
-	p.EnterRule(localctx, 2, PerlParserRULE_fallback_file)
-	var _la int
-
-	p.EnterOuterAlt(localctx, 1)
-	p.SetState(43)
-	_la = p.SyncLA1For(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	for ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-2) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&8191) != 0) {
-		{
-			p.SetState(40)
-			_la = p.GetTokenStream().LA(1)
-
-			if _la <= 0 || _la == PerlParserEOF {
-				p.GetErrorHandler().RecoverInline(p)
-			} else {
-				p.GetErrorHandler().ReportMatch(p)
-				p.Consume()
+			default:
+				p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+				goto errorExit
 			}
 		}
 
-		p.SetState(45)
+		p.SetState(44)
 		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
@@ -591,7 +548,7 @@ func (p *PerlParser) Fallback_file() (localctx IFallback_fileContext) {
 
 	}
 	{
-		p.SetState(46)
+		p.SetState(45)
 		p.MatchFast(PerlParserEOF)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -627,7 +584,10 @@ type IStatementContext interface {
 	Cstyle_for_statement() ICstyle_for_statementContext
 	For_statement() IFor_statementContext
 	Block_stmt() IBlock_stmtContext
+	Import_statement() IImport_statementContext
+	Postfix_conditional_statement() IPostfix_conditional_statementContext
 	SEMI() antlr.TerminalNode
+	Other_statement() IOther_statementContext
 
 	// IsStatementContext differentiates from other interfaces.
 	IsStatementContext()
@@ -728,8 +688,35 @@ func (s *StatementContext) Block_stmt() IBlock_stmtContext {
 	return nil
 }
 
+func (s *StatementContext) Import_statement() IImport_statementContext {
+	for _, ctx := range s.GetChildren() {
+		if child, ok := ctx.(IImport_statementContext); ok {
+			return child
+		}
+	}
+	return nil
+}
+
+func (s *StatementContext) Postfix_conditional_statement() IPostfix_conditional_statementContext {
+	for _, ctx := range s.GetChildren() {
+		if child, ok := ctx.(IPostfix_conditional_statementContext); ok {
+			return child
+		}
+	}
+	return nil
+}
+
 func (s *StatementContext) SEMI() antlr.TerminalNode {
 	return s.GetToken(PerlParserSEMI, 0)
+}
+
+func (s *StatementContext) Other_statement() IOther_statementContext {
+	for _, ctx := range s.GetChildren() {
+		if child, ok := ctx.(IOther_statementContext); ok {
+			return child
+		}
+	}
+	return nil
 }
 
 func (s *StatementContext) GetRuleContext() antlr.RuleContext {
@@ -746,8 +733,8 @@ func (p *PerlParser) Statement() (localctx IStatementContext) {
 
 	localctx = NewStatementContext(p, p.GetParserRuleContext(), p.GetState())
 
-	p.EnterRule(localctx, 4, PerlParserRULE_statement)
-	p.SetState(56)
+	p.EnterRule(localctx, 2, PerlParserRULE_statement)
+	p.SetState(58)
 	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
@@ -757,56 +744,70 @@ func (p *PerlParser) Statement() (localctx IStatementContext) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
-			p.SetState(48)
+			p.SetState(47)
 			p.Expression_statement()
 		}
 
 	case 2:
 		p.EnterOuterAlt(localctx, 2)
 		{
-			p.SetState(49)
+			p.SetState(48)
 			p.Subroutine_declaration_statement()
 		}
 
 	case 3:
 		p.EnterOuterAlt(localctx, 3)
 		{
-			p.SetState(50)
+			p.SetState(49)
 			p.Conditional_statement()
 		}
 
 	case 4:
 		p.EnterOuterAlt(localctx, 4)
 		{
-			p.SetState(51)
+			p.SetState(50)
 			p.Loop_statement()
 		}
 
 	case 5:
 		p.EnterOuterAlt(localctx, 5)
 		{
-			p.SetState(52)
+			p.SetState(51)
 			p.Cstyle_for_statement()
 		}
 
 	case 6:
 		p.EnterOuterAlt(localctx, 6)
 		{
-			p.SetState(53)
+			p.SetState(52)
 			p.For_statement()
 		}
 
 	case 7:
 		p.EnterOuterAlt(localctx, 7)
 		{
-			p.SetState(54)
+			p.SetState(53)
 			p.Block_stmt()
 		}
 
 	case 8:
 		p.EnterOuterAlt(localctx, 8)
 		{
+			p.SetState(54)
+			p.Import_statement()
+		}
+
+	case 9:
+		p.EnterOuterAlt(localctx, 9)
+		{
 			p.SetState(55)
+			p.Postfix_conditional_statement()
+		}
+
+	case 10:
+		p.EnterOuterAlt(localctx, 10)
+		{
+			p.SetState(56)
 			p.MatchFast(PerlParserSEMI)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -814,8 +815,496 @@ func (p *PerlParser) Statement() (localctx IStatementContext) {
 			}
 		}
 
+	case 11:
+		p.EnterOuterAlt(localctx, 11)
+		{
+			p.SetState(57)
+			p.Other_statement()
+		}
+
 	case antlr.ATNInvalidAltNumber:
 		goto errorExit
+	}
+
+errorExit:
+	if p.HasError() {
+		v := p.GetError()
+		localctx.SetException(v)
+		p.GetErrorHandler().ReportError(p, v)
+		p.GetErrorHandler().Recover(p, v)
+		p.SetError(nil)
+	}
+	p.ExitRule()
+	return localctx
+	goto errorExit // Trick to prevent compiler error if the label is not used
+}
+
+// IOther_statementContext is an interface to support dynamic dispatch.
+type IOther_statementContext interface {
+	antlr.ParserRuleContext
+
+	// GetParser returns the parser.
+	GetParser() antlr.Parser
+
+	// Getter signatures
+	AllSEMI() []antlr.TerminalNode
+	SEMI(i int) antlr.TerminalNode
+	AllLBRACE() []antlr.TerminalNode
+	LBRACE(i int) antlr.TerminalNode
+	AllRBRACE() []antlr.TerminalNode
+	RBRACE(i int) antlr.TerminalNode
+
+	// IsOther_statementContext differentiates from other interfaces.
+	IsOther_statementContext()
+}
+
+type Other_statementContext struct {
+	antlr.BaseParserRuleContext
+	parser antlr.Parser
+}
+
+func NewEmptyOther_statementContext() *Other_statementContext {
+	var p = new(Other_statementContext)
+	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
+	p.RuleIndex = PerlParserRULE_other_statement
+	return p
+}
+
+func InitEmptyOther_statementContext(p *Other_statementContext) {
+	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
+	p.RuleIndex = PerlParserRULE_other_statement
+}
+
+func (*Other_statementContext) IsOther_statementContext() {}
+
+func NewOther_statementContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *Other_statementContext {
+	var p = new(Other_statementContext)
+
+	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, parent, invokingState)
+
+	p.parser = parser
+	p.RuleIndex = PerlParserRULE_other_statement
+
+	return p
+}
+
+func (s *Other_statementContext) GetParser() antlr.Parser { return s.parser }
+
+func (s *Other_statementContext) AllSEMI() []antlr.TerminalNode {
+	return s.GetTokens(PerlParserSEMI)
+}
+
+func (s *Other_statementContext) SEMI(i int) antlr.TerminalNode {
+	return s.GetToken(PerlParserSEMI, i)
+}
+
+func (s *Other_statementContext) AllLBRACE() []antlr.TerminalNode {
+	return s.GetTokens(PerlParserLBRACE)
+}
+
+func (s *Other_statementContext) LBRACE(i int) antlr.TerminalNode {
+	return s.GetToken(PerlParserLBRACE, i)
+}
+
+func (s *Other_statementContext) AllRBRACE() []antlr.TerminalNode {
+	return s.GetTokens(PerlParserRBRACE)
+}
+
+func (s *Other_statementContext) RBRACE(i int) antlr.TerminalNode {
+	return s.GetToken(PerlParserRBRACE, i)
+}
+
+func (s *Other_statementContext) GetRuleContext() antlr.RuleContext {
+	return s
+}
+
+func (s *Other_statementContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
+	return antlr.TreesStringTree(s, ruleNames, recog)
+}
+
+func (p *PerlParser) Other_statement() (localctx IOther_statementContext) {
+	this := p
+	_ = this
+
+	localctx = NewOther_statementContext(p, p.GetParserRuleContext(), p.GetState())
+
+	p.EnterRule(localctx, 4, PerlParserRULE_other_statement)
+	var _la int
+
+	var _alt int
+
+	p.EnterOuterAlt(localctx, 1)
+	p.SetState(61)
+	p.SyncParser(p)
+	if p.HasError() {
+		goto errorExit
+	}
+	_alt = 1
+	for ok := true; ok; ok = _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+		switch _alt {
+		case 1:
+			{
+				p.SetState(60)
+				_la = p.GetTokenStream().LA(1)
+
+				if _la <= 0 || ((int64((_la-74)) & ^0x3f) == 0 && ((int64(1)<<(_la-74))&193) != 0) {
+					p.GetErrorHandler().RecoverInline(p)
+				} else {
+					p.GetErrorHandler().ReportMatch(p)
+					p.Consume()
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
+
+		p.SetState(63)
+		p.SyncParser(p)
+		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 3, p.GetParserRuleContext())
+		if p.HasError() {
+			goto errorExit
+		}
+	}
+
+errorExit:
+	if p.HasError() {
+		v := p.GetError()
+		localctx.SetException(v)
+		p.GetErrorHandler().ReportError(p, v)
+		p.GetErrorHandler().Recover(p, v)
+		p.SetError(nil)
+	}
+	p.ExitRule()
+	return localctx
+	goto errorExit // Trick to prevent compiler error if the label is not used
+}
+
+// IImport_statementContext is an interface to support dynamic dispatch.
+type IImport_statementContext interface {
+	antlr.ParserRuleContext
+
+	// GetParser returns the parser.
+	GetParser() antlr.Parser
+
+	// Getter signatures
+	AllSEMI() []antlr.TerminalNode
+	SEMI(i int) antlr.TerminalNode
+	USE() antlr.TerminalNode
+	PACKAGE() antlr.TerminalNode
+	REQUIRE() antlr.TerminalNode
+	NO() antlr.TerminalNode
+
+	// IsImport_statementContext differentiates from other interfaces.
+	IsImport_statementContext()
+}
+
+type Import_statementContext struct {
+	antlr.BaseParserRuleContext
+	parser antlr.Parser
+}
+
+func NewEmptyImport_statementContext() *Import_statementContext {
+	var p = new(Import_statementContext)
+	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
+	p.RuleIndex = PerlParserRULE_import_statement
+	return p
+}
+
+func InitEmptyImport_statementContext(p *Import_statementContext) {
+	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
+	p.RuleIndex = PerlParserRULE_import_statement
+}
+
+func (*Import_statementContext) IsImport_statementContext() {}
+
+func NewImport_statementContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *Import_statementContext {
+	var p = new(Import_statementContext)
+
+	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, parent, invokingState)
+
+	p.parser = parser
+	p.RuleIndex = PerlParserRULE_import_statement
+
+	return p
+}
+
+func (s *Import_statementContext) GetParser() antlr.Parser { return s.parser }
+
+func (s *Import_statementContext) AllSEMI() []antlr.TerminalNode {
+	return s.GetTokens(PerlParserSEMI)
+}
+
+func (s *Import_statementContext) SEMI(i int) antlr.TerminalNode {
+	return s.GetToken(PerlParserSEMI, i)
+}
+
+func (s *Import_statementContext) USE() antlr.TerminalNode {
+	return s.GetToken(PerlParserUSE, 0)
+}
+
+func (s *Import_statementContext) PACKAGE() antlr.TerminalNode {
+	return s.GetToken(PerlParserPACKAGE, 0)
+}
+
+func (s *Import_statementContext) REQUIRE() antlr.TerminalNode {
+	return s.GetToken(PerlParserREQUIRE, 0)
+}
+
+func (s *Import_statementContext) NO() antlr.TerminalNode {
+	return s.GetToken(PerlParserNO, 0)
+}
+
+func (s *Import_statementContext) GetRuleContext() antlr.RuleContext {
+	return s
+}
+
+func (s *Import_statementContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
+	return antlr.TreesStringTree(s, ruleNames, recog)
+}
+
+func (p *PerlParser) Import_statement() (localctx IImport_statementContext) {
+	this := p
+	_ = this
+
+	localctx = NewImport_statementContext(p, p.GetParserRuleContext(), p.GetState())
+
+	p.EnterRule(localctx, 6, PerlParserRULE_import_statement)
+	var _la int
+
+	p.EnterOuterAlt(localctx, 1)
+	{
+		p.SetState(65)
+		_la = p.GetTokenStream().LA(1)
+
+		if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&60) != 0) {
+			p.GetErrorHandler().RecoverInline(p)
+		} else {
+			p.GetErrorHandler().ReportMatch(p)
+			p.Consume()
+		}
+	}
+	p.SetState(69)
+	_la = p.SyncLA1For(p)
+	if p.HasError() {
+		goto errorExit
+	}
+
+	for ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-2) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&2096127) != 0) {
+		{
+			p.SetState(66)
+			_la = p.GetTokenStream().LA(1)
+
+			if _la <= 0 || _la == PerlParserSEMI {
+				p.GetErrorHandler().RecoverInline(p)
+			} else {
+				p.GetErrorHandler().ReportMatch(p)
+				p.Consume()
+			}
+		}
+
+		p.SetState(71)
+		_la = p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
+
+	}
+	{
+		p.SetState(72)
+		p.MatchFast(PerlParserSEMI)
+		if p.HasError() {
+			// Recognition error - abort rule
+			goto errorExit
+		}
+	}
+
+errorExit:
+	if p.HasError() {
+		v := p.GetError()
+		localctx.SetException(v)
+		p.GetErrorHandler().ReportError(p, v)
+		p.GetErrorHandler().Recover(p, v)
+		p.SetError(nil)
+	}
+	p.ExitRule()
+	return localctx
+	goto errorExit // Trick to prevent compiler error if the label is not used
+}
+
+// IPostfix_conditional_statementContext is an interface to support dynamic dispatch.
+type IPostfix_conditional_statementContext interface {
+	antlr.ParserRuleContext
+
+	// GetParser returns the parser.
+	GetParser() antlr.Parser
+
+	// GetOperator returns the operator token.
+	GetOperator() antlr.Token
+
+	// SetOperator sets the operator token.
+	SetOperator(antlr.Token)
+
+	// GetCondition returns the condition rule contexts.
+	GetCondition() IExpressionContext
+
+	// SetCondition sets the condition rule contexts.
+	SetCondition(IExpressionContext)
+
+	// Getter signatures
+	AllExpression() []IExpressionContext
+	Expression(i int) IExpressionContext
+	SEMI() antlr.TerminalNode
+	IF() antlr.TerminalNode
+	UNLESS() antlr.TerminalNode
+
+	// IsPostfix_conditional_statementContext differentiates from other interfaces.
+	IsPostfix_conditional_statementContext()
+}
+
+type Postfix_conditional_statementContext struct {
+	antlr.BaseParserRuleContext
+	parser    antlr.Parser
+	operator  antlr.Token
+	condition IExpressionContext
+}
+
+func NewEmptyPostfix_conditional_statementContext() *Postfix_conditional_statementContext {
+	var p = new(Postfix_conditional_statementContext)
+	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
+	p.RuleIndex = PerlParserRULE_postfix_conditional_statement
+	return p
+}
+
+func InitEmptyPostfix_conditional_statementContext(p *Postfix_conditional_statementContext) {
+	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
+	p.RuleIndex = PerlParserRULE_postfix_conditional_statement
+}
+
+func (*Postfix_conditional_statementContext) IsPostfix_conditional_statementContext() {}
+
+func NewPostfix_conditional_statementContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *Postfix_conditional_statementContext {
+	var p = new(Postfix_conditional_statementContext)
+
+	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, parent, invokingState)
+
+	p.parser = parser
+	p.RuleIndex = PerlParserRULE_postfix_conditional_statement
+
+	return p
+}
+
+func (s *Postfix_conditional_statementContext) GetParser() antlr.Parser { return s.parser }
+
+func (s *Postfix_conditional_statementContext) GetOperator() antlr.Token { return s.operator }
+
+func (s *Postfix_conditional_statementContext) SetOperator(v antlr.Token) { s.operator = v }
+
+func (s *Postfix_conditional_statementContext) GetCondition() IExpressionContext { return s.condition }
+
+func (s *Postfix_conditional_statementContext) SetCondition(v IExpressionContext) { s.condition = v }
+
+func (s *Postfix_conditional_statementContext) AllExpression() []IExpressionContext {
+	children := s.GetChildren()
+	len := 0
+	for _, ctx := range children {
+		if _, ok := ctx.(IExpressionContext); ok {
+			len++
+		}
+	}
+
+	tst := make([]IExpressionContext, len)
+	i := 0
+	for _, ctx := range children {
+		if t, ok := ctx.(IExpressionContext); ok {
+			tst[i] = t
+			i++
+		}
+	}
+
+	return tst
+}
+
+func (s *Postfix_conditional_statementContext) Expression(i int) IExpressionContext {
+	j := 0
+	for _, ctx := range s.GetChildren() {
+		if child, ok := ctx.(IExpressionContext); ok {
+			if j == i {
+				return child
+			}
+			j++
+		}
+	}
+	return nil
+}
+
+func (s *Postfix_conditional_statementContext) SEMI() antlr.TerminalNode {
+	return s.GetToken(PerlParserSEMI, 0)
+}
+
+func (s *Postfix_conditional_statementContext) IF() antlr.TerminalNode {
+	return s.GetToken(PerlParserIF, 0)
+}
+
+func (s *Postfix_conditional_statementContext) UNLESS() antlr.TerminalNode {
+	return s.GetToken(PerlParserUNLESS, 0)
+}
+
+func (s *Postfix_conditional_statementContext) GetRuleContext() antlr.RuleContext {
+	return s
+}
+
+func (s *Postfix_conditional_statementContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
+	return antlr.TreesStringTree(s, ruleNames, recog)
+}
+
+func (p *PerlParser) Postfix_conditional_statement() (localctx IPostfix_conditional_statementContext) {
+	this := p
+	_ = this
+
+	localctx = NewPostfix_conditional_statementContext(p, p.GetParserRuleContext(), p.GetState())
+
+	p.EnterRule(localctx, 8, PerlParserRULE_postfix_conditional_statement)
+	var _la int
+
+	p.EnterOuterAlt(localctx, 1)
+	{
+		p.SetState(74)
+		p.expression(0)
+	}
+	{
+		p.SetState(75)
+
+		var _lt = p.GetTokenStream().LT(1)
+
+		localctx.(*Postfix_conditional_statementContext).operator = _lt
+
+		_la = p.GetTokenStream().LA(1)
+
+		if !(_la == PerlParserIF || _la == PerlParserUNLESS) {
+			var _ri = p.GetErrorHandler().RecoverInline(p)
+
+			localctx.(*Postfix_conditional_statementContext).operator = _ri
+		} else {
+			p.GetErrorHandler().ReportMatch(p)
+			p.Consume()
+		}
+	}
+	{
+		p.SetState(76)
+
+		var _x = p.expression(0)
+
+		localctx.(*Postfix_conditional_statementContext).condition = _x
+	}
+	{
+		p.SetState(77)
+		p.MatchFast(PerlParserSEMI)
+		if p.HasError() {
+			// Recognition error - abort rule
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -905,14 +1394,14 @@ func (p *PerlParser) Expression_statement() (localctx IExpression_statementConte
 
 	localctx = NewExpression_statementContext(p, p.GetParserRuleContext(), p.GetState())
 
-	p.EnterRule(localctx, 6, PerlParserRULE_expression_statement)
+	p.EnterRule(localctx, 10, PerlParserRULE_expression_statement)
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(58)
+		p.SetState(79)
 		p.expression(0)
 	}
 	{
-		p.SetState(59)
+		p.SetState(80)
 		p.MatchFast(PerlParserSEMI)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -956,6 +1445,9 @@ type ISubroutine_declaration_statementContext interface {
 	SUB() antlr.TerminalNode
 	Bareword_ref() IBareword_refContext
 	Block_stmt() IBlock_stmtContext
+	LPAREN() antlr.TerminalNode
+	AllRPAREN() []antlr.TerminalNode
+	RPAREN(i int) antlr.TerminalNode
 
 	// IsSubroutine_declaration_statementContext differentiates from other interfaces.
 	IsSubroutine_declaration_statementContext()
@@ -1025,6 +1517,18 @@ func (s *Subroutine_declaration_statementContext) Block_stmt() IBlock_stmtContex
 	return nil
 }
 
+func (s *Subroutine_declaration_statementContext) LPAREN() antlr.TerminalNode {
+	return s.GetToken(PerlParserLPAREN, 0)
+}
+
+func (s *Subroutine_declaration_statementContext) AllRPAREN() []antlr.TerminalNode {
+	return s.GetTokens(PerlParserRPAREN)
+}
+
+func (s *Subroutine_declaration_statementContext) RPAREN(i int) antlr.TerminalNode {
+	return s.GetToken(PerlParserRPAREN, i)
+}
+
 func (s *Subroutine_declaration_statementContext) GetRuleContext() antlr.RuleContext {
 	return s
 }
@@ -1039,10 +1543,12 @@ func (p *PerlParser) Subroutine_declaration_statement() (localctx ISubroutine_de
 
 	localctx = NewSubroutine_declaration_statementContext(p, p.GetParserRuleContext(), p.GetState())
 
-	p.EnterRule(localctx, 8, PerlParserRULE_subroutine_declaration_statement)
+	p.EnterRule(localctx, 12, PerlParserRULE_subroutine_declaration_statement)
+	var _la int
+
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(61)
+		p.SetState(82)
 		p.MatchFast(PerlParserSUB)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -1050,14 +1556,65 @@ func (p *PerlParser) Subroutine_declaration_statement() (localctx ISubroutine_de
 		}
 	}
 	{
-		p.SetState(62)
+		p.SetState(83)
 
 		var _x = p.Bareword_ref()
 
 		localctx.(*Subroutine_declaration_statementContext).name = _x
 	}
+	p.SetState(92)
+	_la = p.SyncLA1For(p)
+	if p.HasError() {
+		goto errorExit
+	}
+
+	if _la == PerlParserLPAREN {
+		{
+			p.SetState(84)
+			p.MatchFast(PerlParserLPAREN)
+			if p.HasError() {
+				// Recognition error - abort rule
+				goto errorExit
+			}
+		}
+		p.SetState(88)
+		_la = p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
+
+		for ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-2) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&2088959) != 0) {
+			{
+				p.SetState(85)
+				_la = p.GetTokenStream().LA(1)
+
+				if _la <= 0 || _la == PerlParserRPAREN {
+					p.GetErrorHandler().RecoverInline(p)
+				} else {
+					p.GetErrorHandler().ReportMatch(p)
+					p.Consume()
+				}
+			}
+
+			p.SetState(90)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
+
+		}
+		{
+			p.SetState(91)
+			p.MatchFast(PerlParserRPAREN)
+			if p.HasError() {
+				// Recognition error - abort rule
+				goto errorExit
+			}
+		}
+
+	}
 	{
-		p.SetState(63)
+		p.SetState(94)
 
 		var _x = p.Block_stmt()
 
@@ -1087,6 +1644,7 @@ type IBlock_stmtContext interface {
 	// Getter signatures
 	LBRACE() antlr.TerminalNode
 	RBRACE() antlr.TerminalNode
+	EOF() antlr.TerminalNode
 	AllStatement() []IStatementContext
 	Statement(i int) IStatementContext
 
@@ -1132,6 +1690,10 @@ func (s *Block_stmtContext) LBRACE() antlr.TerminalNode {
 
 func (s *Block_stmtContext) RBRACE() antlr.TerminalNode {
 	return s.GetToken(PerlParserRBRACE, 0)
+}
+
+func (s *Block_stmtContext) EOF() antlr.TerminalNode {
+	return s.GetToken(PerlParserEOF, 0)
 }
 
 func (s *Block_stmtContext) AllStatement() []IStatementContext {
@@ -1182,31 +1744,31 @@ func (p *PerlParser) Block_stmt() (localctx IBlock_stmtContext) {
 
 	localctx = NewBlock_stmtContext(p, p.GetParserRuleContext(), p.GetState())
 
-	p.EnterRule(localctx, 10, PerlParserRULE_block_stmt)
+	p.EnterRule(localctx, 14, PerlParserRULE_block_stmt)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(65)
+		p.SetState(96)
 		p.MatchFast(PerlParserLBRACE)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
-	p.SetState(69)
+	p.SetState(100)
 	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
 
-	for ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&1783425486530279678) != 0) || ((int64((_la-66)) & ^0x3f) == 0 && ((int64(1)<<(_la-66))&85) != 0) {
+	for ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-2) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&1966079) != 0) {
 		{
-			p.SetState(66)
+			p.SetState(97)
 			p.Statement()
 		}
 
-		p.SetState(71)
+		p.SetState(102)
 		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
@@ -1214,11 +1776,14 @@ func (p *PerlParser) Block_stmt() (localctx IBlock_stmtContext) {
 
 	}
 	{
-		p.SetState(72)
-		p.MatchFast(PerlParserRBRACE)
-		if p.HasError() {
-			// Recognition error - abort rule
-			goto errorExit
+		p.SetState(103)
+		_la = p.GetTokenStream().LA(1)
+
+		if !(_la == PerlParserEOF || _la == PerlParserRBRACE) {
+			p.GetErrorHandler().RecoverInline(p)
+		} else {
+			p.GetErrorHandler().ReportMatch(p)
+			p.Consume()
 		}
 	}
 
@@ -1242,6 +1807,12 @@ type IConditional_statementContext interface {
 	// GetParser returns the parser.
 	GetParser() antlr.Parser
 
+	// GetOperator returns the operator token.
+	GetOperator() antlr.Token
+
+	// SetOperator sets the operator token.
+	SetOperator(antlr.Token)
+
 	// GetCondition returns the condition rule contexts.
 	GetCondition() IExpressionContext
 
@@ -1255,11 +1826,12 @@ type IConditional_statementContext interface {
 	SetBlock(IBlock_stmtContext)
 
 	// Getter signatures
-	IF() antlr.TerminalNode
 	LPAREN() antlr.TerminalNode
 	RPAREN() antlr.TerminalNode
 	Expression() IExpressionContext
 	Block_stmt() IBlock_stmtContext
+	IF() antlr.TerminalNode
+	UNLESS() antlr.TerminalNode
 	AllElsif_clause() []IElsif_clauseContext
 	Elsif_clause(i int) IElsif_clauseContext
 	Else_clause() IElse_clauseContext
@@ -1271,6 +1843,7 @@ type IConditional_statementContext interface {
 type Conditional_statementContext struct {
 	antlr.BaseParserRuleContext
 	parser    antlr.Parser
+	operator  antlr.Token
 	condition IExpressionContext
 	block     IBlock_stmtContext
 }
@@ -1302,6 +1875,10 @@ func NewConditional_statementContext(parser antlr.Parser, parent antlr.ParserRul
 
 func (s *Conditional_statementContext) GetParser() antlr.Parser { return s.parser }
 
+func (s *Conditional_statementContext) GetOperator() antlr.Token { return s.operator }
+
+func (s *Conditional_statementContext) SetOperator(v antlr.Token) { s.operator = v }
+
 func (s *Conditional_statementContext) GetCondition() IExpressionContext { return s.condition }
 
 func (s *Conditional_statementContext) GetBlock() IBlock_stmtContext { return s.block }
@@ -1309,10 +1886,6 @@ func (s *Conditional_statementContext) GetBlock() IBlock_stmtContext { return s.
 func (s *Conditional_statementContext) SetCondition(v IExpressionContext) { s.condition = v }
 
 func (s *Conditional_statementContext) SetBlock(v IBlock_stmtContext) { s.block = v }
-
-func (s *Conditional_statementContext) IF() antlr.TerminalNode {
-	return s.GetToken(PerlParserIF, 0)
-}
 
 func (s *Conditional_statementContext) LPAREN() antlr.TerminalNode {
 	return s.GetToken(PerlParserLPAREN, 0)
@@ -1338,6 +1911,14 @@ func (s *Conditional_statementContext) Block_stmt() IBlock_stmtContext {
 		}
 	}
 	return nil
+}
+
+func (s *Conditional_statementContext) IF() antlr.TerminalNode {
+	return s.GetToken(PerlParserIF, 0)
+}
+
+func (s *Conditional_statementContext) UNLESS() antlr.TerminalNode {
+	return s.GetToken(PerlParserUNLESS, 0)
 }
 
 func (s *Conditional_statementContext) AllElsif_clause() []IElsif_clauseContext {
@@ -1397,20 +1978,32 @@ func (p *PerlParser) Conditional_statement() (localctx IConditional_statementCon
 
 	localctx = NewConditional_statementContext(p, p.GetParserRuleContext(), p.GetState())
 
-	p.EnterRule(localctx, 12, PerlParserRULE_conditional_statement)
+	p.EnterRule(localctx, 16, PerlParserRULE_conditional_statement)
 	var _la int
+
+	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(74)
-		p.MatchFast(PerlParserIF)
-		if p.HasError() {
-			// Recognition error - abort rule
-			goto errorExit
+		p.SetState(105)
+
+		var _lt = p.GetTokenStream().LT(1)
+
+		localctx.(*Conditional_statementContext).operator = _lt
+
+		_la = p.GetTokenStream().LA(1)
+
+		if !(_la == PerlParserIF || _la == PerlParserUNLESS) {
+			var _ri = p.GetErrorHandler().RecoverInline(p)
+
+			localctx.(*Conditional_statementContext).operator = _ri
+		} else {
+			p.GetErrorHandler().ReportMatch(p)
+			p.Consume()
 		}
 	}
 	{
-		p.SetState(75)
+		p.SetState(106)
 		p.MatchFast(PerlParserLPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -1418,14 +2011,14 @@ func (p *PerlParser) Conditional_statement() (localctx IConditional_statementCon
 		}
 	}
 	{
-		p.SetState(76)
+		p.SetState(107)
 
 		var _x = p.expression(0)
 
 		localctx.(*Conditional_statementContext).condition = _x
 	}
 	{
-		p.SetState(77)
+		p.SetState(108)
 		p.MatchFast(PerlParserRPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -1433,43 +2026,50 @@ func (p *PerlParser) Conditional_statement() (localctx IConditional_statementCon
 		}
 	}
 	{
-		p.SetState(78)
+		p.SetState(109)
 
 		var _x = p.Block_stmt()
 
 		localctx.(*Conditional_statementContext).block = _x
 	}
-	p.SetState(82)
-	_la = p.SyncLA1For(p)
+	p.SetState(113)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
+	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 8, p.GetParserRuleContext())
+	if p.HasError() {
+		goto errorExit
+	}
+	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+		if _alt == 1 {
+			{
+				p.SetState(110)
+				p.Elsif_clause()
+			}
 
-	for _la == PerlParserELSIF {
-		{
-			p.SetState(79)
-			p.Elsif_clause()
 		}
-
-		p.SetState(84)
-		_la = p.SyncLA1For(p)
+		p.SetState(115)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
-
+		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 8, p.GetParserRuleContext())
+		if p.HasError() {
+			goto errorExit
+		}
 	}
-	p.SetState(86)
-	_la = p.SyncLA1For(p)
-	if p.HasError() {
-		goto errorExit
-	}
+	p.SetState(117)
+	p.SyncParser(p)
 
-	if _la == PerlParserELSE {
+	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 9, p.GetParserRuleContext()) == 1 {
 		{
-			p.SetState(85)
+			p.SetState(116)
 			p.Else_clause()
 		}
 
+	} else if p.HasError() { // JIM
+		goto errorExit
 	}
 
 errorExit:
@@ -1601,20 +2201,20 @@ func (p *PerlParser) Elsif_clause() (localctx IElsif_clauseContext) {
 
 	if _, reuse := p.TakeRuleEntryContext(PerlParserRULE_elsif_clause); !reuse {
 		localctx = NewElsif_clauseContext(p, p.GetParserRuleContext(), p.GetState())
-		p.EnterRule(localctx, 14, PerlParserRULE_elsif_clause)
+		p.EnterRule(localctx, 18, PerlParserRULE_elsif_clause)
 	}
 	if localctx == nil {
 		localctx = func() *ElsifContext {
 			base := NewElsif_clauseContext(p, p.GetParserRuleContext(), p.GetState())
 			return NewElsifContext(p, base)
 		}()
-		p.EnterRule(localctx, 14, PerlParserRULE_elsif_clause)
+		p.EnterRule(localctx, 18, PerlParserRULE_elsif_clause)
 	} else {
 		localctx = NewElsifContext(p, localctx)
 	}
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(88)
+		p.SetState(119)
 		p.MatchFast(PerlParserELSIF)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -1622,7 +2222,7 @@ func (p *PerlParser) Elsif_clause() (localctx IElsif_clauseContext) {
 		}
 	}
 	{
-		p.SetState(89)
+		p.SetState(120)
 		p.MatchFast(PerlParserLPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -1630,14 +2230,14 @@ func (p *PerlParser) Elsif_clause() (localctx IElsif_clauseContext) {
 		}
 	}
 	{
-		p.SetState(90)
+		p.SetState(121)
 
 		var _x = p.expression(0)
 
 		localctx.(*ElsifContext).condition = _x
 	}
 	{
-		p.SetState(91)
+		p.SetState(122)
 		p.MatchFast(PerlParserRPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -1645,7 +2245,7 @@ func (p *PerlParser) Elsif_clause() (localctx IElsif_clauseContext) {
 		}
 	}
 	{
-		p.SetState(92)
+		p.SetState(123)
 
 		var _x = p.Block_stmt()
 
@@ -1759,20 +2359,20 @@ func (p *PerlParser) Else_clause() (localctx IElse_clauseContext) {
 
 	if _, reuse := p.TakeRuleEntryContext(PerlParserRULE_else_clause); !reuse {
 		localctx = NewElse_clauseContext(p, p.GetParserRuleContext(), p.GetState())
-		p.EnterRule(localctx, 16, PerlParserRULE_else_clause)
+		p.EnterRule(localctx, 20, PerlParserRULE_else_clause)
 	}
 	if localctx == nil {
 		localctx = func() *ElseContext {
 			base := NewElse_clauseContext(p, p.GetParserRuleContext(), p.GetState())
 			return NewElseContext(p, base)
 		}()
-		p.EnterRule(localctx, 16, PerlParserRULE_else_clause)
+		p.EnterRule(localctx, 20, PerlParserRULE_else_clause)
 	} else {
 		localctx = NewElseContext(p, localctx)
 	}
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(94)
+		p.SetState(125)
 		p.MatchFast(PerlParserELSE)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -1780,7 +2380,7 @@ func (p *PerlParser) Else_clause() (localctx IElse_clauseContext) {
 		}
 	}
 	{
-		p.SetState(95)
+		p.SetState(126)
 
 		var _x = p.Block_stmt()
 
@@ -1921,8 +2521,8 @@ func (p *PerlParser) Loop_statement() (localctx ILoop_statementContext) {
 
 	localctx = NewLoop_statementContext(p, p.GetParserRuleContext(), p.GetState())
 
-	p.EnterRule(localctx, 18, PerlParserRULE_loop_statement)
-	p.SetState(109)
+	p.EnterRule(localctx, 22, PerlParserRULE_loop_statement)
+	p.SetState(140)
 	{
 		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
@@ -1933,7 +2533,7 @@ func (p *PerlParser) Loop_statement() (localctx ILoop_statementContext) {
 		case PerlParserWHILE:
 			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(97)
+				p.SetState(128)
 				p.MatchFast(PerlParserWHILE)
 				if p.HasError() {
 					// Recognition error - abort rule
@@ -1941,7 +2541,7 @@ func (p *PerlParser) Loop_statement() (localctx ILoop_statementContext) {
 				}
 			}
 			{
-				p.SetState(98)
+				p.SetState(129)
 				p.MatchFast(PerlParserLPAREN)
 				if p.HasError() {
 					// Recognition error - abort rule
@@ -1949,14 +2549,14 @@ func (p *PerlParser) Loop_statement() (localctx ILoop_statementContext) {
 				}
 			}
 			{
-				p.SetState(99)
+				p.SetState(130)
 
 				var _x = p.expression(0)
 
 				localctx.(*Loop_statementContext).condition = _x
 			}
 			{
-				p.SetState(100)
+				p.SetState(131)
 				p.MatchFast(PerlParserRPAREN)
 				if p.HasError() {
 					// Recognition error - abort rule
@@ -1964,7 +2564,7 @@ func (p *PerlParser) Loop_statement() (localctx ILoop_statementContext) {
 				}
 			}
 			{
-				p.SetState(101)
+				p.SetState(132)
 
 				var _x = p.Block_stmt()
 
@@ -1974,7 +2574,7 @@ func (p *PerlParser) Loop_statement() (localctx ILoop_statementContext) {
 		case PerlParserUNTIL:
 			p.EnterOuterAlt(localctx, 2)
 			{
-				p.SetState(103)
+				p.SetState(134)
 				p.MatchFast(PerlParserUNTIL)
 				if p.HasError() {
 					// Recognition error - abort rule
@@ -1982,7 +2582,7 @@ func (p *PerlParser) Loop_statement() (localctx ILoop_statementContext) {
 				}
 			}
 			{
-				p.SetState(104)
+				p.SetState(135)
 				p.MatchFast(PerlParserLPAREN)
 				if p.HasError() {
 					// Recognition error - abort rule
@@ -1990,14 +2590,14 @@ func (p *PerlParser) Loop_statement() (localctx ILoop_statementContext) {
 				}
 			}
 			{
-				p.SetState(105)
+				p.SetState(136)
 
 				var _x = p.expression(0)
 
 				localctx.(*Loop_statementContext).condition = _x
 			}
 			{
-				p.SetState(106)
+				p.SetState(137)
 				p.MatchFast(PerlParserRPAREN)
 				if p.HasError() {
 					// Recognition error - abort rule
@@ -2005,7 +2605,7 @@ func (p *PerlParser) Loop_statement() (localctx ILoop_statementContext) {
 				}
 			}
 			{
-				p.SetState(107)
+				p.SetState(138)
 
 				var _x = p.Block_stmt()
 
@@ -2205,12 +2805,12 @@ func (p *PerlParser) Cstyle_for_statement() (localctx ICstyle_for_statementConte
 
 	localctx = NewCstyle_for_statementContext(p, p.GetParserRuleContext(), p.GetState())
 
-	p.EnterRule(localctx, 20, PerlParserRULE_cstyle_for_statement)
+	p.EnterRule(localctx, 24, PerlParserRULE_cstyle_for_statement)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(111)
+		p.SetState(142)
 		p.MatchFast(PerlParserFOR)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -2218,22 +2818,22 @@ func (p *PerlParser) Cstyle_for_statement() (localctx ICstyle_for_statementConte
 		}
 	}
 	{
-		p.SetState(112)
+		p.SetState(143)
 		p.MatchFast(PerlParserLPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
-	p.SetState(114)
+	p.SetState(145)
 	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
 
-	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&1783425486530248826) != 0) || ((int64((_la-68)) & ^0x3f) == 0 && ((int64(1)<<(_la-68))&21) != 0) {
+	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-4611677290995090750) != 0) || ((int64((_la-67)) & ^0x3f) == 0 && ((int64(1)<<(_la-67))&10755) != 0) {
 		{
-			p.SetState(113)
+			p.SetState(144)
 
 			var _x = p.expression(0)
 
@@ -2242,22 +2842,22 @@ func (p *PerlParser) Cstyle_for_statement() (localctx ICstyle_for_statementConte
 
 	}
 	{
-		p.SetState(116)
+		p.SetState(147)
 		p.MatchFast(PerlParserSEMI)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
-	p.SetState(118)
+	p.SetState(149)
 	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
 
-	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&1783425486530248826) != 0) || ((int64((_la-68)) & ^0x3f) == 0 && ((int64(1)<<(_la-68))&21) != 0) {
+	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-4611677290995090750) != 0) || ((int64((_la-67)) & ^0x3f) == 0 && ((int64(1)<<(_la-67))&10755) != 0) {
 		{
-			p.SetState(117)
+			p.SetState(148)
 
 			var _x = p.expression(0)
 
@@ -2266,22 +2866,22 @@ func (p *PerlParser) Cstyle_for_statement() (localctx ICstyle_for_statementConte
 
 	}
 	{
-		p.SetState(120)
+		p.SetState(151)
 		p.MatchFast(PerlParserSEMI)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
-	p.SetState(122)
+	p.SetState(153)
 	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
 
-	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&1783425486530248826) != 0) || ((int64((_la-68)) & ^0x3f) == 0 && ((int64(1)<<(_la-68))&21) != 0) {
+	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-4611677290995090750) != 0) || ((int64((_la-67)) & ^0x3f) == 0 && ((int64(1)<<(_la-67))&10755) != 0) {
 		{
-			p.SetState(121)
+			p.SetState(152)
 
 			var _x = p.expression(0)
 
@@ -2290,7 +2890,7 @@ func (p *PerlParser) Cstyle_for_statement() (localctx ICstyle_for_statementConte
 
 	}
 	{
-		p.SetState(124)
+		p.SetState(155)
 		p.MatchFast(PerlParserRPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -2298,7 +2898,7 @@ func (p *PerlParser) Cstyle_for_statement() (localctx ICstyle_for_statementConte
 		}
 	}
 	{
-		p.SetState(125)
+		p.SetState(156)
 
 		var _x = p.Block_stmt()
 
@@ -2465,12 +3065,12 @@ func (p *PerlParser) For_statement() (localctx IFor_statementContext) {
 
 	localctx = NewFor_statementContext(p, p.GetParserRuleContext(), p.GetState())
 
-	p.EnterRule(localctx, 22, PerlParserRULE_for_statement)
+	p.EnterRule(localctx, 26, PerlParserRULE_for_statement)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(127)
+		p.SetState(158)
 		_la = p.GetTokenStream().LA(1)
 
 		if !(_la == PerlParserFOR || _la == PerlParserFOREACH) {
@@ -2480,7 +3080,7 @@ func (p *PerlParser) For_statement() (localctx IFor_statementContext) {
 			p.Consume()
 		}
 	}
-	p.SetState(129)
+	p.SetState(160)
 	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
@@ -2488,7 +3088,7 @@ func (p *PerlParser) For_statement() (localctx IFor_statementContext) {
 
 	if _la == PerlParserMY {
 		{
-			p.SetState(128)
+			p.SetState(159)
 			p.MatchFast(PerlParserMY)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -2498,14 +3098,14 @@ func (p *PerlParser) For_statement() (localctx IFor_statementContext) {
 
 	}
 	{
-		p.SetState(131)
+		p.SetState(162)
 
 		var _x = p.Decl_var()
 
 		localctx.(*For_statementContext).variable = _x
 	}
 	{
-		p.SetState(132)
+		p.SetState(163)
 		p.MatchFast(PerlParserLPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -2513,14 +3113,14 @@ func (p *PerlParser) For_statement() (localctx IFor_statementContext) {
 		}
 	}
 	{
-		p.SetState(133)
+		p.SetState(164)
 
 		var _x = p.expression(0)
 
 		localctx.(*For_statementContext).list = _x
 	}
 	{
-		p.SetState(134)
+		p.SetState(165)
 		p.MatchFast(PerlParserRPAREN)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -2528,7 +3128,7 @@ func (p *PerlParser) For_statement() (localctx IFor_statementContext) {
 		}
 	}
 	{
-		p.SetState(135)
+		p.SetState(166)
 
 		var _x = p.Block_stmt()
 
@@ -2678,10 +3278,10 @@ func (p *PerlParser) Decl_var() (localctx IDecl_varContext) {
 
 	localctx = NewDecl_varContext(p, p.GetParserRuleContext(), p.GetState())
 
-	p.EnterRule(localctx, 24, PerlParserRULE_decl_var)
+	p.EnterRule(localctx, 28, PerlParserRULE_decl_var)
 	var _la int
 
-	p.SetState(152)
+	p.SetState(183)
 	{
 		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
@@ -2692,7 +3292,7 @@ func (p *PerlParser) Decl_var() (localctx IDecl_varContext) {
 		case PerlParserSCALAR:
 			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(137)
+				p.SetState(168)
 				p.MatchFast(PerlParserSCALAR)
 				if p.HasError() {
 					// Recognition error - abort rule
@@ -2703,7 +3303,7 @@ func (p *PerlParser) Decl_var() (localctx IDecl_varContext) {
 		case PerlParserARRAY_VAR:
 			p.EnterOuterAlt(localctx, 2)
 			{
-				p.SetState(138)
+				p.SetState(169)
 				p.MatchFast(PerlParserARRAY_VAR)
 				if p.HasError() {
 					// Recognition error - abort rule
@@ -2714,7 +3314,7 @@ func (p *PerlParser) Decl_var() (localctx IDecl_varContext) {
 		case PerlParserHASH_VAR:
 			p.EnterOuterAlt(localctx, 3)
 			{
-				p.SetState(139)
+				p.SetState(170)
 				p.MatchFast(PerlParserHASH_VAR)
 				if p.HasError() {
 					// Recognition error - abort rule
@@ -2725,25 +3325,25 @@ func (p *PerlParser) Decl_var() (localctx IDecl_varContext) {
 		case PerlParserLPAREN:
 			p.EnterOuterAlt(localctx, 4)
 			{
-				p.SetState(140)
+				p.SetState(171)
 				p.MatchFast(PerlParserLPAREN)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
-			p.SetState(149)
+			p.SetState(180)
 			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
 
-			if (int64((_la-28)) & ^0x3f) == 0 && ((int64(1)<<(_la-28))&1099511627783) != 0 {
+			if (int64((_la-36)) & ^0x3f) == 0 && ((int64(1)<<(_la-36))&1099511627783) != 0 {
 				{
-					p.SetState(141)
+					p.SetState(172)
 					p.Decl_var()
 				}
-				p.SetState(146)
+				p.SetState(177)
 				_la = p.SyncLA1For(p)
 				if p.HasError() {
 					goto errorExit
@@ -2751,7 +3351,7 @@ func (p *PerlParser) Decl_var() (localctx IDecl_varContext) {
 
 				for _la == PerlParserCOMMA {
 					{
-						p.SetState(142)
+						p.SetState(173)
 						p.MatchFast(PerlParserCOMMA)
 						if p.HasError() {
 							// Recognition error - abort rule
@@ -2759,11 +3359,11 @@ func (p *PerlParser) Decl_var() (localctx IDecl_varContext) {
 						}
 					}
 					{
-						p.SetState(143)
+						p.SetState(174)
 						p.Decl_var()
 					}
 
-					p.SetState(148)
+					p.SetState(179)
 					_la = p.SyncLA1For(p)
 					if p.HasError() {
 						goto errorExit
@@ -2773,7 +3373,7 @@ func (p *PerlParser) Decl_var() (localctx IDecl_varContext) {
 
 			}
 			{
-				p.SetState(151)
+				p.SetState(182)
 				p.MatchFast(PerlParserRPAREN)
 				if p.HasError() {
 					// Recognition error - abort rule
@@ -2808,7 +3408,11 @@ type IBareword_refContext interface {
 	GetParser() antlr.Parser
 
 	// Getter signatures
-	BARE() antlr.TerminalNode
+	AllBARE() []antlr.TerminalNode
+	BARE(i int) antlr.TerminalNode
+	AllCOLON() []antlr.TerminalNode
+	COLON(i int) antlr.TerminalNode
+	Output_command() IOutput_commandContext
 
 	// IsBareword_refContext differentiates from other interfaces.
 	IsBareword_refContext()
@@ -2846,8 +3450,29 @@ func NewBareword_refContext(parser antlr.Parser, parent antlr.ParserRuleContext,
 
 func (s *Bareword_refContext) GetParser() antlr.Parser { return s.parser }
 
-func (s *Bareword_refContext) BARE() antlr.TerminalNode {
-	return s.GetToken(PerlParserBARE, 0)
+func (s *Bareword_refContext) AllBARE() []antlr.TerminalNode {
+	return s.GetTokens(PerlParserBARE)
+}
+
+func (s *Bareword_refContext) BARE(i int) antlr.TerminalNode {
+	return s.GetToken(PerlParserBARE, i)
+}
+
+func (s *Bareword_refContext) AllCOLON() []antlr.TerminalNode {
+	return s.GetTokens(PerlParserCOLON)
+}
+
+func (s *Bareword_refContext) COLON(i int) antlr.TerminalNode {
+	return s.GetToken(PerlParserCOLON, i)
+}
+
+func (s *Bareword_refContext) Output_command() IOutput_commandContext {
+	for _, ctx := range s.GetChildren() {
+		if child, ok := ctx.(IOutput_commandContext); ok {
+			return child
+		}
+	}
+	return nil
 }
 
 func (s *Bareword_refContext) GetRuleContext() antlr.RuleContext {
@@ -2864,11 +3489,170 @@ func (p *PerlParser) Bareword_ref() (localctx IBareword_refContext) {
 
 	localctx = NewBareword_refContext(p, p.GetParserRuleContext(), p.GetState())
 
-	p.EnterRule(localctx, 26, PerlParserRULE_bareword_ref)
+	p.EnterRule(localctx, 30, PerlParserRULE_bareword_ref)
+	var _alt int
+
+	p.SetState(195)
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
+
+		switch _lookahead {
+		case PerlParserBARE:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(185)
+				p.MatchFast(PerlParserBARE)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(191)
+			p.SyncParser(p)
+			if p.HasError() {
+				goto errorExit
+			}
+			_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 18, p.GetParserRuleContext())
+			if p.HasError() {
+				goto errorExit
+			}
+			for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+				if _alt == 1 {
+					{
+						p.SetState(186)
+						p.MatchFast(PerlParserCOLON)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
+					{
+						p.SetState(187)
+						p.MatchFast(PerlParserCOLON)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
+					{
+						p.SetState(188)
+						p.MatchFast(PerlParserBARE)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
+
+				}
+				p.SetState(193)
+				p.SyncParser(p)
+				if p.HasError() {
+					goto errorExit
+				}
+				_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 18, p.GetParserRuleContext())
+				if p.HasError() {
+					goto errorExit
+				}
+			}
+
+		case PerlParserOUTPUT:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(194)
+				p.Output_command()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
+	}
+
+errorExit:
+	if p.HasError() {
+		v := p.GetError()
+		localctx.SetException(v)
+		p.GetErrorHandler().ReportError(p, v)
+		p.GetErrorHandler().Recover(p, v)
+		p.SetError(nil)
+	}
+	p.ExitRule()
+	return localctx
+	goto errorExit // Trick to prevent compiler error if the label is not used
+}
+
+// IOutput_commandContext is an interface to support dynamic dispatch.
+type IOutput_commandContext interface {
+	antlr.ParserRuleContext
+
+	// GetParser returns the parser.
+	GetParser() antlr.Parser
+
+	// Getter signatures
+	OUTPUT() antlr.TerminalNode
+
+	// IsOutput_commandContext differentiates from other interfaces.
+	IsOutput_commandContext()
+}
+
+type Output_commandContext struct {
+	antlr.BaseParserRuleContext
+	parser antlr.Parser
+}
+
+func NewEmptyOutput_commandContext() *Output_commandContext {
+	var p = new(Output_commandContext)
+	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
+	p.RuleIndex = PerlParserRULE_output_command
+	return p
+}
+
+func InitEmptyOutput_commandContext(p *Output_commandContext) {
+	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
+	p.RuleIndex = PerlParserRULE_output_command
+}
+
+func (*Output_commandContext) IsOutput_commandContext() {}
+
+func NewOutput_commandContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *Output_commandContext {
+	var p = new(Output_commandContext)
+
+	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, parent, invokingState)
+
+	p.parser = parser
+	p.RuleIndex = PerlParserRULE_output_command
+
+	return p
+}
+
+func (s *Output_commandContext) GetParser() antlr.Parser { return s.parser }
+
+func (s *Output_commandContext) OUTPUT() antlr.TerminalNode {
+	return s.GetToken(PerlParserOUTPUT, 0)
+}
+
+func (s *Output_commandContext) GetRuleContext() antlr.RuleContext {
+	return s
+}
+
+func (s *Output_commandContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
+	return antlr.TreesStringTree(s, ruleNames, recog)
+}
+
+func (p *PerlParser) Output_command() (localctx IOutput_commandContext) {
+	this := p
+	_ = this
+
+	localctx = NewOutput_commandContext(p, p.GetParserRuleContext(), p.GetState())
+
+	p.EnterRule(localctx, 32, PerlParserRULE_output_command)
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(154)
-		p.MatchFast(PerlParserBARE)
+		p.SetState(197)
+		p.MatchFast(PerlParserOUTPUT)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -2900,6 +3684,8 @@ type IList_expressionContext interface {
 	Expression(i int) IExpressionContext
 	AllCOMMA() []antlr.TerminalNode
 	COMMA(i int) antlr.TerminalNode
+	AllFAT_ARROW() []antlr.TerminalNode
+	FAT_ARROW(i int) antlr.TerminalNode
 
 	// IsList_expressionContext differentiates from other interfaces.
 	IsList_expressionContext()
@@ -2979,6 +3765,14 @@ func (s *List_expressionContext) COMMA(i int) antlr.TerminalNode {
 	return s.GetToken(PerlParserCOMMA, i)
 }
 
+func (s *List_expressionContext) AllFAT_ARROW() []antlr.TerminalNode {
+	return s.GetTokens(PerlParserFAT_ARROW)
+}
+
+func (s *List_expressionContext) FAT_ARROW(i int) antlr.TerminalNode {
+	return s.GetToken(PerlParserFAT_ARROW, i)
+}
+
 func (s *List_expressionContext) GetRuleContext() antlr.RuleContext {
 	return s
 }
@@ -2993,40 +3787,69 @@ func (p *PerlParser) List_expression() (localctx IList_expressionContext) {
 
 	localctx = NewList_expressionContext(p, p.GetParserRuleContext(), p.GetState())
 
-	p.EnterRule(localctx, 28, PerlParserRULE_list_expression)
+	p.EnterRule(localctx, 34, PerlParserRULE_list_expression)
 	var _la int
+
+	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(156)
+		p.SetState(199)
 		p.expression(0)
 	}
-	p.SetState(161)
-	_la = p.SyncLA1For(p)
+	p.SetState(204)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
+	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 20, p.GetParserRuleContext())
+	if p.HasError() {
+		goto errorExit
+	}
+	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+		if _alt == 1 {
+			{
+				p.SetState(200)
+				_la = p.GetTokenStream().LA(1)
 
-	for _la == PerlParserCOMMA {
+				if !(_la == PerlParserFAT_ARROW || _la == PerlParserCOMMA) {
+					p.GetErrorHandler().RecoverInline(p)
+				} else {
+					p.GetErrorHandler().ReportMatch(p)
+					p.Consume()
+				}
+			}
+			{
+				p.SetState(201)
+				p.expression(0)
+			}
+
+		}
+		p.SetState(206)
+		p.SyncParser(p)
+		if p.HasError() {
+			goto errorExit
+		}
+		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 20, p.GetParserRuleContext())
+		if p.HasError() {
+			goto errorExit
+		}
+	}
+	p.SetState(208)
+	p.SyncParser(p)
+
+	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 21, p.GetParserRuleContext()) == 1 {
 		{
-			p.SetState(157)
+			p.SetState(207)
 			p.MatchFast(PerlParserCOMMA)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
-		{
-			p.SetState(158)
-			p.expression(0)
-		}
 
-		p.SetState(163)
-		_la = p.SyncLA1For(p)
-		if p.HasError() {
-			goto errorExit
-		}
-
+	} else if p.HasError() { // JIM
+		goto errorExit
 	}
 
 errorExit:
@@ -3289,90 +4112,6 @@ func (s *Binary_expressionContext) RANGE() antlr.TerminalNode {
 	return s.GetToken(PerlParserRANGE, 0)
 }
 
-type Variable_declarationContext struct {
-	ExpressionContext
-	_decl_var IDecl_varContext
-	variables []IDecl_varContext
-}
-
-func NewVariable_declarationContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *Variable_declarationContext {
-	p := &Variable_declarationContext{ExpressionContext: *ctx.(*ExpressionContext)}
-	p.BaseParserRuleContext.ResetForAlternative(PerlParserRULE_expression)
-	p.parser = parser
-
-	return p
-}
-
-func (s *Variable_declarationContext) Get_decl_var() IDecl_varContext { return s._decl_var }
-
-func (s *Variable_declarationContext) Set_decl_var(v IDecl_varContext) { s._decl_var = v }
-
-func (s *Variable_declarationContext) GetVariables() []IDecl_varContext { return s.variables }
-
-func (s *Variable_declarationContext) SetVariables(v []IDecl_varContext) { s.variables = v }
-
-func (s *Variable_declarationContext) GetRuleContext() antlr.RuleContext {
-	return s
-}
-
-func (s *Variable_declarationContext) MY() antlr.TerminalNode {
-	return s.GetToken(PerlParserMY, 0)
-}
-
-func (s *Variable_declarationContext) AllDecl_var() []IDecl_varContext {
-	children := s.GetChildren()
-	len := 0
-	for _, ctx := range children {
-		if _, ok := ctx.(IDecl_varContext); ok {
-			len++
-		}
-	}
-
-	tst := make([]IDecl_varContext, len)
-	i := 0
-	for _, ctx := range children {
-		if t, ok := ctx.(IDecl_varContext); ok {
-			tst[i] = t
-			i++
-		}
-	}
-
-	return tst
-}
-
-func (s *Variable_declarationContext) Decl_var(i int) IDecl_varContext {
-	j := 0
-	for _, ctx := range s.GetChildren() {
-		if child, ok := ctx.(IDecl_varContext); ok {
-			if j == i {
-				return child
-			}
-			j++
-		}
-	}
-	return nil
-}
-
-func (s *Variable_declarationContext) AllCOMMA() []antlr.TerminalNode {
-	return s.GetTokens(PerlParserCOMMA)
-}
-
-func (s *Variable_declarationContext) COMMA(i int) antlr.TerminalNode {
-	return s.GetToken(PerlParserCOMMA, i)
-}
-
-func (s *Variable_declarationContext) OUR() antlr.TerminalNode {
-	return s.GetToken(PerlParserOUR, 0)
-}
-
-func (s *Variable_declarationContext) LOCAL() antlr.TerminalNode {
-	return s.GetToken(PerlParserLOCAL, 0)
-}
-
-func (s *Variable_declarationContext) STATE() antlr.TerminalNode {
-	return s.GetToken(PerlParserSTATE, 0)
-}
-
 type BarewordContext struct {
 	ExpressionContext
 }
@@ -3422,39 +4161,6 @@ func (s *Return_expressionContext) Expression() IExpressionContext {
 	return nil
 }
 
-type Loopex_expressionContext struct {
-	ExpressionContext
-	loopex antlr.Token
-}
-
-func NewLoopex_expressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *Loopex_expressionContext {
-	p := &Loopex_expressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
-	p.BaseParserRuleContext.ResetForAlternative(PerlParserRULE_expression)
-	p.parser = parser
-
-	return p
-}
-
-func (s *Loopex_expressionContext) GetLoopex() antlr.Token { return s.loopex }
-
-func (s *Loopex_expressionContext) SetLoopex(v antlr.Token) { s.loopex = v }
-
-func (s *Loopex_expressionContext) GetRuleContext() antlr.RuleContext {
-	return s
-}
-
-func (s *Loopex_expressionContext) LAST() antlr.TerminalNode {
-	return s.GetToken(PerlParserLAST, 0)
-}
-
-func (s *Loopex_expressionContext) NEXT() antlr.TerminalNode {
-	return s.GetToken(PerlParserNEXT, 0)
-}
-
-func (s *Loopex_expressionContext) REDO() antlr.TerminalNode {
-	return s.GetToken(PerlParserREDO, 0)
-}
-
 type Function_call_expressionContext struct {
 	ExpressionContext
 	function  IBareword_refContext
@@ -3498,15 +4204,6 @@ func (s *Function_call_expressionContext) Bareword_ref() IBareword_refContext {
 	return nil
 }
 
-func (s *Function_call_expressionContext) Block_stmt() IBlock_stmtContext {
-	for _, ctx := range s.GetChildren() {
-		if child, ok := ctx.(IBlock_stmtContext); ok {
-			return child
-		}
-	}
-	return nil
-}
-
 func (s *Function_call_expressionContext) List_expression() IList_expressionContext {
 	for _, ctx := range s.GetChildren() {
 		if child, ok := ctx.(IList_expressionContext); ok {
@@ -3518,8 +4215,8 @@ func (s *Function_call_expressionContext) List_expression() IList_expressionCont
 
 type Ambiguous_function_call_expressionContext struct {
 	ExpressionContext
-	function  IBareword_refContext
-	arguments IExpressionContext
+	function  IOutput_commandContext
+	arguments IList_expressionContext
 }
 
 func NewAmbiguous_function_call_expressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *Ambiguous_function_call_expressionContext {
@@ -3530,19 +4227,19 @@ func NewAmbiguous_function_call_expressionContext(parser antlr.Parser, ctx antlr
 	return p
 }
 
-func (s *Ambiguous_function_call_expressionContext) GetFunction() IBareword_refContext {
+func (s *Ambiguous_function_call_expressionContext) GetFunction() IOutput_commandContext {
 	return s.function
 }
 
-func (s *Ambiguous_function_call_expressionContext) GetArguments() IExpressionContext {
+func (s *Ambiguous_function_call_expressionContext) GetArguments() IList_expressionContext {
 	return s.arguments
 }
 
-func (s *Ambiguous_function_call_expressionContext) SetFunction(v IBareword_refContext) {
+func (s *Ambiguous_function_call_expressionContext) SetFunction(v IOutput_commandContext) {
 	s.function = v
 }
 
-func (s *Ambiguous_function_call_expressionContext) SetArguments(v IExpressionContext) {
+func (s *Ambiguous_function_call_expressionContext) SetArguments(v IList_expressionContext) {
 	s.arguments = v
 }
 
@@ -3550,95 +4247,56 @@ func (s *Ambiguous_function_call_expressionContext) GetRuleContext() antlr.RuleC
 	return s
 }
 
-func (s *Ambiguous_function_call_expressionContext) Bareword_ref() IBareword_refContext {
+func (s *Ambiguous_function_call_expressionContext) Output_command() IOutput_commandContext {
 	for _, ctx := range s.GetChildren() {
-		if child, ok := ctx.(IBareword_refContext); ok {
+		if child, ok := ctx.(IOutput_commandContext); ok {
 			return child
 		}
 	}
 	return nil
 }
 
-func (s *Ambiguous_function_call_expressionContext) Expression() IExpressionContext {
+func (s *Ambiguous_function_call_expressionContext) List_expression() IList_expressionContext {
 	for _, ctx := range s.GetChildren() {
-		if child, ok := ctx.(IExpressionContext); ok {
+		if child, ok := ctx.(IList_expressionContext); ok {
 			return child
 		}
 	}
 	return nil
 }
 
-type Assignment_expressionContext struct {
+type Postinc_expressionContext struct {
 	ExpressionContext
-	left     IExpressionContext
-	operator antlr.Token
-	right    IExpressionContext
+	operand IExpressionContext
 }
 
-func NewAssignment_expressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *Assignment_expressionContext {
-	p := &Assignment_expressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+func NewPostinc_expressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *Postinc_expressionContext {
+	p := &Postinc_expressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
 	p.BaseParserRuleContext.ResetForAlternative(PerlParserRULE_expression)
 	p.parser = parser
 
 	return p
 }
 
-func (s *Assignment_expressionContext) GetOperator() antlr.Token { return s.operator }
+func (s *Postinc_expressionContext) GetOperand() IExpressionContext { return s.operand }
 
-func (s *Assignment_expressionContext) SetOperator(v antlr.Token) { s.operator = v }
+func (s *Postinc_expressionContext) SetOperand(v IExpressionContext) { s.operand = v }
 
-func (s *Assignment_expressionContext) GetLeft() IExpressionContext { return s.left }
-
-func (s *Assignment_expressionContext) GetRight() IExpressionContext { return s.right }
-
-func (s *Assignment_expressionContext) SetLeft(v IExpressionContext) { s.left = v }
-
-func (s *Assignment_expressionContext) SetRight(v IExpressionContext) { s.right = v }
-
-func (s *Assignment_expressionContext) GetRuleContext() antlr.RuleContext {
+func (s *Postinc_expressionContext) GetRuleContext() antlr.RuleContext {
 	return s
 }
 
-func (s *Assignment_expressionContext) AllExpression() []IExpressionContext {
-	children := s.GetChildren()
-	len := 0
-	for _, ctx := range children {
-		if _, ok := ctx.(IExpressionContext); ok {
-			len++
-		}
-	}
-
-	tst := make([]IExpressionContext, len)
-	i := 0
-	for _, ctx := range children {
-		if t, ok := ctx.(IExpressionContext); ok {
-			tst[i] = t
-			i++
-		}
-	}
-
-	return tst
+func (s *Postinc_expressionContext) INC() antlr.TerminalNode {
+	return s.GetToken(PerlParserINC, 0)
 }
 
-func (s *Assignment_expressionContext) Expression(i int) IExpressionContext {
-	j := 0
+func (s *Postinc_expressionContext) Expression() IExpressionContext {
 	for _, ctx := range s.GetChildren() {
 		if child, ok := ctx.(IExpressionContext); ok {
-			if j == i {
-				return child
-			}
-			j++
+			return child
 		}
 	}
 	return nil
-}
-
-func (s *Assignment_expressionContext) ASSIGN() antlr.TerminalNode {
-	return s.GetToken(PerlParserASSIGN, 0)
-}
-
-func (s *Assignment_expressionContext) COMPOUND_ASSIGN() antlr.TerminalNode {
-	return s.GetToken(PerlParserCOMPOUND_ASSIGN, 0)
 }
 
 type Unary_expressionContext struct {
@@ -3692,39 +4350,6 @@ func (s *Unary_expressionContext) TILDE() antlr.TerminalNode {
 	return s.GetToken(PerlParserTILDE, 0)
 }
 
-type Anonymous_array_expressionContext struct {
-	ExpressionContext
-}
-
-func NewAnonymous_array_expressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *Anonymous_array_expressionContext {
-	p := &Anonymous_array_expressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
-	p.BaseParserRuleContext.ResetForAlternative(PerlParserRULE_expression)
-	p.parser = parser
-
-	return p
-}
-
-func (s *Anonymous_array_expressionContext) GetRuleContext() antlr.RuleContext {
-	return s
-}
-
-func (s *Anonymous_array_expressionContext) LBRACK() antlr.TerminalNode {
-	return s.GetToken(PerlParserLBRACK, 0)
-}
-
-func (s *Anonymous_array_expressionContext) RBRACK() antlr.TerminalNode {
-	return s.GetToken(PerlParserRBRACK, 0)
-}
-
-func (s *Anonymous_array_expressionContext) List_expression() IList_expressionContext {
-	for _, ctx := range s.GetChildren() {
-		if child, ok := ctx.(IList_expressionContext); ok {
-			return child
-		}
-	}
-	return nil
-}
-
 type NumberContext struct {
 	ExpressionContext
 }
@@ -3745,114 +4370,34 @@ func (s *NumberContext) NUMBER() antlr.TerminalNode {
 	return s.GetToken(PerlParserNUMBER, 0)
 }
 
-type String_literalContext struct {
+type Preinc_expressionContext struct {
 	ExpressionContext
+	operand IExpressionContext
 }
 
-func NewString_literalContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *String_literalContext {
-	p := &String_literalContext{ExpressionContext: *ctx.(*ExpressionContext)}
+func NewPreinc_expressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *Preinc_expressionContext {
+	p := &Preinc_expressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
 	p.BaseParserRuleContext.ResetForAlternative(PerlParserRULE_expression)
 	p.parser = parser
 
 	return p
 }
 
-func (s *String_literalContext) GetRuleContext() antlr.RuleContext {
+func (s *Preinc_expressionContext) GetOperand() IExpressionContext { return s.operand }
+
+func (s *Preinc_expressionContext) SetOperand(v IExpressionContext) { s.operand = v }
+
+func (s *Preinc_expressionContext) GetRuleContext() antlr.RuleContext {
 	return s
 }
 
-func (s *String_literalContext) SQ_STRING() antlr.TerminalNode {
-	return s.GetToken(PerlParserSQ_STRING, 0)
+func (s *Preinc_expressionContext) INC() antlr.TerminalNode {
+	return s.GetToken(PerlParserINC, 0)
 }
 
-func (s *String_literalContext) DQ_STRING() antlr.TerminalNode {
-	return s.GetToken(PerlParserDQ_STRING, 0)
-}
-
-type ScalarContext struct {
-	ExpressionContext
-}
-
-func NewScalarContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *ScalarContext {
-	p := &ScalarContext{ExpressionContext: *ctx.(*ExpressionContext)}
-	p.BaseParserRuleContext.ResetForAlternative(PerlParserRULE_expression)
-	p.parser = parser
-
-	return p
-}
-
-func (s *ScalarContext) GetRuleContext() antlr.RuleContext {
-	return s
-}
-
-func (s *ScalarContext) SCALAR() antlr.TerminalNode {
-	return s.GetToken(PerlParserSCALAR, 0)
-}
-
-type Method_call_expressionContext struct {
-	ExpressionContext
-	invocant  IExpressionContext
-	method    IBareword_refContext
-	arguments IList_expressionContext
-}
-
-func NewMethod_call_expressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *Method_call_expressionContext {
-	p := &Method_call_expressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
-	p.BaseParserRuleContext.ResetForAlternative(PerlParserRULE_expression)
-	p.parser = parser
-
-	return p
-}
-
-func (s *Method_call_expressionContext) GetInvocant() IExpressionContext { return s.invocant }
-
-func (s *Method_call_expressionContext) GetMethod() IBareword_refContext { return s.method }
-
-func (s *Method_call_expressionContext) GetArguments() IList_expressionContext { return s.arguments }
-
-func (s *Method_call_expressionContext) SetInvocant(v IExpressionContext) { s.invocant = v }
-
-func (s *Method_call_expressionContext) SetMethod(v IBareword_refContext) { s.method = v }
-
-func (s *Method_call_expressionContext) SetArguments(v IList_expressionContext) { s.arguments = v }
-
-func (s *Method_call_expressionContext) GetRuleContext() antlr.RuleContext {
-	return s
-}
-
-func (s *Method_call_expressionContext) ARROW() antlr.TerminalNode {
-	return s.GetToken(PerlParserARROW, 0)
-}
-
-func (s *Method_call_expressionContext) LPAREN() antlr.TerminalNode {
-	return s.GetToken(PerlParserLPAREN, 0)
-}
-
-func (s *Method_call_expressionContext) RPAREN() antlr.TerminalNode {
-	return s.GetToken(PerlParserRPAREN, 0)
-}
-
-func (s *Method_call_expressionContext) Expression() IExpressionContext {
+func (s *Preinc_expressionContext) Expression() IExpressionContext {
 	for _, ctx := range s.GetChildren() {
 		if child, ok := ctx.(IExpressionContext); ok {
-			return child
-		}
-	}
-	return nil
-}
-
-func (s *Method_call_expressionContext) Bareword_ref() IBareword_refContext {
-	for _, ctx := range s.GetChildren() {
-		if child, ok := ctx.(IBareword_refContext); ok {
-			return child
-		}
-	}
-	return nil
-}
-
-func (s *Method_call_expressionContext) List_expression() IList_expressionContext {
-	for _, ctx := range s.GetChildren() {
-		if child, ok := ctx.(IList_expressionContext); ok {
 			return child
 		}
 	}
@@ -4020,90 +4565,38 @@ func (s *ArrayContext) ARRAY_VAR() antlr.TerminalNode {
 	return s.GetToken(PerlParserARRAY_VAR, 0)
 }
 
-type Parenthesized_expressionContext struct {
+type Postdec_expressionContext struct {
 	ExpressionContext
+	operand IExpressionContext
 }
 
-func NewParenthesized_expressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *Parenthesized_expressionContext {
-	p := &Parenthesized_expressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+func NewPostdec_expressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *Postdec_expressionContext {
+	p := &Postdec_expressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
 	p.BaseParserRuleContext.ResetForAlternative(PerlParserRULE_expression)
 	p.parser = parser
 
 	return p
 }
 
-func (s *Parenthesized_expressionContext) GetRuleContext() antlr.RuleContext {
+func (s *Postdec_expressionContext) GetOperand() IExpressionContext { return s.operand }
+
+func (s *Postdec_expressionContext) SetOperand(v IExpressionContext) { s.operand = v }
+
+func (s *Postdec_expressionContext) GetRuleContext() antlr.RuleContext {
 	return s
 }
 
-func (s *Parenthesized_expressionContext) LPAREN() antlr.TerminalNode {
-	return s.GetToken(PerlParserLPAREN, 0)
+func (s *Postdec_expressionContext) DEC() antlr.TerminalNode {
+	return s.GetToken(PerlParserDEC, 0)
 }
 
-func (s *Parenthesized_expressionContext) Expression() IExpressionContext {
+func (s *Postdec_expressionContext) Expression() IExpressionContext {
 	for _, ctx := range s.GetChildren() {
 		if child, ok := ctx.(IExpressionContext); ok {
 			return child
 		}
 	}
 	return nil
-}
-
-func (s *Parenthesized_expressionContext) RPAREN() antlr.TerminalNode {
-	return s.GetToken(PerlParserRPAREN, 0)
-}
-
-type Anonymous_hash_expressionContext struct {
-	ExpressionContext
-}
-
-func NewAnonymous_hash_expressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *Anonymous_hash_expressionContext {
-	p := &Anonymous_hash_expressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
-	p.BaseParserRuleContext.ResetForAlternative(PerlParserRULE_expression)
-	p.parser = parser
-
-	return p
-}
-
-func (s *Anonymous_hash_expressionContext) GetRuleContext() antlr.RuleContext {
-	return s
-}
-
-func (s *Anonymous_hash_expressionContext) LBRACE() antlr.TerminalNode {
-	return s.GetToken(PerlParserLBRACE, 0)
-}
-
-func (s *Anonymous_hash_expressionContext) RBRACE() antlr.TerminalNode {
-	return s.GetToken(PerlParserRBRACE, 0)
-}
-
-func (s *Anonymous_hash_expressionContext) List_expression() IList_expressionContext {
-	for _, ctx := range s.GetChildren() {
-		if child, ok := ctx.(IList_expressionContext); ok {
-			return child
-		}
-	}
-	return nil
-}
-
-type HashContext struct {
-	ExpressionContext
-}
-
-func NewHashContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *HashContext {
-	p := &HashContext{ExpressionContext: *ctx.(*ExpressionContext)}
-	p.BaseParserRuleContext.ResetForAlternative(PerlParserRULE_expression)
-	p.parser = parser
-
-	return p
-}
-
-func (s *HashContext) GetRuleContext() antlr.RuleContext {
-	return s
-}
-
-func (s *HashContext) HASH_VAR() antlr.TerminalNode {
-	return s.GetToken(PerlParserHASH_VAR, 0)
 }
 
 type Array_element_expressionContext struct {
@@ -4174,6 +4667,463 @@ func (s *Array_element_expressionContext) Expression(i int) IExpressionContext {
 	return nil
 }
 
+type Predec_expressionContext struct {
+	ExpressionContext
+	operand IExpressionContext
+}
+
+func NewPredec_expressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *Predec_expressionContext {
+	p := &Predec_expressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PerlParserRULE_expression)
+	p.parser = parser
+
+	return p
+}
+
+func (s *Predec_expressionContext) GetOperand() IExpressionContext { return s.operand }
+
+func (s *Predec_expressionContext) SetOperand(v IExpressionContext) { s.operand = v }
+
+func (s *Predec_expressionContext) GetRuleContext() antlr.RuleContext {
+	return s
+}
+
+func (s *Predec_expressionContext) DEC() antlr.TerminalNode {
+	return s.GetToken(PerlParserDEC, 0)
+}
+
+func (s *Predec_expressionContext) Expression() IExpressionContext {
+	for _, ctx := range s.GetChildren() {
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
+		}
+	}
+	return nil
+}
+
+type Variable_declarationContext struct {
+	ExpressionContext
+	_decl_var IDecl_varContext
+	variables []IDecl_varContext
+}
+
+func NewVariable_declarationContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *Variable_declarationContext {
+	p := &Variable_declarationContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PerlParserRULE_expression)
+	p.parser = parser
+
+	return p
+}
+
+func (s *Variable_declarationContext) Get_decl_var() IDecl_varContext { return s._decl_var }
+
+func (s *Variable_declarationContext) Set_decl_var(v IDecl_varContext) { s._decl_var = v }
+
+func (s *Variable_declarationContext) GetVariables() []IDecl_varContext { return s.variables }
+
+func (s *Variable_declarationContext) SetVariables(v []IDecl_varContext) { s.variables = v }
+
+func (s *Variable_declarationContext) GetRuleContext() antlr.RuleContext {
+	return s
+}
+
+func (s *Variable_declarationContext) MY() antlr.TerminalNode {
+	return s.GetToken(PerlParserMY, 0)
+}
+
+func (s *Variable_declarationContext) AllDecl_var() []IDecl_varContext {
+	children := s.GetChildren()
+	len := 0
+	for _, ctx := range children {
+		if _, ok := ctx.(IDecl_varContext); ok {
+			len++
+		}
+	}
+
+	tst := make([]IDecl_varContext, len)
+	i := 0
+	for _, ctx := range children {
+		if t, ok := ctx.(IDecl_varContext); ok {
+			tst[i] = t
+			i++
+		}
+	}
+
+	return tst
+}
+
+func (s *Variable_declarationContext) Decl_var(i int) IDecl_varContext {
+	j := 0
+	for _, ctx := range s.GetChildren() {
+		if child, ok := ctx.(IDecl_varContext); ok {
+			if j == i {
+				return child
+			}
+			j++
+		}
+	}
+	return nil
+}
+
+func (s *Variable_declarationContext) AllCOMMA() []antlr.TerminalNode {
+	return s.GetTokens(PerlParserCOMMA)
+}
+
+func (s *Variable_declarationContext) COMMA(i int) antlr.TerminalNode {
+	return s.GetToken(PerlParserCOMMA, i)
+}
+
+func (s *Variable_declarationContext) OUR() antlr.TerminalNode {
+	return s.GetToken(PerlParserOUR, 0)
+}
+
+func (s *Variable_declarationContext) LOCAL() antlr.TerminalNode {
+	return s.GetToken(PerlParserLOCAL, 0)
+}
+
+func (s *Variable_declarationContext) STATE() antlr.TerminalNode {
+	return s.GetToken(PerlParserSTATE, 0)
+}
+
+type Loopex_expressionContext struct {
+	ExpressionContext
+	loopex antlr.Token
+}
+
+func NewLoopex_expressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *Loopex_expressionContext {
+	p := &Loopex_expressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PerlParserRULE_expression)
+	p.parser = parser
+
+	return p
+}
+
+func (s *Loopex_expressionContext) GetLoopex() antlr.Token { return s.loopex }
+
+func (s *Loopex_expressionContext) SetLoopex(v antlr.Token) { s.loopex = v }
+
+func (s *Loopex_expressionContext) GetRuleContext() antlr.RuleContext {
+	return s
+}
+
+func (s *Loopex_expressionContext) LAST() antlr.TerminalNode {
+	return s.GetToken(PerlParserLAST, 0)
+}
+
+func (s *Loopex_expressionContext) NEXT() antlr.TerminalNode {
+	return s.GetToken(PerlParserNEXT, 0)
+}
+
+func (s *Loopex_expressionContext) REDO() antlr.TerminalNode {
+	return s.GetToken(PerlParserREDO, 0)
+}
+
+type Assignment_expressionContext struct {
+	ExpressionContext
+	left     IExpressionContext
+	operator antlr.Token
+	right    IExpressionContext
+}
+
+func NewAssignment_expressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *Assignment_expressionContext {
+	p := &Assignment_expressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PerlParserRULE_expression)
+	p.parser = parser
+
+	return p
+}
+
+func (s *Assignment_expressionContext) GetOperator() antlr.Token { return s.operator }
+
+func (s *Assignment_expressionContext) SetOperator(v antlr.Token) { s.operator = v }
+
+func (s *Assignment_expressionContext) GetLeft() IExpressionContext { return s.left }
+
+func (s *Assignment_expressionContext) GetRight() IExpressionContext { return s.right }
+
+func (s *Assignment_expressionContext) SetLeft(v IExpressionContext) { s.left = v }
+
+func (s *Assignment_expressionContext) SetRight(v IExpressionContext) { s.right = v }
+
+func (s *Assignment_expressionContext) GetRuleContext() antlr.RuleContext {
+	return s
+}
+
+func (s *Assignment_expressionContext) AllExpression() []IExpressionContext {
+	children := s.GetChildren()
+	len := 0
+	for _, ctx := range children {
+		if _, ok := ctx.(IExpressionContext); ok {
+			len++
+		}
+	}
+
+	tst := make([]IExpressionContext, len)
+	i := 0
+	for _, ctx := range children {
+		if t, ok := ctx.(IExpressionContext); ok {
+			tst[i] = t
+			i++
+		}
+	}
+
+	return tst
+}
+
+func (s *Assignment_expressionContext) Expression(i int) IExpressionContext {
+	j := 0
+	for _, ctx := range s.GetChildren() {
+		if child, ok := ctx.(IExpressionContext); ok {
+			if j == i {
+				return child
+			}
+			j++
+		}
+	}
+	return nil
+}
+
+func (s *Assignment_expressionContext) ASSIGN() antlr.TerminalNode {
+	return s.GetToken(PerlParserASSIGN, 0)
+}
+
+func (s *Assignment_expressionContext) COMPOUND_ASSIGN() antlr.TerminalNode {
+	return s.GetToken(PerlParserCOMPOUND_ASSIGN, 0)
+}
+
+type Anonymous_array_expressionContext struct {
+	ExpressionContext
+}
+
+func NewAnonymous_array_expressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *Anonymous_array_expressionContext {
+	p := &Anonymous_array_expressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PerlParserRULE_expression)
+	p.parser = parser
+
+	return p
+}
+
+func (s *Anonymous_array_expressionContext) GetRuleContext() antlr.RuleContext {
+	return s
+}
+
+func (s *Anonymous_array_expressionContext) LBRACK() antlr.TerminalNode {
+	return s.GetToken(PerlParserLBRACK, 0)
+}
+
+func (s *Anonymous_array_expressionContext) RBRACK() antlr.TerminalNode {
+	return s.GetToken(PerlParserRBRACK, 0)
+}
+
+func (s *Anonymous_array_expressionContext) List_expression() IList_expressionContext {
+	for _, ctx := range s.GetChildren() {
+		if child, ok := ctx.(IList_expressionContext); ok {
+			return child
+		}
+	}
+	return nil
+}
+
+type String_literalContext struct {
+	ExpressionContext
+}
+
+func NewString_literalContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *String_literalContext {
+	p := &String_literalContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PerlParserRULE_expression)
+	p.parser = parser
+
+	return p
+}
+
+func (s *String_literalContext) GetRuleContext() antlr.RuleContext {
+	return s
+}
+
+func (s *String_literalContext) SQ_STRING() antlr.TerminalNode {
+	return s.GetToken(PerlParserSQ_STRING, 0)
+}
+
+func (s *String_literalContext) DQ_STRING() antlr.TerminalNode {
+	return s.GetToken(PerlParserDQ_STRING, 0)
+}
+
+type ScalarContext struct {
+	ExpressionContext
+}
+
+func NewScalarContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *ScalarContext {
+	p := &ScalarContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PerlParserRULE_expression)
+	p.parser = parser
+
+	return p
+}
+
+func (s *ScalarContext) GetRuleContext() antlr.RuleContext {
+	return s
+}
+
+func (s *ScalarContext) SCALAR() antlr.TerminalNode {
+	return s.GetToken(PerlParserSCALAR, 0)
+}
+
+type Method_call_expressionContext struct {
+	ExpressionContext
+	invocant  IExpressionContext
+	method    IBareword_refContext
+	arguments IList_expressionContext
+}
+
+func NewMethod_call_expressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *Method_call_expressionContext {
+	p := &Method_call_expressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PerlParserRULE_expression)
+	p.parser = parser
+
+	return p
+}
+
+func (s *Method_call_expressionContext) GetInvocant() IExpressionContext { return s.invocant }
+
+func (s *Method_call_expressionContext) GetMethod() IBareword_refContext { return s.method }
+
+func (s *Method_call_expressionContext) GetArguments() IList_expressionContext { return s.arguments }
+
+func (s *Method_call_expressionContext) SetInvocant(v IExpressionContext) { s.invocant = v }
+
+func (s *Method_call_expressionContext) SetMethod(v IBareword_refContext) { s.method = v }
+
+func (s *Method_call_expressionContext) SetArguments(v IList_expressionContext) { s.arguments = v }
+
+func (s *Method_call_expressionContext) GetRuleContext() antlr.RuleContext {
+	return s
+}
+
+func (s *Method_call_expressionContext) ARROW() antlr.TerminalNode {
+	return s.GetToken(PerlParserARROW, 0)
+}
+
+func (s *Method_call_expressionContext) Expression() IExpressionContext {
+	for _, ctx := range s.GetChildren() {
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
+		}
+	}
+	return nil
+}
+
+func (s *Method_call_expressionContext) Bareword_ref() IBareword_refContext {
+	for _, ctx := range s.GetChildren() {
+		if child, ok := ctx.(IBareword_refContext); ok {
+			return child
+		}
+	}
+	return nil
+}
+
+func (s *Method_call_expressionContext) LPAREN() antlr.TerminalNode {
+	return s.GetToken(PerlParserLPAREN, 0)
+}
+
+func (s *Method_call_expressionContext) RPAREN() antlr.TerminalNode {
+	return s.GetToken(PerlParserRPAREN, 0)
+}
+
+func (s *Method_call_expressionContext) List_expression() IList_expressionContext {
+	for _, ctx := range s.GetChildren() {
+		if child, ok := ctx.(IList_expressionContext); ok {
+			return child
+		}
+	}
+	return nil
+}
+
+type Parenthesized_expressionContext struct {
+	ExpressionContext
+}
+
+func NewParenthesized_expressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *Parenthesized_expressionContext {
+	p := &Parenthesized_expressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PerlParserRULE_expression)
+	p.parser = parser
+
+	return p
+}
+
+func (s *Parenthesized_expressionContext) GetRuleContext() antlr.RuleContext {
+	return s
+}
+
+func (s *Parenthesized_expressionContext) LPAREN() antlr.TerminalNode {
+	return s.GetToken(PerlParserLPAREN, 0)
+}
+
+func (s *Parenthesized_expressionContext) RPAREN() antlr.TerminalNode {
+	return s.GetToken(PerlParserRPAREN, 0)
+}
+
+func (s *Parenthesized_expressionContext) List_expression() IList_expressionContext {
+	for _, ctx := range s.GetChildren() {
+		if child, ok := ctx.(IList_expressionContext); ok {
+			return child
+		}
+	}
+	return nil
+}
+
+type Anonymous_hash_expressionContext struct {
+	ExpressionContext
+}
+
+func NewAnonymous_hash_expressionContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *Anonymous_hash_expressionContext {
+	p := &Anonymous_hash_expressionContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PerlParserRULE_expression)
+	p.parser = parser
+
+	return p
+}
+
+func (s *Anonymous_hash_expressionContext) GetRuleContext() antlr.RuleContext {
+	return s
+}
+
+func (s *Anonymous_hash_expressionContext) LBRACE() antlr.TerminalNode {
+	return s.GetToken(PerlParserLBRACE, 0)
+}
+
+func (s *Anonymous_hash_expressionContext) RBRACE() antlr.TerminalNode {
+	return s.GetToken(PerlParserRBRACE, 0)
+}
+
+func (s *Anonymous_hash_expressionContext) List_expression() IList_expressionContext {
+	for _, ctx := range s.GetChildren() {
+		if child, ok := ctx.(IList_expressionContext); ok {
+			return child
+		}
+	}
+	return nil
+}
+
+type HashContext struct {
+	ExpressionContext
+}
+
+func NewHashContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *HashContext {
+	p := &HashContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(PerlParserRULE_expression)
+	p.parser = parser
+
+	return p
+}
+
+func (s *HashContext) GetRuleContext() antlr.RuleContext {
+	return s
+}
+
+func (s *HashContext) HASH_VAR() antlr.TerminalNode {
+	return s.GetToken(PerlParserHASH_VAR, 0)
+}
+
 func (p *PerlParser) Expression() (localctx IExpressionContext) {
 	return p.expression(0)
 }
@@ -4200,20 +5150,20 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 
 	var _prevctx IExpressionContext = localctx
 	var _ antlr.ParserRuleContext = _prevctx // TODO: To prevent unused variable warning.
-	_startState := 30
-	p.EnterRecursionRule(localctx, 30, PerlParserRULE_expression, _p)
+	_startState := 36
+	p.EnterRecursionRule(localctx, 36, PerlParserRULE_expression, _p)
 	var _la int
 
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
-	p.SetState(240)
+	p.SetState(289)
 	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 24, p.GetParserRuleContext()) {
+	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 31, p.GetParserRuleContext()) {
 	case 1:
 		localctx = NewFunction_call_expressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
@@ -4224,29 +5174,29 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 		_prevctx = localctx
 
 		{
-			p.SetState(165)
+			p.SetState(211)
 
 			var _x = p.Bareword_ref()
 
 			localctx.(*Function_call_expressionContext).function = _x
 		}
 		{
-			p.SetState(166)
+			p.SetState(212)
 			p.MatchFast(PerlParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
-		p.SetState(168)
+		p.SetState(214)
 		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
 
-		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&1783425486530248826) != 0) || ((int64((_la-68)) & ^0x3f) == 0 && ((int64(1)<<(_la-68))&21) != 0) {
+		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-4611677290995090750) != 0) || ((int64((_la-67)) & ^0x3f) == 0 && ((int64(1)<<(_la-67))&10755) != 0) {
 			{
-				p.SetState(167)
+				p.SetState(213)
 
 				var _x = p.List_expression()
 
@@ -4255,24 +5205,12 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 
 		}
 		{
-			p.SetState(170)
+			p.SetState(216)
 			p.MatchFast(PerlParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
-		}
-		p.SetState(172)
-		p.SyncParser(p)
-
-		if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 16, p.GetParserRuleContext()) == 1 {
-			{
-				p.SetState(171)
-				p.Block_stmt()
-			}
-
-		} else if p.HasError() { // JIM
-			goto errorExit
 		}
 
 	case 2:
@@ -4284,21 +5222,69 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		_prevctx = localctx
 		{
-			p.SetState(174)
+			p.SetState(218)
 
-			var _x = p.Bareword_ref()
+			var _x = p.Output_command()
 
 			localctx.(*Ambiguous_function_call_expressionContext).function = _x
 		}
 		{
-			p.SetState(175)
+			p.SetState(219)
 
-			var _x = p.expression(34)
+			var _x = p.List_expression()
 
 			localctx.(*Ambiguous_function_call_expressionContext).arguments = _x
 		}
 
 	case 3:
+		localctx = NewPreinc_expressionContext(p, localctx)
+		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
+		_prevctx = localctx
+		{
+			p.SetState(221)
+			p.MatchFast(PerlParserINC)
+			if p.HasError() {
+				// Recognition error - abort rule
+				goto errorExit
+			}
+		}
+		{
+			p.SetState(222)
+
+			var _x = p.expression(35)
+
+			localctx.(*Preinc_expressionContext).operand = _x
+		}
+
+	case 4:
+		localctx = NewPredec_expressionContext(p, localctx)
+		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
+		_prevctx = localctx
+		{
+			p.SetState(223)
+			p.MatchFast(PerlParserDEC)
+			if p.HasError() {
+				// Recognition error - abort rule
+				goto errorExit
+			}
+		}
+		{
+			p.SetState(224)
+
+			var _x = p.expression(34)
+
+			localctx.(*Predec_expressionContext).operand = _x
+		}
+
+	case 5:
 		localctx = NewUnary_expressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
 		if _ruleEntry != nil {
@@ -4307,7 +5293,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		_prevctx = localctx
 		{
-			p.SetState(177)
+			p.SetState(225)
 
 			var _lt = p.GetTokenStream().LT(1)
 
@@ -4315,7 +5301,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 
 			_la = p.GetTokenStream().LA(1)
 
-			if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&1783425452438716416) != 0) {
+			if !((int64((_la-62)) & ^0x3f) == 0 && ((int64(1)<<(_la-62))&99) != 0) {
 				var _ri = p.GetErrorHandler().RecoverInline(p)
 
 				localctx.(*Unary_expressionContext).operator = _ri
@@ -4325,14 +5311,14 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 			}
 		}
 		{
-			p.SetState(178)
+			p.SetState(226)
 
 			var _x = p.expression(29)
 
 			localctx.(*Unary_expressionContext).operand = _x
 		}
 
-	case 4:
+	case 6:
 		localctx = NewAnonymous_hash_expressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
 		if _ruleEntry != nil {
@@ -4341,28 +5327,28 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		_prevctx = localctx
 		{
-			p.SetState(179)
+			p.SetState(227)
 			p.MatchFast(PerlParserLBRACE)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
-		p.SetState(181)
+		p.SetState(229)
 		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
 
-		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&1783425486530248826) != 0) || ((int64((_la-68)) & ^0x3f) == 0 && ((int64(1)<<(_la-68))&21) != 0) {
+		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-4611677290995090750) != 0) || ((int64((_la-67)) & ^0x3f) == 0 && ((int64(1)<<(_la-67))&10755) != 0) {
 			{
-				p.SetState(180)
+				p.SetState(228)
 				p.List_expression()
 			}
 
 		}
 		{
-			p.SetState(183)
+			p.SetState(231)
 			p.MatchFast(PerlParserRBRACE)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -4370,7 +5356,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 			}
 		}
 
-	case 5:
+	case 7:
 		localctx = NewAnonymous_array_expressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
 		if _ruleEntry != nil {
@@ -4379,28 +5365,28 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		_prevctx = localctx
 		{
-			p.SetState(184)
+			p.SetState(232)
 			p.MatchFast(PerlParserLBRACK)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
-		p.SetState(186)
+		p.SetState(234)
 		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
 
-		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&1783425486530248826) != 0) || ((int64((_la-68)) & ^0x3f) == 0 && ((int64(1)<<(_la-68))&21) != 0) {
+		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-4611677290995090750) != 0) || ((int64((_la-67)) & ^0x3f) == 0 && ((int64(1)<<(_la-67))&10755) != 0) {
 			{
-				p.SetState(185)
+				p.SetState(233)
 				p.List_expression()
 			}
 
 		}
 		{
-			p.SetState(188)
+			p.SetState(236)
 			p.MatchFast(PerlParserRBRACK)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -4408,7 +5394,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 			}
 		}
 
-	case 6:
+	case 8:
 		localctx = NewParenthesized_expressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
 		if _ruleEntry != nil {
@@ -4417,150 +5403,31 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		_prevctx = localctx
 		{
-			p.SetState(189)
+			p.SetState(237)
 			p.MatchFast(PerlParserLPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
-		{
-			p.SetState(190)
-			p.expression(0)
+		p.SetState(239)
+		_la = p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
+
+		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-4611677290995090750) != 0) || ((int64((_la-67)) & ^0x3f) == 0 && ((int64(1)<<(_la-67))&10755) != 0) {
+			{
+				p.SetState(238)
+				p.List_expression()
+			}
+
 		}
 		{
-			p.SetState(191)
+			p.SetState(241)
 			p.MatchFast(PerlParserRPAREN)
 			if p.HasError() {
 				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case 7:
-		localctx = NewVariable_declarationContext(p, localctx)
-		p.SetParserRuleContext(localctx)
-		if _ruleEntry != nil {
-			p.RecycleRuleEntryContext(_ruleEntry)
-			_ruleEntry = nil
-		}
-		_prevctx = localctx
-		{
-			p.SetState(193)
-			p.MatchFast(PerlParserMY)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(194)
-
-			var _x = p.Decl_var()
-
-			localctx.(*Variable_declarationContext)._decl_var = _x
-		}
-		localctx.(*Variable_declarationContext).variables = append(localctx.(*Variable_declarationContext).variables, localctx.(*Variable_declarationContext)._decl_var)
-		p.SetState(199)
-		p.SyncParser(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 19, p.GetParserRuleContext())
-		if p.HasError() {
-			goto errorExit
-		}
-		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			if _alt == 1 {
-				{
-					p.SetState(195)
-					p.MatchFast(PerlParserCOMMA)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
-					}
-				}
-				{
-					p.SetState(196)
-
-					var _x = p.Decl_var()
-
-					localctx.(*Variable_declarationContext)._decl_var = _x
-				}
-				localctx.(*Variable_declarationContext).variables = append(localctx.(*Variable_declarationContext).variables, localctx.(*Variable_declarationContext)._decl_var)
-
-			}
-			p.SetState(201)
-			p.SyncParser(p)
-			if p.HasError() {
-				goto errorExit
-			}
-			_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 19, p.GetParserRuleContext())
-			if p.HasError() {
-				goto errorExit
-			}
-		}
-
-	case 8:
-		localctx = NewVariable_declarationContext(p, localctx)
-		p.SetParserRuleContext(localctx)
-		if _ruleEntry != nil {
-			p.RecycleRuleEntryContext(_ruleEntry)
-			_ruleEntry = nil
-		}
-		_prevctx = localctx
-		{
-			p.SetState(202)
-			p.MatchFast(PerlParserOUR)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(203)
-
-			var _x = p.Decl_var()
-
-			localctx.(*Variable_declarationContext)._decl_var = _x
-		}
-		localctx.(*Variable_declarationContext).variables = append(localctx.(*Variable_declarationContext).variables, localctx.(*Variable_declarationContext)._decl_var)
-		p.SetState(208)
-		p.SyncParser(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 20, p.GetParserRuleContext())
-		if p.HasError() {
-			goto errorExit
-		}
-		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
-			if _alt == 1 {
-				{
-					p.SetState(204)
-					p.MatchFast(PerlParserCOMMA)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
-					}
-				}
-				{
-					p.SetState(205)
-
-					var _x = p.Decl_var()
-
-					localctx.(*Variable_declarationContext)._decl_var = _x
-				}
-				localctx.(*Variable_declarationContext).variables = append(localctx.(*Variable_declarationContext).variables, localctx.(*Variable_declarationContext)._decl_var)
-
-			}
-			p.SetState(210)
-			p.SyncParser(p)
-			if p.HasError() {
-				goto errorExit
-			}
-			_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 20, p.GetParserRuleContext())
-			if p.HasError() {
 				goto errorExit
 			}
 		}
@@ -4574,34 +5441,34 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		_prevctx = localctx
 		{
-			p.SetState(211)
-			p.MatchFast(PerlParserLOCAL)
+			p.SetState(242)
+			p.MatchFast(PerlParserMY)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		{
-			p.SetState(212)
+			p.SetState(243)
 
 			var _x = p.Decl_var()
 
 			localctx.(*Variable_declarationContext)._decl_var = _x
 		}
 		localctx.(*Variable_declarationContext).variables = append(localctx.(*Variable_declarationContext).variables, localctx.(*Variable_declarationContext)._decl_var)
-		p.SetState(217)
+		p.SetState(248)
 		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 21, p.GetParserRuleContext())
+		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 26, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
 		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 			if _alt == 1 {
 				{
-					p.SetState(213)
+					p.SetState(244)
 					p.MatchFast(PerlParserCOMMA)
 					if p.HasError() {
 						// Recognition error - abort rule
@@ -4609,7 +5476,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 					}
 				}
 				{
-					p.SetState(214)
+					p.SetState(245)
 
 					var _x = p.Decl_var()
 
@@ -4618,12 +5485,12 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Variable_declarationContext).variables = append(localctx.(*Variable_declarationContext).variables, localctx.(*Variable_declarationContext)._decl_var)
 
 			}
-			p.SetState(219)
+			p.SetState(250)
 			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 21, p.GetParserRuleContext())
+			_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 26, p.GetParserRuleContext())
 			if p.HasError() {
 				goto errorExit
 			}
@@ -4638,34 +5505,34 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		_prevctx = localctx
 		{
-			p.SetState(220)
-			p.MatchFast(PerlParserSTATE)
+			p.SetState(251)
+			p.MatchFast(PerlParserOUR)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		{
-			p.SetState(221)
+			p.SetState(252)
 
 			var _x = p.Decl_var()
 
 			localctx.(*Variable_declarationContext)._decl_var = _x
 		}
 		localctx.(*Variable_declarationContext).variables = append(localctx.(*Variable_declarationContext).variables, localctx.(*Variable_declarationContext)._decl_var)
-		p.SetState(226)
+		p.SetState(257)
 		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 22, p.GetParserRuleContext())
+		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 27, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
 		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 			if _alt == 1 {
 				{
-					p.SetState(222)
+					p.SetState(253)
 					p.MatchFast(PerlParserCOMMA)
 					if p.HasError() {
 						// Recognition error - abort rule
@@ -4673,7 +5540,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 					}
 				}
 				{
-					p.SetState(223)
+					p.SetState(254)
 
 					var _x = p.Decl_var()
 
@@ -4682,18 +5549,146 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Variable_declarationContext).variables = append(localctx.(*Variable_declarationContext).variables, localctx.(*Variable_declarationContext)._decl_var)
 
 			}
-			p.SetState(228)
+			p.SetState(259)
 			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 22, p.GetParserRuleContext())
+			_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 27, p.GetParserRuleContext())
 			if p.HasError() {
 				goto errorExit
 			}
 		}
 
 	case 11:
+		localctx = NewVariable_declarationContext(p, localctx)
+		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
+		_prevctx = localctx
+		{
+			p.SetState(260)
+			p.MatchFast(PerlParserLOCAL)
+			if p.HasError() {
+				// Recognition error - abort rule
+				goto errorExit
+			}
+		}
+		{
+			p.SetState(261)
+
+			var _x = p.Decl_var()
+
+			localctx.(*Variable_declarationContext)._decl_var = _x
+		}
+		localctx.(*Variable_declarationContext).variables = append(localctx.(*Variable_declarationContext).variables, localctx.(*Variable_declarationContext)._decl_var)
+		p.SetState(266)
+		p.SyncParser(p)
+		if p.HasError() {
+			goto errorExit
+		}
+		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 28, p.GetParserRuleContext())
+		if p.HasError() {
+			goto errorExit
+		}
+		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+			if _alt == 1 {
+				{
+					p.SetState(262)
+					p.MatchFast(PerlParserCOMMA)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				{
+					p.SetState(263)
+
+					var _x = p.Decl_var()
+
+					localctx.(*Variable_declarationContext)._decl_var = _x
+				}
+				localctx.(*Variable_declarationContext).variables = append(localctx.(*Variable_declarationContext).variables, localctx.(*Variable_declarationContext)._decl_var)
+
+			}
+			p.SetState(268)
+			p.SyncParser(p)
+			if p.HasError() {
+				goto errorExit
+			}
+			_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 28, p.GetParserRuleContext())
+			if p.HasError() {
+				goto errorExit
+			}
+		}
+
+	case 12:
+		localctx = NewVariable_declarationContext(p, localctx)
+		p.SetParserRuleContext(localctx)
+		if _ruleEntry != nil {
+			p.RecycleRuleEntryContext(_ruleEntry)
+			_ruleEntry = nil
+		}
+		_prevctx = localctx
+		{
+			p.SetState(269)
+			p.MatchFast(PerlParserSTATE)
+			if p.HasError() {
+				// Recognition error - abort rule
+				goto errorExit
+			}
+		}
+		{
+			p.SetState(270)
+
+			var _x = p.Decl_var()
+
+			localctx.(*Variable_declarationContext)._decl_var = _x
+		}
+		localctx.(*Variable_declarationContext).variables = append(localctx.(*Variable_declarationContext).variables, localctx.(*Variable_declarationContext)._decl_var)
+		p.SetState(275)
+		p.SyncParser(p)
+		if p.HasError() {
+			goto errorExit
+		}
+		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 29, p.GetParserRuleContext())
+		if p.HasError() {
+			goto errorExit
+		}
+		for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
+			if _alt == 1 {
+				{
+					p.SetState(271)
+					p.MatchFast(PerlParserCOMMA)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				{
+					p.SetState(272)
+
+					var _x = p.Decl_var()
+
+					localctx.(*Variable_declarationContext)._decl_var = _x
+				}
+				localctx.(*Variable_declarationContext).variables = append(localctx.(*Variable_declarationContext).variables, localctx.(*Variable_declarationContext)._decl_var)
+
+			}
+			p.SetState(277)
+			p.SyncParser(p)
+			if p.HasError() {
+				goto errorExit
+			}
+			_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 29, p.GetParserRuleContext())
+			if p.HasError() {
+				goto errorExit
+			}
+		}
+
+	case 13:
 		localctx = NewReturn_expressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
 		if _ruleEntry != nil {
@@ -4702,19 +5697,19 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		_prevctx = localctx
 		{
-			p.SetState(229)
+			p.SetState(278)
 			p.MatchFast(PerlParserRETURN)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
-		p.SetState(231)
+		p.SetState(280)
 		p.SyncParser(p)
 
-		if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 23, p.GetParserRuleContext()) == 1 {
+		if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 30, p.GetParserRuleContext()) == 1 {
 			{
-				p.SetState(230)
+				p.SetState(279)
 				p.expression(0)
 			}
 
@@ -4722,7 +5717,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 			goto errorExit
 		}
 
-	case 12:
+	case 14:
 		localctx = NewLoopex_expressionContext(p, localctx)
 		p.SetParserRuleContext(localctx)
 		if _ruleEntry != nil {
@@ -4731,7 +5726,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		_prevctx = localctx
 		{
-			p.SetState(233)
+			p.SetState(282)
 
 			var _lt = p.GetTokenStream().LT(1)
 
@@ -4739,7 +5734,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 
 			_la = p.GetTokenStream().LA(1)
 
-			if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&229376) != 0) {
+			if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&58720256) != 0) {
 				var _ri = p.GetErrorHandler().RecoverInline(p)
 
 				localctx.(*Loopex_expressionContext).loopex = _ri
@@ -4749,7 +5744,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 			}
 		}
 
-	case 13:
+	case 15:
 		localctx = NewScalarContext(p, localctx)
 		p.SetParserRuleContext(localctx)
 		if _ruleEntry != nil {
@@ -4758,7 +5753,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		_prevctx = localctx
 		{
-			p.SetState(234)
+			p.SetState(283)
 			p.MatchFast(PerlParserSCALAR)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -4766,7 +5761,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 			}
 		}
 
-	case 14:
+	case 16:
 		localctx = NewArrayContext(p, localctx)
 		p.SetParserRuleContext(localctx)
 		if _ruleEntry != nil {
@@ -4775,7 +5770,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		_prevctx = localctx
 		{
-			p.SetState(235)
+			p.SetState(284)
 			p.MatchFast(PerlParserARRAY_VAR)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -4783,7 +5778,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 			}
 		}
 
-	case 15:
+	case 17:
 		localctx = NewHashContext(p, localctx)
 		p.SetParserRuleContext(localctx)
 		if _ruleEntry != nil {
@@ -4792,7 +5787,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		_prevctx = localctx
 		{
-			p.SetState(236)
+			p.SetState(285)
 			p.MatchFast(PerlParserHASH_VAR)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -4800,7 +5795,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 			}
 		}
 
-	case 16:
+	case 18:
 		localctx = NewNumberContext(p, localctx)
 		p.SetParserRuleContext(localctx)
 		if _ruleEntry != nil {
@@ -4809,7 +5804,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		_prevctx = localctx
 		{
-			p.SetState(237)
+			p.SetState(286)
 			p.MatchFast(PerlParserNUMBER)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -4817,7 +5812,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 			}
 		}
 
-	case 17:
+	case 19:
 		localctx = NewString_literalContext(p, localctx)
 		p.SetParserRuleContext(localctx)
 		if _ruleEntry != nil {
@@ -4826,7 +5821,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		_prevctx = localctx
 		{
-			p.SetState(238)
+			p.SetState(287)
 			_la = p.GetTokenStream().LA(1)
 
 			if !(_la == PerlParserDQ_STRING || _la == PerlParserSQ_STRING) {
@@ -4837,7 +5832,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 			}
 		}
 
-	case 18:
+	case 20:
 		localctx = NewBarewordContext(p, localctx)
 		p.SetParserRuleContext(localctx)
 		if _ruleEntry != nil {
@@ -4846,7 +5841,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 		}
 		_prevctx = localctx
 		{
-			p.SetState(239)
+			p.SetState(288)
 			p.MatchFast(PerlParserBARE)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -4858,12 +5853,12 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 		goto errorExit
 	}
 	p.GetParserRuleContext().SetStop(p.GetTokenStream().LT(-1))
-	p.SetState(308)
+	p.SetState(362)
 	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 27, p.GetParserRuleContext())
+	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 35, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -4873,13 +5868,13 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 				p.TriggerExitRuleEvent()
 			}
 			_prevctx = localctx
-			p.SetState(306)
+			p.SetState(360)
 			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
 
-			switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 26, p.GetParserRuleContext()) {
+			switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 34, p.GetParserRuleContext()) {
 			case 1:
 				localctx = func() *Binary_expressionContext {
 					return NewBinary_expressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
@@ -4887,14 +5882,14 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Binary_expressionContext).left = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, PerlParserRULE_expression)
-				p.SetState(242)
+				p.SetState(291)
 
 				if !(p.Precpred(p.GetParserRuleContext(), 30)) {
 					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 30)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(243)
+					p.SetState(292)
 
 					var _m = p.MatchFast(PerlParserPOW)
 
@@ -4905,7 +5900,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 					}
 				}
 				{
-					p.SetState(244)
+					p.SetState(293)
 
 					var _x = p.expression(30)
 
@@ -4919,14 +5914,14 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Binary_expressionContext).left = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, PerlParserRULE_expression)
-				p.SetState(245)
+				p.SetState(294)
 
 				if !(p.Precpred(p.GetParserRuleContext(), 28)) {
 					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 28)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(246)
+					p.SetState(295)
 
 					var _lt = p.GetTokenStream().LT(1)
 
@@ -4934,7 +5929,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 
 					_la = p.GetTokenStream().LA(1)
 
-					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&504403158265495552) != 0) {
+					if !((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&7) != 0) {
 						var _ri = p.GetErrorHandler().RecoverInline(p)
 
 						localctx.(*Binary_expressionContext).operator = _ri
@@ -4944,7 +5939,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 					}
 				}
 				{
-					p.SetState(247)
+					p.SetState(296)
 
 					var _x = p.expression(29)
 
@@ -4958,14 +5953,14 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Binary_expressionContext).left = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, PerlParserRULE_expression)
-				p.SetState(248)
+				p.SetState(297)
 
 				if !(p.Precpred(p.GetParserRuleContext(), 27)) {
 					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 27)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(249)
+					p.SetState(298)
 
 					var _lt = p.GetTokenStream().LT(1)
 
@@ -4973,7 +5968,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 
 					_la = p.GetTokenStream().LA(1)
 
-					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&56294995342131200) != 0) {
+					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-4035225266123964416) != 0) {
 						var _ri = p.GetErrorHandler().RecoverInline(p)
 
 						localctx.(*Binary_expressionContext).operator = _ri
@@ -4983,7 +5978,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 					}
 				}
 				{
-					p.SetState(250)
+					p.SetState(299)
 
 					var _x = p.expression(28)
 
@@ -4997,14 +5992,14 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Binary_expressionContext).left = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, PerlParserRULE_expression)
-				p.SetState(251)
+				p.SetState(300)
 
 				if !(p.Precpred(p.GetParserRuleContext(), 26)) {
 					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 26)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(252)
+					p.SetState(301)
 
 					var _lt = p.GetTokenStream().LT(1)
 
@@ -5022,7 +6017,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 					}
 				}
 				{
-					p.SetState(253)
+					p.SetState(302)
 
 					var _x = p.expression(27)
 
@@ -5036,14 +6031,14 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Binary_expressionContext).left = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, PerlParserRULE_expression)
-				p.SetState(254)
+				p.SetState(303)
 
 				if !(p.Precpred(p.GetParserRuleContext(), 25)) {
 					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 25)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(255)
+					p.SetState(304)
 
 					var _lt = p.GetTokenStream().LT(1)
 
@@ -5051,7 +6046,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 
 					_la = p.GetTokenStream().LA(1)
 
-					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&13514097416994816) != 0) {
+					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&3459608938750672896) != 0) {
 						var _ri = p.GetErrorHandler().RecoverInline(p)
 
 						localctx.(*Binary_expressionContext).operator = _ri
@@ -5061,7 +6056,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 					}
 				}
 				{
-					p.SetState(256)
+					p.SetState(305)
 
 					var _x = p.expression(26)
 
@@ -5075,14 +6070,14 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Binary_expressionContext).left = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, PerlParserRULE_expression)
-				p.SetState(257)
+				p.SetState(306)
 
 				if !(p.Precpred(p.GetParserRuleContext(), 24)) {
 					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 24)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(258)
+					p.SetState(307)
 
 					var _lt = p.GetTokenStream().LT(1)
 
@@ -5090,7 +6085,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 
 					_la = p.GetTokenStream().LA(1)
 
-					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&125829120) != 0) {
+					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&32212254720) != 0) {
 						var _ri = p.GetErrorHandler().RecoverInline(p)
 
 						localctx.(*Binary_expressionContext).operator = _ri
@@ -5100,7 +6095,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 					}
 				}
 				{
-					p.SetState(259)
+					p.SetState(308)
 
 					var _x = p.expression(25)
 
@@ -5114,14 +6109,14 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Binary_expressionContext).left = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, PerlParserRULE_expression)
-				p.SetState(260)
+				p.SetState(309)
 
 				if !(p.Precpred(p.GetParserRuleContext(), 23)) {
 					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 23)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(261)
+					p.SetState(310)
 
 					var _lt = p.GetTokenStream().LT(1)
 
@@ -5129,7 +6124,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 
 					_la = p.GetTokenStream().LA(1)
 
-					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&31610965590016) != 0) {
+					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&8092407191044096) != 0) {
 						var _ri = p.GetErrorHandler().RecoverInline(p)
 
 						localctx.(*Binary_expressionContext).operator = _ri
@@ -5139,7 +6134,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 					}
 				}
 				{
-					p.SetState(262)
+					p.SetState(311)
 
 					var _x = p.expression(24)
 
@@ -5153,14 +6148,14 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Binary_expressionContext).left = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, PerlParserRULE_expression)
-				p.SetState(263)
+				p.SetState(312)
 
 				if !(p.Precpred(p.GetParserRuleContext(), 22)) {
 					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 22)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(264)
+					p.SetState(313)
 
 					var _lt = p.GetTokenStream().LT(1)
 
@@ -5168,7 +6163,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 
 					_la = p.GetTokenStream().LA(1)
 
-					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-2305843009213693952) != 0) {
+					if !((int64((_la-69)) & ^0x3f) == 0 && ((int64(1)<<(_la-69))&7) != 0) {
 						var _ri = p.GetErrorHandler().RecoverInline(p)
 
 						localctx.(*Binary_expressionContext).operator = _ri
@@ -5178,7 +6173,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 					}
 				}
 				{
-					p.SetState(265)
+					p.SetState(314)
 
 					var _x = p.expression(23)
 
@@ -5192,14 +6187,14 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Binary_expressionContext).left = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, PerlParserRULE_expression)
-				p.SetState(266)
+				p.SetState(315)
 
 				if !(p.Precpred(p.GetParserRuleContext(), 21)) {
 					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 21)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(267)
+					p.SetState(316)
 
 					var _lt = p.GetTokenStream().LT(1)
 
@@ -5217,7 +6212,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 					}
 				}
 				{
-					p.SetState(268)
+					p.SetState(317)
 
 					var _x = p.expression(22)
 
@@ -5231,14 +6226,14 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Binary_expressionContext).left = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, PerlParserRULE_expression)
-				p.SetState(269)
+				p.SetState(318)
 
 				if !(p.Precpred(p.GetParserRuleContext(), 20)) {
 					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 20)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(270)
+					p.SetState(319)
 
 					var _lt = p.GetTokenStream().LT(1)
 
@@ -5256,7 +6251,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 					}
 				}
 				{
-					p.SetState(271)
+					p.SetState(320)
 
 					var _x = p.expression(21)
 
@@ -5270,14 +6265,14 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Binary_expressionContext).left = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, PerlParserRULE_expression)
-				p.SetState(272)
+				p.SetState(321)
 
 				if !(p.Precpred(p.GetParserRuleContext(), 19)) {
 					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 19)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(273)
+					p.SetState(322)
 
 					var _m = p.MatchFast(PerlParserRANGE)
 
@@ -5288,7 +6283,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 					}
 				}
 				{
-					p.SetState(274)
+					p.SetState(323)
 
 					var _x = p.expression(20)
 
@@ -5302,14 +6297,14 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Conditional_expressionContext).condition = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, PerlParserRULE_expression)
-				p.SetState(275)
+				p.SetState(324)
 
 				if !(p.Precpred(p.GetParserRuleContext(), 18)) {
 					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 18)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(276)
+					p.SetState(325)
 					p.MatchFast(PerlParserQUESTION)
 					if p.HasError() {
 						// Recognition error - abort rule
@@ -5317,14 +6312,14 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 					}
 				}
 				{
-					p.SetState(277)
+					p.SetState(326)
 
 					var _x = p.expression(0)
 
 					localctx.(*Conditional_expressionContext).consequent = _x
 				}
 				{
-					p.SetState(278)
+					p.SetState(327)
 					p.MatchFast(PerlParserCOLON)
 					if p.HasError() {
 						// Recognition error - abort rule
@@ -5332,7 +6327,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 					}
 				}
 				{
-					p.SetState(279)
+					p.SetState(328)
 
 					var _x = p.expression(19)
 
@@ -5346,14 +6341,14 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Assignment_expressionContext).left = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, PerlParserRULE_expression)
-				p.SetState(281)
+				p.SetState(330)
 
 				if !(p.Precpred(p.GetParserRuleContext(), 17)) {
 					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 17)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(282)
+					p.SetState(331)
 
 					var _m = p.MatchFast(PerlParserASSIGN)
 
@@ -5364,7 +6359,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 					}
 				}
 				{
-					p.SetState(283)
+					p.SetState(332)
 
 					var _x = p.expression(17)
 
@@ -5378,14 +6373,14 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Assignment_expressionContext).left = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, PerlParserRULE_expression)
-				p.SetState(284)
+				p.SetState(333)
 
 				if !(p.Precpred(p.GetParserRuleContext(), 16)) {
 					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 16)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(285)
+					p.SetState(334)
 
 					var _m = p.MatchFast(PerlParserCOMPOUND_ASSIGN)
 
@@ -5396,7 +6391,7 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 					}
 				}
 				{
-					p.SetState(286)
+					p.SetState(335)
 
 					var _x = p.expression(17)
 
@@ -5404,36 +6399,21 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 				}
 
 			case 15:
-				localctx = func() *Array_element_expressionContext {
-					return NewArray_element_expressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *Postinc_expressionContext {
+					return NewPostinc_expressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
 				}()
-				localctx.(*Array_element_expressionContext).array = _prevctx
+				localctx.(*Postinc_expressionContext).operand = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, PerlParserRULE_expression)
-				p.SetState(287)
+				p.SetState(336)
 
-				if !(p.Precpred(p.GetParserRuleContext(), 33)) {
-					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 33)", ""))
+				if !(p.Precpred(p.GetParserRuleContext(), 37)) {
+					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 37)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(288)
-					p.MatchFast(PerlParserLBRACK)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
-					}
-				}
-				{
-					p.SetState(289)
-
-					var _x = p.expression(0)
-
-					localctx.(*Array_element_expressionContext).index = _x
-				}
-				{
-					p.SetState(290)
-					p.MatchFast(PerlParserRBRACK)
+					p.SetState(337)
+					p.MatchFast(PerlParserINC)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -5441,36 +6421,21 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 				}
 
 			case 16:
-				localctx = func() *Hash_element_expressionContext {
-					return NewHash_element_expressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *Postdec_expressionContext {
+					return NewPostdec_expressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
 				}()
-				localctx.(*Hash_element_expressionContext).hash = _prevctx
+				localctx.(*Postdec_expressionContext).operand = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, PerlParserRULE_expression)
-				p.SetState(292)
+				p.SetState(338)
 
-				if !(p.Precpred(p.GetParserRuleContext(), 32)) {
-					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 32)", ""))
+				if !(p.Precpred(p.GetParserRuleContext(), 36)) {
+					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 36)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(293)
-					p.MatchFast(PerlParserLBRACE)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
-					}
-				}
-				{
-					p.SetState(294)
-
-					var _x = p.expression(0)
-
-					localctx.(*Hash_element_expressionContext).key = _x
-				}
-				{
-					p.SetState(295)
-					p.MatchFast(PerlParserRBRACE)
+					p.SetState(339)
+					p.MatchFast(PerlParserDEC)
 					if p.HasError() {
 						// Recognition error - abort rule
 						goto errorExit
@@ -5478,20 +6443,94 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 				}
 
 			case 17:
+				localctx = func() *Array_element_expressionContext {
+					return NewArray_element_expressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				}()
+				localctx.(*Array_element_expressionContext).array = _prevctx
+
+				p.PushNewRecursionContext(localctx, _startState, PerlParserRULE_expression)
+				p.SetState(340)
+
+				if !(p.Precpred(p.GetParserRuleContext(), 33)) {
+					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 33)", ""))
+					goto errorExit
+				}
+				{
+					p.SetState(341)
+					p.MatchFast(PerlParserLBRACK)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				{
+					p.SetState(342)
+
+					var _x = p.expression(0)
+
+					localctx.(*Array_element_expressionContext).index = _x
+				}
+				{
+					p.SetState(343)
+					p.MatchFast(PerlParserRBRACK)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+			case 18:
+				localctx = func() *Hash_element_expressionContext {
+					return NewHash_element_expressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				}()
+				localctx.(*Hash_element_expressionContext).hash = _prevctx
+
+				p.PushNewRecursionContext(localctx, _startState, PerlParserRULE_expression)
+				p.SetState(345)
+
+				if !(p.Precpred(p.GetParserRuleContext(), 32)) {
+					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 32)", ""))
+					goto errorExit
+				}
+				{
+					p.SetState(346)
+					p.MatchFast(PerlParserLBRACE)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				{
+					p.SetState(347)
+
+					var _x = p.expression(0)
+
+					localctx.(*Hash_element_expressionContext).key = _x
+				}
+				{
+					p.SetState(348)
+					p.MatchFast(PerlParserRBRACE)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+			case 19:
 				localctx = func() *Method_call_expressionContext {
 					return NewMethod_call_expressionContext(p, NewExpressionContext(p, _parentctx, _parentState))
 				}()
 				localctx.(*Method_call_expressionContext).invocant = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, PerlParserRULE_expression)
-				p.SetState(297)
+				p.SetState(350)
 
 				if !(p.Precpred(p.GetParserRuleContext(), 31)) {
 					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 31)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(298)
+					p.SetState(351)
 					p.MatchFast(PerlParserARROW)
 					if p.HasError() {
 						// Recognition error - abort rule
@@ -5499,43 +6538,51 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 					}
 				}
 				{
-					p.SetState(299)
+					p.SetState(352)
 
 					var _x = p.Bareword_ref()
 
 					localctx.(*Method_call_expressionContext).method = _x
 				}
-				{
-					p.SetState(300)
-					p.MatchFast(PerlParserLPAREN)
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
-					}
-				}
-				p.SetState(302)
-				_la = p.SyncLA1For(p)
-				if p.HasError() {
-					goto errorExit
-				}
+				p.SetState(358)
+				p.SyncParser(p)
 
-				if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&1783425486530248826) != 0) || ((int64((_la-68)) & ^0x3f) == 0 && ((int64(1)<<(_la-68))&21) != 0) {
+				if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 33, p.GetParserRuleContext()) == 1 {
 					{
-						p.SetState(301)
-
-						var _x = p.List_expression()
-
-						localctx.(*Method_call_expressionContext).arguments = _x
+						p.SetState(353)
+						p.MatchFast(PerlParserLPAREN)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
 					}
-
-				}
-				{
-					p.SetState(304)
-					p.MatchFast(PerlParserRPAREN)
+					p.SetState(355)
+					_la = p.SyncLA1For(p)
 					if p.HasError() {
-						// Recognition error - abort rule
 						goto errorExit
 					}
+
+					if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&-4611677290995090750) != 0) || ((int64((_la-67)) & ^0x3f) == 0 && ((int64(1)<<(_la-67))&10755) != 0) {
+						{
+							p.SetState(354)
+
+							var _x = p.List_expression()
+
+							localctx.(*Method_call_expressionContext).arguments = _x
+						}
+
+					}
+					{
+						p.SetState(357)
+						p.MatchFast(PerlParserRPAREN)
+						if p.HasError() {
+							// Recognition error - abort rule
+							goto errorExit
+						}
+					}
+
+				} else if p.HasError() { // JIM
+					goto errorExit
 				}
 
 			case antlr.ATNInvalidAltNumber:
@@ -5543,12 +6590,12 @@ func (p *PerlParser) expression(_p int) (localctx IExpressionContext) {
 			}
 
 		}
-		p.SetState(310)
+		p.SetState(364)
 		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 27, p.GetParserRuleContext())
+		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 35, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -5569,7 +6616,7 @@ errorExit:
 
 func (p *PerlParser) Sempred(localctx antlr.RuleContext, ruleIndex, predIndex int) bool {
 	switch ruleIndex {
-	case 15:
+	case 18:
 		var t *ExpressionContext = nil
 		if localctx != nil {
 			t = localctx.(*ExpressionContext)
@@ -5629,12 +6676,18 @@ func (p *PerlParser) Expression_Sempred(localctx antlr.RuleContext, predIndex in
 		return p.Precpred(p.GetParserRuleContext(), 16)
 
 	case 14:
-		return p.Precpred(p.GetParserRuleContext(), 33)
+		return p.Precpred(p.GetParserRuleContext(), 37)
 
 	case 15:
-		return p.Precpred(p.GetParserRuleContext(), 32)
+		return p.Precpred(p.GetParserRuleContext(), 36)
 
 	case 16:
+		return p.Precpred(p.GetParserRuleContext(), 33)
+
+	case 17:
+		return p.Precpred(p.GetParserRuleContext(), 32)
+
+	case 18:
 		return p.Precpred(p.GetParserRuleContext(), 31)
 
 	default:
