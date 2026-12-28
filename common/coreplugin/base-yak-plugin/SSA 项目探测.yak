@@ -569,10 +569,16 @@ func getZipinfo(basePath) {
 // An installed Perl command may be the project's only source file. Read
 // just the interpreter line of regular, extensionless local files.
 func hasPerlInterpreter(path) {
-    f = file.OpenFile(path, file.O_RDONLY, 0)~
+    f, openErr := file.OpenFile(path, file.O_RDONLY, 0)
+    if openErr != nil {
+        return false
+    }
     defer f.Close()
     header := make([]byte, 256)
-    n = f.Read(header)~
+    n, readErr := f.Read(header)
+    if readErr != nil && readErr.Error() != "EOF" {
+        return false
+    }
     if n == 0 {
         return false
     }
