@@ -32,10 +32,10 @@ var RParserStaticData struct {
 func rParserInit() {
 	staticData := &RParserStaticData
 	staticData.LiteralNames = []string{
-		"", "'^'", "'**'", "'!'", "'~'", "'+'", "'-'", "'*'", "'/'", "'%%'",
-		"'>='", "'<='", "'=='", "'!='", "'>'", "'<'", "'&&'", "'&'", "'||'",
-		"'|'", "'<-'", "'<<-'", "'->'", "'->>'", "'='", "'$'", "'@'", "':::'",
-		"'::'", "':'", "'|>'", "'('", "')'", "'{'", "'}'", "'break'", "'next'",
+		"", "':::'", "'::'", "'$'", "'@'", "'^'", "'**'", "'!'", "'~'", "'+'",
+		"'-'", "'*'", "'/'", "'%%'", "'>='", "'<='", "'=='", "'!='", "'>'",
+		"'<'", "'&&'", "'&'", "'||'", "'|'", "':'", "'|>'", "'<-'", "'<<-'",
+		"'->'", "'->>'", "'='", "'('", "')'", "'{'", "'}'", "'break'", "'next'",
 		"'TRUE'", "'FALSE'", "'NULL'", "'function'", "'\\'", "','", "", "'if'",
 		"'else'", "'for'", "'while'", "'repeat'", "'in'", "", "", "", "", "",
 		"", "", "';'",
@@ -49,94 +49,89 @@ func rParserInit() {
 	}
 	staticData.RuleNames = []string{
 		"program", "anyToken", "expression", "blockToken", "function_keyword",
-		"call_target", "argument_list", "argument", "parameters", "parameter",
-		"ident",
+		"argument_list", "argument", "parameters", "parameter", "ident",
 	}
 	staticData.PredictionContextCache = antlr.NewPredictionContextCache()
 	staticData.serializedATN = []int32{
-		4, 1, 59, 182, 2, 0, 7, 0, 2, 1, 7, 1, 2, 2, 7, 2, 2, 3, 7, 3, 2, 4, 7,
-		4, 2, 5, 7, 5, 2, 6, 7, 6, 2, 7, 7, 7, 2, 8, 7, 8, 2, 9, 7, 9, 2, 10, 7,
-		10, 1, 0, 1, 0, 5, 0, 25, 8, 0, 10, 0, 12, 0, 28, 9, 0, 1, 0, 1, 0, 1,
-		1, 1, 1, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 3, 2, 40, 8, 2, 1, 2, 1, 2,
-		1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 5, 2,
-		55, 8, 2, 10, 2, 12, 2, 58, 9, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1,
-		2, 1, 2, 3, 2, 68, 8, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2,
+		4, 1, 59, 173, 2, 0, 7, 0, 2, 1, 7, 1, 2, 2, 7, 2, 2, 3, 7, 3, 2, 4, 7,
+		4, 2, 5, 7, 5, 2, 6, 7, 6, 2, 7, 7, 7, 2, 8, 7, 8, 2, 9, 7, 9, 1, 0, 1,
+		0, 5, 0, 23, 8, 0, 10, 0, 12, 0, 26, 9, 0, 1, 0, 1, 0, 1, 1, 1, 1, 1, 2,
+		1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 3, 2, 38, 8, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1,
+		2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 5, 2, 50, 8, 2, 10, 2, 12, 2, 53, 9, 2,
+		1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 3, 2, 63, 8, 2, 1, 2, 1,
+		2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1,
+		2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 3,
+		2, 90, 8, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2,
 		1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2,
-		1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 3, 2, 95, 8, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1,
-		2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1,
-		2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1,
-		2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 5, 2, 136,
-		8, 2, 10, 2, 12, 2, 139, 9, 2, 1, 3, 1, 3, 1, 4, 1, 4, 1, 5, 1, 5, 1, 5,
-		1, 5, 1, 5, 3, 5, 150, 8, 5, 1, 6, 1, 6, 1, 6, 1, 6, 5, 6, 156, 8, 6, 10,
-		6, 12, 6, 159, 9, 6, 3, 6, 161, 8, 6, 1, 6, 1, 6, 1, 7, 1, 7, 1, 8, 1,
-		8, 1, 8, 5, 8, 170, 8, 8, 10, 8, 12, 8, 173, 9, 8, 1, 9, 1, 9, 1, 9, 3,
-		9, 178, 8, 9, 1, 10, 1, 10, 1, 10, 0, 1, 4, 11, 0, 2, 4, 6, 8, 10, 12,
-		14, 16, 18, 20, 0, 11, 0, 1, 1, 0, 3, 6, 1, 0, 7, 9, 1, 0, 5, 6, 1, 0,
-		10, 15, 1, 0, 16, 19, 1, 0, 20, 24, 1, 0, 25, 26, 1, 0, 27, 28, 1, 1, 34,
-		34, 1, 0, 40, 41, 211, 0, 26, 1, 0, 0, 0, 2, 31, 1, 0, 0, 0, 4, 94, 1,
-		0, 0, 0, 6, 140, 1, 0, 0, 0, 8, 142, 1, 0, 0, 0, 10, 149, 1, 0, 0, 0, 12,
-		151, 1, 0, 0, 0, 14, 164, 1, 0, 0, 0, 16, 166, 1, 0, 0, 0, 18, 174, 1,
-		0, 0, 0, 20, 179, 1, 0, 0, 0, 22, 25, 3, 4, 2, 0, 23, 25, 3, 2, 1, 0, 24,
-		22, 1, 0, 0, 0, 24, 23, 1, 0, 0, 0, 25, 28, 1, 0, 0, 0, 26, 24, 1, 0, 0,
-		0, 26, 27, 1, 0, 0, 0, 27, 29, 1, 0, 0, 0, 28, 26, 1, 0, 0, 0, 29, 30,
-		5, 0, 0, 1, 30, 1, 1, 0, 0, 0, 31, 32, 8, 0, 0, 0, 32, 3, 1, 0, 0, 0, 33,
-		34, 6, 2, -1, 0, 34, 35, 7, 1, 0, 0, 35, 95, 3, 4, 2, 29, 36, 37, 3, 8,
-		4, 0, 37, 39, 5, 31, 0, 0, 38, 40, 3, 16, 8, 0, 39, 38, 1, 0, 0, 0, 39,
-		40, 1, 0, 0, 0, 40, 41, 1, 0, 0, 0, 41, 42, 5, 32, 0, 0, 42, 43, 3, 4,
-		2, 17, 43, 95, 1, 0, 0, 0, 44, 45, 3, 10, 5, 0, 45, 46, 3, 12, 6, 0, 46,
-		95, 1, 0, 0, 0, 47, 48, 5, 31, 0, 0, 48, 49, 3, 4, 2, 0, 49, 50, 5, 32,
-		0, 0, 50, 95, 1, 0, 0, 0, 51, 56, 5, 33, 0, 0, 52, 55, 3, 4, 2, 0, 53,
-		55, 3, 6, 3, 0, 54, 52, 1, 0, 0, 0, 54, 53, 1, 0, 0, 0, 55, 58, 1, 0, 0,
-		0, 56, 54, 1, 0, 0, 0, 56, 57, 1, 0, 0, 0, 57, 59, 1, 0, 0, 0, 58, 56,
-		1, 0, 0, 0, 59, 95, 5, 34, 0, 0, 60, 61, 5, 44, 0, 0, 61, 62, 5, 31, 0,
-		0, 62, 63, 3, 4, 2, 0, 63, 64, 5, 32, 0, 0, 64, 67, 3, 4, 2, 0, 65, 66,
-		5, 45, 0, 0, 66, 68, 3, 4, 2, 0, 67, 65, 1, 0, 0, 0, 67, 68, 1, 0, 0, 0,
-		68, 95, 1, 0, 0, 0, 69, 70, 5, 46, 0, 0, 70, 71, 5, 31, 0, 0, 71, 72, 3,
-		20, 10, 0, 72, 73, 5, 49, 0, 0, 73, 74, 3, 4, 2, 0, 74, 75, 5, 32, 0, 0,
-		75, 76, 3, 4, 2, 12, 76, 95, 1, 0, 0, 0, 77, 78, 5, 47, 0, 0, 78, 79, 5,
-		31, 0, 0, 79, 80, 3, 4, 2, 0, 80, 81, 5, 32, 0, 0, 81, 82, 3, 4, 2, 11,
-		82, 95, 1, 0, 0, 0, 83, 84, 5, 48, 0, 0, 84, 95, 3, 4, 2, 10, 85, 95, 5,
-		35, 0, 0, 86, 95, 5, 36, 0, 0, 87, 95, 3, 20, 10, 0, 88, 95, 5, 52, 0,
-		0, 89, 95, 5, 51, 0, 0, 90, 95, 5, 53, 0, 0, 91, 95, 5, 37, 0, 0, 92, 95,
-		5, 38, 0, 0, 93, 95, 5, 39, 0, 0, 94, 33, 1, 0, 0, 0, 94, 36, 1, 0, 0,
-		0, 94, 44, 1, 0, 0, 0, 94, 47, 1, 0, 0, 0, 94, 51, 1, 0, 0, 0, 94, 60,
-		1, 0, 0, 0, 94, 69, 1, 0, 0, 0, 94, 77, 1, 0, 0, 0, 94, 83, 1, 0, 0, 0,
-		94, 85, 1, 0, 0, 0, 94, 86, 1, 0, 0, 0, 94, 87, 1, 0, 0, 0, 94, 88, 1,
-		0, 0, 0, 94, 89, 1, 0, 0, 0, 94, 90, 1, 0, 0, 0, 94, 91, 1, 0, 0, 0, 94,
-		92, 1, 0, 0, 0, 94, 93, 1, 0, 0, 0, 95, 137, 1, 0, 0, 0, 96, 97, 10, 31,
-		0, 0, 97, 98, 5, 1, 0, 0, 98, 136, 3, 4, 2, 31, 99, 100, 10, 30, 0, 0,
-		100, 101, 5, 2, 0, 0, 101, 136, 3, 4, 2, 30, 102, 103, 10, 28, 0, 0, 103,
-		104, 7, 2, 0, 0, 104, 136, 3, 4, 2, 29, 105, 106, 10, 27, 0, 0, 106, 107,
-		7, 3, 0, 0, 107, 136, 3, 4, 2, 28, 108, 109, 10, 26, 0, 0, 109, 110, 7,
-		4, 0, 0, 110, 136, 3, 4, 2, 27, 111, 112, 10, 25, 0, 0, 112, 113, 7, 5,
-		0, 0, 113, 136, 3, 4, 2, 26, 114, 115, 10, 24, 0, 0, 115, 116, 7, 6, 0,
-		0, 116, 136, 3, 4, 2, 25, 117, 118, 10, 23, 0, 0, 118, 119, 7, 7, 0, 0,
-		119, 136, 3, 4, 2, 24, 120, 121, 10, 22, 0, 0, 121, 122, 7, 8, 0, 0, 122,
-		136, 3, 4, 2, 23, 123, 124, 10, 21, 0, 0, 124, 125, 5, 29, 0, 0, 125, 136,
-		3, 4, 2, 22, 126, 127, 10, 20, 0, 0, 127, 128, 5, 4, 0, 0, 128, 136, 3,
-		4, 2, 21, 129, 130, 10, 19, 0, 0, 130, 131, 5, 30, 0, 0, 131, 136, 3, 4,
-		2, 20, 132, 133, 10, 18, 0, 0, 133, 134, 5, 43, 0, 0, 134, 136, 3, 4, 2,
-		19, 135, 96, 1, 0, 0, 0, 135, 99, 1, 0, 0, 0, 135, 102, 1, 0, 0, 0, 135,
-		105, 1, 0, 0, 0, 135, 108, 1, 0, 0, 0, 135, 111, 1, 0, 0, 0, 135, 114,
-		1, 0, 0, 0, 135, 117, 1, 0, 0, 0, 135, 120, 1, 0, 0, 0, 135, 123, 1, 0,
-		0, 0, 135, 126, 1, 0, 0, 0, 135, 129, 1, 0, 0, 0, 135, 132, 1, 0, 0, 0,
-		136, 139, 1, 0, 0, 0, 137, 135, 1, 0, 0, 0, 137, 138, 1, 0, 0, 0, 138,
-		5, 1, 0, 0, 0, 139, 137, 1, 0, 0, 0, 140, 141, 8, 9, 0, 0, 141, 7, 1, 0,
-		0, 0, 142, 143, 7, 10, 0, 0, 143, 9, 1, 0, 0, 0, 144, 150, 3, 20, 10, 0,
-		145, 146, 5, 31, 0, 0, 146, 147, 3, 4, 2, 0, 147, 148, 5, 32, 0, 0, 148,
-		150, 1, 0, 0, 0, 149, 144, 1, 0, 0, 0, 149, 145, 1, 0, 0, 0, 150, 11, 1,
-		0, 0, 0, 151, 160, 5, 31, 0, 0, 152, 157, 3, 14, 7, 0, 153, 154, 5, 42,
-		0, 0, 154, 156, 3, 14, 7, 0, 155, 153, 1, 0, 0, 0, 156, 159, 1, 0, 0, 0,
-		157, 155, 1, 0, 0, 0, 157, 158, 1, 0, 0, 0, 158, 161, 1, 0, 0, 0, 159,
-		157, 1, 0, 0, 0, 160, 152, 1, 0, 0, 0, 160, 161, 1, 0, 0, 0, 161, 162,
-		1, 0, 0, 0, 162, 163, 5, 32, 0, 0, 163, 13, 1, 0, 0, 0, 164, 165, 3, 4,
-		2, 0, 165, 15, 1, 0, 0, 0, 166, 171, 3, 18, 9, 0, 167, 168, 5, 42, 0, 0,
-		168, 170, 3, 18, 9, 0, 169, 167, 1, 0, 0, 0, 170, 173, 1, 0, 0, 0, 171,
-		169, 1, 0, 0, 0, 171, 172, 1, 0, 0, 0, 172, 17, 1, 0, 0, 0, 173, 171, 1,
-		0, 0, 0, 174, 177, 3, 20, 10, 0, 175, 176, 5, 24, 0, 0, 176, 178, 3, 4,
-		2, 0, 177, 175, 1, 0, 0, 0, 177, 178, 1, 0, 0, 0, 178, 19, 1, 0, 0, 0,
-		179, 180, 5, 54, 0, 0, 180, 21, 1, 0, 0, 0, 14, 24, 26, 39, 54, 56, 67,
-		94, 135, 137, 149, 157, 160, 171, 177,
+		1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2,
+		1, 2, 1, 2, 1, 2, 1, 2, 5, 2, 130, 8, 2, 10, 2, 12, 2, 133, 9, 2, 1, 3,
+		1, 3, 1, 4, 1, 4, 1, 5, 1, 5, 1, 5, 1, 5, 5, 5, 143, 8, 5, 10, 5, 12, 5,
+		146, 9, 5, 3, 5, 148, 8, 5, 1, 5, 1, 5, 1, 6, 1, 6, 3, 6, 154, 8, 6, 1,
+		6, 1, 6, 1, 7, 1, 7, 1, 7, 5, 7, 161, 8, 7, 10, 7, 12, 7, 164, 9, 7, 1,
+		8, 1, 8, 1, 8, 3, 8, 169, 8, 8, 1, 9, 1, 9, 1, 9, 0, 1, 4, 10, 0, 2, 4,
+		6, 8, 10, 12, 14, 16, 18, 0, 11, 0, 1, 1, 0, 7, 10, 1, 0, 11, 13, 1, 0,
+		9, 10, 1, 0, 14, 19, 1, 0, 20, 23, 1, 0, 26, 30, 1, 0, 1, 4, 1, 0, 53,
+		54, 1, 1, 34, 34, 1, 0, 40, 41, 202, 0, 24, 1, 0, 0, 0, 2, 29, 1, 0, 0,
+		0, 4, 89, 1, 0, 0, 0, 6, 134, 1, 0, 0, 0, 8, 136, 1, 0, 0, 0, 10, 138,
+		1, 0, 0, 0, 12, 153, 1, 0, 0, 0, 14, 157, 1, 0, 0, 0, 16, 165, 1, 0, 0,
+		0, 18, 170, 1, 0, 0, 0, 20, 23, 3, 4, 2, 0, 21, 23, 3, 2, 1, 0, 22, 20,
+		1, 0, 0, 0, 22, 21, 1, 0, 0, 0, 23, 26, 1, 0, 0, 0, 24, 22, 1, 0, 0, 0,
+		24, 25, 1, 0, 0, 0, 25, 27, 1, 0, 0, 0, 26, 24, 1, 0, 0, 0, 27, 28, 5,
+		0, 0, 1, 28, 1, 1, 0, 0, 0, 29, 30, 8, 0, 0, 0, 30, 3, 1, 0, 0, 0, 31,
+		32, 6, 2, -1, 0, 32, 33, 7, 1, 0, 0, 33, 90, 3, 4, 2, 26, 34, 35, 3, 8,
+		4, 0, 35, 37, 5, 31, 0, 0, 36, 38, 3, 14, 7, 0, 37, 36, 1, 0, 0, 0, 37,
+		38, 1, 0, 0, 0, 38, 39, 1, 0, 0, 0, 39, 40, 5, 32, 0, 0, 40, 41, 3, 4,
+		2, 16, 41, 90, 1, 0, 0, 0, 42, 43, 5, 31, 0, 0, 43, 44, 3, 4, 2, 0, 44,
+		45, 5, 32, 0, 0, 45, 90, 1, 0, 0, 0, 46, 51, 5, 33, 0, 0, 47, 50, 3, 4,
+		2, 0, 48, 50, 3, 6, 3, 0, 49, 47, 1, 0, 0, 0, 49, 48, 1, 0, 0, 0, 50, 53,
+		1, 0, 0, 0, 51, 49, 1, 0, 0, 0, 51, 52, 1, 0, 0, 0, 52, 54, 1, 0, 0, 0,
+		53, 51, 1, 0, 0, 0, 54, 90, 5, 34, 0, 0, 55, 56, 5, 44, 0, 0, 56, 57, 5,
+		31, 0, 0, 57, 58, 3, 4, 2, 0, 58, 59, 5, 32, 0, 0, 59, 62, 3, 4, 2, 0,
+		60, 61, 5, 45, 0, 0, 61, 63, 3, 4, 2, 0, 62, 60, 1, 0, 0, 0, 62, 63, 1,
+		0, 0, 0, 63, 90, 1, 0, 0, 0, 64, 65, 5, 46, 0, 0, 65, 66, 5, 31, 0, 0,
+		66, 67, 3, 18, 9, 0, 67, 68, 5, 49, 0, 0, 68, 69, 3, 4, 2, 0, 69, 70, 5,
+		32, 0, 0, 70, 71, 3, 4, 2, 12, 71, 90, 1, 0, 0, 0, 72, 73, 5, 47, 0, 0,
+		73, 74, 5, 31, 0, 0, 74, 75, 3, 4, 2, 0, 75, 76, 5, 32, 0, 0, 76, 77, 3,
+		4, 2, 11, 77, 90, 1, 0, 0, 0, 78, 79, 5, 48, 0, 0, 79, 90, 3, 4, 2, 10,
+		80, 90, 5, 35, 0, 0, 81, 90, 5, 36, 0, 0, 82, 90, 3, 18, 9, 0, 83, 90,
+		5, 52, 0, 0, 84, 90, 5, 51, 0, 0, 85, 90, 5, 53, 0, 0, 86, 90, 5, 37, 0,
+		0, 87, 90, 5, 38, 0, 0, 88, 90, 5, 39, 0, 0, 89, 31, 1, 0, 0, 0, 89, 34,
+		1, 0, 0, 0, 89, 42, 1, 0, 0, 0, 89, 46, 1, 0, 0, 0, 89, 55, 1, 0, 0, 0,
+		89, 64, 1, 0, 0, 0, 89, 72, 1, 0, 0, 0, 89, 78, 1, 0, 0, 0, 89, 80, 1,
+		0, 0, 0, 89, 81, 1, 0, 0, 0, 89, 82, 1, 0, 0, 0, 89, 83, 1, 0, 0, 0, 89,
+		84, 1, 0, 0, 0, 89, 85, 1, 0, 0, 0, 89, 86, 1, 0, 0, 0, 89, 87, 1, 0, 0,
+		0, 89, 88, 1, 0, 0, 0, 90, 131, 1, 0, 0, 0, 91, 92, 10, 28, 0, 0, 92, 93,
+		5, 5, 0, 0, 93, 130, 3, 4, 2, 28, 94, 95, 10, 27, 0, 0, 95, 96, 5, 6, 0,
+		0, 96, 130, 3, 4, 2, 27, 97, 98, 10, 25, 0, 0, 98, 99, 7, 2, 0, 0, 99,
+		130, 3, 4, 2, 26, 100, 101, 10, 24, 0, 0, 101, 102, 7, 3, 0, 0, 102, 130,
+		3, 4, 2, 25, 103, 104, 10, 23, 0, 0, 104, 105, 7, 4, 0, 0, 105, 130, 3,
+		4, 2, 24, 106, 107, 10, 22, 0, 0, 107, 108, 7, 5, 0, 0, 108, 130, 3, 4,
+		2, 23, 109, 110, 10, 21, 0, 0, 110, 111, 5, 24, 0, 0, 111, 130, 3, 4, 2,
+		22, 112, 113, 10, 20, 0, 0, 113, 114, 5, 8, 0, 0, 114, 130, 3, 4, 2, 21,
+		115, 116, 10, 19, 0, 0, 116, 117, 5, 25, 0, 0, 117, 130, 3, 4, 2, 20, 118,
+		119, 10, 18, 0, 0, 119, 120, 5, 43, 0, 0, 120, 130, 3, 4, 2, 19, 121, 122,
+		10, 17, 0, 0, 122, 123, 7, 6, 0, 0, 123, 130, 3, 4, 2, 17, 124, 125, 10,
+		30, 0, 0, 125, 126, 7, 7, 0, 0, 126, 130, 7, 8, 0, 0, 127, 128, 10, 29,
+		0, 0, 128, 130, 3, 10, 5, 0, 129, 91, 1, 0, 0, 0, 129, 94, 1, 0, 0, 0,
+		129, 97, 1, 0, 0, 0, 129, 100, 1, 0, 0, 0, 129, 103, 1, 0, 0, 0, 129, 106,
+		1, 0, 0, 0, 129, 109, 1, 0, 0, 0, 129, 112, 1, 0, 0, 0, 129, 115, 1, 0,
+		0, 0, 129, 118, 1, 0, 0, 0, 129, 121, 1, 0, 0, 0, 129, 124, 1, 0, 0, 0,
+		129, 127, 1, 0, 0, 0, 130, 133, 1, 0, 0, 0, 131, 129, 1, 0, 0, 0, 131,
+		132, 1, 0, 0, 0, 132, 5, 1, 0, 0, 0, 133, 131, 1, 0, 0, 0, 134, 135, 8,
+		9, 0, 0, 135, 7, 1, 0, 0, 0, 136, 137, 7, 10, 0, 0, 137, 9, 1, 0, 0, 0,
+		138, 147, 5, 31, 0, 0, 139, 144, 3, 12, 6, 0, 140, 141, 5, 42, 0, 0, 141,
+		143, 3, 12, 6, 0, 142, 140, 1, 0, 0, 0, 143, 146, 1, 0, 0, 0, 144, 142,
+		1, 0, 0, 0, 144, 145, 1, 0, 0, 0, 145, 148, 1, 0, 0, 0, 146, 144, 1, 0,
+		0, 0, 147, 139, 1, 0, 0, 0, 147, 148, 1, 0, 0, 0, 148, 149, 1, 0, 0, 0,
+		149, 150, 5, 32, 0, 0, 150, 11, 1, 0, 0, 0, 151, 152, 7, 8, 0, 0, 152,
+		154, 5, 30, 0, 0, 153, 151, 1, 0, 0, 0, 153, 154, 1, 0, 0, 0, 154, 155,
+		1, 0, 0, 0, 155, 156, 3, 4, 2, 0, 156, 13, 1, 0, 0, 0, 157, 162, 3, 16,
+		8, 0, 158, 159, 5, 42, 0, 0, 159, 161, 3, 16, 8, 0, 160, 158, 1, 0, 0,
+		0, 161, 164, 1, 0, 0, 0, 162, 160, 1, 0, 0, 0, 162, 163, 1, 0, 0, 0, 163,
+		15, 1, 0, 0, 0, 164, 162, 1, 0, 0, 0, 165, 168, 3, 18, 9, 0, 166, 167,
+		5, 30, 0, 0, 167, 169, 3, 4, 2, 0, 168, 166, 1, 0, 0, 0, 168, 169, 1, 0,
+		0, 0, 169, 17, 1, 0, 0, 0, 170, 171, 5, 54, 0, 0, 171, 19, 1, 0, 0, 0,
+		14, 22, 24, 37, 49, 51, 62, 89, 129, 131, 144, 147, 153, 162, 168,
 	}
 	deserializer := antlr.NewATNDeserializer(nil)
 	staticData.atn = deserializer.Deserialize(staticData.serializedATN)
@@ -243,12 +238,11 @@ const (
 	RParserRULE_expression       = 2
 	RParserRULE_blockToken       = 3
 	RParserRULE_function_keyword = 4
-	RParserRULE_call_target      = 5
-	RParserRULE_argument_list    = 6
-	RParserRULE_argument         = 7
-	RParserRULE_parameters       = 8
-	RParserRULE_parameter        = 9
-	RParserRULE_ident            = 10
+	RParserRULE_argument_list    = 5
+	RParserRULE_argument         = 6
+	RParserRULE_parameters       = 7
+	RParserRULE_parameter        = 8
+	RParserRULE_ident            = 9
 )
 
 // IProgramContext is an interface to support dynamic dispatch.
@@ -391,14 +385,14 @@ func (p *RParser) Program() (localctx IProgramContext) {
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
-	p.SetState(26)
+	p.SetState(24)
 	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
 
 	for (int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&1152921504606846974) != 0 {
-		p.SetState(24)
+		p.SetState(22)
 		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
@@ -407,13 +401,13 @@ func (p *RParser) Program() (localctx IProgramContext) {
 		switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 0, p.GetParserRuleContext()) {
 		case 1:
 			{
-				p.SetState(22)
+				p.SetState(20)
 				p.expression(0)
 			}
 
 		case 2:
 			{
-				p.SetState(23)
+				p.SetState(21)
 				p.AnyToken()
 			}
 
@@ -421,7 +415,7 @@ func (p *RParser) Program() (localctx IProgramContext) {
 			goto errorExit
 		}
 
-		p.SetState(28)
+		p.SetState(26)
 		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
@@ -429,7 +423,7 @@ func (p *RParser) Program() (localctx IProgramContext) {
 
 	}
 	{
-		p.SetState(29)
+		p.SetState(27)
 		p.MatchFast(RParserEOF)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -519,7 +513,7 @@ func (p *RParser) AnyToken() (localctx IAnyTokenContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(31)
+		p.SetState(29)
 		_la = p.GetTokenStream().LA(1)
 
 		if _la <= 0 || _la == RParserEOF {
@@ -801,7 +795,7 @@ func (s *FloatContext) FLOAT() antlr.TerminalNode {
 
 type CallContext struct {
 	ExpressionContext
-	function  ICall_targetContext
+	function  IExpressionContext
 	arguments IArgument_listContext
 }
 
@@ -813,11 +807,11 @@ func NewCallContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *CallConte
 	return p
 }
 
-func (s *CallContext) GetFunction() ICall_targetContext { return s.function }
+func (s *CallContext) GetFunction() IExpressionContext { return s.function }
 
 func (s *CallContext) GetArguments() IArgument_listContext { return s.arguments }
 
-func (s *CallContext) SetFunction(v ICall_targetContext) { s.function = v }
+func (s *CallContext) SetFunction(v IExpressionContext) { s.function = v }
 
 func (s *CallContext) SetArguments(v IArgument_listContext) { s.arguments = v }
 
@@ -825,9 +819,9 @@ func (s *CallContext) GetRuleContext() antlr.RuleContext {
 	return s
 }
 
-func (s *CallContext) Call_target() ICall_targetContext {
+func (s *CallContext) Expression() IExpressionContext {
 	for _, ctx := range s.GetChildren() {
-		if child, ok := ctx.(ICall_targetContext); ok {
+		if child, ok := ctx.(IExpressionContext); ok {
 			return child
 		}
 	}
@@ -1129,6 +1123,54 @@ func (s *Parenthesized_expressionContext) Expression() IExpressionContext {
 	return nil
 }
 
+type Extract_operatorContext struct {
+	ExpressionContext
+	lhs      IExpressionContext
+	operator antlr.Token
+	member   antlr.Token
+}
+
+func NewExtract_operatorContext(parser antlr.Parser, ctx antlr.ParserRuleContext) *Extract_operatorContext {
+	p := &Extract_operatorContext{ExpressionContext: *ctx.(*ExpressionContext)}
+	p.BaseParserRuleContext.ResetForAlternative(RParserRULE_expression)
+	p.parser = parser
+
+	return p
+}
+
+func (s *Extract_operatorContext) GetOperator() antlr.Token { return s.operator }
+
+func (s *Extract_operatorContext) GetMember() antlr.Token { return s.member }
+
+func (s *Extract_operatorContext) SetOperator(v antlr.Token) { s.operator = v }
+
+func (s *Extract_operatorContext) SetMember(v antlr.Token) { s.member = v }
+
+func (s *Extract_operatorContext) GetLhs() IExpressionContext { return s.lhs }
+
+func (s *Extract_operatorContext) SetLhs(v IExpressionContext) { s.lhs = v }
+
+func (s *Extract_operatorContext) GetRuleContext() antlr.RuleContext {
+	return s
+}
+
+func (s *Extract_operatorContext) Expression() IExpressionContext {
+	for _, ctx := range s.GetChildren() {
+		if child, ok := ctx.(IExpressionContext); ok {
+			return child
+		}
+	}
+	return nil
+}
+
+func (s *Extract_operatorContext) ID() antlr.TerminalNode {
+	return s.GetToken(RParserID, 0)
+}
+
+func (s *Extract_operatorContext) STRING() antlr.TerminalNode {
+	return s.GetToken(RParserSTRING, 0)
+}
+
 type TrueContext struct {
 	ExpressionContext
 }
@@ -1368,271 +1410,285 @@ func (p *RParser) expression(_p int) (localctx IExpressionContext) {
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
-	p.SetState(94)
-	p.SyncParser(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 6, p.GetParserRuleContext()) {
-	case 1:
-		localctx = NewUnary_operatorContext(p, localctx)
-		p.SetParserRuleContext(localctx)
-		if _ruleEntry != nil {
-			p.RecycleRuleEntryContext(_ruleEntry)
-			_ruleEntry = nil
-		}
-		_prevctx = localctx
-
-		{
-			p.SetState(34)
-
-			var _lt = p.GetTokenStream().LT(1)
-
-			localctx.(*Unary_operatorContext).operator = _lt
-
-			_la = p.GetTokenStream().LA(1)
-
-			if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&120) != 0) {
-				var _ri = p.GetErrorHandler().RecoverInline(p)
-
-				localctx.(*Unary_operatorContext).operator = _ri
-			} else {
-				p.GetErrorHandler().ReportMatch(p)
-				p.Consume()
-			}
-		}
-		{
-			p.SetState(35)
-
-			var _x = p.expression(29)
-
-			localctx.(*Unary_operatorContext).rhs = _x
-		}
-
-	case 2:
-		localctx = NewFunction_definitionContext(p, localctx)
-		p.SetParserRuleContext(localctx)
-		if _ruleEntry != nil {
-			p.RecycleRuleEntryContext(_ruleEntry)
-			_ruleEntry = nil
-		}
-		_prevctx = localctx
-		{
-			p.SetState(36)
-
-			var _x = p.Function_keyword()
-
-			localctx.(*Function_definitionContext).ld = _x
-		}
-		{
-			p.SetState(37)
-			p.MatchFast(RParserT__30)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(39)
-		_la = p.SyncLA1For(p)
+	p.SetState(89)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
 
-		if _la == RParserID {
+		switch _lookahead {
+		case RParserT__6, RParserT__7, RParserT__8, RParserT__9:
+			localctx = NewUnary_operatorContext(p, localctx)
+			p.SetParserRuleContext(localctx)
+			if _ruleEntry != nil {
+				p.RecycleRuleEntryContext(_ruleEntry)
+				_ruleEntry = nil
+			}
+			_prevctx = localctx
+
 			{
-				p.SetState(38)
-				p.Parameters()
-			}
+				p.SetState(32)
 
-		}
-		{
-			p.SetState(41)
-			p.MatchFast(RParserT__31)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(42)
+				var _lt = p.GetTokenStream().LT(1)
 
-			var _x = p.expression(17)
+				localctx.(*Unary_operatorContext).operator = _lt
 
-			localctx.(*Function_definitionContext).body = _x
-		}
+				_la = p.GetTokenStream().LA(1)
 
-	case 3:
-		localctx = NewCallContext(p, localctx)
-		p.SetParserRuleContext(localctx)
-		if _ruleEntry != nil {
-			p.RecycleRuleEntryContext(_ruleEntry)
-			_ruleEntry = nil
-		}
-		_prevctx = localctx
-		{
-			p.SetState(44)
+				if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&1920) != 0) {
+					var _ri = p.GetErrorHandler().RecoverInline(p)
 
-			var _x = p.Call_target()
-
-			localctx.(*CallContext).function = _x
-		}
-		{
-			p.SetState(45)
-
-			var _x = p.Argument_list()
-
-			localctx.(*CallContext).arguments = _x
-		}
-
-	case 4:
-		localctx = NewParenthesized_expressionContext(p, localctx)
-		p.SetParserRuleContext(localctx)
-		if _ruleEntry != nil {
-			p.RecycleRuleEntryContext(_ruleEntry)
-			_ruleEntry = nil
-		}
-		_prevctx = localctx
-		{
-			p.SetState(47)
-			p.MatchFast(RParserT__30)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(48)
-			p.expression(0)
-		}
-		{
-			p.SetState(49)
-			p.MatchFast(RParserT__31)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case 5:
-		localctx = NewBraced_expressionContext(p, localctx)
-		p.SetParserRuleContext(localctx)
-		if _ruleEntry != nil {
-			p.RecycleRuleEntryContext(_ruleEntry)
-			_ruleEntry = nil
-		}
-		_prevctx = localctx
-		{
-			p.SetState(51)
-			p.MatchFast(RParserT__32)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(56)
-		_la = p.SyncLA1For(p)
-		if p.HasError() {
-			goto errorExit
-		}
-
-		for (int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&1152921487426977790) != 0 {
-			p.SetState(54)
-			p.SyncParser(p)
-			if p.HasError() {
-				goto errorExit
-			}
-
-			switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 3, p.GetParserRuleContext()) {
-			case 1:
-				{
-					p.SetState(52)
-
-					var _x = p.expression(0)
-
-					localctx.(*Braced_expressionContext)._expression = _x
+					localctx.(*Unary_operatorContext).operator = _ri
+				} else {
+					p.GetErrorHandler().ReportMatch(p)
+					p.Consume()
 				}
-				localctx.(*Braced_expressionContext).body = append(localctx.(*Braced_expressionContext).body, localctx.(*Braced_expressionContext)._expression)
+			}
+			{
+				p.SetState(33)
 
-			case 2:
-				{
-					p.SetState(53)
-					p.BlockToken()
-				}
+				var _x = p.expression(26)
 
-			case antlr.ATNInvalidAltNumber:
-				goto errorExit
+				localctx.(*Unary_operatorContext).rhs = _x
 			}
 
-			p.SetState(58)
+		case RParserT__39, RParserT__40:
+			localctx = NewFunction_definitionContext(p, localctx)
+			p.SetParserRuleContext(localctx)
+			if _ruleEntry != nil {
+				p.RecycleRuleEntryContext(_ruleEntry)
+				_ruleEntry = nil
+			}
+			_prevctx = localctx
+			{
+				p.SetState(34)
+
+				var _x = p.Function_keyword()
+
+				localctx.(*Function_definitionContext).ld = _x
+			}
+			{
+				p.SetState(35)
+				p.MatchFast(RParserT__30)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(37)
 			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
 
-		}
-		{
-			p.SetState(59)
-			p.MatchFast(RParserT__33)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
+			if _la == RParserID {
+				{
+					p.SetState(36)
+					p.Parameters()
+				}
 
-	case 6:
-		localctx = NewIf_statementContext(p, localctx)
-		p.SetParserRuleContext(localctx)
-		if _ruleEntry != nil {
-			p.RecycleRuleEntryContext(_ruleEntry)
-			_ruleEntry = nil
-		}
-		_prevctx = localctx
-		{
-			p.SetState(60)
-			p.MatchFast(RParserIF)
+			}
+			{
+				p.SetState(39)
+				p.MatchFast(RParserT__31)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(40)
+
+				var _x = p.expression(16)
+
+				localctx.(*Function_definitionContext).body = _x
+			}
+
+		case RParserT__30:
+			localctx = NewParenthesized_expressionContext(p, localctx)
+			p.SetParserRuleContext(localctx)
+			if _ruleEntry != nil {
+				p.RecycleRuleEntryContext(_ruleEntry)
+				_ruleEntry = nil
+			}
+			_prevctx = localctx
+			{
+				p.SetState(42)
+				p.MatchFast(RParserT__30)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(43)
+				p.expression(0)
+			}
+			{
+				p.SetState(44)
+				p.MatchFast(RParserT__31)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case RParserT__32:
+			localctx = NewBraced_expressionContext(p, localctx)
+			p.SetParserRuleContext(localctx)
+			if _ruleEntry != nil {
+				p.RecycleRuleEntryContext(_ruleEntry)
+				_ruleEntry = nil
+			}
+			_prevctx = localctx
+			{
+				p.SetState(46)
+				p.MatchFast(RParserT__32)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(51)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
-				// Recognition error - abort rule
 				goto errorExit
 			}
-		}
-		{
-			p.SetState(61)
-			p.MatchFast(RParserT__30)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+
+			for (int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&1152921487426977790) != 0 {
+				p.SetState(49)
+				p.SyncParser(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
+				switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 3, p.GetParserRuleContext()) {
+				case 1:
+					{
+						p.SetState(47)
+
+						var _x = p.expression(0)
+
+						localctx.(*Braced_expressionContext)._expression = _x
+					}
+					localctx.(*Braced_expressionContext).body = append(localctx.(*Braced_expressionContext).body, localctx.(*Braced_expressionContext)._expression)
+
+				case 2:
+					{
+						p.SetState(48)
+						p.BlockToken()
+					}
+
+				case antlr.ATNInvalidAltNumber:
+					goto errorExit
+				}
+
+				p.SetState(53)
+				_la = p.SyncLA1For(p)
+				if p.HasError() {
+					goto errorExit
+				}
+
 			}
-		}
-		{
+			{
+				p.SetState(54)
+				p.MatchFast(RParserT__33)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case RParserIF:
+			localctx = NewIf_statementContext(p, localctx)
+			p.SetParserRuleContext(localctx)
+			if _ruleEntry != nil {
+				p.RecycleRuleEntryContext(_ruleEntry)
+				_ruleEntry = nil
+			}
+			_prevctx = localctx
+			{
+				p.SetState(55)
+				p.MatchFast(RParserIF)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(56)
+				p.MatchFast(RParserT__30)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(57)
+
+				var _x = p.expression(0)
+
+				localctx.(*If_statementContext).condition = _x
+			}
+			{
+				p.SetState(58)
+				p.MatchFast(RParserT__31)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(59)
+
+				var _x = p.expression(0)
+
+				localctx.(*If_statementContext).consequence = _x
+			}
 			p.SetState(62)
+			p.SyncParser(p)
 
-			var _x = p.expression(0)
+			if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 5, p.GetParserRuleContext()) == 1 {
+				{
+					p.SetState(60)
+					p.MatchFast(RParserELSE)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				{
+					p.SetState(61)
 
-			localctx.(*If_statementContext).condition = _x
-		}
-		{
-			p.SetState(63)
-			p.MatchFast(RParserT__31)
-			if p.HasError() {
-				// Recognition error - abort rule
+					var _x = p.expression(0)
+
+					localctx.(*If_statementContext).alternative = _x
+				}
+
+			} else if p.HasError() { // JIM
 				goto errorExit
 			}
-		}
-		{
-			p.SetState(64)
 
-			var _x = p.expression(0)
-
-			localctx.(*If_statementContext).consequence = _x
-		}
-		p.SetState(67)
-		p.SyncParser(p)
-
-		if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 5, p.GetParserRuleContext()) == 1 {
+		case RParserFOR:
+			localctx = NewFor_statementContext(p, localctx)
+			p.SetParserRuleContext(localctx)
+			if _ruleEntry != nil {
+				p.RecycleRuleEntryContext(_ruleEntry)
+				_ruleEntry = nil
+			}
+			_prevctx = localctx
+			{
+				p.SetState(64)
+				p.MatchFast(RParserFOR)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
 			{
 				p.SetState(65)
-				p.MatchFast(RParserELSE)
+				p.MatchFast(RParserT__30)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -1641,302 +1697,269 @@ func (p *RParser) expression(_p int) (localctx IExpressionContext) {
 			{
 				p.SetState(66)
 
+				var _x = p.Ident()
+
+				localctx.(*For_statementContext).variable = _x
+			}
+			{
+				p.SetState(67)
+				p.MatchFast(RParserIN)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(68)
+
 				var _x = p.expression(0)
 
-				localctx.(*If_statementContext).alternative = _x
+				localctx.(*For_statementContext).sequence = _x
+			}
+			{
+				p.SetState(69)
+				p.MatchFast(RParserT__31)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(70)
+
+				var _x = p.expression(12)
+
+				localctx.(*For_statementContext).body = _x
 			}
 
-		} else if p.HasError() { // JIM
+		case RParserWHILE:
+			localctx = NewWhile_statementContext(p, localctx)
+			p.SetParserRuleContext(localctx)
+			if _ruleEntry != nil {
+				p.RecycleRuleEntryContext(_ruleEntry)
+				_ruleEntry = nil
+			}
+			_prevctx = localctx
+			{
+				p.SetState(72)
+				p.MatchFast(RParserWHILE)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(73)
+				p.MatchFast(RParserT__30)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(74)
+
+				var _x = p.expression(0)
+
+				localctx.(*While_statementContext).condition = _x
+			}
+			{
+				p.SetState(75)
+				p.MatchFast(RParserT__31)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(76)
+
+				var _x = p.expression(11)
+
+				localctx.(*While_statementContext).body = _x
+			}
+
+		case RParserREPEAT:
+			localctx = NewRepeat_statementContext(p, localctx)
+			p.SetParserRuleContext(localctx)
+			if _ruleEntry != nil {
+				p.RecycleRuleEntryContext(_ruleEntry)
+				_ruleEntry = nil
+			}
+			_prevctx = localctx
+			{
+				p.SetState(78)
+				p.MatchFast(RParserREPEAT)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(79)
+
+				var _x = p.expression(10)
+
+				localctx.(*Repeat_statementContext).body = _x
+			}
+
+		case RParserT__34:
+			localctx = NewBreakContext(p, localctx)
+			p.SetParserRuleContext(localctx)
+			if _ruleEntry != nil {
+				p.RecycleRuleEntryContext(_ruleEntry)
+				_ruleEntry = nil
+			}
+			_prevctx = localctx
+			{
+				p.SetState(80)
+				p.MatchFast(RParserT__34)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case RParserT__35:
+			localctx = NewNextContext(p, localctx)
+			p.SetParserRuleContext(localctx)
+			if _ruleEntry != nil {
+				p.RecycleRuleEntryContext(_ruleEntry)
+				_ruleEntry = nil
+			}
+			_prevctx = localctx
+			{
+				p.SetState(81)
+				p.MatchFast(RParserT__35)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case RParserID:
+			localctx = NewIdentifierContext(p, localctx)
+			p.SetParserRuleContext(localctx)
+			if _ruleEntry != nil {
+				p.RecycleRuleEntryContext(_ruleEntry)
+				_ruleEntry = nil
+			}
+			_prevctx = localctx
+			{
+				p.SetState(82)
+				p.Ident()
+			}
+
+		case RParserINT:
+			localctx = NewIntegerContext(p, localctx)
+			p.SetParserRuleContext(localctx)
+			if _ruleEntry != nil {
+				p.RecycleRuleEntryContext(_ruleEntry)
+				_ruleEntry = nil
+			}
+			_prevctx = localctx
+			{
+				p.SetState(83)
+				p.MatchFast(RParserINT)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case RParserFLOAT:
+			localctx = NewFloatContext(p, localctx)
+			p.SetParserRuleContext(localctx)
+			if _ruleEntry != nil {
+				p.RecycleRuleEntryContext(_ruleEntry)
+				_ruleEntry = nil
+			}
+			_prevctx = localctx
+			{
+				p.SetState(84)
+				p.MatchFast(RParserFLOAT)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case RParserSTRING:
+			localctx = NewStringContext(p, localctx)
+			p.SetParserRuleContext(localctx)
+			if _ruleEntry != nil {
+				p.RecycleRuleEntryContext(_ruleEntry)
+				_ruleEntry = nil
+			}
+			_prevctx = localctx
+			{
+				p.SetState(85)
+				p.MatchFast(RParserSTRING)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case RParserT__36:
+			localctx = NewTrueContext(p, localctx)
+			p.SetParserRuleContext(localctx)
+			if _ruleEntry != nil {
+				p.RecycleRuleEntryContext(_ruleEntry)
+				_ruleEntry = nil
+			}
+			_prevctx = localctx
+			{
+				p.SetState(86)
+				p.MatchFast(RParserT__36)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case RParserT__37:
+			localctx = NewFalseContext(p, localctx)
+			p.SetParserRuleContext(localctx)
+			if _ruleEntry != nil {
+				p.RecycleRuleEntryContext(_ruleEntry)
+				_ruleEntry = nil
+			}
+			_prevctx = localctx
+			{
+				p.SetState(87)
+				p.MatchFast(RParserT__37)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case RParserT__38:
+			localctx = NewNullContext(p, localctx)
+			p.SetParserRuleContext(localctx)
+			if _ruleEntry != nil {
+				p.RecycleRuleEntryContext(_ruleEntry)
+				_ruleEntry = nil
+			}
+			_prevctx = localctx
+			{
+				p.SetState(88)
+				p.MatchFast(RParserT__38)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
 			goto errorExit
 		}
-
-	case 7:
-		localctx = NewFor_statementContext(p, localctx)
-		p.SetParserRuleContext(localctx)
-		if _ruleEntry != nil {
-			p.RecycleRuleEntryContext(_ruleEntry)
-			_ruleEntry = nil
-		}
-		_prevctx = localctx
-		{
-			p.SetState(69)
-			p.MatchFast(RParserFOR)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(70)
-			p.MatchFast(RParserT__30)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(71)
-
-			var _x = p.Ident()
-
-			localctx.(*For_statementContext).variable = _x
-		}
-		{
-			p.SetState(72)
-			p.MatchFast(RParserIN)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(73)
-
-			var _x = p.expression(0)
-
-			localctx.(*For_statementContext).sequence = _x
-		}
-		{
-			p.SetState(74)
-			p.MatchFast(RParserT__31)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(75)
-
-			var _x = p.expression(12)
-
-			localctx.(*For_statementContext).body = _x
-		}
-
-	case 8:
-		localctx = NewWhile_statementContext(p, localctx)
-		p.SetParserRuleContext(localctx)
-		if _ruleEntry != nil {
-			p.RecycleRuleEntryContext(_ruleEntry)
-			_ruleEntry = nil
-		}
-		_prevctx = localctx
-		{
-			p.SetState(77)
-			p.MatchFast(RParserWHILE)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(78)
-			p.MatchFast(RParserT__30)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(79)
-
-			var _x = p.expression(0)
-
-			localctx.(*While_statementContext).condition = _x
-		}
-		{
-			p.SetState(80)
-			p.MatchFast(RParserT__31)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(81)
-
-			var _x = p.expression(11)
-
-			localctx.(*While_statementContext).body = _x
-		}
-
-	case 9:
-		localctx = NewRepeat_statementContext(p, localctx)
-		p.SetParserRuleContext(localctx)
-		if _ruleEntry != nil {
-			p.RecycleRuleEntryContext(_ruleEntry)
-			_ruleEntry = nil
-		}
-		_prevctx = localctx
-		{
-			p.SetState(83)
-			p.MatchFast(RParserREPEAT)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(84)
-
-			var _x = p.expression(10)
-
-			localctx.(*Repeat_statementContext).body = _x
-		}
-
-	case 10:
-		localctx = NewBreakContext(p, localctx)
-		p.SetParserRuleContext(localctx)
-		if _ruleEntry != nil {
-			p.RecycleRuleEntryContext(_ruleEntry)
-			_ruleEntry = nil
-		}
-		_prevctx = localctx
-		{
-			p.SetState(85)
-			p.MatchFast(RParserT__34)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case 11:
-		localctx = NewNextContext(p, localctx)
-		p.SetParserRuleContext(localctx)
-		if _ruleEntry != nil {
-			p.RecycleRuleEntryContext(_ruleEntry)
-			_ruleEntry = nil
-		}
-		_prevctx = localctx
-		{
-			p.SetState(86)
-			p.MatchFast(RParserT__35)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case 12:
-		localctx = NewIdentifierContext(p, localctx)
-		p.SetParserRuleContext(localctx)
-		if _ruleEntry != nil {
-			p.RecycleRuleEntryContext(_ruleEntry)
-			_ruleEntry = nil
-		}
-		_prevctx = localctx
-		{
-			p.SetState(87)
-			p.Ident()
-		}
-
-	case 13:
-		localctx = NewIntegerContext(p, localctx)
-		p.SetParserRuleContext(localctx)
-		if _ruleEntry != nil {
-			p.RecycleRuleEntryContext(_ruleEntry)
-			_ruleEntry = nil
-		}
-		_prevctx = localctx
-		{
-			p.SetState(88)
-			p.MatchFast(RParserINT)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case 14:
-		localctx = NewFloatContext(p, localctx)
-		p.SetParserRuleContext(localctx)
-		if _ruleEntry != nil {
-			p.RecycleRuleEntryContext(_ruleEntry)
-			_ruleEntry = nil
-		}
-		_prevctx = localctx
-		{
-			p.SetState(89)
-			p.MatchFast(RParserFLOAT)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case 15:
-		localctx = NewStringContext(p, localctx)
-		p.SetParserRuleContext(localctx)
-		if _ruleEntry != nil {
-			p.RecycleRuleEntryContext(_ruleEntry)
-			_ruleEntry = nil
-		}
-		_prevctx = localctx
-		{
-			p.SetState(90)
-			p.MatchFast(RParserSTRING)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case 16:
-		localctx = NewTrueContext(p, localctx)
-		p.SetParserRuleContext(localctx)
-		if _ruleEntry != nil {
-			p.RecycleRuleEntryContext(_ruleEntry)
-			_ruleEntry = nil
-		}
-		_prevctx = localctx
-		{
-			p.SetState(91)
-			p.MatchFast(RParserT__36)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case 17:
-		localctx = NewFalseContext(p, localctx)
-		p.SetParserRuleContext(localctx)
-		if _ruleEntry != nil {
-			p.RecycleRuleEntryContext(_ruleEntry)
-			_ruleEntry = nil
-		}
-		_prevctx = localctx
-		{
-			p.SetState(92)
-			p.MatchFast(RParserT__37)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case 18:
-		localctx = NewNullContext(p, localctx)
-		p.SetParserRuleContext(localctx)
-		if _ruleEntry != nil {
-			p.RecycleRuleEntryContext(_ruleEntry)
-			_ruleEntry = nil
-		}
-		_prevctx = localctx
-		{
-			p.SetState(93)
-			p.MatchFast(RParserT__38)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case antlr.ATNInvalidAltNumber:
-		goto errorExit
 	}
+
 	p.GetParserRuleContext().SetStop(p.GetTokenStream().LT(-1))
-	p.SetState(137)
+	p.SetState(131)
 	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
@@ -1951,7 +1974,7 @@ func (p *RParser) expression(_p int) (localctx IExpressionContext) {
 				p.TriggerExitRuleEvent()
 			}
 			_prevctx = localctx
-			p.SetState(135)
+			p.SetState(129)
 			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
@@ -1965,16 +1988,16 @@ func (p *RParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Binary_operatorContext).lhs = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, RParserRULE_expression)
-				p.SetState(96)
+				p.SetState(91)
 
-				if !(p.Precpred(p.GetParserRuleContext(), 31)) {
-					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 31)", ""))
+				if !(p.Precpred(p.GetParserRuleContext(), 28)) {
+					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 28)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(97)
+					p.SetState(92)
 
-					var _m = p.MatchFast(RParserT__0)
+					var _m = p.MatchFast(RParserT__4)
 
 					localctx.(*Binary_operatorContext).operator = _m
 					if p.HasError() {
@@ -1983,9 +2006,9 @@ func (p *RParser) expression(_p int) (localctx IExpressionContext) {
 					}
 				}
 				{
-					p.SetState(98)
+					p.SetState(93)
 
-					var _x = p.expression(31)
+					var _x = p.expression(28)
 
 					localctx.(*Binary_operatorContext).rhs = _x
 				}
@@ -1997,16 +2020,16 @@ func (p *RParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Binary_operatorContext).lhs = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, RParserRULE_expression)
-				p.SetState(99)
+				p.SetState(94)
 
-				if !(p.Precpred(p.GetParserRuleContext(), 30)) {
-					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 30)", ""))
+				if !(p.Precpred(p.GetParserRuleContext(), 27)) {
+					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 27)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(100)
+					p.SetState(95)
 
-					var _m = p.MatchFast(RParserT__1)
+					var _m = p.MatchFast(RParserT__5)
 
 					localctx.(*Binary_operatorContext).operator = _m
 					if p.HasError() {
@@ -2015,9 +2038,9 @@ func (p *RParser) expression(_p int) (localctx IExpressionContext) {
 					}
 				}
 				{
-					p.SetState(101)
+					p.SetState(96)
 
-					var _x = p.expression(30)
+					var _x = p.expression(27)
 
 					localctx.(*Binary_operatorContext).rhs = _x
 				}
@@ -2029,14 +2052,14 @@ func (p *RParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Binary_operatorContext).lhs = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, RParserRULE_expression)
-				p.SetState(102)
+				p.SetState(97)
 
-				if !(p.Precpred(p.GetParserRuleContext(), 28)) {
-					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 28)", ""))
+				if !(p.Precpred(p.GetParserRuleContext(), 25)) {
+					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 25)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(103)
+					p.SetState(98)
 
 					var _lt = p.GetTokenStream().LT(1)
 
@@ -2044,7 +2067,7 @@ func (p *RParser) expression(_p int) (localctx IExpressionContext) {
 
 					_la = p.GetTokenStream().LA(1)
 
-					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&896) != 0) {
+					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&14336) != 0) {
 						var _ri = p.GetErrorHandler().RecoverInline(p)
 
 						localctx.(*Binary_operatorContext).operator = _ri
@@ -2054,9 +2077,9 @@ func (p *RParser) expression(_p int) (localctx IExpressionContext) {
 					}
 				}
 				{
-					p.SetState(104)
+					p.SetState(99)
 
-					var _x = p.expression(29)
+					var _x = p.expression(26)
 
 					localctx.(*Binary_operatorContext).rhs = _x
 				}
@@ -2068,14 +2091,14 @@ func (p *RParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Binary_operatorContext).lhs = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, RParserRULE_expression)
-				p.SetState(105)
+				p.SetState(100)
 
-				if !(p.Precpred(p.GetParserRuleContext(), 27)) {
-					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 27)", ""))
+				if !(p.Precpred(p.GetParserRuleContext(), 24)) {
+					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 24)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(106)
+					p.SetState(101)
 
 					var _lt = p.GetTokenStream().LT(1)
 
@@ -2083,7 +2106,7 @@ func (p *RParser) expression(_p int) (localctx IExpressionContext) {
 
 					_la = p.GetTokenStream().LA(1)
 
-					if !(_la == RParserT__4 || _la == RParserT__5) {
+					if !(_la == RParserT__8 || _la == RParserT__9) {
 						var _ri = p.GetErrorHandler().RecoverInline(p)
 
 						localctx.(*Binary_operatorContext).operator = _ri
@@ -2093,9 +2116,9 @@ func (p *RParser) expression(_p int) (localctx IExpressionContext) {
 					}
 				}
 				{
-					p.SetState(107)
+					p.SetState(102)
 
-					var _x = p.expression(28)
+					var _x = p.expression(25)
 
 					localctx.(*Binary_operatorContext).rhs = _x
 				}
@@ -2107,14 +2130,14 @@ func (p *RParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Binary_operatorContext).lhs = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, RParserRULE_expression)
-				p.SetState(108)
+				p.SetState(103)
 
-				if !(p.Precpred(p.GetParserRuleContext(), 26)) {
-					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 26)", ""))
+				if !(p.Precpred(p.GetParserRuleContext(), 23)) {
+					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 23)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(109)
+					p.SetState(104)
 
 					var _lt = p.GetTokenStream().LT(1)
 
@@ -2122,7 +2145,7 @@ func (p *RParser) expression(_p int) (localctx IExpressionContext) {
 
 					_la = p.GetTokenStream().LA(1)
 
-					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&64512) != 0) {
+					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&1032192) != 0) {
 						var _ri = p.GetErrorHandler().RecoverInline(p)
 
 						localctx.(*Binary_operatorContext).operator = _ri
@@ -2132,9 +2155,9 @@ func (p *RParser) expression(_p int) (localctx IExpressionContext) {
 					}
 				}
 				{
-					p.SetState(110)
+					p.SetState(105)
 
-					var _x = p.expression(27)
+					var _x = p.expression(24)
 
 					localctx.(*Binary_operatorContext).rhs = _x
 				}
@@ -2146,14 +2169,14 @@ func (p *RParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Binary_operatorContext).lhs = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, RParserRULE_expression)
-				p.SetState(111)
+				p.SetState(106)
 
-				if !(p.Precpred(p.GetParserRuleContext(), 25)) {
-					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 25)", ""))
+				if !(p.Precpred(p.GetParserRuleContext(), 22)) {
+					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 22)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(112)
+					p.SetState(107)
 
 					var _lt = p.GetTokenStream().LT(1)
 
@@ -2161,7 +2184,7 @@ func (p *RParser) expression(_p int) (localctx IExpressionContext) {
 
 					_la = p.GetTokenStream().LA(1)
 
-					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&983040) != 0) {
+					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&15728640) != 0) {
 						var _ri = p.GetErrorHandler().RecoverInline(p)
 
 						localctx.(*Binary_operatorContext).operator = _ri
@@ -2171,9 +2194,9 @@ func (p *RParser) expression(_p int) (localctx IExpressionContext) {
 					}
 				}
 				{
-					p.SetState(113)
+					p.SetState(108)
 
-					var _x = p.expression(26)
+					var _x = p.expression(23)
 
 					localctx.(*Binary_operatorContext).rhs = _x
 				}
@@ -2185,34 +2208,27 @@ func (p *RParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Binary_operatorContext).lhs = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, RParserRULE_expression)
-				p.SetState(114)
+				p.SetState(109)
 
-				if !(p.Precpred(p.GetParserRuleContext(), 24)) {
-					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 24)", ""))
+				if !(p.Precpred(p.GetParserRuleContext(), 21)) {
+					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 21)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(115)
+					p.SetState(110)
 
-					var _lt = p.GetTokenStream().LT(1)
+					var _m = p.MatchFast(RParserT__23)
 
-					localctx.(*Binary_operatorContext).operator = _lt
-
-					_la = p.GetTokenStream().LA(1)
-
-					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&32505856) != 0) {
-						var _ri = p.GetErrorHandler().RecoverInline(p)
-
-						localctx.(*Binary_operatorContext).operator = _ri
-					} else {
-						p.GetErrorHandler().ReportMatch(p)
-						p.Consume()
+					localctx.(*Binary_operatorContext).operator = _m
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
 					}
 				}
 				{
-					p.SetState(116)
+					p.SetState(111)
 
-					var _x = p.expression(25)
+					var _x = p.expression(22)
 
 					localctx.(*Binary_operatorContext).rhs = _x
 				}
@@ -2224,34 +2240,27 @@ func (p *RParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Binary_operatorContext).lhs = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, RParserRULE_expression)
-				p.SetState(117)
+				p.SetState(112)
 
-				if !(p.Precpred(p.GetParserRuleContext(), 23)) {
-					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 23)", ""))
+				if !(p.Precpred(p.GetParserRuleContext(), 20)) {
+					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 20)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(118)
+					p.SetState(113)
 
-					var _lt = p.GetTokenStream().LT(1)
+					var _m = p.MatchFast(RParserT__7)
 
-					localctx.(*Binary_operatorContext).operator = _lt
-
-					_la = p.GetTokenStream().LA(1)
-
-					if !(_la == RParserT__24 || _la == RParserT__25) {
-						var _ri = p.GetErrorHandler().RecoverInline(p)
-
-						localctx.(*Binary_operatorContext).operator = _ri
-					} else {
-						p.GetErrorHandler().ReportMatch(p)
-						p.Consume()
+					localctx.(*Binary_operatorContext).operator = _m
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
 					}
 				}
 				{
-					p.SetState(119)
+					p.SetState(114)
 
-					var _x = p.expression(24)
+					var _x = p.expression(21)
 
 					localctx.(*Binary_operatorContext).rhs = _x
 				}
@@ -2263,34 +2272,27 @@ func (p *RParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Binary_operatorContext).lhs = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, RParserRULE_expression)
-				p.SetState(120)
+				p.SetState(115)
 
-				if !(p.Precpred(p.GetParserRuleContext(), 22)) {
-					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 22)", ""))
+				if !(p.Precpred(p.GetParserRuleContext(), 19)) {
+					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 19)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(121)
+					p.SetState(116)
 
-					var _lt = p.GetTokenStream().LT(1)
+					var _m = p.MatchFast(RParserT__24)
 
-					localctx.(*Binary_operatorContext).operator = _lt
-
-					_la = p.GetTokenStream().LA(1)
-
-					if !(_la == RParserT__26 || _la == RParserT__27) {
-						var _ri = p.GetErrorHandler().RecoverInline(p)
-
-						localctx.(*Binary_operatorContext).operator = _ri
-					} else {
-						p.GetErrorHandler().ReportMatch(p)
-						p.Consume()
+					localctx.(*Binary_operatorContext).operator = _m
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
 					}
 				}
 				{
-					p.SetState(122)
+					p.SetState(117)
 
-					var _x = p.expression(23)
+					var _x = p.expression(20)
 
 					localctx.(*Binary_operatorContext).rhs = _x
 				}
@@ -2302,16 +2304,16 @@ func (p *RParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Binary_operatorContext).lhs = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, RParserRULE_expression)
-				p.SetState(123)
+				p.SetState(118)
 
-				if !(p.Precpred(p.GetParserRuleContext(), 21)) {
-					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 21)", ""))
+				if !(p.Precpred(p.GetParserRuleContext(), 18)) {
+					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 18)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(124)
+					p.SetState(119)
 
-					var _m = p.MatchFast(RParserT__28)
+					var _m = p.MatchFast(RParserUSER_OP)
 
 					localctx.(*Binary_operatorContext).operator = _m
 					if p.HasError() {
@@ -2320,9 +2322,9 @@ func (p *RParser) expression(_p int) (localctx IExpressionContext) {
 					}
 				}
 				{
-					p.SetState(125)
+					p.SetState(120)
 
-					var _x = p.expression(22)
+					var _x = p.expression(19)
 
 					localctx.(*Binary_operatorContext).rhs = _x
 				}
@@ -2334,93 +2336,107 @@ func (p *RParser) expression(_p int) (localctx IExpressionContext) {
 				localctx.(*Binary_operatorContext).lhs = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, RParserRULE_expression)
-				p.SetState(126)
+				p.SetState(121)
 
-				if !(p.Precpred(p.GetParserRuleContext(), 20)) {
-					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 20)", ""))
+				if !(p.Precpred(p.GetParserRuleContext(), 17)) {
+					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 17)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(127)
+					p.SetState(122)
 
-					var _m = p.MatchFast(RParserT__3)
+					var _lt = p.GetTokenStream().LT(1)
 
-					localctx.(*Binary_operatorContext).operator = _m
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
+					localctx.(*Binary_operatorContext).operator = _lt
+
+					_la = p.GetTokenStream().LA(1)
+
+					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&2080374784) != 0) {
+						var _ri = p.GetErrorHandler().RecoverInline(p)
+
+						localctx.(*Binary_operatorContext).operator = _ri
+					} else {
+						p.GetErrorHandler().ReportMatch(p)
+						p.Consume()
 					}
 				}
 				{
-					p.SetState(128)
+					p.SetState(123)
 
-					var _x = p.expression(21)
+					var _x = p.expression(17)
 
 					localctx.(*Binary_operatorContext).rhs = _x
 				}
 
 			case 12:
-				localctx = func() *Binary_operatorContext {
-					return NewBinary_operatorContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *Extract_operatorContext {
+					return NewExtract_operatorContext(p, NewExpressionContext(p, _parentctx, _parentState))
 				}()
-				localctx.(*Binary_operatorContext).lhs = _prevctx
+				localctx.(*Extract_operatorContext).lhs = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, RParserRULE_expression)
-				p.SetState(129)
+				p.SetState(124)
 
-				if !(p.Precpred(p.GetParserRuleContext(), 19)) {
-					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 19)", ""))
+				if !(p.Precpred(p.GetParserRuleContext(), 30)) {
+					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 30)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(130)
+					p.SetState(125)
 
-					var _m = p.MatchFast(RParserT__29)
+					var _lt = p.GetTokenStream().LT(1)
 
-					localctx.(*Binary_operatorContext).operator = _m
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
+					localctx.(*Extract_operatorContext).operator = _lt
+
+					_la = p.GetTokenStream().LA(1)
+
+					if !((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&30) != 0) {
+						var _ri = p.GetErrorHandler().RecoverInline(p)
+
+						localctx.(*Extract_operatorContext).operator = _ri
+					} else {
+						p.GetErrorHandler().ReportMatch(p)
+						p.Consume()
 					}
 				}
 				{
-					p.SetState(131)
+					p.SetState(126)
 
-					var _x = p.expression(20)
+					var _lt = p.GetTokenStream().LT(1)
 
-					localctx.(*Binary_operatorContext).rhs = _x
+					localctx.(*Extract_operatorContext).member = _lt
+
+					_la = p.GetTokenStream().LA(1)
+
+					if !(_la == RParserSTRING || _la == RParserID) {
+						var _ri = p.GetErrorHandler().RecoverInline(p)
+
+						localctx.(*Extract_operatorContext).member = _ri
+					} else {
+						p.GetErrorHandler().ReportMatch(p)
+						p.Consume()
+					}
 				}
 
 			case 13:
-				localctx = func() *Binary_operatorContext {
-					return NewBinary_operatorContext(p, NewExpressionContext(p, _parentctx, _parentState))
+				localctx = func() *CallContext {
+					return NewCallContext(p, NewExpressionContext(p, _parentctx, _parentState))
 				}()
-				localctx.(*Binary_operatorContext).lhs = _prevctx
+				localctx.(*CallContext).function = _prevctx
 
 				p.PushNewRecursionContext(localctx, _startState, RParserRULE_expression)
-				p.SetState(132)
+				p.SetState(127)
 
-				if !(p.Precpred(p.GetParserRuleContext(), 18)) {
-					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 18)", ""))
+				if !(p.Precpred(p.GetParserRuleContext(), 29)) {
+					p.SetError(antlr.NewFailedPredicateException(p, "p.Precpred(p.GetParserRuleContext(), 29)", ""))
 					goto errorExit
 				}
 				{
-					p.SetState(133)
+					p.SetState(128)
 
-					var _m = p.MatchFast(RParserUSER_OP)
+					var _x = p.Argument_list()
 
-					localctx.(*Binary_operatorContext).operator = _m
-					if p.HasError() {
-						// Recognition error - abort rule
-						goto errorExit
-					}
-				}
-				{
-					p.SetState(134)
-
-					var _x = p.expression(19)
-
-					localctx.(*Binary_operatorContext).rhs = _x
+					localctx.(*CallContext).arguments = _x
 				}
 
 			case antlr.ATNInvalidAltNumber:
@@ -2428,7 +2444,7 @@ func (p *RParser) expression(_p int) (localctx IExpressionContext) {
 			}
 
 		}
-		p.SetState(139)
+		p.SetState(133)
 		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
@@ -2521,7 +2537,7 @@ func (p *RParser) BlockToken() (localctx IBlockTokenContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(140)
+		p.SetState(134)
 		_la = p.GetTokenStream().LA(1)
 
 		if _la <= 0 || _la == RParserEOF || _la == RParserT__33 {
@@ -2605,7 +2621,7 @@ func (p *RParser) Function_keyword() (localctx IFunction_keywordContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(142)
+		p.SetState(136)
 		_la = p.GetTokenStream().LA(1)
 
 		if !(_la == RParserT__39 || _la == RParserT__40) {
@@ -2613,143 +2629,6 @@ func (p *RParser) Function_keyword() (localctx IFunction_keywordContext) {
 		} else {
 			p.GetErrorHandler().ReportMatch(p)
 			p.Consume()
-		}
-	}
-
-errorExit:
-	if p.HasError() {
-		v := p.GetError()
-		localctx.SetException(v)
-		p.GetErrorHandler().ReportError(p, v)
-		p.GetErrorHandler().Recover(p, v)
-		p.SetError(nil)
-	}
-	p.ExitRule()
-	return localctx
-	goto errorExit // Trick to prevent compiler error if the label is not used
-}
-
-// ICall_targetContext is an interface to support dynamic dispatch.
-type ICall_targetContext interface {
-	antlr.ParserRuleContext
-
-	// GetParser returns the parser.
-	GetParser() antlr.Parser
-
-	// Getter signatures
-	Ident() IIdentContext
-	Expression() IExpressionContext
-
-	// IsCall_targetContext differentiates from other interfaces.
-	IsCall_targetContext()
-}
-
-type Call_targetContext struct {
-	antlr.BaseParserRuleContext
-	parser antlr.Parser
-}
-
-func NewEmptyCall_targetContext() *Call_targetContext {
-	var p = new(Call_targetContext)
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = RParserRULE_call_target
-	return p
-}
-
-func InitEmptyCall_targetContext(p *Call_targetContext) {
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, nil, -1)
-	p.RuleIndex = RParserRULE_call_target
-}
-
-func (*Call_targetContext) IsCall_targetContext() {}
-
-func NewCall_targetContext(parser antlr.Parser, parent antlr.ParserRuleContext, invokingState int) *Call_targetContext {
-	var p = new(Call_targetContext)
-
-	antlr.InitBaseParserRuleContext(&p.BaseParserRuleContext, parent, invokingState)
-
-	p.parser = parser
-	p.RuleIndex = RParserRULE_call_target
-
-	return p
-}
-
-func (s *Call_targetContext) GetParser() antlr.Parser { return s.parser }
-
-func (s *Call_targetContext) Ident() IIdentContext {
-	for _, ctx := range s.GetChildren() {
-		if child, ok := ctx.(IIdentContext); ok {
-			return child
-		}
-	}
-	return nil
-}
-
-func (s *Call_targetContext) Expression() IExpressionContext {
-	for _, ctx := range s.GetChildren() {
-		if child, ok := ctx.(IExpressionContext); ok {
-			return child
-		}
-	}
-	return nil
-}
-
-func (s *Call_targetContext) GetRuleContext() antlr.RuleContext {
-	return s
-}
-
-func (s *Call_targetContext) ToStringTree(ruleNames []string, recog antlr.Recognizer) string {
-	return antlr.TreesStringTree(s, ruleNames, recog)
-}
-
-func (p *RParser) Call_target() (localctx ICall_targetContext) {
-	this := p
-	_ = this
-
-	localctx = NewCall_targetContext(p, p.GetParserRuleContext(), p.GetState())
-
-	p.EnterRule(localctx, 10, RParserRULE_call_target)
-	p.SetState(149)
-	{
-		_lookahead := p.SyncLA1For(p)
-		if p.HasError() {
-			goto errorExit
-		}
-
-		switch _lookahead {
-		case RParserID:
-			p.EnterOuterAlt(localctx, 1)
-			{
-				p.SetState(144)
-				p.Ident()
-			}
-
-		case RParserT__30:
-			p.EnterOuterAlt(localctx, 2)
-			{
-				p.SetState(145)
-				p.MatchFast(RParserT__30)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
-			}
-			{
-				p.SetState(146)
-				p.expression(0)
-			}
-			{
-				p.SetState(147)
-				p.MatchFast(RParserT__31)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
-			}
-
-		default:
-			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-			goto errorExit
 		}
 	}
 
@@ -2861,30 +2740,30 @@ func (p *RParser) Argument_list() (localctx IArgument_listContext) {
 
 	localctx = NewArgument_listContext(p, p.GetParserRuleContext(), p.GetState())
 
-	p.EnterRule(localctx, 12, RParserRULE_argument_list)
+	p.EnterRule(localctx, 10, RParserRULE_argument_list)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(151)
+		p.SetState(138)
 		p.MatchFast(RParserT__30)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
-	p.SetState(160)
+	p.SetState(147)
 	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
 
-	if (int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&34291545024757880) != 0 {
+	if (int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&34291545024759680) != 0 {
 		{
-			p.SetState(152)
+			p.SetState(139)
 			p.Argument()
 		}
-		p.SetState(157)
+		p.SetState(144)
 		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
@@ -2892,7 +2771,7 @@ func (p *RParser) Argument_list() (localctx IArgument_listContext) {
 
 		for _la == RParserT__41 {
 			{
-				p.SetState(153)
+				p.SetState(140)
 				p.MatchFast(RParserT__41)
 				if p.HasError() {
 					// Recognition error - abort rule
@@ -2900,11 +2779,11 @@ func (p *RParser) Argument_list() (localctx IArgument_listContext) {
 				}
 			}
 			{
-				p.SetState(154)
+				p.SetState(141)
 				p.Argument()
 			}
 
-			p.SetState(159)
+			p.SetState(146)
 			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
@@ -2914,7 +2793,7 @@ func (p *RParser) Argument_list() (localctx IArgument_listContext) {
 
 	}
 	{
-		p.SetState(162)
+		p.SetState(149)
 		p.MatchFast(RParserT__31)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -2950,6 +2829,8 @@ type IArgumentContext interface {
 
 	// Getter signatures
 	Expression() IExpressionContext
+	ID() antlr.TerminalNode
+	STRING() antlr.TerminalNode
 
 	// IsArgumentContext differentiates from other interfaces.
 	IsArgumentContext()
@@ -3001,6 +2882,14 @@ func (s *ArgumentContext) Expression() IExpressionContext {
 	return nil
 }
 
+func (s *ArgumentContext) ID() antlr.TerminalNode {
+	return s.GetToken(RParserID, 0)
+}
+
+func (s *ArgumentContext) STRING() antlr.TerminalNode {
+	return s.GetToken(RParserSTRING, 0)
+}
+
 func (s *ArgumentContext) GetRuleContext() antlr.RuleContext {
 	return s
 }
@@ -3015,10 +2904,39 @@ func (p *RParser) Argument() (localctx IArgumentContext) {
 
 	localctx = NewArgumentContext(p, p.GetParserRuleContext(), p.GetState())
 
-	p.EnterRule(localctx, 14, RParserRULE_argument)
+	p.EnterRule(localctx, 12, RParserRULE_argument)
+	var _la int
+
 	p.EnterOuterAlt(localctx, 1)
+	p.SetState(153)
+	p.SyncParser(p)
+
+	if p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 11, p.GetParserRuleContext()) == 1 {
+		{
+			p.SetState(151)
+			_la = p.GetTokenStream().LA(1)
+
+			if !(_la == RParserSTRING || _la == RParserID) {
+				p.GetErrorHandler().RecoverInline(p)
+			} else {
+				p.GetErrorHandler().ReportMatch(p)
+				p.Consume()
+			}
+		}
+		{
+			p.SetState(152)
+			p.MatchFast(RParserT__29)
+			if p.HasError() {
+				// Recognition error - abort rule
+				goto errorExit
+			}
+		}
+
+	} else if p.HasError() { // JIM
+		goto errorExit
+	}
 	{
-		p.SetState(164)
+		p.SetState(155)
 
 		var _x = p.expression(0)
 
@@ -3133,15 +3051,15 @@ func (p *RParser) Parameters() (localctx IParametersContext) {
 
 	localctx = NewParametersContext(p, p.GetParserRuleContext(), p.GetState())
 
-	p.EnterRule(localctx, 16, RParserRULE_parameters)
+	p.EnterRule(localctx, 14, RParserRULE_parameters)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(166)
+		p.SetState(157)
 		p.Parameter()
 	}
-	p.SetState(171)
+	p.SetState(162)
 	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
@@ -3149,7 +3067,7 @@ func (p *RParser) Parameters() (localctx IParametersContext) {
 
 	for _la == RParserT__41 {
 		{
-			p.SetState(167)
+			p.SetState(158)
 			p.MatchFast(RParserT__41)
 			if p.HasError() {
 				// Recognition error - abort rule
@@ -3157,11 +3075,11 @@ func (p *RParser) Parameters() (localctx IParametersContext) {
 			}
 		}
 		{
-			p.SetState(168)
+			p.SetState(159)
 			p.Parameter()
 		}
 
-		p.SetState(173)
+		p.SetState(164)
 		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
@@ -3272,34 +3190,34 @@ func (p *RParser) Parameter() (localctx IParameterContext) {
 
 	localctx = NewParameterContext(p, p.GetParserRuleContext(), p.GetState())
 
-	p.EnterRule(localctx, 18, RParserRULE_parameter)
+	p.EnterRule(localctx, 16, RParserRULE_parameter)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(174)
+		p.SetState(165)
 
 		var _x = p.Ident()
 
 		localctx.(*ParameterContext).name = _x
 	}
-	p.SetState(177)
+	p.SetState(168)
 	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
 
-	if _la == RParserT__23 {
+	if _la == RParserT__29 {
 		{
-			p.SetState(175)
-			p.MatchFast(RParserT__23)
+			p.SetState(166)
+			p.MatchFast(RParserT__29)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		{
-			p.SetState(176)
+			p.SetState(167)
 			p.expression(0)
 		}
 
@@ -3382,10 +3300,10 @@ func (p *RParser) Ident() (localctx IIdentContext) {
 
 	localctx = NewIdentContext(p, p.GetParserRuleContext(), p.GetState())
 
-	p.EnterRule(localctx, 20, RParserRULE_ident)
+	p.EnterRule(localctx, 18, RParserRULE_ident)
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(179)
+		p.SetState(170)
 		p.MatchFast(RParserID)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -3426,43 +3344,43 @@ func (p *RParser) Expression_Sempred(localctx antlr.RuleContext, predIndex int) 
 
 	switch predIndex {
 	case 0:
-		return p.Precpred(p.GetParserRuleContext(), 31)
-
-	case 1:
-		return p.Precpred(p.GetParserRuleContext(), 30)
-
-	case 2:
 		return p.Precpred(p.GetParserRuleContext(), 28)
 
-	case 3:
+	case 1:
 		return p.Precpred(p.GetParserRuleContext(), 27)
 
-	case 4:
-		return p.Precpred(p.GetParserRuleContext(), 26)
-
-	case 5:
+	case 2:
 		return p.Precpred(p.GetParserRuleContext(), 25)
 
-	case 6:
+	case 3:
 		return p.Precpred(p.GetParserRuleContext(), 24)
 
-	case 7:
+	case 4:
 		return p.Precpred(p.GetParserRuleContext(), 23)
 
-	case 8:
+	case 5:
 		return p.Precpred(p.GetParserRuleContext(), 22)
 
-	case 9:
+	case 6:
 		return p.Precpred(p.GetParserRuleContext(), 21)
 
-	case 10:
+	case 7:
 		return p.Precpred(p.GetParserRuleContext(), 20)
 
-	case 11:
+	case 8:
 		return p.Precpred(p.GetParserRuleContext(), 19)
 
-	case 12:
+	case 9:
 		return p.Precpred(p.GetParserRuleContext(), 18)
+
+	case 10:
+		return p.Precpred(p.GetParserRuleContext(), 17)
+
+	case 11:
+		return p.Precpred(p.GetParserRuleContext(), 30)
+
+	case 12:
+		return p.Precpred(p.GetParserRuleContext(), 29)
 
 	default:
 		panic("No predicate with index: " + fmt.Sprint(predIndex))

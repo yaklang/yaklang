@@ -29,7 +29,7 @@ func (v *rVisitor) visitRoot() {
 }
 
 func (v *rVisitor) visitStmt(n *antlr4ast.Node) {
-	if n == nil || v.IsStop() {
+	if n == nil || v.IsStop() || v.IsBlockFinish() {
 		return
 	}
 	antlr4ast.WithRange(v.FunctionBuilder, n, func() {
@@ -58,7 +58,7 @@ func (v *rVisitor) visitBody(n *antlr4ast.Node) {
 }
 
 func (v *rVisitor) eval(n *antlr4ast.Node) ssa.Value {
-	if n == nil || v.IsStop() {
+	if n == nil || v.IsStop() || v.IsBlockFinish() {
 		return v.EmitConstInstNil()
 	}
 	typ := n.Type(v.lang)
@@ -132,12 +132,21 @@ func (v *rVisitor) eval(n *antlr4ast.Node) ssa.Value {
 			return v.eval(val)
 		}
 	case "extract_operator":
-		// Member access: object$name or object@name.
+		// x$name uses the literal name, not the variable named name.
 		obj := v.eval(v.field(n, "lhs"))
-		key := v.eval(v.field(n, "rhs"))
-		if obj != nil && key != nil {
-			return v.ReadMemberCallValue(obj, key)
+		key := unquoteRString(v.text(v.field(n, "member")))
+		if obj == nil || v.IsBlockFinish() {
+			return v.EmitConstInstNil()
 		}
+		if current := v.ReadMemberCallValueByName(obj, key); current != nil {
+			return current
+		}
+		// R extraction is a dynamic operation, not a requirement that every
+		// caller supply a record containing all fields accessed by the callee.
+		if obj.IsParameter() || obj.GetType().GetTypeKind() == ssa.NullTypeKind {
+			return antlr4ast.Call(v.FunctionBuilder, v.text(v.field(n, "operator")), []ssa.Value{obj, v.EmitConstInst(key)})
+		}
+		return v.ReadMemberCallValue(obj, v.EmitConstInst(key))
 	}
 	// Fall back to the first meaningful named child so wrappers do not hide
 	// an expression.
@@ -264,7 +273,19 @@ func (v *rVisitor) evalBinary(n *antlr4ast.Node) ssa.Value {
 		return val
 	}
 	lhs := v.eval(lhsNode)
+	if v.IsBlockFinish() {
+		return lhs
+	}
+	if op == "&&" || op == "||" {
+		return v.BuildShortCircuit(func() ssa.Value { return lhs }, func() ssa.Value { return v.eval(rhsNode) }, op == "&&")
+	}
+	if op == "|>" && rhsNode.Type(v.lang) == "call" {
+		return v.callWithArgs(rhsNode, append([]ssa.Value{lhs}, v.callArgs(rhsNode)...))
+	}
 	rhs := v.eval(rhsNode)
+	if v.IsBlockFinish() {
+		return rhs
+	}
 	if lhs == nil {
 		lhs = v.EmitConstInstNil()
 	}
@@ -272,10 +293,6 @@ func (v *rVisitor) evalBinary(n *antlr4ast.Node) ssa.Value {
 		rhs = v.EmitConstInstNil()
 	}
 	switch op {
-	case "&&":
-		return v.BuildShortCircuit(func() ssa.Value { return lhs }, func() ssa.Value { return rhs }, true)
-	case "||":
-		return v.BuildShortCircuit(func() ssa.Value { return lhs }, func() ssa.Value { return rhs }, false)
 	case "+":
 		return v.EmitBinOp(ssa.OpAdd, lhs, rhs)
 	case "-":
@@ -306,18 +323,10 @@ func (v *rVisitor) evalBinary(n *antlr4ast.Node) ssa.Value {
 		return v.EmitBinOp(ssa.OpOr, lhs, rhs)
 	case "%in%":
 		return v.EmitBinOp(ssa.OpIn, lhs, rhs)
-	case "$", "@":
-		return v.ReadMemberCallValue(lhs, rhs)
 	case ":":
 		// A bare range has no single SSA value; represent its endpoints by a
 		// call placeholder while for-loops special-case the range operator.
 		return v.NewCallPlaceholder("range", []ssa.Value{lhs, rhs})
-	case "|>":
-		if rhsNode != nil && rhsNode.Type(v.lang) == "call" {
-			fn := v.eval(v.field(rhsNode, "function"))
-			args := append([]ssa.Value{lhs}, v.callArgs(rhsNode)...)
-			return v.EmitCall(v.NewCall(fn, args))
-		}
 	}
 	return v.EmitBinOp(ssa.OpAdd, lhs, rhs)
 }
@@ -349,6 +358,18 @@ func (v *rVisitor) assignTarget(n *antlr4ast.Node, val ssa.Value) {
 	}
 	if isRIdentifier(n, v.lang) {
 		v.assignName(v.text(n), val)
+	} else if n.Type(v.lang) == "extract_operator" {
+		base := v.field(n, "lhs")
+		obj := v.eval(base)
+		if obj != nil && !v.IsBlockFinish() {
+			if obj.GetType().GetTypeKind() == ssa.NullTypeKind {
+				// Assigning a field to NULL creates a list in R.
+				obj = v.EmitEmptyContainer()
+				v.assignTarget(base, obj)
+			}
+			key := v.EmitConstInst(unquoteRString(v.text(v.field(n, "member"))))
+			v.AssignVariable(v.CreateMemberCallVariable(obj, key), val)
+		}
 	}
 }
 
@@ -367,10 +388,18 @@ func (v *rVisitor) callArgs(call *antlr4ast.Node) []ssa.Value {
 }
 
 func (v *rVisitor) evalCall(n *antlr4ast.Node) ssa.Value {
+	return v.callWithArgs(n, v.callArgs(n))
+}
+
+func (v *rVisitor) callWithArgs(n *antlr4ast.Node, args []ssa.Value) ssa.Value {
+	// Evaluating an argument (including a braced expression) can terminate
+	// the block. EmitCall would then return a typed nil *ssa.Call.
+	if v.IsBlockFinish() {
+		return v.EmitConstInstNil()
+	}
 	fnNode := v.field(n, "function")
 	name := v.text(fnNode)
-	args := v.callArgs(n)
-	if name == "return" {
+	if name == "return" && v.Function != v.root {
 		if len(args) == 0 {
 			v.EmitReturn(nil)
 		} else {
@@ -392,6 +421,9 @@ func (v *rVisitor) evalCall(n *antlr4ast.Node) ssa.Value {
 		return antlr4ast.Call(v.FunctionBuilder, "println", args)
 	}
 	target := v.eval(fnNode)
+	if v.IsBlockFinish() {
+		return v.EmitConstInstNil()
+	}
 	if target == nil {
 		target = v.EmitUndefined(name)
 	}
@@ -418,8 +450,28 @@ func (v *rVisitor) evalFunction(n *antlr4ast.Node, name string) ssa.Value {
 			v.NewParam(v.text(pn))
 		}
 	}
+	// R implicitly returns the last expression. Without it, callers see a
+	// null result even when a function returns its (modified) argument.
 	body := v.field(n, "body")
-	v.visitBody(body)
+	exprs := []*antlr4ast.Node{body}
+	if body.Type(v.lang) == "braced_expression" {
+		exprs = antlr4ast.ChildrenField(body, v.lang, "body")
+	}
+	for i, expr := range exprs {
+		if v.IsBlockFinish() || v.IsStop() {
+			break
+		}
+		if i+1 < len(exprs) {
+			v.visitStmt(expr)
+			continue
+		}
+		antlr4ast.WithRange(v.FunctionBuilder, expr, func() {
+			last := v.eval(expr)
+			if !v.IsBlockFinish() && last != nil {
+				v.EmitReturn([]ssa.Value{last})
+			}
+		})
+	}
 	v.Finish()
 	v.FunctionBuilder = v.PopFunction()
 	v.FunctionBuilder = prev
