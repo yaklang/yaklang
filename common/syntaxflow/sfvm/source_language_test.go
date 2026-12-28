@@ -8,7 +8,7 @@ import (
 )
 
 func TestSourceOnlyLanguageMetadata(t *testing.T) {
-	for _, name := range []string{"dockerfile", "kubernetes", "ruby", "solidity", "terraform"} {
+	for _, name := range []string{"dockerfile", "kubernetes", "solidity", "terraform"} {
 		t.Run(name, func(t *testing.T) {
 			vm := NewSyntaxFlowVirtualMachine()
 			frame, err := vm.Compile(`desc(language: "` + name + `", mode: "source")`)
@@ -32,5 +32,18 @@ func TestSwiftLanguageMetadata(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, ssaconfig.SWIFT, frame.GetRule().Language)
 		})
+	}
+}
+
+func TestAddedCompileLanguageMetadata(t *testing.T) {
+	for _, language := range []string{"perl", "erlang", "ruby", "r", "fortran"} {
+		for _, mode := range []string{"source", "ssa"} {
+			t.Run(language+"/"+mode, func(t *testing.T) {
+				vm := NewSyntaxFlowVirtualMachine()
+				frame, err := vm.Compile(`desc(language: "` + language + `", mode: "` + mode + `")`)
+				require.NoError(t, err)
+				require.Equal(t, ssaconfig.Language(language), frame.GetRule().Language)
+			})
+		}
 	}
 }
