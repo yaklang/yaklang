@@ -13,7 +13,7 @@ import (
 )
 
 // expectedCompileCapabilities is the authoritative capability matrix for the
-// 14 registered language frontends.
+// 16 registered language frontends.
 var expectedCompileCapabilities = map[ssaconfig.Language]ssa.CompileCapabilities{
 	ssaconfig.GO: {
 		DependencyGraphComplete:  true,
@@ -42,12 +42,14 @@ var expectedCompileCapabilities = map[ssaconfig.Language]ssa.CompileCapabilities
 	},
 	ssaconfig.CSHARP: {DependencyGraphComplete: true},
 	ssaconfig.C:      {DependencyGraphComplete: true},
+	ssaconfig.OBJC:   {DependencyGraphComplete: true},
 	ssaconfig.CPP:    {DependencyGraphComplete: true},
 	ssaconfig.KOTLIN: {DependencyGraphComplete: true},
 	ssaconfig.LUA:    {DependencyGraphComplete: true},
 	ssaconfig.BASH:   {DependencyGraphComplete: true},
 	ssaconfig.SCALA:  {PredeclareSplitCycles: true},
 	ssaconfig.RUST:   {},
+	ssaconfig.SWIFT:  {},
 	ssaconfig.Yak:    {},
 }
 
@@ -56,6 +58,7 @@ var expectedCompileCapabilities = map[ssaconfig.Language]ssa.CompileCapabilities
 var compileGraphIncompleteReason = map[ssaconfig.Language]string{
 	ssaconfig.SCALA: "package/import/enclosing edges are modeled; implicit/given lookup and reflection remain unmodeled",
 	ssaconfig.RUST:  "Cargo/mod/use edges are modeled; build.rs, cfg and proc-macros can still add sources",
+	ssaconfig.SWIFT: "no module/import graph; Swift files compile as one project scope",
 	ssaconfig.Yak:   "include edges are scanned for ordering; runtime include strings keep legacy entry-root semantics",
 }
 
@@ -70,7 +73,7 @@ func sortedLanguages(m map[ssaconfig.Language]ssa.CreateBuilder) []ssaconfig.Lan
 
 func TestCompileCapabilitiesLanguageMatrix(t *testing.T) {
 	registered := sortedLanguages(LanguageBuilderCreater)
-	require.Len(t, registered, 14, "capability matrix must cover every registered language")
+	require.Len(t, registered, 16, "capability matrix must cover every registered language")
 	for _, language := range registered {
 		expected, ok := expectedCompileCapabilities[language]
 		require.Truef(t, ok, "%v is missing from the capability matrix", language)
