@@ -2,7 +2,7 @@ package erlang2ssa
 
 import (
 	"github.com/yaklang/yaklang/common/yak/antlr4util"
-	erlangparser "github.com/yaklang/yaklang/common/yak/erlang/erlang2ssa/parser"
+	erlangparser "github.com/yaklang/yaklang/common/yak/erlang/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
