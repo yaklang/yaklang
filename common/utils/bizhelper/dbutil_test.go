@@ -2,6 +2,7 @@ package bizhelper
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -58,7 +59,7 @@ type TestModelString struct {
 	Name string
 }
 
-func TestExactQueryStringArrayInChunked(t *testing.T) {
+func TestExactQueryStringArrayIn(t *testing.T) {
 	db, err := gorm.Open("sqlite3", ":memory:")
 	assert.NoError(t, err)
 	defer db.Close()
@@ -67,17 +68,31 @@ func TestExactQueryStringArrayInChunked(t *testing.T) {
 	db.Create(&TestModelString{ID: 1, Name: "first"})
 	db.Create(&TestModelString{ID: 2, Name: "second"})
 	db.Create(&TestModelString{ID: 3, Name: "third"})
+	db.Create(&TestModelString{ID: 4, Name: "fourth"})
 
-	values := make([]string, 1205)
+	// 超过 SQLite 默认单语句参数上限 32766，验证不会再展开为等量的绑定变量。
+	const valueCount = 40000
+	values := make([]string, valueCount)
 	for i := range values {
 		values[i] = fmt.Sprintf("missing-%d", i)
 	}
-	// 分别落在第一批、第二批和第三批，验证分批 IN 的边界。
-	values[0], values[600], values[1200] = "first", "second", "third"
+	values[0], values[15000], values[32766], values[39999] = "fourth", "second", "first", "third"
+
+	queryTemplate, args, err := exactQueryStringArrayInClause("sqlite3", "name", values)
+	assert.NoError(t, err)
+	assert.Equal(t, 1, len(args))
+	assert.Equal(t, 1, strings.Count(queryTemplate, "?"))
 
 	var results []TestModelString
-	ExactQueryStringArrayIn(db, "name", values).Order("id asc").Find(&results)
-	assert.Len(t, results, 3)
-	assert.Equal(t, "first", results[0].Name)
-	assert.Equal(t, "third", results[2].Name)
+	assert.NoError(t, ExactQueryStringArrayIn(db, "name", values).Order("id asc").Find(&results).Error)
+	if assert.Len(t, results, 4) {
+		assert.Equal(t, []string{"first", "second", "third", "fourth"}, []string{
+			results[0].Name, results[1].Name, results[2].Name, results[3].Name,
+		})
+	}
+
+	_, _, err = exactQueryStringArrayInClause("mysql", "name", make([]string, 501))
+	if assert.Error(t, err) {
+		assert.Contains(t, err.Error(), "supports at most 500 values")
+	}
 }
