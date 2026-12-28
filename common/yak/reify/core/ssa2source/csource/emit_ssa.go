@@ -432,6 +432,9 @@ func (e *ssaEmitter) knownExtern(name string) bool {
 	if isVariadic(base) || isVoidExtern(base) || headerExterns[base] {
 		return true
 	}
+	if isSetjmpName(base) || isLongjmpName(base) || isCppEHRuntimeName(base) {
+		return true
+	}
 	_, ok := e.p.fallbackExterns()[base]
 	return ok
 }
@@ -968,6 +971,9 @@ func (e *ssaEmitter) header() {
 	// Runtime hooks and the test harness call these even when no selected
 	// function does, so the declaration must stay available.
 	used["exit"], used["_exit"], used["abort"] = true, true, true
+	if e.usedCppEH {
+		used["calloc"], used["free"] = true, true
+	}
 	for _, entry := range stdlibExterns {
 		if !used[entry.name] && !used[e.emittedName(entry.name)] {
 			continue
@@ -6809,11 +6815,15 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 				if index < len(argTypes) {
 					from = argTypes[index]
 				}
+				var val ssa.Value
+				if index < len(argVals) {
+					val = argVals[index]
+				}
 				pt := params[index].Type
 				if pt != nil && pt.Kind == TypePointer {
 					args[index] = fmt.Sprintf("(%s)%s", CTypeName(pt), e.wrapPtr32(args[index]))
 				} else {
-					args[index] = callArgText(pt, from, args[index])
+					args[index] = e.callArgText(pt, from, args[index], val)
 				}
 			}
 		}
@@ -6823,10 +6833,10 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 		}
 		return callText
 	}
-	return e.emitExternalCall(rawName, args, argTypes)
+	return e.emitExternalCall(rawName, args, argTypes, argVals)
 }
 
-func (e *ssaEmitter) emitExternalCall(rawName string, args []string, argTypes []*CType) string {
+func (e *ssaEmitter) emitExternalCall(rawName string, args []string, argTypes []*CType, argVals []ssa.Value) string {
 	if ehExpr, ok := e.emitSetjmpOrEHCall(rawName, args); ok {
 		return ehExpr
 	}
@@ -6861,11 +6871,15 @@ func (e *ssaEmitter) emitExternalCall(rawName string, args []string, argTypes []
 				if index < len(argTypes) {
 					from = argTypes[index]
 				}
+				var val ssa.Value
+				if index < len(argVals) {
+					val = argVals[index]
+				}
 				pt := description.Params[index].Type
 				if pt != nil && pt.Kind == TypePointer {
 					args[index] = fmt.Sprintf("(%s)%s", CTypeName(pt), e.wrapPtr32(args[index]))
 				} else {
-					args[index] = callArgText(pt, from, args[index])
+					args[index] = e.callArgText(pt, from, args[index], val)
 				}
 			}
 		}
@@ -6877,11 +6891,15 @@ func (e *ssaEmitter) emitExternalCall(rawName string, args []string, argTypes []
 				if index < len(argTypes) {
 					from = argTypes[index]
 				}
+				var val ssa.Value
+				if index < len(argVals) {
+					val = argVals[index]
+				}
 				pt := params[index].Type
 				if pt != nil && pt.Kind == TypePointer {
 					args[index] = fmt.Sprintf("(%s)%s", CTypeName(pt), e.wrapPtr32(args[index]))
 				} else {
-					args[index] = callArgText(pt, from, args[index])
+					args[index] = e.callArgText(pt, from, args[index], val)
 				}
 			}
 		}
@@ -6962,7 +6980,7 @@ func (e *ssaEmitter) indirectCall(call *ssa.Call, callee ssa.Value, args []strin
 	if hasAddress {
 		if name := e.importNameAt(address); name != "" {
 			e.noteLine("import " + name)
-			return e.emitExternalCall(name, args, nil)
+			return e.emitExternalCall(name, args, nil, nil)
 		}
 		if fn := e.funcValByAddr[address]; fn != nil && e.selected[fn.GetName()] && !e.knownExtern(fn.GetName()) {
 			ret, params, _ := e.signature(fn)
@@ -7544,6 +7562,23 @@ func (e *ssaEmitter) importSlotValue(address uint64) (string, bool) {
 func (e *ssaEmitter) loadText(info addressInfo, typ *CType, effect *ssamachine.Effect) (string, bool) {
 	declared := e.valueType(effect.Result.GetId())
 	if declared == nil {
+		return "", false
+	}
+	wantBytes := int64(effect.Width / 8)
+	if wantBytes <= 0 && typ != nil {
+		wantBytes = typ.SizeBytes()
+	}
+	targetSize := int64(0)
+	if targetType := e.lvalueType(info, typ); targetType != nil {
+		targetSize = targetType.SizeBytes()
+		if targetType.Kind != TypeStruct && targetType.Kind != TypeArray &&
+			targetSize > 0 && wantBytes > targetSize {
+			// The statement form stages this read through memcpy so it keeps the
+			// load width instead of reading a narrower recovered field.
+			return "", false
+		}
+	}
+	if e.overlappingFrameOps[effect] || e.maybeUnalignedAccess(info, wantBytes) {
 		return "", false
 	}
 	if info.local == nil && pointerCType(declared) && integerCType(typ) &&

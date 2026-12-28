@@ -975,10 +975,10 @@ func TestCLILiftCodeOnly(t *testing.T) {
 	code, out, errOut := runCLI("lift", "--raw", "--mode", "source", "--func", "main", "--code-only", bin)
 	require.Equal(t, 0, code, errOut)
 	require.Contains(t, out, "data omitted")
-	require.NotContains(t, out, ", 0x")
+	require.NotContains(t, out, "__reify_data_")
 	code, out, errOut = runCLI("lift", "--raw", "--mode", "source", "--func", "main", bin)
 	require.Equal(t, 0, code, errOut)
-	require.Contains(t, out, "0x", "the default render still carries data bytes")
+	require.Contains(t, out, "__reify_data_", "the default render still carries data bytes")
 	require.Greater(t, len(out), 0)
 }
 

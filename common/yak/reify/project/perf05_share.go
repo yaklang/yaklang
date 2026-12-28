@@ -257,7 +257,8 @@ func (p *Project) renderSourceFromParsed(ctx context.Context, artifact *core.Art
 	p.convertCalls.Add(1)
 	res, err := reify.LiftParsed(ctx, artifact, cloneParsedResult(parsed),
 		reify.WithAddress(fmt.Sprintf("0x%x", fn.Address), fmt.Sprintf("0x%x", fn.Size)),
-		reify.WithMode(reify.ModeSource))
+		reify.WithMode(reify.ModeSource),
+		reify.WithCodeOnly())
 	if err != nil {
 		return nil, fmt.Errorf("reify project: render source for %s: %w", fn.Name, err)
 	}
