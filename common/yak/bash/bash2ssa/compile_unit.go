@@ -2,6 +2,7 @@ package bash2ssa
 
 import (
 	"path"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -76,12 +77,12 @@ func (*SSABuilder) PlanCompileUnits(fs fi.FileSystem, files []string, opts ssa.U
 	for _, u := range out {
 		for _, file := range u.Files {
 			src := []byte(ssa.ReadUnitSource(fs, file))
-			masked, matches, err := session.ScanSource(src, planscan.CommentFamilyHash, bashMaskConfig)
+			res, err := session.ScanSource(src, planscan.CommentFamilyHash, bashMaskConfig)
 			if err != nil {
 				continue
 			}
-			for _, m := range matches {
-				snippet := string(planscan.MaskedSlice(masked, m))
+			for _, m := range res.Matches {
+				snippet := string(res.Masked[m.From:m.To])
 				word, dynamic, ok := bashSourceWord(m.ID, snippet)
 				if !ok {
 					continue
@@ -152,43 +153,12 @@ func bashSourceWord(ruleID minirehs.PatternID, snippet string) (word string, dyn
 	return word, true, true
 }
 
+var bashWordRe = regexp.MustCompile(`^(?:\\.|"(?:\\.|[^"\\])*"|'[^']*'|[^\s"'\\])+`)
+
 // readBashWord extracts the first shell word while preserving quotes and
 // $(...) expansions. Only whitespace at top-level ends the word.
 func readBashWord(s string) string {
-	depthParen := 0
-	var quote byte
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if quote != 0 {
-			if c == '\\' && quote == '"' && i+1 < len(s) {
-				i++
-				continue
-			}
-			if c == quote {
-				quote = 0
-			}
-			continue
-		}
-		switch c {
-		case '\\':
-			if i+1 < len(s) {
-				i++
-			}
-		case '\'', '"':
-			quote = c
-		case '(':
-			depthParen++
-		case ')':
-			if depthParen > 0 {
-				depthParen--
-			}
-		case ' ', '\t', '\r', '\n':
-			if depthParen == 0 {
-				return s[:i]
-			}
-		}
-	}
-	return s
+	return bashWordRe.FindString(s)
 }
 
 // normalizeBashSourceWord recognizes the common heredoc-free relative source

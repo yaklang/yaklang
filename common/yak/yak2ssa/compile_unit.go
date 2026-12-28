@@ -2,6 +2,7 @@ package yak2ssa
 
 import (
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -80,48 +81,20 @@ func decodeYakString(raw string) string {
 	return raw
 }
 
-func parseYakStringAt(src []byte, i int) (string, bool) {
-	if i >= len(src) {
-		return "", false
-	}
-	quote := src[i]
-	if quote != '"' && quote != '`' {
-		return "", false
-	}
-	start := i
-	i++
-	for i < len(src) {
-		if quote == '"' && src[i] == '\\' {
-			i += 2
-			continue
-		}
-		if src[i] == quote {
-			return string(src[start : i+1]), true
-		}
-		if quote == '"' && src[i] == '\n' {
-			return string(src[start:i]), false
-		}
-		i++
-	}
-	return string(src[start:i]), false
-}
+var yakIncludeLiteralRe = regexp.MustCompile("^\\s*(\"(?:\\\\.|[^\"\\\\\\r\\n])*\"|`[^`]*`)")
 
 func scanYakIncludesWithSession(session *planscan.Session, src []byte) []yakIncludeScan {
-	masked, matches, err := session.ScanSource(src, planscan.CommentFamilyC, planscan.MaskConfig{})
+	res, err := session.ScanSource(src, planscan.CommentFamilyC, planscan.MaskConfig{})
 	if err != nil {
 		return nil
 	}
 	var out []yakIncludeScan
-	for _, m := range matches {
+	for _, m := range res.Matches {
 		if m.ID != yakRuleInclude {
 			continue
 		}
-		i := m.To
-		for i < len(masked) && (masked[i] == ' ' || masked[i] == '\t' || masked[i] == '\r' || masked[i] == '\n') {
-			i++
-		}
-		if raw, ok := parseYakStringAt(masked, i); ok {
-			out = append(out, yakIncludeScan{literal: true, path: strings.Clone(decodeYakString(raw))})
+		if match := yakIncludeLiteralRe.FindStringSubmatch(string(res.Masked[m.To:])); match != nil {
+			out = append(out, yakIncludeScan{literal: true, path: strings.Clone(decodeYakString(match[1]))})
 			continue
 		}
 		out = append(out, yakIncludeScan{})

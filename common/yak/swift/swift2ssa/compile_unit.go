@@ -1,6 +1,7 @@
 package swift2ssa
 
 import (
+	"regexp"
 	"sort"
 	"strings"
 
@@ -25,108 +26,23 @@ var swiftPlanRules = planscan.MustRuleSet("swift",
 	},
 )
 
-func swiftPlanImport(module string) string {
-	s := strings.TrimSpace(module)
-	if s == "" {
-		return ""
-	}
-	// Drop leading attributes and access modifiers before the import keyword.
-	s = stripSwiftImportPrefix(s)
-	if s == "" {
-		return ""
-	}
-	s = strings.TrimLeft(s, " \t\r\n")
-	kindEnd := 0
-	for kindEnd < len(s) && (s[kindEnd] >= 'a' && s[kindEnd] <= 'z') {
-		kindEnd++
-	}
-	if kindEnd > 0 && kindEnd < len(s) && (s[kindEnd] == ' ' || s[kindEnd] == '\t') {
-		kind := s[:kindEnd]
-		switch kind {
-		case "typealias", "struct", "class", "enum", "protocol", "let", "var", "func", "actor":
-			s = strings.TrimLeft(s[kindEnd:], " \t\r\n")
-		}
-	}
-	end := 0
-	for end < len(s) {
-		c := s[end]
-		if c == '.' || isSwiftImportIdentStart(c) || c >= '0' && c <= '9' {
-			end++
-			continue
-		}
-		break
-	}
-	if end == 0 || !isSwiftImportIdentStart(s[0]) {
-		return ""
-	}
-	return strings.TrimRight(s[:end], ".")
-}
-
-func stripSwiftImportPrefix(s string) string {
-	// The regex emits a snippet beginning with optional attributes/modifiers.
-	// Find the standalone import keyword outside attribute parentheses.
-	depth := 0
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c == '"' {
-			i++
-			for i < len(s) {
-				if s[i] == '\\' {
-					i += 2
-					continue
-				}
-				if s[i] == '"' {
-					break
-				}
-				i++
-			}
-			continue
-		}
-		if c == '(' {
-			depth++
-			continue
-		}
-		if c == ')' {
-			if depth > 0 {
-				depth--
-			}
-			continue
-		}
-		if depth != 0 || i+len("import") > len(s) || s[i:i+len("import")] != "import" {
-			continue
-		}
-		if i > 0 && isSwiftImportIdentByte(s[i-1]) {
-			continue
-		}
-		if i+len("import") < len(s) && isSwiftImportIdentByte(s[i+len("import")]) {
-			continue
-		}
-		return s[i+len("import"):]
-	}
-	return ""
-}
-
-func isSwiftImportIdentStart(c byte) bool {
-	return c == '_' || c == '$' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
-}
-
-func isSwiftImportIdentByte(c byte) bool {
-	return isSwiftImportIdentStart(c) || c >= '0' && c <= '9'
-}
+var swiftImportParseRe = regexp.MustCompile(`\bimport\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func|actor)\s+)?([A-Za-z_][A-Za-z0-9_.]*)`)
 
 func scanSwiftImportsWithSession(session *planscan.Session, src []byte) []string {
-	masked, matches, err := session.ScanSource(src, planscan.CommentFamilyC, planscan.MaskConfig{NestedBlockComments: true, SwiftRawStrings: true})
+	res, err := session.ScanSource(src, planscan.CommentFamilyC, planscan.MaskConfig{NestedBlockComments: true, SwiftRawStrings: true})
 	if err != nil {
 		return nil
 	}
 	var modules []string
-	for _, m := range matches {
+	for _, m := range res.Matches {
 		if m.ID != swiftRuleImport {
 			continue
 		}
-		snippet := string(planscan.MaskedSlice(masked, m))
-		if module := swiftPlanImport(snippet); module != "" {
-			modules = append(modules, module)
+		snippet := string(res.Masked[m.From:m.To])
+		if match := swiftImportParseRe.FindStringSubmatch(snippet); match != nil {
+			if module := strings.TrimRight(match[1], "."); module != "" {
+				modules = append(modules, module)
+			}
 		}
 	}
 	return modules

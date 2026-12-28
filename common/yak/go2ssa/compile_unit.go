@@ -2,6 +2,7 @@ package go2ssa
 
 import (
 	"path"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -53,69 +54,30 @@ type goFileHeader struct {
 	imports []string
 }
 
+var (
+	goPackageParseRe = regexp.MustCompile(`^\s*package\s+([A-Za-z_][A-Za-z0-9_]*)`)
+	goImportPathRe   = regexp.MustCompile("\"((?:\\\\.|[^\"\\\\\\r\\n])*)\"|`([^`]*)`")
+)
+
 func parseGoPackageName(frag string) string {
-	frag = strings.TrimSpace(frag)
-	if !strings.HasPrefix(frag, "package") {
+	match := goPackageParseRe.FindStringSubmatch(frag)
+	if match == nil || match[1] == "_" {
 		return ""
 	}
-	rest := strings.TrimSpace(strings.TrimPrefix(frag, "package"))
-	end := 0
-	for end < len(rest) {
-		c := rest[end]
-		if c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
-			end++
-			continue
-		}
-		break
-	}
-	if end == 0 {
-		return ""
-	}
-	name := rest[:end]
-	if name == "_" {
-		return ""
-	}
-	return name
+	return match[1]
 }
 
 func parseGoImportPaths(frag string) []string {
 	var paths []string
-	for i := 0; i < len(frag); {
-		c := frag[i]
-		if c != '"' && c != '`' {
-			i++
-			continue
-		}
-		quote := c
-		start := i
-		i++
-		if quote == '"' {
-			for i < len(frag) {
-				if frag[i] == '\\' {
-					i += 2
-					continue
-				}
-				if frag[i] == '"' {
-					i++
-					break
-				}
-				i++
-			}
-			raw := frag[start:i]
-			if decoded, err := strconv.Unquote(raw); err == nil && decoded != "" {
+	for _, match := range goImportPathRe.FindAllStringSubmatch(frag, -1) {
+		if match[1] != "" {
+			if decoded, err := strconv.Unquote("\"" + match[1] + "\""); err == nil && decoded != "" {
 				paths = append(paths, decoded)
 			}
 			continue
 		}
-		for i < len(frag) && frag[i] != '`' {
-			i++
-		}
-		if i < len(frag) {
-			raw := frag[start+1 : i]
-			i++
-			if raw != "" {
-				paths = append(paths, raw)
-			}
+		if match[2] != "" {
+			paths = append(paths, match[2])
 		}
 	}
 	return paths
@@ -123,12 +85,12 @@ func parseGoImportPaths(frag string) []string {
 
 func scanGoHeaderWithSession(session *planscan.Session, src []byte) goFileHeader {
 	h := goFileHeader{}
-	masked, matches, err := session.ScanSource(src, planscan.CommentFamilyC, planscan.MaskConfig{})
+	res, err := session.ScanSource(src, planscan.CommentFamilyC, planscan.MaskConfig{})
 	if err != nil {
 		return h
 	}
-	for _, m := range matches {
-		frag := string(planscan.MaskedSlice(masked, m))
+	for _, m := range res.Matches {
+		frag := string(res.Masked[m.From:m.To])
 		switch m.ID {
 		case goRulePackage:
 			if h.name == "" {

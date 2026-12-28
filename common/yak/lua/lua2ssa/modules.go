@@ -1,6 +1,7 @@
 package lua2ssa
 
 import (
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -160,153 +161,68 @@ var luaPlanRules = planscan.MustRuleSet("lua",
 	},
 )
 
-func isLuaLongBracketOpen(src string, i int) (int, bool) {
-	if i >= len(src) || src[i] != '[' {
-		return 0, false
-	}
-	j := i + 1
-	for j < len(src) && src[j] == '=' {
-		j++
-	}
-	if j < len(src) && src[j] == '[' {
-		return j - i - 1, true
-	}
-	return 0, false
-}
+const luaLiteralPattern = `(?:\[==\[[\s\S]*?\]==\]|\[=\[[\s\S]*?\]=\]|\[\[[\s\S]*?\]\]|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')`
 
-func luaLongBracketEndAt(src []byte, i int) (int, bool) {
-	eq, ok := isLuaLongBracketOpen(string(src), i)
-	if !ok {
-		return i, false
-	}
-	start := i + eq + 2
-	close := "]" + strings.Repeat("=", eq) + "]"
-	if rel := strings.Index(string(src[start:]), close); rel >= 0 {
-		return start + rel + len(close), true
-	}
-	return len(src), true
-}
+var (
+	luaCallLiteralRe  = regexp.MustCompile(`^\s*(?:\(\s*(` + luaLiteralPattern + `)\s*\)|(` + luaLiteralPattern + `))`)
+	luaCallDynamicRe  = regexp.MustCompile(`^\s*\(`)
+	luaCallDotAfterRe = regexp.MustCompile(`^\s*\.`)
+	luaPrevTokenRe    = regexp.MustCompile(`([A-Za-z0-9_]+|[.:])$`)
+	luaLongLiteralRe  = regexp.MustCompile(`(?s)^\[\[(.*)\]\]$|^\[=\[(.*)\]=\]$|^\[==\[(.*)\]==\]$`)
+)
 
 func decodeLuaLiteral(raw string) string {
-	if len(raw) > 4 && raw[0] == '[' {
-		if eq, ok := isLuaLongBracketOpen(raw, 0); ok {
-			openLen := eq + 2
-			close := "]" + strings.Repeat("=", eq) + "]"
-			if body := strings.TrimSuffix(raw[openLen:], close); body != "" {
-				if strings.HasPrefix(body, "\n") {
-					body = body[1:]
+	if strings.HasPrefix(raw, "[") {
+		if loc := luaLongLiteralRe.FindStringSubmatchIndex(raw); loc != nil {
+			for group := 1; group <= 3; group++ {
+				if loc[2*group] < 0 {
+					continue
 				}
+				body := raw[loc[2*group]:loc[2*group+1]]
 				if strings.HasPrefix(body, "\r\n") {
 					body = body[2:]
+				} else if strings.HasPrefix(body, "\n") {
+					body = body[1:]
 				}
 				return body
 			}
-			return ""
 		}
 	}
 	return luaStringValue(raw)
 }
 
-func parseLuaLiteralAt(src []byte, i int) (string, int, bool) {
-	if i >= len(src) {
-		return "", i, false
-	}
-	switch src[i] {
-	case '\'', '"':
-		start := i
-		quote := src[i]
-		i++
-		for i < len(src) {
-			if src[i] == '\\' {
-				i += 2
-				continue
-			}
-			if src[i] == quote {
-				i++
-				return string(src[start:i]), i, true
-			}
-			i++
-		}
-		return string(src[start:i]), i, false
-	case '[':
-		if end, ok := luaLongBracketEndAt(src, i); ok {
-			return string(src[i:end]), end, true
-		}
-	}
-	return "", i, false
-}
-
-func luaPrevWord(masked []byte, offset int) string {
-	i := offset - 1
-	for i >= 0 && (masked[i] == ' ' || masked[i] == '\t' || masked[i] == '\r' || masked[i] == '\n') {
-		i--
-	}
-	if i < 0 {
-		return ""
-	}
-	if !(masked[i] == '_' || masked[i] >= 'a' && masked[i] <= 'z' || masked[i] >= 'A' && masked[i] <= 'Z' || masked[i] >= '0' && masked[i] <= '9') {
-		return string(masked[i])
-	}
-	end := i + 1
-	for i >= 0 && (masked[i] == '_' || masked[i] >= 'a' && masked[i] <= 'z' || masked[i] >= 'A' && masked[i] <= 'Z' || masked[i] >= '0' && masked[i] <= '9') {
-		i--
-	}
-	return string(masked[i+1 : end])
-}
-
 func scanLuaModuleFactsWithSession(session *planscan.Session, src []byte) luaModuleFacts {
 	var facts luaModuleFacts
-	masked, matches, err := session.ScanSource(src, planscan.CommentFamilyLua, planscan.MaskConfig{})
+	res, err := session.ScanSource(src, planscan.CommentFamilyLua, planscan.MaskConfig{})
 	if err != nil {
 		return facts
 	}
-	for _, m := range matches {
-		word := string(src[m.From:m.To])
+	for _, m := range res.Matches {
 		if m.ID == luaRulePackageMutation {
 			facts.dynamic = true
 			continue
 		}
-		prev := luaPrevWord(masked, m.From)
-		if prev == "." || prev == ":" || prev == "function" {
-			continue
+		prefix := strings.TrimRight(string(res.Masked[:m.From]), " \t\r\n")
+		if match := luaPrevTokenRe.FindStringSubmatch(prefix); match != nil {
+			if match[1] == "." || match[1] == ":" || match[1] == "function" {
+				continue
+			}
 		}
-		i := m.To
-		for i < len(masked) && (masked[i] == ' ' || masked[i] == '\t' || masked[i] == '\r' || masked[i] == '\n') {
-			i++
-		}
+		tail := string(res.Masked[m.To:])
 		literal := ""
 		hasCall := false
-		switch {
-		case i < len(masked) && masked[i] == '(':
+		if loc := luaCallLiteralRe.FindStringSubmatchIndex(tail); loc != nil {
 			hasCall = true
-			j := i + 1
-			for j < len(masked) && (masked[j] == ' ' || masked[j] == '\t' || masked[j] == '\r' || masked[j] == '\n') {
-				j++
-			}
-			if raw, end, ok := parseLuaLiteralAt(masked, j); ok {
-				k := end
-				for k < len(masked) && (masked[k] == ' ' || masked[k] == '\t' || masked[k] == '\r' || masked[k] == '\n') {
-					k++
-				}
-				if k < len(masked) && masked[k] == ')' {
-					literal = decodeLuaLiteral(raw)
-				} else {
-					literal = ""
-				}
-			}
-		case i < len(masked) && (masked[i] == '\'' || masked[i] == '"' || masked[i] == '['):
-			if raw, end, ok := parseLuaLiteralAt(masked, i); ok {
-				hasCall = true
-				k := end
-				for k < len(masked) && (masked[k] == ' ' || masked[k] == '\t' || masked[k] == '\r' || masked[k] == '\n') {
-					k++
-				}
-				if k < len(masked) && masked[k] == '.' {
-					literal = ""
-				} else {
+			if loc[2] >= 0 {
+				literal = decodeLuaLiteral(tail[loc[2]:loc[3]])
+			} else {
+				raw := tail[loc[4]:loc[5]]
+				if !luaCallDotAfterRe.MatchString(tail[loc[1]:]) {
 					literal = decodeLuaLiteral(raw)
 				}
 			}
+		} else if luaCallDynamicRe.MatchString(tail) {
+			hasCall = true
 		}
 		if !hasCall {
 			continue
@@ -323,7 +239,6 @@ func scanLuaModuleFactsWithSession(session *planscan.Session, src []byte) luaMod
 		case luaRuleLoadfile:
 			facts.loadfiles = append(facts.loadfiles, strings.Clone(literal))
 		}
-		_ = word
 	}
 	return facts
 }

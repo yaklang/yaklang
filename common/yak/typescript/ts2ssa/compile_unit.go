@@ -1,6 +1,7 @@
 package ts2ssa
 
 import (
+	"regexp"
 	"sort"
 	"strings"
 
@@ -87,25 +88,17 @@ func jsUnitDependenciesWithSession(session *planscan.Session, fs filesys_interfa
 	return ssa.DedupeUnitRefs(edges)
 }
 
+var jsStringLiteralRe = regexp.MustCompile(`"((?:\\.|[^"\\\r\n])*)"|'((?:\\.|[^'\\\r\n])*)'`)
+
 func jsLiteralFromSnippet(snippet string) string {
-	for i := 0; i < len(snippet); i++ {
-		q := snippet[i]
-		if q != '\'' && q != '"' {
-			continue
-		}
-		start := i + 1
-		for i = start; i < len(snippet); i++ {
-			if snippet[i] == '\\' {
-				i++
-				continue
-			}
-			if snippet[i] == q {
-				return snippet[start:i]
-			}
-		}
+	match := jsStringLiteralRe.FindStringSubmatch(snippet)
+	if match == nil {
 		return ""
 	}
-	return ""
+	if match[1] != "" {
+		return match[1]
+	}
+	return match[2]
 }
 
 func scanJSImportSpecsWithSession(session *planscan.Session, src string) []string {
@@ -122,12 +115,12 @@ func scanJSImportSpecsWithSession(session *planscan.Session, src string) []strin
 		seen[raw] = struct{}{}
 		ret = append(ret, raw)
 	}
-	masked, matches, err := session.ScanSource([]byte(src), planscan.CommentFamilyC, planscan.MaskConfig{})
+	res, err := session.ScanSource([]byte(src), planscan.CommentFamilyC, planscan.MaskConfig{})
 	if err != nil {
 		return nil
 	}
-	for _, m := range matches {
-		snippet := string(planscan.MaskedSlice(masked, m))
+	for _, m := range res.Matches {
+		snippet := string(res.Masked[m.From:m.To])
 		add(jsLiteralFromSnippet(snippet))
 	}
 	sort.Strings(ret)

@@ -1,6 +1,7 @@
 package kotlin2ssa
 
 import (
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,97 +43,46 @@ type kotlinFileScan struct {
 	qualified []string
 }
 
-func parseKotlinDottedText(text string) string {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return ""
-	}
-	var parts []string
-	for i := 0; i < len(text); {
-		for i < len(text) && (text[i] == ' ' || text[i] == '\t') {
-			i++
-		}
-		if i >= len(text) {
-			break
-		}
-		var part string
-		if text[i] == '`' {
-			i++
-			start := i
-			for i < len(text) && text[i] != '`' {
-				i++
-			}
-			if i >= len(text) {
-				break
-			}
-			part = text[start:i]
-			i++
-		} else {
-			start := i
-			for i < len(text) {
-				c := text[i]
-				if c == '_' || c == '$' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
-					i++
-					continue
-				}
-				break
-			}
-			if i == start {
-				break
-			}
-			part = text[start:i]
-		}
-		if part == "" {
-			break
-		}
-		parts = append(parts, part)
-		for i < len(text) && (text[i] == ' ' || text[i] == '\t') {
-			i++
-		}
-		if i >= len(text) || text[i] != '.' {
-			break
-		}
-		i++
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return strings.Join(parts, ".")
+const kotlinDottedSegment = "`[^`\\r\\n]+`|[A-Za-z_$][A-Za-z0-9_$]*"
+
+var (
+	kotlinPackageParseRe = regexp.MustCompile("(?m)^[ \\t]*package[ \\t]+((?:" + kotlinDottedSegment + ")(?:[ \\t]*\\.[ \\t]*(?:" + kotlinDottedSegment + "))*)")
+	kotlinImportParseRe  = regexp.MustCompile("(?m)^[ \\t]*import[ \\t]+((?:" + kotlinDottedSegment + ")(?:[ \\t]*\\.[ \\t]*(?:" + kotlinDottedSegment + "))*)")
+	kotlinSpaceDotRe     = regexp.MustCompile(`[ \t]*\.[ \t]*`)
+)
+
+func cleanKotlinDotted(raw string) string {
+	raw = kotlinSpaceDotRe.ReplaceAllString(raw, ".")
+	raw = strings.ReplaceAll(raw, "`", "")
+	return strings.TrimSpace(raw)
 }
 
 func kotlinImportPath(snippet string) string {
-	snippet = strings.TrimSpace(snippet)
-	if !strings.HasPrefix(snippet, "import") {
+	match := kotlinImportParseRe.FindStringSubmatch(snippet)
+	if match == nil {
 		return ""
 	}
-	snippet = strings.TrimSpace(strings.TrimPrefix(snippet, "import"))
-	if idx := strings.Index(snippet, " as "); idx >= 0 {
-		snippet = strings.TrimSpace(snippet[:idx])
-	}
-	if strings.HasSuffix(snippet, ".*") {
-		snippet = strings.TrimSpace(strings.TrimSuffix(snippet, ".*"))
-	}
-	return parseKotlinDottedText(snippet)
+	return cleanKotlinDotted(match[1])
 }
 
 func kotlinPackagePath(snippet string) string {
-	snippet = strings.TrimSpace(snippet)
-	if !strings.HasPrefix(snippet, "package") {
+	match := kotlinPackageParseRe.FindStringSubmatch(snippet)
+	if match == nil {
 		return ""
 	}
-	return parseKotlinDottedText(strings.TrimSpace(strings.TrimPrefix(snippet, "package")))
+	return cleanKotlinDotted(match[1])
 }
 
 func scanKotlinFileWithSession(session *planscan.Session, src []byte, includeDependencies bool) kotlinFileScan {
 	scan := kotlinFileScan{}
-	masked, matches, err := session.ScanSource(src, planscan.CommentFamilyC, kotlinMaskConfig)
+	res, err := session.ScanSource(src, planscan.CommentFamilyC, kotlinMaskConfig)
 	if err != nil {
 		return scan
 	}
 	type span struct{ from, to int }
 	var decls []span
-	for _, m := range matches {
-		frag := string(planscan.MaskedSlice(masked, m))
+	for _, m := range res.Matches {
+		frag := string(res.Masked[m.From:m.To])
 		switch m.ID {
 		case kotlinRulePackage:
 			decls = append(decls, span{m.From, m.To})
@@ -151,17 +101,21 @@ func scanKotlinFileWithSession(session *planscan.Session, src []byte, includeDep
 	if !includeDependencies {
 		return scan
 	}
-	code := planscan.MaskCommentsAndStrings(src, planscan.CommentFamilyC, kotlinMaskConfig)
-	for _, ref := range planscan.ScanQualifiedRefsWithOffsets(code) {
+	code := string(res.Code)
+	for _, loc := range planscan.QualifiedRefRe.FindAllStringSubmatchIndex(code, -1) {
 		skip := false
 		for _, d := range decls {
-			if ref.Offset >= d.from && ref.Offset < d.to {
+			if loc[0] >= d.from && loc[0] < d.to {
 				skip = true
 				break
 			}
 		}
-		if !skip {
-			scan.qualified = append(scan.qualified, strings.Clone(ref.Raw))
+		if skip {
+			continue
+		}
+		raw := strings.ReplaceAll(code[loc[0]:loc[1]], "`", "")
+		if raw != "" {
+			scan.qualified = append(scan.qualified, strings.Clone(raw))
 		}
 	}
 	return scan

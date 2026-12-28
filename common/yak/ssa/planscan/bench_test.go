@@ -23,7 +23,7 @@ func benchmarkScanSource(b *testing.B, ruleSetName, source string) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if _, _, err := session.ScanSource(data, planscan.CommentFamilyC, planscan.MaskConfig{}); err != nil {
+		if _, err := session.ScanSource(data, planscan.CommentFamilyC, planscan.MaskConfig{}); err != nil {
 			b.Fatal(err)
 		}
 	}

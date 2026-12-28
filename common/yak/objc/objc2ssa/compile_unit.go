@@ -1,6 +1,7 @@
 package objc2ssa
 
 import (
+	"regexp"
 	"sort"
 	"strings"
 
@@ -102,62 +103,29 @@ func objcUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileU
 	return ssa.DedupeUnitRefs(edges)
 }
 
+var objcModuleImportParseRe = regexp.MustCompile(`@import\s+([A-Za-z_$][A-Za-z0-9_$.]*)`)
+
 func scanObjCFileWithSession(session *planscan.Session, src []byte) (includes, modules []string, hasMacro bool) {
-	masked, matches, err := session.ScanSource(src, planscan.CommentFamilyC, planscan.MaskConfig{})
+	res, err := session.ScanSource(src, planscan.CommentFamilyC, planscan.MaskConfig{})
 	if err != nil {
 		return nil, nil, false
 	}
-	for _, m := range matches {
-		snippet := string(planscan.MaskedSlice(masked, m))
+	for _, m := range res.Matches {
+		snippet := string(res.Masked[m.From:m.To])
 		switch m.ID {
 		case objcRuleInclude, objcRuleImportDirective:
 			if raw, ok := cunit.ParseIncludeDirective(snippet, &hasMacro); ok {
 				includes = append(includes, raw)
 			}
 		case objcRuleModuleImport:
-			if module := parseObjCModuleImportSnippet(snippet); module != "" {
-				modules = append(modules, module)
+			if match := objcModuleImportParseRe.FindStringSubmatch(snippet); match != nil {
+				if module := strings.TrimRight(match[1], "."); module != "" {
+					modules = append(modules, module)
+				}
 			}
 		}
 	}
 	return includes, modules, hasMacro
-}
-
-func parseObjCModuleImportSnippet(snippet string) string {
-	s := strings.TrimSpace(snippet)
-	if !strings.HasPrefix(s, "@import") {
-		return ""
-	}
-	s = s[len("@import"):]
-	if len(s) == 0 || !isObjCModuleSpace(s[0]) {
-		return ""
-	}
-	s = strings.TrimLeft(s, " \t\r\n")
-	if s == "" || !isObjCIdentStart(s[0]) {
-		return ""
-	}
-	end := 0
-	for end < len(s) {
-		c := s[end]
-		if isObjCIdentByte(c) || c == '.' {
-			end++
-			continue
-		}
-		break
-	}
-	return strings.TrimRight(s[:end], ".")
-}
-
-func isObjCModuleSpace(c byte) bool {
-	return c == ' ' || c == '\t' || c == '\r' || c == '\n'
-}
-
-func isObjCIdentStart(c byte) bool {
-	return c == '_' || c == '$' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
-}
-
-func isObjCIdentByte(c byte) bool {
-	return isObjCIdentStart(c) || c >= '0' && c <= '9'
 }
 
 // resolveObjCModule maps an @import module name to the compile units that
@@ -203,27 +171,11 @@ func resolveObjCModule(fs filesys_interface.FileSystem, units []*ssa.CompileUnit
 	}
 	for _, unit := range units {
 		for _, file := range unit.Files {
-			norm := ssa.NormalizeUnitPath(fs, file)
-			segs := strings.Split(norm, "/")
+			norm := "/" + ssa.NormalizeUnitPath(fs, file) + "/"
 			matched := false
 			for _, needle := range needles {
-				if len(needle) == 0 {
-					continue
-				}
-				for i := 0; i+len(needle) <= len(segs); i++ {
-					ok := true
-					for j := range needle {
-						if segs[i+j] != needle[j] {
-							ok = false
-							break
-						}
-					}
-					if ok {
-						matched = true
-						break
-					}
-				}
-				if matched {
+				if len(needle) > 0 && strings.Contains(norm, "/"+strings.Join(needle, "/")+"/") {
+					matched = true
 					break
 				}
 			}

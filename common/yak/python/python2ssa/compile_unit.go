@@ -1,6 +1,7 @@
 package python2ssa
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/yaklang/minirehs"
@@ -103,34 +104,17 @@ type pyImportEdge struct {
 	pkg    string
 }
 
+var pyUnescapeReplacer = strings.NewReplacer(
+	`\\`, `\`,
+	`\"`, `"`,
+	`\'`, `'`,
+	`\n`, "\n",
+	`\t`, "\t",
+)
+
 // unescapePyString applies the escapes that appear in module names in practice.
 func unescapePyString(raw string) string {
-	out := strings.Builder{}
-	out.Grow(len(raw))
-	for i := 0; i < len(raw); i++ {
-		if raw[i] == '\\' && i+1 < len(raw) {
-			switch raw[i+1] {
-			case '\\':
-				out.WriteByte('\\')
-			case '"':
-				out.WriteByte('"')
-			case '\'':
-				out.WriteByte('\'')
-			case 'n':
-				out.WriteByte('\n')
-			case 't':
-				out.WriteByte('\t')
-			default:
-				// Unknown escape: keep both characters verbatim.
-				out.WriteByte(raw[i])
-				out.WriteByte(raw[i+1])
-			}
-			i++
-			continue
-		}
-		out.WriteByte(raw[i])
-	}
-	return out.String()
+	return pyUnescapeReplacer.Replace(raw)
 }
 
 // String renders the import kind for the dedupe key.
@@ -255,10 +239,8 @@ func resolvePyDynamicImport(
 	return ssa.ResolvePathImport(pathToKey, ssa.UnitDir(fs, base))
 }
 
-// splitPyImportNames parses the tail of a plain `import` statement
-// ("a, b, c" or "a as b, c as d", possibly with a trailing comment) into the
-// list of imported module names, dropping aliases and anything that is not a
-// valid dotted module name (e.g. stray parens from `import (a, b)`).
+// splitPyImportNames parses the tail of a plain `import` statement into the
+// list of imported module names, dropping aliases and invalid names.
 func splitPyImportNames(s string) []string {
 	var names []string
 	for _, part := range strings.Split(s, ",") {
@@ -276,23 +258,16 @@ func splitPyImportNames(s string) []string {
 	return names
 }
 
-func pyValidModuleName(s string) bool {
-	if s == "" {
-		return false
-	}
-	first := s[0]
-	if !(first == '_' || first >= 'a' && first <= 'z' || first >= 'A' && first <= 'Z') {
-		return false
-	}
-	for i := 1; i < len(s); i++ {
-		c := s[i]
-		if c == '_' || c == '.' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
-			continue
-		}
-		return false
-	}
-	return true
-}
+var (
+	pyModuleNameRe        = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]*$`)
+	pyLiteralRe           = regexp.MustCompile(`^(?:"((?:\\.|[^"\\\r\n])*)"|'((?:\\.|[^'\\\r\n])*)')`)
+	pyDynamicArgRe        = regexp.MustCompile(`^[^(]*\(\s*("(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*')`)
+	pyDynamicPkgRe        = regexp.MustCompile(`\bpackage\s*=\s*("(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*')`)
+	pyFromTargetRe        = regexp.MustCompile(`(?m)(?:^|;)\s*from\s+([^\s;]+)\s+import\b`)
+	pyImportTailRe        = regexp.MustCompile(`(?m)(?:^|;)\s*import\s+([^;\r\n#]+)`)
+	pyDynamicReceiverTail = regexp.MustCompile(`[A-Za-z0-9_\x80-\xff]$`)
+	pyImportlibReceiver   = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.\x80-\xff])importlib\s*\.\s*$`)
+)
 
 const (
 	pyRuleFrom minirehs.PatternID = iota
@@ -315,120 +290,76 @@ var pyPlanRules = planscan.MustRuleSet("python",
 	},
 )
 
+func pyValidModuleName(s string) bool {
+	return pyModuleNameRe.MatchString(s)
+}
+
 func parsePyLiteralAt(s string, i int) (string, int, bool) {
-	if i >= len(s) || (s[i] != '\'' && s[i] != '"') {
+	if i >= len(s) || strings.HasPrefix(s[i:], "\"\"\"") || strings.HasPrefix(s[i:], "'''") {
 		return "", i, false
 	}
-	if strings.HasPrefix(s[i:], string([]byte{s[i], s[i], s[i]})) {
+	loc := pyLiteralRe.FindStringSubmatchIndex(s[i:])
+	if loc == nil {
 		return "", i, false
 	}
-	quote := s[i]
-	i++
-	start := i
-	for i < len(s) {
-		if s[i] == '\\' {
-			i += 2
-			continue
+	start, end := -1, -1
+	for group := 1; group <= 2; group++ {
+		if 2*group+1 < len(loc) && loc[2*group] >= 0 {
+			start, end = loc[2*group], loc[2*group+1]
+			break
 		}
-		if s[i] == quote {
-			return unescapePyString(s[start:i]), i + 1, true
-		}
-		if s[i] == '\n' {
-			return "", start, false
-		}
-		i++
 	}
-	return "", start, false
+	if start < 0 {
+		return "", i, false
+	}
+	raw := s[i+start : i+end]
+	return unescapePyString(raw), i + loc[1], true
 }
 
 func pyDynamicArgSnippet(frag string) (string, bool) {
-	open := strings.IndexByte(frag, '(')
-	if open < 0 {
+	loc := pyDynamicArgRe.FindStringSubmatchIndex(frag)
+	if loc == nil {
 		return "", false
 	}
-	rest := strings.TrimLeft(frag[open+1:], " \t")
-	first, end, ok := parsePyLiteralAt(rest, 0)
-	if !ok || first == "" {
+	raw := frag[loc[2]:loc[3]]
+	value, _, ok := parsePyLiteralAt(raw, 0)
+	if !ok || value == "" {
 		return "", false
 	}
-	rest = strings.TrimLeft(rest[end:], " \t")
+	rest := strings.TrimLeft(frag[loc[1]:], " \t")
 	if rest != "" && rest[0] != ',' {
 		return "", false
 	}
-	return first, true
+	return value, true
 }
 
 func pyDynamicPkgSnippet(frag string) string {
-	open := strings.IndexByte(frag, '(')
-	if open < 0 {
+	match := pyDynamicPkgRe.FindStringSubmatch(frag)
+	if match == nil {
 		return ""
 	}
-	rest := frag[open+1:]
-	for i := 0; i < len(rest); {
-		if strings.HasPrefix(rest[i:], "package") {
-			beforeOK := i == 0 || !(rest[i-1] == '_' || rest[i-1] >= 'a' && rest[i-1] <= 'z' || rest[i-1] >= 'A' && rest[i-1] <= 'Z' || rest[i-1] >= '0' && rest[i-1] <= '9')
-			after := i + len("package")
-			afterOK := after >= len(rest) || !(rest[after] == '_' || rest[after] >= 'a' && rest[after] <= 'z' || rest[after] >= 'A' && rest[after] <= 'Z' || rest[after] >= '0' && rest[after] <= '9')
-			if beforeOK && afterOK {
-				j := after
-				for j < len(rest) && (rest[j] == ' ' || rest[j] == '\t') {
-					j++
-				}
-				if j < len(rest) && rest[j] == '=' {
-					j++
-					for j < len(rest) && (rest[j] == ' ' || rest[j] == '\t') {
-						j++
-					}
-					if pkg, _, ok := parsePyLiteralAt(rest, j); ok {
-						return pkg
-					}
-				}
-			}
-		}
-		i++
+	value, _, ok := parsePyLiteralAt(match[1], 0)
+	if !ok {
+		return ""
 	}
-	return ""
+	return value
 }
 
 func pyDynamicReceiverOK(masked []byte, offset int) bool {
 	if offset < 0 || offset > len(masked) {
 		return false
 	}
-	i := offset - 1
-	for i >= 0 && (masked[i] == ' ' || masked[i] == '\t' || masked[i] == '\r' || masked[i] == '\n') {
-		i--
-	}
-	if i < 0 {
+	prefix := strings.TrimRight(string(masked[:offset]), " \t\r\n")
+	if prefix == "" {
 		return true
 	}
-	c := masked[i]
-	if c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c >= 0x80 {
-		// Part of a larger identifier, not a standalone callee.
+	if pyDynamicReceiverTail.MatchString(prefix) {
 		return false
 	}
-	if c != '.' {
+	if !strings.HasSuffix(prefix, ".") {
 		return true
 	}
-	j := i - 1
-	for j >= 0 && (masked[j] == ' ' || masked[j] == '\t' || masked[j] == '\r' || masked[j] == '\n') {
-		j--
-	}
-	if j < 0 || !(masked[j] == '_' || masked[j] >= 'a' && masked[j] <= 'z' || masked[j] >= 'A' && masked[j] <= 'Z') {
-		return false
-	}
-	end := j + 1
-	for j >= 0 && (masked[j] == '_' || masked[j] >= 'a' && masked[j] <= 'z' || masked[j] >= 'A' && masked[j] <= 'Z' || masked[j] >= '0' && masked[j] <= '9') {
-		j--
-	}
-	receiver := string(masked[j+1 : end])
-	if receiver != "importlib" {
-		return false
-	}
-	k := j
-	for k >= 0 && (masked[k] == ' ' || masked[k] == '\t' || masked[k] == '\r' || masked[k] == '\n') {
-		k--
-	}
-	return k < 0 || masked[k] != '.'
+	return pyImportlibReceiver.MatchString(prefix)
 }
 
 func scanPyImportEdgesWithSession(session *planscan.Session, src []byte) []pyImportEdge {
@@ -442,23 +373,19 @@ func scanPyImportEdgesWithSession(session *planscan.Session, src []byte) []pyImp
 		seen[key] = true
 		edges = append(edges, edge)
 	}
-	masked, matches, err := session.ScanSource(src, planscan.CommentFamilyHash, planscan.MaskConfig{})
+	res, err := session.ScanSource(src, planscan.CommentFamilyHash, planscan.MaskConfig{})
 	if err != nil {
 		return edges
 	}
-	for _, m := range matches {
-		frag := string(planscan.MaskedSlice(masked, m))
+	for _, m := range res.Matches {
+		frag := string(res.Masked[m.From:m.To])
 		switch m.ID {
 		case pyRuleFrom:
-			frag = strings.TrimLeft(frag, " \t;")
-			if !strings.HasPrefix(frag, "from") {
+			match := pyFromTargetRe.FindStringSubmatch(frag)
+			if match == nil {
 				continue
 			}
-			keyword := strings.LastIndex(frag, "import")
-			if keyword < 0 {
-				continue
-			}
-			target := strings.TrimSpace(strings.TrimSpace(strings.TrimPrefix(frag[:keyword], "from")))
+			target := strings.TrimSpace(match[1])
 			if target == "" {
 				continue
 			}
@@ -473,16 +400,15 @@ func scanPyImportEdgesWithSession(session *planscan.Session, src []byte) []pyImp
 				add(pyImportEdge{kind: pyImportAbsolute, module: target})
 			}
 		case pyRuleImport:
-			frag = strings.TrimLeft(frag, " \t;")
-			if !strings.HasPrefix(frag, "import") {
+			match := pyImportTailRe.FindStringSubmatch(frag)
+			if match == nil {
 				continue
 			}
-			tail := strings.TrimSpace(strings.TrimPrefix(frag, "import"))
-			for _, mod := range splitPyImportNames(tail) {
+			for _, mod := range splitPyImportNames(match[1]) {
 				add(pyImportEdge{kind: pyImportAbsolute, module: mod})
 			}
 		case pyRuleDynamic:
-			if !pyDynamicReceiverOK(masked, m.From) {
+			if !pyDynamicReceiverOK(res.Masked, m.From) {
 				continue
 			}
 			mod, ok := pyDynamicArgSnippet(frag)

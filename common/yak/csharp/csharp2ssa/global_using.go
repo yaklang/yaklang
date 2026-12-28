@@ -1,6 +1,9 @@
 package csharp2ssa
 
 import (
+	"bytes"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -180,366 +183,103 @@ type csharpScannedUsing struct {
 	target string
 	global bool
 }
-
-// csharpFileScan is the project-planning view of one source file. It is kept
-// deliberately smaller than an AST: compilation-unit partitioning needs only
-// the declared namespace, import targets and the global-using snippets that are
-// parsed into the project-wide registry below.
 type csharpFileScan struct {
-	namespaceName    string
-	namespaceNames   []string
-	usings           []csharpScannedUsing
-	globalDirectives []string
+	namespaceName                    string
+	namespaceNames, globalDirectives []string
+	usings                           []csharpScannedUsing
 }
 
-const (
-	csharpRuleNamespace minirehs.PatternID = iota
-	csharpRuleGlobalUsing
-	csharpRuleUsing
+const csharpRuleNamespace, csharpRuleUsing = minirehs.PatternID(0), minirehs.PatternID(1)
+
+var (
+	csharpPlanRules        = planscan.MustRuleSet("csharp", planscan.Rule{ID: csharpRuleNamespace, Expr: `\bnamespace\s+[A-Za-z_@][A-Za-z0-9_.@\s]*?(?:\{|;)`}, planscan.Rule{ID: csharpRuleUsing, Expr: `\b(?:global\s+)?using\s+(?:static\s+)?[^;{}]+;`})
+	csharpInactiveRe       = regexp.MustCompile(`(?ms)^[ \t]*#[ \t]*if[ \t]+false\b[\s\S]*?^[ \t]*#[ \t]*(?:endif|else|elif)\b`)
+	csharpNonNewlineRe     = regexp.MustCompile(`[^\r\n]`)
+	csharpBraceRe          = regexp.MustCompile(`[{}]`)
+	csharpNamespaceParseRe = regexp.MustCompile(`(?s)^\s*namespace\s+([A-Za-z_@][A-Za-z0-9_@]*(?:\s*\.\s*[A-Za-z_@][A-Za-z0-9_@]*)*)\s*(\{|;)\s*$`)
+	csharpUsingParseRe     = regexp.MustCompile(`(?s)^\s*(global\s+)?using\s+(?:static\s+)?(?:[A-Za-z_@][A-Za-z0-9_]*\s*=\s*)?([A-Za-z_@][A-Za-z0-9_.@:<>?,\[\]\s]*?)\s*;$`)
 )
 
-var csharpPlanRules = planscan.MustRuleSet("csharp",
-	planscan.Rule{
-		ID:   csharpRuleNamespace,
-		Expr: `\bnamespace[ \t\r\n]+[A-Za-z_@][A-Za-z0-9_.@ \t\r\n]*?(?:\{|;)`,
-	},
-	planscan.Rule{
-		ID:   csharpRuleGlobalUsing,
-		Expr: `\bglobal\s+using\s+(?:static\s+)?[^;{}]+;`,
-	},
-	planscan.Rule{
-		ID:             csharpRuleUsing,
-		Expr:           `(?m)^[ \t]*using[ \t\r\n]+(?:static[ \t\r\n]+)?[^;{}]+;`,
-		DependencyOnly: true,
-	},
-)
-
-var csharpMaskConfig = planscan.MaskConfig{}
-
-func isCSharpWordByte(c byte) bool {
-	return c == '_' || c == '@' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c >= 0x80
+func maskCSharpInactive(src []byte) []byte {
+	if !bytes.Contains(src, []byte("#if")) {
+		return src
+	}
+	return csharpInactiveRe.ReplaceAllFunc(src, func(m []byte) []byte { return csharpNonNewlineRe.ReplaceAll(m, []byte(" ")) })
 }
-
-func consumeCSharpWord(s string, i int) (string, int) {
-	if i >= len(s) {
-		return "", i
-	}
-	start := i
-	if s[i] == '@' {
-		i++
-	}
-	if i >= len(s) || !(s[i] == '_' || s[i] >= 'a' && s[i] <= 'z' || s[i] >= 'A' && s[i] <= 'Z' || s[i] >= 0x80) {
-		return "", start
-	}
-	for i < len(s) && isCSharpWordByte(s[i]) {
-		i++
-	}
-	return s[start:i], i
-}
-
-func csharpValidIdentifier(s string) bool {
-	if s == "" {
-		return false
-	}
-	_, end := consumeCSharpWord(s, 0)
-	return end == len(s)
-}
-
-func csharpConsumeGenerics(s string, i int) (int, bool) {
-	if i >= len(s) || s[i] != '<' {
-		return i, true
-	}
-	depth := 0
-	for i < len(s) {
-		switch s[i] {
-		case '<':
-			depth++
-			i++
-		case '>':
-			depth--
-			i++
-			if depth == 0 {
-				return i, true
-			}
-		case ',', '.', '?', '[', ']', ':', '_', '@', ' ':
-			i++
-		default:
-			if s[i] >= 'a' && s[i] <= 'z' || s[i] >= 'A' && s[i] <= 'Z' || s[i] >= '0' && s[i] <= '9' || s[i] >= 0x80 {
-				i++
-			} else {
-				return i, false
-			}
-		}
-	}
-	return i, false
-}
-
-func csharpNamespaceOrTypeNameText(text string) (string, bool) {
-	text = strings.Join(strings.Fields(text), "")
-	if text == "" {
-		return "", false
-	}
-	i := 0
-	_, end := consumeCSharpWord(text, i)
-	if end == i {
-		return "", false
-	}
-	i = end
-	if i+1 < len(text) && text[i] == ':' && text[i+1] == ':' {
-		i += 2
-		_, end = consumeCSharpWord(text, i)
-		if end == i {
-			return "", false
-		}
-		i = end
-	}
-	var ok bool
-	if i, ok = csharpConsumeGenerics(text, i); !ok {
-		return "", false
-	}
-	for i < len(text) {
-		if text[i] != '.' {
-			return "", false
-		}
-		i++
-		_, end = consumeCSharpWord(text, i)
-		if end == i {
-			return "", false
-		}
-		i = end
-		if i, ok = csharpConsumeGenerics(text, i); !ok {
-			return "", false
-		}
-	}
-	return text, true
-}
-
-func csharpSpaceDirective(snippet string) string {
-	// Keep the directive parseable while matching the historical detached-AST
-	// input shape, which separated punctuation tokens with spaces.
-	var parts []string
-	for i := 0; i < len(snippet); {
-		c := snippet[i]
-		if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
-			i++
-			continue
-		}
-		if c == '_' || c == '@' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
-			start := i
-			if c == '@' {
-				i++
-			}
-			for i < len(snippet) && isCSharpWordByte(snippet[i]) {
-				i++
-			}
-			parts = append(parts, snippet[start:i])
-			continue
-		}
-		if c == ':' && i+1 < len(snippet) && snippet[i+1] == ':' {
-			parts = append(parts, "::")
-			i += 2
-			continue
-		}
-		parts = append(parts, string(c))
-		i++
-	}
-	return strings.Join(parts, " ")
-}
-
-func parseCSharpUsingSnippet(snippet string) (csharpScannedUsing, string, bool) {
-	s := strings.TrimSpace(snippet)
-	if !strings.HasSuffix(s, ";") {
-		return csharpScannedUsing{}, "", false
-	}
-	s = strings.TrimSpace(strings.TrimSuffix(s, ";"))
-	isGlobal := false
-	word, next := consumeCSharpWord(s, 0)
-	if word == "global" {
-		isGlobal = true
-		s = strings.TrimSpace(s[next:])
-		word, next = consumeCSharpWord(s, 0)
-	}
-	if word != "using" {
-		return csharpScannedUsing{}, "", false
-	}
-	s = strings.TrimSpace(s[next:])
-	word, next = consumeCSharpWord(s, 0)
-	if word == "static" {
-		s = strings.TrimSpace(s[next:])
-	}
-	if s == "" {
-		return csharpScannedUsing{}, "", false
-	}
-	// An alias assignment is the only '=' accepted by a using directive and
-	// must immediately follow its single identifier. This rejects top-level
-	// using declarations such as `using var handle = Open();`.
-	if eq := strings.IndexByte(s, '='); eq >= 0 {
-		prefix := strings.TrimSpace(s[:eq])
-		if !csharpValidIdentifier(prefix) {
-			return csharpScannedUsing{}, "", false
-		}
-		s = strings.TrimSpace(s[eq+1:])
-	}
-	if strings.Contains(s, "=") {
-		return csharpScannedUsing{}, "", false
-	}
-	target, ok := csharpNamespaceOrTypeNameText(s)
-	if !ok {
-		return csharpScannedUsing{}, "", false
-	}
-	return csharpScannedUsing{target: target, global: isGlobal}, csharpSpaceDirective(snippet), true
-}
-
-type csharpScope struct {
-	namespace string
-}
-
-func csharpActiveNamespace(stack []csharpScope, fileScoped string) string {
+func csharpNamespaceOnlyScope(stack []string) bool { return !slices.Contains(stack, "") }
+func csharpActiveNamespace(stack []string, fileScoped string) string {
 	for i := len(stack) - 1; i >= 0; i-- {
-		if stack[i].namespace != "" {
-			return stack[i].namespace
+		if stack[i] != "" {
+			return stack[i]
 		}
 	}
 	return fileScoped
 }
-
-func csharpNamespaceOnlyScope(stack []csharpScope) bool {
-	for _, scope := range stack {
-		if scope.namespace == "" {
-			return false
-		}
-	}
-	return true
-}
-
 func scanCSharpFileWithSession(session *planscan.Session, source string) csharpFileScan {
 	scan := csharpFileScan{}
-	src := planscan.MaskCSharpInactive([]byte(source))
-	masked, matches, err := session.ScanSource(src, planscan.CommentFamilyC, csharpMaskConfig)
+	res, err := session.ScanSource(maskCSharpInactive([]byte(source)), planscan.CommentFamilyC, planscan.MaskConfig{})
 	if err != nil {
 		return scan
 	}
-	code := planscan.MaskCommentsAndStrings(src, planscan.CommentFamilyC, csharpMaskConfig)
-	var stack []csharpScope
+	braces := csharpBraceRe.FindAllIndex(res.Code, -1)
+	var stack []string
 	fileScoped := ""
-	cursor := 0
-	advanceBraces := func(to int) {
-		if to > len(code) {
-			to = len(code)
-		}
-		for cursor < to {
-			switch code[cursor] {
-			case '{':
-				stack = append(stack, csharpScope{})
-			case '}':
-				if len(stack) > 0 {
-					stack = stack[:len(stack)-1]
-				}
+	cursor, braceIdx := 0, 0
+	advance := func(to int) {
+		for ; braceIdx < len(braces) && braces[braceIdx][0] < to; braceIdx++ {
+			pos := braces[braceIdx][0]
+			if pos < cursor {
+				continue
 			}
-			cursor++
+			if res.Code[pos] == '{' {
+				stack = append(stack, "")
+			} else if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
+			}
+			cursor = pos + 1
+		}
+		if to > cursor {
+			cursor = to
 		}
 	}
-	for _, m := range matches {
+	for _, m := range res.Matches {
 		if m.From < cursor {
 			continue
 		}
-		advanceBraces(m.From)
-		snippet := string(planscan.MaskedSlice(masked, m))
+		advance(m.From)
+		snippet := string(res.Masked[m.From:m.To])
 		switch m.ID {
 		case csharpRuleNamespace:
-			trimmed := strings.TrimSpace(snippet)
-			delim := byte(0)
-			if strings.HasSuffix(trimmed, "{") {
-				delim = '{'
-			} else if strings.HasSuffix(trimmed, ";") {
-				delim = ';'
-			}
-			if delim == 0 {
-				continue
-			}
-			body := strings.TrimSpace(strings.TrimSuffix(trimmed, string(delim)))
-			word, next := consumeCSharpWord(body, 0)
-			if word != "namespace" {
-				continue
-			}
-			declaredText := strings.TrimSpace(body[next:])
-			declared := strings.Join(strings.Fields(declaredText), "")
-			if !csharpNamespaceTextValid(declared) {
-				continue
-			}
-			namespaceName := declared
-			if parent := csharpActiveNamespace(stack, fileScoped); parent != "" {
-				namespaceName = parent + "." + declared
-			}
-			if scan.namespaceName == "" {
-				scan.namespaceName = namespaceName
-			}
-			scan.namespaceNames = appendUnique(scan.namespaceNames, namespaceName)
-			if delim == '{' {
-				stack = append(stack, csharpScope{namespace: namespaceName})
-			} else if len(stack) == 0 {
-				if fileScoped == "" {
-					fileScoped = namespaceName
+			if parts := csharpNamespaceParseRe.FindStringSubmatch(snippet); parts != nil && csharpNamespaceOnlyScope(stack) {
+				name := strings.Join(strings.Fields(parts[1]), "")
+				if parent := csharpActiveNamespace(stack, fileScoped); parent != "" {
+					name = parent + "." + name
+				}
+				if scan.namespaceName == "" {
+					scan.namespaceName = name
+				}
+				scan.namespaceNames = appendUnique(scan.namespaceNames, name)
+				if parts[2] == "{" {
+					stack = append(stack, name)
+				} else if len(stack) == 0 && fileScoped == "" {
+					fileScoped = name
 				}
 			}
-			cursor = m.To
-		case csharpRuleGlobalUsing, csharpRuleUsing:
-			if m.ID == csharpRuleUsing && csharpPrevWord(masked, m.From) == "global" {
-				cursor = m.To
-				continue
+		case csharpRuleUsing:
+			if parts := csharpUsingParseRe.FindStringSubmatch(snippet); parts != nil {
+				target, global := strings.Join(strings.Fields(parts[2]), ""), parts[1] != ""
+				if target != "" && (!global || (len(stack) == 0 && fileScoped == "")) && (global || csharpNamespaceOnlyScope(stack)) {
+					scan.usings = append(scan.usings, csharpScannedUsing{target: target, global: global})
+					if global {
+						scan.globalDirectives = append(scan.globalDirectives, strings.TrimSpace(snippet))
+					}
+				}
 			}
-			using, directive, ok := parseCSharpUsingSnippet(snippet)
-			if !ok {
-				cursor = m.To
-				continue
-			}
-			if using.global && (len(stack) != 0 || fileScoped != "") {
-				cursor = m.To
-				continue
-			}
-			if m.ID == csharpRuleUsing && !csharpNamespaceOnlyScope(stack) {
-				cursor = m.To
-				continue
-			}
-			scan.usings = append(scan.usings, using)
-			if using.global {
-				scan.globalDirectives = append(scan.globalDirectives, directive)
-			}
-			cursor = m.To
-		default:
-			cursor = m.To
 		}
+		cursor = m.To
 	}
 	return scan
 }
-
-func csharpNamespaceTextValid(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, part := range strings.Split(s, ".") {
-		if !csharpValidIdentifier(part) {
-			return false
-		}
-	}
-	return true
-}
-
-func csharpPrevWord(src []byte, offset int) string {
-	i := offset - 1
-	for i >= 0 && (src[i] == ' ' || src[i] == '\t' || src[i] == '\r' || src[i] == '\n') {
-		i--
-	}
-	if i < 0 || !isCSharpWordByte(src[i]) {
-		return ""
-	}
-	end := i + 1
-	for i >= 0 && isCSharpWordByte(src[i]) {
-		i--
-	}
-	return string(src[i+1 : end])
-}
-
 func scanCSharpFile(source string) csharpFileScan {
 	session, err := planscan.OpenSession(csharpPlanRules, csharpPlanRules.Allowed(true))
 	if err != nil {
@@ -548,10 +288,6 @@ func scanCSharpFile(source string) csharpFileScan {
 	defer session.Close()
 	return scanCSharpFileWithSession(session, source)
 }
-
-// scanCSharpGlobalUsingDirectives remains as the focused helper used by the
-// registry tests. Project planning calls scanCSharpFile directly and caches the
-// complete result.
 func scanCSharpGlobalUsingDirectives(source string) []string {
 	return scanCSharpFile(source).globalDirectives
 }

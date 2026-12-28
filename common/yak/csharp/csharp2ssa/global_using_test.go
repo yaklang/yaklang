@@ -1,6 +1,7 @@
 package csharp2ssa
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -103,7 +104,7 @@ namespace
 		{target: "Demo.Inner"},
 	}, scan.usings)
 	require.Len(t, scan.globalDirectives, 1)
-	require.Contains(t, scan.globalDirectives[0], "Demo . Shared")
+	require.Contains(t, scan.globalDirectives[0], "Demo.Shared")
 
 	fileScoped := scanCSharpFile(`
 namespace Real.FileScoped;
@@ -226,4 +227,23 @@ func TestCSharpPlanCompileUnitsSingleReadAndStateless(t *testing.T) {
 	require.Equal(t, "csharp:Zeta", units2[0].Key)
 	require.Equal(t, map[string]int{"zeta/Zeta.cs": 1}, countSecond.reads)
 	require.Empty(t, edges2, "reused builder must not retain first project's using edges")
+}
+
+func TestMaskCSharpInactiveRegex(t *testing.T) {
+	src := []byte("namespace App {\n#if false\nusing Fake;\nnamespace Fake { }\n#else\nusing Real;\n#endif\n#if DEBUG\nusing DebugOnly;\n#endif\n}\n")
+	masked := maskCSharpInactive(src)
+	require.Equal(t, len(src), len(masked))
+	require.Equal(t, strings.Count(string(src), "\n"), strings.Count(string(masked), "\n"))
+	require.NotContains(t, string(masked), "using Fake")
+	require.NotContains(t, string(masked), "namespace Fake")
+	require.Contains(t, string(masked), "using Real")
+	require.Contains(t, string(masked), "using DebugOnly")
+}
+
+func TestScanCSharpSingleLineNamespaceUsingAndGlobalIdentifier(t *testing.T) {
+	scan := scanCSharpFile("int global = 1;\nusing Bar;\nnamespace Foo { using Baz; }\n")
+	require.Equal(t, "Foo", scan.namespaceName)
+	require.Equal(t, []string{"Foo"}, scan.namespaceNames)
+	require.Equal(t, []csharpScannedUsing{{target: "Bar"}, {target: "Baz"}}, scan.usings)
+	require.Empty(t, scan.globalDirectives)
 }
