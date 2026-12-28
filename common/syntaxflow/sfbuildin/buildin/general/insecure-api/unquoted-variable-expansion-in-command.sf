@@ -3,7 +3,7 @@ desc(
 	language: "general"
 	title: "源码匹配：检测到命令中未加引号的变量展开"
 	title_zh: "检测到命令中未加引号的变量展开",
-	type: vuln
+	type: audit
 	level: "middle"
 	rule_id: "source-unquoted-variable-expansion-in-command-regexp"
 	risk: "unsafe-shell-expansion"

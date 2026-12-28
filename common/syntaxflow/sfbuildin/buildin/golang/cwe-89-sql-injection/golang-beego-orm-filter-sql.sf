@@ -17,6 +17,8 @@ SOLUTION
 REFERENCE
 )
 
+<include('golang-user-input')> as $src;
+
 orm?{<fullTypeName>?{have: 'github.com/beego/beego/v2/client/orm'}} as $orm;
 $orm.NewOrm() as $db;
 orm.NewOrm() as $db;
@@ -36,8 +38,12 @@ $db.QueryTable() as $qs;
 	until: `*?{have: ".Sprintf"}`,
 }-> as $highFmtDirect);
 
-alert $highDirect
-alert $highFmtDirect
+// 只有拼接结果来自请求参数时才告警；固定表名前缀、配置值或纯内部拼接
+// 不具备 SQL 注入语义。
+$highDirect?{!opcode: const}?{<self> #{include: `* & $src`}->} as $taintedDirect;
+$highFmtDirect?{!opcode: const}?{<self> #{include: `* & $src`}->} as $taintedFmt;
+alert $taintedDirect
+alert $taintedFmt
 
 desc(
 	lang: golang
@@ -92,6 +98,33 @@ func (c *ProjectController) handle() {
 	o := orm.NewOrm()
 	qs := o.QueryTable("casbin_rule")
 	_, _ = qs.Filter("project_id", projid).All(&paths)
+}
+PARAM
+)
+
+desc(
+	lang: golang
+	'safefile://beego_filter_internal_concat.go': <<<PARAM
+package demo
+
+import (
+	"strconv"
+
+	beego "github.com/beego/beego/v2/server/web"
+	"github.com/beego/beego/v2/client/orm"
+)
+
+type ProjectController struct {
+	beego.Controller
+}
+
+func (c *ProjectController) handle() {
+	var paths []string
+	o := orm.NewOrm()
+	qs := o.QueryTable("casbin_rule")
+	prefix := "v1__contains"
+	value := prefix + "_" + strconv.Itoa(123)
+	_, _ = qs.Filter("parentidpath__contains", value).All(&paths)
 }
 PARAM
 )

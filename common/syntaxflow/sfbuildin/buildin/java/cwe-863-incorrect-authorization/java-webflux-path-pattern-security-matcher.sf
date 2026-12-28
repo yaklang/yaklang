@@ -26,11 +26,12 @@ pathWithinApplication() as $pathWithinApplication;
 parse(* as $patternArg) as $parseCall;
 matchAndExtract(* as $matchAndExtract);
 
-check $pathWithinApplication;
 check $parseCall;
-check $matchAndExtract;
+// 只有当 matchAndExtract 的路径参数来自 pathWithinApplication 时才告警，
+// 避免把仅调用同名 API 的其他过滤器/映射器当作授权匹配器。
+$matchAndExtract?{<self> #{until: `* & $pathWithinApplication`}-> & $pathWithinApplication} as $hit;
 
-alert $matchAndExtract for {
+alert $hit for {
 	title: "Audit WebFlux Path Pattern Security Matching",
 	title_zh: "审计WebFlux路径模式授权匹配",
 	level: "middle",

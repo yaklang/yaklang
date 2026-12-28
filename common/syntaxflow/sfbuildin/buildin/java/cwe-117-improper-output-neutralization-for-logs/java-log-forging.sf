@@ -68,10 +68,11 @@ REFERENCE
 <include("java-servlet-param")> as $source;
 <include("java-spring-mvc-param")> as $source;
 <include("java-log-record")> as $log;
-$log#{include:`* & $source`}-> as $dest;
-$dest<getPredecessors> as $sink;
+$log?{<self> #{include:`* & $source`}->} as $dest;
 
-alert $sink for {
+// 告警真正的日志调用，而不是它的所有 predecessor；否则同一日志里的整数状态码、
+// 常量或 Jackson/JsonUtils 序列化结果都会被错误地当成日志伪造 sink。
+alert $dest for {
 	level: "low",
 	message: "发现可能存在Java 日志伪造攻击",
 	title: "Check Java Log Forging Attack",

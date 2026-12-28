@@ -18,7 +18,7 @@ improper-authentication
 该用法属于已知危险 API 或弱密码学配置，可能被用于绕过校验、执行代码或泄露机密。
 
 ### 检测方式
-源码模式正则匹配，定位源码中的危险调用或配置。
+源码模式正则匹配代码中的 `SignatureAlgorithm.NONE`，排除注释和字符串字面量。
 DESC
 	solution: <<<SOLUTION
 ### 修复建议
@@ -33,12 +33,24 @@ class J {
 
 POS
 	"safefile://S.java": <<<NEG
-class S { void ok() { System.out.println("hs256"); } }
+class S {
+  void ok() {
+    System.out.println("hs256");
+    // SignatureAlgorithm.NONE is not used in production.
+    String doc = "SignatureAlgorithm.NONE";
+    (void)doc;
+  }
+}
 
 NEG
 )
 
-${*.java}.pattern_regex(/SignatureAlgorithm\.NONE/) as $hit
+${*.java}.pattern_regex(/SignatureAlgorithm\.NONE/) as $raw
+${*.java}.pattern_regex(/'[^'\n]*'/) as $sq
+${*.java}.pattern_regex(/"[^"\n]*"/) as $dq
+${*.java}.pattern_regex(/\/\/[^\n]*|\/\*[\s\S]*?\*\//) as $cm
+$sq + $dq + $cm as $quoted
+$raw not_inside $quoted as $hit
 alert $hit for {
 	level: "high",
 	title: "检测 Java JWT NONE 算法",
