@@ -22,7 +22,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/objc/objc2ssa"
 	"github.com/yaklang/yaklang/common/yak/perl/perl2ssa"
 	"github.com/yaklang/yaklang/common/yak/php/php2ssa"
-	"github.com/yaklang/yaklang/common/yak/r2ssa"
+	"github.com/yaklang/yaklang/common/yak/rlang"
 	"github.com/yaklang/yaklang/common/yak/ruby/ruby2ssa"
 	"github.com/yaklang/yaklang/common/yak/rust/rust2ssa"
 	"github.com/yaklang/yaklang/common/yak/scala/scala2ssa"
@@ -51,7 +51,7 @@ var LanguageBuilderCreater = map[ssaconfig.Language]ssa.CreateBuilder{
 	ssaconfig.PERL:    perl2ssa.CreateBuilder,
 	ssaconfig.ERLANG:  erlang2ssa.CreateBuilder,
 	ssaconfig.RUBY:    ruby2ssa.CreateBuilder,
-	ssaconfig.R:       r2ssa.CreateBuilder,
+	ssaconfig.R:       rlang.CreateBuilder,
 	ssaconfig.FORTRAN: fortran2ssa.CreateBuilder,
 }
 

@@ -1,6 +1,0 @@
-items <- c(1, 2, 3)
-settings <- list(mode = "safe", count = 2)
-print(items[1])
-print(settings$mode)
-print(TRUE && FALSE)
-print("a\nb")
