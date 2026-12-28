@@ -122,6 +122,82 @@ object Main {
 			refs: []string{"add", "main"},
 		},
 		{
+			name: "perl",
+			lang: ssaconfig.PERL,
+			file: "main.pl",
+			code: `
+sub add {
+    my ($a, $b) = @_;
+    return $a + $b;
+}
+my $x = 1;
+$x = add($x, 2);
+print $x;
+`,
+			refs: []string{"add"},
+		},
+		{
+			name: "erlang",
+			lang: ssaconfig.ERLANG,
+			file: "main.erl",
+			code: `
+-module(demo).
+-export([add/2, main/0]).
+add(A, B) -> A + B.
+main() ->
+    X = add(1, 2),
+    println(X),
+    ok.
+`,
+			refs: []string{"add", "main"},
+		},
+		{
+			name: "ruby",
+			lang: ssaconfig.RUBY,
+			file: "main.rb",
+			code: `
+def add(a, b)
+  a + b
+end
+x = add(1, 2)
+if x > 1
+  puts x
+end
+`,
+			refs: []string{"add"},
+		},
+		{
+			name: "r",
+			lang: ssaconfig.R,
+			file: "main.r",
+			code: `
+add <- function(a, b) a + b
+x <- add(1, 2)
+if (x > 1) {
+  print(x)
+}
+`,
+			refs: []string{"add"},
+		},
+		{
+			name: "fortran",
+			lang: ssaconfig.FORTRAN,
+			file: "main.f90",
+			code: `
+program main
+integer :: x
+x = add(1, 2)
+print *, x
+contains
+integer function add(a, b)
+integer, intent(in) :: a, b
+add = a + b
+end function add
+end program main
+`,
+			refs: []string{"add"},
+		},
+		{
 			name: "cpp",
 			lang: ssaconfig.CPP,
 			file: "main.cpp",
@@ -163,6 +239,36 @@ int main() {
 			prog := progs[0]
 			for _, ref := range tc.refs {
 				require.NotEmpty(t, prog.Ref(ref), "missing SSA symbol %q", ref)
+			}
+		})
+	}
+}
+
+func TestAddedFrontendsRegistration(t *testing.T) {
+	cases := []struct {
+		lang    ssaconfig.Language
+		export  string
+		ext     string
+		aliases []string
+	}{
+		{ssaconfig.PERL, "Perl", ".pl", []string{"perl", "pl"}},
+		{ssaconfig.ERLANG, "Erlang", ".erl", []string{"erlang", "erl"}},
+		{ssaconfig.RUBY, "Ruby", ".rb", []string{"ruby", "rb"}},
+		{ssaconfig.R, "R", ".r", []string{"r", "rlang"}},
+		{ssaconfig.FORTRAN, "Fortran", ".f90", []string{"fortran", "f90", "f95", "for"}},
+	}
+	for _, tc := range cases {
+		t.Run(string(tc.lang), func(t *testing.T) {
+			require.Contains(t, ssaconfig.GetAllSupportedLanguages(), string(tc.lang))
+			require.Equal(t, tc.ext, tc.lang.GetFileExt())
+			require.Equal(t, tc.lang, ssaapi.Exports[tc.export])
+			_, ok := ssaapi.LanguageBuilderCreater[tc.lang]
+			require.True(t, ok, "builder must be registered for %s", tc.lang)
+			for _, alias := range tc.aliases {
+				got, err := ssaconfig.ValidateLanguage(alias)
+				require.NoError(t, err, alias)
+				require.Equal(t, tc.lang, got, alias)
+				require.Equal(t, tc.lang, ssaconfig.CanonicalLanguage(ssaconfig.Language(alias)), alias)
 			}
 		})
 	}

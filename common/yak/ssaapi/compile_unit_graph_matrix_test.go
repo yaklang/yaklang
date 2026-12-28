@@ -29,14 +29,19 @@ var entryReachabilitySupportedLanguages = map[ssaconfig.Language]string{
 // entryReachabilityUnsupportedReason documents why the remaining frontends must
 // keep the full compile. Every entry has a matching frontend method and TODO.
 var entryReachabilityUnsupportedReason = map[ssaconfig.Language]string{
-	ssaconfig.Yak:    "include takes a runtime string",
-	ssaconfig.CPP:    "no compile unit dependency extractor yet",
-	ssaconfig.KOTLIN: "no package/import graph; classpath is external",
-	ssaconfig.SCALA:  "no package/import graph; classpath is external",
-	ssaconfig.LUA:    "require resolves through package.path at run time",
-	ssaconfig.RUST:   "module tree comes from mod/Cargo roots, not extracted",
-	ssaconfig.BASH:   "source operands are shell-expanded",
-	ssaconfig.SWIFT:  "no module/import graph; Swift files compile as one project scope",
+	ssaconfig.Yak:     "include takes a runtime string",
+	ssaconfig.CPP:     "no compile unit dependency extractor yet",
+	ssaconfig.KOTLIN:  "no package/import graph; classpath is external",
+	ssaconfig.SCALA:   "no package/import graph; classpath is external",
+	ssaconfig.LUA:     "require resolves through package.path at run time",
+	ssaconfig.RUST:    "module tree comes from mod/Cargo roots, not extracted",
+	ssaconfig.BASH:    "source operands are shell-expanded",
+	ssaconfig.SWIFT:   "no module/import graph; Swift files compile as one project scope",
+	ssaconfig.PERL:    "no package/import graph; Perl modules resolve at run time",
+	ssaconfig.ERLANG:  "no module dependency graph; Erlang calls resolve across modules",
+	ssaconfig.RUBY:    "no require/load graph; Ruby constants resolve at run time",
+	ssaconfig.R:       "no package dependency graph; R scripts load libraries at run time",
+	ssaconfig.FORTRAN: "no module/import graph; Fortran USE modules resolve across files",
 }
 
 // TestEntryReachabilityLanguageMatrix pins the support matrix to the code. A
