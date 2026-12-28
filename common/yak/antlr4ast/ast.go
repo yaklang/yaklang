@@ -12,45 +12,29 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
-// Language is kept as an opaque marker so visitors can keep their existing
-// node.Type(v.lang) call sites after moving from another parser backend.
-type Language struct{}
-
-var defaultLanguage = &Language{}
-
-func DefaultLanguage() *Language { return defaultLanguage }
-
-// Point mirrors a source position (zero-based line and byte column).
-type Point struct {
-	Row    uint32
-	Column uint32
-}
-
 // Node is one named parse-tree node. Parser rule contexts become named nodes;
-// direct punctuation tokens are not part of the named child list. Field labels
-// from the grammar are resolved lazily through the generated context getters.
+// direct punctuation tokens are not part of the child list. Field labels from
+// the grammar are resolved lazily through the generated context getters.
 type Node struct {
-	typ        string
-	text       string
-	startByte  int
-	endByte    int
-	startPoint Point
-	endPoint   Point
-	children   []*Node
+	typ       string
+	text      string
+	startByte int
+	endByte   int
+	children  []*Node
 
 	ctx   antlr.ParserRuleContext
 	conv  *converter
 	field map[string][]*Node
 }
 
-func (n *Node) Type(_ *Language) string {
+func (n *Node) Type() string {
 	if n == nil {
 		return ""
 	}
 	return n.typ
 }
 
-func (n *Node) Text(_ []byte) string {
+func (n *Node) Text() string {
 	if n == nil {
 		return ""
 	}
@@ -69,22 +53,6 @@ func (n *Node) EndByte() int {
 	}
 	return n.endByte
 }
-func (n *Node) StartPoint() Point {
-	if n == nil {
-		return Point{}
-	}
-	return n.startPoint
-}
-func (n *Node) EndPoint() Point {
-	if n == nil {
-		return Point{}
-	}
-	return n.endPoint
-}
-
-func (n *Node) IsNamed() bool   { return n != nil }
-func (n *Node) IsMissing() bool { return false }
-func (n *Node) IsError() bool   { return false }
 
 func (n *Node) ChildCount() int {
 	if n == nil {
@@ -100,11 +68,7 @@ func (n *Node) Child(i int) *Node {
 	return n.children[i]
 }
 
-func (n *Node) NamedChildCount() int                    { return n.ChildCount() }
-func (n *Node) NamedChild(i int) *Node                  { return n.Child(i) }
-func (n *Node) FieldNameForChild(int, *Language) string { return "" }
-
-func (n *Node) ChildByFieldName(name string, _ *Language) *Node {
+func (n *Node) ChildByFieldName(name string) *Node {
 	vs := n.fieldChildren(name)
 	if len(vs) == 0 {
 		return nil
@@ -153,56 +117,32 @@ func exportFirst(s string) string {
 	return string(unicode.ToUpper(r)) + s[size:]
 }
 
-// AST carries the raw ANTLR parse tree and its exact source. Conversion to
-// named nodes is deferred until an SSA builder asks for it.
-type AST struct {
-	Context antlr.ParserRuleContext
-	Source  []byte
-	Root    *Node
-	lang    *Language
-}
-
-func (a *AST) Convert() *AST {
-	if a == nil {
+// Source returns the exact input parsed by ANTLR. It may be the preprocessed
+// text rather than the file on disk, so node offsets match this source.
+func Source(ctx antlr.ParserRuleContext) []byte {
+	if ctx == nil || ctx.GetStart() == nil {
 		return nil
 	}
-	if a.Root == nil && a.Context != nil {
-		a.Root = Convert(a.Context, a.Source)
+	input := ctx.GetStart().GetInputStream()
+	if input == nil || input.Size() <= 0 {
+		return nil
 	}
-	return a
+	return []byte(input.GetText(0, input.Size()-1))
 }
-
-func (a *AST) Release() {
-	if a == nil {
-		return
-	}
-	a.Context = nil
-	a.Root = nil
-}
-
-type releaser struct{ ast *AST }
-
-func (r *releaser) ReleaseParseState() {
-	if r != nil {
-		r.ast.Release()
-	}
-}
-
-func (a *AST) GetParser() any { return &releaser{ast: a} }
 
 type converter struct {
 	src        []byte
 	runeStarts []int
-	lineStarts []int
 	cache      map[antlr.ParserRuleContext]*Node
 	tokens     map[antlr.Token]*Node
 }
 
-func Convert(ctx antlr.ParserRuleContext, src []byte) *Node {
+// Convert builds the named-node view of a generated parser context.
+func Convert(ctx antlr.ParserRuleContext) *Node {
 	if ctx == nil {
 		return nil
 	}
-	c := newConverter(src)
+	c := newConverter(Source(ctx))
 	return c.node(ctx)
 }
 
@@ -224,12 +164,6 @@ func newConverter(src []byte) *converter {
 		off += utf8.RuneLen(r)
 	}
 	c.runeStarts[len(runes)] = off
-	c.lineStarts = []int{0}
-	for i, b := range src {
-		if b == '\n' {
-			c.lineStarts = append(c.lineStarts, i+1)
-		}
-	}
 	return c
 }
 
@@ -243,25 +177,6 @@ func (c *converter) byteOffset(runeIdx int) int {
 	return c.runeStarts[runeIdx]
 }
 
-func (c *converter) pointAt(byteOff int) Point {
-	if byteOff < 0 {
-		byteOff = 0
-	}
-	if byteOff > len(c.src) {
-		byteOff = len(c.src)
-	}
-	lo, hi := 0, len(c.lineStarts)-1
-	for lo < hi {
-		mid := (lo + hi + 1) / 2
-		if c.lineStarts[mid] <= byteOff {
-			lo = mid
-		} else {
-			hi = mid - 1
-		}
-	}
-	return Point{Row: uint32(lo), Column: uint32(byteOff - c.lineStarts[lo])}
-}
-
 func (c *converter) node(ctx antlr.ParserRuleContext) *Node {
 	if ctx == nil {
 		return nil
@@ -273,7 +188,6 @@ func (c *converter) node(ctx antlr.ParserRuleContext) *Node {
 	c.cache[ctx] = n
 	start, end := c.contextSpan(ctx)
 	n.startByte, n.endByte = start, end
-	n.startPoint, n.endPoint = c.pointAt(start), c.pointAt(end)
 	if start < end && end <= len(c.src) {
 		n.text = string(c.src[start:end])
 	} else {
@@ -340,7 +254,6 @@ func (c *converter) token(tok antlr.Token) *Node {
 		}
 		if end <= len(c.src) {
 			n.startByte, n.endByte = start, end
-			n.startPoint, n.endPoint = c.pointAt(start), c.pointAt(end)
 			if n.text == "" {
 				n.text = string(c.src[start:end])
 			}
@@ -437,19 +350,11 @@ func NamedChildren(n *Node) []*Node {
 }
 
 // ChildrenField returns all field-labeled children for field.
-func ChildrenField(n *Node, _ *Language, field string) []*Node {
+func ChildrenField(n *Node, field string) []*Node {
 	if n == nil {
 		return nil
 	}
 	return n.fieldChildren(field)
-}
-
-// Field returns the first field-labeled child for field.
-func Field(n *Node, _ *Language, field string) *Node {
-	if n == nil {
-		return nil
-	}
-	return n.ChildByFieldName(field, nil)
 }
 
 // FieldExpr returns the first meaningful expression child in field.
@@ -458,7 +363,7 @@ func FieldExpr(n *Node, field string) *Node {
 		return nil
 	}
 	for _, c := range n.fieldChildren(field) {
-		if c == nil || c.IsMissing() {
+		if c == nil {
 			continue
 		}
 		switch c.typ {
@@ -470,16 +375,12 @@ func FieldExpr(n *Node, field string) *Node {
 	return nil
 }
 
-// WithRange runs fn with the builder range set to node's span.
+// WithRange runs fn with the builder range set to the parser context.
 func WithRange(b *ssa.FunctionBuilder, n *Node, fn func()) {
-	if b == nil || n == nil {
-		fn()
-		return
+	if b != nil && n != nil && n.ctx != nil {
+		restore := b.SetRange(n.ctx)
+		defer restore()
 	}
-	sp, ep := n.StartPoint(), n.EndPoint()
-	loc := ssa.NewCommonTokenLoc("", int(sp.Row), int(sp.Column), int(ep.Row), int(ep.Column))
-	restore := b.SetRangeWithCommonTokenLoc(loc)
-	defer restore()
 	fn()
 }
 
@@ -496,35 +397,4 @@ func Call(b *ssa.FunctionBuilder, name string, args []ssa.Value) ssa.Value {
 		args = []ssa.Value{}
 	}
 	return b.EmitCall(b.NewCall(target, args))
-}
-
-// Assign stores value into the named variable and returns the value.
-func Assign(b *ssa.FunctionBuilder, name string, value ssa.Value) ssa.Value {
-	if b == nil || name == "" {
-		return value
-	}
-	if value == nil {
-		value = b.EmitConstInst(nil)
-	}
-	b.AssignVariable(b.CreateVariable(name), value)
-	return value
-}
-
-// Read reads a variable, falling back to an undefined value.
-func Read(b *ssa.FunctionBuilder, name string) ssa.Value {
-	if b == nil || name == "" {
-		return nil
-	}
-	if v := b.ReadValue(name); v != nil {
-		return v
-	}
-	return b.EmitUndefined(name)
-}
-
-// NodeText returns the precomputed source text for n.
-func NodeText(n *Node, _ []byte) string {
-	if n == nil {
-		return ""
-	}
-	return n.text
 }

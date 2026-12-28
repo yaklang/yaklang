@@ -13,14 +13,14 @@ func (v *perlVisitor) text(n *antlr4ast.Node) string {
 	if n == nil {
 		return ""
 	}
-	return n.Text(v.src)
+	return n.Text()
 }
 
 func (v *perlVisitor) field(n *antlr4ast.Node, name string) *antlr4ast.Node {
 	if n == nil {
 		return nil
 	}
-	return n.ChildByFieldName(name, v.lang)
+	return n.ChildByFieldName(name)
 }
 
 func (v *perlVisitor) fieldExpr(n *antlr4ast.Node, name string) *antlr4ast.Node {
@@ -35,7 +35,7 @@ func (v *perlVisitor) nilValue(val ssa.Value) ssa.Value {
 }
 
 func (v *perlVisitor) visitRoot() {
-	for _, c := range antlr4ast.NamedChildren(v.ast.Root) {
+	for _, c := range antlr4ast.NamedChildren(v.ast) {
 		v.visitStmt(c)
 	}
 }
@@ -45,7 +45,7 @@ func (v *perlVisitor) visitStmt(n *antlr4ast.Node) {
 		return
 	}
 	antlr4ast.WithRange(v.FunctionBuilder, n, func() {
-		switch n.Type(v.lang) {
+		switch n.Type() {
 		case "other_statement", "import_statement":
 			return
 		case "statement":
@@ -54,7 +54,7 @@ func (v *perlVisitor) visitStmt(n *antlr4ast.Node) {
 			}
 		case "expression_statement":
 			for _, c := range antlr4ast.NamedChildren(n) {
-				if c.Type(v.lang) == "comment" {
+				if c.Type() == "comment" {
 					continue
 				}
 				v.eval(c)
@@ -72,7 +72,7 @@ func (v *perlVisitor) visitBlock(n *antlr4ast.Node) {
 		return
 	}
 	for _, c := range antlr4ast.NamedChildren(n) {
-		if c.Type(v.lang) == "comment" {
+		if c.Type() == "comment" {
 			continue
 		}
 		v.visitStmt(c)
@@ -89,14 +89,14 @@ func (v *perlVisitor) eval(n *antlr4ast.Node) ssa.Value {
 }
 
 func (v *perlVisitor) evalInner(n *antlr4ast.Node) ssa.Value {
-	typ := n.Type(v.lang)
+	typ := n.Type()
 	switch typ {
 	case "source_file", "block", "block_stmt":
 		v.visitBlock(n)
 		return v.EmitConstInstNil()
 	case "expression_statement":
 		for _, c := range antlr4ast.NamedChildren(n) {
-			if c.Type(v.lang) != "comment" {
+			if c.Type() != "comment" {
 				return v.eval(c)
 			}
 		}
@@ -180,7 +180,7 @@ func (v *perlVisitor) evalInner(n *antlr4ast.Node) ssa.Value {
 		return v.evalList(n)
 	case "parenthesized_expression":
 		for _, c := range antlr4ast.NamedChildren(n) {
-			if c.Type(v.lang) != "comment" {
+			if c.Type() != "comment" {
 				return v.eval(c)
 			}
 		}
@@ -189,7 +189,7 @@ func (v *perlVisitor) evalInner(n *antlr4ast.Node) ssa.Value {
 	}
 	// Walk wrapper nodes transparently.
 	for _, c := range antlr4ast.NamedChildren(n) {
-		t := c.Type(v.lang)
+		t := c.Type()
 		if t == "comment" || t == "comma" {
 			continue
 		}
@@ -203,11 +203,11 @@ func (v *perlVisitor) evalInner(n *antlr4ast.Node) ssa.Value {
 func (v *perlVisitor) element(n *antlr4ast.Node) (ssa.Value, ssa.Value) {
 	base, index := n.Child(0), n.Child(1)
 	sigil := "@"
-	if n.Type(nil) == "hash_element_expression" {
+	if n.Type() == "hash_element_expression" {
 		sigil = "%"
 	}
 	var name string
-	switch base.Type(nil) {
+	switch base.Type() {
 	case "scalar":
 		name = v.text(base)
 	case "variable_declaration":
@@ -226,7 +226,7 @@ func (v *perlVisitor) element(n *antlr4ast.Node) (ssa.Value, ssa.Value) {
 	} else {
 		obj = v.eval(base)
 	}
-	if sigil == "%" && index.Type(nil) == "bareword" {
+	if sigil == "%" && index.Type() == "bareword" {
 		return obj, v.EmitConstInst(v.text(index))
 	}
 	return obj, v.eval(index)
@@ -395,7 +395,7 @@ func (v *perlVisitor) collectVarNames(n *antlr4ast.Node) []string {
 		if cur == nil {
 			return
 		}
-		switch cur.Type(v.lang) {
+		switch cur.Type() {
 		case "scalar", "array", "hash", "container_variable":
 			names = append(names, v.text(cur))
 		case "decl_var":
@@ -421,7 +421,7 @@ func (v *perlVisitor) collectVarNames(n *antlr4ast.Node) []string {
 	}
 	// Avoid descending into the right side or initializer expressions.
 	for _, f := range []string{"variable", "variables"} {
-		for _, c := range antlr4ast.ChildrenField(n, v.lang, f) {
+		for _, c := range antlr4ast.ChildrenField(n, f) {
 			walk(c)
 		}
 	}
@@ -458,7 +458,7 @@ func (v *perlVisitor) evalAssignment(n *antlr4ast.Node) ssa.Value {
 			rhs = v.eval(right)
 		}
 		names := v.collectVarNames(left)
-		if len(names) == 0 && (left.Type(v.lang) == "scalar" || left.Type(v.lang) == "array" || left.Type(v.lang) == "hash") {
+		if len(names) == 0 && (left.Type() == "scalar" || left.Type() == "array" || left.Type() == "hash") {
 			names = []string{v.text(left)}
 		}
 		var last ssa.Value = rhs
@@ -485,7 +485,7 @@ func (v *perlVisitor) evalAssignment(n *antlr4ast.Node) ssa.Value {
 		return last
 	}
 	var val ssa.Value
-	if right != nil && right.Type(v.lang) == "list_expression" {
+	if right != nil && right.Type() == "list_expression" {
 		vals := v.evalListValues(right)
 		names := v.collectVarNames(left)
 		for i, name := range names {
@@ -504,7 +504,7 @@ func (v *perlVisitor) evalAssignment(n *antlr4ast.Node) ssa.Value {
 		val = v.eval(right)
 		names := v.collectVarNames(left)
 		if len(names) == 0 && left != nil {
-			switch left.Type(v.lang) {
+			switch left.Type() {
 			case "scalar", "array", "hash", "container_variable":
 				names = []string{v.text(left)}
 			case "array_element_expression", "hash_element_expression":
@@ -538,7 +538,7 @@ func (v *perlVisitor) assignName(name string, val ssa.Value) {
 func (v *perlVisitor) evalListValues(n *antlr4ast.Node) []ssa.Value {
 	var vals []ssa.Value
 	for _, c := range antlr4ast.NamedChildren(n) {
-		t := c.Type(v.lang)
+		t := c.Type()
 		if t == "comma" || t == "comment" {
 			continue
 		}
@@ -567,7 +567,7 @@ func (v *perlVisitor) evalAnonymousHash(n *antlr4ast.Node) ssa.Value {
 	container := v.EmitEmptyContainer()
 	var list *antlr4ast.Node
 	for _, c := range antlr4ast.NamedChildren(n) {
-		if c.Type(v.lang) == "list_expression" {
+		if c.Type() == "list_expression" {
 			list = c
 			break
 		}
@@ -665,7 +665,7 @@ func (v *perlVisitor) callArgs(n *antlr4ast.Node) []ssa.Value {
 	if args == nil {
 		return nil
 	}
-	switch args.Type(v.lang) {
+	switch args.Type() {
 	case "list_expression":
 		return v.evalListValues(args)
 	default:
@@ -710,7 +710,7 @@ func (v *perlVisitor) evalCall(n *antlr4ast.Node, ambiguous bool) ssa.Value {
 		return v.EmitConstInstNil()
 	}
 	var target ssa.Value
-	if fnNode != nil && (fnNode.Type(v.lang) == "function" || fnNode.Type(v.lang) == "bareword" || fnNode.Type(v.lang) == "bareword_ref") {
+	if fnNode != nil && (fnNode.Type() == "function" || fnNode.Type() == "bareword" || fnNode.Type() == "bareword_ref") {
 		target = v.readVariable(name)
 	} else {
 		target = v.eval(fnNode)
@@ -744,10 +744,10 @@ func (v *perlVisitor) evalMethodCall(n *antlr4ast.Node) ssa.Value {
 func (v *perlVisitor) evalReturn(n *antlr4ast.Node) ssa.Value {
 	var vals []ssa.Value
 	for _, c := range antlr4ast.NamedChildren(n) {
-		if c.Type(v.lang) == "comment" {
+		if c.Type() == "comment" {
 			continue
 		}
-		if c.Type(v.lang) == "list_expression" {
+		if c.Type() == "list_expression" {
 			vals = append(vals, v.evalListValues(c)...)
 		} else {
 			vals = append(vals, v.eval(c))
@@ -788,7 +788,7 @@ func (v *perlVisitor) visitConditionalStatement(n *antlr4ast.Node) {
 		if c == cond || c == block {
 			continue
 		}
-		switch c.Type(v.lang) {
+		switch c.Type() {
 		case "elsif":
 			c := c
 			ib.SetCondition(func() ssa.Value { return v.eval(v.fieldExpr(c, "condition")) }, func() {
@@ -813,7 +813,7 @@ func (v *perlVisitor) evalPostfixConditional(n *antlr4ast.Node) ssa.Value {
 	cond := v.fieldExpr(n, "condition")
 	var body *antlr4ast.Node
 	for _, c := range antlr4ast.NamedChildren(n) {
-		if c == cond || c.Type(v.lang) == "comment" {
+		if c == cond || c.Type() == "comment" {
 			continue
 		}
 		body = c
@@ -835,7 +835,7 @@ func (v *perlVisitor) visitPostfixConditional(n *antlr4ast.Node) {
 	cond := v.fieldExpr(n, "condition")
 	var body *antlr4ast.Node
 	for _, c := range antlr4ast.NamedChildren(n) {
-		if c == cond || c.Type(v.lang) == "comment" {
+		if c == cond || c.Type() == "comment" {
 			continue
 		}
 		body = c
@@ -969,7 +969,7 @@ func (v *perlVisitor) evalIncDec(n *antlr4ast.Node, typ string) ssa.Value {
 }
 
 func (v *perlVisitor) unwrapStmt(n *antlr4ast.Node) *antlr4ast.Node {
-	for n != nil && n.Type(v.lang) == "statement" {
+	for n != nil && n.Type() == "statement" {
 		children := antlr4ast.NamedChildren(n)
 		if len(children) == 0 {
 			break
@@ -985,22 +985,22 @@ func (v *perlVisitor) extractSubParams(body *antlr4ast.Node) ([]string, *antlr4a
 	}
 	for _, rawStmt := range antlr4ast.NamedChildren(body) {
 		stmt := v.unwrapStmt(rawStmt)
-		if stmt == nil || stmt.Type(v.lang) != "expression_statement" {
+		if stmt == nil || stmt.Type() != "expression_statement" {
 			continue
 		}
 		var expr *antlr4ast.Node
 		for _, c := range antlr4ast.NamedChildren(stmt) {
-			if c.Type(v.lang) != "comment" {
+			if c.Type() != "comment" {
 				expr = c
 				break
 			}
 		}
-		if expr == nil || expr.Type(v.lang) != "assignment_expression" {
+		if expr == nil || expr.Type() != "assignment_expression" {
 			continue
 		}
 		left := v.fieldExpr(expr, "left")
 		right := v.fieldExpr(expr, "right")
-		if left == nil || left.Type(v.lang) != "variable_declaration" || right == nil {
+		if left == nil || left.Type() != "variable_declaration" || right == nil {
 			continue
 		}
 		if v.text(right) != "@_" && !strings.Contains(v.text(right), "shift") {
@@ -1029,7 +1029,7 @@ func (v *perlVisitor) visitSubroutine(n *antlr4ast.Node) {
 	}
 	if body != nil {
 		for _, c := range antlr4ast.NamedChildren(body) {
-			if c == paramStmt || c.Type(v.lang) == "comment" {
+			if c == paramStmt || c.Type() == "comment" {
 				continue
 			}
 			v.visitStmt(c)

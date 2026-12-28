@@ -12,17 +12,17 @@ func (v *fortranVisitor) text(n *antlr4ast.Node) string {
 	if n == nil {
 		return ""
 	}
-	if isFortranIdentifier(n, v.lang) {
-		return strings.ToLower(n.Text(v.src))
+	if isFortranIdentifier(n) {
+		return strings.ToLower(n.Text())
 	}
-	return n.Text(v.src)
+	return n.Text()
 }
 
 func (v *fortranVisitor) field(n *antlr4ast.Node, name string) *antlr4ast.Node {
 	if n == nil {
 		return nil
 	}
-	return n.ChildByFieldName(name, v.lang)
+	return n.ChildByFieldName(name)
 }
 
 func (v *fortranVisitor) fieldExpr(n *antlr4ast.Node, name string) *antlr4ast.Node {
@@ -46,7 +46,7 @@ func (v *fortranVisitor) visitRoot() {
 		if n == nil {
 			return
 		}
-		if n.Type(v.lang) == "subroutine" || n.Type(v.lang) == "function" {
+		if n.Type() == "subroutine" || n.Type() == "function" {
 			name := v.procName(n)
 			if name != "" {
 				if _, ok := v.funcs[n]; !ok {
@@ -63,8 +63,8 @@ func (v *fortranVisitor) visitRoot() {
 			collect(c)
 		}
 	}
-	collect(v.ast.Root)
-	for _, c := range antlr4ast.NamedChildren(v.ast.Root) {
+	collect(v.ast)
+	for _, c := range antlr4ast.NamedChildren(v.ast) {
 		v.visitStmt(c)
 	}
 }
@@ -72,7 +72,7 @@ func (v *fortranVisitor) visitRoot() {
 func (v *fortranVisitor) procName(n *antlr4ast.Node) string {
 	var stmt *antlr4ast.Node
 	for _, c := range antlr4ast.NamedChildren(n) {
-		t := c.Type(v.lang)
+		t := c.Type()
 		if t == "subroutine_statement" || t == "function_statement" {
 			stmt = c
 			break
@@ -85,7 +85,7 @@ func (v *fortranVisitor) procName(n *antlr4ast.Node) string {
 		return v.text(nm)
 	}
 	for _, c := range antlr4ast.NamedChildren(stmt) {
-		if c.Type(v.lang) == "name" {
+		if c.Type() == "name" {
 			return v.text(c)
 		}
 	}
@@ -102,10 +102,10 @@ func (v *fortranVisitor) visitStmt(n *antlr4ast.Node) {
 }
 
 func (v *fortranVisitor) visitStmtInner(n *antlr4ast.Node) {
-	switch n.Type(v.lang) {
+	switch n.Type() {
 	case "program", "module", "internal_procedures":
 		for _, c := range antlr4ast.NamedChildren(n) {
-			t := c.Type(v.lang)
+			t := c.Type()
 			if t == "program_statement" || t == "module_statement" || t == "end_program_statement" ||
 				t == "end_module_statement" || t == "contains_statement" {
 				continue
@@ -120,13 +120,13 @@ func (v *fortranVisitor) visitStmtInner(n *antlr4ast.Node) {
 	case "assignment_statement":
 		left := v.fieldExpr(n, "left")
 		right := v.eval(v.fieldExpr(n, "right"))
-		if isFortranIdentifier(left, v.lang) {
+		if isFortranIdentifier(left) {
 			v.assignName(v.text(left), right)
 		}
 	case "pointer_assignment_statement":
 		left := v.fieldExpr(n, "left")
 		right := v.eval(v.fieldExpr(n, "right"))
-		if isFortranIdentifier(left, v.lang) {
+		if isFortranIdentifier(left) {
 			v.assignName(v.text(left), right)
 		}
 	case "subroutine_call":
@@ -163,7 +163,7 @@ func (v *fortranVisitor) assignName(name string, val ssa.Value) {
 
 func (v *fortranVisitor) visitBodyChildren(n *antlr4ast.Node, skip map[string]bool) {
 	for _, c := range antlr4ast.NamedChildren(n) {
-		t := c.Type(v.lang)
+		t := c.Type()
 		if skip[t] {
 			continue
 		}
@@ -191,13 +191,13 @@ func (v *fortranVisitor) fillProcedure(n *antlr4ast.Node) {
 	v.FunctionBuilder = v.PushFunction(fn)
 	resultName := ""
 	for _, c := range antlr4ast.NamedChildren(n) {
-		t := c.Type(v.lang)
+		t := c.Type()
 		if t == "subroutine_statement" || t == "function_statement" {
 			if paramsNode := v.field(c, "parameters"); paramsNode != nil {
 				for _, p := range antlr4ast.NamedChildren(paramsNode) {
-					if isFortranIdentifier(p, v.lang) || p.Type(v.lang) == "keyword_argument" {
+					if isFortranIdentifier(p) || p.Type() == "keyword_argument" {
 						name := v.text(p)
-						if p.Type(v.lang) == "keyword_argument" {
+						if p.Type() == "keyword_argument" {
 							if pn := v.field(p, "name"); pn != nil {
 								name = v.text(pn)
 							}
@@ -207,9 +207,9 @@ func (v *fortranVisitor) fillProcedure(n *antlr4ast.Node) {
 				}
 			}
 			for _, sub := range antlr4ast.NamedChildren(c) {
-				if sub.Type(v.lang) == "function_result" {
+				if sub.Type() == "function_result" {
 					for _, r := range antlr4ast.NamedChildren(sub) {
-						if isFortranIdentifier(r, v.lang) {
+						if isFortranIdentifier(r) {
 							resultName = v.text(r)
 						}
 					}
@@ -225,7 +225,7 @@ func (v *fortranVisitor) fillProcedure(n *antlr4ast.Node) {
 		v.visitStmt(c)
 	}
 	if !v.IsBlockFinish() {
-		if n.Type(v.lang) == "function" {
+		if n.Type() == "function" {
 			if resultName == "" {
 				resultName = v.procName(n)
 			}
@@ -259,7 +259,7 @@ func (v *fortranVisitor) eval(n *antlr4ast.Node) ssa.Value {
 }
 
 func (v *fortranVisitor) evalInner(n *antlr4ast.Node) ssa.Value {
-	typ := n.Type(v.lang)
+	typ := n.Type()
 	switch typ {
 	case "number_literal", "integer_literal", "real_literal":
 		return v.numberValue(v.text(n))
@@ -276,7 +276,7 @@ func (v *fortranVisitor) evalInner(n *antlr4ast.Node) ssa.Value {
 		return v.EmitConstInst(strings.Contains(txt, "true"))
 	case "parenthesized_expression":
 		for _, c := range antlr4ast.NamedChildren(n) {
-			if c.Type(v.lang) != "comment" {
+			if c.Type() != "comment" {
 				return v.eval(c)
 			}
 		}
@@ -304,7 +304,7 @@ func (v *fortranVisitor) evalInner(n *antlr4ast.Node) ssa.Value {
 		return v.evalCall(n)
 	}
 	for _, c := range antlr4ast.NamedChildren(n) {
-		if c.Type(v.lang) != "comment" {
+		if c.Type() != "comment" {
 			return v.eval(c)
 		}
 	}
@@ -342,10 +342,10 @@ func (v *fortranVisitor) stringValue(n *antlr4ast.Node) string {
 }
 
 func (v *fortranVisitor) unwrapParen(n *antlr4ast.Node) *antlr4ast.Node {
-	for n != nil && n.Type(v.lang) == "parenthesized_expression" {
+	for n != nil && n.Type() == "parenthesized_expression" {
 		var inner *antlr4ast.Node
 		for _, c := range antlr4ast.NamedChildren(n) {
-			if c.Type(v.lang) != "comment" {
+			if c.Type() != "comment" {
 				inner = c
 				break
 			}
@@ -416,7 +416,7 @@ func (v *fortranVisitor) evalLogical(n *antlr4ast.Node) ssa.Value {
 	if strings.HasPrefix(strings.TrimSpace(raw), ".not.") && v.fieldExpr(n, "right") == nil {
 		var inner *antlr4ast.Node
 		for _, c := range antlr4ast.NamedChildren(n) {
-			if c.Type(v.lang) != "comment" {
+			if c.Type() != "comment" {
 				inner = c
 				break
 			}
@@ -445,11 +445,11 @@ func (v *fortranVisitor) argList(n *antlr4ast.Node) []ssa.Value {
 	}
 	var args []ssa.Value
 	for _, c := range antlr4ast.NamedChildren(n) {
-		if c.Type(v.lang) == "argument_list" || c.Type(v.lang) == "call_expression_arguments" {
+		if c.Type() == "argument_list" || c.Type() == "call_expression_arguments" {
 			args = append(args, v.argList(c)...)
 			continue
 		}
-		if c.Type(v.lang) == "ident" { // keyword, not the argument value
+		if c.Type() == "ident" { // keyword, not the argument value
 			continue
 		}
 		args = append(args, v.eval(c))
@@ -470,8 +470,8 @@ func (v *fortranVisitor) evalSubroutineCall(n *antlr4ast.Node) ssa.Value {
 	}
 	if nameNode == nil {
 		for _, c := range antlr4ast.NamedChildren(n) {
-			t := c.Type(v.lang)
-			if isFortranIdentifier(c, v.lang) || t == "name" {
+			t := c.Type()
+			if isFortranIdentifier(c) || t == "name" {
 				nameNode = c
 				break
 			}
@@ -480,7 +480,7 @@ func (v *fortranVisitor) evalSubroutineCall(n *antlr4ast.Node) ssa.Value {
 	name := v.text(nameNode)
 	var argNode *antlr4ast.Node
 	for _, c := range antlr4ast.NamedChildren(n) {
-		if c.Type(v.lang) == "argument_list" {
+		if c.Type() == "argument_list" {
 			argNode = c
 			break
 		}
@@ -516,8 +516,8 @@ func (v *fortranVisitor) evalCall(n *antlr4ast.Node) ssa.Value {
 	// Function call in expression, e.g. trim(x) or a user function.
 	var nameNode *antlr4ast.Node
 	for _, c := range antlr4ast.NamedChildren(n) {
-		t := c.Type(v.lang)
-		if isFortranIdentifier(c, v.lang) || t == "name" || t == "intrinsic_call" {
+		t := c.Type()
+		if isFortranIdentifier(c) || t == "name" || t == "intrinsic_call" {
 			nameNode = c
 			break
 		}
@@ -528,9 +528,9 @@ func (v *fortranVisitor) evalCall(n *antlr4ast.Node) ssa.Value {
 		if c == nameNode {
 			continue
 		}
-		if c.Type(v.lang) == "argument_list" {
+		if c.Type() == "argument_list" {
 			args = append(args, v.argList(c)...)
-		} else if c.Type(v.lang) != "comment" && c.Type(v.lang) != "comma" {
+		} else if c.Type() != "comment" && c.Type() != "comma" {
 			args = append(args, v.eval(c))
 		}
 	}
@@ -553,7 +553,7 @@ func (v *fortranVisitor) evalCall(n *antlr4ast.Node) ssa.Value {
 func (v *fortranVisitor) visitPrint(n *antlr4ast.Node) {
 	var items *antlr4ast.Node
 	for _, c := range antlr4ast.NamedChildren(n) {
-		if c.Type(v.lang) == "output_item_list" {
+		if c.Type() == "output_item_list" {
 			items = c
 			break
 		}
@@ -561,7 +561,7 @@ func (v *fortranVisitor) visitPrint(n *antlr4ast.Node) {
 	if items != nil {
 		any := false
 		for _, c := range antlr4ast.NamedChildren(items) {
-			if c.Type(v.lang) == "comment" {
+			if c.Type() == "comment" {
 				continue
 			}
 			val := v.eval(c)
@@ -574,7 +574,7 @@ func (v *fortranVisitor) visitPrint(n *antlr4ast.Node) {
 	}
 	// Fallback: print any expression child not format_identifier.
 	for _, c := range antlr4ast.NamedChildren(n) {
-		t := c.Type(v.lang)
+		t := c.Type()
 		if t == "format_identifier" || t == "output_item_list" || t == "comment" {
 			continue
 		}
@@ -588,7 +588,7 @@ func (v *fortranVisitor) visitWriteLike(n *antlr4ast.Node) {
 	// write(*,*) expr, ... -> treat trailing output items as println calls.
 	var outList *antlr4ast.Node
 	for _, c := range antlr4ast.NamedChildren(n) {
-		if c.Type(v.lang) == "output_item_list" {
+		if c.Type() == "output_item_list" {
 			outList = c
 			break
 		}
@@ -601,7 +601,7 @@ func (v *fortranVisitor) visitWriteLike(n *antlr4ast.Node) {
 	}
 	var last ssa.Value
 	for _, c := range antlr4ast.NamedChildren(n) {
-		t := c.Type(v.lang)
+		t := c.Type()
 		if t == "format_identifier" || t == "control_edit_specifier" || t == "comment" {
 			continue
 		}
@@ -617,7 +617,7 @@ func (v *fortranVisitor) visitIf(n *antlr4ast.Node) {
 	cond := v.fieldExpr(n, "condition")
 	if cond == nil {
 		for _, c := range antlr4ast.NamedChildren(n) {
-			if c.Type(v.lang) == "parenthesized_expression" {
+			if c.Type() == "parenthesized_expression" {
 				cond = c
 				break
 			}
@@ -627,7 +627,7 @@ func (v *fortranVisitor) visitIf(n *antlr4ast.Node) {
 	var elseifNodes []*antlr4ast.Node
 	var elseNode *antlr4ast.Node
 	for _, c := range antlr4ast.NamedChildren(n) {
-		t := c.Type(v.lang)
+		t := c.Type()
 		if c == cond {
 			continue
 		}
@@ -654,7 +654,7 @@ func (v *fortranVisitor) visitIf(n *antlr4ast.Node) {
 		ccond := v.fieldExpr(clause, "condition")
 		if ccond == nil {
 			for _, c := range antlr4ast.NamedChildren(clause) {
-				if c.Type(v.lang) == "parenthesized_expression" {
+				if c.Type() == "parenthesized_expression" {
 					ccond = c
 					break
 				}
@@ -662,7 +662,7 @@ func (v *fortranVisitor) visitIf(n *antlr4ast.Node) {
 		}
 		var cbody []*antlr4ast.Node
 		for _, c := range antlr4ast.NamedChildren(clause) {
-			t := c.Type(v.lang)
+			t := c.Type()
 			if c == ccond {
 				continue
 			}
@@ -679,7 +679,7 @@ func (v *fortranVisitor) visitIf(n *antlr4ast.Node) {
 	if elseNode != nil {
 		var body []*antlr4ast.Node
 		for _, c := range antlr4ast.NamedChildren(elseNode) {
-			if c.Type(v.lang) != "comment" {
+			if c.Type() != "comment" {
 				body = append(body, c)
 			}
 		}
@@ -697,7 +697,7 @@ func (v *fortranVisitor) visitDoLoop(n *antlr4ast.Node) {
 	var doStmt *antlr4ast.Node
 	var body []*antlr4ast.Node
 	for _, c := range antlr4ast.NamedChildren(n) {
-		t := c.Type(v.lang)
+		t := c.Type()
 		if t == "do_statement" {
 			doStmt = c
 		} else if t != "end_do_loop_statement" && t != "comment" {
@@ -708,7 +708,7 @@ func (v *fortranVisitor) visitDoLoop(n *antlr4ast.Node) {
 	var whileCond *antlr4ast.Node
 	if doStmt != nil {
 		for _, c := range antlr4ast.NamedChildren(doStmt) {
-			switch c.Type(v.lang) {
+			switch c.Type() {
 			case "loop_control_expression":
 				control = c
 			case "while_statement":
@@ -720,9 +720,9 @@ func (v *fortranVisitor) visitDoLoop(n *antlr4ast.Node) {
 		cond := v.fieldExpr(whileCond, "condition")
 		if cond == nil {
 			for _, c := range antlr4ast.NamedChildren(whileCond) {
-				if c.Type(v.lang) == "parenthesized_expression" || c.Type(v.lang) == "binary_expression" ||
-					c.Type(v.lang) == "relational_expression" || c.Type(v.lang) == "logical_expression" ||
-					c.Type(v.lang) == "math_expression" || c.Type(v.lang) == "identifier" {
+				if c.Type() == "parenthesized_expression" || c.Type() == "binary_expression" ||
+					c.Type() == "relational_expression" || c.Type() == "logical_expression" ||
+					c.Type() == "math_expression" || c.Type() == "identifier" {
 					cond = c
 					break
 				}
@@ -738,12 +738,12 @@ func (v *fortranVisitor) visitDoLoop(n *antlr4ast.Node) {
 		return
 	}
 	if control != nil {
-		ident := firstIdentifier(control, v.lang)
+		ident := firstIdentifier(control)
 		if ident != nil {
 			name := v.text(ident)
 			var bounds []*antlr4ast.Node
 			for _, c := range antlr4ast.NamedChildren(control) {
-				if c != ident && c.Type(v.lang) != "comma" && c.Type(v.lang) != "comment" {
+				if c != ident && c.Type() != "comma" && c.Type() != "comment" {
 					bounds = append(bounds, c)
 				}
 			}
@@ -789,19 +789,19 @@ func (v *fortranVisitor) visitDoLoop(n *antlr4ast.Node) {
 	lb.Finish()
 }
 
-func firstIdentifier(n *antlr4ast.Node, lang *antlr4ast.Language) *antlr4ast.Node {
+func firstIdentifier(n *antlr4ast.Node) *antlr4ast.Node {
 	for _, c := range antlr4ast.NamedChildren(n) {
-		if isFortranIdentifier(c, lang) {
+		if isFortranIdentifier(c) {
 			return c
 		}
 	}
 	return nil
 }
 
-func isFortranIdentifier(n *antlr4ast.Node, lang *antlr4ast.Language) bool {
+func isFortranIdentifier(n *antlr4ast.Node) bool {
 	if n == nil {
 		return false
 	}
-	t := n.Type(lang)
+	t := n.Type()
 	return t == "identifier" || t == "ident"
 }

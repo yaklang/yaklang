@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/antlr/v4"
 	js2ssa "github.com/yaklang/yaklang/common/yak/JS2ssa"
-	"github.com/yaklang/yaklang/common/yak/antlr4ast"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
@@ -71,14 +70,6 @@ func TestFrontendParseASTSmoke(t *testing.T) {
 			ast, err := builder.ParseAST(fixture.source, builder.GetAntlrCache())
 			require.NoError(t, err)
 			require.NotNil(t, ast)
-			if wrapped, ok := ast.(*antlr4ast.AST); ok {
-				require.NotNil(t, wrapped.Context)
-				releaser, ok := wrapped.GetParser().(interface{ ReleaseParseState() })
-				require.True(t, ok)
-				releaser.ReleaseParseState()
-				require.Nil(t, wrapped.Context)
-				return
-			}
 			switch fixture.language {
 			case ssaconfig.Yak, ssaconfig.TS, "js", ssaconfig.BASH:
 			default:

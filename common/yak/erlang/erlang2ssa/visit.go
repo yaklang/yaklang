@@ -13,7 +13,7 @@ func (v *erlangVisitor) text(n *antlr4ast.Node) string {
 	if n == nil {
 		return ""
 	}
-	return n.Text(v.src)
+	return n.Text()
 }
 
 func (v *erlangVisitor) nilValue(val ssa.Value) ssa.Value {
@@ -34,7 +34,7 @@ func firstNamed(n *antlr4ast.Node) *antlr4ast.Node {
 
 func childOfType(n *antlr4ast.Node, typ string) *antlr4ast.Node {
 	for _, c := range antlr4ast.NamedChildren(n) {
-		if c != nil && c.Type(nil) == typ {
+		if c != nil && c.Type() == typ {
 			return c
 		}
 	}
@@ -54,7 +54,7 @@ func isErlangWrapper(t string) bool {
 }
 
 func unwrapErlang(n *antlr4ast.Node) *antlr4ast.Node {
-	for n != nil && isErlangWrapper(n.Type(nil)) {
+	for n != nil && isErlangWrapper(n.Type()) {
 		cs := antlr4ast.NamedChildren(n)
 		if len(cs) != 1 {
 			break
@@ -89,7 +89,7 @@ func (v *erlangVisitor) visitRoot() {
 		node *antlr4ast.Node
 	}
 	var declarations []declaration
-	for _, form := range antlr4ast.NamedChildren(v.ast.Root) {
+	for _, form := range antlr4ast.NamedChildren(v.ast) {
 		decl := childOfType(form, "function_")
 		if decl == nil {
 			continue
@@ -117,7 +117,7 @@ func (v *erlangVisitor) patternList(n *antlr4ast.Node) []*antlr4ast.Node {
 	if n == nil {
 		return nil
 	}
-	switch n.Type(nil) {
+	switch n.Type() {
 	case "clause_args", "pat_argument_list":
 		var out []*antlr4ast.Node
 		for _, c := range antlr4ast.NamedChildren(n) {
@@ -129,7 +129,7 @@ func (v *erlangVisitor) patternList(n *antlr4ast.Node) []*antlr4ast.Node {
 	case "pat_expr":
 		return []*antlr4ast.Node{n}
 	}
-	if isErlangWrapper(n.Type(nil)) {
+	if isErlangWrapper(n.Type()) {
 		return []*antlr4ast.Node{n}
 	}
 	return nil
@@ -139,15 +139,15 @@ func (v *erlangVisitor) clauseBodyExprs(body *antlr4ast.Node) []*antlr4ast.Node 
 	if body == nil {
 		return nil
 	}
-	if body.Type(nil) == "clause_body" {
+	if body.Type() == "clause_body" {
 		for _, c := range antlr4ast.NamedChildren(body) {
-			if c.Type(nil) == "exprs" {
+			if c.Type() == "exprs" {
 				return antlr4ast.NamedChildren(c)
 			}
 		}
 		return nil
 	}
-	if body.Type(nil) == "exprs" {
+	if body.Type() == "exprs" {
 		return antlr4ast.NamedChildren(body)
 	}
 	return []*antlr4ast.Node{body}
@@ -160,7 +160,7 @@ func (v *erlangVisitor) fillFunction(fn *ssa.Function, decl *antlr4ast.Node) {
 	var params []ssa.Value
 	for i, p := range v.patternList(childOfType(clauses[0], "clause_args")) {
 		name := fmt.Sprintf("$arg%d", i)
-		if leaf := unwrapErlang(p); len(clauses) == 1 && leaf.Type(nil) == "tok_var" && v.text(leaf) != "_" {
+		if leaf := unwrapErlang(p); len(clauses) == 1 && leaf.Type() == "tok_var" && v.text(leaf) != "_" {
 			name = v.text(leaf)
 		}
 		params = append(params, v.NewParam(name))
@@ -196,7 +196,7 @@ func (v *erlangVisitor) matchClause(clause *antlr4ast.Node, params []ssa.Value) 
 			return v.EmitConstInst(false)
 		}
 		leaf := unwrapErlang(p)
-		if leaf.Type(nil) == "tok_var" {
+		if leaf.Type() == "tok_var" {
 			v.assignPattern(leaf, params[i])
 		} else {
 			and(v.EmitBinOp(ssa.OpEq, params[i], v.eval(leaf)))
@@ -231,7 +231,7 @@ func (v *erlangVisitor) atomName(n *antlr4ast.Node) string {
 		return ""
 	}
 	txt := v.text(n)
-	switch n.Type(nil) {
+	switch n.Type() {
 	case "tok_atom", "atom":
 		if len(txt) >= 2 && txt[0] == '\'' && txt[len(txt)-1] == '\'' {
 			return strings.TrimSuffix(strings.TrimPrefix(txt, "'"), "'")
@@ -262,7 +262,7 @@ func (v *erlangVisitor) readVar(name string) ssa.Value {
 }
 
 func (v *erlangVisitor) evalInner(n *antlr4ast.Node) ssa.Value {
-	typ := n.Type(nil)
+	typ := n.Type()
 	switch typ {
 	case "forms":
 		for _, c := range antlr4ast.NamedChildren(n) {
@@ -349,7 +349,7 @@ func (v *erlangVisitor) evalInner(n *antlr4ast.Node) ssa.Value {
 		children := antlr4ast.NamedChildren(n)
 		if len(children) == 1 {
 			c := children[0]
-			if c.Type(nil) == "exprs" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(v.text(n))), "begin") {
+			if c.Type() == "exprs" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(v.text(n))), "begin") {
 				var last ssa.Value = v.EmitConstInstNil()
 				for _, e := range antlr4ast.NamedChildren(c) {
 					last = v.eval(e)
@@ -379,7 +379,7 @@ func (v *erlangVisitor) evalInner(n *antlr4ast.Node) ssa.Value {
 		idx := int64(1)
 		var elems []*antlr4ast.Node
 		for _, c := range antlr4ast.NamedChildren(n) {
-			if c.Type(nil) == "exprs" {
+			if c.Type() == "exprs" {
 				elems = append(elems, antlr4ast.NamedChildren(c)...)
 			} else {
 				elems = append(elems, c)
@@ -402,7 +402,7 @@ func (v *erlangVisitor) evalInner(n *antlr4ast.Node) ssa.Value {
 		}
 	}
 	for _, c := range antlr4ast.NamedChildren(n) {
-		if c.Type(nil) == "comment" || c.Type(nil) == "comma" {
+		if c.Type() == "comment" || c.Type() == "comma" {
 			continue
 		}
 		return v.eval(c)
@@ -453,7 +453,7 @@ func (v *erlangVisitor) evalBinaryLevel(n *antlr4ast.Node, shortCircuit bool) ss
 	children := antlr4ast.NamedChildren(n)
 	var operands []*antlr4ast.Node
 	for _, c := range children {
-		if c != nil && !isErlangOperatorNode(c.Type(nil)) {
+		if c != nil && !isErlangOperatorNode(c.Type()) {
 			operands = append(operands, c)
 		}
 	}
@@ -553,7 +553,7 @@ func (v *erlangVisitor) evalArgList(n *antlr4ast.Node) []ssa.Value {
 	}
 	var out []ssa.Value
 	for _, c := range antlr4ast.NamedChildren(n) {
-		if c.Type(nil) == "exprs" {
+		if c.Type() == "exprs" {
 			for _, e := range antlr4ast.NamedChildren(c) {
 				out = append(out, v.eval(e))
 			}
@@ -574,7 +574,7 @@ func (v *erlangVisitor) evalCall(n *antlr4ast.Node) ssa.Value {
 
 	// A qualified call is represented by expr800 with two operands.
 	targetExpr := fnExpr
-	if targetExpr != nil && targetExpr.Type(nil) == "expr800" {
+	if targetExpr != nil && targetExpr.Type() == "expr800" {
 		remote := antlr4ast.NamedChildren(targetExpr)
 		if len(remote) == 2 {
 			mod := v.atomName(unwrapErlang(remote[0]))
@@ -593,7 +593,7 @@ func (v *erlangVisitor) evalCall(n *antlr4ast.Node) ssa.Value {
 	if name == "" && fn != nil {
 		name = v.text(fn)
 	}
-	if fn.Type(nil) == "tok_atom" {
+	if fn.Type() == "tok_atom" {
 		if local := v.functions[signature{name, len(args)}]; local != nil {
 			return v.EmitCall(v.NewCall(local, args))
 		}
@@ -609,7 +609,7 @@ func (v *erlangVisitor) evalCall(n *antlr4ast.Node) ssa.Value {
 		return last
 	}
 	var target ssa.Value
-	if fn != nil && (fn.Type(nil) == "tok_atom" || fn.Type(nil) == "tok_var" || fn.Type(nil) == "atom" || fn.Type(nil) == "var") {
+	if fn != nil && (fn.Type() == "tok_atom" || fn.Type() == "tok_var" || fn.Type() == "atom" || fn.Type() == "var") {
 		target = v.readVar(name)
 	} else {
 		target = v.eval(targetExpr)
@@ -652,7 +652,7 @@ func (v *erlangVisitor) assignPattern(pattern *antlr4ast.Node, val ssa.Value) {
 	if p == nil {
 		return
 	}
-	switch p.Type(nil) {
+	switch p.Type() {
 	case "tok_var", "var":
 		name := v.text(p)
 		if name != "_" {
@@ -662,7 +662,7 @@ func (v *erlangVisitor) assignPattern(pattern *antlr4ast.Node, val ssa.Value) {
 		idx := int64(1)
 		var elems []*antlr4ast.Node
 		for _, c := range antlr4ast.NamedChildren(p) {
-			if c.Type(nil) == "exprs" {
+			if c.Type() == "exprs" {
 				elems = append(elems, antlr4ast.NamedChildren(c)...)
 			} else {
 				elems = append(elems, c)
@@ -685,11 +685,11 @@ func (v *erlangVisitor) listElements(n *antlr4ast.Node) []*antlr4ast.Node {
 	if n == nil {
 		return nil
 	}
-	switch n.Type(nil) {
+	switch n.Type() {
 	case "list_", "tail":
 		var out []*antlr4ast.Node
 		for _, c := range antlr4ast.NamedChildren(n) {
-			if c.Type(nil) == "tail" {
+			if c.Type() == "tail" {
 				out = append(out, v.listElements(c)...)
 			} else {
 				out = append(out, c)
@@ -703,7 +703,7 @@ func (v *erlangVisitor) listElements(n *antlr4ast.Node) []*antlr4ast.Node {
 func (v *erlangVisitor) evalCase(n *antlr4ast.Node) ssa.Value {
 	var subjectNode, clausesNode *antlr4ast.Node
 	for _, c := range antlr4ast.NamedChildren(n) {
-		if c.Type(nil) == "cr_clauses" {
+		if c.Type() == "cr_clauses" {
 			clausesNode = c
 		} else if subjectNode == nil {
 			subjectNode = c
@@ -717,7 +717,7 @@ func (v *erlangVisitor) evalCase(n *antlr4ast.Node) ssa.Value {
 	}
 	var clauses []*antlr4ast.Node
 	for _, c := range antlr4ast.NamedChildren(clausesNode) {
-		if c.Type(nil) == "cr_clause" {
+		if c.Type() == "cr_clause" {
 			clauses = append(clauses, c)
 		}
 	}
@@ -730,7 +730,7 @@ func (v *erlangVisitor) evalCase(n *antlr4ast.Node) ssa.Value {
 		last := i == len(clauses)-1
 		var pat, body *antlr4ast.Node
 		for _, c := range antlr4ast.NamedChildren(clause) {
-			switch c.Type(nil) {
+			switch c.Type() {
 			case "clause_guard":
 			case "clause_body":
 				body = c
@@ -745,7 +745,7 @@ func (v *erlangVisitor) evalCase(n *antlr4ast.Node) ssa.Value {
 				return v.EmitConstInst(true)
 			}
 			leaf := unwrapErlang(pat)
-			if leaf != nil && leaf.Type(nil) == "tok_var" && v.text(leaf) == "_" {
+			if leaf != nil && leaf.Type() == "tok_var" && v.text(leaf) == "_" {
 				return v.EmitConstInst(true)
 			}
 			patVal := v.eval(pat)
@@ -775,7 +775,7 @@ func (v *erlangVisitor) guardValue(guard *antlr4ast.Node) ssa.Value {
 	}
 	var exprVal ssa.Value
 	for _, c := range antlr4ast.NamedChildren(guard) {
-		if c.Type(nil) == "exprs" {
+		if c.Type() == "exprs" {
 			for _, e := range antlr4ast.NamedChildren(c) {
 				exprVal = v.eval(e)
 			}
@@ -799,7 +799,7 @@ func (v *erlangVisitor) evalIfExpr(n *antlr4ast.Node) ssa.Value {
 	}
 	var clauses []*antlr4ast.Node
 	for _, c := range antlr4ast.NamedChildren(clausesNode) {
-		if c.Type(nil) == "if_clause" {
+		if c.Type() == "if_clause" {
 			clauses = append(clauses, c)
 		}
 	}
@@ -841,7 +841,7 @@ func (v *erlangVisitor) evalAnonymousFun(n *antlr4ast.Node) ssa.Value {
 		if x == nil || clause != nil {
 			return
 		}
-		if x.Type(nil) == "fun_clause" {
+		if x.Type() == "fun_clause" {
 			clause = x
 			return
 		}
@@ -854,7 +854,7 @@ func (v *erlangVisitor) evalAnonymousFun(n *antlr4ast.Node) ssa.Value {
 		if args := childOfType(clause, "pat_argument_list"); args != nil {
 			for _, p := range v.patternList(args) {
 				leaf := unwrapErlang(p)
-				if leaf != nil && leaf.Type(nil) == "tok_var" {
+				if leaf != nil && leaf.Type() == "tok_var" {
 					v.NewParam(v.text(leaf))
 				}
 			}

@@ -2,6 +2,26 @@ package perlparser
 
 import "github.com/yaklang/antlr/v4"
 
+func GetPerlLexerSerializedATN() []int32 {
+	PerlLexerInit()
+	return PerlLexerLexerStaticData.serializedATN
+}
+
+func GetPerlLexerATN() *antlr.ATN {
+	PerlLexerInit()
+	return PerlLexerLexerStaticData.atn
+}
+
+func GetPerlParserSerializedATN() []int32 {
+	PerlParserInit()
+	return PerlParserStaticData.serializedATN
+}
+
+func GetPerlParserATN() *antlr.ATN {
+	PerlParserInit()
+	return PerlParserStaticData.atn
+}
+
 func (l *PerlLexer) SetInterpreter(atn *antlr.ATN, decisionToDFA []*antlr.DFA, predictionContextCache *antlr.PredictionContextCache) {
 	l.Interpreter = antlr.NewLexerATNSimulator(l, atn, decisionToDFA, predictionContextCache)
 }

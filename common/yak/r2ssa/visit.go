@@ -12,18 +12,18 @@ func (v *rVisitor) text(n *antlr4ast.Node) string {
 	if n == nil {
 		return ""
 	}
-	return n.Text(v.src)
+	return n.Text()
 }
 
 func (v *rVisitor) field(n *antlr4ast.Node, name string) *antlr4ast.Node {
 	if n == nil {
 		return nil
 	}
-	return n.ChildByFieldName(name, v.lang)
+	return n.ChildByFieldName(name)
 }
 
 func (v *rVisitor) visitRoot() {
-	for _, c := range antlr4ast.NamedChildren(v.ast.Root) {
+	for _, c := range antlr4ast.NamedChildren(v.ast) {
 		v.visitStmt(c)
 	}
 }
@@ -33,9 +33,9 @@ func (v *rVisitor) visitStmt(n *antlr4ast.Node) {
 		return
 	}
 	antlr4ast.WithRange(v.FunctionBuilder, n, func() {
-		switch n.Type(v.lang) {
+		switch n.Type() {
 		case "braced_expression":
-			for _, s := range antlr4ast.ChildrenField(n, v.lang, "body") {
+			for _, s := range antlr4ast.ChildrenField(n, "body") {
 				v.visitStmt(s)
 			}
 		default:
@@ -48,8 +48,8 @@ func (v *rVisitor) visitBody(n *antlr4ast.Node) {
 	if n == nil {
 		return
 	}
-	if n.Type(v.lang) == "braced_expression" {
-		for _, s := range antlr4ast.ChildrenField(n, v.lang, "body") {
+	if n.Type() == "braced_expression" {
+		for _, s := range antlr4ast.ChildrenField(n, "body") {
 			v.visitStmt(s)
 		}
 		return
@@ -61,7 +61,7 @@ func (v *rVisitor) eval(n *antlr4ast.Node) ssa.Value {
 	if n == nil || v.IsStop() || v.IsBlockFinish() {
 		return v.EmitConstInstNil()
 	}
-	typ := n.Type(v.lang)
+	typ := n.Type()
 	switch typ {
 	case "program", "braced_expression":
 		for _, c := range antlr4ast.NamedChildren(n) {
@@ -123,7 +123,7 @@ func (v *rVisitor) eval(n *antlr4ast.Node) ssa.Value {
 		return v.EmitConstInstNil()
 	case "parenthesized_expression":
 		for _, c := range antlr4ast.NamedChildren(n) {
-			if c.Type(v.lang) != "comment" {
+			if c.Type() != "comment" {
 				return v.eval(c)
 			}
 		}
@@ -151,7 +151,7 @@ func (v *rVisitor) eval(n *antlr4ast.Node) ssa.Value {
 	// Fall back to the first meaningful named child so wrappers do not hide
 	// an expression.
 	for _, c := range antlr4ast.NamedChildren(n) {
-		if c.Type(v.lang) == "comment" || c.Type(v.lang) == "comma" {
+		if c.Type() == "comment" || c.Type() == "comma" {
 			continue
 		}
 		if c != n {
@@ -250,13 +250,13 @@ func (v *rVisitor) evalBinary(n *antlr4ast.Node) ssa.Value {
 	switch op {
 	case "<-", "<<-", "=":
 		name := v.text(lhsNode)
-		if lhsNode != nil && !isRIdentifier(lhsNode, v.lang) {
+		if lhsNode != nil && !isRIdentifier(lhsNode) {
 			val := v.eval(rhsNode)
 			v.assignTarget(lhsNode, val)
 			return val
 		}
 		var val ssa.Value
-		if rhsNode != nil && rhsNode.Type(v.lang) == "function_definition" {
+		if rhsNode != nil && rhsNode.Type() == "function_definition" {
 			val = v.evalFunction(rhsNode, name)
 		} else {
 			val = v.eval(rhsNode)
@@ -279,7 +279,7 @@ func (v *rVisitor) evalBinary(n *antlr4ast.Node) ssa.Value {
 	if op == "&&" || op == "||" {
 		return v.BuildShortCircuit(func() ssa.Value { return lhs }, func() ssa.Value { return v.eval(rhsNode) }, op == "&&")
 	}
-	if op == "|>" && rhsNode.Type(v.lang) == "call" {
+	if op == "|>" && rhsNode.Type() == "call" {
 		return v.callWithArgs(rhsNode, append([]ssa.Value{lhs}, v.callArgs(rhsNode)...))
 	}
 	rhs := v.eval(rhsNode)
@@ -356,9 +356,9 @@ func (v *rVisitor) assignTarget(n *antlr4ast.Node, val ssa.Value) {
 	if n == nil {
 		return
 	}
-	if isRIdentifier(n, v.lang) {
+	if isRIdentifier(n) {
 		v.assignName(v.text(n), val)
-	} else if n.Type(v.lang) == "extract_operator" {
+	} else if n.Type() == "extract_operator" {
 		base := v.field(n, "lhs")
 		obj := v.eval(base)
 		if obj != nil && !v.IsBlockFinish() {
@@ -380,7 +380,7 @@ func (v *rVisitor) callArgs(call *antlr4ast.Node) []ssa.Value {
 	}
 	var args []ssa.Value
 	for _, c := range antlr4ast.NamedChildren(argsNode) {
-		if c.Type(v.lang) == "argument" {
+		if c.Type() == "argument" {
 			args = append(args, v.eval(v.field(c, "value")))
 		}
 	}
@@ -440,7 +440,7 @@ func (v *rVisitor) evalFunction(n *antlr4ast.Node, name string) ssa.Value {
 	paramsNode := v.field(n, "parameters")
 	if paramsNode != nil {
 		for _, c := range antlr4ast.NamedChildren(paramsNode) {
-			if c.Type(v.lang) != "parameter" {
+			if c.Type() != "parameter" {
 				continue
 			}
 			pn := v.field(c, "name")
@@ -454,8 +454,8 @@ func (v *rVisitor) evalFunction(n *antlr4ast.Node, name string) ssa.Value {
 	// null result even when a function returns its (modified) argument.
 	body := v.field(n, "body")
 	exprs := []*antlr4ast.Node{body}
-	if body.Type(v.lang) == "braced_expression" {
-		exprs = antlr4ast.ChildrenField(body, v.lang, "body")
+	if body.Type() == "braced_expression" {
+		exprs = antlr4ast.ChildrenField(body, "body")
 	}
 	for i, expr := range exprs {
 		if v.IsBlockFinish() || v.IsStop() {
@@ -527,7 +527,7 @@ func (v *rVisitor) visitFor(n *antlr4ast.Node) {
 	body := v.field(n, "body")
 	name := v.text(varNode)
 	lb := v.CreateLoopBuilder()
-	if seqNode != nil && seqNode.Type(v.lang) == "binary_operator" && v.text(v.field(seqNode, "operator")) == ":" {
+	if seqNode != nil && seqNode.Type() == "binary_operator" && v.text(v.field(seqNode, "operator")) == ":" {
 		start := v.eval(v.field(seqNode, "lhs"))
 		end := v.eval(v.field(seqNode, "rhs"))
 		if start == nil {
@@ -568,10 +568,10 @@ func (v *rVisitor) visitFor(n *antlr4ast.Node) {
 	lb.Finish()
 }
 
-func isRIdentifier(n *antlr4ast.Node, lang *antlr4ast.Language) bool {
+func isRIdentifier(n *antlr4ast.Node) bool {
 	if n == nil {
 		return false
 	}
-	t := n.Type(lang)
+	t := n.Type()
 	return t == "identifier" || t == "ident"
 }

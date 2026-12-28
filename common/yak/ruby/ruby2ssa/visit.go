@@ -13,18 +13,18 @@ func (v *rubyVisitor) text(n *antlr4ast.Node) string {
 	if n == nil {
 		return ""
 	}
-	return n.Text(v.src)
+	return n.Text()
 }
 
 func (v *rubyVisitor) field(n *antlr4ast.Node, name string) *antlr4ast.Node {
 	if n == nil {
 		return nil
 	}
-	return n.ChildByFieldName(name, v.lang)
+	return n.ChildByFieldName(name)
 }
 
 func (v *rubyVisitor) visitRoot() {
-	for _, c := range antlr4ast.NamedChildren(v.ast.Root) {
+	for _, c := range antlr4ast.NamedChildren(v.ast) {
 		v.visitStmt(c)
 	}
 }
@@ -34,7 +34,7 @@ func (v *rubyVisitor) visitStmt(n *antlr4ast.Node) {
 		return
 	}
 	antlr4ast.WithRange(v.FunctionBuilder, n, func() {
-		switch n.Type(v.lang) {
+		switch n.Type() {
 		case "other_line", "body_extension":
 			return
 		case "statement":
@@ -50,7 +50,7 @@ func (v *rubyVisitor) visitStmt(n *antlr4ast.Node) {
 				v.visitBodyNodes(body)
 			} else {
 				for _, c := range antlr4ast.NamedChildren(n) {
-					if c.Type(v.lang) == "body_statement" {
+					if c.Type() == "body_statement" {
 						v.visitBodyNodes(c)
 					}
 				}
@@ -68,7 +68,7 @@ func (v *rubyVisitor) visitBodyNodes(n *antlr4ast.Node) {
 		return
 	}
 	for _, c := range antlr4ast.NamedChildren(n) {
-		if c.Type(v.lang) == "comment" || c.Type(v.lang) == "end" {
+		if c.Type() == "comment" || c.Type() == "end" {
 			continue
 		}
 		v.visitStmt(c)
@@ -85,7 +85,7 @@ func (v *rubyVisitor) visitIf(n *antlr4ast.Node) {
 		v.visitStmt(cons)
 	})
 	for _, c := range antlr4ast.NamedChildren(n) {
-		switch c.Type(v.lang) {
+		switch c.Type() {
 		case "elsif_branch":
 			branch := c
 			ib.SetElse(func() { v.visitIf(branch) })
@@ -109,7 +109,7 @@ func (v *rubyVisitor) eval(n *antlr4ast.Node) ssa.Value {
 }
 
 func (v *rubyVisitor) evalInner(n *antlr4ast.Node) ssa.Value {
-	typ := n.Type(v.lang)
+	typ := n.Type()
 	switch typ {
 	case "program", "body_statement", "then", "else", "do", "begin", "ensure", "block", "do_block":
 		v.visitBodyNodes(n)
@@ -207,7 +207,7 @@ func (v *rubyVisitor) evalInner(n *antlr4ast.Node) ssa.Value {
 	// Wrappers such as argument_list/parenthesized nodes evaluate their first
 	// meaningful child.
 	for _, c := range antlr4ast.NamedChildren(n) {
-		t := c.Type(v.lang)
+		t := c.Type()
 		if t == "comment" || t == "comma" {
 			continue
 		}
@@ -281,10 +281,10 @@ func (v *rubyVisitor) stringValue(n *antlr4ast.Node) string {
 		if cur == nil {
 			return
 		}
-		switch cur.Type(v.lang) {
+		switch cur.Type() {
 		case "string_content":
 			if cur.ChildCount() == 0 {
-				b.WriteString(cur.Text(v.src))
+				b.WriteString(cur.Text())
 				return
 			}
 			for i := 0; i < cur.ChildCount(); i++ {
@@ -292,19 +292,19 @@ func (v *rubyVisitor) stringValue(n *antlr4ast.Node) string {
 				if ch == nil {
 					continue
 				}
-				if ch.Type(v.lang) == "escape_sequence" {
-					b.WriteString(unquoteRubyEscape(ch.Text(v.src)))
+				if ch.Type() == "escape_sequence" {
+					b.WriteString(unquoteRubyEscape(ch.Text()))
 				} else {
-					b.WriteString(ch.Text(v.src))
+					b.WriteString(ch.Text())
 				}
 			}
 		case "escape_sequence":
-			writeRubyUnescaped(&b, cur.Text(v.src))
+			writeRubyUnescaped(&b, cur.Text())
 		case "interpolation":
 			for _, ch := range antlr4ast.NamedChildren(cur) {
-				if ch.Type(v.lang) == "identifier" || ch.Type(v.lang) == "instance_variable" ||
-					ch.Type(v.lang) == "binary" || ch.Type(v.lang) == "call" || ch.Type(v.lang) == "integer" ||
-					ch.Type(v.lang) == "float" || ch.Type(v.lang) == "string" {
+				if ch.Type() == "identifier" || ch.Type() == "instance_variable" ||
+					ch.Type() == "binary" || ch.Type() == "call" || ch.Type() == "integer" ||
+					ch.Type() == "float" || ch.Type() == "string" {
 					b.WriteString(rubyValueString(v.eval(ch)))
 					return
 				}
@@ -405,7 +405,7 @@ func (v *rubyVisitor) assignTarget(n *antlr4ast.Node, val ssa.Value) {
 	if val == nil {
 		val = v.EmitConstInstNil()
 	}
-	switch n.Type(v.lang) {
+	switch n.Type() {
 	case "identifier", "instance_variable", "global_variable", "class_variable", "constant":
 		name := v.text(n)
 		v.AssignVariable(v.CreateVariable(name), val)
@@ -511,7 +511,7 @@ func (v *rubyVisitor) evalArray(n *antlr4ast.Node) ssa.Value {
 	container := v.EmitEmptyContainer()
 	idx := int64(0)
 	for _, c := range antlr4ast.NamedChildren(n) {
-		if c.Type(v.lang) == "comment" || c.Type(v.lang) == "comma" {
+		if c.Type() == "comment" || c.Type() == "comma" {
 			continue
 		}
 		val := v.eval(c)
@@ -528,7 +528,7 @@ func (v *rubyVisitor) evalArray(n *antlr4ast.Node) ssa.Value {
 func (v *rubyVisitor) evalHash(n *antlr4ast.Node) ssa.Value {
 	container := v.EmitEmptyContainer()
 	for _, c := range antlr4ast.NamedChildren(n) {
-		if c.Type(v.lang) != "pair" {
+		if c.Type() != "pair" {
 			continue
 		}
 		var keyNode, valNode *antlr4ast.Node
@@ -539,7 +539,7 @@ func (v *rubyVisitor) evalHash(n *antlr4ast.Node) ssa.Value {
 		}
 		var key ssa.Value
 		if keyNode != nil {
-			switch keyNode.Type(v.lang) {
+			switch keyNode.Type() {
 			case "hash_key_symbol", "simple_symbol":
 				key = v.EmitConstInst(strings.TrimSuffix(strings.TrimPrefix(v.text(keyNode), ":"), ":"))
 			default:
@@ -563,10 +563,10 @@ func (v *rubyVisitor) evalElementReference(n *antlr4ast.Node) ssa.Value {
 	obj := v.eval(objNode)
 	var key ssa.Value
 	for _, c := range antlr4ast.NamedChildren(n) {
-		if c == objNode || c.Type(v.lang) == "comment" || c.Type(v.lang) == "comma" {
+		if c == objNode || c.Type() == "comment" || c.Type() == "comma" {
 			continue
 		}
-		switch c.Type(v.lang) {
+		switch c.Type() {
 		case "simple_symbol", "symbol":
 			key = v.EmitConstInst(strings.TrimPrefix(v.text(c), ":"))
 		default:
@@ -604,17 +604,17 @@ func (v *rubyVisitor) argNodes(n *antlr4ast.Node) []ssa.Value {
 	if n == nil {
 		return nil
 	}
-	if n.Type(v.lang) == "argument_list" || n.Type(v.lang) == "argument_list_with_parens" || n.Type(v.lang) == "arguments" || n.Type(v.lang) == "bare_arguments" {
+	if n.Type() == "argument_list" || n.Type() == "argument_list_with_parens" || n.Type() == "arguments" || n.Type() == "bare_arguments" {
 		var args []ssa.Value
 		for _, c := range antlr4ast.NamedChildren(n) {
-			if c.Type(v.lang) == "comment" || c.Type(v.lang) == "comma" {
+			if c.Type() == "comment" || c.Type() == "comma" {
 				continue
 			}
 			args = append(args, v.eval(c))
 		}
 		return args
 	}
-	if n.Type(v.lang) == "call_arguments" {
+	if n.Type() == "call_arguments" {
 		for _, c := range antlr4ast.NamedChildren(n) {
 			return v.argNodes(c)
 		}
@@ -623,7 +623,7 @@ func (v *rubyVisitor) argNodes(n *antlr4ast.Node) []ssa.Value {
 	if false {
 		var args []ssa.Value
 		for _, c := range antlr4ast.NamedChildren(n) {
-			if c.Type(v.lang) == "comment" || c.Type(v.lang) == "comma" {
+			if c.Type() == "comment" || c.Type() == "comma" {
 				continue
 			}
 			args = append(args, v.eval(c))
@@ -636,7 +636,7 @@ func (v *rubyVisitor) argNodes(n *antlr4ast.Node) []ssa.Value {
 func (v *rubyVisitor) callArgs(call *antlr4ast.Node) []ssa.Value {
 	var out []ssa.Value
 	for _, c := range antlr4ast.NamedChildren(call) {
-		switch c.Type(v.lang) {
+		switch c.Type() {
 		case "argument_list", "bare_arguments", "call_arguments":
 			out = append(out, v.argNodes(c)...)
 		}
@@ -646,7 +646,7 @@ func (v *rubyVisitor) callArgs(call *antlr4ast.Node) []ssa.Value {
 
 func (v *rubyVisitor) callBlock(call *antlr4ast.Node) *antlr4ast.Node {
 	for _, c := range antlr4ast.NamedChildren(call) {
-		if c.Type(v.lang) == "do_block" || c.Type(v.lang) == "block" {
+		if c.Type() == "do_block" || c.Type() == "block" {
 			return c
 		}
 	}
@@ -689,7 +689,7 @@ func (v *rubyVisitor) evalCall(n *antlr4ast.Node) ssa.Value {
 func (v *rubyVisitor) evalReturn(n *antlr4ast.Node) ssa.Value {
 	var vals []ssa.Value
 	for _, c := range antlr4ast.NamedChildren(n) {
-		if c.Type(v.lang) == "argument_list" {
+		if c.Type() == "argument_list" {
 			vals = v.argNodes(c)
 			break
 		}
@@ -711,7 +711,7 @@ func (v *rubyVisitor) evalUnless(n *antlr4ast.Node) ssa.Value {
 		v.visitStmt(v.field(n, "consequence"))
 	})
 	for _, c := range antlr4ast.NamedChildren(n) {
-		if c.Type(v.lang) == "else_branch" {
+		if c.Type() == "else_branch" {
 			branch := c
 			ib.SetElse(func() { v.visitStmt(branch) })
 		}
@@ -786,7 +786,7 @@ func (v *rubyVisitor) visitMethod(n *antlr4ast.Node) {
 
 func (v *rubyVisitor) addMethodParams(params *antlr4ast.Node) {
 	for _, c := range antlr4ast.NamedChildren(params) {
-		switch c.Type(v.lang) {
+		switch c.Type() {
 		case "identifier", "ident":
 			v.NewParam(v.text(c))
 		case "optional_parameter":
@@ -799,7 +799,7 @@ func (v *rubyVisitor) addMethodParams(params *antlr4ast.Node) {
 			}
 		case "rest_parameter", "splat_parameter", "hash_splat_parameter", "block_parameter":
 			for _, ch := range antlr4ast.NamedChildren(c) {
-				if ch.Type(v.lang) == "identifier" {
+				if ch.Type() == "identifier" {
 					v.NewParam(v.text(ch))
 					break
 				}
