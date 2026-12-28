@@ -9,22 +9,21 @@ anyToken
     ;
 
 expression
-    : <assoc=right> lhs=expression operator='^' rhs=expression #binary_operator
+    : lhs=expression operator=(':::' | '::' | '$' | '@') member=(ID | STRING) #extract_operator
+    | function=expression arguments=argument_list #call
+    | <assoc=right> lhs=expression operator='^' rhs=expression #binary_operator
     | <assoc=right> lhs=expression operator='**' rhs=expression #binary_operator
     | operator=('!' | '~' | '+' | '-') rhs=expression #unary_operator
     | lhs=expression operator=('*' | '/' | '%%') rhs=expression #binary_operator
     | lhs=expression operator=('+' | '-') rhs=expression #binary_operator
     | lhs=expression operator=('>=' | '<=' | '==' | '!=' | '>' | '<') rhs=expression #binary_operator
     | lhs=expression operator=('&&' | '&' | '||' | '|') rhs=expression #binary_operator
-    | lhs=expression operator=('<-' | '<<-' | '->' | '->>' | '=') rhs=expression #binary_operator
-    | lhs=expression operator=('$' | '@') rhs=expression #binary_operator
-    | lhs=expression operator=(':::' | '::') rhs=expression #binary_operator
     | lhs=expression operator=':' rhs=expression #binary_operator
     | lhs=expression operator='~' rhs=expression #binary_operator
     | lhs=expression operator='|>' rhs=expression #binary_operator
     | lhs=expression operator=USER_OP rhs=expression #binary_operator
+    | <assoc=right> lhs=expression operator=('<-' | '<<-' | '->' | '->>' | '=') rhs=expression #binary_operator
     | ld=function_keyword '(' parameters? ')' body=expression #function_definition
-    | function=call_target arguments=argument_list #call
     | '(' expression ')' #parenthesized_expression
     | '{' (body+=expression | blockToken)* '}' #braced_expression
     | IF '(' condition=expression ')' consequence=expression (ELSE alternative=expression)? #if_statement
@@ -51,17 +50,12 @@ function_keyword
     | '\\'
     ;
 
-call_target
-    : ident
-    | '(' expression ')'
-    ;
-
 argument_list
     : '(' (argument (',' argument)*)? ')'
     ;
 
 argument
-    : value=expression
+    : ((ID | STRING) '=')? value=expression
     ;
 
 parameters
