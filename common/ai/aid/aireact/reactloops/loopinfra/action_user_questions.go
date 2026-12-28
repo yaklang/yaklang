@@ -8,14 +8,15 @@ import (
 	"github.com/yaklang/yaklang/common/ai/aid/aireact/reactloops"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool"
 	"github.com/yaklang/yaklang/common/ai/aid/interaction"
+	"github.com/yaklang/yaklang/common/schema"
 )
 
 func userQuestionsAction(blocking bool) *reactloops.LoopAction {
-	name := "ask_for_clarification_async"
-	description := "Ask 1–3 structured questions OR collect a typed parameter form. Returns accepted IMMEDIATELY, does NOT wait. Continue independent work. Answers arrive later as ordinary user messages; merge them as new constraints. Never poll, repeat the question, or idle waiting."
+	name := reactloops.ClarificationAsyncAction
+	description := "Ask 1–3 structured questions OR collect a typed parameter form asynchronously (returns accepted immediately without blocking). Use ONLY when you have meaningful independent work to execute in parallel while the user answers, or when blocking clarification is disabled. Do NOT repeat the question in directly_answer prose. Before calling finish, any still-pending async question must be handled via manage_clarification (wait, resolve, or defer)."
 	if blocking {
-		name = "ask_for_clarification"
-		description = "Ask structured questions OR collect a typed parameter form and WAIT for an answer or explicit cancellation. Use only when no useful work can continue without the answer; otherwise prefer ask_for_clarification_async."
+		name = schema.AI_REACT_LOOP_ACTION_ASK_FOR_CLARIFICATION
+		description = "Ask 1–3 structured questions OR collect a typed parameter form and WAIT for an answer or explicit cancellation. Use directly whenever the next step depends on the user's choice or confirmation (e.g. selecting a target workspace/file/option or required parameters) and no meaningful independent work can proceed first. Do NOT repeat the question in directly_answer prose."
 	}
 	return &reactloops.LoopAction{
 		ActionType: name, Description: description,

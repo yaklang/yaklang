@@ -37,6 +37,8 @@ var actionStatusNames = map[string]actionStatusName{
 	SubAgentInspectAction:                                 {"查看子任务", "checking subtasks"},
 	SubAgentWaitAction:                                    {"等待子任务", "waiting for subtasks"},
 	SubAgentCancelAction:                                  {"取消子任务", "cancelling subtasks"},
+	ClarificationAsyncAction:                              {"发起追问", "requesting clarification"},
+	ClarificationManageAction:                             {"处理追问", "handling clarifications"},
 }
 
 func statusNameForAction(name string) actionStatusName {

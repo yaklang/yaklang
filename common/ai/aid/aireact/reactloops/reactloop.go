@@ -308,6 +308,13 @@ type ReActLoop struct {
 	subAgentControlRounds     int
 	subAgentControlIterations int
 	subAgentControlRevision   uint64
+
+	clarificationManager           *aicommon.ClarificationManager
+	requestClarificationRev        aicommon.ClarificationRevision
+	modelSeenClarificationRev      aicommon.ClarificationRevision
+	clarificationControlRounds     int
+	clarificationControlRev        uint64
+	clarificationControlIterations int
 	// Explicit evidence broadcast invokes this callback after the current
 	// Timeline changes. It carries only the evidence ID and never copies data.
 	notifyEvidence func(evidenceID string) error
@@ -481,6 +488,7 @@ func (r *ReActLoop) getRenderValues() (string, map[string]any, error) {
 	info["AllowBlockingClarification"] = r.CheckClarificationAllowed(true) == nil
 	if cfg, ok := r.GetConfig().(*aicommon.Config); ok {
 		info["StructuredQuestions"] = cfg.UIQuestionsEnabled()
+		info["UIQuestionsEnabled"] = cfg.UIQuestionsEnabled()
 		info["AllowAskForClarification"] = r.CheckClarificationAllowed(true) == nil || (cfg.UIQuestionsEnabled() && r.CheckClarificationAllowed(false) == nil)
 		info["AskForClarificationCurrentTime"], info["AskForClarificationMaxTimes"] = cfg.ClarificationUsage(r.clarificationTaskID())
 		if catalog := cfg.UICatalog(); len(catalog.Components) > 0 {
@@ -941,11 +949,16 @@ func NewReActLoop(name string, invoker aicommon.AIInvokeRuntime, options ...ReAc
 			if ac.ClientQuestionsAction != nil {
 				ac = ac.ClientQuestionsAction
 			}
-			async, err := requireRegisteredLoopAction("ask_for_clarification_async", "structured user interaction enabled")
+			async, err := requireRegisteredLoopAction(ClarificationAsyncAction, "structured user interaction enabled")
 			if err != nil {
 				return nil, err
 			}
 			r.actions.Set(async.ActionType, async)
+			manageClarification, err := requireRegisteredLoopAction(ClarificationManageAction, "structured user interaction enabled")
+			if err != nil {
+				return nil, err
+			}
+			r.actions.Set(manageClarification.ActionType, manageClarification)
 		}
 		r.actions.Set(ac.ActionType, ac)
 	}

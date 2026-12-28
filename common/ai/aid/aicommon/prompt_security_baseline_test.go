@@ -25,7 +25,7 @@ func TestSecurityPromptBaseline(t *testing.T) {
 		require.Equal(t, map[bool]string{false: "d09a016b9d3555042f471820a2506321f82c6d3e1dee7084e30660c96abbde5a", true: "8f7c626d21827abf5ec5d9e825d8ff197f7ff8370e1c6bb1c0106ff966c7c5b2"}[native], fmt.Sprintf("%x", sha256.Sum256([]byte(aiprojection.RedactNonce(p)))))
 	}
 	for path, want := range map[string]string{
-		"agents/security/default_loop/instruction.txt":    "719f7af99ff9d9db8a90678f0e63d462e77722ef55e3a5f288f76f52debdc6d5",
+		"agents/security/default_loop/instruction.txt":    "8ef5b07d588d4d1509da55fcbb85f5526a622820b66fdd601cc354829394b772",
 		"agents/security/default_loop/output_example.txt": "d41e33e08e9f383b49790f417d7e0a50cc0a170191a4b1209380f60911310d55",
 		"agents/security/verification/instruction.txt":    "dd69f004199f2c20bd053e2b82959593ed16bbe46bef6944b92e6e5496b2c178",
 		"agents/security/verification/output_example.txt": "0c7731d846f2a0f21df1cde281771363578753d78a042c3b6fd2918b63c963be",
