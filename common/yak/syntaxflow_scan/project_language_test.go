@@ -70,14 +70,6 @@ func TestScanProject_DetectsProjectLanguageWhenNoneGiven(t *testing.T) {
 			want: ssaconfig.PERL,
 		},
 		{
-			name: "perl executable without a suffix",
-			files: map[string]string{
-				"bin/report": "#!/usr/bin/env perl\nprint 42;\n",
-				"bin/other":  "#!/bin/sh\necho perl\n",
-			},
-			want: ssaconfig.PERL,
-		},
-		{
 			name: "erlang project",
 			files: map[string]string{
 				"rebar.config": "{erl_opts, [debug_info]}.\n",

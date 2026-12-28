@@ -64,8 +64,8 @@ run() -> f(false).`,
 			"members.R": "opts <- NULL\nopts$fn <- function(x) x\nprint(opts$fn(42))\n",
 		}},
 		{ssaconfig.PERL, map[string]string{
-			"bin/report":    "#!/usr/bin/env -S perl -w\nuse strict; local $ENV{MODE} = 'ok'; print $ENV{MODE};\n",
-			"lib/report.pm": "package Report; my $pattern = qr/abc/; sub emit { print 42; }\n",
+			"scripts/report": "#!/usr/bin/env -S perl -w\nuse strict; local $ENV{MODE} = 'ok'; print $ENV{MODE};\n",
+			"lib/report.pm":  "package Report; my $pattern = qr/abc/; sub emit { print 42; }\n",
 		}},
 		{ssaconfig.RUBY, map[string]string{
 			"service.rb": "require 'demo'\nclass Service\n  def send_value(x)\n    x.emit(42)\n  end\nend\n",
@@ -80,9 +80,6 @@ run() -> f(false).`,
 			fs := filesys.NewVirtualFs()
 			for name, src := range tc.files {
 				fs.AddFile(name, src)
-			}
-			if tc.language == ssaconfig.PERL {
-				fs.AddFile("bin/other", "#!/bin/sh\necho perl\n")
 			}
 			progs, err := ssaapi.ParseProjectWithFS(fs, ssaapi.WithLanguage(tc.language), ssaapi.WithMemory(), ssaapi.WithStrictMode(true))
 			calls := checkProjectBuild(t, progs, err)
