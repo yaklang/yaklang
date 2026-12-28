@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/yaklang/yaklang/common/yak/perl/perl2ssa"
+	perlparser "github.com/yaklang/yaklang/common/yak/perl/perl2ssa/parser"
 )
 
 func TestPerlCorpusParseSmoke(t *testing.T) {
@@ -64,7 +65,9 @@ func TestPerlCorpusParseSmoke(t *testing.T) {
 				}
 				ast, err := perl2ssa.Frontend(string(src))
 				if ast != nil {
-					ast.Release()
+					if p, ok := ast.GetParser().(*perlparser.PerlParser); ok && p != nil {
+						p.ReleaseParseState()
+					}
 				}
 				mu.Lock()
 				if err != nil {
