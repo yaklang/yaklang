@@ -1,0 +1,82 @@
+{
+  "name": "biased-induction-phi-and-unroll-trimming",
+  "note": "A biased induction loop recovers fields at offsets 0, 8 and 12.",
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi return=rax",
+    "function scan_entries @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:ptr64 = read_register %rdi [read_register]",
+    "  0x1001  v2:i64 = constant 0x1c",
+    "  0x1002  v3:ptr64 = add v1, v2",
+    "  0x1003  write_register %r10, v3 [write_register]",
+    "  0x1004  jump -> b2",
+    "block b2 @ 0x1010",
+    "  0x1010  v4:ptr64 = read_register %r10 [read_register]",
+    "  0x1011  v5:i64 = constant 0x1c",
+    "  0x1012  v6:ptr64 = sub v4, v5",
+    "  0x1013  v7:i64 = load v6 [read_memory]",
+    "  0x1014  v8:i64 = constant 0x14",
+    "  0x1015  v9:ptr64 = sub v4, v8",
+    "  0x1016  v10:i32 = load v9 [read_memory]",
+    "  0x1017  v11:i64 = constant 0x10",
+    "  0x1018  v12:ptr64 = sub v4, v11",
+    "  0x1019  v13:i8 = load v12 [read_memory]",
+    "  0x101a  v14:i64 = constant 0xc",
+    "  0x101b  v15:ptr64 = sub v4, v14",
+    "  0x101c  v16:i64 = load v15 [read_memory]",
+    "  0x101d  v17:i64 = constant 0x4",
+    "  0x101e  v18:ptr64 = sub v4, v17",
+    "  0x101f  v19:i32 = load v18 [read_memory]",
+    "  0x1020  v20:i8 = load v4 [read_memory]",
+    "  0x1021  v21:i64 = constant 0x20",
+    "  0x1022  v22:ptr64 = add v4, v21",
+    "  0x1023  write_register %r10, v22 [write_register]",
+    "  0x1024  v23:i64 = read_register %rsi [read_register]",
+    "  0x1025  v24:i64 = constant 0x0",
+    "  0x1026  v25:i1 = equal v23, v24",
+    "  0x1027  branch v25 -> b3, b2",
+    "block b3 @ 0x1030",
+    "  0x1030  return",
+    ""
+  ],
+  "expected": {
+    "structs": [
+      {
+        "size": 16,
+        "fields": [
+          {
+            "offset": 0,
+            "size": 8,
+            "kind": "int",
+            "stride": 0,
+            "count": 0,
+            "function_pointer": false,
+            "unsigned": false
+          },
+          {
+            "offset": 8,
+            "size": 4,
+            "kind": "int",
+            "stride": 0,
+            "count": 0,
+            "function_pointer": false,
+            "unsigned": false
+          },
+          {
+            "offset": 12,
+            "size": 1,
+            "kind": "uint",
+            "stride": 0,
+            "count": 0,
+            "function_pointer": false,
+            "unsigned": false
+          }
+        ],
+        "union": false,
+        "recursive": false
+      }
+    ]
+  }
+}

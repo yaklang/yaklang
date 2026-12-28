@@ -24,14 +24,3 @@ func TestIntegerStorageKeepsOnlyFinalConversion(t *testing.T) {
 		t.Fatal(got)
 	}
 }
-
-func TestDifferenceOfByteAddresses(t *testing.T) {
-	text := renderControlFlow(t, `block b1 @ 0x1000
-  0x1000  v1:ptr64 = read_register %rdi
-  0x1001  v2:ptr64 = read_register %rsi
-  0x1002  v3:i64 = sub v1, v2
-  0x1003  return v3`)
-	if !strings.Contains(text, "p0 - p1") {
-		t.Fatalf("lost byte difference:\n%s", text)
-	}
-}

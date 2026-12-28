@@ -1,0 +1,62 @@
+{
+  "name": "recursive-phi-list-recovery",
+  "note": "A recursive linked-list traversal recovers a recursive pointer and int layout.",
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi return=rax",
+    "function sum_list @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:ptr64 = read_register %rdi [read_register]",
+    "  0x1001  v2:i64 = constant 0x0",
+    "  0x1002  write_register %rax, v2 [write_register]",
+    "  0x1003  v3:i1 = equal v1, v2",
+    "  0x1004  branch v3 -> b3, b2",
+    "block b2 @ 0x1010",
+    "  0x1010  v4:ptr64 = read_register %rdi [read_register]",
+    "  0x1011  v5:i64 = constant 0x8",
+    "  0x1012  v6:ptr64 = add v4, v5",
+    "  0x1013  v7:i64 = load v6 [read_memory]",
+    "  0x1014  v8:i64 = read_register %rax [read_register]",
+    "  0x1015  v9:i64 = add v8, v7",
+    "  0x1016  write_register %rax, v9 [write_register]",
+    "  0x1017  v10:ptr64 = load v4 [read_memory]",
+    "  0x1018  write_register %rdi, v10 [write_register]",
+    "  0x1019  v11:i64 = constant 0x0",
+    "  0x101a  v12:i1 = equal v10, v11",
+    "  0x101b  branch v12 -> b3, b2",
+    "block b3 @ 0x1020",
+    "  0x1020  v13:i64 = read_register %rax [read_register]",
+    "  0x1021  return v13",
+    ""
+  ],
+  "expected": {
+    "structs": [
+      {
+        "size": 16,
+        "fields": [
+          {
+            "offset": 0,
+            "size": 8,
+            "kind": "pointer",
+            "stride": 0,
+            "count": 0,
+            "function_pointer": false,
+            "unsigned": false
+          },
+          {
+            "offset": 8,
+            "size": 8,
+            "kind": "int",
+            "stride": 0,
+            "count": 0,
+            "function_pointer": false,
+            "unsigned": false
+          }
+        ],
+        "union": false,
+        "recursive": true
+      }
+    ]
+  }
+}

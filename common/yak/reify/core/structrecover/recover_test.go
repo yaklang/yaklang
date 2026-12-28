@@ -13,8 +13,8 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowirtext"
 )
 
-// fixture is one JSON case: the LowIR input, the converted forms for context,
-// and the layouts the evidence must produce.
+// fixture is one JSON case: the LowIR input, optional converted forms for
+// context, and the layouts the evidence must produce.
 type fixture struct {
 	Name        string          `json:"name"`
 	Language    string          `json:"language"`
@@ -52,6 +52,7 @@ type fixtureStruct struct {
 	Fields       []fixtureField `json:"fields"`
 	Members      int            `json:"members"`
 	Union        bool           `json:"union"`
+	Recursive    bool           `json:"recursive"`
 	UnionMembers []fixtureField `json:"union_members"`
 	Flavor       string         `json:"flavor"`
 }
@@ -100,8 +101,8 @@ func TestRecoverFixtures(t *testing.T) {
 			if err := json.Unmarshal(raw, &testCase); err != nil {
 				t.Fatal(err)
 			}
-			if len(testCase.LowIR) == 0 || len(testCase.SSAIR) == 0 || len(testCase.Source) == 0 {
-				t.Fatalf("%s: lowir, ssair and source are required", testCase.Name)
+			if len(testCase.LowIR) == 0 {
+				t.Fatalf("%s: lowir is required", testCase.Name)
 			}
 			structs, stack := recoverFixture(t, testCase)
 			assertLayouts(t, testCase, structs)
@@ -209,6 +210,9 @@ func assertLayouts(t *testing.T, testCase fixture, structs []*Struct) {
 		}
 		if want.Union && !got.Union {
 			t.Fatalf("%s: overlapping layout not marked as union: %s", testCase.Name, describe(structs))
+		}
+		if want.Recursive && !got.Recursive {
+			t.Fatalf("%s: self-referential layout not marked recursive: %s", testCase.Name, describe(structs))
 		}
 		if len(want.UnionMembers) > 0 {
 			if len(got.UnionMembers) != len(want.UnionMembers) {

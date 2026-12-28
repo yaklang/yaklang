@@ -1,0 +1,77 @@
+{
+  "name": "simd-load-and-128-bit-load-recovery",
+  "note": "x86 SIMD and 128-bit loads recover a 40-byte five-word object.",
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi return=rax",
+    "function simd_reader @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:ptr64 = read_register %rdi [read_register]",
+    "  0x1001  v2:i128 = intrinsic @x86.movq, %xmm0, v1 [read_memory]",
+    "  0x1002  v3:i64 = constant 0x8",
+    "  0x1003  v4:ptr64 = add v1, v3",
+    "  0x1004  v5:i128 = intrinsic @x86.movdqu, %xmm1, v4 [read_memory]",
+    "  0x1005  v6:i64 = constant 0x18",
+    "  0x1006  v7:ptr64 = add v1, v6",
+    "  0x1007  v8:i128 = intrinsic @x86.movdqu, %xmm2, v7 [read_memory]",
+    "  0x1008  return",
+    ""
+  ],
+  "expected": {
+    "structs": [
+      {
+        "size": 40,
+        "fields": [
+          {
+            "offset": 0,
+            "size": 8,
+            "kind": "int",
+            "stride": 0,
+            "count": 0,
+            "function_pointer": false,
+            "unsigned": false
+          },
+          {
+            "offset": 8,
+            "size": 8,
+            "kind": "int",
+            "stride": 0,
+            "count": 0,
+            "function_pointer": false,
+            "unsigned": false
+          },
+          {
+            "offset": 16,
+            "size": 8,
+            "kind": "int",
+            "stride": 0,
+            "count": 0,
+            "function_pointer": false,
+            "unsigned": false
+          },
+          {
+            "offset": 24,
+            "size": 8,
+            "kind": "int",
+            "stride": 0,
+            "count": 0,
+            "function_pointer": false,
+            "unsigned": false
+          },
+          {
+            "offset": 32,
+            "size": 8,
+            "kind": "int",
+            "stride": 0,
+            "count": 0,
+            "function_pointer": false,
+            "unsigned": false
+          }
+        ],
+        "union": false,
+        "recursive": false
+      }
+    ]
+  }
+}

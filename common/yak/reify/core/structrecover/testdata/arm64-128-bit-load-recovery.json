@@ -1,0 +1,65 @@
+{
+  "name": "arm64-128-bit-load-recovery",
+  "note": "ARM64 128-bit loads recover a 40-byte four-word object.",
+  "lowir": [
+    "target: linux/arm64 (64-bit, little-endian)",
+    "frame: sp=sp fp=x29 link=x30 flags=nzcv saved=x19,x20 growth=-1",
+    "registers: naming=arm64 width=64 flags=nzcv flags_width=4 args=x0,x1 return=x0",
+    "function arm_qload @ 0x2000",
+    "block b1 @ 0x2000",
+    "  0x2000  v1:ptr64 = read_register %x0 [read_register]",
+    "  0x2001  v2:i128 = load v1 [read_memory]",
+    "  0x2002  v3:i64 = constant 0x18",
+    "  0x2003  v4:ptr64 = add v1, v3",
+    "  0x2004  v5:i128 = load v4 [read_memory]",
+    "  0x2005  return",
+    ""
+  ],
+  "expected": {
+    "structs": [
+      {
+        "size": 40,
+        "fields": [
+          {
+            "offset": 0,
+            "size": 8,
+            "kind": "int",
+            "stride": 0,
+            "count": 0,
+            "function_pointer": false,
+            "unsigned": false
+          },
+          {
+            "offset": 8,
+            "size": 8,
+            "kind": "int",
+            "stride": 0,
+            "count": 0,
+            "function_pointer": false,
+            "unsigned": false
+          },
+          {
+            "offset": 24,
+            "size": 8,
+            "kind": "int",
+            "stride": 0,
+            "count": 0,
+            "function_pointer": false,
+            "unsigned": false
+          },
+          {
+            "offset": 32,
+            "size": 8,
+            "kind": "int",
+            "stride": 0,
+            "count": 0,
+            "function_pointer": false,
+            "unsigned": false
+          }
+        ],
+        "union": false,
+        "recursive": false
+      }
+    ]
+  }
+}

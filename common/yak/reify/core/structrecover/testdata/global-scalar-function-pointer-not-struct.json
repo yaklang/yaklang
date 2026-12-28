@@ -1,0 +1,20 @@
+{
+  "name": "global-scalar-function-pointer-not-struct",
+  "note": "A scalar global function pointer is not recovered as a struct.",
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi return=rax",
+    "function _init @ 0x401000",
+    "block b1 @ 0x401000",
+    "  0x401000  v1:ptr64 = constant 0x403fe8",
+    "  0x401004  v2:i64 = load v1 [read_memory]",
+    "  0x401008  v3:ptr64 = copy v2",
+    "  0x401009  call v3 [call]",
+    "  0x40100c  return",
+    ""
+  ],
+  "expected": {
+    "structs": []
+  }
+}

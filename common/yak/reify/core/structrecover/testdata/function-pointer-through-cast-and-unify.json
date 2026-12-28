@@ -1,0 +1,49 @@
+{
+  "name": "function-pointer-through-cast-and-unify",
+  "note": "A called pointer field is recovered as a function pointer.",
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi return=rax",
+    "function invoke_cb @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:ptr64 = read_register %rdi [read_register]",
+    "  0x1001  v2:i64 = load v1 [read_memory]",
+    "  0x1002  v3:i64 = constant 0x8",
+    "  0x1003  v4:ptr64 = add v1, v3",
+    "  0x1004  v5:i64 = load v4 [read_memory]",
+    "  0x1005  v6:ptr64 = copy v5",
+    "  0x1006  call v6 [call]",
+    "  0x1007  return",
+    ""
+  ],
+  "expected": {
+    "structs": [
+      {
+        "size": 16,
+        "fields": [
+          {
+            "offset": 0,
+            "size": 8,
+            "kind": "int",
+            "stride": 0,
+            "count": 0,
+            "function_pointer": false,
+            "unsigned": false
+          },
+          {
+            "offset": 8,
+            "size": 8,
+            "kind": "pointer",
+            "stride": 0,
+            "count": 0,
+            "function_pointer": true,
+            "unsigned": false
+          }
+        ],
+        "union": false,
+        "recursive": false
+      }
+    ]
+  }
+}
