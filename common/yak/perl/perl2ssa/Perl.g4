@@ -3,11 +3,7 @@ grammar Perl;
 options { caseInsensitive = false; }
 
 source_file
-    : statement* EOF
-    ;
-
-fallback_file
-    : (~EOF)* EOF
+    : (statement | RBRACE)* EOF
     ;
 
 statement
@@ -18,7 +14,24 @@ statement
     | cstyle_for_statement
     | for_statement
     | block_stmt
+    | import_statement
+    | postfix_conditional_statement
     | SEMI
+    | other_statement
+    ;
+
+// A Perl extension, regex or unsupported operator may span lines. Stop at
+// the next statement boundary, not at EOF, so later subs remain visible.
+other_statement
+    : ~(SEMI | LBRACE | RBRACE)+
+    ;
+
+import_statement
+    : (USE | PACKAGE | REQUIRE | NO) ~SEMI* SEMI
+    ;
+
+postfix_conditional_statement
+    : expression operator=(IF | UNLESS) condition=expression SEMI
     ;
 
 expression_statement
@@ -26,15 +39,15 @@ expression_statement
     ;
 
 subroutine_declaration_statement
-    : SUB name=bareword_ref body=block_stmt
+    : SUB name=bareword_ref (LPAREN ~RPAREN* RPAREN)? body=block_stmt
     ;
 
 block_stmt
-    : LBRACE statement* RBRACE
+    : LBRACE statement* (RBRACE | EOF)
     ;
 
 conditional_statement
-    : IF LPAREN condition=expression RPAREN block=block_stmt elsif_clause* else_clause?
+    : operator=(IF | UNLESS) LPAREN condition=expression RPAREN block=block_stmt elsif_clause* else_clause?
     ;
 
 elsif_clause
@@ -66,19 +79,28 @@ decl_var
     ;
 
 bareword_ref
-    : BARE
+    : BARE (COLON COLON BARE)*
+    | output_command
+    ;
+
+output_command
+    : OUTPUT
     ;
 
 list_expression
-    : expression (COMMA expression)*
+    : expression ((COMMA | FAT_ARROW) expression)* COMMA?
     ;
 
 expression
-    : function=bareword_ref LPAREN arguments=list_expression? RPAREN block_stmt? #function_call_expression
-    | function=bareword_ref arguments=expression #ambiguous_function_call_expression
+    : function=bareword_ref LPAREN arguments=list_expression? RPAREN #function_call_expression
+    | function=output_command arguments=list_expression #ambiguous_function_call_expression
+    | operand=expression INC #postinc_expression
+    | operand=expression DEC #postdec_expression
+    | INC operand=expression #preinc_expression
+    | DEC operand=expression #predec_expression
     | array=expression LBRACK index=expression RBRACK #array_element_expression
     | hash=expression LBRACE key=expression RBRACE #hash_element_expression
-    | invocant=expression ARROW method=bareword_ref LPAREN arguments=list_expression? RPAREN #method_call_expression
+    | invocant=expression ARROW method=bareword_ref (LPAREN arguments=list_expression? RPAREN)? #method_call_expression
     | <assoc=right> left=expression operator=POW right=expression #binary_expression
     | operator=(BANG | MINUS | PLUS | TILDE) operand=expression #unary_expression
     | left=expression operator=(STAR | SLASH | PERCENT) right=expression #binary_expression
@@ -96,7 +118,7 @@ expression
     | left=expression operator=COMPOUND_ASSIGN right=expression #assignment_expression
     | LBRACE list_expression? RBRACE #anonymous_hash_expression
     | LBRACK list_expression? RBRACK #anonymous_array_expression
-    | LPAREN expression RPAREN #parenthesized_expression
+    | LPAREN list_expression? RPAREN #parenthesized_expression
     | MY variables+=decl_var (COMMA variables+=decl_var)* #variable_declaration
     | OUR variables+=decl_var (COMMA variables+=decl_var)* #variable_declaration
     | LOCAL variables+=decl_var (COMMA variables+=decl_var)* #variable_declaration
@@ -110,6 +132,15 @@ expression
     | (SQ_STRING | DQ_STRING) #string_literal
     | BARE #bareword
     ;
+
+OUTPUT: 'print' | 'say' | 'println';
+USE: 'use';
+PACKAGE: 'package';
+REQUIRE: 'require';
+NO: 'no';
+INC: '++';
+DEC: '--';
+FAT_ARROW: '=>';
 
 RETURN
     : 'return'
@@ -293,4 +324,4 @@ LBRACE: '{';
 RBRACE: '}';
 COMMENT: '#' ~[\r\n]* -> skip;
 WS: [ \t\r\n\u000C]+ -> skip;
-ANY: . -> skip;
+ANY: .;

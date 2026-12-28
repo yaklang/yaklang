@@ -41,11 +41,13 @@ func (v *perlVisitor) visitRoot() {
 }
 
 func (v *perlVisitor) visitStmt(n *antlr4ast.Node) {
-	if n == nil || v.IsStop() {
+	if n == nil || v.IsStop() || v.IsBlockFinish() {
 		return
 	}
 	antlr4ast.WithRange(v.FunctionBuilder, n, func() {
 		switch n.Type(v.lang) {
+		case "other_statement", "import_statement":
+			return
 		case "statement":
 			for _, c := range antlr4ast.NamedChildren(n) {
 				v.visitStmt(c)
@@ -78,7 +80,7 @@ func (v *perlVisitor) visitBlock(n *antlr4ast.Node) {
 }
 
 func (v *perlVisitor) eval(n *antlr4ast.Node) ssa.Value {
-	if n == nil || v.IsStop() {
+	if n == nil || v.IsStop() || v.IsBlockFinish() {
 		return v.EmitConstInstNil()
 	}
 	var val ssa.Value
@@ -169,26 +171,9 @@ func (v *perlVisitor) evalInner(n *antlr4ast.Node) ssa.Value {
 		return v.evalIncDec(n, typ)
 	case "list_expression":
 		return v.evalList(n)
-	case "array_element_expression":
-		arr := v.eval(v.fieldExpr(n, "array"))
-		if arr == nil {
-			arr = v.readVariable("$list")
-		}
-		idx := v.eval(v.fieldExpr(n, "index"))
-		if idx == nil {
-			idx = v.EmitConstInst(int64(0))
-		}
-		return v.ReadMemberCallValue(arr, idx)
-	case "hash_element_expression":
-		hash := v.readVariable("$h")
-		if first := firstNamedChild(n); first != nil {
-			hash = v.eval(first)
-		}
-		key := v.eval(v.fieldExpr(n, "key"))
-		if key == nil {
-			key = v.EmitConstInstNil()
-		}
-		return v.ReadMemberCallValue(hash, key)
+	case "array_element_expression", "hash_element_expression":
+		obj, key := v.element(n)
+		return v.ReadMemberCallValue(obj, key)
 	case "anonymous_hash_expression":
 		return v.evalAnonymousHash(n)
 	case "anonymous_array_expression":
@@ -213,16 +198,38 @@ func (v *perlVisitor) evalInner(n *antlr4ast.Node) ssa.Value {
 	return v.EmitConstInstNil()
 }
 
-func firstNamedChild(n *antlr4ast.Node) *antlr4ast.Node {
-	if n == nil {
-		return nil
+// $x{key} and $x[index] address %x and @x respectively. In particular,
+// local $ENV{key} localizes a hash entry; it does not declare a nil $ENV.
+func (v *perlVisitor) element(n *antlr4ast.Node) (ssa.Value, ssa.Value) {
+	base, index := n.Child(0), n.Child(1)
+	sigil := "@"
+	if n.Type(nil) == "hash_element_expression" {
+		sigil = "%"
 	}
-	for _, c := range antlr4ast.NamedChildren(n) {
-		if c != nil {
-			return c
+	var name string
+	switch base.Type(nil) {
+	case "scalar":
+		name = v.text(base)
+	case "variable_declaration":
+		if vars := v.collectVarNames(base); len(vars) == 1 {
+			name = vars[0]
 		}
 	}
-	return nil
+	var obj ssa.Value
+	if strings.HasPrefix(name, "$") {
+		container := sigil + name[1:]
+		obj = v.PeekValue(container)
+		if obj == nil || obj.GetType().GetTypeKind() == ssa.NullTypeKind {
+			obj = v.EmitEmptyContainer()
+			v.assignName(container, obj)
+		}
+	} else {
+		obj = v.eval(base)
+	}
+	if sigil == "%" && index.Type(nil) == "bareword" {
+		return obj, v.EmitConstInst(v.text(index))
+	}
+	return obj, v.eval(index)
 }
 
 func (v *perlVisitor) readVariable(name string) ssa.Value {
@@ -500,18 +507,9 @@ func (v *perlVisitor) evalAssignment(n *antlr4ast.Node) ssa.Value {
 			switch left.Type(v.lang) {
 			case "scalar", "array", "hash", "container_variable":
 				names = []string{v.text(left)}
-			case "array_element_expression":
-				arr := v.eval(v.fieldExpr(left, "array"))
-				idx := v.eval(v.fieldExpr(left, "index"))
-				if arr != nil && idx != nil {
-					v.AssignVariable(v.CreateMemberCallVariable(arr, idx), val)
-				}
-			case "hash_element_expression":
-				hash := v.eval(firstNamedChild(left))
-				key := v.eval(v.fieldExpr(left, "key"))
-				if hash != nil && key != nil {
-					v.AssignVariable(v.CreateMemberCallVariable(hash, key), val)
-				}
+			case "array_element_expression", "hash_element_expression":
+				obj, key := v.element(left)
+				v.AssignVariable(v.CreateMemberCallVariable(obj, key), val)
 			}
 		}
 		for _, name := range names {
@@ -679,6 +677,9 @@ func (v *perlVisitor) evalCall(n *antlr4ast.Node, ambiguous bool) ssa.Value {
 	fnNode := v.field(n, "function")
 	name := v.text(fnNode)
 	args := v.callArgs(n)
+	if v.IsBlockFinish() {
+		return v.EmitConstInstNil()
+	}
 	if name == "print" || name == "say" || name == "println" {
 		if len(args) == 0 {
 			if arg := v.field(n, "arguments"); arg != nil {
@@ -702,7 +703,7 @@ func (v *perlVisitor) evalCall(n *antlr4ast.Node, ambiguous bool) ssa.Value {
 		}
 		return v.EmitConstInstNil()
 	}
-	if name == "exit" || name == "die" {
+	if (name == "exit" || name == "die") && v.Function != v.root {
 		if len(args) > 0 {
 			v.EmitReturn([]ssa.Value{args[0]})
 		}
@@ -752,7 +753,9 @@ func (v *perlVisitor) evalReturn(n *antlr4ast.Node) ssa.Value {
 			vals = append(vals, v.eval(c))
 		}
 	}
-	v.EmitReturn(vals)
+	if v.Function != v.root {
+		v.EmitReturn(vals)
+	}
 	return v.EmitConstInstNil()
 }
 
@@ -778,7 +781,7 @@ func (v *perlVisitor) visitConditionalStatement(n *antlr4ast.Node) {
 	cond := v.fieldExpr(n, "condition")
 	block := v.field(n, "block")
 	ib := v.CreateIfBuilder()
-	ib.SetCondition(func() ssa.Value { return v.eval(cond) }, func() { v.visitBlock(block) })
+	ib.SetCondition(func() ssa.Value { return v.condition(n, cond) }, func() { v.visitBlock(block) })
 	// elsif / else are named child nodes without unique fields.
 	var elseFn func()
 	for _, c := range antlr4ast.NamedChildren(n) {
@@ -795,7 +798,7 @@ func (v *perlVisitor) visitConditionalStatement(n *antlr4ast.Node) {
 			c := c
 			b := v.field(c, "block")
 			if b == nil {
-				b = firstNamedChild(c)
+				b = c.Child(0)
 			}
 			elseFn = func() { v.visitBlock(b) }
 		}
@@ -842,8 +845,16 @@ func (v *perlVisitor) visitPostfixConditional(n *antlr4ast.Node) {
 		return
 	}
 	ib := v.CreateIfBuilder()
-	ib.SetCondition(func() ssa.Value { return v.eval(cond) }, func() { v.visitStmt(body) })
+	ib.SetCondition(func() ssa.Value { return v.condition(n, cond) }, func() { v.visitStmt(body) })
 	ib.Build()
+}
+
+func (v *perlVisitor) condition(stmt, cond *antlr4ast.Node) ssa.Value {
+	val := v.eval(cond)
+	if v.text(v.field(stmt, "operator")) == "unless" {
+		return v.EmitUnOp(ssa.OpNot, val)
+	}
+	return val
 }
 
 func (v *perlVisitor) visitLoop(n *antlr4ast.Node) {
