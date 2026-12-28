@@ -566,6 +566,20 @@ func getZipinfo(basePath) {
     }
 }
 
+// An installed Perl command may be the project's only source file. Read
+// just the interpreter line of regular, extensionless local files.
+func hasPerlInterpreter(path) {
+    f = file.OpenFile(path, file.O_RDONLY, 0)~
+    defer f.Close()
+    header := make([]byte, 256)
+    n = f.Read(header)~
+    if n == 0 {
+        return false
+    }
+    line := str.Split(string(header[:n]), "\n")[0]
+    return len(line) < 256 && re.Match(`^#![ \t]*(?:[^ \t]*/)?(?:env[ \t]+(?:-S[ \t]+)?)?perl(?:[ \t\r]|$)`, line)
+}
+
 func getLocalInfo(localFile) {
     if !file.IsExisted(localFile) {
         newFileNotFoundExcption(sprintf(
@@ -608,6 +622,9 @@ func getLocalInfo(localFile) {
                 }
                 if params.language == "" && !shouldSkipPath(path) {
                     addFileMarkers(info.Name().Lower())
+                    if ext == "" && info.Mode().IsRegular() && hasPerlInterpreter(path) {
+                        scoreMap["perl"] += getDirWeight(path) * getExtScoreWeight("pl")
+                    }
                 }
             }),
         )
