@@ -48,6 +48,13 @@ func TestObjCModuleDependencyGraph(t *testing.T) {
 	require.Equal(t, featureUnit, moduleEdges[0].To)
 	require.Equal(t, "Shared.Utils", moduleEdges[1].Raw)
 	require.True(t, len(moduleEdges[1].To) > 0)
+	foundInclude := false
+	for _, edge := range edges {
+		if edge.Kind == "include" && edge.Raw == "Feature/Util.h" && edge.To == featureUnit {
+			foundInclude = true
+		}
+	}
+	require.True(t, foundInclude, "expected #import include edge to Feature unit: %+v", edges)
 	for _, edge := range edges {
 		require.NotEqual(t, "ExternalKit", edge.Raw)
 		require.NotEqual(t, "Fake", edge.Raw)

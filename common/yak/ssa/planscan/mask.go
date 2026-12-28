@@ -38,6 +38,9 @@ type MaskConfig struct {
 	// RustLifetimes prevents Rust lifetime tokens ('a, 'static) from being
 	// mistaken for single-quoted strings.
 	RustLifetimes bool
+	// SwiftRawStrings treats Swift #"..."# and #"""..."""# literals as string
+	// literals.
+	SwiftRawStrings bool
 	// SingleLineHashStopsAtBoundary is an alias kept internal-free; see
 	// HashBoundaryOnly.
 }
@@ -417,6 +420,56 @@ func bashHeredocEnd(src []byte, i int) (int, bool) {
 	return len(src), true
 }
 
+// swiftRawStringEnd recognizes Swift #"..."# and #"""..."""# raw strings.
+func swiftRawStringEnd(src []byte, i int) (int, bool) {
+	if i >= len(src) || src[i] != '#' {
+		return i, false
+	}
+	j := i
+	hashes := 0
+	for j < len(src) && src[j] == '#' {
+		hashes++
+		j++
+	}
+	if j >= len(src) || src[j] != '"' {
+		return i, false
+	}
+	if j+2 < len(src) && src[j+1] == '"' && src[j+2] == '"' {
+		j += 3
+		for j < len(src) {
+			if src[j] == '"' && j+2 < len(src) && src[j+1] == '"' && src[j+2] == '"' {
+				k := j + 3
+				n := 0
+				for k < len(src) && src[k] == '#' && n < hashes {
+					k++
+					n++
+				}
+				if n == hashes {
+					return k, true
+				}
+			}
+			j++
+		}
+		return len(src), true
+	}
+	j++
+	for j < len(src) {
+		if src[j] == '"' {
+			k := j + 1
+			n := 0
+			for k < len(src) && src[k] == '#' && n < hashes {
+				k++
+				n++
+			}
+			if n == hashes {
+				return k, true
+			}
+		}
+		j++
+	}
+	return len(src), true
+}
+
 func maskC(src []byte, cfg MaskConfig, maskStrings bool, buf *maskedBuffer) {
 	for i := 0; i < len(src); {
 		c := src[i]
@@ -430,6 +483,15 @@ func maskC(src []byte, cfg MaskConfig, maskStrings bool, buf *maskedBuffer) {
 			if src[i+1] == '*' {
 				end := blockCommentEnd(src, i, cfg.NestedBlockComments)
 				buf.blank(i, end)
+				i = end
+				continue
+			}
+		}
+		if cfg.SwiftRawStrings && c == '#' {
+			if end, ok := swiftRawStringEnd(src, i); ok {
+				if maskStrings {
+					buf.blank(i, end)
+				}
 				i = end
 				continue
 			}

@@ -45,7 +45,6 @@ type languagePlanFixture struct {
 	units           map[string]contractUnitSpec
 	edges           []ssa.UnitRef
 	astReadFiles    []string // source files read during AST-only planning
-	noSourceReads   bool     // frontend plans units without reading source files
 	strictEdgeOrder bool
 }
 
@@ -256,14 +255,17 @@ func languagePlanFixtures() map[ssaconfig.Language]languagePlanFixture {
 		},
 		ssaconfig.SWIFT: {
 			files: map[string]string{
-				"src/Main.swift": "func main() {}\n",
-				"lib/Util.swift": "func util() {}\n",
+				"App/Main.swift":     "import Feature\nfunc main() { feature() }\n",
+				"Feature/Util.swift": "func feature() {}\n",
 			},
 			units: map[string]contractUnitSpec{
-				"dir:src": {path: "src", files: []string{"src/Main.swift"}},
-				"dir:lib": {path: "lib", files: []string{"lib/Util.swift"}},
+				"dir:App":     {path: "App", files: []string{"App/Main.swift"}},
+				"dir:Feature": {path: "Feature", files: []string{"Feature/Util.swift"}},
 			},
-			noSourceReads: true,
+			edges: []ssa.UnitRef{
+				{From: "dir:App", To: "dir:Feature", Kind: "import", Raw: "Feature"},
+			},
+			strictEdgeOrder: true,
 		},
 		ssaconfig.KOTLIN: {
 			files: map[string]string{
@@ -418,14 +420,10 @@ func TestCompileUnitPlanAllLanguagesContract(t *testing.T) {
 						"%s must strictly precede %s", expected.To, expected.From)
 				}
 			}
-			if fixture.noSourceReads {
-				require.Emptyf(t, counting.reads, "full plan read unexpected files: %v", counting.reads)
-			} else {
-				for _, file := range files {
-					require.Equalf(t, 1, counting.reads[file], "full plan read count for %s: %v", file, counting.reads)
-				}
-				require.Len(t, counting.reads, len(files), "full plan read unexpected files: %v", counting.reads)
+			for _, file := range files {
+				require.Equalf(t, 1, counting.reads[file], "full plan read count for %s: %v", file, counting.reads)
 			}
+			require.Len(t, counting.reads, len(files), "full plan read unexpected files: %v", counting.reads)
 
 			counting.resetReads()
 			astBuilder := LanguageBuilderCreater[language]()

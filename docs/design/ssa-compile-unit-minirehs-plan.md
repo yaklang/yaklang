@@ -193,3 +193,26 @@ Java、Kotlin、Scala 都存在不写 `import` 直接写全限定名引用（如
 | `BenchmarkPlanScanMixedLargeFile` | 39.91 ms/op，18.54 MB/s，273969 B/op，17 allocs/op |
 
 未记录改造前同机基准数据，因此上表只作为改造后基线，不声称前后对比倍数。
+
+---
+
+## 七、rebase 到 main 后补齐 ObjC 与 Swift（2026-12-28）
+
+`fix/ssa/language-frontends` rebase 到 `main`（`e26eea9971`）后，主干新增了 ObjC 与 Swift 两个前端。两者已在本地提交 `e60884698a` 后继续迁移到 `planscan` 底座：
+
+- **ObjC**（`common/yak/objc/objc2ssa/compile_unit.go`）
+  - 新增生产 RuleSet `objc`：分别匹配 `#include`、`#import`（支持反斜杠续行）与 `@import` 模块声明，全部标记为 `DependencyOnly`。
+  - 使用单个 `planscan.Session.ScanSource`（`CommentFamilyC`）完成注释/字符串过滤、指令提取；删除手写 `stripNonCode`、`parseObjCModuleImports` 与规划期 `preprocess.JoinLogicalLines` 扫描。
+  - 共享 `cfamily/cunit` 的 `ParseIncludeDirective`、`ReadSourceRaw` 与 `ResolveInclude`；保留宏操作数回退到 `ssa.ReadUnitSource` 的兜底语义。
+  - 能力保持 `DependencyGraphComplete: true`。
+- **Swift**（`common/yak/swift/swift2ssa/compile_unit.go`）
+  - 新增生产 RuleSet `swift`：匹配 `import` 声明，兼容属性（如 `@testable`）、访问修饰符与 `import struct/class/... Module.Path` 形式。
+  - 使用 `planscan.Session.ScanSource`，开启 `NestedBlockComments` 与新增的 `MaskConfig.SwiftRawStrings`（支持 `#"..."#` 与 `#"""..."""#` 原始字符串），避免注释/字符串中的伪 `import` 产生边。
+  - `PlanCompileUnits` 在 `IncludeDependencies: false` 时只做目录分区、不读源文件；依赖模式按模块路径匹配项目单元并生成 `kind=import` 边。
+  - 能力保持 `DependencyGraphComplete: false`：SPM target 布局与同模块隐式可见性尚未建模，因此仍禁用入口裁剪，只把 import 边用于拓扑排序。
+- **测试更新**
+  - `planscan` 生产 RuleSet 质量检查扩展到 15 个（新增 `objc`、`swift`），并新增 `TestMaskSwiftRawStrings`。
+  - `compile_unit_contract_test.go` 契约矩阵覆盖 16 个语言；Swift 夹具验证 `import` 边与 AST-only 不读源文件。
+  - `compile_unit_planscan_false_positive_test.go` 覆盖 16 个语言，Swift 夹具加入普通字符串与原始字符串中的伪 `import`。
+  - 新增 `swift2ssa/compile_unit_test.go`，覆盖 `@testable`、`import struct`、注释/字符串假阳性及 AST-only 空边。
+  - ObjC 测试补断言 `#import` 生成的 `include` 边。

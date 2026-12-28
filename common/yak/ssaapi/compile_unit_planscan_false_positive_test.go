@@ -162,8 +162,11 @@ func TestCompileUnitMinirehsNoFalsePositivesFromCommentsAndStrings(t *testing.T)
 		},
 		ssaconfig.SWIFT: {
 			files: map[string]string{
-				"src/main.swift": "// import Fake\nlet s = \"import Fake\"\n",
-				"lib/fake.swift": "func fake() {}\n",
+				"src/main.swift": "// import Fake\n" +
+					"let a = \"import Fake\"\n" +
+					"let b = #\"import Fake\"#\n" +
+					"let c = #\"\"\"\nimport Fake\n\"\"\"#\n",
+				"Fake/Fake.swift": "func fake() {}\n",
 			},
 		},
 	}
