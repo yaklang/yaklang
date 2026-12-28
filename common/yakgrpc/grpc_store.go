@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
@@ -13,6 +14,13 @@ import (
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
+
+// sanitizeStorageValueForGRPC keeps protobuf string fields valid UTF-8 without
+// rewriting valid control characters. Storage values are persisted verbatim;
+// escaping control characters into "\xNN" both breaks JSON and loses content.
+func sanitizeStorageValueForGRPC(raw string) string {
+	return strings.ToValidUTF8(raw, "\uFFFD")
+}
 
 func (s *Server) UpdateFromYakitResource(ctx context.Context, req *ypb.UpdateFromYakitResourceRequest) (*ypb.Empty, error) {
 	err := yakit.UpdateYakitStore(s.GetProfileDatabase(), req.GetBaseSourceUrl())
@@ -39,7 +47,7 @@ func (s *Server) GetKey(ctx context.Context, req *ypb.GetKeyRequest) (*ypb.GetKe
 	}
 	result := yakit.GetKey(s.GetProfileDatabase(), req.GetKey())
 	return &ypb.GetKeyResult{
-		Value: utils.EscapeInvalidUTF8Byte([]byte(result)),
+		Value: sanitizeStorageValueForGRPC(result),
 	}, nil
 }
 
@@ -159,7 +167,7 @@ func (s *Server) GetProjectKey(ctx context.Context, req *ypb.GetKeyRequest) (*yp
 			result = normalized
 		}
 	}
-	return &ypb.GetKeyResult{Value: utils.EscapeInvalidUTF8Byte([]byte(result))}, nil
+	return &ypb.GetKeyResult{Value: sanitizeStorageValueForGRPC(result)}, nil
 }
 
 func (s *Server) SetProjectKey(ctx context.Context, req *ypb.SetKeyRequest) (*ypb.Empty, error) {
