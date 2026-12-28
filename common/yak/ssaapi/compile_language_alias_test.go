@@ -24,6 +24,18 @@ func TestCompileLanguageAlias(t *testing.T) {
 		{"objective-c", ssaconfig.OBJC, "int main() { return 0; }"},
 		{"swift", ssaconfig.SWIFT, "let value = 1\nprintln(value)\n"},
 		{"swiftlang", ssaconfig.SWIFT, "let value = 1\nprintln(value)\n"},
+		{"perl", ssaconfig.PERL, "my $value = 1;\n"},
+		{"pl", ssaconfig.PERL, "my $value = 1;\n"},
+		{"erlang", ssaconfig.ERLANG, "-module(demo).\nvalue() -> 1.\n"},
+		{"erl", ssaconfig.ERLANG, "-module(demo).\nvalue() -> 1.\n"},
+		{"ruby", ssaconfig.RUBY, "value = 1\n"},
+		{"rb", ssaconfig.RUBY, "value = 1\n"},
+		{"r", ssaconfig.R, "value <- 1\n"},
+		{"rlang", ssaconfig.R, "value <- 1\n"},
+		{"fortran", ssaconfig.FORTRAN, "program main\ninteger :: value\nvalue = 1\nend program main\n"},
+		{"f90", ssaconfig.FORTRAN, "program main\ninteger :: value\nvalue = 1\nend program main\n"},
+		{"f95", ssaconfig.FORTRAN, "program main\ninteger :: value\nvalue = 1\nend program main\n"},
+		{"for", ssaconfig.FORTRAN, "program main\ninteger :: value\nvalue = 1\nend program main\n"},
 	} {
 		t.Run(string(tc.input), func(t *testing.T) {
 			flow.WithProgram(t, tc.input, func(t *testing.T, opts ...ssaconfig.Option) (*ssaapi.Program, error) {

@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/antlr/v4"
 	js2ssa "github.com/yaklang/yaklang/common/yak/JS2ssa"
+	"github.com/yaklang/yaklang/common/yak/antlr4ast"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
@@ -47,6 +48,11 @@ var astParseFixtures = []astParseFixture{
 	{ssaconfig.OBJC, "@interface Counter : NSObject\n@end\n@implementation Counter\n- (int)inc:(int)n { return n + 1; }\n@end\n", "objective-c", ".m"},
 	{ssaconfig.SWIFT, "func inc(_ n: Int) -> Int { return n + 1 }\n", "swift", ".swift"},
 	{ssaconfig.Yak, "inc = func(n) { return n + 1 }\nprintln(inc(4))\n", "", ".yak"},
+	{ssaconfig.PERL, "sub inc { my ($n) = @_; return $n + 1; }\nmy $x = inc(4);\n", "perl", ".pl .pm .t"},
+	{ssaconfig.ERLANG, "-module(demo).\ninc(N) -> N + 1.\n", "erlang", ".erl .hrl"},
+	{ssaconfig.RUBY, "def inc(n)\n  n + 1\nend\n", "ruby", ".rb .rake"},
+	{ssaconfig.R, "inc <- function(n) {\n  n + 1\n}\n", "r", ".r .R"},
+	{ssaconfig.FORTRAN, "integer function inc(n)\ninteger :: n\ninc = n + 1\nend function inc\n", "fortran", ".f90 .f .F90"},
 }
 
 func astParseBuilder(t testing.TB, language ssaconfig.Language) ssa.Builder {
@@ -65,6 +71,14 @@ func TestFrontendParseASTSmoke(t *testing.T) {
 			ast, err := builder.ParseAST(fixture.source, builder.GetAntlrCache())
 			require.NoError(t, err)
 			require.NotNil(t, ast)
+			if wrapped, ok := ast.(*antlr4ast.AST); ok {
+				require.NotNil(t, wrapped.Context)
+				releaser, ok := wrapped.GetParser().(interface{ ReleaseParseState() })
+				require.True(t, ok)
+				releaser.ReleaseParseState()
+				require.Nil(t, wrapped.Context)
+				return
+			}
 			switch fixture.language {
 			case ssaconfig.Yak, ssaconfig.TS, "js", ssaconfig.BASH:
 			default:

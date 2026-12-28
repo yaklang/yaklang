@@ -215,6 +215,11 @@ var Exports = map[string]any{
 	"Scala":      ssaconfig.SCALA,
 	"ObjectiveC": ssaconfig.OBJC,
 	"Swift":      ssaconfig.SWIFT,
+	"Perl":       ssaconfig.PERL,
+	"Erlang":     ssaconfig.ERLANG,
+	"Ruby":       ssaconfig.RUBY,
+	"R":          ssaconfig.R,
+	"Fortran":    ssaconfig.FORTRAN,
 
 	/// static analyze
 	"YaklangScriptChecking": YaklangScriptChecking,
