@@ -6,8 +6,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/utils"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
-	"github.com/yaklang/yaklang/common/yak/antlr4ast"
-	erlangparser "github.com/yaklang/yaklang/common/yak/erlang/erlang2ssa/parser"
+	erlangparser "github.com/yaklang/yaklang/common/yak/erlang/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
@@ -61,14 +60,7 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder
 	if !ok || ast == nil {
 		return utils.Errorf("invalid Erlang AST type: %T", raw)
 	}
-	v := &erlangVisitor{FunctionBuilder: builder, ast: antlr4ast.Convert(ast), src: antlr4ast.Source(ast)}
+	v := &erlangVisitor{FunctionBuilder: builder, ast: ast}
 	v.visitRoot()
 	return nil
-}
-
-type erlangVisitor struct {
-	*ssa.FunctionBuilder
-	ast       *antlr4ast.Node
-	src       []byte
-	functions map[signature]*ssa.Function
 }
