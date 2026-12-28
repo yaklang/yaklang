@@ -54,7 +54,7 @@ func collectReadableOldStyleCallArgEdits(e *ssaEmitter, text string) []textEdit 
 	if len(scopes) == 0 {
 		return nil
 	}
-	returns := parseRenderedFunctionReturns(text, masked)
+	returns := e.readableFunctionReturns(text, masked)
 	var edits []textEdit
 	for _, scope := range scopes {
 		startOff := scope.start

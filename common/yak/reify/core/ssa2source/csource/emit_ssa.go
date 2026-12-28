@@ -402,6 +402,7 @@ type ssaEmitter struct {
 	readableCacheSpans       []codeSpan
 	readableCacheMasked      string
 	readableCacheScopes      []renderedDeclScope
+	readableCacheReturns     map[string]renderedDeclInfo
 	readableCacheScopesValid bool
 	readableCacheValid       bool
 	cleanupLineBuf           []cleanupLine

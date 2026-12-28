@@ -19,6 +19,7 @@ func (e *ssaEmitter) readableTextInfo(text string) ([]codeSpan, string) {
 		e.readableCacheSpans = spans
 		e.readableCacheMasked = masked
 		e.readableCacheScopes = nil
+		e.readableCacheReturns = nil
 		e.readableCacheScopesValid = false
 		e.readableCacheValid = true
 	} else {
@@ -35,6 +36,7 @@ func (e *ssaEmitter) invalidateReadableText() {
 	e.readableCacheSpans = nil
 	e.readableCacheMasked = ""
 	e.readableCacheScopes = nil
+	e.readableCacheReturns = nil
 	e.readableCacheScopesValid = false
 	e.readableCacheValid = false
 }
@@ -51,4 +53,17 @@ func (e *ssaEmitter) readableDeclScopes(text, masked string) []renderedDeclScope
 		e.readableCacheScopesValid = true
 	}
 	return scopes
+}
+
+// readableFunctionReturns parses rendered function return types once for the
+// current text and shares the map across readable collectors.
+func (e *ssaEmitter) readableFunctionReturns(text, masked string) map[string]renderedDeclInfo {
+	if e != nil && e.readableCacheValid && e.readableCacheText == text && e.readableCacheReturns != nil {
+		return e.readableCacheReturns
+	}
+	returns := parseRenderedFunctionReturns(text, masked)
+	if e != nil && e.readableCacheValid && e.readableCacheText == text {
+		e.readableCacheReturns = returns
+	}
+	return returns
 }

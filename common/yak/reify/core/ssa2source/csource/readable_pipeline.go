@@ -91,6 +91,7 @@ func (e *ssaEmitter) runReadableEditGroups(bodyText string, groups []readableEdi
 				if e != nil {
 					_, masked := e.readableTextInfo(bodyText)
 					e.readableDeclScopes(bodyText, masked)
+					e.readableFunctionReturns(bodyText, masked)
 				}
 				collected = make([][]textEdit, len(group.collectors))
 				var wg sync.WaitGroup
