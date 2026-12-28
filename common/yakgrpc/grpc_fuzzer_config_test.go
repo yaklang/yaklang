@@ -280,3 +280,25 @@ func TestGRPCMUSTPASS_FuzzerLiveCacheSnapshotSave(t *testing.T) {
 		require.JSONEq(t, snapshot, saved.Value)
 	}
 }
+
+func TestGRPCMUSTPASS_StorageValuesPreserveControlChars(t *testing.T) {
+	client, _, err := NewLocalClientAndServerWithTempDatabase(t)
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	cache := "[{\"id\":\"a\",\"groupId\":\"0\",\"request\":\"A\x7fB\uFFFD\\u0001C\"}]"
+	require.True(t, json.Valid([]byte(cache)))
+	_, err = client.SetProjectKey(ctx, &ypb.SetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey, Value: cache})
+	require.NoError(t, err)
+	saved, err := client.GetProjectKey(ctx, &ypb.GetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey})
+	require.NoError(t, err)
+	require.True(t, json.Valid([]byte(saved.GetValue())))
+	require.Equal(t, cache, saved.GetValue())
+
+	profileValue := "A\x7fB\uFFFD\\u0001C"
+	_, err = client.SetKey(ctx, &ypb.SetKeyRequest{Key: "storage-control-chars", Value: profileValue})
+	require.NoError(t, err)
+	gotKey, err := client.GetKey(ctx, &ypb.GetKeyRequest{Key: "storage-control-chars"})
+	require.NoError(t, err)
+	require.Equal(t, profileValue, gotKey.GetValue())
+}
