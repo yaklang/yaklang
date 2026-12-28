@@ -6,8 +6,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/utils"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
-	"github.com/yaklang/yaklang/common/yak/antlr4ast"
-	rubyparser "github.com/yaklang/yaklang/common/yak/ruby/ruby2ssa/parser"
+	rubyparser "github.com/yaklang/yaklang/common/yak/ruby/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
@@ -62,13 +61,7 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder
 	if !ok || ast == nil {
 		return utils.Errorf("invalid Ruby AST type: %T", raw)
 	}
-	v := &rubyVisitor{FunctionBuilder: builder, root: builder.Function, ast: antlr4ast.Convert(ast)}
+	v := &rubyVisitor{FunctionBuilder: builder, root: builder.Function, ast: ast}
 	v.visitRoot()
 	return nil
-}
-
-type rubyVisitor struct {
-	*ssa.FunctionBuilder
-	root *ssa.Function
-	ast  *antlr4ast.Node
 }

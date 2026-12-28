@@ -4,7 +4,7 @@ import (
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/antlr4util"
-	rubyparser "github.com/yaklang/yaklang/common/yak/ruby/ruby2ssa/parser"
+	rubyparser "github.com/yaklang/yaklang/common/yak/ruby/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
