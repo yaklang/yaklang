@@ -5,19 +5,14 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/BurntSushi/toml"
+	"github.com/yaklang/minirehs"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/planscan"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
-
-type rustToken struct {
-	kind byte // 'i' identifier, 'p' punctuation, 's' string literal
-	text string
-}
 
 type rustModDecl struct {
 	name       string
@@ -32,420 +27,421 @@ type rustFileScan struct {
 	dynamicInclude bool
 }
 
-func rustIdentStart(r rune) bool {
-	return r == '_' || unicode.IsLetter(r)
-}
+const (
+	rustRulePathAttr minirehs.PatternID = iota
+	rustRuleMod
+	rustRuleUse
+	rustRuleExternCrate
+	rustRuleIncludeMacro
+	rustRuleCrateSuper
+)
 
-func rustIdentPart(r rune) bool {
-	return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)
-}
+var rustPlanRules = planscan.MustRuleSet("rust",
+	planscan.Rule{
+		ID:   rustRulePathAttr,
+		Expr: `#\s*!?\s*\[\s*path\s*=\s*(?:"[^"\r\n]+"|r#*"[^"\r\n]+"#*)`,
+	},
+	planscan.Rule{
+		ID:   rustRuleMod,
+		Expr: `\bmod\s+(?:r#)?[A-Za-z_][A-Za-z0-9_]*\s*(?:;|\{)`,
+	},
+	planscan.Rule{
+		ID:   rustRuleUse,
+		Expr: `\buse\s+[^;]+;`,
+	},
+	planscan.Rule{
+		ID:   rustRuleExternCrate,
+		Expr: `\bextern\s+crate\s+(?:r#)?[A-Za-z_][A-Za-z0-9_]*`,
+	},
+	planscan.Rule{
+		ID:   rustRuleIncludeMacro,
+		Expr: `\binclude!\s*[\(\[]`,
+	},
+	planscan.Rule{
+		ID:   rustRuleCrateSuper,
+		Expr: `\b(?:crate|super)\s*::`,
+	},
+)
 
-func skipRustString(src string, i int) (int, string) {
-	start := i
-	i++ // opening quote
-	for i < len(src) {
-		if src[i] == '\\' {
-			i += 2
-			continue
-		}
-		if src[i] == '"' {
-			raw := src[start : i+1]
-			if decoded, err := strconv.Unquote(raw); err == nil && len(decoded) <= 512 {
-				return i + 1, decoded
-			}
-			if len(raw) <= 514 {
-				return i + 1, raw[1 : len(raw)-1]
-			}
-			return i + 1, ""
-		}
-		i++
-	}
-	return len(src), ""
-}
+var rustMaskConfig = planscan.MaskConfig{NestedBlockComments: true, RustLifetimes: true}
 
-func rustRawStringStart(src string, i int) (hashes int, quoteAt int, ok bool) {
-	j := i
-	if j < len(src) && src[j] == 'b' {
-		j++
+func rustDecodePathAttr(snippet string) string {
+	eq := strings.IndexByte(snippet, '=')
+	if eq < 0 {
+		return ""
 	}
-	if j >= len(src) || src[j] != 'r' {
-		return 0, 0, false
+	value := strings.TrimSpace(snippet[eq+1:])
+	if value == "" {
+		return ""
 	}
-	j++
-	for j < len(src) && src[j] == '#' {
-		hashes++
-		j++
-	}
-	if j < len(src) && src[j] == '"' {
-		return hashes, j, true
-	}
-	return 0, 0, false
-}
-
-func isRustStringPrefix(src string, i int) bool {
-	if _, _, ok := rustRawStringStart(src, i); ok {
-		return true
-	}
-	return i < len(src) && src[i] == 'b' && i+1 < len(src) && src[i+1] == '"'
-}
-
-func skipRustRawString(src string, i int) (int, string, bool) {
-	hashes, quoteAt, ok := rustRawStringStart(src, i)
-	if !ok {
-		return i, "", false
-	}
-	start := quoteAt + 1
-	i = start
-	for i < len(src) {
-		if src[i] == '"' {
-			k := i + 1
-			for n := 0; n < hashes && k < len(src) && src[k] == '#'; n++ {
-				k++
-			}
-			if k == i+1+hashes {
-				content := src[start:i]
-				if len(content) > 512 {
-					content = ""
-				}
-				return k, content, true
-			}
-		}
-		i++
-	}
-	return len(src), "", true
-}
-
-func lexRust(src string) []rustToken {
-	var tokens []rustToken
-	for i := 0; i < len(src); {
-		c := src[i]
-		switch {
-		case c == ' ' || c == '\t' || c == '\r' || c == '\n':
-			i++
-		case c == '/' && i+1 < len(src) && src[i+1] == '/':
-			i += 2
-			for i < len(src) && src[i] != '\n' {
-				i++
-			}
-		case c == '/' && i+1 < len(src) && src[i+1] == '*':
-			i += 2
-			depth := 1
-			for i < len(src) && depth > 0 {
-				if i+1 < len(src) && src[i] == '/' && src[i+1] == '*' {
-					depth++
-					i += 2
-					continue
-				}
-				if i+1 < len(src) && src[i] == '*' && src[i+1] == '/' {
-					depth--
-					i += 2
-					continue
-				}
-				i++
-			}
-		case c == '"':
-			var text string
-			i, text = skipRustString(src, i)
-			tokens = append(tokens, rustToken{kind: 's', text: text})
-		case (c == 'r' || c == 'b') && isRustStringPrefix(src, i):
-			if next, text, ok := skipRustRawString(src, i); ok {
-				i = next
-				tokens = append(tokens, rustToken{kind: 's', text: text})
+	if strings.HasPrefix(value, "\"") {
+		end := 1
+		for end < len(value) {
+			if value[end] == '\\' {
+				end += 2
 				continue
 			}
-			if c == 'b' && i+1 < len(src) && src[i+1] == '"' {
-				var text string
-				i, text = skipRustString(src, i+1)
-				tokens = append(tokens, rustToken{kind: 's', text: text})
-				continue
+			if value[end] == '"' {
+				raw := value[:end+1]
+				if decoded, err := strconv.Unquote(raw); err == nil && len(decoded) <= 512 {
+					return decoded
+				}
+				if len(raw) <= 514 {
+					return raw[1 : len(raw)-1]
+				}
+				return ""
 			}
+			end++
+		}
+		return ""
+	}
+	if strings.HasPrefix(value, "r") {
+		i := 1
+		hashes := 0
+		for i < len(value) && value[i] == '#' {
+			hashes++
 			i++
-		case c == 'r' && i+1 < len(src) && src[i+1] == '#':
-			// Handled by identifier case below.
-			start := i
-			i += 2
-			for i < len(src) {
-				r, size := utf8.DecodeRuneInString(src[i:])
-				if !rustIdentPart(r) {
-					break
+		}
+		if i >= len(value) || value[i] != '"' {
+			return ""
+		}
+		start := i + 1
+		j := start
+		for j < len(value) {
+			if value[j] == '"' {
+				k := j + 1
+				for n := 0; n < hashes && k < len(value) && value[k] == '#'; n++ {
+					k++
 				}
-				i += size
-			}
-			tokens = append(tokens, rustToken{kind: 'i', text: src[start+2 : i]})
-		case c == '\'':
-			// Char literal or lifetime. Lifetimes are punctuation followed by an
-			// identifier; char literals are skipped as one literal token.
-			j := i + 1
-			if j < len(src) && src[j] == '\\' {
-				j += 2
-				if j < len(src) && src[j] != '\'' {
-					j++
-				}
-				if j < len(src) && src[j] == '\'' {
-					i = j + 1
-					tokens = append(tokens, rustToken{kind: 's'})
-					continue
-				}
-			} else if j < len(src) {
-				_, size := utf8.DecodeRuneInString(src[j:])
-				if j+size < len(src) && src[j+size] == '\'' {
-					i = j + size + 1
-					tokens = append(tokens, rustToken{kind: 's'})
-					continue
-				}
-			}
-			tokens = append(tokens, rustToken{kind: 'p', text: "'"})
-			i++
-		default:
-			r, size := utf8.DecodeRuneInString(src[i:])
-			if rustIdentStart(r) {
-				start := i
-				if r == 'r' && i+1 < len(src) && src[i+1] == '#' {
-					i += 2
-				} else {
-					i += size
-				}
-				for i < len(src) {
-					r, size = utf8.DecodeRuneInString(src[i:])
-					if !rustIdentPart(r) {
-						break
+				if k == j+1+hashes {
+					if j-start > 512 {
+						return ""
 					}
-					i += size
+					return value[start:j]
 				}
-				text := src[start:i]
-				text = strings.TrimPrefix(text, "r#")
-				tokens = append(tokens, rustToken{kind: 'i', text: text})
-				continue
 			}
-			if unicode.IsDigit(r) {
-				i += size
-				for i < len(src) {
-					b := src[i]
-					if (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' || b == '.' {
-						i++
-						continue
-					}
-					break
-				}
-				tokens = append(tokens, rustToken{kind: 'p', text: "0"})
-				continue
-			}
-			if c == ':' && i+1 < len(src) && src[i+1] == ':' {
-				tokens = append(tokens, rustToken{kind: 'p', text: "::"})
-				i += 2
-				continue
-			}
-			if c == '=' && i+1 < len(src) && src[i+1] == '>' {
-				tokens = append(tokens, rustToken{kind: 'p', text: "=>"})
-				i += 2
-				continue
-			}
-			tokens = append(tokens, rustToken{kind: 'p', text: string(r)})
-			i += size
-		}
-	}
-	return tokens
-}
-
-func parseRustModDecl(tokens []rustToken, i int) (string, bool, int) {
-	if i >= len(tokens) || tokens[i].kind != 'i' {
-		return "", false, i
-	}
-	name := tokens[i].text
-	i++
-	if i < len(tokens) && tokens[i].kind == 'p' && tokens[i].text == ";" {
-		return name, true, i + 1
-	}
-	return name, false, i
-}
-
-func rustPathAttribute(inner []rustToken) string {
-	for i := 0; i < len(inner); i++ {
-		if inner[i].kind != 'i' || inner[i].text != "path" {
-			continue
-		}
-		if i+2 < len(inner) && inner[i+1].kind == 'p' && inner[i+1].text == "=" && inner[i+2].kind == 's' {
-			return inner[i+2].text
+			j++
 		}
 	}
 	return ""
 }
 
-func rustUseRoots(ts []rustToken) []string {
-	// Trim optional whitespace surrogate tokens / leading `::` and trailing `;`.
-	for len(ts) > 0 && ts[len(ts)-1].kind == 'p' && ts[len(ts)-1].text == ";" {
-		ts = ts[:len(ts)-1]
+func rustUseRootsText(snippet string) []string {
+	s := strings.TrimSpace(snippet)
+	if strings.HasPrefix(s, "use") {
+		s = strings.TrimSpace(s[len("use"):])
 	}
-	var out []string
-	appendUseItem := func(item []rustToken) {
-		for len(item) > 0 && item[0].kind == 'p' && item[0].text == "::" {
-			item = item[1:]
-		}
-		if len(item) == 0 {
-			return
-		}
-		if item[0].kind == 'p' && item[0].text == "{" {
-			// Grouped import list `use {a::x, b::y};`
-			depth := 0
-			end := len(item)
-			for i, tok := range item {
-				if tok.kind == 'p' && tok.text == "{" {
-					depth++
-				} else if tok.kind == 'p' && tok.text == "}" {
-					depth--
-					if depth == 0 {
-						end = i
-						break
-					}
+	s = strings.TrimSpace(strings.TrimSuffix(s, ";"))
+	roots := rustUseRootsExpr(s)
+	return roots
+}
+
+func rustTrimUseExpr(s string) string {
+	for len(s) > 0 && (s[0] == ' ' || s[0] == '\t' || s[0] == '\r' || s[0] == '\n') {
+		s = s[1:]
+	}
+	for len(s) > 0 && (s[len(s)-1] == ' ' || s[len(s)-1] == '\t' || s[len(s)-1] == '\r' || s[len(s)-1] == '\n') {
+		s = s[:len(s)-1]
+	}
+	return s
+}
+
+func rustUseRootsExpr(s string) []string {
+	s = rustTrimUseExpr(s)
+	for strings.HasPrefix(s, "::") {
+		s = rustTrimUseExpr(s[2:])
+	}
+	if s == "" {
+		return nil
+	}
+	if s[0] == '{' {
+		depth := 0
+		end := -1
+		for i := 0; i < len(s); i++ {
+			switch s[i] {
+			case '{':
+				depth++
+			case '}':
+				depth--
+				if depth == 0 {
+					end = i
 				}
 			}
-			if end > 1 {
-				for _, root := range rustUseRoots(item[1:end]) {
-					out = append(out, root)
-				}
+			if end >= 0 {
+				break
 			}
-			return
 		}
-		if item[0].kind == 'i' {
-			out = append(out, item[0].text)
+		if end <= 1 {
+			return nil
 		}
+		inner := s[1:end]
+		var out []string
+		for _, part := range rustSplitUseTopLevel(inner) {
+			out = append(out, rustUseRootsExpr(part)...)
+		}
+		return out
 	}
-	// Split top-level commas.
-	start, depth := 0, 0
-	for i := 0; i < len(ts); i++ {
-		tok := ts[i]
-		if tok.kind == 'p' && tok.text == "{" {
-			depth++
+	i := 0
+	if strings.HasPrefix(s, "r#") {
+		i = 2
+	}
+	start := i
+	for i < len(s) {
+		c := s[i]
+		if c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || i > start && c >= '0' && c <= '9' || c >= 0x80 {
+			i++
 			continue
 		}
-		if tok.kind == 'p' && tok.text == "}" {
+		break
+	}
+	if i == start {
+		return nil
+	}
+	return []string{s[start:i]}
+}
+
+func rustSplitUseTopLevel(s string) []string {
+	var parts []string
+	depth := 0
+	start := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '{':
+			depth++
+		case '}':
 			if depth > 0 {
 				depth--
 			}
-			continue
-		}
-		if depth == 0 && tok.kind == 'p' && tok.text == "," {
-			appendUseItem(ts[start:i])
-			start = i + 1
+		case ',':
+			if depth == 0 {
+				parts = append(parts, s[start:i])
+				start = i + 1
+			}
 		}
 	}
-	if start < len(ts) {
-		appendUseItem(ts[start:])
-	}
-	return out
+	parts = append(parts, s[start:])
+	return parts
 }
 
-func scanRustFile(src string) rustFileScan {
-	tokens := lexRust(src)
-	scan := rustFileScan{}
-	pendingPath := ""
-	var inlineModules []string
-	var braceInline []string
-	for i := 0; i < len(tokens); {
-		tok := tokens[i]
-		if tok.kind == 'p' && tok.text == "{" {
-			braceInline = append(braceInline, "")
+func rustParseModSnippet(snippet string) (name string, external bool, ok bool) {
+	rest := strings.TrimSpace(snippet)
+	if !strings.HasPrefix(rest, "mod") {
+		return "", false, false
+	}
+	rest = strings.TrimSpace(rest[len("mod"):])
+	rest = strings.TrimPrefix(rest, "r#")
+	start := 0
+	i := 0
+	for i < len(rest) {
+		c := rest[i]
+		if c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || i > 0 && c >= '0' && c <= '9' || c >= 0x80 {
 			i++
 			continue
 		}
-		if tok.kind == 'p' && tok.text == "}" {
-			if len(braceInline) > 0 {
-				name := braceInline[len(braceInline)-1]
-				braceInline = braceInline[:len(braceInline)-1]
-				if name != "" && len(inlineModules) > 0 && inlineModules[len(inlineModules)-1] == name {
-					inlineModules = inlineModules[:len(inlineModules)-1]
-				}
-			}
+		break
+	}
+	if i == start {
+		return "", false, false
+	}
+	name = rest[start:i]
+	tail := strings.TrimSpace(rest[i:])
+	if tail == ";" {
+		return name, true, true
+	}
+	if tail == "{" {
+		return name, false, true
+	}
+	return "", false, false
+}
+
+func rustParseExternCrate(snippet string) string {
+	fields := strings.Fields(snippet)
+	if len(fields) < 3 || fields[0] != "extern" || fields[1] != "crate" {
+		return ""
+	}
+	name := strings.TrimPrefix(fields[2], "r#")
+	if name == "" {
+		return ""
+	}
+	return name
+}
+
+func rustGapAllowsMod(code []byte, from, to int) bool {
+	if from < 0 {
+		from = 0
+	}
+	if to > len(code) {
+		to = len(code)
+	}
+	i := from
+	nextWord := func() (string, int, bool) {
+		for i < to && (code[i] == ' ' || code[i] == '\t' || code[i] == '\r' || code[i] == '\n') {
 			i++
-			continue
 		}
-		if tok.kind == 'p' && tok.text == "#" {
-			j := i + 1
-			if j < len(tokens) && tokens[j].kind == 'p' && tokens[j].text == "!" {
-				j++
-			}
-			if j < len(tokens) && tokens[j].kind == 'p' && tokens[j].text == "[" {
-				depth := 1
-				k := j + 1
-				var inner []rustToken
-				for k < len(tokens) && depth > 0 {
-					if tokens[k].kind == 'p' && tokens[k].text == "[" {
-						depth++
-					} else if tokens[k].kind == 'p' && tokens[k].text == "]" {
-						depth--
-						if depth == 0 {
-							break
-						}
-					}
-					if depth > 0 {
-						inner = append(inner, tokens[k])
-					}
-					k++
-				}
-				if attrPath := rustPathAttribute(inner); attrPath != "" {
-					pendingPath = attrPath
-				}
-				if k < len(tokens) {
-					i = k + 1
-				} else {
-					i = len(tokens)
-				}
+		if i >= to {
+			return "", i, false
+		}
+		c := code[i]
+		if !(c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80) {
+			return "", i, false
+		}
+		start := i
+		i++
+		for i < to {
+			c = code[i]
+			if c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c >= 0x80 {
+				i++
 				continue
 			}
+			break
 		}
-		if tok.kind == 'i' && tok.text == "mod" {
-			name, external, next := parseRustModDecl(tokens, i+1)
-			if name != "" && external {
+		return string(code[start:i]), i, true
+	}
+	for i < to {
+		for i < to && (code[i] == ' ' || code[i] == '\t' || code[i] == '\r' || code[i] == '\n') {
+			i++
+		}
+		if i >= to {
+			break
+		}
+		switch code[i] {
+		case '#':
+			i++
+			if i < to && code[i] == '!' {
+				i++
+			}
+			for i < to && (code[i] == ' ' || code[i] == '\t') {
+				i++
+			}
+			if i < to && code[i] == '[' {
+				depth := 1
+				i++
+				for i < to && depth > 0 {
+					if code[i] == '[' {
+						depth++
+					} else if code[i] == ']' {
+						depth--
+					}
+					i++
+				}
+			}
+		case '_', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
+			'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z':
+			word, _, _ := nextWord()
+			switch word {
+			case "pub", "unsafe", "async", "extern", "crate", "self", "super":
+			default:
+				return false
+			}
+		default:
+			i++
+		}
+	}
+	return true
+}
+
+func rustScanWithSession(session *planscan.Session, src string) rustFileScan {
+	scan := rustFileScan{}
+	raw := []byte(src)
+	masked, matches, err := session.ScanSource(raw, planscan.CommentFamilyC, rustMaskConfig)
+	if err != nil {
+		return scan
+	}
+	code := planscan.MaskCommentsAndStrings(raw, planscan.CommentFamilyC, rustMaskConfig)
+	var braceStack []string
+	var inlineModules []string
+	cursor := 0
+	advanceBraces := func(to int) {
+		if to > len(code) {
+			to = len(code)
+		}
+		for cursor < to {
+			switch code[cursor] {
+			case '{':
+				braceStack = append(braceStack, "")
+			case '}':
+				if len(braceStack) > 0 {
+					name := braceStack[len(braceStack)-1]
+					braceStack = braceStack[:len(braceStack)-1]
+					if name != "" && len(inlineModules) > 0 && inlineModules[len(inlineModules)-1] == name {
+						inlineModules = inlineModules[:len(inlineModules)-1]
+					}
+				}
+			}
+			cursor++
+		}
+	}
+	pendingPath := ""
+	pendingEnd := 0
+	for _, m := range matches {
+		if m.From < cursor {
+			continue
+		}
+		advanceBraces(m.From)
+		snippet := string(planscan.MaskedSlice(masked, m))
+		switch m.ID {
+		case rustRulePathAttr:
+			if pathValue := rustDecodePathAttr(snippet); pathValue != "" {
+				pendingPath = pathValue
+				pendingEnd = m.To
+			}
+			cursor = m.To
+		case rustRuleMod:
+			if pendingPath != "" && !rustGapAllowsMod(code, pendingEnd, m.From) {
+				pendingPath = ""
+			}
+			name, external, ok := rustParseModSnippet(snippet)
+			if !ok {
+				pendingPath = ""
+				cursor = m.To
+				continue
+			}
+			if external {
 				scan.mods = append(scan.mods, rustModDecl{
 					name:       name,
 					pathAttr:   pendingPath,
 					inlinePath: strings.Join(inlineModules, "/"),
 				})
-				pendingPath = ""
-				i = next
-				continue
-			}
-			if name != "" && next < len(tokens) && tokens[next].kind == 'p' && tokens[next].text == "{" {
-				inlineModules = append(inlineModules, name)
-				braceInline = append(braceInline, name)
-				pendingPath = ""
-				i = next + 1
-				continue
-			}
-			pendingPath = ""
-			i = next
-			continue
-		}
-		if tok.kind == 'i' && tok.text == "use" {
-			end := i + 1
-			for end < len(tokens) && !(tokens[end].kind == 'p' && tokens[end].text == ";") {
-				end++
-			}
-			scan.useRoots = append(scan.useRoots, rustUseRoots(tokens[i+1:end])...)
-			if end < len(tokens) {
-				i = end + 1
 			} else {
-				i = end
+				inlineModules = append(inlineModules, name)
+				braceStack = append(braceStack, name)
 			}
-			continue
-		}
-		if tok.kind == 'i' && tok.text == "extern" && i+2 < len(tokens) && tokens[i+1].kind == 'i' && tokens[i+1].text == "crate" && tokens[i+2].kind == 'i' {
-			scan.useRoots = append(scan.useRoots, tokens[i+2].text)
-			i += 3
-			continue
-		}
-		if tok.kind == 'i' && tok.text == "include" && i+2 < len(tokens) && tokens[i+1].kind == 'p' && tokens[i+1].text == "!" && tokens[i+2].kind == 'p' && (tokens[i+2].text == "(" || tokens[i+2].text == "[") {
-			scan.dynamicInclude = true
-		}
-		if tok.kind == 'i' && (tok.text == "crate" || tok.text == "super") && i+1 < len(tokens) && tokens[i+1].kind == 'p' && tokens[i+1].text == "::" {
-			scan.crateRefs = append(scan.crateRefs, tok.text)
-		}
-		if pendingPath != "" && tok.kind == 'i' && tok.text != "pub" && tok.text != "unsafe" && tok.text != "async" && tok.text != "extern" && tok.text != "crate" && tok.text != "self" && tok.text != "super" {
 			pendingPath = ""
+			cursor = m.To
+		case rustRuleUse:
+			scan.useRoots = append(scan.useRoots, rustUseRootsText(snippet)...)
+			pendingPath = ""
+			cursor = m.To
+		case rustRuleExternCrate:
+			if name := rustParseExternCrate(snippet); name != "" {
+				scan.useRoots = append(scan.useRoots, name)
+			}
+			pendingPath = ""
+			cursor = m.To
+		case rustRuleIncludeMacro:
+			scan.dynamicInclude = true
+			pendingPath = ""
+			cursor = m.To
+		case rustRuleCrateSuper:
+			if idx := strings.Index(snippet, "::"); idx >= 0 {
+				scan.crateRefs = append(scan.crateRefs, strings.TrimSpace(snippet[:idx]))
+			}
+			pendingPath = ""
+			cursor = m.To
+		default:
+			cursor = m.To
 		}
-		i++
 	}
 	return scan
+}
+
+func scanRustFile(src string) rustFileScan {
+	session, err := planscan.OpenSession(rustPlanRules, rustPlanRules.Allowed(true))
+	if err != nil {
+		return rustFileScan{}
+	}
+	defer session.Close()
+	return rustScanWithSession(session, src)
 }
 
 type cargoDependency struct {
@@ -623,14 +619,19 @@ func (*SSABuilder) PlanCompileUnits(fs fi.FileSystem, files []string, opts ssa.U
 
 func rustUnitDependencies(fs fi.FileSystem, units []*ssa.CompileUnit, cargoFiles []string, fileToKey map[string]string) []ssa.UnitRef {
 	fileScans := make(map[string]rustFileScan)
+	session, err := planscan.OpenSession(rustPlanRules, rustPlanRules.Allowed(true))
+	if err != nil {
+		return nil
+	}
 	for file, key := range fileToKey {
 		if key == "resource:cargo" || !strings.HasSuffix(strings.ToLower(file), ".rs") {
 			continue
 		}
 		if src := ssa.ReadUnitSource(fs, file); src != "" || fs != nil {
-			fileScans[file] = scanRustFile(src)
+			fileScans[file] = rustScanWithSession(session, src)
 		}
 	}
+	session.Close()
 	// Parse each Cargo manifest once.
 	manifests := make(map[string]cargoManifest)
 	manifestMeta := make(map[string]toml.MetaData)

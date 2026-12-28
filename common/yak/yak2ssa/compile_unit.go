@@ -5,8 +5,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/yaklang/minirehs"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/planscan"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
@@ -24,6 +26,11 @@ func (*SSABuilder) PlanCompileUnits(fs fi.FileSystem, files []string, opts ssa.U
 		return units, nil
 	}
 	fileToKey := ssa.UnitFileIndex(fs, units)
+	session, err := planscan.OpenSession(yakPlanRules, yakPlanRules.Allowed(true))
+	if err != nil {
+		return units, nil
+	}
+	defer session.Close()
 	var edges []ssa.UnitRef
 	for _, unit := range units {
 		if unit == nil {
@@ -31,7 +38,7 @@ func (*SSABuilder) PlanCompileUnits(fs fi.FileSystem, files []string, opts ssa.U
 		}
 		for _, file := range unit.Files {
 			src := ssa.ReadUnitSource(fs, file)
-			includes := scanYakIncludes(src)
+			includes := scanYakIncludesWithSession(session, []byte(src))
 			for _, inc := range includes {
 				if !inc.literal {
 					edges = append(edges, ssa.UnitRef{From: unit.Key, Kind: ssa.UnitRefKindDynamicAll, Raw: file})
@@ -51,74 +58,14 @@ type yakIncludeScan struct {
 	path    string
 }
 
-type yakIncludeToken struct {
-	kind byte // i identifier, s string literal raw
-	text string
-}
+const yakRuleInclude minirehs.PatternID = 0
 
-func lexYakIncludes(src string) []yakIncludeToken {
-	tokens := make([]yakIncludeToken, 0)
-	for i := 0; i < len(src); {
-		c := src[i]
-		switch {
-		case c == ' ' || c == '\t' || c == '\r' || c == '\n':
-			i++
-		case c == '/' && i+1 < len(src) && src[i+1] == '/':
-			i += 2
-			for i < len(src) && src[i] != '\n' {
-				i++
-			}
-		case c == '/' && i+1 < len(src) && src[i+1] == '*':
-			i += 2
-			for i+1 < len(src) && !(src[i] == '*' && src[i+1] == '/') {
-				i++
-			}
-			if i+1 < len(src) {
-				i += 2
-			} else {
-				i = len(src)
-			}
-		case c == '"' || c == '`':
-			quote := c
-			start := i
-			i++
-			for i < len(src) {
-				if quote == '"' && src[i] == '\\' {
-					i += 2
-					continue
-				}
-				if src[i] == quote {
-					i++
-					break
-				}
-				if quote == '"' && src[i] == '\n' {
-					break
-				}
-				i++
-			}
-			if i > len(src) {
-				i = len(src)
-			}
-			tokens = append(tokens, yakIncludeToken{kind: 's', text: src[start:i]})
-		case (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '$':
-			start := i
-			i++
-			for i < len(src) {
-				b := src[i]
-				if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '$' {
-					i++
-					continue
-				}
-				break
-			}
-			tokens = append(tokens, yakIncludeToken{kind: 'i', text: src[start:i]})
-		default:
-			tokens = append(tokens, yakIncludeToken{kind: 'p', text: string(c)})
-			i++
-		}
-	}
-	return tokens
-}
+var yakPlanRules = planscan.MustRuleSet("yak",
+	planscan.Rule{
+		ID:   yakRuleInclude,
+		Expr: `\binclude\b`,
+	},
+)
 
 func decodeYakString(raw string) string {
 	if len(raw) >= 2 && raw[0] == '`' && raw[len(raw)-1] == '`' {
@@ -133,21 +80,62 @@ func decodeYakString(raw string) string {
 	return raw
 }
 
-func scanYakIncludes(src string) []yakIncludeScan {
-	tokens := lexYakIncludes(src)
-	var out []yakIncludeScan
-	for i := 0; i < len(tokens); i++ {
-		if tokens[i].kind != 'i' || tokens[i].text != "include" {
+func parseYakStringAt(src []byte, i int) (string, bool) {
+	if i >= len(src) {
+		return "", false
+	}
+	quote := src[i]
+	if quote != '"' && quote != '`' {
+		return "", false
+	}
+	start := i
+	i++
+	for i < len(src) {
+		if quote == '"' && src[i] == '\\' {
+			i += 2
 			continue
 		}
-		if i+1 < len(tokens) && tokens[i+1].kind == 's' {
-			out = append(out, yakIncludeScan{literal: true, path: strings.Clone(decodeYakString(tokens[i+1].text))})
+		if src[i] == quote {
+			return string(src[start : i+1]), true
+		}
+		if quote == '"' && src[i] == '\n' {
+			return string(src[start:i]), false
+		}
+		i++
+	}
+	return string(src[start:i]), false
+}
+
+func scanYakIncludesWithSession(session *planscan.Session, src []byte) []yakIncludeScan {
+	masked, matches, err := session.ScanSource(src, planscan.CommentFamilyC, planscan.MaskConfig{})
+	if err != nil {
+		return nil
+	}
+	var out []yakIncludeScan
+	for _, m := range matches {
+		if m.ID != yakRuleInclude {
+			continue
+		}
+		i := m.To
+		for i < len(masked) && (masked[i] == ' ' || masked[i] == '\t' || masked[i] == '\r' || masked[i] == '\n') {
 			i++
+		}
+		if raw, ok := parseYakStringAt(masked, i); ok {
+			out = append(out, yakIncludeScan{literal: true, path: strings.Clone(decodeYakString(raw))})
 			continue
 		}
 		out = append(out, yakIncludeScan{})
 	}
 	return out
+}
+
+func scanYakIncludes(src string) []yakIncludeScan {
+	session, err := planscan.OpenSession(yakPlanRules, yakPlanRules.Allowed(true))
+	if err != nil {
+		return nil
+	}
+	defer session.Close()
+	return scanYakIncludesWithSession(session, []byte(src))
 }
 
 func resolveYakInclude(fs fi.FileSystem, fileToKey map[string]string, importerFile, raw string) string {

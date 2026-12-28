@@ -5,9 +5,11 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/yaklang/minirehs"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	luaparser "github.com/yaklang/yaklang/common/yak/antlr4Lua/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/planscan"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
@@ -61,10 +63,15 @@ func (s *SSABuilder) PlanCompileUnits(fs fi.FileSystem, files []string, opts ssa
 	}
 	var edges []ssa.UnitRef
 	hasStaticRequire := false
+	session, err := planscan.OpenSession(luaPlanRules, luaPlanRules.Allowed(true))
+	if err != nil {
+		return out, nil
+	}
+	defer session.Close()
 	for _, u := range out {
 		for _, f := range u.Files {
 			src := ssa.ReadUnitSource(fs, f)
-			facts := scanLuaModuleFacts(src)
+			facts := scanLuaModuleFactsWithSession(session, []byte(src))
 			for _, name := range facts.requires {
 				if to := m.lookup(name); to != "" && to != u.Key {
 					hasStaticRequire = true
@@ -127,10 +134,31 @@ type luaModuleFacts struct {
 	dynamic   bool
 }
 
-type luaToken struct {
-	kind byte // i identifier, s string literal (raw), p punctuation
-	text string
-}
+const (
+	luaRulePackageMutation minirehs.PatternID = iota
+	luaRuleRequire
+	luaRuleDofile
+	luaRuleLoadfile
+)
+
+var luaPlanRules = planscan.MustRuleSet("lua",
+	planscan.Rule{
+		ID:   luaRulePackageMutation,
+		Expr: `\bpackage\s*\.\s*(?:path|searchers|loaders)(?:\s*\[[^\]]*\])?\s*=[^=]`,
+	},
+	planscan.Rule{
+		ID:   luaRuleRequire,
+		Expr: `\brequire\b`,
+	},
+	planscan.Rule{
+		ID:   luaRuleDofile,
+		Expr: `\bdofile\b`,
+	},
+	planscan.Rule{
+		ID:   luaRuleLoadfile,
+		Expr: `\bloadfile\b`,
+	},
+)
 
 func isLuaLongBracketOpen(src string, i int) (int, bool) {
 	if i >= len(src) || src[i] != '[' {
@@ -146,85 +174,17 @@ func isLuaLongBracketOpen(src string, i int) (int, bool) {
 	return 0, false
 }
 
-func lexLua(src string) []luaToken {
-	var tokens []luaToken
-	for i := 0; i < len(src); {
-		c := src[i]
-		if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
-			i++
-			continue
-		}
-		if c == '-' && i+1 < len(src) && src[i+1] == '-' {
-			i += 2
-			if eq, ok := isLuaLongBracketOpen(src, i); ok {
-				close := "]" + strings.Repeat("=", eq) + "]"
-				bodyStart := i + eq + 2
-				if rel := strings.Index(src[bodyStart:], close); rel >= 0 {
-					i = bodyStart + rel + len(close)
-				} else {
-					return tokens
-				}
-				continue
-			}
-			for i < len(src) && src[i] != '\n' {
-				i++
-			}
-			continue
-		}
-		if c == '[' {
-			if eq, ok := isLuaLongBracketOpen(src, i); ok {
-				close := "]" + strings.Repeat("=", eq) + "]"
-				start := i
-				bodyStart := i + eq + 2
-				if rel := strings.Index(src[bodyStart:], close); rel >= 0 {
-					i = bodyStart + rel + len(close)
-					tokens = append(tokens, luaToken{kind: 's', text: src[start:i]})
-				} else {
-					i = len(src)
-					tokens = append(tokens, luaToken{kind: 's', text: src[start:]})
-				}
-				continue
-			}
-		}
-		if c == '"' || c == '\'' {
-			start := i
-			quote := c
-			i++
-			for i < len(src) {
-				if src[i] == '\\' {
-					i += 2
-					continue
-				}
-				if src[i] == quote {
-					i++
-					break
-				}
-				i++
-			}
-			if i > len(src) {
-				i = len(src)
-			}
-			tokens = append(tokens, luaToken{kind: 's', text: src[start:i]})
-			continue
-		}
-		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' {
-			start := i
-			i++
-			for i < len(src) {
-				b := src[i]
-				if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' {
-					i++
-					continue
-				}
-				break
-			}
-			tokens = append(tokens, luaToken{kind: 'i', text: src[start:i]})
-			continue
-		}
-		tokens = append(tokens, luaToken{kind: 'p', text: string(c)})
-		i++
+func luaLongBracketEndAt(src []byte, i int) (int, bool) {
+	eq, ok := isLuaLongBracketOpen(string(src), i)
+	if !ok {
+		return i, false
 	}
-	return tokens
+	start := i + eq + 2
+	close := "]" + strings.Repeat("=", eq) + "]"
+	if rel := strings.Index(string(src[start:]), close); rel >= 0 {
+		return start + rel + len(close), true
+	}
+	return len(src), true
 }
 
 func decodeLuaLiteral(raw string) string {
@@ -247,80 +207,134 @@ func decodeLuaLiteral(raw string) string {
 	return luaStringValue(raw)
 }
 
-func scanLuaModuleFacts(src string) luaModuleFacts {
-	tokens := lexLua(src)
-	var facts luaModuleFacts
-	for i := 0; i < len(tokens); i++ {
-		tok := tokens[i]
-		if tok.kind != 'i' {
-			continue
+func parseLuaLiteralAt(src []byte, i int) (string, int, bool) {
+	if i >= len(src) {
+		return "", i, false
+	}
+	switch src[i] {
+	case '\'', '"':
+		start := i
+		quote := src[i]
+		i++
+		for i < len(src) {
+			if src[i] == '\\' {
+				i += 2
+				continue
+			}
+			if src[i] == quote {
+				i++
+				return string(src[start:i]), i, true
+			}
+			i++
 		}
-		prevDot := i > 0 && tokens[i-1].kind == 'p' && (tokens[i-1].text == "." || tokens[i-1].text == ":")
-		switch tok.text {
-		case "package":
-			if prevDot || i+3 >= len(tokens) {
-				continue
-			}
-			if tokens[i+1].kind == 'p' && tokens[i+1].text == "." &&
-				tokens[i+2].kind == 'i' && (tokens[i+2].text == "path" || tokens[i+2].text == "searchers" || tokens[i+2].text == "loaders") {
-				j := i + 3
-				if tokens[j].kind == 'p' && tokens[j].text == "[" {
-					depth := 0
-					for j < len(tokens) {
-						if tokens[j].kind == 'p' && tokens[j].text == "[" {
-							depth++
-						} else if tokens[j].kind == 'p' && tokens[j].text == "]" {
-							depth--
-							if depth == 0 {
-								j++
-								break
-							}
-						}
-						j++
-					}
-				}
-				if j < len(tokens) && tokens[j].kind == 'p' && tokens[j].text == "=" &&
-					!(j+1 < len(tokens) && tokens[j+1].kind == 'p' && tokens[j+1].text == "=") {
-					facts.dynamic = true
-				}
-			}
-		case "require", "dofile", "loadfile":
-			if prevDot || (i > 0 && tokens[i-1].kind == 'i' && tokens[i-1].text == "function") {
-				continue
-			}
-			literal := ""
-			hasCall := false
-			if i+1 < len(tokens) && tokens[i+1].kind == 's' {
-				hasCall = true
-				literal = decodeLuaLiteral(tokens[i+1].text)
-				if i+2 < len(tokens) && tokens[i+2].kind == 'p' && tokens[i+2].text == "." {
-					literal = ""
-				}
-			} else if i+1 < len(tokens) && tokens[i+1].kind == 'p' && tokens[i+1].text == "(" {
-				hasCall = true
-				if i+2 < len(tokens) && tokens[i+2].kind == 's' &&
-					(i+3 >= len(tokens) || (tokens[i+3].kind == 'p' && tokens[i+3].text == ")")) {
-					literal = decodeLuaLiteral(tokens[i+2].text)
-				}
-			}
-			if !hasCall {
-				continue
-			}
-			if literal == "" {
-				facts.dynamic = true
-				continue
-			}
-			switch tok.text {
-			case "require":
-				facts.requires = append(facts.requires, strings.Clone(literal))
-			case "dofile":
-				facts.dofiles = append(facts.dofiles, strings.Clone(literal))
-			case "loadfile":
-				facts.loadfiles = append(facts.loadfiles, strings.Clone(literal))
-			}
+		return string(src[start:i]), i, false
+	case '[':
+		if end, ok := luaLongBracketEndAt(src, i); ok {
+			return string(src[i:end]), end, true
 		}
 	}
+	return "", i, false
+}
+
+func luaPrevWord(masked []byte, offset int) string {
+	i := offset - 1
+	for i >= 0 && (masked[i] == ' ' || masked[i] == '\t' || masked[i] == '\r' || masked[i] == '\n') {
+		i--
+	}
+	if i < 0 {
+		return ""
+	}
+	if !(masked[i] == '_' || masked[i] >= 'a' && masked[i] <= 'z' || masked[i] >= 'A' && masked[i] <= 'Z' || masked[i] >= '0' && masked[i] <= '9') {
+		return string(masked[i])
+	}
+	end := i + 1
+	for i >= 0 && (masked[i] == '_' || masked[i] >= 'a' && masked[i] <= 'z' || masked[i] >= 'A' && masked[i] <= 'Z' || masked[i] >= '0' && masked[i] <= '9') {
+		i--
+	}
+	return string(masked[i+1 : end])
+}
+
+func scanLuaModuleFactsWithSession(session *planscan.Session, src []byte) luaModuleFacts {
+	var facts luaModuleFacts
+	masked, matches, err := session.ScanSource(src, planscan.CommentFamilyLua, planscan.MaskConfig{})
+	if err != nil {
+		return facts
+	}
+	for _, m := range matches {
+		word := string(src[m.From:m.To])
+		if m.ID == luaRulePackageMutation {
+			facts.dynamic = true
+			continue
+		}
+		prev := luaPrevWord(masked, m.From)
+		if prev == "." || prev == ":" || prev == "function" {
+			continue
+		}
+		i := m.To
+		for i < len(masked) && (masked[i] == ' ' || masked[i] == '\t' || masked[i] == '\r' || masked[i] == '\n') {
+			i++
+		}
+		literal := ""
+		hasCall := false
+		switch {
+		case i < len(masked) && masked[i] == '(':
+			hasCall = true
+			j := i + 1
+			for j < len(masked) && (masked[j] == ' ' || masked[j] == '\t' || masked[j] == '\r' || masked[j] == '\n') {
+				j++
+			}
+			if raw, end, ok := parseLuaLiteralAt(masked, j); ok {
+				k := end
+				for k < len(masked) && (masked[k] == ' ' || masked[k] == '\t' || masked[k] == '\r' || masked[k] == '\n') {
+					k++
+				}
+				if k < len(masked) && masked[k] == ')' {
+					literal = decodeLuaLiteral(raw)
+				} else {
+					literal = ""
+				}
+			}
+		case i < len(masked) && (masked[i] == '\'' || masked[i] == '"' || masked[i] == '['):
+			if raw, end, ok := parseLuaLiteralAt(masked, i); ok {
+				hasCall = true
+				k := end
+				for k < len(masked) && (masked[k] == ' ' || masked[k] == '\t' || masked[k] == '\r' || masked[k] == '\n') {
+					k++
+				}
+				if k < len(masked) && masked[k] == '.' {
+					literal = ""
+				} else {
+					literal = decodeLuaLiteral(raw)
+				}
+			}
+		}
+		if !hasCall {
+			continue
+		}
+		if literal == "" {
+			facts.dynamic = true
+			continue
+		}
+		switch m.ID {
+		case luaRuleRequire:
+			facts.requires = append(facts.requires, strings.Clone(literal))
+		case luaRuleDofile:
+			facts.dofiles = append(facts.dofiles, strings.Clone(literal))
+		case luaRuleLoadfile:
+			facts.loadfiles = append(facts.loadfiles, strings.Clone(literal))
+		}
+		_ = word
+	}
 	return facts
+}
+
+func scanLuaModuleFacts(src string) luaModuleFacts {
+	session, err := planscan.OpenSession(luaPlanRules, luaPlanRules.Allowed(true))
+	if err != nil {
+		return luaModuleFacts{}
+	}
+	defer session.Close()
+	return scanLuaModuleFactsWithSession(session, []byte(src))
 }
 
 // Resolve only unambiguous project-relative names. Never read a module
