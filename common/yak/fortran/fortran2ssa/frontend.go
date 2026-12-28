@@ -4,7 +4,7 @@ import (
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/antlr4util"
-	fortranparser "github.com/yaklang/yaklang/common/yak/fortran/fortran2ssa/parser"
+	fortranparser "github.com/yaklang/yaklang/common/yak/fortran/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 

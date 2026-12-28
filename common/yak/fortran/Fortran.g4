@@ -84,6 +84,7 @@ statement
     | CONTAINS #contains_statement
     | USE (~NL)* #use_statement
     | IMPLICIT (~NL)* #implicit_statement
+    | (INTEGER | REAL | LOGICAL | CHARACTER | DOUBLE) '::'? init_decl_item (',' init_decl_item)* #initialized_declaration_statement
     | (INTEGER | REAL | LOGICAL | CHARACTER | DOUBLE | TYPE | CLASS | PROCEDURE) (~NL)* #variable_declaration
     | IF '(' condition=expression ')' THEN NL
       (NL | statement NL)*
@@ -94,6 +95,10 @@ statement
     | do_statement NL (NL | statement NL)* end_do_loop_statement #do_loop
     | END (TYPE | ID) ~NL* #other_statement
     | ~(END | ENDPROGRAM | ENDMODULE | ENDSUBROUTINE | ENDFUNCTION | NL) ~NL* #other_statement
+    ;
+
+init_decl_item
+    : name=ident ('=' value=expression)?
     ;
 
 do_statement

@@ -1,4 +1,0 @@
-#!/bin/sh
-set -e
-cd "$(dirname "$0")"
-../../antlr4util/antlr4 -Dlanguage=Go -package fortranparser ./Fortran.g4 -o parser -no-listener -no-visitor
