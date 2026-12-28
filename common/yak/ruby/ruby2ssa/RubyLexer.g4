@@ -1,5 +1,7 @@
 lexer grammar RubyLexer;
 
+tokens { EXTENSION }
+
 PUTS: 'puts';
 PRINT: 'print';
 P: 'p';
@@ -25,7 +27,7 @@ RETRY: 'retry';
 TRUE: 'true';
 FALSE: 'false';
 NIL: 'nil';
-IDENT: [a-z_] [a-zA-Z0-9_]*;
+IDENT: [a-z_] [a-zA-Z0-9_]* '?'?;
 CONST: [A-Z] [A-Za-z0-9_]*;
 IVAR: '@' [a-zA-Z_] [a-zA-Z0-9_]*;
 CVAR: '@@' [a-zA-Z_] [a-zA-Z0-9_]*;
@@ -34,6 +36,7 @@ SYMBOL: ':' [a-zA-Z_] [a-zA-Z0-9_]*;
 FLOAT: [0-9] ( [0-9_]* [0-9] )? '.' [0-9] ([0-9_]*)? ([eE] [+-]? [0-9]+)?;
 INT: '0x' [0-9a-fA-F_]+ | '0b' [01_]+ | '0o' [0-7_]+ | '0' [0-7_]+ | [0-9] [0-9_]*;
 SQ_STRING: '\'' ('\\' . | ~['\\])* '\'';
+COMMAND_STRING: '`' ('\\' . | ~[`\\\r\n])* '`';
 STRING_OPEN: '"' -> pushMode(DQ);
 PLUS: '+';
 MINUS: '-';
@@ -77,7 +80,7 @@ SEMI: ';' -> type(NL);
 LINE_CONT: '\\' '\r'? '\n' -> skip;
 COMMENT: '#' ~[\r\n]* -> skip;
 WS: [ \t\r\u000C]+ -> skip;
-ANY: . -> skip;
+ANY: . -> type(EXTENSION);
 
 mode DQ;
 STRING_CLOSE: '"' -> popMode;

@@ -30,11 +30,13 @@ func (v *rubyVisitor) visitRoot() {
 }
 
 func (v *rubyVisitor) visitStmt(n *antlr4ast.Node) {
-	if n == nil || v.IsStop() {
+	if n == nil || v.IsStop() || v.IsBlockFinish() {
 		return
 	}
 	antlr4ast.WithRange(v.FunctionBuilder, n, func() {
 		switch n.Type(v.lang) {
+		case "other_line", "body_extension":
+			return
 		case "statement":
 			for _, c := range antlr4ast.NamedChildren(n) {
 				v.visitStmt(c)
@@ -96,7 +98,7 @@ func (v *rubyVisitor) visitIf(n *antlr4ast.Node) {
 }
 
 func (v *rubyVisitor) eval(n *antlr4ast.Node) ssa.Value {
-	if n == nil || v.IsStop() {
+	if n == nil || v.IsStop() || v.IsBlockFinish() {
 		return v.EmitConstInstNil()
 	}
 	var val ssa.Value
@@ -421,8 +423,12 @@ func (v *rubyVisitor) assignTarget(n *antlr4ast.Node, val ssa.Value) {
 			key = v.eval(c)
 			break
 		}
-		if obj != nil && key != nil {
-			v.AssignVariable(v.CreateMemberCallVariable(obj, key), val)
+		if obj != nil && key != nil && !v.IsBlockFinish() {
+			if _, known := ssa.ToMake(obj); known {
+				v.AssignVariable(v.CreateMemberCallVariable(obj, key), val)
+			} else {
+				v.send(obj, "[]=", []ssa.Value{key, val})
+			}
 		}
 	}
 }
@@ -574,7 +580,24 @@ func (v *rubyVisitor) evalElementReference(n *antlr4ast.Node) ssa.Value {
 	if key == nil {
 		key = v.EmitConstInstNil()
 	}
-	return v.ReadMemberCallValue(obj, key)
+	if _, known := ssa.ToMake(obj); known {
+		return v.ReadMemberCallValue(obj, key)
+	}
+	return v.send(obj, "[]", []ssa.Value{key})
+}
+
+// Ruby dispatches methods (including [] and []=) at runtime. Creating a
+// formal field for such a send would require every caller to have a static
+// record with that field. Keep the receiver as an explicit dataflow input.
+func (v *rubyVisitor) send(receiver ssa.Value, name string, args []ssa.Value) ssa.Value {
+	if v.IsBlockFinish() {
+		return v.EmitConstInstNil()
+	}
+	target := v.ReadMemberCallValueByName(receiver, name)
+	if target == nil {
+		target = v.EmitUndefined(name)
+	}
+	return v.EmitCallWithReceiver(v.NewCall(target, args), receiver)
 }
 
 func (v *rubyVisitor) argNodes(n *antlr4ast.Node) []ssa.Value {
@@ -648,30 +671,15 @@ func (v *rubyVisitor) evalCall(n *antlr4ast.Node) ssa.Value {
 		}
 		return last
 	}
-	var target ssa.Value
-	var receiver ssa.Value
+	if v.IsBlockFinish() {
+		return v.EmitConstInstNil()
+	}
+	var res ssa.Value
 	if recvNode != nil {
-		receiver = v.eval(recvNode)
-		key := v.EmitConstInst(name)
-		if receiver != nil {
-			target = v.ReadMemberCallValue(receiver, key)
-		}
+		res = v.send(v.eval(recvNode), name, args)
+	} else {
+		res = antlr4ast.Call(v.FunctionBuilder, name, args)
 	}
-	if target == nil {
-		if methodNode != nil {
-			target = v.readIdentifier(name)
-		} else {
-			target = v.EmitUndefined(name)
-		}
-	}
-	if args == nil {
-		args = []ssa.Value{}
-	}
-	call := v.NewCall(target, args)
-	if receiver != nil {
-		return v.EmitCallWithReceiver(call, receiver)
-	}
-	res := v.EmitCall(call)
 	if block := v.callBlock(n); block != nil {
 		v.visitStmt(block)
 	}
@@ -687,7 +695,9 @@ func (v *rubyVisitor) evalReturn(n *antlr4ast.Node) ssa.Value {
 		}
 		vals = append(vals, v.eval(c))
 	}
-	v.EmitReturn(vals)
+	if v.Function != v.root {
+		v.EmitReturn(vals)
+	}
 	return v.EmitConstInstNil()
 }
 

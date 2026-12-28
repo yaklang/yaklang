@@ -3,15 +3,21 @@ parser grammar RubyParser;
 options { tokenVocab = RubyLexer; }
 
 program
-    : NL* (statement (NL+ | EOF))* EOF
+    : (NL | statement NL | other_line (NL | EOF))* EOF
     ;
 
-fallback_file
-    : (~EOF)* EOF
+// Keep unmodeled DSL statements local to their logical line. In particular
+// a require or an extension before a method must not hide the method body.
+other_line
+    : ~NL+
     ;
 
 body_statement
-    : NL* statement (NL+ statement)* NL*
+    : NL* (statement NL+ | body_extension NL+)* statement?
+    ;
+
+body_extension
+    : ~(NL | END | ELSIF | ELSE | RBRACE) ~NL*
     ;
 
 statement
@@ -56,9 +62,9 @@ expression
     | WHILE condition=expression DO? body=body_statement END #while
     | UNTIL condition=expression DO? body=body_statement END #until
     | FOR pattern=for_pattern IN value=for_value body=body_statement END #for
-    | DEF name=ident parameters=method_parameters? body=body_statement END #method
-    | CLASS name=constant_name body=body_statement? END #class
-    | MODULE name=constant_name body=body_statement? END #module
+    | DEF (IDENT DOT)? name=ident parameters=method_parameters? body=body_statement END #method
+    | CLASS name=constant_name (LT constant_name)? body=body_statement END #class
+    | MODULE name=constant_name body=body_statement END #module
     | RETURN expression? #return
     | BREAK #break
     | NEXT #next
@@ -72,7 +78,7 @@ elsif_branch
     ;
 
 else_branch
-    : ELSE body=body_statement?
+    : ELSE body=body_statement
     ;
 
 for_pattern
@@ -101,8 +107,12 @@ bare_arguments
     ;
 
 call_block
-    : LBRACE body=body_statement? RBRACE #do_block
-    | DO DO? body=body_statement? END #do_block
+    : LBRACE block_parameters? body=body_statement RBRACE #do_block
+    | DO block_parameters? body=body_statement END #do_block
+    ;
+
+block_parameters
+    : PIPE ident (COMMA ident)* PIPE
     ;
 
 array
@@ -126,6 +136,7 @@ hash_key_symbol
 string
     : STRING_OPEN (string_content | escape_sequence | interpolation)* STRING_CLOSE
     | SQ_STRING
+    | COMMAND_STRING
     ;
 
 string_content
@@ -156,6 +167,6 @@ command_name
     ;
 
 constant_name
-    : CONST
+    : CONST (COLON COLON CONST)*
     | ident
     ;

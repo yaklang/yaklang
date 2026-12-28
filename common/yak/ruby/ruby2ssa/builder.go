@@ -50,13 +50,14 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder
 		return utils.Errorf("invalid Ruby AST type: %T", raw)
 	}
 	ast.Convert()
-	v := &rubyVisitor{FunctionBuilder: builder, ast: ast, lang: antlr4ast.DefaultLanguage(), src: ast.Source}
+	v := &rubyVisitor{FunctionBuilder: builder, root: builder.Function, ast: ast, lang: antlr4ast.DefaultLanguage(), src: ast.Source}
 	v.visitRoot()
 	return nil
 }
 
 type rubyVisitor struct {
 	*ssa.FunctionBuilder
+	root *ssa.Function
 	ast  *antlr4ast.AST
 	lang *antlr4ast.Language
 	src  []byte
