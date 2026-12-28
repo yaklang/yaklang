@@ -216,12 +216,10 @@ func (e *ssaEmitter) planSimpleLoadInlining() {
 		}
 		info := e.analyze(fx.Address, 0)
 		if info.failed {
-			println("inline reject", id, "analyze")
 			continue
 		}
 		text, ok := e.loadText(info, e.effectType(fx), fx)
 		if !ok || len(text) > 64 {
-			println("inline reject", id, "text", ok, len(text))
 			continue
 		}
 		e.inlineLoads[id] = true

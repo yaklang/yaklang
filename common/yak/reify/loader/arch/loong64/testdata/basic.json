@@ -262,7 +262,8 @@
       "  0x1e00  v3:i64 = constant 0x1",
       "  0x1e00  v4:i64 = add v2, v3",
       "  0x1e00  v5:i64 = read_register %r4 [read_register]",
-      "  0x1e00  store v4, v5 [write_memory]",
+      "  0x1e00  v6:i8 = trunc v5",
+      "  0x1e00  store v4, v6 [write_memory]",
       "  0x1e04  trap @region-end [may_trap, unknown]"
     ]
   },

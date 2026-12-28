@@ -65,6 +65,10 @@ func (l *lifter) store(ins instruction) {
 		return
 	}
 	value := l.readRegister(ins.address, source, bits)
+	width := widthOf(nameOf(ins.inst.Op), bits)
+	if width < bits {
+		value = l.operation(ins, core.OpTruncate, []core.Operand{l.value(value)}, width, core.EffectNone)
+	}
 	l.storeValue(ins.address, pointer, value)
 }
 
@@ -394,6 +398,36 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 		}
 		result := l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, bits, core.EffectNone)
 		l.writeRegister(ins.address, destination, bits, result)
+		return result, true
+	case "alsl.d":
+		// ALSL.D computes (rj << sa) + rk; LLVM uses it for scaled
+		// pointer arithmetic, so leaving it opaque loses address values.
+		if len(operands) != 4 {
+			return 0, false
+		}
+		destination, dstBits, ok := argRegister(operands[0])
+		if !ok {
+			return 0, false
+		}
+		left, ok := l.source(ins, operands[1], dstBits)
+		if !ok {
+			return 0, false
+		}
+		right, ok := l.source(ins, operands[2], dstBits)
+		if !ok {
+			return 0, false
+		}
+		shift, ok := signedImmediate(operands[3])
+		if !ok || shift < 0 || shift >= int64(dstBits) {
+			return 0, false
+		}
+		shifted := l.operation(ins, core.OpShl, []core.Operand{
+			l.value(left), l.value(l.constant(ins.address, uint64(shift), dstBits)),
+		}, dstBits, core.EffectNone)
+		result := l.operation(ins, core.OpAdd, []core.Operand{
+			l.value(shifted), l.value(right),
+		}, dstBits, core.EffectNone)
+		l.writeRegister(ins.address, destination, dstBits, result)
 		return result, true
 	}
 

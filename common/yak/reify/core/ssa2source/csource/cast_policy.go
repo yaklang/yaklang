@@ -230,7 +230,10 @@ func isTemporaryValue(value ssa.Value) bool {
 // callArgText renders one argument. A narrow integer parameter truncates the
 // argument, and the generated C states that truncation instead of relying on
 // the implicit conversion; every other conversion follows assignText.
-func callArgText(to, from *CType, text string) string {
+func (e *ssaEmitter) callArgText(to, from *CType, text string, value ssa.Value) string {
+	if to != nil && to.Kind == TypeVec128 && (from == nil || from.Kind != TypeVec128) {
+		return e.coerceExprToVec128(value, text)
+	}
 	if to != nil && integerCType(to) && to.Bits > 0 && to.Bits < 64 {
 		if from == nil || !integerCType(from) || from.Bits >= to.Bits {
 			if validIdentifier(text) || strings.HasPrefix(text, "((uint64_t)(") {

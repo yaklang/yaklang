@@ -2287,6 +2287,7 @@ func (s *cStructurer) emitReturnStmt(indent string, inst *ssa.Return) {
 	start := s.e.out.Len()
 	s.emitIndentedInst(indent, func() {
 		s.e.returnValue(inst)
+		s.e.flushLineNotes()
 	})
 	end := s.e.out.Len()
 	s.e.markSource(start, end, inst.GetId())
