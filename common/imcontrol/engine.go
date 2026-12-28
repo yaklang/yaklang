@@ -368,6 +368,10 @@ func (e *Engine) handleMessage(msg *notify.InboundMessage) {
 
 	// 卡片按钮回调：解析 action.value → IMAction → handleAction（不走 agent）
 	if msg.IsCardAction {
+		if msg.Platform == notify.PlatformDingTalk {
+			e.handleDingTalkCard(msg)
+			return
+		}
 		e.handleCardAction(msg)
 		return
 	}
@@ -846,7 +850,15 @@ func (e *Engine) RestartPlatform(platform string) error {
 		e.mu.Unlock()
 		return fmt.Errorf("im engine not started")
 	}
-	// 停掉该平台的旧监听
+	// 显式换绑、修改凭证或禁用时，旧会话的 presenter 仍持有原机器人的
+	// 发卡凭证和审批按钮。只移除该平台的会话，普通断线重连不走这里。
+	var oldSessions []*imSession
+	for key, sess := range e.sessions {
+		if sess.platform == platform {
+			delete(e.sessions, key)
+			oldSessions = append(oldSessions, sess)
+		}
+	}
 	if ps, ok := e.platforms[platform]; ok && ps.cancel != nil {
 		ps.cancel()
 		ps.connected = false
@@ -855,6 +867,12 @@ func (e *Engine) RestartPlatform(platform string) error {
 		e.broadcastStateLocked("platform_restarting")
 	}
 	e.mu.Unlock()
+	// 发送输入时也会读取引擎配置，不能持有 e.mu 等待 sendMu。
+	for _, sess := range oldSessions {
+		sess.sendMu.Lock()
+		sess.closeStream()
+		sess.sendMu.Unlock()
+	}
 
 	// 从数据库取最新凭证
 	bot, err := credential.GetBotConfig(platform)

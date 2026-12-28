@@ -282,6 +282,10 @@ func (e *Engine) cmdReviewCommandDecision(msg *notify.InboundMessage, suggestion
 		e.reply(msg, "当前没有等待确认的操作。")
 		return
 	}
+	if sess.dingTalkRun() != nil {
+		e.dingTalkReviewCommand(sess, msg, suggestion)
+		return
+	}
 	interactiveID, ok := sess.pendingInteraction()
 	if !ok {
 		e.reply(msg, "当前没有等待确认的操作。")

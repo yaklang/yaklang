@@ -13,8 +13,8 @@ import (
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/notify"
-	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/notify/credential"
+	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
@@ -240,6 +240,10 @@ func (e *Engine) getSession(sessionKey string) *imSession {
 
 // closeStream 关闭当前会话的 gRPC 流。
 func (s *imSession) closeStream() {
+	if r := s.dingTalkRun(); r != nil {
+		r.retire()
+		r.finish("本次会话已结束。", true, false)
+	}
 	s.streamMu.Lock()
 	defer s.streamMu.Unlock()
 	if s.streamCancel != nil {
@@ -305,33 +309,35 @@ func (e *Engine) dispatchToAgent(msg *notify.InboundMessage, content string) {
 	sess := e.sessions[sessionKey]
 	e.mu.Unlock()
 
+	if sess == nil {
+		return
+	}
 	sess.sendMu.Lock()
 	defer sess.sendMu.Unlock()
+	// 等待上一条消息期间可能已换绑、停用或回收，不能为旧会话重建流。
+	e.mu.Lock()
+	current := e.sessions[sessionKey] == sess
+	e.mu.Unlock()
+	if !current {
+		return
+	}
 
-	// 首次：建立 gRPC 流并发 IsStart
-	if !sess.started {
-		if err := e.startAgentStream(sess); err != nil {
-			e.reply(msg, fmt.Sprintf("❌ 启动 AI 会话失败: %v", err))
+	if active := sess.dingTalkRun(); active != nil {
+		active.mu.Lock()
+		waiting := active.review != nil
+		other := !active.final && active.senderID != msg.SenderID
+		active.mu.Unlock()
+		if other {
+			e.reply(msg, "群里已有任务在执行，请等本次任务结束后再提问。")
 			return
 		}
-	} else {
-		// 用户可能在 Yakit 历史中删除了当前 session 的 meta，但 IM 内存流仍在。
-		// 复用已启动流前补写一次 IM meta，保证下一次对话能重新出现在历史列表。
-		e.writeSessionIMMeta(sess)
+		if waiting {
+			e.reply(msg, "当前任务正在等待审批。请先在审批卡上选择，或发送 /yes 继续、/no 停止。")
+			return
+		}
+		active.retire()
+		active.finish("已切换到下一条消息。", true, false)
 	}
-
-	// turn 开始：通知 presenter 发占位卡片/打字反应
-	runCtx := &RunContext{Session: sess, RunID: newRunID()}
-	sess.presenterMu.RLock()
-	presenter := sess.presenter
-	sess.presenterMu.RUnlock()
-	if presenter != nil {
-		presenter.OnRunStart(runCtx)
-	}
-	// 记录当前 run 上下文，供 readAgentOutput 的回调使用
-	sess.presenterMu.Lock()
-	sess.curRunCtx = runCtx
-	sess.presenterMu.Unlock()
 
 	// 发送用户输入
 	// 附件下载 + 注入：飞书附件下载到本地，路径按 Yakit 前端同款协议塞进
@@ -373,8 +379,61 @@ func (e *Engine) dispatchToAgent(msg *notify.InboundMessage, content string) {
 		freeInput = strings.Join(parts, "")
 	}
 
+	e.dispatchInputLocked(sess, msg, freeInput, attachedFilePaths)
+}
+
+// 调用方持有 sendMu。重新生成复用原始输入和已下载的附件，不接受按钮传入的指令。
+func (e *Engine) dispatchInputLocked(sess *imSession, msg *notify.InboundMessage, freeInput string, attachedFilePaths []string) {
+	// 首次：建立 gRPC 流并发 IsStart
+	sess.streamMu.Lock()
+	started := sess.started
+	sess.streamMu.Unlock()
+	if !started {
+		if err := e.startAgentStream(sess); err != nil {
+			e.reply(msg, fmt.Sprintf("❌ 启动 AI 会话失败: %v", err))
+			return
+		}
+	} else {
+		// 用户可能在 Yakit 历史中删除了当前 session 的 meta，但 IM 内存流仍在。
+		// 复用已启动流前补写一次 IM meta，保证下一次对话能重新出现在历史列表。
+		e.writeSessionIMMeta(sess)
+	}
+
+	// turn 开始：通知 presenter 发占位卡片/打字反应
+	runCtx := &RunContext{Session: sess, RunID: newRunID(), senderID: msg.SenderID, replyID: msgIDToString(msg.ReplyContext)}
+	if msg.Platform == notify.PlatformDingTalk {
+		runCtx.originalText = msg.Text
+		if e.replyQuoteForPlatform(sess.platform) {
+			runCtx.quote = dingTalkLabel(msg.Text, 80)
+		}
+	}
+	sess.presenterMu.RLock()
+	presenter := sess.presenter
+	sess.presenterMu.RUnlock()
+	if presenter != nil {
+		presenter.OnRunStart(runCtx)
+	}
+	if runCtx.ding != nil {
+		runCtx.ding.input = freeInput
+		runCtx.ding.paths = attachedFilePaths
+	}
+	// 记录当前 run 上下文，供 readAgentOutput 的回调使用
+	sess.presenterMu.Lock()
+	sess.curRunCtx = runCtx
+	sess.presenterMu.Unlock()
+
 	event := buildFreeInputEvent(freeInput, attachedFilePaths)
-	if err := sess.stream.Send(event); err != nil {
+	sess.streamMu.Lock()
+	stream := sess.stream
+	sess.streamMu.Unlock()
+	if stream == nil {
+		runCtx.ding.finish("会话已断开，请重试。", false, true)
+		if runCtx.ding == nil {
+			e.reply(msg, "会话已断开，请重试。")
+		}
+		return
+	}
+	if err := stream.Send(event); err != nil {
 		log.Errorf("im engine: send free input to agent failed: %v", err)
 		e.reply(msg, fmt.Sprintf("❌ 发送消息给 AI 失败: %v", err))
 		// 流坏了，重置以便下次重建
@@ -471,7 +530,7 @@ func (e *Engine) startAgentStream(sess *imSession) error {
 	sess.streamCancel = cancel
 	sess.started = true
 
-	// 按平台能力选型 presenter：支持卡片更新 → FeishuRunPresenter，否则 TextRunPresenter。
+	// 按平台选择运行卡片或文字输出。
 	e.selectPresenter(sess)
 
 	// 启动输出读取循环
@@ -546,14 +605,15 @@ func currentDefaultAIModelName() string {
 	return ""
 }
 
-// selectPresenter 按平台能力给会话选 presenter。
-// 支持卡片更新 → FeishuRunPresenter（managed card + 节流 patch），否则 TextRunPresenter（逐段文本，零行为变更）。
+// selectPresenter 按平台能力选择运行卡片。钉钉的模板卡与飞书的通用卡片接口不同。
 func (e *Engine) selectPresenter(sess *imSession) {
 	caps := platformCapabilities(notify.PlatformType(sess.platform))
 	deps := e.buildPresenterDeps(sess, caps)
 
 	var p RunPresenter
-	if caps.UpdateCard && caps.SendCard {
+	if sess.platform == string(notify.PlatformDingTalk) && caps.StreamCard {
+		p = newDingTalkPresenter(deps)
+	} else if caps.UpdateCard && caps.SendCard {
 		p = newFeishuRunPresenter(deps)
 	} else {
 		p = newTextRunPresenter(deps, e.replyGranularityForPlatform(sess.platform))
@@ -667,15 +727,14 @@ func (e *Engine) readAgentOutput(sess *imSession, stream AIReActStream) {
 
 	for {
 		ev, err := stream.Recv()
+		// /new 或重连后，旧流可能才返回 EOF，不能关闭新流或把旧事件写入新卡。
+		sess.streamMu.Lock()
+		if sess.stream != stream {
+			sess.streamMu.Unlock()
+			return
+		}
+		presenter, rc := getPresenterCtx()
 		if err != nil {
-			// 流结束前兜底 flush
-			if p, rc := getPresenterCtx(); p != nil && rc != nil {
-				p.Flush(rc)
-			}
-			if err != context.Canceled {
-				log.Debugf("im engine: agent stream ended for %s: %v", sess.sessionKey, err)
-			}
-			sess.streamMu.Lock()
 			sess.started = false
 			sess.stream = nil
 			if sess.streamCancel != nil {
@@ -683,10 +742,15 @@ func (e *Engine) readAgentOutput(sess *imSession, stream AIReActStream) {
 				sess.streamCancel = nil
 			}
 			sess.streamMu.Unlock()
+			if presenter != nil && rc != nil {
+				presenter.Flush(rc)
+			}
+			if err != context.Canceled {
+				log.Debugf("im engine: agent stream ended for %s: %v", sess.sessionKey, err)
+			}
 			return
 		}
-
-		presenter, rc := getPresenterCtx()
+		sess.streamMu.Unlock()
 		if presenter == nil || rc == nil {
 			continue // turn 尚未开始（理论上不会到这），丢弃
 		}
@@ -706,6 +770,20 @@ func (e *Engine) readAgentOutput(sess *imSession, stream AIReActStream) {
 			continue
 		}
 		switch evType {
+		case schema.EVENT_TOOL_CALL_START, schema.EVENT_TOOL_CALL_DONE, schema.EVENT_TOOL_CALL_ERROR, schema.EVENT_TOOL_CALL_USER_CANCEL:
+			if rc.ding != nil {
+				rc.ding.toolProgress(evType == schema.EVENT_TOOL_CALL_START, ev.GetNodeId(), ev.GetContent())
+			}
+		case string(schema.EVENT_TYPE_REVIEW_RELEASE):
+			// 电脑端、AI 协同或引擎取消也能结束一次审批。
+			if rc.ding != nil {
+				var release struct {
+					ID string `json:"id"`
+				}
+				if json.Unmarshal(ev.GetContent(), &release) == nil {
+					rc.ding.releaseReview(release.ID)
+				}
+			}
 		case "stream_start":
 			if ev.GetIsSystem() || ev.GetIsReason() {
 				continue

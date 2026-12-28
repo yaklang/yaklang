@@ -22,6 +22,29 @@ func TestPlatformStateIgnoresReplacedConnection(t *testing.T) {
 	}
 }
 
+func TestRestartPlatformRetiresOnlyReplacedBotSessions(t *testing.T) {
+	setupIMEngineTestDB(t)
+	e := New(Config{})
+	e.ctx, e.cancel = context.WithCancel(context.Background())
+	e.started = true
+	defer e.Stop()
+	old, cancel := context.WithCancel(e.ctx)
+	run := &dingTalkRun{final: true, buttons: map[string]string{"retry": "old"}}
+	ding := &imSession{platform: "dingtalk", started: true, streamCancel: cancel, curRunCtx: &RunContext{ding: run}}
+	feishu := &imSession{platform: "feishu", started: true}
+	e.sessions["old"], e.sessions["other"] = ding, feishu
+	// 数据库中没有旧机器人，模拟删除绑定后重启监听。
+	if err := e.RestartPlatform("dingtalk"); err != nil {
+		t.Fatal(err)
+	}
+	if old.Err() == nil || ding.started || !run.retired || len(run.buttons) != 0 || e.sessions["old"] != nil {
+		t.Fatal("old stream or button survived bot replacement")
+	}
+	if e.sessions["other"] != feishu || !feishu.started {
+		t.Fatal("unrelated platform lost its session")
+	}
+}
+
 func setupIMEngineTestDB(t *testing.T) {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "profile.db")

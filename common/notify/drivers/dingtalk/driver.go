@@ -23,6 +23,8 @@ func Descriptor() notify.Descriptor {
 		Capabilities: notify.Capabilities{
 			SendText:          true,
 			SendMarkdown:      true,
+			StreamCard:        true,
+			CardActions:       true,
 			Reactions:         true,
 			ReceiveEvents:     true,
 			DownloadResources: true,

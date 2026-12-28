@@ -8,9 +8,7 @@ import (
 	"github.com/yaklang/yaklang/common/notify"
 )
 
-// textRunPresenter 保留现有「每段一条文本消息」的渲染行为，用于不支持卡片更新的平台
-// （钉钉等）。零行为变更：OnRunDelta 累积，OnRunSegmentFinished 发一条文本，
-// OnRunResult 发结果，OnRunError 发 ❌。完全复刻原 readAgentOutput 的 sendRaw 逻辑。
+// textRunPresenter 用于没有专用卡片渲染器的平台，按段累积并发送文本。
 type textRunPresenter struct {
 	deps PresenterDeps
 	// segments 按 event_writer_id 隔离每个流式段，对齐原 readAgentOutput 的 segments map。

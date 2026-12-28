@@ -14,10 +14,10 @@ import (
 	"github.com/yaklang/yaklang/common/notify"
 )
 
-func TestDescriptorDoesNotPretendDingTalkHasCardActions(t *testing.T) {
+func TestDescriptorDeclaresDingTalkStreamAndReview(t *testing.T) {
 	desc := Descriptor()
-	if desc.Capabilities.CardActions {
-		t.Fatal("dingtalk descriptor must not declare card actions until callbacks are implemented")
+	if !desc.Capabilities.CardActions || !desc.Capabilities.StreamCard {
+		t.Fatal("dingtalk must declare streaming and interactive cards")
 	}
 	if desc.Capabilities.SupportsNativeCard("feishu.card.v2") {
 		t.Fatal("dingtalk must not claim feishu native card schema")

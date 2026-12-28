@@ -181,6 +181,7 @@ func (c *Client) openGateway(ctx context.Context, cfg *notify.SendConfig) (endpo
 		UserAgent:    "yaklang-notify/1.0",
 		Subscriptions: []subscription{
 			{Type: streamSubTypeCallback, Topic: topicBotMessage},
+			{Type: streamSubTypeCallback, Topic: topicCardCallback},
 		},
 	}
 	url := base + "/v1.0/gateway/connections/open"
@@ -252,6 +253,13 @@ func (c *Client) handleStreamMessage(data []byte, client *lowhttp.WebsocketClien
 	// 回 ACK。
 	c.writeACK(client, df.ackResponse())
 
+	if df.Headers.Topic == topicCardCallback || df.Topic == topicCardCallback {
+		if msg := parseCardCallback(df.Data); handler != nil && msg != nil {
+			handler(msg)
+		}
+		return
+	}
+
 	// 只处理 bot 消息。
 	if df.isPing() || (df.Headers.Topic != topicBotMessage && df.Topic != topicBotMessage) {
 		return
@@ -319,6 +327,7 @@ func (c *Client) handleStreamMessage(data []byte, client *lowhttp.WebsocketClien
 			SessionWebhook: bot.SessionWebhook,
 			ConversationID: bot.ConversationID,
 			SenderStaffID:  senderStaffID,
+			SenderCorpID:   bot.SenderCorpID,
 			MsgID:          bot.MsgID,
 			RobotCode:      bot.RobotCode,
 			IsGroup:        bot.ConversationType == "2",
@@ -435,6 +444,7 @@ type replyContext struct {
 	SessionWebhook string
 	ConversationID string
 	SenderStaffID  string
+	SenderCorpID   string
 	MsgID          string
 	RobotCode      string
 	IsGroup        bool
@@ -486,6 +496,9 @@ func (df *dataFrame) ackResponse() frameResponse {
 	resp.Headers.ContentType = "application/json"
 	// Stream 协议将 messageId 放在 headers 中，兼容旧的顶层字段。
 	resp.Headers.MessageID = dingtalkFirstNonEmpty(df.Headers.MessageID, df.MessageID)
+	if df.Headers.Topic == topicCardCallback || df.Topic == topicCardCallback {
+		resp.Data = `{"success":true}`
+	}
 	if df.isPing() {
 		resp.Message = "ok"
 		resp.Data = df.Data

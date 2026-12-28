@@ -221,6 +221,7 @@ func platformCapabilities(platform notify.PlatformType) notify.PlatformCapabilit
 func toLegacyCapabilities(c notify.Capabilities) notify.PlatformCapabilities {
 	return notify.PlatformCapabilities{
 		NativeReply: c.NativeReply,
+		StreamCard:  c.StreamCard,
 		Reactions:   c.Reactions,
 		SendCard:    c.SendCard,
 		UpdateCard:  c.UpdateCard,
