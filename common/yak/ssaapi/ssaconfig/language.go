@@ -29,6 +29,11 @@ const (
 	SCALA   Language = "scala"
 	OBJC    Language = "objective-c"
 	SWIFT   Language = "swift"
+	PERL    Language = "perl"
+	ERLANG  Language = "erlang"
+	RUBY    Language = "ruby"
+	R       Language = "r"
+	FORTRAN Language = "fortran"
 	General Language = "general"
 )
 
@@ -66,6 +71,16 @@ func (l Language) GetFileExt() string {
 		return ".m"
 	case SWIFT:
 		return ".swift"
+	case PERL:
+		return ".pl"
+	case ERLANG:
+		return ".erl"
+	case RUBY:
+		return ".rb"
+	case R:
+		return ".r"
+	case FORTRAN:
+		return ".f90"
 	default:
 		return ""
 	}
@@ -106,6 +121,11 @@ func GetAllSupportedLanguages() []string {
 		string(SCALA),
 		string(OBJC),
 		string(SWIFT),
+		string(PERL),
+		string(ERLANG),
+		string(RUBY),
+		string(R),
+		string(FORTRAN),
 	}
 }
 
@@ -145,6 +165,16 @@ func ValidateLanguage(language string) (Language, error) {
 		return OBJC, nil
 	case "swift", "swiftlang":
 		return SWIFT, nil
+	case "perl", "pl":
+		return PERL, nil
+	case "erlang", "erl":
+		return ERLANG, nil
+	case "ruby", "rb":
+		return RUBY, nil
+	case "r", "rlang":
+		return R, nil
+	case "fortran", "f90", "f95", "for":
+		return FORTRAN, nil
 	case "general":
 		return General, nil
 	}
@@ -159,7 +189,6 @@ func ValidateLanguage(language string) (Language, error) {
 var sourceOnlyRuleLanguages = map[Language]struct{}{
 	"dockerfile": {},
 	"kubernetes": {},
-	"ruby":       {},
 	"solidity":   {},
 	"terraform":  {},
 }

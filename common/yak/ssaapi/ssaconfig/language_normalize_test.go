@@ -43,6 +43,18 @@ func TestJSONConfigNormalizesNewLanguageAliases(t *testing.T) {
 		{alias: "objc", want: OBJC},
 		{alias: "objective-c", want: OBJC},
 		{alias: "objectivec", want: OBJC},
+		{alias: "perl", want: PERL},
+		{alias: "pl", want: PERL},
+		{alias: "erlang", want: ERLANG},
+		{alias: "erl", want: ERLANG},
+		{alias: "ruby", want: RUBY},
+		{alias: "rb", want: RUBY},
+		{alias: "r", want: R},
+		{alias: "rlang", want: R},
+		{alias: "fortran", want: FORTRAN},
+		{alias: "f90", want: FORTRAN},
+		{alias: "f95", want: FORTRAN},
+		{alias: "for", want: FORTRAN},
 	}
 	for _, tt := range tests {
 		t.Run(tt.alias, func(t *testing.T) {
