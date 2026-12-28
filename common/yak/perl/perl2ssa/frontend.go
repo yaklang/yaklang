@@ -2,7 +2,7 @@ package perl2ssa
 
 import (
 	"github.com/yaklang/yaklang/common/yak/antlr4util"
-	perlparser "github.com/yaklang/yaklang/common/yak/perl/perl2ssa/parser"
+	perlparser "github.com/yaklang/yaklang/common/yak/perl/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 

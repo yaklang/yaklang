@@ -7,8 +7,8 @@ import (
 	"sync"
 	"testing"
 
+	perlparser "github.com/yaklang/yaklang/common/yak/perl/parser"
 	"github.com/yaklang/yaklang/common/yak/perl/perl2ssa"
-	perlparser "github.com/yaklang/yaklang/common/yak/perl/perl2ssa/parser"
 )
 
 func TestPerlCorpusParseSmoke(t *testing.T) {
