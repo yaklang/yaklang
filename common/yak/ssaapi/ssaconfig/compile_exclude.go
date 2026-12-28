@@ -436,6 +436,11 @@ func BuildLanguageCompileExcludeFunc(language Language, userPatterns []string, b
 			patterns = append(patterns, ".cache/**", "**/.cache/**", ".caches/**", "**/.caches/**")
 		}
 		for _, pattern := range DefaultCompileExcludePatterns() {
+			// Perl distributions install source scripts under bin/. Remove
+			// only the built-in patterns; explicit user exclusions still win.
+			if language == PERL && strings.TrimSuffix(strings.TrimPrefix(pattern, "**/"), "/**") == "bin" {
+				continue
+			}
 			if language == GO && (pattern == "**cache/**" || pattern == "**caches/**") {
 				continue
 			}
@@ -456,7 +461,7 @@ func BuildLanguageCompileExcludeFunc(language Language, userPatterns []string, b
 	if includeDefaults {
 		for _, name := range DefaultCompileExcludeDirNames {
 			lower := strings.ToLower(strings.TrimSpace(name))
-			if lower == "" {
+			if lower == "" || (language == PERL && lower == "bin") {
 				continue
 			}
 			defaultDirNames[lower] = true

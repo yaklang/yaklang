@@ -375,6 +375,16 @@ func TestCppIncludeTreeExclusions(t *testing.T) {
 	}
 }
 
+func TestPerlBinScripts(t *testing.T) {
+	exclude := BuildLanguageCompileExcludeFunc(PERL, nil, "", true)
+	for _, name := range []string{"bin", "bin/report", "tool/bin/report.pl"} {
+		require.False(t, exclude(name), name)
+	}
+	require.True(t, exclude("test/bin/report"))
+	require.True(t, BuildLanguageCompileExcludeFunc(PERL, []string{"bin/**"}, "", true)("bin/report"))
+	require.True(t, BuildLanguageCompileExcludeFunc(GO, nil, "", true)("bin/report"))
+}
+
 func TestGoSourcePackageExclusions(t *testing.T) {
 	defaults := BuildLanguageCompileExcludeFunc(GO, nil, "", true)
 	for _, name := range []string{"cache", "cache/policy.go", "domain/cache/cache.go", "pkg/memcache", "a/caches/api.go"} {
