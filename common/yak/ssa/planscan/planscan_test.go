@@ -16,11 +16,13 @@ import (
 	_ "github.com/yaklang/yaklang/common/yak/java/java2ssa"
 	_ "github.com/yaklang/yaklang/common/yak/kotlin/kotlin2ssa"
 	_ "github.com/yaklang/yaklang/common/yak/lua/lua2ssa"
+	_ "github.com/yaklang/yaklang/common/yak/objc/objc2ssa"
 	_ "github.com/yaklang/yaklang/common/yak/php/php2ssa"
 	_ "github.com/yaklang/yaklang/common/yak/python/python2ssa"
 	_ "github.com/yaklang/yaklang/common/yak/rust/rust2ssa"
 	_ "github.com/yaklang/yaklang/common/yak/scala/scala2ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa/planscan"
+	_ "github.com/yaklang/yaklang/common/yak/swift/swift2ssa"
 	_ "github.com/yaklang/yaklang/common/yak/typescript/ts2ssa"
 	_ "github.com/yaklang/yaklang/common/yak/yak2ssa"
 )
@@ -28,7 +30,7 @@ import (
 func TestRuleSetPrefilterQuality(t *testing.T) {
 	expected := []string{
 		"go", "java", "csharp", "python", "typescript", "php", "cfamily",
-		"kotlin", "scala", "rust", "lua", "bash", "yak",
+		"kotlin", "scala", "rust", "lua", "bash", "yak", "objc", "swift",
 	}
 	byName := make(map[string]*planscan.RuleSet)
 	for _, rs := range planscan.RuleSets() {
@@ -218,6 +220,15 @@ func TestCommentAndStringMasking(t *testing.T) {
 			[]string{"\"-- not comment\"", "[[ -- not comment require(\"fake\") ]]"},
 		)
 	})
+}
+
+func TestMaskSwiftRawStrings(t *testing.T) {
+	src := []byte("let a = #\"import Fake\"#\nlet b = #\"\"\"\nimport Fake\n\"\"\"#\nlet c = import Real\n")
+	masked := planscan.MaskCommentsAndStrings(src, planscan.CommentFamilyC, planscan.MaskConfig{SwiftRawStrings: true})
+	require.NotContains(t, string(masked), "import Fake")
+	require.Contains(t, string(masked), "import Real")
+	require.Len(t, masked, len(src))
+	require.Equal(t, bytes.Count(src, []byte("\n")), bytes.Count(masked, []byte("\n")))
 }
 
 func TestMaskCSharpInactive(t *testing.T) {

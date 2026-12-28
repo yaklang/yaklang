@@ -54,16 +54,12 @@ func (s *SSABuilder) GetRuleLanguages() []ssaconfig.Language {
 	return nil
 }
 
-// CompileCapabilities reports an incomplete dependency graph: the Swift
-// frontend does not build a module/import graph, so files stay in the full
-// project compile scope instead of entry-reachability pruning.
+// CompileCapabilities reports an incomplete dependency graph: import
+// declarations are scanned for ordering, but SPM target resolution and implicit
+// same-module visibility are not modeled, so files stay in the full project
+// compile scope instead of entry-reachability pruning.
 func (*SSABuilder) CompileCapabilities() ssa.CompileCapabilities {
 	return ssa.CompileCapabilities{}
-}
-
-// PlanCompileUnits keeps the default directory partition and emits no edges.
-func (*SSABuilder) PlanCompileUnits(fs fi.FileSystem, files []string, _ ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
-	return ssa.DefaultPartitionCompileUnits(ssaconfig.SWIFT, fs, files), nil
 }
 
 func (s *SSABuilder) WrapWithPreprocessedFS(fs fi.FileSystem, _ bool) fi.FileSystem {

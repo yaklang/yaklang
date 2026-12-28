@@ -61,7 +61,10 @@ func joinCIncludeLine(s string) string {
 	return b.String()
 }
 
-func parseCIncludeDirective(snippet string, hasMacro *bool) (string, bool) {
+// ParseIncludeDirective parses a scanned #include or #import directive snippet.
+// It returns the literal include path when present. A non-literal operand sets
+// hasMacro and returns false so callers can fall back to preprocessed source.
+func ParseIncludeDirective(snippet string, hasMacro *bool) (string, bool) {
 	line := joinCIncludeLine(snippet)
 	i := 0
 	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
@@ -74,10 +77,16 @@ func parseCIncludeDirective(snippet string, hasMacro *bool) (string, bool) {
 	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
 		i++
 	}
-	if !strings.HasPrefix(line[i:], "include") {
+	keywordLen := 0
+	switch {
+	case strings.HasPrefix(line[i:], "include"):
+		keywordLen = len("include")
+	case strings.HasPrefix(line[i:], "import"):
+		keywordLen = len("import")
+	default:
 		return "", false
 	}
-	i += len("include")
+	i += keywordLen
 	if i < len(line) && (line[i] == '_' || line[i] >= 'a' && line[i] <= 'z' || line[i] >= 'A' && line[i] <= 'Z' || line[i] >= '0' && line[i] <= '9') {
 		return "", false
 	}
@@ -132,7 +141,7 @@ func scanCIncludesWithSession(session *planscan.Session, src []byte) ([]string, 
 	hasMacro := false
 	for _, m := range matches {
 		snippet := string(planscan.MaskedSlice(masked, m))
-		if raw, ok := parseCIncludeDirective(snippet, &hasMacro); ok {
+		if raw, ok := ParseIncludeDirective(snippet, &hasMacro); ok {
 			paths = append(paths, raw)
 		}
 	}

@@ -58,7 +58,7 @@ var expectedCompileCapabilities = map[ssaconfig.Language]ssa.CompileCapabilities
 var compileGraphIncompleteReason = map[ssaconfig.Language]string{
 	ssaconfig.SCALA: "package/import/enclosing edges are modeled; implicit/given lookup and reflection remain unmodeled",
 	ssaconfig.RUST:  "Cargo/mod/use edges are modeled; build.rs, cfg and proc-macros can still add sources",
-	ssaconfig.SWIFT: "no module/import graph; Swift files compile as one project scope",
+	ssaconfig.SWIFT: "import edges are scanned; SPM target and implicit same-module edges are not modeled",
 	ssaconfig.Yak:   "include edges are scanned for ordering; runtime include strings keep legacy entry-root semantics",
 }
 
