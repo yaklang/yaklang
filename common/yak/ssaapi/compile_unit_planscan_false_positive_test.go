@@ -152,8 +152,22 @@ func TestCompileUnitMinirehsNoFalsePositivesFromCommentsAndStrings(t *testing.T)
 				"b/fake.hpp": "int fake();\n",
 			},
 		},
+		ssaconfig.OBJC: {
+			files: map[string]string{
+				"App/main.m": "// #import \"../lib/fake.h\"\n" +
+					"/* @import Fake; */\n" +
+					"const char *s = \"@import Fake;\";\n",
+				"lib/fake.h": "int fake(void);\n",
+			},
+		},
+		ssaconfig.SWIFT: {
+			files: map[string]string{
+				"src/main.swift": "// import Fake\nlet s = \"import Fake\"\n",
+				"lib/fake.swift": "func fake() {}\n",
+			},
+		},
 	}
-	require.Len(t, fixtures, 14)
+	require.Len(t, fixtures, 16)
 	for language, fixture := range fixtures {
 		t.Run(string(language), func(t *testing.T) {
 			vf := filesys.NewVirtualFs()

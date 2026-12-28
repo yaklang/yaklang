@@ -45,6 +45,7 @@ type languagePlanFixture struct {
 	units           map[string]contractUnitSpec
 	edges           []ssa.UnitRef
 	astReadFiles    []string // source files read during AST-only planning
+	noSourceReads   bool     // frontend plans units without reading source files
 	strictEdgeOrder bool
 }
 
@@ -239,6 +240,31 @@ func languagePlanFixtures() map[ssaconfig.Language]languagePlanFixture {
 			},
 			strictEdgeOrder: true,
 		},
+		ssaconfig.OBJC: {
+			files: map[string]string{
+				"app/main.m": "#import \"../lib/util.h\"\n",
+				"lib/util.h": "int util(void);\n",
+			},
+			units: map[string]contractUnitSpec{
+				"dir:app": {path: "app", files: []string{"app/main.m"}},
+				"dir:lib": {path: "lib", files: []string{"lib/util.h"}},
+			},
+			edges: []ssa.UnitRef{
+				{From: "dir:app", To: "dir:lib", Kind: "include", Raw: "../lib/util.h"},
+			},
+			strictEdgeOrder: true,
+		},
+		ssaconfig.SWIFT: {
+			files: map[string]string{
+				"src/Main.swift": "func main() {}\n",
+				"lib/Util.swift": "func util() {}\n",
+			},
+			units: map[string]contractUnitSpec{
+				"dir:src": {path: "src", files: []string{"src/Main.swift"}},
+				"dir:lib": {path: "lib", files: []string{"lib/Util.swift"}},
+			},
+			noSourceReads: true,
+		},
 		ssaconfig.KOTLIN: {
 			files: map[string]string{
 				"src/app/Main.kt":    "package com.app\nimport com.core.Helper as H\nimport com.util.*\nfun main() {}\n",
@@ -359,7 +385,7 @@ func languagePlanFixtures() map[ssaconfig.Language]languagePlanFixture {
 
 func TestCompileUnitPlanAllLanguagesContract(t *testing.T) {
 	fixtures := languagePlanFixtures()
-	require.Len(t, fixtures, 14)
+	require.Len(t, fixtures, 16)
 	for _, language := range sortedLanguages(LanguageBuilderCreater) {
 		fixture, ok := fixtures[language]
 		require.Truef(t, ok, "missing contract fixture for %v", language)
@@ -392,10 +418,14 @@ func TestCompileUnitPlanAllLanguagesContract(t *testing.T) {
 						"%s must strictly precede %s", expected.To, expected.From)
 				}
 			}
-			for _, file := range files {
-				require.Equalf(t, 1, counting.reads[file], "full plan read count for %s: %v", file, counting.reads)
+			if fixture.noSourceReads {
+				require.Emptyf(t, counting.reads, "full plan read unexpected files: %v", counting.reads)
+			} else {
+				for _, file := range files {
+					require.Equalf(t, 1, counting.reads[file], "full plan read count for %s: %v", file, counting.reads)
+				}
+				require.Len(t, counting.reads, len(files), "full plan read unexpected files: %v", counting.reads)
 			}
-			require.Len(t, counting.reads, len(files), "full plan read unexpected files: %v", counting.reads)
 
 			counting.resetReads()
 			astBuilder := LanguageBuilderCreater[language]()
@@ -482,6 +512,14 @@ func languageCycleFixtures() map[ssaconfig.Language]cycleFixture {
 			},
 			from: "dir:a", to: "dir:b",
 		},
+		ssaconfig.OBJC: {
+			files: map[string]string{
+				"a/a.m": "#import \"../b/b.h\"\n",
+				"a/a.h": "int a(void);\n",
+				"b/b.h": "#import \"../a/a.h\"\n",
+			},
+			from: "dir:a", to: "dir:b",
+		},
 		ssaconfig.KOTLIN: {
 			files: map[string]string{
 				"a/A.kt": "package a\nimport b.B\n",
@@ -532,10 +570,14 @@ func languageCycleFixtures() map[ssaconfig.Language]cycleFixture {
 
 func TestCompileUnitPlanAllLanguagesCycle(t *testing.T) {
 	cycles := languageCycleFixtures()
-	require.Len(t, cycles, 14)
+	require.Len(t, cycles, 15)
 	for _, language := range sortedLanguages(LanguageBuilderCreater) {
 		fixture, ok := cycles[language]
-		require.Truef(t, ok, "missing cycle fixture for %v", language)
+		if !ok {
+			require.Falsef(t, LanguageBuilderCreater[language]().CompileCapabilities().DependencyGraphComplete,
+				"missing cycle fixture for graph-complete %v", language)
+			continue
+		}
 		t.Run(string(language), func(t *testing.T) {
 			vf := filesys.NewVirtualFs()
 			for name, body := range fixture.files {
@@ -572,15 +614,17 @@ func TestCompileUnitPlanBuilderReuseIsolation(t *testing.T) {
 		ssaconfig.PHP:    {"zeta/zeta.php": "<?php function zeta() {}\n"},
 		ssaconfig.CSHARP: {"zeta/Zeta.cs": "namespace Zeta { class Zeta {} }\n"},
 		ssaconfig.C:      {"zeta/zeta.c": "int zeta(void){return 0;}\n"},
+		ssaconfig.OBJC:   {"zeta/zeta.m": "int zeta(void){return 0;}\n"},
 		ssaconfig.CPP:    {"zeta/zeta.cpp": "int zeta(){return 0;}\n"},
 		ssaconfig.KOTLIN: {"zeta/Zeta.kt": "package zeta\n"},
 		ssaconfig.SCALA:  {"zeta/Zeta.scala": "package zeta\nobject Zeta\n"},
 		ssaconfig.RUST:   {"zeta/src/lib.rs": "pub fn zeta() {}\n"},
+		ssaconfig.SWIFT:  {"zeta/Zeta.swift": "func zeta() {}\n"},
 		ssaconfig.LUA:    {"zeta/zeta.lua": "return {}\n"},
 		ssaconfig.BASH:   {"zeta/zeta.sh": "echo zeta\n"},
 		ssaconfig.Yak:    {"zeta/zeta.yak": "x = 1\n"},
 	}
-	require.Len(t, secondFiles, 14)
+	require.Len(t, secondFiles, 16)
 	for _, language := range sortedLanguages(LanguageBuilderCreater) {
 		fixture := fixtures[language]
 		t.Run(string(language), func(t *testing.T) {

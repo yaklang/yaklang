@@ -23,14 +23,12 @@ func TestObjCModuleDependencyGraph(t *testing.T) {
 		require.NoError(t, vf.WriteFile(name, []byte(body), 0o644))
 	}
 	builder := objc2ssa.CreateBuilder()
-	partitioner, ok := builder.(ssa.UnitPartitioner)
-	require.True(t, ok)
+	require.True(t, builder.CompileCapabilities().DependencyGraphComplete)
 	paths := make([]string, 0, len(files))
 	for name := range files {
 		paths = append(paths, name)
 	}
-	units := partitioner.PartitionCompileUnits(vf, paths)
-	edges := partitioner.CompileUnitDependencies(vf, units)
+	units, edges := builder.PlanCompileUnits(vf, paths, ssa.UnitPlanOptions{IncludeDependencies: true})
 	var moduleEdges []ssa.UnitRef
 	for _, edge := range edges {
 		if edge.Kind == "module" {
