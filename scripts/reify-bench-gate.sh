@@ -38,12 +38,43 @@ fi
 
 if [ "$MODE" = "corpus" ] || [ "$MODE" = "all" ]; then
   CORPUS_ROOT="${REIFY_CORPUS_ROOT:-/mnt/data/scan-outputs/reify-compare-20261224-1500}"
-  JOBS="$CORPUS_ROOT/samples/jobs-all.tsv"
+  JOBS="$RUN/jobs-all.tsv"
+  if [ -f "$CORPUS_ROOT/samples/jobs-all.tsv" ]; then
+    cp "$CORPUS_ROOT/samples/jobs-all.tsv" "$JOBS"
+  else
+    MANIFEST="${REIFY_MANIFEST:-/mnt/work/binary/MANIFEST.tsv}"
+    if [ ! -f "$MANIFEST" ]; then
+      echo "corpus jobs file and manifest missing: $JOBS / $MANIFEST" >&2
+      exit 2
+    fi
+    python3 - "$MANIFEST" "$JOBS" <<'PY'
+import csv, sys
+manifest, out = sys.argv[1], sys.argv[2]
+special = {
+    'app-bundles/Chrome': '/mnt/work/binary/app-bundles/Google_Chrome_Google Chrome',
+    'app-bundles/Code': '/mnt/work/binary/app-bundles/Visual_Studio_Code_Code',
+    'app-bundles/idea': '/mnt/work/binary/app-bundles/IntelliJ_IDEA_idea',
+}
+rows = []
+with open(manifest, newline='') as f:
+    for r in csv.DictReader(f, delimiter='\t'):
+        key = r['dir'] + '/' + r['file']
+        if key == 'pe-packed/ACOdyssey.exe':
+            continue
+        path = special.get(key, '/mnt/work/binary/' + key)
+        stem = key.replace('/', '__')
+        rows.append((key, path, stem))
+if len(rows) != 100:
+    raise SystemExit(f'expected 100 corpus jobs, got {len(rows)}')
+with open(out, 'w') as f:
+    for key, path, stem in rows:
+        f.write(f'{key}\t{path}\t{stem}\n')
+PY
+  fi
   OUT="$RUN/corpus-out"
   mkdir -p "$OUT"
-  if [ -f "$JOBS" ]; then
-    python3 - "$RUN/bin/reify" "$JOBS" "$OUT" "$RUN" <<'PY'
-import json, os, signal, statistics, subprocess, sys, time
+  python3 - "$RUN/bin/reify" "$JOBS" "$OUT" "$RUN" <<'PY'
+import json, os, signal, subprocess, sys, time
 from pathlib import Path
 exe, jobs_path, out, run = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4])
 jobs = [l.split('\t') for l in jobs_path.read_text().splitlines() if l.strip()]
@@ -86,8 +117,130 @@ summary = {'jobs': len(rows), 'seconds': round(time.monotonic() - start_all, 2),
 (out / 'SUMMARY.json').write_text(json.dumps(summary, indent=1) + '\n')
 print('SUMMARY', summary, flush=True)
 PY
-  else
-    echo "corpus jobs file missing: $JOBS" >&2
-    exit 2
-  fi
+  # Strict clang syntax gate, parallel over the generated C files.
+  mkdir -p "$RUN/clang-strict"
+  python3 - "$OUT" "$RUN/clang-strict" "$RUN/clang-summary.json" <<'PY'
+import json, os, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+out, logdir, summary_path = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
+files = sorted(out.glob('*.c'))
+flags = ['clang', '-std=c11', '-D_GNU_SOURCE', '-fsyntax-only',
+         '-Wno-deprecated-non-prototype', '-Werror=implicit-function-declaration',
+         '-Werror=implicit-int', '-Werror=int-conversion',
+         '-Werror=incompatible-pointer-types']
+def run(path):
+    lp = logdir / (path.name + '.log')
+    with lp.open('wb') as lf:
+        p = subprocess.run(flags + [str(path)], stdout=lf, stderr=subprocess.STDOUT)
+    return path.name, lp, p.returncode
+t0 = time.time()
+bad = []
+with ThreadPoolExecutor(max_workers=8) as ex:
+    for name, lp, rc in ex.map(run, files):
+        if rc != 0:
+            bad.append((name, rc, str(lp)))
+print(json.dumps({'files': len(files), 'ok': len(files) - len(bad), 'bad': bad,
+                  'seconds': round(time.time() - t0, 2)}, indent=1), flush=True)
+summary_path.write_text(json.dumps({'files': len(files), 'ok': len(files) - len(bad),
+                                    'bad': [b[0] for b in bad],
+                                    'seconds': round(time.time() - t0, 2)}, indent=1) + '\n')
+PY
+  # Code hygiene scorecard + clang warning classes.
+  python3 - "$OUT" "$RUN/clang-strict" "$RUN/hygiene.json" "$RUN/GATE_REPORT.md" "$RUN" <<'PY'
+import collections, json, re, sys
+from pathlib import Path
+out, clangdir, hyg_path, report_path, run = map(Path, sys.argv[1:6])
+MACRO_RE = re.compile(r'\b__reify_[A-Za-z0-9_]*\s*\(')
+NESTED_PTR_RE = re.compile(r'__reify_ptr\s*\(\s*__reify_ptr\s*\(')
+EMPTY_RE = re.compile(r'\bif\s*\([^;{}]*\)\s*\{\s*\}\s*else\s*\{')
+EMPTY_BOTH_RE = re.compile(r'\bif\s*\([^;{}]*\)\s*\{\s*\}\s*else\s*\{\s*\}')
+GOTO_RE = re.compile(r'\bgoto\s+L_')
+WARN_RE = re.compile(r'warning: .*?\[-W([^\]]+)\]')
+def break_dead_count(lines):
+    n = 0
+    for i, line in enumerate(lines):
+        if line.strip() not in ('break;', 'continue;', 'return;'):
+            continue
+        indent = len(line) - len(line.lstrip())
+        j = i + 1
+        while j < len(lines):
+            t = lines[j].strip()
+            if not t:
+                j += 1; continue
+            ind = len(lines[j]) - len(lines[j].lstrip())
+            if ind < indent:
+                break
+            if ind == indent and (t.startswith('}') or t.startswith('case ') or t.startswith('default:')):
+                break
+            if re.match(r'^[A-Za-z_][A-Za-z0-9_]*:\s*$', t):
+                break
+            n += 1; j += 1
+    return n
+stats = collections.Counter()
+for f in sorted(out.glob('*.c')):
+    s = f.read_text(errors='replace')
+    lines = s.splitlines()
+    stats['files'] += 1
+    stats['bytes'] += len(s.encode())
+    stats['lines'] += len(lines)
+    for l in lines:
+        n = len(l)
+        if n > 140: stats['lines_gt_140'] += 1
+        if n > 250: stats['lines_gt_250'] += 1
+        if n > 500: stats['lines_gt_500'] += 1
+    stats['macro_calls'] += len(MACRO_RE.findall(s))
+    stats['nested_ptr'] += len(NESTED_PTR_RE.findall(s))
+    stats['empty_if_else'] += len(EMPTY_RE.findall(s))
+    stats['empty_if_else_both'] += len(EMPTY_BOTH_RE.findall(s))
+    stats['missing_arg'] += s.count('reify_missing_arg_')
+    stats['stack_chk_fail'] += s.count('__stack_chk_fail')
+    stats['mask32'] += s.count('& 0xffffffffULL')
+    stats['break_dead'] += break_dead_count(lines)
+    stats['goto_total'] += len(GOTO_RE.findall(s))
+    if f.name.startswith('pe-x86__'):
+        stats['pe_x86_mask32'] += s.count('& 0xffffffffULL')
+warnings = collections.Counter()
+clang_files = 0
+clang_err_files = 0
+for lp in sorted(clangdir.glob('*.log')):
+    clang_files += 1
+    s = lp.read_text(errors='replace')
+    if re.search(r'^[^:\n]+:\d+:\d+: error:', s, re.M):
+        clang_err_files += 1
+    for m in WARN_RE.finditer(s):
+        warnings[m.group(1)] += 1
+hygiene = dict(stats)
+clang = {'files': clang_files, 'error_files': clang_err_files,
+         'warnings': sum(warnings.values()), 'by_kind': dict(warnings.most_common())}
+data = {'corpus': hygiene, 'clang': clang}
+hyg_path.write_text(json.dumps(data, indent=2) + '\n')
+summary = {}
+sp = out / 'SUMMARY.json'
+if sp.exists():
+    summary = json.loads(sp.read_text())
+rows = []
+rp = out / 'results.jsonl'
+if rp.exists():
+    rows = [json.loads(l) for l in rp.read_text().splitlines() if l.strip()]
+slow = sorted(rows, key=lambda r: r.get('seconds', 0), reverse=True)[:5]
+report = []
+report.append(f'# Reify Benchmark Gate Report ({run.name})\n')
+report.append('## Corpus\n')
+report.append(f'- jobs: {summary.get("jobs", 0)}, ok: {summary.get("ok", 0)}, failed: {summary.get("failed", 0)}, timeouts: {summary.get("timeouts", 0)}')
+report.append(f'- wall seconds: {summary.get("seconds", 0)}, max RSS MiB: {summary.get("max_rss_mib", 0)}')
+report.append('- slowest: ' + ', '.join(f'{r["key"]}={r["seconds"]}s/{r["rss_mib"]}MiB' for r in slow))
+report.append('\n## Clang strict\n')
+report.append(f'- files: {clang["files"]}, error files: {clang["error_files"]}, warnings: {clang["warnings"]}')
+for k, v in warnings.most_common(15):
+    report.append(f'  - {k}: {v}')
+report.append('\n## Code hygiene\n')
+for k in ('bytes', 'lines', 'lines_gt_140', 'lines_gt_250', 'lines_gt_500', 'macro_calls', 'nested_ptr',
+          'empty_if_else', 'empty_if_else_both', 'missing_arg', 'stack_chk_fail', 'mask32', 'pe_x86_mask32', 'break_dead', 'goto_total'):
+    report.append(f'- {k}: {stats.get(k, 0)}')
+report.append('\n## R-Z / R-G\n')
+report.append('- status: unverified (ground-truth comparison artifacts are missing locally).')
+report_path.write_text('\n'.join(report) + '\n')
+print(json.dumps(data, indent=2))
+PY
 fi

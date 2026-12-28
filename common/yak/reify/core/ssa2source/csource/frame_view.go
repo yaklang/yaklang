@@ -20,9 +20,14 @@ type frameView struct {
 
 var frameViews = [...]frameView{
 	{"bytes", "uint8_t", 1},
+	{"i8", "int8_t", 1},
+	{"ch", "char", 1},
 	{"u16", "uint16_t", 2},
+	{"i16", "int16_t", 2},
 	{"u32", "uint32_t", 4},
+	{"i32", "int32_t", 4},
 	{"u64", "uint64_t", 8},
+	{"i64", "int64_t", 8},
 	{"ptr", "void *", 8},
 }
 
@@ -32,23 +37,29 @@ func (e *ssaEmitter) frameElement(info addressInfo, t *CType) (string, bool) {
 	if info.base != "frame" || info.local != nil || info.isAbsolute || info.index != "" || t == nil || t.Alias != "" || e.frameStorage == "" {
 		return "", false
 	}
-	if e.frame.FPSet && e.frame.FP != 0 {
-		return "", false
-	}
 	offset := e.frameSize + info.disp
 	width := t.SizeBytes()
 	if width <= 0 || offset < 0 || info.disp > -width || offset%width != 0 {
 		return "", false
 	}
 	if t.Kind == TypePointer {
-		if !isVoidPointerCType(t) || e.p == nil || e.p.pointerSize != width {
+		if e.p == nil || e.p.pointerSize != width {
 			return "", false
 		}
-	} else if t.Kind != TypeUInt || t.Bits != width*8 {
+		for i, view := range frameViews {
+			if view.width == width && view.declaration == "void *" {
+				e.frameAccesses[i] = true
+				return fmt.Sprintf("%s.%s[%d]", e.frameStorage, view.field, offset/width), true
+			}
+		}
 		return "", false
 	}
+	if (t.Kind != TypeUInt && t.Kind != TypeInt && t.Kind != TypeChar) || t.Bits != width*8 {
+		return "", false
+	}
+	name := CTypeName(t)
 	for i, view := range frameViews {
-		if view.width == width && view.declaration == CTypeName(t) {
+		if view.width == width && view.declaration == name {
 			e.frameAccesses[i] = true
 			return fmt.Sprintf("%s.%s[%d]", e.frameStorage, view.field, offset/width), true
 		}

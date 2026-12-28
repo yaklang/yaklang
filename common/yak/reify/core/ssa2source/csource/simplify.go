@@ -230,7 +230,40 @@ func matchingParen(text string, open int) int {
 	}
 	depth := 0
 	for i := open; i < len(text); i++ {
-		switch text[i] {
+		c := text[i]
+		if c == '/' && i+1 < len(text) && text[i+1] == '/' {
+			i += 2
+			for i < len(text) && text[i] != '\n' {
+				i++
+			}
+			continue
+		}
+		if c == '/' && i+1 < len(text) && text[i+1] == '*' {
+			i += 2
+			for i+1 < len(text) && !(text[i] == '*' && text[i+1] == '/') {
+				i++
+			}
+			if i+1 < len(text) {
+				i++
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			quote := c
+			i++
+			for i < len(text) {
+				if text[i] == '\\' {
+					i += 2
+					continue
+				}
+				if text[i] == quote {
+					break
+				}
+				i++
+			}
+			continue
+		}
+		switch c {
 		case '(':
 			depth++
 		case ')':

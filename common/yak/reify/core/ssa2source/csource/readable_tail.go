@@ -44,12 +44,13 @@ func collectReadableTailBlockEdits(e *ssaEmitter, text string) []textEdit {
 		return nil
 	}
 	var edits []textEdit
+	var lineBuf []tailCloneRec
 	for _, sp := range topLevelBraceSpans(masked) {
 		body := text[sp.start:sp.end]
 		if !strings.Contains(body, "goto L_") {
 			continue
 		}
-		local := tailCompoundGotoEditsMasked(body, masked[sp.start:sp.end], 256, 16384, 500000)
+		local := tailCompoundGotoEditsMaskedInto(body, masked[sp.start:sp.end], 256, 16384, 500000, &lineBuf)
 		if len(local) == 0 {
 			continue
 		}

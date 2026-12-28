@@ -24,6 +24,12 @@ func (c *converter) argumentInputs(fn core.Function) map[core.BlockID][]argument
 	for i, name := range names {
 		index[c.registerView(name, 0).canonical] = i
 	}
+	returnIndex := -1
+	if ret := c.returnRegister(); ret != "" {
+		if i, ok := index[c.registerView(ret, 0).canonical]; ok {
+			returnIndex = i
+		}
+	}
 	type transfer struct {
 		local  []argumentState
 		succs  []core.BlockID
@@ -42,6 +48,12 @@ func (c *converter) argumentInputs(fn core.Function) map[core.BlockID][]argument
 			case core.OpCall:
 				for i := range g.local {
 					g.local[i] = argumentClobbered
+				}
+				// Targets such as AArch64 and ARM return in the first argument
+				// register. The return value is a real prepared argument for a
+				// following call even when no explicit move is emitted.
+				if returnIndex >= 0 {
+					g.local[returnIndex] = argumentWritten
 				}
 			case core.OpReadRegister, core.OpWriteRegister:
 				if len(ins.Operands) == 0 || ins.Kind == core.OpWriteRegister && len(ins.Operands) < 2 {

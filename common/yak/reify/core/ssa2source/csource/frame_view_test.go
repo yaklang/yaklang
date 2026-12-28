@@ -24,7 +24,8 @@ func TestFrameElementBounds(t *testing.T) {
 		{0, "", unsignedType(1), ""},
 		{-65, "", unsignedType(1), ""},
 		{-8, "i", unsignedType(8), ""},
-		{-8, "", signedType(8), ""},
+		{-8, "", signedType(8), "stack.i64[7]"},
+		{-8, "", &CType{Kind: TypePointer, Elem: &CType{Kind: TypeStruct}}, "stack.ptr[7]"},
 	} {
 		info := addressInfo{base: "frame", disp: tc.disp, index: tc.index}
 		if got, ok := e.frameElement(info, tc.typ); got != tc.want || ok != (tc.want != "") {

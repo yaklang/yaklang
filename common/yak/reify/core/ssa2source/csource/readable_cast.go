@@ -145,13 +145,7 @@ func lookupRenderedDecl(scopes []renderedDeclScope, pos int, name string, fallba
 		break
 	}
 	if decl := fallback[name]; decl != nil {
-		info := renderedDeclInfo{
-			pointer: decl.Kind == TypePointer || decl.Kind == TypeArray,
-			integer: decl.Kind == TypeInt || decl.Kind == TypeUInt,
-			bits:    decl.Bits,
-			signed:  decl.Signed,
-		}
-		return info, true
+		return ctypeRenderedInfo(decl), true
 	}
 	return renderedDeclInfo{}, false
 }

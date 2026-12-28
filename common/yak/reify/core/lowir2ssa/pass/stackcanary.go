@@ -248,6 +248,14 @@ func (s *canaryState) scanGlobal() bool {
 			}
 			return fmt.Sprintf("const:0x%x", addr)
 		}
+		// Mach-O reaches the guard through a GOT slot: the guard load's
+		// address is itself loaded from a constant GOT address. Group by the
+		// slot address so prologue and epilogue scratch registers can differ.
+		if def, ok := s.defs[s.resolve(ptr)]; ok && def.Kind == core.OpLoad && len(def.Operands) > 0 && def.Operands[0].Kind == core.OperandValue {
+			if slot, ok := s.constAddress(def.Operands[0].Value); ok && slot != 0 {
+				return fmt.Sprintf("gotload:0x%x", slot)
+			}
+		}
 		if symKey := s.symbolicGlobalKey(ptr, singleBlock0Slots); symKey != "" {
 			return "sym:" + symKey
 		}

@@ -2108,7 +2108,7 @@ func (e *emitter) call(instruction core.Instruction) {
 			value := e.valueInfo(instruction.Operands[0].Value)
 			fmt.Fprintf(&e.out, "    %s = ((uint64_t (*)(void))(uintptr_t)(%s))();\n", e.returnText(), value.Text)
 			e.clearCallerRegisters()
-			e.callResult(instruction, &CType{Kind: TypeUInt, Bits: 64, Size: 8})
+			e.callResult(instruction, cTypeU64)
 			return
 		}
 	}

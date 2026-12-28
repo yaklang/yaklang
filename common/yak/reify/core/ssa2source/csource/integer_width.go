@@ -77,13 +77,25 @@ func (e *ssaEmitter) combinedMask(v, mask ssa.Value, depth int) (string, bool) {
 		}
 		v, n = lhs, n&m
 	}
-	if first == v {
+	if first == v && !e.readableC {
 		return "", false
 	}
 	if n != 0 {
 		v = e.lowBitsSource(v, int64(bits.Len64(uint64(n))))
 	}
 	text := e.integerOperandText(v, e.expressionAt(v, depth+1))
+	if e.readableC {
+		switch n {
+		case 0xffffffff:
+			return fmt.Sprintf("((uint32_t)(%s))", text), true
+		case 0xffff:
+			return fmt.Sprintf("((uint16_t)(%s))", text), true
+		case 0xff:
+			return fmt.Sprintf("((uint8_t)(%s))", text), true
+		case 0:
+			return "0", true
+		}
+	}
 	return fmt.Sprintf("(%s & 0x%xULL)", text, n), true
 }
 
@@ -229,6 +241,15 @@ func (e *ssaEmitter) zeroExtendedText(value ssa.Value, text string) (string, boo
 		// Only a fitting, explicitly unsigned word can skip both casts.
 		return inner, uint64(n) <= mask && strings.HasSuffix(inner, "ULL")
 	}
+	if e.readableC && t.Bits < 64 {
+		cast := "uint32_t"
+		if t.Bits == 8 {
+			cast = "uint8_t"
+		} else if t.Bits == 16 {
+			cast = "uint16_t"
+		}
+		return fmt.Sprintf("((uint64_t)(%s)(%s))", cast, inner), true
+	}
 	return fmt.Sprintf("(%s & 0x%xULL)", inner, mask), true
 }
 
@@ -251,14 +272,20 @@ func (e *ssaEmitter) onlyLowBitsRead(id, width int64) bool {
 			user, _ := e.fn.GetInstructionById(use.at)
 			switch u := user.(type) {
 			case *ssa.BinOp:
-				if u.Op != ssa.OpAnd || u.X != current {
-					return false
+				if u.Op == ssa.OpAnd && u.X == current {
+					mask, _ := u.GetValueById(u.Y)
+					if n := maskWidth(mask); n != 0 && n <= width {
+						goto userOK
+					}
 				}
-				mask, _ := u.GetValueById(u.Y)
-				if n := maskWidth(mask); n == 0 || n > width {
-					return false
+				if u.Op == ssa.OpAnd || u.Op == ssa.OpOr || u.Op == ssa.OpXor ||
+					u.Op == ssa.OpAdd || u.Op == ssa.OpSub || u.Op == ssa.OpMul || u.Op == ssa.OpShl {
+					ut := e.cType(u.GetType())
+					if ut != nil && ut.Kind == TypeUInt && ut.Bits > 0 && ut.Bits <= width {
+						goto userOK
+					}
 				}
-				continue
+				return false
 			case *ssa.TypeCast:
 				typ := e.cType(u.GetType())
 				if integerCType(typ) && typ.Bits <= width {
@@ -271,6 +298,7 @@ func (e *ssaEmitter) onlyLowBitsRead(id, width int64) bool {
 			default:
 				return false
 			}
+		userOK:
 			queue = append(queue, use.at)
 		}
 	}
@@ -292,6 +320,9 @@ func (e *ssaEmitter) wrapWidth(op *ssa.BinOp) int64 {
 	}
 	typ := e.cType(op.GetType())
 	if typ.Kind != TypeUInt || typ.Bits < 8 || typ.Bits >= 64 || e.onlyLowBitsRead(op.GetId(), typ.Bits) {
+		return 0
+	}
+	if e.wrapParent == uint16(typ.Bits) {
 		return 0
 	}
 	return typ.Bits
