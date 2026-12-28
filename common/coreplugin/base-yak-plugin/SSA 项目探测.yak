@@ -4,7 +4,7 @@ yakit.AutoInitYakit()
 // langExts / langMarkers / langManifests 即可，扩展名映射、标记/清单计分都会自动
 // 跟进，无需再分散修改多处。CLI 的语言选项仍保持手写，与注册表独立。
 // 共享信号（如 .h、CMakeLists.txt）同时登记给多种语言，避免算法偏向其中一种。
-langOrder = ["java", "php", "go", "python", "js", "ts", "yak", "c", "cpp", "objective-c", "swift", "csharp", "lua", "rust", "kotlin", "scala"]
+langOrder = ["java", "php", "go", "python", "js", "ts", "yak", "c", "cpp", "objective-c", "swift", "csharp", "lua", "rust", "kotlin", "scala", "perl", "erlang", "ruby", "r", "fortran"]
 
 // 源码扩展名 -> 语言（一个语言可对应多个扩展名；同一扩展名也可对应多个语言）
 langExts = {
@@ -24,6 +24,11 @@ langExts = {
     "rust":   ["rs"],
     "kotlin": ["kt", "kts"],
     "scala":  ["scala", "sc"],
+    "perl":   ["pl", "pm", "t", "cgi", "pod"],
+    "erlang": ["erl", "hrl", "escript"],
+    "ruby":   ["rb", "rake", "gemspec", "ru", "erb"],
+    "r":      ["r"],
+    "fortran": ["f", "for", "f77", "f90", "f95", "f03", "f08", "fpp"],
 }
 
 // 通用标记文件（小写文件名）-> 语言；命中累计 markerWeight（弱信号）
@@ -46,6 +51,11 @@ langMarkers = {
     "rust":   ["rust-toolchain", "rust-toolchain.toml"],
     "kotlin": [],
     "scala":  [".scalafmt.conf"],
+    "perl":   ["cpanfile", "makefile.pl", "dist.ini"],
+    "erlang": ["rebar.config"],
+    "ruby":   ["gemfile", "rakefile", "config.ru"],
+    "r":      ["description", ".rproj"],
+    "fortran": ["cmakelists.txt", "fpm.toml"],
 }
 
 // 高权重构建/依赖清单（小写文件名）-> 语言；命中累计 manifestWeight（强信号）
@@ -66,6 +76,11 @@ langManifests = {
     "rust":   ["cargo.toml"],
     "kotlin": [],
     "scala":  ["build.sbt"],
+    "perl":   ["cpanfile", "cpanfile.snapshot"],
+    "erlang": ["rebar.config", "rebar.lock"],
+    "ruby":   ["gemfile", "gemfile.lock"],
+    "r":      ["description", "renv.lock"],
+    "fortran": ["fpm.toml"],
 }
 
 // 扩展名 -> 语言列表，由 langExts 反向构建
@@ -145,6 +160,11 @@ languages = cli.StringSlice(
     cli.setSelectOption("Rust", "rust"),
     cli.setSelectOption("Kotlin", "kotlin"),
     cli.setSelectOption("Scala", "scala"),
+    cli.setSelectOption("Perl", "perl"),
+    cli.setSelectOption("Erlang", "erlang"),
+    cli.setSelectOption("Ruby", "ruby"),
+    cli.setSelectOption("R", "r"),
+    cli.setSelectOption("Fortran", "fortran"),
 )
 
 compile_immediately := cli.Bool(
