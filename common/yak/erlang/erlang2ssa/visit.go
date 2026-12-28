@@ -75,49 +75,42 @@ func (v *erlangVisitor) between(a, b *antlr4ast.Node) string {
 	return strings.TrimSpace(string(v.src[start:end]))
 }
 
+type signature struct {
+	name  string
+	arity int
+}
+
 func (v *erlangVisitor) visitRoot() {
-	type funcDecl struct {
-		clause *antlr4ast.Node
-		fn     *ssa.Function
-		name   string
+	// One function_ contains all clauses for a name/arity pair. Reopening a
+	// function after Finish would emit the next clause into a returned block.
+	v.functions = make(map[signature]*ssa.Function)
+	type declaration struct {
+		fn   *ssa.Function
+		node *antlr4ast.Node
 	}
-	var decls []funcDecl
-	seen := map[string]*ssa.Function{}
-	var clauses []*antlr4ast.Node
-	var collect func(*antlr4ast.Node)
-	collect = func(n *antlr4ast.Node) {
-		if n == nil {
-			return
+	var declarations []declaration
+	for _, form := range antlr4ast.NamedChildren(v.ast.Root) {
+		decl := childOfType(form, "function_")
+		if decl == nil {
+			continue
 		}
-		if n.Type(nil) == "function_clause" {
-			clauses = append(clauses, n)
-			return
-		}
-		for _, c := range antlr4ast.NamedChildren(n) {
-			collect(c)
-		}
+		key := v.signature(decl)
+		antlr4ast.WithRange(v.FunctionBuilder, decl, func() {
+			fn := v.NewFunc(key.name)
+			declarations = append(declarations, declaration{fn, decl})
+			v.functions[key] = fn
+			v.AssignVariable(v.CreateVariable(key.name), fn)
+			v.GetProgram().SetExportValue(key.name, fn)
+		})
 	}
-	collect(v.ast.Root)
-	for _, clause := range clauses {
-		name := ""
-		if nm := childOfType(clause, "tok_atom"); nm != nil {
-			name = v.atomName(nm)
-		}
-		if name == "" {
-			name = "anonymous"
-		}
-		fn, ok := seen[name]
-		if !ok {
-			fn = v.NewFunc(name)
-			seen[name] = fn
-			v.AssignVariable(v.CreateVariable(name), fn)
-			v.GetProgram().SetExportValue(name, fn)
-		}
-		decls = append(decls, funcDecl{clause: clause, fn: fn, name: name})
+	for _, decl := range declarations {
+		v.fillFunction(decl.fn, decl.node)
 	}
-	for _, d := range decls {
-		v.fillFunction(d.fn, d.clause)
-	}
+}
+
+func (v *erlangVisitor) signature(decl *antlr4ast.Node) signature {
+	first := decl.Child(0)
+	return signature{v.atomName(childOfType(first, "tok_atom")), len(v.patternList(childOfType(first, "clause_args")))}
 }
 
 func (v *erlangVisitor) patternList(n *antlr4ast.Node) []*antlr4ast.Node {
@@ -160,31 +153,77 @@ func (v *erlangVisitor) clauseBodyExprs(body *antlr4ast.Node) []*antlr4ast.Node 
 	return []*antlr4ast.Node{body}
 }
 
-func (v *erlangVisitor) fillFunction(fn *ssa.Function, clause *antlr4ast.Node) {
-	if fn == nil || clause == nil {
-		return
-	}
-	prev := v.FunctionBuilder
+func (v *erlangVisitor) fillFunction(fn *ssa.Function, decl *antlr4ast.Node) {
 	v.FunctionBuilder = v.PushFunction(fn)
-	if args := childOfType(clause, "clause_args"); args != nil {
-		for _, p := range v.patternList(args) {
-			leaf := unwrapErlang(p)
-			if leaf != nil && leaf.Type(nil) == "tok_var" {
-				v.NewParam(v.text(leaf))
+	defer func() { v.FunctionBuilder = v.PopFunction() }()
+	clauses := antlr4ast.NamedChildren(decl)
+	var params []ssa.Value
+	for i, p := range v.patternList(childOfType(clauses[0], "clause_args")) {
+		name := fmt.Sprintf("$arg%d", i)
+		if leaf := unwrapErlang(p); len(clauses) == 1 && leaf.Type(nil) == "tok_var" && v.text(leaf) != "_" {
+			name = v.text(leaf)
+		}
+		params = append(params, v.NewParam(name))
+	}
+	if len(clauses) == 1 {
+		v.emitClause(clauses[0], params)
+	} else {
+		branches := v.CreateIfBuilder()
+		for i, clause := range clauses {
+			body := func() { v.emitClause(clause, params) }
+			if i == len(clauses)-1 {
+				branches.SetElse(body)
 			} else {
-				v.NewParam("arg")
+				branches.SetCondition(func() ssa.Value { return v.matchClause(clause, params) }, body)
 			}
 		}
+		branches.Build()
 	}
-	body := childOfType(clause, "clause_body")
-	var last ssa.Value = v.EmitConstInstNil()
-	for _, expr := range v.clauseBodyExprs(body) {
-		last = v.eval(expr)
-	}
-	v.EmitReturn([]ssa.Value{v.nilValue(last)})
 	v.Finish()
-	v.FunctionBuilder = v.PopFunction()
-	v.FunctionBuilder = prev
+}
+
+func (v *erlangVisitor) matchClause(clause *antlr4ast.Node, params []ssa.Value) ssa.Value {
+	var condition ssa.Value
+	and := func(test ssa.Value) {
+		if condition == nil {
+			condition = test
+		} else {
+			condition = v.EmitBinOp(ssa.OpLogicAnd, condition, test)
+		}
+	}
+	for i, p := range v.patternList(childOfType(clause, "clause_args")) {
+		if i >= len(params) {
+			return v.EmitConstInst(false)
+		}
+		leaf := unwrapErlang(p)
+		if leaf.Type(nil) == "tok_var" {
+			v.assignPattern(leaf, params[i])
+		} else {
+			and(v.EmitBinOp(ssa.OpEq, params[i], v.eval(leaf)))
+		}
+	}
+	if guard := childOfType(childOfType(clause, "clause_guard"), "guard_"); guard != nil {
+		and(v.guardValue(guard))
+	}
+	if condition == nil {
+		return v.EmitConstInst(true)
+	}
+	return condition
+}
+
+func (v *erlangVisitor) emitClause(clause *antlr4ast.Node, params []ssa.Value) {
+	antlr4ast.WithRange(v.FunctionBuilder, clause, func() {
+		for i, p := range v.patternList(childOfType(clause, "clause_args")) {
+			if i < len(params) && v.text(p) != params[i].GetName() {
+				v.assignPattern(p, params[i])
+			}
+		}
+		var last ssa.Value
+		for _, expr := range v.clauseBodyExprs(childOfType(clause, "clause_body")) {
+			last = v.eval(expr)
+		}
+		v.EmitReturn([]ssa.Value{v.nilValue(last)})
+	})
 }
 
 func (v *erlangVisitor) atomName(n *antlr4ast.Node) string {
@@ -203,9 +242,10 @@ func (v *erlangVisitor) atomName(n *antlr4ast.Node) string {
 }
 
 func (v *erlangVisitor) eval(n *antlr4ast.Node) ssa.Value {
-	if n == nil || v.IsStop() {
+	if n == nil || v.IsStop() || v.IsBlockFinish() {
 		return v.EmitConstInstNil()
 	}
+	n = unwrapErlang(n)
 	var val ssa.Value
 	antlr4ast.WithRange(v.FunctionBuilder, n, func() { val = v.evalInner(n) })
 	return v.nilValue(val)
@@ -553,6 +593,11 @@ func (v *erlangVisitor) evalCall(n *antlr4ast.Node) ssa.Value {
 	if name == "" && fn != nil {
 		name = v.text(fn)
 	}
+	if fn.Type(nil) == "tok_atom" {
+		if local := v.functions[signature{name, len(args)}]; local != nil {
+			return v.EmitCall(v.NewCall(local, args))
+		}
+	}
 	if name == "println" || name == "print" {
 		var last ssa.Value
 		for _, arg := range args {
@@ -588,6 +633,17 @@ func (v *erlangVisitor) emitIoFormat(args []ssa.Value) ssa.Value {
 	return antlr4ast.Call(v.FunctionBuilder, "println", []ssa.Value{args[0]})
 }
 
+// Destructuring a formal tests one alternative, not a requirement on every
+// caller. A ParameterMember would incorrectly require the tuple/list shape
+// even when the caller passes a scalar and matches a different clause.
+func (v *erlangVisitor) patternElement(val ssa.Value, idx int64, accessor string) ssa.Value {
+	key := v.EmitConstInst(idx)
+	if val.IsParameter() {
+		return antlr4ast.Call(v.FunctionBuilder, accessor, []ssa.Value{key, val})
+	}
+	return v.ReadMemberCallValue(val, key)
+}
+
 func (v *erlangVisitor) assignPattern(pattern *antlr4ast.Node, val ssa.Value) {
 	if pattern == nil {
 		return
@@ -613,15 +669,13 @@ func (v *erlangVisitor) assignPattern(pattern *antlr4ast.Node, val ssa.Value) {
 			}
 		}
 		for _, e := range elems {
-			cur := v.ReadMemberCallValue(v.nilValue(val), v.EmitConstInst(idx))
-			v.assignPattern(e, cur)
+			v.assignPattern(e, v.patternElement(v.nilValue(val), idx, "erlang:element"))
 			idx++
 		}
 	case "list_":
 		idx := int64(1)
 		for _, e := range v.listElements(p) {
-			cur := v.ReadMemberCallValue(v.nilValue(val), v.EmitConstInst(idx))
-			v.assignPattern(e, cur)
+			v.assignPattern(e, v.patternElement(v.nilValue(val), idx, "lists:nth"))
 			idx++
 		}
 	}

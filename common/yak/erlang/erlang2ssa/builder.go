@@ -56,7 +56,8 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder
 
 type erlangVisitor struct {
 	*ssa.FunctionBuilder
-	ast  *antlr4ast.AST
-	lang *antlr4ast.Language
-	src  []byte
+	ast       *antlr4ast.AST
+	lang      *antlr4ast.Language
+	src       []byte
+	functions map[signature]*ssa.Function
 }
