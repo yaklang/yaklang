@@ -1,9 +1,11 @@
 package coordinator
 
 import (
+	"testing"
+
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
-	"testing"
+	"github.com/yaklang/yaklang/common/ai/aid/aireact/reactloops"
 )
 
 func TestCoordinatorClarificationPhasePolicy(t *testing.T) {
@@ -35,13 +37,26 @@ func TestWorkerClarificationPolicySurvivesGlobalHotpatch(t *testing.T) {
 func TestCoordinatorClarificationInstructionsFollowAvailability(t *testing.T) {
 	for _, approved := range []bool{false, true} {
 		f := newActionFixture(t, approved, aicommon.WithClientUI(`{"protocol":"memfit.ui/1","questions":true}`), aicommon.WithAllowPlanUserInteract(true))
+		require.True(t, f.loop.HasClarificationControlAction())
 		require.Contains(t, f.loop.GetPersistentInstruction(), "ask_for_clarification_async")
+		require.Contains(t, f.loop.GetPersistentInstruction(), reactloops.ClarificationManageAction)
 		require.NoError(t, aicommon.WithAllowRequireForUserInteract(false)(f.cfg))
+		require.False(t, f.loop.HasClarificationControlAction())
 		require.NotContains(t, f.loop.GetPersistentInstruction(), "ask_for_clarification")
+		require.NotContains(t, f.loop.GetPersistentInstruction(), reactloops.ClarificationManageAction)
 		require.NoError(t, aicommon.WithAllowRequireForUserInteract(true)(f.cfg))
 		if !approved {
 			require.NoError(t, aicommon.WithAllowPlanUserInteract(false)(f.cfg))
 			require.NotContains(t, f.loop.GetPersistentInstruction(), "ask_for_clarification")
 		}
 	}
+}
+
+func TestHasClarificationControlActionRespectsActionFilter(t *testing.T) {
+	f := newActionFixture(t, false, aicommon.WithClientUI(`{"protocol":"memfit.ui/1","questions":true}`), aicommon.WithAllowPlanUserInteract(true))
+	require.True(t, f.loop.HasClarificationControlAction())
+	reactloops.WithActionFilter(func(a *reactloops.LoopAction) bool {
+		return a.ActionType != reactloops.ClarificationManageAction
+	})(f.loop)
+	require.False(t, f.loop.HasClarificationControlAction())
 }

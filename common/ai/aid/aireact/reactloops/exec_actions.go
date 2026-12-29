@@ -322,7 +322,7 @@ func (r *ReActLoop) execOneCall(
 		ActionParams: cloneActionParams(action.GetParams()), IterationIndex: iteration,
 		ToolNames: toolNames, ToolCallCount: len(toolNames),
 		hasCausalBaseline: true,
-		clarificationRev:  r.modelSeenClarificationRev,
+		clarificationRev:  r.effectiveSeenClarificationRevision(),
 		subAgentRev:       r.subAgentModelSeen,
 	}
 	if len(toolNames) > 0 {
@@ -471,19 +471,19 @@ func (r *ReActLoop) execOneCall(
 			emitLoopActionEvent(eventSink, call, "failed", opErr.Error())
 			return result
 		}
-		if reason := r.admitLoopExit(op); reason != "" {
-			op.Feedback(reason)
-			op.Continue()
-			emitLoopActionEvent(eventSink, call, "rejected", reason)
-			result.skipPostIteration = true
-			return result
-		}
 		if goalAcceptanceWorkAction && !op.userRequestedExit {
 			// Goal acceptance has exactly one terminator: finish. A work action
 			// completing with Exit still means "continue and return to normal
 			// mode" during the review turn.
 			r.discardGoalAcceptanceReviewForWork()
 		} else {
+			if reason := r.admitLoopExit(op); reason != "" {
+				op.Feedback(reason)
+				op.Continue()
+				emitLoopActionEvent(eventSink, call, "rejected", reason)
+				result.skipPostIteration = true
+				return result
+			}
 			if handler.ActionType != loopAction_Finish.ActionType && handler.ActionType != nativeAdjustTodolistActionName {
 				r.recordCurrentTodoIteration(task)
 			}
