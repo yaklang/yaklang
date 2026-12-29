@@ -51,7 +51,12 @@ end program main
 	})
 	t.Run("multi file project", func(t *testing.T) {
 		vf := filesys.NewVirtualFs()
-		vf.AddFile("main.f90", "program main\ninteger :: x\nx = 42\nprint *, x\nend program main\n")
-		ssatest.CheckSyntaxFlowWithFS(t, vf, `println(* #-> * as $source)`, map[string][]string{"source": {"42"}}, true, ssaapi.WithLanguage(ssaconfig.FORTRAN))
+		vf.AddFile("display.f90", `subroutine emit(unused, value)
+  integer, intent(in) :: unused, value
+  print *, value
+end subroutine emit
+`)
+		vf.AddFile("main.f90", "program main\n  call EMIT(7, 42)\nend program main\n")
+		ssatest.CheckSyntaxFlowWithFS(t, vf, `println(* #-> * as $source)`, map[string][]string{"source": {"42"}}, false, ssaapi.WithLanguage(ssaconfig.FORTRAN), ssaapi.WithStrictMode(true))
 	})
 }

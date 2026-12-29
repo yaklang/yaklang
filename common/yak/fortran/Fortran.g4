@@ -86,13 +86,14 @@ statement
     | IMPLICIT (~NL)* #implicit_statement
     | (INTEGER | REAL | LOGICAL | CHARACTER | DOUBLE) '::'? init_decl_item (',' init_decl_item)* #initialized_declaration_statement
     | (INTEGER | REAL | LOGICAL | CHARACTER | DOUBLE | TYPE | CLASS | PROCEDURE) (~NL)* #variable_declaration
+    // Prefer a clause or block terminator over the other_statement fallback.
     | IF '(' condition=expression ')' THEN NL
-      (NL | statement NL)*
+      (NL | statement NL)*?
       elseif_clause*
       else_clause?
       end_if_statement #if_statement
     | IF '(' condition=expression ')' statement #if_statement
-    | do_statement NL (NL | statement NL)* end_do_loop_statement #do_loop
+    | do_statement NL (NL | statement NL)*? end_do_loop_statement #do_loop
     | END (TYPE | ID) ~NL* #other_statement
     | ~(END | ENDPROGRAM | ENDMODULE | ENDSUBROUTINE | ENDFUNCTION | NL) ~NL* #other_statement
     ;
@@ -121,12 +122,12 @@ end_do_loop_statement
 
 elseif_clause
     : (ELSEIF | ELSE IF) '(' condition=expression ')' THEN NL
-      (NL | statement NL)*
+      (NL | statement NL)*?
     ;
 
 else_clause
     : ELSE NL
-      (NL | statement NL)*
+      (NL | statement NL)*?
     ;
 
 end_if_statement

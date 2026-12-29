@@ -170,15 +170,38 @@ func (v *rubyVisitor) isRubyMemberTarget(obj ssa.Value) bool {
 	if obj == nil {
 		return false
 	}
-	if _, ok := ssa.ToMake(obj); ok {
-		return true
-	}
 	if typ := obj.GetType(); typ != nil {
 		if bp, ok := ssa.ToBluePrintType(typ); ok && bp != nil {
 			return true
 		}
 	}
-	return false
+	_, ok := ssa.ToMake(obj)
+	return ok
+}
+
+// Ruby calls [] on every dynamic object. Only use the member call path when
+// the receiver has a definite member/index layout for this key; otherwise
+// record a runtime call instead of emitting an ObjectError in strict mode.
+func (v *rubyVisitor) canUseRubyMember(obj, key ssa.Value) bool {
+	if obj == nil || key == nil || !v.isRubyMemberTarget(obj) {
+		return false
+	}
+	typ := obj.GetType()
+	if _, ok := ssa.ToBluePrintType(typ); ok {
+		return true
+	}
+	if _, ok := ssa.ToMake(obj); !ok {
+		return false
+	}
+	switch typ.GetTypeKind() {
+	case ssa.SliceTypeKind:
+		return ssa.TypeCompare(ssa.CreateNumberType(), key.GetType())
+	case ssa.MapTypeKind:
+		if objectType, ok := ssa.ToObjectType(typ); ok && objectType.KeyTyp != nil {
+			return ssa.TypeCompare(objectType.KeyTyp, key.GetType())
+		}
+	}
+	return true
 }
 
 func (v *rubyVisitor) ensureRubyBlueprintMember(obj, key ssa.Value) {
@@ -206,7 +229,7 @@ func (v *rubyVisitor) readRubyMember(obj, key ssa.Value) ssa.Value {
 	if obj == nil {
 		return v.EmitConstInstNil()
 	}
-	if v.isRubyMemberTarget(obj) {
+	if v.canUseRubyMember(obj, key) {
 		v.ensureRubyBlueprintMember(obj, key)
 		return v.nilValue(v.ReadMemberCallValue(obj, key))
 	}
@@ -217,7 +240,7 @@ func (v *rubyVisitor) writeRubyMember(obj, key, val ssa.Value) {
 	if obj == nil || key == nil {
 		return
 	}
-	if v.isRubyMemberTarget(obj) {
+	if v.canUseRubyMember(obj, key) {
 		v.ensureRubyBlueprintMember(obj, key)
 		if variable := v.CreateMemberCallVariable(obj, key); variable != nil {
 			v.AssignVariable(variable, v.nilValue(val))

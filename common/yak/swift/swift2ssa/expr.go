@@ -623,6 +623,7 @@ func (b *swiftBuilder) evalPostfixExpression(p *swiftparser.PostfixExpressionCon
 	if p == nil {
 		return postfixState{value: b.EmitConstInstNil()}
 	}
+	defer b.withRange(p)()
 	return b.evalPostfixParts(p.PrimaryExpression(), p.AllPostfixSuffix())
 }
 

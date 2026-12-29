@@ -44,7 +44,22 @@ main() ->
 	})
 	t.Run("multi file project", func(t *testing.T) {
 		vf := filesys.NewVirtualFs()
-		vf.AddFile("main.erl", "-module(main).\nmain() ->\n  X = 42,\n  println(X),\n  ok.\n")
-		ssatest.CheckSyntaxFlowWithFS(t, vf, `println(* #-> * as $source)`, map[string][]string{"source": {"42"}}, true, ssaapi.WithLanguage(ssaconfig.ERLANG))
+		vf.AddFile("display.erl", `-module(display).
+-export([emit/1, emit/2]).
+emit(Value) -> println(Value).
+emit(_Unused, Value) -> println(Value).
+`)
+		vf.AddFile("app.erl", `-module(app).
+emit(First, _Second) -> println(First).
+main() ->
+  display:emit(17),
+  display:emit(7, 42),
+  F = fun display:emit/2,
+  F(8, 43),
+  emit(19, 9).
+`)
+		ssatest.CheckSyntaxFlowWithFS(t, vf, `println(* #-> * as $source)`, map[string][]string{
+			"source": {"17", "42", "43", "19"},
+		}, false, ssaapi.WithLanguage(ssaconfig.ERLANG), ssaapi.WithStrictMode(true))
 	})
 }

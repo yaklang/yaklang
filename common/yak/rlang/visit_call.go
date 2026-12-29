@@ -9,13 +9,20 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
-func (v *rVisitor) callWithArgs(call *rparser.CallContext, args []ssa.Value) ssa.Value {
+func (v *rVisitor) callWithArgs(call *rparser.CallContext, named []namedValue) ssa.Value {
 	if v.IsBlockFinish() {
 		return v.EmitConstInstNil()
 	}
 	name := ""
 	if ident, ok := call.GetFunction().(*rparser.IdentifierContext); ok {
 		name = strings.TrimSpace(ident.GetText())
+	}
+	if name == "c" || name == "list" {
+		return v.builtinAggregate(named)
+	}
+	args := make([]ssa.Value, len(named))
+	for i, arg := range named {
+		args[i] = arg.val
 	}
 	if name == "return" && v.Function != v.root {
 		if len(args) == 0 {
@@ -39,8 +46,6 @@ func (v *rVisitor) callWithArgs(call *rparser.CallContext, args []ssa.Value) ssa
 		return v.callByName("println", args)
 	}
 	switch name {
-	case "c", "list":
-		return v.builtinAggregate(name, v.namedArguments(call.Argument_list()))
 	case "invisible":
 		if len(args) > 0 {
 			return args[0]
@@ -117,7 +122,7 @@ func (v *rVisitor) evalCall(call *rparser.CallContext) ssa.Value {
 	if call == nil {
 		return v.EmitConstInstNil()
 	}
-	return v.callWithArgs(call, v.callArgs(call.Argument_list()))
+	return v.callWithArgs(call, v.namedArguments(call.Argument_list()))
 }
 
 func (v *rVisitor) evalIf(n *rparser.If_statementContext) ssa.Value {

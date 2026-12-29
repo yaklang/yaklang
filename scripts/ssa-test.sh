@@ -122,6 +122,15 @@ go test -timeout 1m ./common/yak/ssaapi
 go test -timeout 1m ./common/yak/ssaapi/ssareducer
 go test -timeout 1m ./common/yak/ssaapi/test/ssatest
 
+echo "Start to Test Language Data Flow"
+go test -timeout 1m ./common/yak/ssaapi/test/swift
+go test -timeout 1m ./common/yak/ssaapi/test/objc
+go test -timeout 1m ./common/yak/ssaapi/test/perl
+go test -timeout 1m ./common/yak/ssaapi/test/erlang
+go test -timeout 1m ./common/yak/ssaapi/test/ruby
+go test -timeout 1m ./common/yak/ssaapi/test/rlang
+go test -timeout 1m ./common/yak/ssaapi/test/fortran
+
 echo "Start to Test Syntaxflow rule"
 go test -p 1 -count=1 -timeout 5m -skip "TestBuildInRule_Verify_DEBUG" ./common/syntaxflow/...
 

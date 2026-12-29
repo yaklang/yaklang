@@ -223,7 +223,7 @@ func (v *rVisitor) evalBinary(n *rparser.Binary_operatorContext) ssa.Value {
 	}
 	if op == "|>" || op == "%>%" {
 		if call, ok := rhsNode.(*rparser.CallContext); ok {
-			args := append([]ssa.Value{lhs}, v.callArgs(call.Argument_list())...)
+			args := append([]namedValue{{val: lhs}}, v.namedArguments(call.Argument_list())...)
 			return v.callWithArgs(call, args)
 		}
 	}

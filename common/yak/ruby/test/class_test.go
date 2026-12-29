@@ -44,7 +44,7 @@ puts l.greet(11)
 }
 
 func TestRubyClassMethodSyntaxFlow(t *testing.T) {
-	checkSyntaxFlowContain(t, `
+	checkSyntaxFlow(t, `
 module Helpers
   def self.double(x)
     return x * 2
@@ -65,7 +65,10 @@ end
 
 s = Service.new
 puts s.run(Helpers.double(21))
-`, `Service.name(* as $arg)`, map[string][]string{})
+puts Service.name
+`, `println(* #-> * as $source)`, map[string][]string{
+		"source": {"21", "2", `"service"`},
+	})
 }
 
 func TestRubyAttributeAccessorAndDefaults(t *testing.T) {

@@ -102,8 +102,9 @@ func (v *rVisitor) readIndex(obj, key ssa.Value) ssa.Value {
 	return v.callRuntime("[[", []ssa.Value{obj, key})
 }
 
-func (v *rVisitor) builtinAggregate(name string, args []namedValue) ssa.Value {
-	container := v.EmitEmptyContainer()
+func (v *rVisitor) builtinAggregate(args []namedValue) ssa.Value {
+	// Both vectors and lists accept names as well as one-based positions.
+	container := v.EmitMakeBuildWithType(ssa.NewMapType(ssa.CreateAnyType(), ssa.CreateAnyType()), nil, nil)
 	for i, arg := range args {
 		key := arg.name
 		var keyVal ssa.Value
@@ -112,22 +113,14 @@ func (v *rVisitor) builtinAggregate(name string, args []namedValue) ssa.Value {
 		} else {
 			keyVal = v.EmitConstInst(int64(i + 1))
 		}
-		v.addField(container, keyVal, v.evalArgValue(arg))
+		v.addField(container, keyVal, arg.val)
 	}
 	return container
 }
 
 type namedValue struct {
 	name string
-	node rparser.IExpressionContext
 	val  ssa.Value
-}
-
-func (v *rVisitor) evalArgValue(arg namedValue) ssa.Value {
-	if arg.val != nil {
-		return arg.val
-	}
-	return v.eval(arg.node)
 }
 
 func (v *rVisitor) namedArguments(ctx rparser.IArgument_listContext) []namedValue {
@@ -150,21 +143,9 @@ func (v *rVisitor) namedArguments(ctx rparser.IArgument_listContext) []namedValu
 				valueNode = bin.GetRhs()
 			}
 		}
-		out = append(out, namedValue{name: name, node: valueNode})
+		out = append(out, namedValue{name: name, val: v.eval(valueNode)})
 	}
 	return out
-}
-
-func (v *rVisitor) callArgs(ctx rparser.IArgument_listContext) []ssa.Value {
-	named := v.namedArguments(ctx)
-	if len(named) == 0 {
-		return nil
-	}
-	args := make([]ssa.Value, 0, len(named))
-	for _, arg := range named {
-		args = append(args, v.nilValue(v.eval(arg.node)))
-	}
-	return args
 }
 
 func (v *rVisitor) intValue(n int64) ssa.Value {

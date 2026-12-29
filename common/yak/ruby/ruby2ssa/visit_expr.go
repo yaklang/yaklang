@@ -292,7 +292,7 @@ func (v *rubyVisitor) evalArray(n *rubyparser.Array_exprContext) ssa.Value {
 	if !ok || arr == nil {
 		return v.EmitEmptyContainer()
 	}
-	container := v.EmitEmptyContainer()
+	container := v.EmitMakeBuildWithType(ssa.NewSliceType(ssa.CreateAnyType()), nil, nil)
 	idx := int64(0)
 	for _, arg := range arr.AllArgument() {
 		v.AssignVariable(v.CreateMemberCallVariable(container, v.EmitConstInst(idx)), v.nilValue(v.evalArgument(arg)))
@@ -446,7 +446,7 @@ func (v *rubyVisitor) evalHash(n *rubyparser.Hash_exprContext) ssa.Value {
 	if !ok || h == nil {
 		return v.EmitEmptyContainer()
 	}
-	container := v.EmitEmptyContainer()
+	container := v.EmitMakeBuildWithType(ssa.NewMapType(ssa.CreateAnyType(), ssa.CreateAnyType()), nil, nil)
 	for _, raw := range h.AllPair() {
 		pair, ok := raw.(*rubyparser.PairContext)
 		if !ok || pair == nil {
@@ -809,7 +809,7 @@ func (v *rubyVisitor) evalElementReference(n *rubyparser.Element_referenceContex
 	obj := v.nilValue(v.eval(n.GetObject()))
 	keys := v.evalIndexExpressions(n)
 	if len(keys) == 1 {
-		if v.isRubyMemberTarget(obj) {
+		if v.canUseRubyMember(obj, keys[0]) {
 			return v.readRubyMember(obj, keys[0])
 		}
 		return v.send(obj, "[]", []ssa.Value{keys[0]})

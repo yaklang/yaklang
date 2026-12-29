@@ -28,6 +28,34 @@
     "timeout": "5m"
   },
   {
+    "package": "./common/yak/swift/swift2ssa/test",
+    "timeout": "2m"
+  },
+  {
+    "package": "./common/yak/objc/objc2ssa/test",
+    "timeout": "2m"
+  },
+  {
+    "package": "./common/yak/perl/test",
+    "timeout": "2m"
+  },
+  {
+    "package": "./common/yak/erlang/test",
+    "timeout": "2m"
+  },
+  {
+    "package": "./common/yak/ruby/test",
+    "timeout": "5m"
+  },
+  {
+    "package": "./common/yak/rlang/test",
+    "timeout": "2m"
+  },
+  {
+    "package": "./common/yak/fortran/test",
+    "timeout": "2m"
+  },
+  {
     "package": "./common/yak/ssaapi/ssareducer",
     "timeout": "1m"
   },

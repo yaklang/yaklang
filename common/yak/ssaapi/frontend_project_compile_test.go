@@ -48,6 +48,16 @@ func TestFrontendProjectBodies(t *testing.T) {
 		language ssaconfig.Language
 		files    map[string]string
 	}{
+		{ssaconfig.SWIFT, map[string]string{
+			"Sources/Report.swift": `func report(_ n: Int) { print(n) }`,
+			"Sources/main.swift":   `report(42)`,
+		}},
+		{ssaconfig.OBJC, map[string]string{
+			"Report.m": `@implementation Report
+- (void)emit:(int)n { println(n); }
+@end`,
+			"main.m": `void run(Report *report) { [report emit:42]; }`,
+		}},
 		{ssaconfig.ERLANG, map[string]string{
 			"multi.erl": `-module(multi).
 fetch() -> ok.
