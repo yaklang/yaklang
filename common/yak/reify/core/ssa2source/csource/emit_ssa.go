@@ -111,17 +111,24 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 	}
 	ir := syntheticIR(machine)
 	p := newPlatform(artifact, ir)
-	model := LoadModel(ctx, artifact, ir, p, program)
 	e := &ssaEmitter{
 		ctx:      ctx,
 		program:  program,
 		artifact: artifact,
 		machine:  machine,
 		p:        p,
-		model:    model,
 		data:     newSSAData(artifact, options.ExternalData && !options.CodeOnly),
 		names:    make(map[string]int),
 	}
+	// Model recovery and data-section collection only read the shared
+	// program/artifact state, so overlap them.
+	var model *Model
+	var modelWG sync.WaitGroup
+	modelWG.Add(1)
+	go func() {
+		defer modelWG.Done()
+		model = LoadModel(ctx, artifact, ir, p, program)
+	}()
 	e.data.codeOnly = options.CodeOnly
 	e.noExterns = options.NoExterns
 	e.readableC = options.ReadableC
@@ -136,10 +143,12 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 		e.functionByName[function.GetName()] = function
 	}
 	e.assignCNames()
+	e.collectData()
+	modelWG.Wait()
+	e.model = model
 	e.planParamViews()
 	e.planCountFields()
 	e.collectCallSignatures()
-	e.collectData()
 	e.initImportNames()
 	// Pre-populate function signatures sequentially before parallel rendering so
 	// signature lookups across workers never contend on e.sigCache.
@@ -231,7 +240,6 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 			_ = ownedProgram.Close()
 			ownedProgram = nil
 		}
-		runtime.GC()
 	}
 	if !e.readableC {
 		bodyText, e.sourceRanges = simplifyRenderedCWithReadable(bodyText, e.sourceRanges, e.p.bits, false)
