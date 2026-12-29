@@ -24,7 +24,7 @@ const (
 // stored in Bits. Signed applies only to LatticeInt.
 type TypeLattice struct {
 	Kind   LatticeKind
-	Bits   int
+	Bits   uint8
 	Signed bool
 }
 
@@ -64,7 +64,7 @@ func (t TypeLattice) SSATypeName() string {
 	return ""
 }
 
-func itoaLattice(bits int) string {
+func itoaLattice(bits uint8) string {
 	switch bits {
 	case 8:
 		return "8"
@@ -95,7 +95,7 @@ func typeLatticeOfSSAType(typ ssa.Type) TypeLattice {
 		return TypeLattice{Kind: LatticeInt, Bits: 64}
 	}
 	if strings.HasPrefix(name, "ptr") || strings.Contains(name, "*") {
-		bits := 64
+		bits := uint8(64)
 		if strings.Contains(name, "32") || strings.HasPrefix(name, "ptr32") {
 			bits = 32
 		}
@@ -112,7 +112,7 @@ func typeLatticeOfSSAType(typ ssa.Type) TypeLattice {
 			}
 		}
 		if bits == 32 || bits == 64 {
-			return TypeLattice{Kind: LatticeFloat, Bits: bits}
+			return TypeLattice{Kind: LatticeFloat, Bits: uint8(bits)}
 		}
 		return TypeLattice{Kind: LatticeFloat, Bits: 64}
 	}
@@ -143,7 +143,7 @@ func typeLatticeOfSSAType(typ ssa.Type) TypeLattice {
 	case 1:
 		return TypeLattice{Kind: LatticeBool, Bits: 1}
 	case 8, 16, 32, 64:
-		return TypeLattice{Kind: LatticeInt, Bits: bits, Signed: signed}
+		return TypeLattice{Kind: LatticeInt, Bits: uint8(bits), Signed: signed}
 	default:
 		return TypeLattice{Kind: LatticeTop}
 	}
