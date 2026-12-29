@@ -1,5 +1,7 @@
 package csource
 
+import "unsafe"
+
 // readableTextInfo returns the code spans and literal-masked text for a
 // rendered pass. Consecutive readable collectors run on the same immutable
 // text; caching the scan avoids re-parsing the whole translation unit for each
@@ -66,4 +68,96 @@ func (e *ssaEmitter) readableFunctionReturns(text, masked string) map[string]ren
 		e.readableCacheReturns = returns
 	}
 	return returns
+}
+
+// updateReadableMaskAfterEdits keeps the cached code mask and spans across an
+// edit when every edit stays inside code and introduces no comment or quote
+// delimiters. Otherwise it returns false so the caller recomputes them.
+func (e *ssaEmitter) updateReadableMaskAfterEdits(oldText string, edits []textEdit, newText string) bool {
+	if e == nil || !e.readableCacheValid || e.readableCacheText != oldText ||
+		len(e.readableCacheMasked) != len(oldText) || len(edits) == 0 {
+		return false
+	}
+	oldMasked := e.readableCacheMasked
+	spans := e.readableCacheSpans
+	for _, edit := range edits {
+		if edit.start < 0 || edit.end > len(oldText) || edit.start > edit.end {
+			return false
+		}
+		for i := 0; i < len(edit.text); i++ {
+			switch edit.text[i] {
+			case '"', '\'', '\\', '/':
+				return false
+			}
+		}
+	}
+	spanIdx := 0
+	for _, edit := range edits {
+		for spanIdx < len(spans) && spans[spanIdx].end < edit.start {
+			spanIdx++
+		}
+		if spanIdx >= len(spans) || edit.start < spans[spanIdx].start || edit.end > spans[spanIdx].end {
+			return false
+		}
+	}
+	// Apply edits to spans in place; edits are normalized and sorted.
+	delta := 0
+	editIdx := 0
+	for si := range spans {
+		span := &spans[si]
+		s, end := span.start, span.end
+		for editIdx < len(edits) {
+			ed := edits[editIdx]
+			if ed.end < s || (ed.end == s && ed.start < ed.end) {
+				delta += len(ed.text) - (ed.end - ed.start)
+				editIdx++
+				continue
+			}
+			break
+		}
+		newStart := s + delta
+		for editIdx < len(edits) {
+			ed := edits[editIdx]
+			if ed.start < end || (ed.start == end && ed.end == end) {
+				delta += len(ed.text) - (ed.end - ed.start)
+				editIdx++
+				continue
+			}
+			break
+		}
+		newEnd := end + delta
+		if newStart >= newEnd {
+			return false
+		}
+		span.start, span.end = newStart, newEnd
+	}
+	if editIdx != len(edits) {
+		return false
+	}
+	idx := e.readableMaskNext & 1
+	e.readableMaskNext++
+	if cap(e.readableMaskBuffers[idx]) < len(newText) {
+		e.readableMaskBuffers[idx] = make([]byte, len(newText)+len(newText)/8+64<<10)
+	}
+	buf := e.readableMaskBuffers[idx][:len(newText)]
+	off, prev := 0, 0
+	for _, edit := range edits {
+		n := copy(buf[off:], oldMasked[prev:edit.start])
+		off += n
+		off += copy(buf[off:], edit.text)
+		prev = edit.end
+	}
+	off += copy(buf[off:], oldMasked[prev:])
+	if off != len(newText) {
+		return false
+	}
+	e.readableMaskBuffers[idx] = buf
+	e.readableCacheText = newText
+	e.readableCacheMasked = unsafe.String(unsafe.SliceData(buf), len(buf))
+	e.readableCacheSpans = spans
+	e.readableCacheScopes = nil
+	e.readableCacheReturns = nil
+	e.readableCacheScopesValid = false
+	e.readableCacheValid = true
+	return true
 }

@@ -1,10 +1,10 @@
 # Reify 反编译引擎算法审计与全量优化计划
 
-> **文档状态**：Phase 5 进行中（Stage 5.1/5.2 已完成；Stage 5.3/5.4/5.5 部分完成；代码 HEAD `86939f6d16`）
+> **文档状态**：Phase 5 进行中（Stage 5.1/5.2 已完成；Stage 5.3/5.4/5.5 部分完成；代码 HEAD `07b3cbd214`）
 > **记录时间**：`2026-12-24T17:37:32+08:00`（CST）
-> **状态更新**：`2026-12-28T20:35:00+08:00`（CST）
-> **基准分支**：`test/ga/reify`（HEAD `86939f6d16`）
-> **对比基线产物**：Plan 5 最终门禁 `/mnt/data/scan-outputs/reify-phase5-20261228-final-gate2`；R-Z/R-G 评分产物 `/mnt/data/scan-outputs/reify-opt2-20261224-1607`、`/mnt/data/scan-outputs/reify-compare-20261224-1500` 本地缺失，相关分数标记为未验证（unverified）。
+> **状态更新**：`2026-12-29T11:42:51+08:00`（CST）
+> **基准分支**：`test/ga/reify`（HEAD `07b3cbd214`）
+> **对比基线产物**：Plan 5 最终门禁 `/mnt/data/scan-outputs/reify-phase5-20261229-final-gate4`；R-Z/R-G 评分产物 `/mnt/data/scan-outputs/reify-opt2-20261224-1607`、`/mnt/data/scan-outputs/reify-compare-20261224-1500` 本地缺失，相关分数标记为未验证（unverified）。
 > **目标读者**：Reify 加载器、IR/SSA、结构体恢复与 C 反编译后端研发人员
 > **文档目的**：完整记录当前反编译质量/性能/内存/覆盖度现状、从算法角度定位的全流水线瓶颈，以及覆盖全部缺陷的分阶段修复与验证计划（作为后续实施的唯一事实来源）。
 
@@ -320,3 +320,4 @@ flowchart LR
 | Phase 5 Stage 5.1（readable 清理、原生宏下沉、行宽/缩进与类型修复） | 已完成 | `8dae6f8c8c` | strict clang 100/100；空 if/else 0、嵌套指针宏 0、break 后死代码 0；宏调用 110,425（较 final8 约 -94%）；最大行宽 140；全量 reify 测试通过。 |
 | Phase 5 Stage 5.2（参数恢复、AArch64 变参格式串、严格原型与帧存储收口） | 已完成 | `7cd5509718` | 缺失参数 2,242→76；格式参数不足 3,022→69；栈帧 canary 942（目标 <3,000）；AArch64 格式串恢复；死帧存储按槽位放行；100/100 strict clang；全量 reify 测试通过。 |
 | Phase 5 Stage 5.3/5.4/5.5 增量（32 位可读帧宏、goto 死代码、性能优化与门禁脚本） | 部分完成 | `7a19978353`、`86939f6d16` | `/mnt/data/scan-outputs/reify-phase5-20261228-final-gate2`：`scripts/reify-bench-gate.sh all` GATE_RC=0；全量 reify 测试通过（含 `reify/test` SyntaxFlow）；语料 100/100、0 failed、0 timeouts、162.46s、峰值 RSS 676.26 MiB；最慢 opencode 8.87s/676.26 MiB，swift-frontend 7.67s/670.56 MiB，sunshine 6.61s/674.62 MiB；strict clang 100/100 0 errors，警告 56,123（format-insufficient 69）；卫生指标：bytes 211,883,270、lines 3,499,363、lines_gt_140 0、macro_calls 108,811、nested_ptr 0、empty_if_else 0、missing_arg 76、stack_chk_fail 942、mask32 0、pe_x86_mask32 0、break_dead 0、goto_total 53,690。实现：64 位边扫描按块跳过非候选字节；缓存 readable 函数返回类型；32 位可读帧初始化辅助宏；goto 视为终止语句；CType/行缓冲/声明解析/尾克隆复用；门禁脚本生成清单回退作业、严格 clang 检查、卫生与报告。未达项：Top-20 goto 热点未攻克（目标 gotos<1.3 与热点下降未达成）；opencode 8.87s（目标 <6s）、sunshine 6.61s（目标 <5s）、串行语料 162.46s（目标 <140s）；R-Z/R-G 分数因评分产物缺失未验证；Stage 5.4 的 R-G 重跑与剩余符号/标点收口待完成。 |
+| Phase 5 Stage 5.3/5.4/5.5 增量（可读并行清理、直达 goto/未用标签删除、扫描加速、门禁防作弊检查） | 部分完成 | `8e1db8ff09`、`f6123bd1db`、`16b2a407e9`、`633a88f43e`、`b5d29d7e5b`、`a81aeb89ad`、`07b3cbd214` | `/mnt/data/scan-outputs/reify-phase5-20261229-final-gate4`：`scripts/reify-bench-gate.sh all` GATE_RC=0，16/16 门禁检查通过；全量 reify 单测通过（含 `reify/test` SyntaxFlow）；语料 100/100、0 failed、0 timeouts、152.3s、峰值 RSS 674.48 MiB；最慢 swift-frontend 7.87s/659.40 MiB、opencode 7.87s/674.48 MiB、sunshine 5.91s/671.14 MiB；strict clang 100/100 0 errors，警告 56,113；卫生指标：bytes 211,758,258、lines 3,494,425、lines_gt_140/250/500 均 0、macro_calls 108,779、nested_ptr 0、empty_if_else/empty_if_else_both 0、missing_arg 76、stack_chk_fail 964、mask32 0、pe_x86_mask32 0、break_dead 0、goto_total 51,104（较 gate2 -2,586）。实现：readable 核心/声明/指针/尾块 collector 并行并按固定槽位合并，字面量 cast 去掉全文正则；删除直达下一标签（含跨纯右花括号）的 goto、删除无引用标签、换行后再次清理死代码（break 后死语句 497→0）；codeSpans/mask 改用块扫描，安全编辑后增量维护掩码缓存（测试验证等价与回退）；TypeLattice.Bits 缩为 uint8、eachCall 去掉临时候选切片；门禁报告加入硬性防作弊阈值与性能目标单列。未达项：Top-20 goto 热点仍需 CFG 原生结构化重构；性能目标未达（opencode 7.87s <6s、sunshine 5.91s <5s、串行语料 152.3s <140s；同负载不同时段 gate3 为 148.35s，存在主机负载波动）；R-Z/R-G 分数仍因评分产物缺失未验证；Stage 5.4 的 R-G 重跑、剩余符号/警告可读性收口未完成。 |
