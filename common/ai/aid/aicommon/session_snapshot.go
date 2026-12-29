@@ -49,9 +49,10 @@ type SessionSnapshot struct {
 	BackgroundProcesses []SessionSnapshotBackgroundProcess `json:"background_processes"`
 	// AttachedResources lists the resources the user attached to this session:
 	// linked browser devices, pinned files/directories and knowledge bases.
-	AttachedResources *SessionSnapshotAttachedResources `json:"attached_resources"`
-	Tasks             []SessionSnapshotTaskSummary      `json:"tasks"`
-	Todo              *SessionSnapshotTodoSummary       `json:"todo"`
+	AttachedResources *SessionSnapshotAttachedResources    `json:"attached_resources"`
+	Tasks             []SessionSnapshotTaskSummary         `json:"tasks"`
+	Todo              *SessionSnapshotTodoSummary          `json:"todo"`
+	Clarifications    *SessionSnapshotClarificationSummary `json:"clarifications"`
 }
 
 // SessionSnapshotTaskProjection is the task-scoped portion of a session
@@ -70,6 +71,7 @@ type SessionSnapshotTaskProjection struct {
 	AttachedResources *SessionSnapshotAttachedResources `json:"attached_resources"`
 	Tasks             []SessionSnapshotTaskSummary      `json:"tasks"`
 	Todo              *SessionSnapshotTodoSummary       `json:"todo"`
+	Clarifications    *SessionTaskClarificationSnapshot `json:"clarifications"`
 }
 
 // SessionSnapshotBackgroundProcess describes a long-lived background resource owned by the session.
@@ -581,6 +583,11 @@ func NormalizeSessionSnapshot(snapshot *SessionSnapshot) {
 	if snapshot.Todo == nil {
 		snapshot.Todo = &SessionSnapshotTodoSummary{ByTask: []SessionSnapshotTodoTaskSummary{}}
 	}
+	if snapshot.Clarifications == nil {
+		snapshot.Clarifications = &SessionSnapshotClarificationSummary{ByTask: []SessionSnapshotClarificationTaskSummary{}}
+	} else if snapshot.Clarifications.ByTask == nil {
+		snapshot.Clarifications.ByTask = []SessionSnapshotClarificationTaskSummary{}
+	}
 }
 
 func NormalizeSessionSnapshotTaskProjection(snapshot *SessionSnapshotTaskProjection) {
@@ -613,6 +620,11 @@ func NormalizeSessionSnapshotTaskProjection(snapshot *SessionSnapshotTaskProject
 	}
 	if snapshot.Todo == nil {
 		snapshot.Todo = &SessionSnapshotTodoSummary{ByTask: []SessionSnapshotTodoTaskSummary{}}
+	}
+	if snapshot.Clarifications == nil {
+		snapshot.Clarifications = buildSessionTaskClarifications(nil)
+	} else if snapshot.Clarifications.Items == nil {
+		snapshot.Clarifications.Items = []SessionSnapshotClarificationItem{}
 	}
 }
 

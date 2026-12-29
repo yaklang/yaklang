@@ -35,6 +35,8 @@ type uiQuestion struct {
 	receipt    *questionReceipt
 	submission *interaction.Submission
 	manager    *ClarificationManager
+	createdAt  int64
+	updatedAt  int64
 }
 
 type clarificationResult struct {
@@ -139,6 +141,12 @@ func (c *Config) UIQuestionsEnabled() bool {
 }
 
 func (c *Config) RestoreUIInteractions() error {
+	var restoredSnapshots []SessionSnapshotClarificationItem
+	defer func() {
+		if len(restoredSnapshots) > 0 {
+			c.syncRestoredSessionSnapshotClarifications(restoredSnapshots...)
+		}
+	}()
 	s := c.UISession()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -158,7 +166,16 @@ func (c *Config) RestoreUIInteractions() error {
 			if e.Type == "ui_question" {
 				var q questionSnapshot
 				if json.Unmarshal(e.Content, &q) == nil && q.ID != "" {
-					s.questions[q.ID] = &uiQuestion{Request: q.QuestionRequest, receipt: q.Receipt}
+					createdAt := e.Timestamp
+					if prev := s.questions[q.ID]; prev != nil && prev.createdAt > 0 {
+						createdAt = prev.createdAt
+					}
+					s.questions[q.ID] = &uiQuestion{
+						Request:   q.QuestionRequest,
+						receipt:   q.Receipt,
+						createdAt: createdAt,
+						updatedAt: e.Timestamp,
+					}
 					if q.Receipt != nil && q.Receipt.RequestID == q.ID {
 						s.receipts[q.Receipt.ID] = *q.Receipt
 					}
@@ -185,6 +202,7 @@ func (c *Config) RestoreUIInteractions() error {
 		}
 		if q := s.questions[receipt.Metadata.RequestID]; q != nil && q.Request.State != "submitted" {
 			q.Request.State, q.Request.Touched, q.Request.Deadline = "submitted", true, 0
+			q.Request.Resolution, q.Request.ResolveReason = "", ""
 			q.answer = receipt.Text
 			if err := c.emitQuestion(q); err != nil {
 				return err
@@ -218,6 +236,7 @@ func (c *Config) RestoreUIInteractions() error {
 				}
 			})
 		}
+		restoredSnapshots = append(restoredSnapshots, buildClarificationSnapshotItemFromQuestion(q))
 	}
 	s.restored = true
 	return nil
@@ -299,8 +318,9 @@ func (c *Config) requestClarification(ctx context.Context, taskID string, reques
 	if !blocking && timeoutSeconds > 0 {
 		request.Deadline = time.Now().Add(time.Duration(timeoutSeconds) * time.Second).UnixMilli()
 	}
+	now := time.Now().Unix()
 	done := make(chan struct{})
-	q := &uiQuestion{Request: request, origin: c, ctx: ctx, done: done}
+	q := &uiQuestion{Request: request, origin: c, ctx: ctx, done: done, createdAt: now, updatedAt: now}
 	if err := c.acquireClarification(budget, blocking); err != nil {
 		return clarificationResult{}, err
 	}
@@ -343,7 +363,9 @@ func (c *Config) requestClarification(ctx context.Context, taskID string, reques
 			}
 		})
 	}
+	admittedSnapshot := buildClarificationSnapshotItemFromQuestion(q)
 	s.mu.Unlock()
+	c.RecordSessionSnapshotClarifications(admittedSnapshot)
 	if !blocking {
 		return clarificationResult{requestID: request.ID}, nil
 	}
@@ -365,15 +387,23 @@ func (c *Config) requestClarification(ctx context.Context, taskID string, reques
 // Disabling this runtime also releases its pending waits. A worker shares the
 // session journal but must not cancel questions owned by its parent.
 func (c *Config) cancelPendingClarifications() error {
+	var cancelledSnapshots []SessionSnapshotClarificationItem
+	defer func() {
+		if len(cancelledSnapshots) > 0 {
+			c.RecordSessionSnapshotClarifications(cancelledSnapshots...)
+		}
+	}()
 	s := c.UISession()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var firstErr error
+	now := time.Now().Unix()
 	for _, q := range s.questions {
 		if q.origin != c || (q.Request.State != "pending" && q.Request.State != "expired") {
 			continue
 		}
 		q.Request.State, q.Request.Deadline = "cancelled", 0
+		q.updatedAt = now
 		if q.timer != nil {
 			q.timer.Stop()
 		}
@@ -387,6 +417,7 @@ func (c *Config) cancelPendingClarifications() error {
 		if q.manager != nil {
 			q.manager.notifyStateChangeLocked(q)
 		}
+		cancelledSnapshots = append(cancelledSnapshots, buildClarificationSnapshotItemFromQuestion(q))
 	}
 	return firstErr
 }
@@ -395,6 +426,12 @@ func (c *Config) UpdateQuestion(id, operation string) error {
 	if err := c.RestoreUIInteractions(); err != nil {
 		return err
 	}
+	var updatedSnapshot *SessionSnapshotClarificationItem
+	defer func() {
+		if updatedSnapshot != nil {
+			c.RecordSessionSnapshotClarifications(*updatedSnapshot)
+		}
+	}()
 	s := c.UISession()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -407,6 +444,7 @@ func (c *Config) UpdateQuestion(id, operation string) error {
 		return nil
 	}
 	next := *q
+	next.updatedAt = time.Now().Unix()
 	switch operation {
 	case "touch":
 		next.Request.Touched = true
@@ -424,8 +462,10 @@ func (c *Config) UpdateQuestion(id, operation string) error {
 		next.Request.State = "expired"
 	case "skip":
 		next.Request.State = "skipped"
+		next.Request.Resolution, next.Request.ResolveReason = "", ""
 	case "cancel":
 		next.Request.State = "cancelled"
+		next.Request.Resolution, next.Request.ResolveReason = "", ""
 	default:
 		return fmt.Errorf("unknown question operation %q", operation)
 	}
@@ -433,6 +473,8 @@ func (c *Config) UpdateQuestion(id, operation string) error {
 		return err
 	}
 	*q = next
+	snap := buildClarificationSnapshotItemFromQuestion(q)
+	updatedSnapshot = &snap
 	if (q.Request.State != "pending" || operation == "touch") && q.timer != nil {
 		q.timer.Stop()
 	}
@@ -490,6 +532,12 @@ func (c *Config) AcceptQuestionAnswer(event *ypb.AIInputEvent, deliver func(stri
 	if strings.TrimSpace(receipt.ID) == "" || len(receipt.ID) > 128 || receipt.Source != "questionnaire" {
 		return fmt.Errorf("invalid submission id or source")
 	}
+	var answeredSnapshot *SessionSnapshotClarificationItem
+	defer func() {
+		if answeredSnapshot != nil {
+			c.RecordSessionSnapshotClarifications(*answeredSnapshot)
+		}
+	}()
 	s := c.UISession()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -545,7 +593,9 @@ func (c *Config) AcceptQuestionAnswer(event *ypb.AIInputEvent, deliver func(stri
 		next := *q
 		next.receipt = &key
 		next.Request.Touched, next.Request.Deadline = true, 0
+		next.Request.Resolution, next.Request.ResolveReason = "", ""
 		next.Request.State = "skipped"
+		next.updatedAt = time.Now().Unix()
 		if q.Request.Form != nil || text != "" {
 			next.Request.State, next.submission = "submitted", &receipt
 		}
@@ -569,9 +619,11 @@ func (c *Config) AcceptQuestionAnswer(event *ypb.AIInputEvent, deliver func(stri
 		// in-memory state and manager cursor before emitting over the wire.
 		s.receipts[receipt.ID] = key
 		q.Request.State = "submitted"
+		q.Request.Resolution, q.Request.ResolveReason = "", ""
 		q.answer = text
 		q.Request.Touched = true
 		q.Request.Deadline = 0
+		q.updatedAt = time.Now().Unix()
 		if q.timer != nil {
 			q.timer.Stop()
 		}
@@ -582,15 +634,22 @@ func (c *Config) AcceptQuestionAnswer(event *ypb.AIInputEvent, deliver func(stri
 				q.manager.notifyStateChangeLocked(q)
 			}
 		}
+		snap := buildClarificationSnapshotItemFromQuestion(q)
+		answeredSnapshot = &snap
 		if _, err := c.EmitJSON("user_message", "user_message", message); err != nil {
 			return err
 		}
 	} else {
 		q.Request.State = "skipped"
+		q.Request.Resolution, q.Request.ResolveReason = "", ""
+		q.updatedAt = time.Now().Unix()
 	}
 	q.answer = text
 	q.Request.Touched = true
 	q.Request.Deadline = 0
+	if q.updatedAt <= 0 {
+		q.updatedAt = time.Now().Unix()
+	}
 	if q.timer != nil {
 		q.timer.Stop()
 	}
@@ -604,6 +663,8 @@ func (c *Config) AcceptQuestionAnswer(event *ypb.AIInputEvent, deliver func(stri
 		}
 	}
 	s.receipts[receipt.ID] = key
+	snap := buildClarificationSnapshotItemFromQuestion(q)
+	answeredSnapshot = &snap
 	if q.done != nil {
 		close(q.done)
 		q.done = nil

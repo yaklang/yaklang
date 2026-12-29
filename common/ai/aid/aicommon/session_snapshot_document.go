@@ -29,12 +29,13 @@ type SessionSnapshotTaskSummary struct {
 }
 
 type SessionTaskSnapshotAttempt struct {
-	Attempt   int                            `json:"attempt"`
-	Status    string                         `json:"status"`
-	Revision  int64                          `json:"revision"`
-	UpdatedAt int64                          `json:"updated_at"`
-	Snapshot  *SessionSnapshotTaskProjection `json:"snapshot"`
-	Todo      *SessionTaskTodoSnapshot       `json:"todo"`
+	Attempt        int                               `json:"attempt"`
+	Status         string                            `json:"status"`
+	Revision       int64                             `json:"revision"`
+	UpdatedAt      int64                             `json:"updated_at"`
+	Snapshot       *SessionSnapshotTaskProjection    `json:"snapshot"`
+	Todo           *SessionTaskTodoSnapshot          `json:"todo"`
+	Clarifications *SessionTaskClarificationSnapshot `json:"clarifications,omitempty"`
 }
 
 // SessionTaskSnapshot is the latest materialized projection for one logical
@@ -52,12 +53,13 @@ type SessionTaskSnapshot struct {
 	// running, taken from the execution stats reset by
 	// BeginSessionSnapshotExecutionForTask. The current session round starts
 	// from this value.
-	StartedAt        int64                          `json:"started_at,omitempty"`
-	Revision         int64                          `json:"revision"`
-	UpdatedAt        int64                          `json:"updated_at"`
-	Snapshot         *SessionSnapshotTaskProjection `json:"snapshot"`
-	Todo             *SessionTaskTodoSnapshot       `json:"todo"`
-	PreviousAttempts []SessionTaskSnapshotAttempt   `json:"previous_attempts,omitempty"`
+	StartedAt        int64                             `json:"started_at,omitempty"`
+	Revision         int64                             `json:"revision"`
+	UpdatedAt        int64                             `json:"updated_at"`
+	Snapshot         *SessionSnapshotTaskProjection    `json:"snapshot"`
+	Todo             *SessionTaskTodoSnapshot          `json:"todo"`
+	Clarifications   *SessionTaskClarificationSnapshot `json:"clarifications"`
+	PreviousAttempts []SessionTaskSnapshotAttempt      `json:"previous_attempts,omitempty"`
 }
 
 type sessionSnapshotToolAccounting struct {
@@ -88,11 +90,12 @@ type SessionSnapshotDocument struct {
 	UpdatedAt     int64 `json:"updated_at"`
 	// CurrentRoundTaskID is the task that opened the current round. Its
 	// StartedAt is the value exposed as session.current_round_start_at.
-	CurrentRoundTaskID string                               `json:"current_round_task_id,omitempty"`
-	Session            *SessionSnapshot                     `json:"session"`
-	Tasks              map[string]*SessionTaskSnapshot      `json:"tasks"`
-	TodoScopes         map[string]*sessionSnapshotTodoScope `json:"todo_scopes,omitempty"`
-	Accounting         SessionSnapshotAccounting            `json:"accounting"`
+	CurrentRoundTaskID  string                                        `json:"current_round_task_id,omitempty"`
+	Session             *SessionSnapshot                              `json:"session"`
+	Tasks               map[string]*SessionTaskSnapshot               `json:"tasks"`
+	TodoScopes          map[string]*sessionSnapshotTodoScope          `json:"todo_scopes,omitempty"`
+	ClarificationScopes map[string]*sessionSnapshotClarificationScope `json:"clarification_scopes,omitempty"`
+	Accounting          SessionSnapshotAccounting                     `json:"accounting"`
 }
 
 type sessionSnapshotDocumentStore struct {
@@ -105,9 +108,10 @@ type sessionSnapshotDocumentStore struct {
 
 func newSessionSnapshotDocument() SessionSnapshotDocument {
 	return SessionSnapshotDocument{
-		SchemaVersion: SessionSnapshotDocumentSchemaVersion,
-		Tasks:         make(map[string]*SessionTaskSnapshot),
-		TodoScopes:    make(map[string]*sessionSnapshotTodoScope),
+		SchemaVersion:       SessionSnapshotDocumentSchemaVersion,
+		Tasks:               make(map[string]*SessionTaskSnapshot),
+		TodoScopes:          make(map[string]*sessionSnapshotTodoScope),
+		ClarificationScopes: make(map[string]*sessionSnapshotClarificationScope),
 		Accounting: SessionSnapshotAccounting{
 			ToolCalls:           make(map[string]sessionSnapshotToolAccounting),
 			RuntimeTasks:        make(map[string]string),
@@ -127,6 +131,9 @@ func normalizeSessionSnapshotDocument(doc *SessionSnapshotDocument) {
 	if doc.TodoScopes == nil {
 		doc.TodoScopes = make(map[string]*sessionSnapshotTodoScope)
 	}
+	if doc.ClarificationScopes == nil {
+		doc.ClarificationScopes = make(map[string]*sessionSnapshotClarificationScope)
+	}
 	for taskID, task := range doc.Tasks {
 		if task != nil {
 			if scope := doc.TodoScopes[taskID]; scope != nil && scope.IsSubAgent {
@@ -142,6 +149,9 @@ func normalizeSessionSnapshotDocument(doc *SessionSnapshotDocument) {
 			} else {
 				task.Todo = buildSessionTaskTodo(nil)
 			}
+		}
+		if task != nil && task.Clarifications == nil {
+			task.Clarifications = buildSessionTaskClarifications(doc.ClarificationScopes[taskID])
 		}
 		if task != nil {
 			if task.Snapshot != nil {
@@ -505,7 +515,8 @@ func (c *Config) BeginSessionSnapshotTask(task AIStatefulTask) {
 	history = append(history, SessionTaskSnapshotAttempt{
 		Attempt: attempt, Status: existing.Status, Revision: existing.Revision,
 		UpdatedAt: existing.UpdatedAt, Snapshot: cloneSessionSnapshotTaskProjection(existing.Snapshot),
-		Todo: cloneSessionTaskTodo(existing.Todo),
+		Todo:           cloneSessionTaskTodo(existing.Todo),
+		Clarifications: cloneSessionTaskClarifications(existing.Clarifications),
 	})
 	store.document.Tasks[taskID] = &SessionTaskSnapshot{
 		TaskID: taskID, TaskIndex: taskIndex, TaskName: taskName, IsSubAgent: existing.IsSubAgent,
@@ -768,7 +779,9 @@ func (c *Config) MaterializeSessionSnapshot(task AIStatefulTask, latest *Session
 				status = strings.TrimSpace(latest.Execution.Status)
 			}
 			taskSnapshot := cloneSessionSnapshotForTask(latest)
+			taskClarifications := store.taskClarificationsLocked(taskID)
 			if taskSnapshot != nil {
+				taskSnapshot.Clarifications = cloneSessionTaskClarifications(taskClarifications)
 				normalizeSessionTaskExecutionSeconds(taskSnapshot)
 			}
 			startedAt := sessionSnapshotExecutionStartAt(latest)
@@ -784,6 +797,7 @@ func (c *Config) MaterializeSessionSnapshot(task AIStatefulTask, latest *Session
 				Revision:  revision, UpdatedAt: now, Snapshot: taskSnapshot,
 				PreviousAttempts: previousAttempts,
 				Todo:             store.taskTodoLocked(taskID),
+				Clarifications:   taskClarifications,
 			}
 		}
 	}
@@ -807,6 +821,7 @@ func (c *Config) MaterializeSessionSnapshot(task AIStatefulTask, latest *Session
 	session.BackgroundProcesses = store.backgroundProcessesLocked()
 	session.AttachedResources = store.attachedResourcesLocked(session.AttachedResources)
 	session.Todo = store.todoSummaryLocked()
+	session.Clarifications = store.clarificationSummaryLocked()
 	NormalizeSessionSnapshot(session)
 	store.document.Session = cloneSessionSnapshot(session)
 
@@ -837,6 +852,11 @@ func (c *Config) GetSessionTaskSnapshot(taskID string) *SessionTaskSnapshot {
 	}
 	if copied.Todo == nil {
 		copied.Todo = buildSessionTaskTodo(nil)
+	}
+	if copied.Clarifications == nil {
+		copied.Clarifications = buildSessionTaskClarifications(nil)
+	} else if copied.Clarifications.Items == nil {
+		copied.Clarifications.Items = []SessionSnapshotClarificationItem{}
 	}
 	return &copied
 }
