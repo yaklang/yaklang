@@ -55,6 +55,10 @@ type RenderOptions struct {
 	// framed byte stores/loads use frame[disp] instead of memcpy temporaries.
 	// The --compilable CLI mode leaves this false.
 	ReadableC bool
+	// DiscardProgram transfers ownership of the SSA program to the renderer.
+	// After function bodies and the header are emitted, the renderer closes the
+	// program and drops every SSA reference before readable text passes run.
+	DiscardProgram bool
 }
 
 // DataBlobOutput is one data section the rendered source refers to.
@@ -189,6 +193,46 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 	e.wrapper()
 	bodyText := e.out.String()
 	e.collectFunctionCallReturns()
+	ownedProgram := program
+	if options.DiscardProgram {
+		defer func() {
+			if ownedProgram != nil {
+				if ownedProgram.Cache != nil && !ownedProgram.Cache.IsClosed() {
+					ownedProgram.Cache.CloseWithoutSave()
+				}
+				_ = ownedProgram.Close()
+			}
+		}()
+	}
+	e.out = savedOut
+	e.out.Grow(len(bodyText) + 16<<10)
+	// Decide after all data blobs (including late ensures) are known, before
+	// emitting any initializer text. A BSS declaration has no byte rows and does
+	// not consume the inline budget.
+	if limit := options.InlineDataLimit; limit > 0 && !e.data.external && !e.data.codeOnly {
+		if size := e.data.initializerBytes(); size > limit {
+			e.data.external = true
+			message := fmt.Sprintf("%d initializer bytes exceed the %d-byte inline limit; using external data. To save the blobs, use --data external --save PATH.", size, limit)
+			e.diags = append(e.diags, core.Diagnostic{Code: "source-data-external", Message: message})
+			fmt.Fprintf(&e.out, "/* reify: %s */\n", message)
+		}
+	}
+	e.deferReadableStructHelpers = true
+	e.header()
+	rawHeaderText := e.out.String()
+	helperOffset := e.readableStructHelperOffset
+	if options.DiscardProgram {
+		e.releaseSSA()
+		program = nil
+		if ownedProgram != nil {
+			if ownedProgram.Cache != nil && !ownedProgram.Cache.IsClosed() {
+				ownedProgram.Cache.CloseWithoutSave()
+			}
+			_ = ownedProgram.Close()
+			ownedProgram = nil
+		}
+		runtime.GC()
+	}
 	if !e.readableC {
 		bodyText, e.sourceRanges = simplifyRenderedCWithReadable(bodyText, e.sourceRanges, e.p.bits, false)
 	}
@@ -246,36 +290,31 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 			{rounds: 1, collectors: []readableEditCollector{collectReadableFallthroughGotoEdits}},
 			{rounds: 1, collectors: []readableEditCollector{collectReadableUnusedLabelEdits}},
 		}
-		bodyText = e.runReadableEditGroups(bodyText, groups)
+		bodyText = e.applyReadableGroups(bodyText, groups)
 	}
-	e.out = savedOut
-	e.out.Grow(len(bodyText) + 16<<10)
-	// Decide after all data blobs (including late ensures) are known, before
-	// emitting any initializer text. A BSS declaration has no byte rows and does
-	// not consume the inline budget.
-	if limit := options.InlineDataLimit; limit > 0 && !e.data.external && !e.data.codeOnly {
-		if size := e.data.initializerBytes(); size > limit {
-			e.data.external = true
-			message := fmt.Sprintf("%d initializer bytes exceed the %d-byte inline limit; using external data. To save the blobs, use --data external --save PATH.", size, limit)
-			e.diags = append(e.diags, core.Diagnostic{Code: "source-data-external", Message: message})
-			fmt.Fprintf(&e.out, "/* reify: %s */\n", message)
-		}
+	e.out.Reset()
+	if helperOffset > 0 && helperOffset <= len(rawHeaderText) {
+		e.out.Grow(len(rawHeaderText) + 256)
+		e.out.WriteString(rawHeaderText[:helperOffset])
+		e.emitReadableStructPointerHelpers()
+		e.out.WriteString(rawHeaderText[helperOffset:])
+	} else {
+		e.out.WriteString(rawHeaderText)
 	}
-	e.header()
 	headerText := e.out.String()
 	headerText, _ = simplifyRenderedCWithReadable(headerText, nil, e.p.bits, e.readableC)
 	if e.readableC {
 		headerText = wrapReadableFinalText(e, headerText)
 	}
-	e.out.Reset()
-	e.out.WriteString(headerText)
-	headerLen := e.out.Len()
+	headerLen := len(headerText)
 	if !e.skipSourceMap {
 		for i := range e.sourceRanges {
 			e.sourceRanges[i].start += headerLen
 			e.sourceRanges[i].end += headerLen
 		}
 	}
+	e.out.Reset()
+	e.out.WriteString(headerText)
 	e.out.WriteString(bodyText)
 	text := e.out.String()
 	var sourceMap []core.SourceMapLine
@@ -397,27 +436,32 @@ type ssaEmitter struct {
 	addrBudgetDiag     bool
 	exprFoldDiag       bool
 
-	partial                  bool
-	noExterns                bool
-	readableC                bool
-	entryMain                string
-	skipSourceMap            bool
-	memberDiags              map[string]bool
-	hasVec128                bool
-	usedVecHelpers           map[string]bool
-	readableStructPtrMacros  map[string]string
-	readableCacheText        string
-	readableCacheSpans       []codeSpan
-	readableCacheMasked      string
-	readableCacheScopes      []renderedDeclScope
-	readableCacheReturns     map[string]renderedDeclInfo
-	readableCacheScopesValid bool
-	readableCacheValid       bool
-	cleanupLineBuf           []cleanupLine
-	compactLineBuf           []compactLine
-	readableMaskBuffers      [2][]byte
-	readableMaskNext         int
-	inReturn                 bool
+	partial                    bool
+	noExterns                  bool
+	readableC                  bool
+	entryMain                  string
+	skipSourceMap              bool
+	memberDiags                map[string]bool
+	hasVec128                  bool
+	usedVecHelpers             map[string]bool
+	readableStructPtrMacros    map[string]string
+	deferReadableStructHelpers bool
+	readableStructHelperOffset int
+	readableCacheText          string
+	readableCacheSpans         []codeSpan
+	readableCacheMasked        string
+	readableCacheScopes        []renderedDeclScope
+	readableCacheReturns       map[string]renderedDeclInfo
+	readableFrozenReturns      map[string]renderedDeclInfo
+	readableFrozenParamSigs    map[string]readableFuncSignature
+	readableNoInnerParallel    bool
+	readableCacheScopesValid   bool
+	readableCacheValid         bool
+	cleanupLineBuf             []cleanupLine
+	compactLineBuf             []compactLine
+	readableMaskBuffers        [2][]byte
+	readableMaskNext           int
+	inReturn                   bool
 
 	fn              *ssa.Function
 	dfn             *Function
@@ -1240,7 +1284,11 @@ func (e *ssaEmitter) header() {
 	e.emitCppEHHeader()
 	e.emitBranchExitHeader()
 	e.emitDataDeclarations()
-	e.emitReadableStructPointerHelpers()
+	if e.deferReadableStructHelpers {
+		e.readableStructHelperOffset = e.out.Len()
+	} else {
+		e.emitReadableStructPointerHelpers()
+	}
 	e.emitPtr32Helper()
 	e.writeCppEHRuntimeAfterData()
 }
@@ -13194,4 +13242,128 @@ func (a addressInfo) sameAddress(b addressInfo) bool {
 	return a.base == b.base && a.raw == b.raw && a.disp == b.disp &&
 		a.index == b.index && a.stride == b.stride &&
 		a.isAbsolute == b.isAbsolute && a.absolute == b.absolute
+}
+
+// releaseSSA drops every reference from the emitter into the SSA program and
+// its machine effects. It is called after header emission when ownership of
+// the program has been transferred to the renderer, so the readable text
+// passes run with a much smaller live heap.
+func (e *ssaEmitter) releaseSSA() {
+	if e == nil {
+		return
+	}
+	e.program = nil
+	e.functions = nil
+	e.selected = nil
+	e.functionByName = nil
+	e.cNames = nil
+	e.cNamesByFn = nil
+	e.funcByAddr = nil
+	e.funcValByAddr = nil
+	e.pointerViews = nil
+	e.paramViews = nil
+	e.integerViews = nil
+	e.integerNames = nil
+	e.derefPointees = nil
+	e.derefViews = nil
+	e.elementUses = nil
+	e.savedInts = nil
+	e.initializedTemps = nil
+	e.loopLocals = loopLocals{}
+	e.differenceBases = nil
+	e.absoluteUses = nil
+	e.absoluteNames = nil
+	e.recoveredCache = nil
+	e.recoveredByID = nil
+	e.byteCursors = nil
+	e.analyzeCache = nil
+	e.analyzeDepthCache = nil
+	e.sigCache = nil
+	e.ptrUsed32Cache = nil
+	e.activePhi = nil
+	e.phiStack = nil
+	e.activeStorePlan = nil
+	e.unfoldPureIDs = nil
+	e.usedSyscallHelpers = nil
+	e.usedMathHelpers = nil
+	e.usedRelocSymbols = nil
+	e.usedVecHelpers = nil
+	e.usedSetjmp = false
+	e.usedCppEH = false
+	e.usedBranchExits = false
+	e.cppEHDescCode = ""
+	e.nameToID = nil
+	e.names = nil
+	e.fn = nil
+	e.dfn = nil
+	e.deadFrameStores = nil
+	e.savedArgs = nil
+	e.savedOrigins = nil
+	e.params = nil
+	e.paramNames = nil
+	e.paramCType = nil
+	e.inlineIDs = nil
+	e.deadPhis = nil
+	e.named = nil
+	e.aliasIDs = nil
+	e.hoistedIDs = nil
+	e.hoisted = nil
+	e.cseValues = nil
+	e.dominators = nil
+	e.activeExpr = nil
+	e.resolving = nil
+	e.referencedIDs = nil
+	e.locals = nil
+	e.valueNames = nil
+	e.valCache = nil
+	e.instCache = nil
+	e.valueTypes = nil
+	e.written = nil
+	e.body.Reset()
+	e.copySites = nil
+	e.edgeTemps = nil
+	e.phiEdgeNames = nil
+	e.phiCallOrigins = nil
+	e.live = liveUses{}
+	e.deadLoads = nil
+	e.pendingSource = nil
+	e.placeholders = nil
+	e.missingArgs = nil
+	e.bareCalls = nil
+	e.inlineLoads = nil
+	e.denseBase = 0
+	e.denseLen = 0
+	e.valSlots = nil
+	e.valSeen = nil
+	e.instSlots = nil
+	e.instSeen = nil
+	e.typeSlots = nil
+	e.recoveredDense = nil
+	e.analyzeIdx = nil
+	e.analyzeMarks = nil
+	e.analyzeEntries = nil
+	e.analyzeGen = 0
+	e.constIntCache = nil
+	e.constIntActive = nil
+	e.collectedIDs = nil
+	e.declared = nil
+	e.stmtValues = nil
+	e.phiValues = nil
+	e.inlinedIDs = nil
+	e.loadResults = nil
+	e.loadResultIDs = nil
+	e.effectUsedIDs = nil
+	e.programEffectUsedIDs = nil
+	e.effectsCollected = false
+	e.pointerAlias = nil
+	e.effects = nil
+	e.blockStartEffects = nil
+	e.overlappingFrameOps = nil
+	e.byteNames = nil
+	e.startEffect = nil
+	e.blockStartEffects = nil
+	e.blocks = nil
+	e.predIndex = nil
+	e.inReturn = false
+	e.paramViews = nil
 }

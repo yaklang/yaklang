@@ -18,7 +18,7 @@ func collectReadableOldStyleCallArgEdits(e *ssaEmitter, text string) []textEdit 
 	if len(spans) == 0 {
 		return nil
 	}
-	sigs := parseRenderedFunctionParamSignatures(text, masked)
+	sigs := e.readableFunctionParamSignatures(text, masked)
 	oldStyle := make(map[string]bool)
 	for name, sig := range sigs {
 		if sig.oldStyle {

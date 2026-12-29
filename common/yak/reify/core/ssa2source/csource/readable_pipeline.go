@@ -88,7 +88,7 @@ func (e *ssaEmitter) runReadableEditGroups(bodyText string, groups []readableEdi
 			var collected [][]textEdit
 			if len(group.collectors) == 1 {
 				collected = [][]textEdit{group.collectors[0](e, bodyText)}
-			} else if group.parallel {
+			} else if group.parallel && (e == nil || !e.readableNoInnerParallel) {
 				// Warm the parsed declarations and mask cache before workers
 				// read them; the collectors in these groups are read-only.
 				if e != nil {

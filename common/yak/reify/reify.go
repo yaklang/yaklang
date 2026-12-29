@@ -845,7 +845,16 @@ func finishLiftFromParsed(ctx context.Context, artifact *core.Artifact, parsed *
 		if settings.Mode == ModeSource {
 			renderOptions.InlineDataLimit = settings.InlineDataLimit
 		}
-		rendered, err := ssa2source.RenderDetailed(ctx, converted.Program, artifact, converted.Machine, renderOptions)
+		consumeProgram := settings.DiscardProgram && settings.Mode == ModeSource
+		renderProgram := converted.Program
+		if consumeProgram {
+			renderOptions.DiscardProgram = true
+			converted.Program = nil
+			result.Program = nil
+			program = nil
+		}
+		rendered, err := ssa2source.RenderDetailed(ctx, renderProgram, artifact, converted.Machine, renderOptions)
+		renderProgram = nil
 		if err != nil {
 			return err
 		}
@@ -856,12 +865,14 @@ func finishLiftFromParsed(ctx context.Context, artifact *core.Artifact, parsed *
 		result.Partial = result.Partial || rendered.Partial
 		result.Functions = sourceFunctions
 		if settings.DiscardProgram {
-			if program.Cache != nil && !program.Cache.IsClosed() {
-				program.Cache.CloseWithoutSave()
+			if program != nil {
+				if program.Cache != nil && !program.Cache.IsClosed() {
+					program.Cache.CloseWithoutSave()
+				}
+				_ = program.Close()
+				program = nil
 			}
-			_ = program.Close()
 			result.Program = nil
-			program = nil
 		}
 		if settings.Mode == ModeSource {
 			ok = true
