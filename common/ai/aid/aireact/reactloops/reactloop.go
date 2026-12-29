@@ -60,6 +60,11 @@ type ActionRecord struct {
 	// 数量。成功和工具自身返回失败都计数；审批 direct_answer/cancel、批量准入
 	// 失败以及其它 nil-result 的 pre-invoke 失败不计数。
 	ExecutedToolCallCount int `json:"executed_tool_call_count,omitempty"`
+
+	hasCausalBaseline bool
+	clarificationRev  aicommon.ClarificationRevision
+	subAgentRev       uint64
+	rejected          bool
 }
 
 type ReActLoop struct {
@@ -1210,6 +1215,92 @@ func (r *ReActLoop) GetLastValidAction() *ActionRecord {
 		return record
 	}
 	return nil
+}
+
+func lookupActionRecordParamString(params map[string]interface{}, key string) string {
+	if len(params) == 0 || strings.TrimSpace(key) == "" {
+		return ""
+	}
+	if v, ok := params[key].(string); ok {
+		return strings.TrimSpace(v)
+	}
+	switch next := params["next_action"].(type) {
+	case map[string]interface{}:
+		if v, ok := next[key].(string); ok {
+			return strings.TrimSpace(v)
+		}
+	case aitool.InvokeParams:
+		if v, ok := next[key].(string); ok {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func isExitBookkeepingActionRecord(record *ActionRecord) bool {
+	if record == nil {
+		return true
+	}
+	switch record.ActionType {
+	case loopAction_Finish.ActionType,
+		nativeAdjustTodolistActionName,
+		aicommon.ContextCompressionAction:
+		return true
+	case ClarificationManageAction:
+		switch lookupActionRecordParamString(record.ActionParams, "clarification_op") {
+		case "resolve", "defer", "list":
+			return true
+		}
+	}
+	return false
+}
+
+// GetLastSubstantiveAction returns the latest non-rejected action record after
+// skipping trailing exit/state bookkeeping actions (finish, adjust_todolist,
+// compress_context, and non-blocking manage_clarification list/resolve/defer).
+func (r *ReActLoop) GetLastSubstantiveAction() *ActionRecord {
+	if r == nil {
+		return nil
+	}
+	r.actionHistoryMutex.Lock()
+	defer r.actionHistoryMutex.Unlock()
+
+	for i := len(r.actionHistory) - 1; i >= 0; i-- {
+		record := r.actionHistory[i]
+		if record == nil || record.rejected || isExitBookkeepingActionRecord(record) {
+			continue
+		}
+		return record
+	}
+	return nil
+}
+
+// HasDeliveredFinalDirectlyAnswer reports whether the loop has already emitted
+// a directly_answer that remains current at loop completion—meaning only
+// internal exit-gating/bookkeeping actions occurred afterwards, no new user
+// input or steered clarification reply arrived since the prompt seen by that
+// answer, no new sub-agent result landed afterwards, and the loop was not cut
+// short by max-iteration soft interruption.
+func (r *ReActLoop) HasDeliveredFinalDirectlyAnswer() bool {
+	if r == nil || r.IsMaxIterationInterrupted() {
+		return false
+	}
+	last := r.GetLastSubstantiveAction()
+	if last == nil || last.ActionType != loopAction_DirectlyAnswer.ActionType {
+		return false
+	}
+	if last.hasCausalBaseline {
+		if cfg, ok := r.config.(*aicommon.Config); ok && cfg != nil {
+			currentRev := cfg.CurrentClarificationRevision(r.clarificationManager)
+			if currentRev.NewerThan(last.clarificationRev) {
+				return false
+			}
+		}
+		if r.subAgentModelSeen > last.subAgentRev || r.subAgentCommitted > last.subAgentRev {
+			return false
+		}
+	}
+	return true
 }
 
 // GetLastNAction 获取最近 N 次的 Action 记录

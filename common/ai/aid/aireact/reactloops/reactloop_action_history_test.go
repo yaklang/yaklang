@@ -118,3 +118,68 @@ func TestGetLastValidAction_VersusGetLastAction(t *testing.T) {
 	require.NotNil(t, valid)
 	require.Equal(t, loopAction_DirectlyAnswer.ActionType, valid.ActionType)
 }
+
+func TestHasDeliveredFinalDirectlyAnswer(t *testing.T) {
+	t.Run("skips trailing adjust_todolist, compress_context, and non-blocking manage_clarification", func(t *testing.T) {
+		loop := newActionHistoryTestLoop()
+		loop.actionHistory = append(loop.actionHistory,
+			&ActionRecord{ActionType: "directly_call_tool", IterationIndex: 1},
+			&ActionRecord{ActionType: loopAction_DirectlyAnswer.ActionType, IterationIndex: 2},
+			&ActionRecord{ActionType: nativeAdjustTodolistActionName, IterationIndex: 3},
+			&ActionRecord{ActionType: "compress_context", IterationIndex: 3},
+			&ActionRecord{
+				ActionType:     ClarificationManageAction,
+				ActionParams:   map[string]interface{}{"clarification_op": "defer"},
+				IterationIndex: 4,
+			},
+			&ActionRecord{ActionType: loopAction_Finish.ActionType, IterationIndex: 4},
+		)
+
+		substantive := loop.GetLastSubstantiveAction()
+		require.NotNil(t, substantive)
+		require.Equal(t, loopAction_DirectlyAnswer.ActionType, substantive.ActionType)
+		require.True(t, loop.HasDeliveredFinalDirectlyAnswer())
+	})
+
+	t.Run("returns false when manage_clarification wait or substantive tool ran after directly_answer", func(t *testing.T) {
+		loop := newActionHistoryTestLoop()
+		loop.actionHistory = append(loop.actionHistory,
+			&ActionRecord{ActionType: loopAction_DirectlyAnswer.ActionType, IterationIndex: 1},
+			&ActionRecord{
+				ActionType:     ClarificationManageAction,
+				ActionParams:   map[string]interface{}{"clarification_op": "wait"},
+				IterationIndex: 2,
+			},
+			&ActionRecord{ActionType: loopAction_Finish.ActionType, IterationIndex: 3},
+		)
+		require.False(t, loop.HasDeliveredFinalDirectlyAnswer())
+	})
+
+	t.Run("returns false when new user input or subagent result arrived after directly_answer", func(t *testing.T) {
+		loop := newActionHistoryTestLoop()
+		loop.actionHistory = append(loop.actionHistory,
+			&ActionRecord{
+				ActionType:        loopAction_DirectlyAnswer.ActionType,
+				IterationIndex:    1,
+				hasCausalBaseline: true,
+				subAgentRev:       1,
+			},
+			&ActionRecord{ActionType: nativeAdjustTodolistActionName, IterationIndex: 2},
+			&ActionRecord{ActionType: loopAction_Finish.ActionType, IterationIndex: 2},
+		)
+		require.True(t, loop.HasDeliveredFinalDirectlyAnswer())
+
+		loop.subAgentModelSeen = 2
+		require.False(t, loop.HasDeliveredFinalDirectlyAnswer())
+	})
+
+	t.Run("returns false when loop was soft-interrupted by max iterations", func(t *testing.T) {
+		loop := newActionHistoryTestLoop()
+		loop.actionHistory = append(loop.actionHistory,
+			&ActionRecord{ActionType: loopAction_DirectlyAnswer.ActionType, IterationIndex: 1},
+			&ActionRecord{ActionType: nativeAdjustTodolistActionName, IterationIndex: 1},
+		)
+		loop.Set(maxIterationInterruptFlagKey, true)
+		require.False(t, loop.HasDeliveredFinalDirectlyAnswer())
+	})
+}

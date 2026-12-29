@@ -321,6 +321,9 @@ func (r *ReActLoop) execOneCall(
 		ActionType: action.ActionType(), ActionName: actionName,
 		ActionParams: cloneActionParams(action.GetParams()), IterationIndex: iteration,
 		ToolNames: toolNames, ToolCallCount: len(toolNames),
+		hasCausalBaseline: true,
+		clarificationRev:  r.modelSeenClarificationRev,
+		subAgentRev:       r.subAgentModelSeen,
 	}
 	if len(toolNames) > 0 {
 		record.ToolName = toolNames[0]
@@ -328,6 +331,13 @@ func (r *ReActLoop) execOneCall(
 	r.actionHistoryMutex.Lock()
 	r.actionHistory = append(r.actionHistory, record)
 	r.actionHistoryMutex.Unlock()
+	defer func() {
+		if result.err != nil || result.result == loopActionsError || result.result == loopActionsRecover || result.skipPostIteration {
+			r.actionHistoryMutex.Lock()
+			record.rejected = true
+			r.actionHistoryMutex.Unlock()
+		}
+	}()
 	artifactSuffix := call.ToolCallID
 	if artifactSuffix == "" && callCount > 1 {
 		artifactSuffix = fmt.Sprintf("call_%d", position+1)

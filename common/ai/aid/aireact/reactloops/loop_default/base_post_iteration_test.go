@@ -13,6 +13,7 @@ import (
 	"github.com/yaklang/yaklang/common/ai/aid/aireact/reactloops"
 	_ "github.com/yaklang/yaklang/common/ai/aid/aireact/reactloops/loopinfra"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool"
+	"github.com/yaklang/yaklang/common/ai/aispec"
 	"github.com/yaklang/yaklang/common/schema"
 )
 
@@ -56,6 +57,10 @@ func (i *postIterationTestInvoker) AddToTimeline(entry, content string) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	i.timelineEntries[entry] = append(i.timelineEntries[entry], content)
+}
+
+func (i *postIterationTestInvoker) AddToTimelineWithPromptProjection(entry, displayContent, _ string) {
+	i.AddToTimeline(entry, displayContent)
 }
 
 func (i *postIterationTestInvoker) directAnswerCalls() int {
@@ -173,4 +178,100 @@ func TestDefaultLoopFinalSummaryPreservesUserOutputConstraints(t *testing.T) {
 		require.Contains(t, invoker.directAnswerQueries[0], query)
 		require.Contains(t, invoker.directAnswerQueries[0], "不是强制输出模板")
 	}
+}
+
+func scriptedNativeToolCallback(batches ...[]*aispec.ToolCall) aicommon.AICallbackType {
+	var mu sync.Mutex
+	callCount := 0
+	return func(i aicommon.AICallerConfigIf, req *aicommon.AIRequest) (*aicommon.AIResponse, error) {
+		mu.Lock()
+		idx := callCount
+		callCount++
+		mu.Unlock()
+		if idx >= len(batches) {
+			idx = len(batches) - 1
+		}
+		wire := aispec.NewDefaultAIConfig(req.GetExtraSpecOpts()...)
+		rsp := i.NewAIResponse()
+		if wire.ToolCallCallback != nil {
+			wire.ToolCallCallback(batches[idx])
+		}
+		if wire.FinishReasonCallback != nil {
+			wire.FinishReasonCallback("tool_calls", []byte(`{"finish_reason":"tool_calls"}`))
+		}
+		rsp.Close()
+		return rsp, nil
+	}
+}
+
+func TestDefaultLoop_PostIterationSkipsSummaryAfterDirectlyAnswerThenTodoClose(t *testing.T) {
+	invoker := newPostIterationTestInvoker(scriptedNativeToolCallback(
+		[]*aispec.ToolCall{
+			{
+				Index: 0,
+				ID:    "call_todo_add",
+				Type:  "function",
+				Function: aispec.FuncReturn{
+					Name:      "adjust_todolist",
+					Arguments: `{"todo_delta":{"add":[{"id":"bind-workspace","text":"等待用户选择工作区后绑定"}],"current":"bind-workspace"}}`,
+				},
+			},
+			{
+				Index: 1,
+				ID:    "call_answer",
+				Type:  "function",
+				Function: aispec.FuncReturn{
+					Name:      "directly_answer",
+					Arguments: `{"answer_payload":"未变更归属：本轮未选择工作区，回复候选名称或 ID 即可绑定。"}`,
+				},
+			},
+		},
+		[]*aispec.ToolCall{
+			{
+				Index: 0,
+				ID:    "call_todo_close",
+				Type:  "function",
+				Function: aispec.FuncReturn{
+					Name:      "adjust_todolist",
+					Arguments: `{"todo_delta":{"close":[{"id":"bind-workspace","outcome":"deferred","reason":"用户跳过了工作区选择，等待下一轮指示"}]}}`,
+				},
+			},
+			{
+				Index: 1,
+				ID:    "call_finish",
+				Type:  "function",
+				Function: aispec.FuncReturn{
+					Name:      "finish",
+					Arguments: `{}`,
+				},
+			},
+		},
+	))
+	loop := newPostIterationTestLoop(t, invoker, reactloops.WithFunctionCallMode(true))
+
+	err := loop.Execute("post-iteration-skip-after-todo-close", context.Background(), "把本对话加入工作区")
+	require.NoError(t, err)
+	require.Equal(t, 0, invoker.directAnswerCalls(),
+		"trailing adjust_todolist close after directly_answer must not trigger a duplicate final_summary")
+	require.Empty(t, invoker.timelineValues("final_summary"))
+}
+
+func TestDefaultLoop_PostIterationSkipsSummaryAfterDirectlyAnswerThenManageClarificationDefer(t *testing.T) {
+	invoker := newPostIterationTestInvoker(scriptedCallback(
+		`{"@action":"ask_for_clarification_async","questions":[{"id":"q1","title":"确认扫描范围","prompt":"是否包含测试子域名？","options":[{"id":"yes","label":"是"},{"id":"no","label":"否"}]}]}`,
+		`{"@action":"directly_answer","answer_payload":"主域名资产梳理已完成；如需扩展至测试子域名可在上方提问卡继续选择。"}`,
+		`{"@action":"manage_clarification","clarification_op":"defer","resolve_reason":"主域名交付已完成，测试子域名留待后续按需触发"}`,
+		`{"@action":"finish"}`,
+	))
+	cfg := invoker.GetConfig().(*aicommon.Config)
+	cfg.AllowRequireForUserInteract = true
+	require.NoError(t, aicommon.WithPerTaskUserInteractiveLimitedTimes(10)(cfg))
+	require.NoError(t, aicommon.WithClientUI(`{"protocol":"memfit.ui/1","questions":true}`)(cfg))
+
+	loop := newPostIterationTestLoop(t, invoker, reactloops.WithAllowUserInteract(true))
+	err := loop.Execute("post-iteration-skip-after-clarification-defer", context.Background(), "梳理主域名资产")
+	require.NoError(t, err)
+	require.Equal(t, 0, invoker.directAnswerCalls(),
+		"trailing manage_clarification(defer) after directly_answer must not trigger a duplicate final_summary")
+	require.Empty(t, invoker.timelineValues("final_summary"))
 }
