@@ -199,13 +199,35 @@ func joinLattice(a, b TypeLattice) TypeLattice {
 	return TypeLattice{Kind: LatticeTop}
 }
 
+func latticeAt(values []TypeLattice, id int64) TypeLattice {
+	if id <= 0 || id >= int64(len(values)) {
+		return TypeLattice{}
+	}
+	return values[id]
+}
+
+func liveAt(live []bool, id int64) bool {
+	return id > 0 && id < int64(len(live)) && live[id]
+}
+
 // SolveTypeLattice computes a bidirectional scalar type lattice over the SSA
 // program without mutating it. Unspecified values start at Bottom and fixed
 // SSA types are treated as ground facts. Casts, arithmetic, phis, returns and
 // internal call boundaries propagate constraints to a fixed point.
 func SolveTypeLattice(program *ssa.Program) map[int64]TypeLattice {
+	result, present := solveTypeLattice(program)
+	out := make(map[int64]TypeLattice)
+	for id, ok := range present {
+		if ok {
+			out[int64(id)] = result[id]
+		}
+	}
+	return out
+}
+
+func solveTypeLattice(program *ssa.Program) ([]TypeLattice, []bool) {
 	if program == nil {
-		return make(map[int64]TypeLattice)
+		return nil, nil
 	}
 	estimate := 0
 	program.Funcs.ForEach(func(_ string, function *ssa.Function) bool {
@@ -225,21 +247,43 @@ func SolveTypeLattice(program *ssa.Program) map[int64]TypeLattice {
 	if estimate < 16 {
 		estimate = 16
 	}
-	result := make(map[int64]TypeLattice, estimate+estimate/2)
-	values := make(map[int64]ssa.Value, estimate+estimate/2)
-	fixed := make(map[int64]bool, estimate/4+8)
+	size := estimate + estimate/4 + 16
+	result := make([]TypeLattice, size)
+	present := make([]bool, size)
+	fixed := make([]bool, size)
+	grow := func(n int64) {
+		if n <= int64(len(result)) {
+			return
+		}
+		newSize := int64(len(result)) * 2
+		if newSize < n {
+			newSize = n
+		}
+		nextResult := make([]TypeLattice, newSize)
+		copy(nextResult, result)
+		result = nextResult
+		nextPresent := make([]bool, newSize)
+		copy(nextPresent, present)
+		present = nextPresent
+		nextFixed := make([]bool, newSize)
+		copy(nextFixed, fixed)
+		fixed = nextFixed
+	}
 	addValue := func(value ssa.Value) {
 		if value == nil {
 			return
 		}
 		id := value.GetId()
-		if id == 0 {
+		if id <= 0 {
 			return
 		}
-		if _, exists := values[id]; exists {
+		if id >= int64(len(result)) {
+			grow(id + 1)
+		}
+		if present[id] {
 			return
 		}
-		values[id] = value
+		present[id] = true
 		initial := typeLatticeOfSSAType(value.GetType())
 		if initial.Kind != LatticeBottom {
 			fixed[id] = true
@@ -345,7 +389,7 @@ func SolveTypeLattice(program *ssa.Program) map[int64]TypeLattice {
 			// types, but never rewrite an unspecified value.
 			return false
 		}
-		if _, ok := values[id]; !ok {
+		if !liveAt(present, id) {
 			return false
 		}
 		if fixed[id] {
@@ -361,8 +405,7 @@ func SolveTypeLattice(program *ssa.Program) map[int64]TypeLattice {
 		return true
 	}
 	live := func(id int64) bool {
-		_, ok := values[id]
-		return ok
+		return liveAt(present, id)
 	}
 	for round := 0; round < 16; round++ {
 		changed := false
@@ -382,10 +425,10 @@ func SolveTypeLattice(program *ssa.Program) map[int64]TypeLattice {
 					if !ok || !okPhi || phi == nil {
 						continue
 					}
-					joined := result[phi.GetId()]
+					joined := latticeAt(result, phi.GetId())
 					for _, edge := range phi.Edge {
 						if live(edge) {
-							joined = joinLattice(joined, result[edge])
+							joined = joinLattice(joined, latticeAt(result, edge))
 						}
 					}
 					if joinValue(phi.GetId(), joined) {
@@ -414,10 +457,10 @@ func SolveTypeLattice(program *ssa.Program) map[int64]TypeLattice {
 							opType = TypeLattice{Kind: LatticeBool, Bits: 1}
 						case ssa.OpShl, ssa.OpShr, ssa.OpUShr:
 							if live(item.X) {
-								opType = result[item.X]
+								opType = latticeAt(result, item.X)
 							}
 						default:
-							lx, ly := result[item.X], result[item.Y]
+							lx, ly := latticeAt(result, item.X), latticeAt(result, item.Y)
 							if lx.Kind == LatticeBottom {
 								opType = ly
 							} else if ly.Kind == LatticeBottom {
@@ -437,7 +480,7 @@ func SolveTypeLattice(program *ssa.Program) map[int64]TypeLattice {
 						}
 						if opType.Kind == LatticeInt || opType.Kind == LatticePointer {
 							for _, operand := range []int64{item.X, item.Y} {
-								if live(operand) && result[operand].Kind == LatticeBottom && joinValue(operand, opType) {
+								if live(operand) && latticeAt(result, operand).Kind == LatticeBottom && joinValue(operand, opType) {
 									changed = true
 								}
 							}
@@ -448,12 +491,12 @@ func SolveTypeLattice(program *ssa.Program) map[int64]TypeLattice {
 						case ssa.OpNot:
 							opType = TypeLattice{Kind: LatticeBool, Bits: 1}
 						default:
-							opType = result[item.X]
+							opType = latticeAt(result, item.X)
 						}
 						if value, ok := ssa.ToValue(inst); ok && joinValue(value.GetId(), opType) {
 							changed = true
 						}
-						if live(item.X) && result[item.X].Kind == LatticeBottom && opType.Kind != LatticeTop && joinValue(item.X, opType) {
+						if live(item.X) && latticeAt(result, item.X).Kind == LatticeBottom && opType.Kind != LatticeTop && joinValue(item.X, opType) {
 							changed = true
 						}
 					case *ssa.TypeCast:
@@ -476,10 +519,10 @@ func SolveTypeLattice(program *ssa.Program) map[int64]TypeLattice {
 									}
 									paramID := info.params[index]
 									if live(argID) && live(paramID) {
-										if result[paramID].Kind == LatticeBottom && joinValue(paramID, result[argID]) {
+										if latticeAt(result, paramID).Kind == LatticeBottom && joinValue(paramID, latticeAt(result, argID)) {
 											changed = true
 										}
-										if result[argID].Kind == LatticeBottom && joinValue(argID, result[paramID]) {
+										if latticeAt(result, argID).Kind == LatticeBottom && joinValue(argID, latticeAt(result, paramID)) {
 											changed = true
 										}
 									}
@@ -490,7 +533,7 @@ func SolveTypeLattice(program *ssa.Program) map[int64]TypeLattice {
 						if info != nil {
 							for _, resultID := range item.Results {
 								if live(resultID) {
-									joined := joinLattice(info.ret, result[resultID])
+									joined := joinLattice(info.ret, latticeAt(result, resultID))
 									if joined != info.ret {
 										info.ret = joined
 										changed = true
@@ -508,7 +551,7 @@ func SolveTypeLattice(program *ssa.Program) map[int64]TypeLattice {
 			break
 		}
 	}
-	return result
+	return result, present
 }
 
 // InferTypeLattice fills SSA values whose type is unspecified (`any` or nil)
@@ -518,7 +561,7 @@ func InferTypeLattice(program *ssa.Program) int {
 	if program == nil {
 		return 0
 	}
-	lattice := SolveTypeLattice(program)
+	lattice, _ := solveTypeLattice(program)
 	changed := 0
 	program.Funcs.ForEach(func(_ string, function *ssa.Function) bool {
 		if function == nil || function.IsExtern() {
@@ -531,7 +574,7 @@ func InferTypeLattice(program *ssa.Program) int {
 			if existing := typeLatticeOfSSAType(value.GetType()); existing.Kind != LatticeBottom {
 				return
 			}
-			typ := lattice[value.GetId()]
+			typ := latticeAt(lattice, value.GetId())
 			name := typ.SSATypeName()
 			if name == "" {
 				return

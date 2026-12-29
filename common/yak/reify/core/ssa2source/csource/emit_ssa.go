@@ -13063,7 +13063,7 @@ func annotateIntegerSemanticsText(ctx context.Context, text string, blobs []*dat
 		}
 		if len(notes) > 0 {
 			if !anyChanged {
-				out.Grow(len(text) + 1024)
+				out.Grow(len(text) + len(text)/8 + 1024)
 				out.WriteString(text[:pos])
 				anyChanged = true
 			}

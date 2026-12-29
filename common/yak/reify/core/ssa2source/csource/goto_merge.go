@@ -130,8 +130,12 @@ func (e *ssaEmitter) editBody(firstRange int, edits []textEdit) {
 		return
 	}
 	body := e.body.String()
+	next := applyTextEdits(body, edits)
 	e.body.Reset()
-	e.body.WriteString(applyTextEdits(body, edits))
+	if e.body.Cap() < len(next) {
+		e.body.Grow(len(next))
+	}
+	e.body.WriteString(next)
 	remapSourceRanges(e.sourceRanges[firstRange:], edits)
 }
 
@@ -174,8 +178,15 @@ type textEdit struct {
 // applyTextEdits rebuilds text with every edit applied; the edits are sorted
 // and do not overlap.
 func applyTextEdits(text string, edits []textEdit) string {
+	size := len(text)
+	for _, edit := range edits {
+		size += len(edit.text) - (edit.end - edit.start)
+	}
+	if size < 0 {
+		size = len(text)
+	}
 	var out strings.Builder
-	out.Grow(len(text))
+	out.Grow(size)
 	previous := 0
 	for _, edit := range edits {
 		out.WriteString(text[previous:edit.start])
