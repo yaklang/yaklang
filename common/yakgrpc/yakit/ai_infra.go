@@ -32,30 +32,32 @@ func YieldCheckpoint(ctx context.Context, db *gorm.DB, uuid string) chan *schema
 	return bizhelper.YieldModel[*schema.AiCheckpoint](ctx, db, bizhelper.WithYieldModel_PageSize(100))
 }
 
-func GetAIInteractiveCheckpoint(db *gorm.DB, coordinatorUuid string, seq int64) (*schema.AiCheckpoint, bool) {
-	var checkpoint schema.AiCheckpoint
-	if err := db.Where("coordinator_uuid = ? AND seq = ?", coordinatorUuid, seq).First(&checkpoint).Error; err != nil {
+// GetCheckpointByType looks up a step record by its full composite identity
+// (coordinator_uuid, seq, type) so records of different types sharing a
+// sequence number never shadow each other.
+func GetCheckpointByType(db *gorm.DB, coordinatorUuid string, seq int64, checkpointType schema.AiCheckpointType) (*schema.AiCheckpoint, bool) {
+	if db == nil {
 		return nil, false
 	}
-
-	if checkpoint.Type != schema.AiCheckpointType_AIInteractive {
-		return &checkpoint, false
+	var checkpoint schema.AiCheckpoint
+	if err := db.Where("coordinator_uuid = ? AND seq = ? AND type = ?", coordinatorUuid, seq, checkpointType).
+		First(&checkpoint).Error; err != nil {
+		return nil, false
 	}
-
 	return &checkpoint, true
 }
 
+func GetAIRequestCheckpoint(db *gorm.DB, coordinatorUuid string, seq int64) (*schema.AiCheckpoint, bool) {
+	return GetCheckpointByType(db, coordinatorUuid, seq, schema.AiCheckpointType_AIRequest)
+}
+
+// Deprecated: use GetAIRequestCheckpoint.
+func GetAIInteractiveCheckpoint(db *gorm.DB, coordinatorUuid string, seq int64) (*schema.AiCheckpoint, bool) {
+	return GetAIRequestCheckpoint(db, coordinatorUuid, seq)
+}
+
 func GetToolCallCheckpoint(db *gorm.DB, coordinatorUuid string, seq int64) (*schema.AiCheckpoint, bool) {
-	var checkpoint schema.AiCheckpoint
-	if err := db.Where("coordinator_uuid = ? AND seq = ?", coordinatorUuid, seq).First(&checkpoint).Error; err != nil {
-		return nil, false
-	}
-
-	if checkpoint.Type != schema.AiCheckpointType_ToolCall {
-		return &checkpoint, false
-	}
-
-	return &checkpoint, true
+	return GetCheckpointByType(db, coordinatorUuid, seq, schema.AiCheckpointType_ToolCall)
 }
 
 // MaxCheckpointSequence returns the high-water mark across checkpoint types.
@@ -76,16 +78,7 @@ func ListToolCallCheckpoints(db *gorm.DB, coordinatorID string) ([]schema.AiChec
 }
 
 func GetReviewCheckpoint(db *gorm.DB, coordinatorUuid string, seq int64) (*schema.AiCheckpoint, bool) {
-	var checkpoint schema.AiCheckpoint
-	if err := db.Where("coordinator_uuid = ? AND seq = ?", coordinatorUuid, seq).First(&checkpoint).Error; err != nil {
-		return nil, false
-	}
-
-	if checkpoint.Type != schema.AiCheckpointType_Review {
-		return &checkpoint, false
-	}
-
-	return &checkpoint, true
+	return GetCheckpointByType(db, coordinatorUuid, seq, schema.AiCheckpointType_Review)
 }
 
 func CreateOrUpdateAIAgentRuntime(db *gorm.DB, runtime *schema.AIAgentRuntime) (uint, error) {

@@ -13,11 +13,11 @@ func AiCheckPointGetRequestParams(c *schema.AiCheckpoint) aitool.InvokeParams {
 	var params = make(aitool.InvokeParams)
 	result, err := codec.StrConvUnquote(c.RequestQuotedJson)
 	if err != nil {
-		log.Warnf("unquote response params failed: %v", err)
+		log.Warnf("unquote request params failed: %v", err)
 		return params
 	}
 	if err := json.Unmarshal([]byte(result), &params); err != nil {
-		log.Warnf("unmarshal response params failed: %v", err)
+		log.Warnf("unmarshal request params failed: %v", err)
 		return params
 	}
 	return params
@@ -41,11 +41,11 @@ func AiCheckPointGetToolResult(c *schema.AiCheckpoint) *aitool.ToolResult {
 	var res aitool.ToolResult
 	result, err := codec.StrConvUnquote(c.ResponseQuotedJson)
 	if err != nil {
-		log.Warnf("unquote request params failed: %v", err)
+		log.Warnf("unquote tool result failed: %v", err)
 		return nil
 	}
 	if err := json.Unmarshal([]byte(result), &res); err != nil {
-		log.Warnf("unmarshal request params failed: %v", err)
+		log.Warnf("unmarshal tool result failed: %v", err)
 		return nil
 	}
 	return &res

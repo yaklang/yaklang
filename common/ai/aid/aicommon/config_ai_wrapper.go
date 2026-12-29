@@ -162,12 +162,12 @@ func (c *Config) wrapper(callback AICallbackType, tier consts.ModelTier) AICallb
 			return nil, err
 		}
 
-		checkpoint, replayed := c.beginInteractiveCheckpoint(caller, request)
+		replay, replayed := c.beginAIRequestReplay(caller, request)
 		if replayed != nil {
 			return replayed, nil
 		}
 
-		return c.invokeWrappedAIWithRetry(requestCtx, caller, callback, request, tier, tokenSize, checkpoint)
+		return c.invokeWrappedAIWithRetry(requestCtx, caller, callback, request, tier, tokenSize, replay)
 	}
 }
 
@@ -178,7 +178,7 @@ func (c *Config) invokeWrappedAIWithRetry(
 	request *AIRequest,
 	tier consts.ModelTier,
 	tokenSize int,
-	checkpoint *interactiveCheckpoint,
+	replay *aiRequestReplay,
 ) (rsp *AIResponse, err error) {
 	maxAttempts := int(c.AiAutoRetry)
 	if maxAttempts <= 0 {
@@ -188,7 +188,7 @@ func (c *Config) invokeWrappedAIWithRetry(
 	callerLabel := request.GetCallerLabel()
 	if callerLabel == "" {
 		callerLabel = "unknown"
-		if checkpoint != nil {
+		if replay != nil {
 			log.Warn("untracked AI communication detected (no callerLabel set), caller should use WithAIRequest_CallerLabel")
 		}
 	}
@@ -247,14 +247,14 @@ func (c *Config) invokeWrappedAIWithRetry(
 
 		rsp.SetTaskIndex(request.GetTaskIndex())
 		origRsp := rsp
-		rsp = c.observeWrappedAIResponse(requestCtx, caller, origRsp, tier, callerLabel, tokenSize, start, checkpoint)
+		rsp = c.observeWrappedAIResponse(requestCtx, caller, origRsp, tier, callerLabel, tokenSize, start, replay)
 		if !waitOrigAIResponseCallbackContext(requestCtx, origRsp) {
 			return nil, requestCtx.Err()
 		}
 		if overflowErr := ClassifyPromptTooLong(rsp, err); overflowErr != nil {
 			return rsp, overflowErr
 		}
-		if checkpoint != nil && c.DebugPrompt {
+		if replay != nil && c.DebugPrompt {
 			rsp.Debug(true)
 		}
 		return rsp, err
@@ -274,20 +274,22 @@ func (c *Config) observeWrappedAIResponse(
 	callerLabel string,
 	tokenSize int,
 	start time.Time,
-	checkpoint *interactiveCheckpoint,
+	replay *aiRequestReplay,
 ) *AIResponse {
-	if checkpoint == nil {
+	if replay == nil {
 		return TeeAIResponse(caller, origRsp, nil, func() {
 			c.finalizeTierConsumption(tier, int64(tokenSize), origRsp)
 		})
 	}
+	capture := replay.newAttemptCapture()
 	return TeeAIResponse(
 		caller,
 		origRsp,
 		func(teeResp *AIResponse) {
-			c.onFirstAIResponseByte(origRsp, teeResp, tier, callerLabel, start, checkpoint)
+			c.onFirstAIResponseByte(origRsp, teeResp, tier, callerLabel, start, capture)
 		},
 		func() {
+			capture.onSourceClosed()
 			c.onAIResponseFinished(requestCtx, origRsp, tier, callerLabel, tokenSize, start)
 		},
 	)
@@ -299,7 +301,7 @@ func (c *Config) onFirstAIResponseByte(
 	tier consts.ModelTier,
 	callerLabel string,
 	start time.Time,
-	checkpoint *interactiveCheckpoint,
+	capture *aiRequestReplayCapture,
 ) {
 	now := time.Now()
 	du := now.Sub(start)
@@ -307,7 +309,7 @@ func (c *Config) onFirstAIResponseByte(
 	c.EmitInfo("[%s] ai response from %v:%v first byte cost: %v",
 		callerLabel, origRsp.GetProviderName(), origRsp.GetModelName(), du.String())
 
-	checkpoint.saveResponseAsync(teeResp)
+	capture.startStreamCapture(teeResp)
 
 	c.EmitJSON(schema.EVENT_TYPE_AI_FIRST_BYTE_COST_MS, "system", map[string]any{
 		"ms":            du.Milliseconds(),
