@@ -3,6 +3,8 @@ package aireact
 import (
 	"context"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
 	"github.com/yaklang/yaklang/common/ai/aid/interaction"
@@ -68,6 +70,20 @@ func (r *ReAct) AskForClarification(ctx context.Context, question string, payloa
 	if err != nil {
 		log.Errorf("Failed to submit checkpoint request: %v", err)
 	}
+	startedAt := time.Now().Unix()
+	snapshotItem := aicommon.SessionSnapshotClarificationItem{
+		ID:            ep.GetId(),
+		TaskID:        taskID,
+		Mode:          "blocking",
+		Kind:          "open",
+		RecipientKind: interaction.ReplyToConversation,
+		Title:         strings.TrimSpace(question),
+		Summary:       strings.TrimSpace(question),
+		State:         "pending",
+		CreatedAt:     startedAt,
+		UpdatedAt:     startedAt,
+	}
+	r.config.RecordSessionSnapshotClarifications(snapshotItem)
 	r.config.EmitInteractiveJSON(
 		ep.GetId(),
 		schema.EVENT_TYPE_REQUIRE_USER_INTERACTIVE,
@@ -81,5 +97,17 @@ func (r *ReAct) AskForClarification(ctx context.Context, question string, payloa
 	r.config.CallAfterInteractiveEventReleased(ep.GetId(), params)
 	r.SaveTimeline()
 	suggestion := utils.InterfaceToString(params)
+	trimmed := strings.TrimSpace(suggestion)
+	snapshotItem.UpdatedAt = time.Now().Unix()
+	switch {
+	case ctx.Err() != nil || strings.EqualFold(trimmed, "cancel") || strings.EqualFold(trimmed, "close"):
+		snapshotItem.State = "cancelled"
+	case trimmed == "" || trimmed == "{}" || trimmed == "null" || strings.EqualFold(trimmed, "skip"):
+		snapshotItem.State = "skipped"
+	default:
+		snapshotItem.State = "submitted"
+		snapshotItem.Answer = trimmed
+	}
+	r.config.RecordSessionSnapshotClarifications(snapshotItem)
 	return suggestion
 }

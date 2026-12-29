@@ -40,16 +40,18 @@ type QuestionRecipient struct {
 }
 
 type QuestionRequest struct {
-	ID        string            `json:"id"`
-	TaskID    string            `json:"taskId"`
-	Mode      string            `json:"mode"`
-	ReplyTo   QuestionRecipient `json:"replyTo"`
-	Questions []Question        `json:"questions,omitempty"`
-	Form      *QuestionForm     `json:"form,omitempty"`
-	Meta      map[string]any    `json:"_meta,omitempty"`
-	Deadline  int64             `json:"deadline,omitempty"` // Unix milliseconds; absent means no timeout.
-	State     string            `json:"state"`
-	Touched   bool              `json:"touched"`
+	ID            string            `json:"id"`
+	TaskID        string            `json:"taskId"`
+	Mode          string            `json:"mode"`
+	ReplyTo       QuestionRecipient `json:"replyTo"`
+	Questions     []Question        `json:"questions,omitempty"`
+	Form          *QuestionForm     `json:"form,omitempty"`
+	Meta          map[string]any    `json:"_meta,omitempty"`
+	Deadline      int64             `json:"deadline,omitempty"` // Unix milliseconds; absent means no timeout.
+	State         string            `json:"state"`
+	Touched       bool              `json:"touched"`
+	Resolution    string            `json:"resolution,omitempty"`
+	ResolveReason string            `json:"resolveReason,omitempty"`
 }
 
 type Answer struct {

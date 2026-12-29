@@ -401,6 +401,13 @@ func (m *ClarificationManager) Resolve(ids []string, resolution, reason string) 
 	if reason == "" {
 		return nil, fmt.Errorf("resolve_reason is required when resolving or deferring a clarification")
 	}
+	var snapshotUpdates []SessionSnapshotClarificationItem
+	defer func() {
+		if len(snapshotUpdates) > 0 && m.config != nil {
+			m.config.RecordSessionSnapshotClarifications(snapshotUpdates...)
+		}
+	}()
+
 	m.session.mu.Lock()
 	defer m.session.mu.Unlock()
 
@@ -427,17 +434,26 @@ func (m *ClarificationManager) Resolve(ids []string, resolution, reason string) 
 		entries = append(entries, entry)
 	}
 
+	now := time.Now().Unix()
 	for _, entry := range entries {
 		q := entry.question
-		if resolution == ClarificationResolutionResolved &&
-			(q.Request.State == "pending" || q.Request.State == "expired") {
-			next := *q
+		next := *q
+		next.Request.Resolution = resolution
+		next.Request.ResolveReason = reason
+		next.updatedAt = now
+		shouldClose := resolution == ClarificationResolutionResolved &&
+			(q.Request.State == "pending" || q.Request.State == "expired")
+		if shouldClose {
 			next.Request.State = "cancelled"
 			next.Request.Deadline = 0
+		}
+		if shouldClose || next.Request.Resolution != q.Request.Resolution || next.Request.ResolveReason != q.Request.ResolveReason {
 			if err := m.config.emitQuestion(&next); err != nil {
 				return nil, err
 			}
-			*q = next
+		}
+		*q = next
+		if shouldClose {
 			if q.timer != nil {
 				q.timer.Stop()
 			}
@@ -448,6 +464,7 @@ func (m *ClarificationManager) Resolve(ids []string, resolution, reason string) 
 		}
 		entry.resolution = resolution
 		entry.resolveReason = reason
+		snapshotUpdates = append(snapshotUpdates, buildClarificationSnapshotItemFromQuestion(q))
 	}
 	m.bumpStateLocked()
 	return m.snapshotsLocked(targetIDs)
