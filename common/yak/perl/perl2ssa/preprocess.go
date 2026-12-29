@@ -44,6 +44,7 @@ var (
 var perlKeywords = map[string]bool{
 	"if": true, "unless": true, "while": true, "until": true, "for": true,
 	"foreach": true, "and": true, "or": true, "not": true, "xor": true,
+	"given": true, "when": true, "default": true,
 	"return": true, "print": true, "printf": true, "say": true, "open": true,
 	"close": true, "die": true, "warn": true, "eval": true, "do": true,
 	"goto": true, "last": true, "next": true, "redo": true, "sub": true,

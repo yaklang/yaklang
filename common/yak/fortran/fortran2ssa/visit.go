@@ -11,10 +11,11 @@ import (
 
 type fortranVisitor struct {
 	*ssa.FunctionBuilder
-	root   *ssa.Function
-	ast    fortranparser.ITranslation_unitContext
-	funcs  map[antlr.ParserRuleContext]*ssa.Function
-	filled map[antlr.ParserRuleContext]bool
+	root       *ssa.Function
+	ast        fortranparser.ITranslation_unitContext
+	funcs      map[antlr.ParserRuleContext]*ssa.Function
+	filled     map[antlr.ParserRuleContext]bool
+	resultName string
 }
 
 func (v *fortranVisitor) nilValue(val ssa.Value) ssa.Value {
@@ -174,7 +175,7 @@ func (v *fortranVisitor) fillProcedure(ctx antlr.ParserRuleContext, stmt antlr.P
 	v.FunctionBuilder = v.PushFunction(fn)
 
 	var params antlr.ParserRuleContext
-	resultName := ""
+	v.resultName = ""
 	switch s := stmt.(type) {
 	case *fortranparser.Subroutine_statementContext:
 		if s.Parameters() != nil {
@@ -184,11 +185,13 @@ func (v *fortranVisitor) fillProcedure(ctx antlr.ParserRuleContext, stmt antlr.P
 		if s.Parameters() != nil {
 			params, _ = s.Parameters().(antlr.ParserRuleContext)
 		}
-		if s.Function_result() != nil {
-			if fr, ok := s.Function_result().(*fortranparser.Function_resultContext); ok && fr != nil && fr.Ident() != nil {
-				resultName = fortranName(fr.Ident().(antlr.ParserRuleContext))
-			}
+		v.resultName = fortranName(s.GetName())
+		if result := s.Function_result(); result != nil && result.Ident() != nil {
+			v.resultName = fortranName(result.Ident())
 		}
+		// Both arms may assign the first value. Declare the result in the
+		// parent scope so the join binds a phi rather than the function itself.
+		v.assignName(v.resultName, v.EmitValueOnlyDeclare(v.resultName))
 	}
 	if params != nil {
 		for _, child := range v.childContexts(params) {
@@ -217,20 +220,19 @@ func (v *fortranVisitor) fillProcedure(ctx antlr.ParserRuleContext, stmt antlr.P
 		v.visitStmt(st)
 	}
 	if !v.IsBlockFinish() {
-		if _, ok := ctx.(*fortranparser.FunctionContext); ok {
-			if resultName == "" {
-				if fs, ok := stmt.(*fortranparser.Function_statementContext); ok && fs.GetName() != nil {
-					resultName = fortranName(fs.GetName().(antlr.ParserRuleContext))
-				}
-			}
-			v.EmitReturn([]ssa.Value{v.readVar(resultName)})
-		} else {
-			v.EmitReturn(nil)
-		}
+		v.returnProcedure()
 	}
 	v.Finish()
-	v.FunctionBuilder = v.PopFunction()
+	v.resultName = ""
 	v.FunctionBuilder = prev
+}
+
+func (v *fortranVisitor) returnProcedure() {
+	if v.resultName == "" {
+		v.EmitReturn(nil)
+		return
+	}
+	v.EmitReturn([]ssa.Value{v.readVar(v.resultName)})
 }
 
 func (v *fortranVisitor) visitStmt(stmt fortranparser.IStatementContext) ssa.Value {
@@ -249,6 +251,22 @@ func (v *fortranVisitor) visitStmt(stmt fortranparser.IStatementContext) ssa.Val
 			v.assignName(fortranName(n.GetLeft().(antlr.ParserRuleContext)), right)
 		}
 		return v.nilValue(right)
+	case *fortranparser.Derived_declarationContext:
+		for _, id := range n.GetNames() {
+			name := fortranName(id)
+			if val := v.PeekValueInThisFunction(name); val != nil && val.IsParameter() {
+				continue
+			}
+			v.assignName(name, v.EmitMakeBuildWithType(ssa.NewMapType(ssa.CreateStringType(), ssa.CreateAnyType()), nil, nil))
+		}
+		return v.EmitConstInstNil()
+	case *fortranparser.Component_assignmentContext:
+		right := v.eval(n.GetRight())
+		obj, key := v.component(n.GetTarget())
+		if obj != nil && key != nil {
+			v.AssignVariable(v.CreateMemberCallVariable(obj, key), right)
+		}
+		return v.nilValue(right)
 	case *fortranparser.Pointer_assignment_statementContext:
 		right := v.eval(n.GetRight())
 		if n.GetLeft() != nil {
@@ -265,8 +283,11 @@ func (v *fortranVisitor) visitStmt(stmt fortranparser.IStatementContext) ssa.Val
 		return v.evalCallStatement(n)
 	case *fortranparser.Return_statementContext:
 		if v.Function != v.root {
-			v.EmitReturn(nil)
+			v.returnProcedure()
 		}
+		return v.EmitConstInstNil()
+	case *fortranparser.Select_case_statementContext:
+		v.visitSelectCase(n)
 		return v.EmitConstInstNil()
 	case *fortranparser.If_statementContext:
 		return v.visitIf(n)
@@ -342,6 +363,47 @@ func (v *fortranVisitor) visitWriteLike(raw interface{}) ssa.Value {
 		last = v.EmitConstInstNil()
 	}
 	return last
+}
+
+func (v *fortranVisitor) component(ref fortranparser.IComponent_refContext) (ssa.Value, ssa.Value) {
+	if ref == nil || ref.GetBase() == nil || len(ref.GetMembers()) == 0 {
+		return nil, nil
+	}
+	obj := v.readVar(fortranName(ref.GetBase()))
+	members := ref.GetMembers()
+	for _, id := range members[:len(members)-1] {
+		obj = v.nilValue(v.ReadMemberCallValue(obj, v.EmitConstInst(fortranName(id))))
+	}
+	return obj, v.EmitConstInst(fortranName(members[len(members)-1]))
+}
+
+func (v *fortranVisitor) visitSelectCase(n *fortranparser.Select_case_statementContext) {
+	sw := v.BuildSwitch()
+	sw.AutoBreak, sw.MatchLabels = true, true
+	sw.BuildCondition(func() ssa.Value { return v.eval(n.GetSelector()) })
+	body := func(c fortranparser.ICase_clauseContext) {
+		for _, stmt := range c.AllStatement() {
+			v.visitStmt(stmt)
+		}
+	}
+	var cases []fortranparser.ICase_clauseContext
+	for _, c := range n.AllCase_clause() {
+		if c.DEFAULT() != nil {
+			sw.BuildDefault(func() { body(c) })
+		} else {
+			cases = append(cases, c)
+		}
+	}
+	sw.BuildCaseSize(len(cases))
+	sw.SetCase(func(i int) []ssa.Value {
+		var labels []ssa.Value
+		for _, expr := range cases[i].GetLabels() {
+			labels = append(labels, v.nilValue(v.eval(expr)))
+		}
+		return labels
+	})
+	sw.BuildBody(func(i int) { body(cases[i]) })
+	sw.Finish()
 }
 
 func (v *fortranVisitor) visitIf(n *fortranparser.If_statementContext) ssa.Value {
@@ -516,8 +578,12 @@ func (v *fortranVisitor) evalCall(name string, args []ssa.Value) ssa.Value {
 	if name == "mod" && len(args) == 2 {
 		return v.EmitBinOp(ssa.OpMod, args[0], args[1])
 	}
-	target := v.readVar(name)
-	return v.EmitCall(v.NewCall(target, args))
+	// A procedure can call a sibling even though a function result of the
+	// same name is a local variable, not a closure over the outer scope.
+	if fn, ok := ssa.ToFunction(v.GetProgram().GetExportValue(name)); ok {
+		return v.EmitCall(v.NewCall(fn, args))
+	}
+	return v.EmitCall(v.NewCall(v.readVar(name), args))
 }
 
 func (v *fortranVisitor) evalCallStatement(n *fortranparser.Call_statementContext) ssa.Value {
@@ -550,6 +616,11 @@ func (v *fortranVisitor) eval(ctx interface{}) ssa.Value {
 		return v.EmitConstInst(strings.Contains(strings.ToLower(n.GetText()), "true"))
 	case *fortranparser.IdentifierContext:
 		return v.readVar(n.GetText())
+	case *fortranparser.Component_expressionContext:
+		obj, key := v.component(n.Component_ref())
+		if obj != nil && key != nil {
+			return v.nilValue(v.ReadMemberCallValue(obj, key))
+		}
 	case *fortranparser.Paren_expressionContext:
 		if n.Parenthesized_expression() != nil {
 			if pe, ok := n.Parenthesized_expression().(*fortranparser.Parenthesized_expressionContext); ok && pe != nil {
@@ -585,8 +656,6 @@ func (v *fortranVisitor) eval(ctx interface{}) ssa.Value {
 			return v.EmitBinOp(ssa.OpMul, left, right)
 		case "/":
 			return v.EmitBinOp(ssa.OpDiv, left, right)
-		case "%":
-			return v.EmitBinOp(ssa.OpMod, left, right)
 		case "**":
 			return v.EmitBinOp(ssa.OpPow, left, right)
 		}

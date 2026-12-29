@@ -223,8 +223,7 @@ func (v *rVisitor) evalBinary(n *rparser.Binary_operatorContext) ssa.Value {
 	}
 	if op == "|>" || op == "%>%" {
 		if call, ok := rhsNode.(*rparser.CallContext); ok {
-			args := append([]namedValue{{val: lhs}}, v.namedArguments(call.Argument_list())...)
-			return v.callWithArgs(call, args)
+			return v.callWithArgs(call, lhs)
 		}
 	}
 	rhs := v.eval(rhsNode)
@@ -287,7 +286,7 @@ func (v *rVisitor) evalExtract(n *rparser.Extract_operatorContext) ssa.Value {
 	if current := v.ReadMemberCallValueByName(obj, member); current != nil {
 		return current
 	}
-	if obj.IsParameter() || obj.GetType().GetTypeKind() == ssa.NullTypeKind {
+	if obj.GetType().GetTypeKind() == ssa.NullTypeKind {
 		return v.callRuntime(op, []ssa.Value{obj, key})
 	}
 	return v.readIndex(obj, key)

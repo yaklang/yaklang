@@ -24,6 +24,7 @@ func CreateBuilder() ssa.Builder {
 	builder := &SSABuilder{PreHandlerBase: ssa.NewPreHandlerBase()}
 	builder.WithLanguageConfigOpts(
 		ssa.WithLanguageConfigBind(true),
+		ssa.WithDynamicMemberReads(true),
 		ssa.WithLanguageConfigSupportClass(true),
 		ssa.WithLanguageConfigIsSupportClassStaticModifier(true),
 		ssa.WithLanguageConfigAllowStaticMemberAccessByInstance(true),

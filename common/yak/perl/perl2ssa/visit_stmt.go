@@ -30,23 +30,55 @@ func (v *perlVisitor) visitConditionalStatement(n *perlparser.Conditional_statem
 	}, func() {
 		v.evalBlock(n.GetBlock())
 	})
-	for _, raw := range n.AllElsif_clause() {
-		e, ok := raw.(*perlparser.ElsifContext)
-		if !ok || e == nil {
+	// An elsif predicate is only evaluated on the preceding false edge.
+	// Keep its join separate, just as for an explicitly nested if.
+	var fallback func()
+	if ec, ok := n.Else_clause().(*perlparser.ElseContext); ok {
+		fallback = func() { v.evalBlock(ec.GetBlock()) }
+	}
+	clauses := n.AllElsif_clause()
+	for i := len(clauses) - 1; i >= 0; i-- {
+		elsif, ok := clauses[i].(*perlparser.ElsifContext)
+		if !ok {
 			continue
 		}
-		elsif := e
-		ib.SetCondition(func() ssa.Value {
-			return v.nilValue(v.eval(elsif.GetCondition()))
-		}, func() {
-			v.evalBlock(elsif.GetBlock())
-		})
+		next := fallback
+		fallback = func() {
+			branch := v.CreateIfBuilder()
+			branch.SetCondition(func() ssa.Value { return v.eval(elsif.GetCondition()) }, func() { v.evalBlock(elsif.GetBlock()) })
+			branch.SetElse(next)
+			branch.Build()
+		}
 	}
-	if ec, ok := n.Else_clause().(*perlparser.ElseContext); ok && ec != nil {
-		ib.SetElse(func() { v.evalBlock(ec.GetBlock()) })
-	}
+	ib.SetElse(fallback)
 	ib.Build()
 	return v.EmitConstInstNil()
+}
+
+func (v *perlVisitor) visitGiven(n perlparser.IGiven_statementContext) {
+	defer v.SetRange(n)()
+	sw := v.BuildSwitch()
+	sw.AutoBreak, sw.MatchLabels = true, true
+	sw.BuildCondition(func() ssa.Value {
+		subject := v.nilValue(v.eval(n.Expression()))
+		v.AssignVariable(v.CreateLocalVariable("$_"), subject)
+		return subject
+	})
+	arms := n.AllWhen_clause()
+	sw.BuildCaseSize(len(arms))
+	sw.SetCase(func(i int) []ssa.Value {
+		arm := arms[i]
+		defer v.SetRange(arm)()
+		if arm.NUMBER() != nil {
+			return []ssa.Value{v.numberValue(arm.NUMBER().GetText())}
+		}
+		return []ssa.Value{v.EmitConstInst(v.stringValue(arm.GetLabel().GetText()))}
+	})
+	sw.BuildBody(func(i int) { v.evalBlock(arms[i].Block_stmt()) })
+	if body := n.Block_stmt(); body != nil {
+		sw.BuildDefault(func() { v.evalBlock(body) })
+	}
+	sw.Finish()
 }
 
 func (v *perlVisitor) visitPostfixConditional(n *perlparser.Postfix_conditional_statementContext) ssa.Value {

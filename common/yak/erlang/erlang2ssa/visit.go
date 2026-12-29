@@ -297,6 +297,10 @@ func (v *erlangVisitor) matchClause(clause *erlangparser.FunctionClauseContext, 
 		if test == nil {
 			return
 		}
+		// Plain variable patterns bind values but do not constrain the clause.
+		if truth, known := ssa.ConstantBoolean(test); known && truth {
+			return
+		}
 		if condition == nil {
 			condition = test
 		} else {
@@ -1017,10 +1021,11 @@ func (v *erlangVisitor) evalCase(ctx antlr.ParserRuleContext) ssa.Value {
 	if len(clauses) == 0 {
 		return v.EmitConstInstNil()
 	}
-	ib := v.CreateIfBuilder()
-	for i, clause := range clauses {
-		c := clause
-		last := i == len(clauses)-1
+	// Each failed pattern enters the next clause. Preserve a separate
+	// two-way join per test so a known subject can select the right value.
+	var build func(int)
+	build = func(i int) {
+		c := clauses[i]
 		cond := func() ssa.Value {
 			patCtx, _ := c.Expr().(antlr.ParserRuleContext)
 			condVal := v.patternCondition(patCtx, subject)
@@ -1048,13 +1053,16 @@ func (v *erlangVisitor) evalCase(ctx antlr.ParserRuleContext) ssa.Value {
 			}
 			v.AssignVariable(v.CreateVariable(tmp), v.nilValue(val))
 		}
-		if last {
-			ib.SetElse(bodyFn)
-		} else {
-			ib.SetCondition(cond, bodyFn)
+		if i == len(clauses)-1 {
+			bodyFn()
+			return
 		}
+		ib := v.CreateIfBuilder()
+		ib.SetCondition(cond, bodyFn)
+		ib.SetElse(func() { build(i + 1) })
+		ib.Build()
 	}
-	ib.Build()
+	build(0)
 	return v.readVar(tmp)
 }
 

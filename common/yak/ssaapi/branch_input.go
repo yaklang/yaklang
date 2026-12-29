@@ -231,6 +231,48 @@ func adjacentCondition(first *ssa.Phi, use *Value) (*ssa.If, bool) {
 	return nil, false
 }
 
+// A formal can only be substituted by the actual at the current call site.
+// Never infer a value from the other callers of the same function.
+func (a *AnalyzeContext) controlConstant(owner ssa.Instruction, site *Value, id int64) (*ssa.ConstInst, bool) {
+	value, ok := a.getResolvedValue(owner, id)
+	if !ok || value == nil {
+		return nil, false
+	}
+	if p, ok := ssa.ToParameter(value); ok {
+		fn := owner.GetFunc()
+		if site == nil || fn == nil || p.IsFreeValue || p.Masked() {
+			return nil, false
+		}
+		call, ok := ssa.ToCall(site.getValue())
+		i := p.FormalParameterIndex
+		if !ok || call.GetProgram() != fn.GetProgram() || call.Method != fn.GetId() || call.IsEllipsis ||
+			i < 0 || i >= len(call.Args) || i >= len(fn.Params) || fn.Params[i] != id || i == fn.VariadicParameterIndex() {
+			return nil, false
+		}
+		// Self-recursion stays in the same function frame. Once the
+		// recursive invocation starts, the outer argument is no longer
+		// evidence for the current guard.
+		if a.direct == BottomUseAnalysis {
+			if active := a.peekCall(0); active != nil && active.Method == fn.GetId() && active.GetId() != call.GetId() {
+				return nil, false
+			}
+		}
+		value, _ = a.getResolvedValue(call, call.Args[i])
+	}
+	return ssa.ReachingConstant(value)
+}
+
+func supportsLiteralControl(prog *ssa.Program) bool {
+	if prog == nil {
+		return false
+	}
+	switch prog.Language {
+	case ssaconfig.SWIFT, ssaconfig.OBJC, ssaconfig.PERL, ssaconfig.ERLANG, ssaconfig.RUBY, ssaconfig.R, ssaconfig.FORTRAN:
+		return true
+	}
+	return false
+}
+
 // Project a literal key test only in the matching invocation. A lookup
 // from another call, a mutable predicate, or a comparison with coercions
 // must keep both branches feasible.
@@ -249,6 +291,17 @@ func (a *AnalyzeContext) staticBranch(branch *ssa.If) (bool, bool) {
 	if ok {
 		if truth, known := a.inductionTest(cmp, branch); known {
 			return truth, true
+		}
+		if ssa.IsCompareOpcode(cmp.Op) && supportsLiteralControl(cmp.GetProgram()) {
+			site := a.getLastCauseCall(a.direct)
+			x, xok := a.controlConstant(cmp, site, cmp.X)
+			y, yok := a.controlConstant(cmp, site, cmp.Y)
+			if xok && yok && x.IsInteger() && y.IsInteger() {
+				if c := ssa.CalcConstBinary(x, y, cmp.Op); c != nil {
+					truth, known := c.GetRawValue().(bool)
+					return truth, known
+				}
+			}
 		}
 	}
 	if !ok || cmp.Op != ssa.OpEq && cmp.Op != ssa.OpNotEq || cmp.GetProgram() == nil {

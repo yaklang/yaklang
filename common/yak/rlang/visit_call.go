@@ -9,13 +9,28 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
-func (v *rVisitor) callWithArgs(call *rparser.CallContext, named []namedValue) ssa.Value {
+func (v *rVisitor) callWithArgs(call *rparser.CallContext, piped ssa.Value) ssa.Value {
 	if v.IsBlockFinish() {
 		return v.EmitConstInstNil()
 	}
 	name := ""
 	if ident, ok := call.GetFunction().(*rparser.IdentifierContext); ok {
 		name = strings.TrimSpace(ident.GetText())
+	}
+	var raw []rparser.IArgumentContext
+	if list := call.Argument_list(); list != nil {
+		raw = list.AllArgument()
+	}
+	if name == "switch" {
+		return v.evalSwitch(call, piped, raw)
+	}
+	var named []namedValue
+	if piped != nil {
+		named = append(named, namedValue{val: piped})
+	}
+	for _, arg := range raw {
+		key, node := argumentParts(arg)
+		named = append(named, namedValue{name: key, val: v.eval(node)})
 	}
 	if name == "c" || name == "list" {
 		return v.builtinAggregate(named)
@@ -122,7 +137,58 @@ func (v *rVisitor) evalCall(call *rparser.CallContext) ssa.Value {
 	if call == nil {
 		return v.EmitConstInstNil()
 	}
-	return v.callWithArgs(call, v.namedArguments(call.Argument_list()))
+	return v.callWithArgs(call, nil)
+}
+
+// switch is a special form: lower each alternative inside its own block,
+// not as an eagerly evaluated argument of an opaque runtime call.
+func (v *rVisitor) evalSwitch(call *rparser.CallContext, selector ssa.Value, args []rparser.IArgumentContext) ssa.Value {
+	if selector == nil && len(args) > 0 {
+		_, node := argumentParts(args[0])
+		selector = v.eval(node)
+		args = args[1:]
+	}
+	if selector == nil || len(args) == 0 || v.IsBlockFinish() {
+		return v.EmitConstInstNil()
+	}
+	type arm struct {
+		label string
+		body  rparser.IExpressionContext
+	}
+	var arms []arm
+	byName := false
+	for _, arg := range args {
+		label, body := argumentParts(arg)
+		byName = byName || label != ""
+		arms = append(arms, arm{label, body})
+	}
+	if c, ok := ssa.ToConstInst(selector); ok {
+		byName = c.IsString()
+	}
+	tmp := v.tempName("switch", call.GetStart().GetStart())
+	v.assignName(tmp, v.EmitConstInstNil())
+	sw := v.BuildSwitch()
+	sw.AutoBreak, sw.MatchLabels = true, true
+	sw.BuildCondition(func() ssa.Value { return selector })
+	if byName {
+		for i, item := range arms {
+			if item.label == "" {
+				sw.BuildDefault(func() { v.assignName(tmp, v.eval(item.body)) })
+				arms = append(arms[:i], arms[i+1:]...)
+				break
+			}
+		}
+	}
+	sw.BuildCaseSize(len(arms))
+	sw.SetCase(func(i int) []ssa.Value {
+		if byName {
+			return []ssa.Value{v.EmitConstInst(arms[i].label)}
+		}
+		return []ssa.Value{v.intValue(int64(i + 1))}
+	})
+	sw.BuildBody(func(i int) { v.assignName(tmp, v.eval(arms[i].body)) })
+	sw.Finish()
+	return v.readIdentifierName(tmp)
 }
 
 func (v *rVisitor) evalIf(n *rparser.If_statementContext) ssa.Value {

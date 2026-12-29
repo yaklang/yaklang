@@ -791,6 +791,11 @@ func (v *Value) getBottomUses(actx *AnalyzeContext, opt ...OperationOption) (res
 			return Values{v}
 		}
 
+		// A call on an excluded path must not enter its callee. In
+		// particular, the recursive step cannot run in the base case.
+		if v.IsCall() && actx.HasUntilNode() && supportsLiteralControl(v.getValue().GetProgram()) && actx.excludedByGuard(v.getValue()) {
+			return Values{v}
+		}
 		if next, values, ok := actx.linearCall(v, opt...); ok {
 			if next == nil {
 				return values

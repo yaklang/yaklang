@@ -2165,6 +2165,11 @@ func (b *astbuilder) buildIfStatement(ast *objcparser.SelectionStatementContext)
 func (b *astbuilder) buildSwitchStatement(ast *objcparser.SelectionStatementContext) {
 	Switchbuilder := b.BuildSwitch()
 	Switchbuilder.AutoBreak = false
+	Switchbuilder.MatchLabels = true
+	Switchbuilder.BuildCondition(func() ssa.Value {
+		value, _ := b.buildExpression(ast.Expression().(*objcparser.ExpressionContext), false)
+		return b.ensureValue(value)
+	})
 
 	var casepList []*objcparser.LabeledStatementContext
 	var defaultp *objcparser.LabeledStatementContext
@@ -2175,6 +2180,11 @@ func (b *astbuilder) buildSwitchStatement(ast *objcparser.SelectionStatementCont
 				defaultp = commSwitchCase
 			}
 			if commSwitchCase.Case() != nil {
+				// Ranges and a non-final default do not have a one-to-one
+				// mapping from equality tests to source-ordered inputs.
+				if len(commSwitchCase.AllExpression()) != 1 || defaultp != nil {
+					Switchbuilder.MatchLabels = false
+				}
 				casepList = append(casepList, commSwitchCase)
 			}
 		}

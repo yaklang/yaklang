@@ -104,6 +104,27 @@ func (a *AnalyzeContext) selfReturnInputs(call *ssa.Call) ([]ssa.Value, bool) {
 			terminal = true
 			inputs = append(inputs, value)
 			pending = append(pending, call.Args[i])
+		case *ssa.Call:
+			// A helper in the recursive update may read a loop-invariant
+			// parameter. Its normal call walk determines which inputs it
+			// uses. Do not treat every actual as a returned value.
+			helper := a.projectionCallee(x)
+			if helper == nil || helper == fn || helper.IsExtern() || len(helper.Return) != 1 ||
+				len(x.Binding) != 0 || len(x.ArgMember) != 0 || len(helper.SideEffects) != 0 {
+				return nil, false
+			}
+			for _, arg := range x.Args {
+				raw, _ := a.getResolvedValue(x, arg)
+				p, ok := ssa.ToParameter(raw)
+				if !ok || p.IsFreeValue || p.Masked() {
+					return nil, false
+				}
+				i := p.FormalParameterIndex
+				if i < 0 || i >= len(fn.Params) || fn.Params[i] != arg || call.Args[i] != arg {
+					return nil, false
+				}
+			}
+			inputs = append(inputs, x)
 		case *ssa.BinOp:
 			pending = append(pending, x.X, x.Y)
 		case *ssa.UnOp:

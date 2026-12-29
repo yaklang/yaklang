@@ -123,6 +123,13 @@ end program demo
 			cond, ok := ssa.ToBinOp(conditions[0])
 			require.True(t, ok, "unexpected predicate: %v", conditions[0])
 			require.Equal(t, fn.Params[0], cond.X)
+			branchInst, ok := phi.GetInstructionById(phi.SelectBranch)
+			require.True(t, ok)
+			branch, ok := ssa.ToIfInstruction(branchInst)
+			require.True(t, ok)
+			require.Equal(t, cond.GetId(), branch.Cond)
+			require.NotEqual(t, branch.True, branch.False)
+			require.Len(t, phi.GetBlock().Preds, 2)
 		})
 	}
 }

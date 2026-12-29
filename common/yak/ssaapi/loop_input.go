@@ -10,6 +10,7 @@ import (
 // latch. Only restrict source searches when the CFG proves an input cannot
 // contribute. Keep the IR intact for unfiltered use/definition queries.
 type loopInputs struct {
+	analysis      *AnalyzeContext
 	header        *ssa.BasicBlock
 	loop          *ssa.Loop
 	counter, next int64
@@ -52,7 +53,7 @@ func (a *AnalyzeContext) loopInputs(phi *ssa.Phi) *loopInputs {
 	if !ok || len(header.Preds) != 2 {
 		return nil
 	}
-	return &loopInputs{header: header, loop: instr}
+	return &loopInputs{analysis: a, header: header, loop: instr}
 }
 
 func (l *loopInputs) literal(id int64) (int64, bool) {
@@ -92,6 +93,12 @@ func (l *loopInputs) count() (int64, bool) {
 		return 0, false
 	}
 	limit, ok := l.literal(cmp.Y)
+	if !ok && l.analysis != nil && supportsLiteralControl(cmp.GetProgram()) {
+		a := l.analysis
+		if c, known := a.controlConstant(cmp, a.getLastCauseCall(a.direct), cmp.Y); known && c.IsInteger() {
+			limit, ok = c.Int64()
+		}
+	}
 	if !ok || first < 0 || first > 127 || limit < 0 || limit > 127 {
 		return 0, false
 	}

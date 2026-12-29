@@ -72,6 +72,8 @@ func (v *perlVisitor) evalStatement(stmt perlparser.IStatementContext) ssa.Value
 		if cs, ok := n.(*perlparser.Conditional_statementContext); ok && cs != nil {
 			val = v.visitConditionalStatement(cs)
 		}
+	} else if n := s.Given_statement(); n != nil {
+		v.visitGiven(n)
 	} else if n := s.Loop_statement(); n != nil {
 		if ls, ok := n.(*perlparser.Loop_statementContext); ok && ls != nil {
 			val = v.visitLoop(ls)
@@ -763,7 +765,7 @@ func (v *perlVisitor) readPerlMember(obj, key ssa.Value) ssa.Value {
 	if obj == nil || perlNullValue(obj) {
 		return v.EmitConstInstNil()
 	}
-	if v.isPerlMemberTarget(obj) {
+	if obj.IsParameter() || v.isPerlMemberTarget(obj) {
 		v.ensurePerlBlueprintMember(obj, key)
 		return v.nilValue(v.ReadMemberCallValue(obj, key))
 	}
