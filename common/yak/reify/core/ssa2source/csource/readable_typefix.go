@@ -2521,7 +2521,7 @@ func collectReadableCallArgumentEdits(e *ssaEmitter, text string) []textEdit {
 	if len(scopes) == 0 {
 		return nil
 	}
-	sigs := parseRenderedFunctionParamSignatures(text, masked)
+	sigs := e.readableFunctionParamSignatures(text, masked)
 	returns := e.readableFunctionReturns(text, masked)
 	paramCache := make(map[string][]renderedDeclInfo)
 	var edits []textEdit

@@ -59,7 +59,17 @@ func (e *ssaEmitter) readableDeclScopes(text, masked string) []renderedDeclScope
 
 // readableFunctionReturns parses rendered function return types once for the
 // current text and shares the map across readable collectors.
+func (e *ssaEmitter) readableFunctionParamSignatures(text, masked string) map[string]readableFuncSignature {
+	if e != nil && e.readableFrozenParamSigs != nil {
+		return e.readableFrozenParamSigs
+	}
+	return parseRenderedFunctionParamSignatures(text, masked)
+}
+
 func (e *ssaEmitter) readableFunctionReturns(text, masked string) map[string]renderedDeclInfo {
+	if e != nil && e.readableFrozenReturns != nil {
+		return e.readableFrozenReturns
+	}
 	if e != nil && e.readableCacheValid && e.readableCacheText == text && e.readableCacheReturns != nil {
 		return e.readableCacheReturns
 	}
