@@ -14,6 +14,7 @@ import (
 	"github.com/yaklang/gorm"
 	_ "github.com/yaklang/gorm/dialects/sqlite"
 	"github.com/yaklang/yaklang/common/log"
+	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
@@ -580,14 +581,15 @@ func ExactQueryStringArrayOr(db *gorm.DB, field string, s []string) *gorm.DB {
 const exactQueryStringArrayInFallbackLimit = 500
 
 // exactQueryStringArrayInClause builds the IN predicate for a dialect.
-// SQLite binds one JSON array parameter and expands it with json_each(), so
-// the statement has one bind variable regardless of len(values); chunking IN
+// isSQLite is decided by schema.IsSQLite so dialect detection stays in one
+// place. SQLite binds one JSON array parameter and expands it with json_each(),
+// so the statement has one bind variable regardless of len(values); chunking IN
 // lists cannot do that because GORM expands every element of a slice argument
 // into its own bind variable. Other dialects keep the bounded IN form and
 // return a diagnosable error when the list exceeds the limit instead of
 // silently truncating or hitting the driver's bind-variable ceiling.
-func exactQueryStringArrayInClause(dialect, field string, s []string) (string, []interface{}, error) {
-	if strings.HasPrefix(strings.ToLower(dialect), "sqlite") {
+func exactQueryStringArrayInClause(isSQLite bool, dialect, field string, s []string) (string, []interface{}, error) {
+	if isSQLite {
 		raw, err := json.Marshal(s)
 		if err != nil {
 			return "", nil, utils.Errorf("encode %s filter values as JSON failed: %s", field, err)
@@ -616,7 +618,7 @@ func ExactQueryStringArrayIn(db *gorm.DB, field string, s []string) *gorm.DB {
 	if db.Dialect() != nil {
 		dialect = db.Dialect().GetName()
 	}
-	query, args, err := exactQueryStringArrayInClause(dialect, field, s)
+	query, args, err := exactQueryStringArrayInClause(schema.IsSQLite(db), dialect, field, s)
 	if err != nil {
 		db.AddError(err)
 		return db

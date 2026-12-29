@@ -78,7 +78,7 @@ func TestExactQueryStringArrayIn(t *testing.T) {
 	}
 	values[0], values[15000], values[32766], values[39999] = "fourth", "second", "first", "third"
 
-	queryTemplate, args, err := exactQueryStringArrayInClause("sqlite3", "name", values)
+	queryTemplate, args, err := exactQueryStringArrayInClause(true, "sqlite3", "name", values)
 	assert.NoError(t, err)
 	assert.Equal(t, 1, len(args))
 	assert.Equal(t, 1, strings.Count(queryTemplate, "?"))
@@ -91,7 +91,7 @@ func TestExactQueryStringArrayIn(t *testing.T) {
 		})
 	}
 
-	_, _, err = exactQueryStringArrayInClause("mysql", "name", make([]string, 501))
+	_, _, err = exactQueryStringArrayInClause(false, "mysql", "name", make([]string, 501))
 	if assert.Error(t, err) {
 		assert.Contains(t, err.Error(), "supports at most 500 values")
 	}
