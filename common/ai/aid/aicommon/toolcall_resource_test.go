@@ -189,3 +189,32 @@ func TestToolCallResourceRebindsPreparedCallerToExecutionContext(t *testing.T) {
 	}
 	require.ErrorIs(t, <-executeDone, context.Canceled)
 }
+
+func TestReviewedForegroundToolRejectsAsyncExecution(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cfg := NewTestConfig(ctx, WithDisableAutoSkills(true), WithAgreeYOLO(), WithWorkdir(t.TempDir()), WithDisableCreateDBRuntime(true))
+	caller, err := NewToolCaller(ctx, WithToolCaller_AICallerConfig(cfg), WithToolCaller_Task(cfg.DefaultTask),
+		WithToolCaller_Emitter(cfg.Emitter), WithToolCaller_Reason("foreground test"))
+	require.NoError(t, err)
+	defer caller.cancel()
+	calls := 0
+	tool, err := aitool.New("foreground_fixture", aitool.WithDangerousNoNeedUserReview(true),
+		aitool.WithNoRuntimeCallback(func(context.Context, aitool.InvokeParams, io.Writer, io.Writer) (any, error) {
+			calls++
+			return "ok", nil
+		}))
+	require.NoError(t, err)
+	tool.RequireForeground = true
+	review, err := caller.ReviewToolCall(tool, aitool.InvokeParams{})
+	require.NoError(t, err)
+	resource, err := review.NewAsyncResource()
+	require.ErrorIs(t, err, asyncexecmanager.ErrInvalidResource)
+	require.ErrorContains(t, err, "foreground")
+	require.Nil(t, resource)
+	require.Zero(t, calls)
+
+	_, _, err = review.Execute()
+	require.NoError(t, err)
+	require.Equal(t, 1, calls)
+}

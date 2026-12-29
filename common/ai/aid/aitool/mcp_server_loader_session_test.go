@@ -3,12 +3,14 @@ package aitool
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/log"
+	"github.com/yaklang/yaklang/common/mcp/mcp-go/client"
 	"github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
 	"github.com/yaklang/yaklang/common/mcp/mcp-go/server"
 	"github.com/yaklang/yaklang/common/schema"
@@ -88,4 +90,76 @@ func TestLoadAIToolsFromMCPServer_NoAllowlist(t *testing.T) {
 	tools, err := LoadAIToolsFromMCPServer(context.Background(), srv, nil)
 	require.NoError(t, err)
 	require.Len(t, tools, 4)
+}
+
+func TestMCPToolTitleFallbacks(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		tool   mcp.Tool
+		zh, en string
+	}{
+		{"bilingual", mcp.Tool{Title: "Title", Meta: map[string]any{"yaklang.com/titleI18n": map[string]any{"zh": "读取文档", "en": "Read document"}}}, "读取文档", "Read document"},
+		{"title", mcp.Tool{Title: "Read document", Annotations: &mcp.ToolAnnotations{Title: "Old"}}, "Read document", "Read document"},
+		{"legacy", mcp.Tool{Annotations: &mcp.ToolAnnotations{Title: "Older title"}}, "Older title", "Older title"},
+		{"invalid", mcp.Tool{Title: "two\nlines", Meta: map[string]any{"yaklang.com/titleI18n": map[string]any{"zh": "spoof\u202elabel", "en": false}}}, "read_page (MCP:docs)", "read_page (MCP:docs)"},
+		{"no metadata", mcp.Tool{}, "read_page (MCP:docs)", "read_page (MCP:docs)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.tool.Name = "read_page"
+			tool, err := convertMCPToolToAITool(&tc.tool, &schema.MCPServer{Name: "docs"}, nil)
+			require.NoError(t, err)
+			require.Equal(t, "mcp_docs_read_page", tool.Name)
+			require.Equal(t, "read_page (MCP:docs)", tool.MCPToolName)
+			require.Equal(t, schema.I18n{Zh: tc.zh, En: tc.en}, tool.GetVerboseNameI18n())
+			require.Nil(t, tool.Meta)
+			require.Equal(t, "read_page", tc.tool.Name)
+		})
+	}
+}
+
+type recordedMCPCall struct {
+	client.MCPClient
+	args map[string]any
+}
+
+func (c *recordedMCPCall) CallTool(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	c.args = req.Params.Arguments
+	return mcp.NewToolResultText("ok"), nil
+}
+
+func TestMCPRuntimeIDAndScheduling(t *testing.T) {
+	remote := new(recordedMCPCall)
+	server := &schema.MCPServer{Name: "reports"}
+	for _, readOnly := range []bool{false, true} {
+		description := mcp.NewTool("select_runtime", mcp.WithString("runtime_id"))
+		description.Annotations = &mcp.ToolAnnotations{ReadOnlyHint: &readOnly}
+		tool, err := convertMCPToolToAITool(description, server, remote)
+		require.NoError(t, err)
+		require.False(t, tool.NoNeedUserReview)
+		require.Equal(t, !readOnly, tool.RequireForeground)
+		require.Equal(t, !readOnly, tool.RejectInterruptedReplay)
+		if readOnly {
+			require.Empty(t, tool.ExclusiveBatchGroup)
+		} else {
+			require.Equal(t, "mcp:reports", tool.ExclusiveBatchGroup)
+		}
+		runtime := WithRuntimeConfig(&ToolRuntimeConfig{RuntimeID: "internal"})
+		_, err = tool.InvokeWithParams(map[string]any{"runtime_id": "east"}, runtime)
+		require.NoError(t, err)
+		require.Equal(t, map[string]any{"runtime_id": "east"}, remote.args)
+		_, err = tool.InvokeWithParams(map[string]any{"runtime_id": 123}, runtime)
+		require.Error(t, err)
+		_, err = tool.InvokeWithParams(map[string]any{}, runtime)
+		require.NoError(t, err)
+		require.Empty(t, remote.args)
+	}
+
+	tool, err := convertMCPToolToAITool(mcp.NewTool("list"), server, remote)
+	require.NoError(t, err)
+	require.False(t, tool.RequireForeground)
+	require.False(t, tool.RejectInterruptedReplay)
+	require.Empty(t, tool.ExclusiveBatchGroup)
+	_, err = tool.Callback(context.Background(), InvokeParams{"runtime_id": "private"}, nil, io.Discard, io.Discard)
+	require.NoError(t, err)
+	require.Empty(t, remote.args)
 }

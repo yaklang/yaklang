@@ -2,6 +2,7 @@ package aireact
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"strings"
@@ -719,4 +720,31 @@ LOOP2:
 	require.True(t, task2Completed, "conversation 2 task should complete")
 	require.True(t, atomic.LoadInt32(&conv2ToolCallCount) >= 1,
 		"tool should have been called via directly_call_tool in conversation 2")
+}
+
+func TestReviewedToolSuppressesVerificationWhileWaiting(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var depth, running atomic.Int32
+	tool, err := aitool.New("wait_for_input", aitool.WithSimpleCallback(func(aitool.InvokeParams, io.Writer, io.Writer) (any, error) {
+		running.Store(depth.Load())
+		return "done", nil
+	}))
+	require.NoError(t, err)
+	r, err := NewTestReAct(aicommon.WithContext(ctx), aicommon.WithWorkdir(t.TempDir()), aicommon.WithTools(tool),
+		aicommon.WithAgreeYOLO(), aicommon.WithDisableToolCallerIntervalReview(true))
+	require.NoError(t, err)
+	r.config.SetVerificationWatchdogToolBlockingHooks(func() { depth.Add(1) }, func() { depth.Add(-1) })
+	action, err := aicommon.ExtractAction(`{"@action":"directly_call_tool","directly_call_tool_name":"wait_for_input","directly_call_tool_params":{}}`, schema.AI_REACT_LOOP_ACTION_DIRECTLY_CALL_TOOL)
+	require.NoError(t, err)
+	review, err := r.ReviewDirectToolCall(ctx, tool.Name, action, func(*aicommon.Action, string) (aitool.InvokeParams, bool, *aitool.Tool, error) {
+		return aitool.InvokeParams{}, false, tool, nil
+	})
+	require.NoError(t, err)
+	require.Zero(t, depth.Load())
+	result, _, err := r.ExecuteReviewedToolCall(ctx, review)
+	require.NoError(t, err)
+	require.True(t, result.Success)
+	require.Equal(t, int32(1), running.Load())
+	require.Zero(t, depth.Load())
 }

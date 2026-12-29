@@ -1,4 +1,4 @@
-__DESC__ = "A unified text file (Absolute File Path) reader that supports line-based and byte-chunk reading modes. Automatically detects binary file formats via mimetype (magic bytes) and redirects to appropriate built-in tools (read_excel_info, query_excel_data, read_word_structure, parse_office_to_text, zip_viewer, load_pcapfile/query_pcapdb, etc.) or Python scripts."
+__DESC__ = "A unified text file (Absolute File Path) reader that supports numbered lines, exact line spans (mode=verbatim), and byte chunks. Automatically detects binary file formats via mimetype (magic bytes) and redirects to appropriate built-in tools (read_excel_info, query_excel_data, read_word_structure, parse_office_to_text, zip_viewer, load_pcapfile/query_pcapdb, etc.) or Python scripts."
 __VERBOSE_NAME__ = "File Reader"
 __VERBOSE_NAME_ZH__ = "文件读取"
 __KEYWORDS__ = "memory management,file reading,large file,file handling,reading,data processing,buffer,performance,offset,chunk size,streaming,line reading,binary detection,mimetype,excel,xlsx,pdf,docx,zip,pcap,office,read_excel_info,query_excel_data,parse_office_to_text"
@@ -7,6 +7,7 @@ __USAGE__ = <<<USAGE_BLOCK
 读取文本文件，返回带行号的结果；路径参数是 `file`，不是 `path`。使用绝对路径，路径不确定时先定位文件。
 
 `mode` 默认 auto，与 lines 一样按行读取；offset 为起始行号（1-based，0 表示开头），lines 默认 200，line-size 默认 1024。chunk 按字节读取，offset 为字节偏移，不提供行号；chunk-size 默认/最大 30000。
+需要原样复制时使用 mode=verbatim，offset 为起始行号（从 1 开始），lines 指定行数。保留原始缩进、空行和换行符，整段最多 30000 字节，超出时缩小范围。
 大文件先搜索或分页，不一次读取全文。二进制文件不会直接输出乱码，会推荐 Excel、Word、ZIP、PCAP 等对应工具。
 
 以下仅是业务参数示例，按当前 action 协议提交，不以 read_file 为原生函数名：
@@ -136,10 +137,10 @@ defaultLineTargetBytes = 10240
 defaultLineHardCap = 400
 
 t := cli.String("file", cli.setRequired(true), cli.setHelp("target file absolute path you want to read; for AI tool calls always use an absolute path"))
-mode := cli.String("mode", cli.setDefault("auto"), cli.setHelp("read mode: 'auto' (default), 'chunk', or 'lines'; auto prefers chunk mode for large text files"))
+mode := cli.String("mode", cli.setDefault("auto"), cli.setHelp("read mode: 'auto' or 'lines' for numbered lines, 'verbatim' for an exact line span including whitespace (30000 bytes max), 'chunk' for bytes"))
 chunkSize := cli.Int("chunk-size", cli.setRequired(false), cli.setHelp("size for chunk read when mode=chunk, max: 30000; <=0 uses mode default"), cli.setDefault(0))
 offset := cli.Int("offset", cli.setRequired(false), cli.setDefault(0))
-lines := cli.Int("lines", cli.setRequired(false), cli.setHelp("how many lines you want to read when mode=lines; <=0 enables auto sizing"), cli.setDefault(0))
+lines := cli.Int("lines", cli.setRequired(false), cli.setHelp("line count for lines or verbatim; verbatim starts at line offset (1-based), default 200 lines"), cli.setDefault(0))
 lineSize := cli.Int("line-size", cli.setRequired(false), cli.setHelp("the max columns in a line when mode=lines, default 1024"), cli.setDefault(defaultLineSize))
 cli.check()
 
@@ -407,8 +408,8 @@ if detectedMime == "" {
     }
 }
 
-if mode != "auto" && mode != "chunk" && mode != "lines" {
-    yakit.Error("invalid mode: %v, must be 'auto', 'chunk' or 'lines'", mode)
+if mode != "auto" && mode != "chunk" && mode != "lines" && mode != "verbatim" {
+    yakit.Error("invalid mode: %v, must be 'auto', 'chunk', 'lines' or 'verbatim'", mode)
     return
 }
 
@@ -447,7 +448,7 @@ if effectiveMode == "chunk" {
     }
     raw, err := io.ReadAll(io.LimitReader(f, effectiveChunkSize))
     _ = err
-    n := len(string(raw))
+    n := len(raw)
     if n <= 0 && err != nil {
         yakit.Error("MET ERR: %v", err)
     }
@@ -473,12 +474,50 @@ if effectiveMode == "chunk" {
     }
     defer f.Close()
 
+    reader = bufio.NewReaderSize(f, defaultChunkSize + 1)~
+    // ReadSlice includes the original line terminator. Bound each read and
+    // refuse an oversized selection before emitting any part of it.
+    if mode == "verbatim" {
+        selectedBytes = 0
+        start = offset
+        if start < 1 { start = 1 }
+        content = ""
+        selected = 0
+        for number = 1; selected < lines; number++ {
+            raw, readErr = reader.ReadSlice(10)
+            // Drain oversized lines outside the requested range in bounded fragments.
+            if number < start {
+                for readErr != nil && len(raw) == defaultChunkSize + 1 {
+                    raw, readErr = reader.ReadSlice(10)
+                }
+            } else if selectedBytes + len(raw) > defaultChunkSize {
+                yakit.Error("Selected text exceeds %v bytes. Read a smaller span or use chunk mode.", defaultChunkSize)
+                return
+            }
+            if readErr != nil && readErr != io.EOF {
+                yakit.Error("read failed: %v", readErr)
+                return
+            }
+            if number < start && readErr == nil { continue }
+            if len(raw) == 0 || number < start { break }
+            selectedBytes += len(raw)
+            content += string(raw)
+            selected++
+        }
+        if selected == 0 {
+            yakit.Info("No lines read from offset %v", start)
+            return
+        }
+        printf("%s", content)
+        yakit.File(t, yakit.fileReadAction(start, selected, "line", content))
+        return
+    }
+
     allContent := ""
     formattedContent := ""
     count=0
     start = offset - 1
     if start < 0 { start = 0 }
-    end = start + lines
     bytesCount = 0
     selectedLines = 0
     visibleBytes = 0
@@ -490,34 +529,38 @@ if effectiveMode == "chunk" {
         }
     }
     for {
+        if autoLineMode && selectedLines >= defaultLineHardCap { break }
         count++
-        text, err := f.ReadLine()
-        if err != nil {
-            if len(text) <= 0 {
-                count--
-            }
-            break
+        // Count the original bytes including CRLF. In Yak len(string) counts runes.
+        raw, err := reader.ReadString(10)
+        if err != nil && err != io.EOF {
+            yakit.Error("read failed: %v", err)
+            return
         }
-        bytesCount += len(text) + 1
+        if raw == "" { break }
+        bytesCount += len([]byte(raw))
         if count <= start { continue }
+        text := raw
+        if str.HasSuffix(raw, "\n") {
+            text = str.TrimSuffix(str.TrimSuffix(raw, "\n"), "\r")
+        }
 
         displayText := text
         if len(displayText) > lineSize {
-            displayText = displayText[:lineSize] + "..."
+            displayText = displayText[:lineSize] + "... [truncated]"
         }
 
-        if !autoLineMode && count > end { break }
-        if autoLineMode && selectedLines >= defaultLineHardCap { break }
         if formattedContent != "" {
             formattedContent += "\n"
         }
         formattedContent += sprintf("%3d | %s", count, displayText)
-        if allContent != "" {
+        if selectedLines > 0 {
             allContent += "\n"
         }
         allContent += text
         selectedLines++
-        visibleBytes += len(displayText) + 1
+        visibleBytes += len([]byte(displayText))
+        if str.HasSuffix(raw, "\n") { visibleBytes++ }
         if !autoLineMode {
             if selectedLines >= lines { break }
         } else {
@@ -528,7 +571,7 @@ if effectiveMode == "chunk" {
     println(formattedContent)
     yakit.File(t, yakit.fileReadAction(offset, selectedLines, "line", allContent))
     if formattedContent != "" {
-        yakit.Info("%s\n\ntotal-bytes: %v read-bytes: %v displayed-lines: %v displayed-bytes: %v percent: %.2f%%", formattedContent, size, bytesCount, selectedLines, visibleBytes, (float64(bytesCount) / float64(size)) * 100)
+        yakit.Info("total-bytes: %v read-bytes: %v displayed-lines: %v displayed-bytes: %v percent: %.2f%%", size, bytesCount, selectedLines, visibleBytes, (float64(bytesCount) / float64(size)) * 100)
     } else {
         yakit.Info("No lines read from offset %v\ntotal-bytes: %v read-bytes: %v percent: %.2f%%", offset, size, bytesCount, (float64(bytesCount) / float64(size)) * 100)
     }

@@ -15,6 +15,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/ai"
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
+	"github.com/yaklang/yaklang/common/ai/aid/aicommon/aiskillloader"
 	"github.com/yaklang/yaklang/common/ai/aid/aimem"
 	"github.com/yaklang/yaklang/common/ai/aid/aireact/reactloops"
 	"github.com/yaklang/yaklang/common/ai/aid/aireact/reactloops/asyncexecmanager"
@@ -33,6 +34,8 @@ import (
 )
 
 const MainTaskQueueName = "react-main-queue"
+
+var builtinSkillCatalog aiskillloader.BuiltinSkillCatalog
 
 // 同步类型常量
 const (
@@ -228,6 +231,11 @@ func NewReAct(opts ...aicommon.ConfigOption) (*ReAct, error) {
 		aiSkillsDir := consts.GetDefaultAISkillsDir()
 		if err := ExtractBuiltinSkillsToDir(aiSkillsDir); err != nil {
 			log.Warnf("failed to extract built-in skills to %s: %v", aiSkillsDir, err)
+		}
+		if loader, ok := cfg.GetSkillLoader().(*aiskillloader.AutoSkillLoader); ok {
+			if err := loader.UseBuiltinCatalog(&builtinSkillCatalog, GetBuiltinSkillsFS()); err != nil {
+				log.Warnf("failed to scope database skills to the current release: %v", err)
+			}
 		}
 		if err := cfg.LoadBuiltinSkillsFromDir(aiSkillsDir); err != nil {
 			log.Warnf("failed to load skills from %s: %v", aiSkillsDir, err)

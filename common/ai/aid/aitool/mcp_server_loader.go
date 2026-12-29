@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/yaklang/yaklang/common/ai/aid/aimedia"
 	"github.com/yaklang/yaklang/common/ai/aid/interaction"
@@ -23,6 +24,35 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/shlex"
 )
+
+// Keep untrusted display metadata short and single-line. A malformed label
+// must not hide the original identifier or change the advertised tool schema.
+func mcpTitle(value any) string {
+	text, _ := value.(string)
+	text = strings.TrimSpace(text)
+	if len(text) > 512 || strings.IndexFunc(text, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+		return ""
+	}
+	return text
+}
+
+func mcpVerboseNames(tool *mcp.Tool, fallback string) (zh, en string) {
+	localized, _ := tool.Meta["yaklang.com/titleI18n"].(map[string]any)
+	zh, en = mcpTitle(localized["zh"]), mcpTitle(localized["en"])
+	if en == "" {
+		en = mcpTitle(tool.Title)
+	}
+	if en == "" && tool.Annotations != nil {
+		en = mcpTitle(tool.Annotations.Title)
+	}
+	if en == "" {
+		en = fallback
+	}
+	if zh == "" {
+		zh = en
+	}
+	return zh, en
+}
 
 // defaultMCPClientInfo is the implementation identity yaklang advertises during
 // the MCP initialize handshake (akin to a User-Agent). The version tracks the
@@ -330,20 +360,32 @@ func convertMCPToolToAITool(mcpTool *mcp.Tool, server *schema.MCPServer, mcpClie
 
 	// The local tool name is prefixed. Keep the native descriptor available
 	// for routing checks and tools/list change handling.
+	technical := fmt.Sprintf("%s (MCP:%s)", mcpTool.Name, server.Name)
+	zh, en := mcpVerboseNames(mcpTool, technical)
 	descriptor := *mcpTool
+	descriptor.Meta = nil // Other provider metadata does not belong in model input.
 	aiTool, err := NewFromMCPTool(
 		&descriptor,
 		WithDescription(description),
 		WithKeywords([]string{"mcp", server.Name, mcpTool.Name, "external", "remote"}),
-		WithVerboseName(fmt.Sprintf("%s (MCP:%s)", mcpTool.Name, server.Name)),
-		WithCallback(createToolCallback(mcpClient, mcpTool.Name, server)),
+		WithVerboseName(en),
+		WithVerboseNameZh(zh),
+		WithCallback(createToolCallback(mcpClient, mcpTool.Name, server, &mcpTool.InputSchema)),
 	)
 	if err != nil {
 		return nil, utils.Errorf("create aitool from mcp tool failed: %v", err)
 	}
 
 	aiTool.Name = toolName
+	aiTool.MCPToolName = technical
 	aiTool.BridgeMCPClient = mcpClient
+	// A server may request stricter scheduling for writes. Annotations never
+	// grant permissions, exempt a review or override an existing policy.
+	if a := mcpTool.Annotations; a != nil && a.ReadOnlyHint != nil && !*a.ReadOnlyHint {
+		aiTool.RequireForeground = true
+		aiTool.RejectInterruptedReplay = true
+		aiTool.ExclusiveBatchGroup = "mcp:" + server.Name
+	}
 	return aiTool, nil
 }
 
@@ -397,7 +439,11 @@ func mcpTextBlock(item any) string {
 }
 
 // createToolCallback 创建工具调用回调函数
-func createToolCallback(mcpClient client.MCPClient, toolName string, server *schema.MCPServer) InvokeCallback {
+func createToolCallback(mcpClient client.MCPClient, toolName string, server *schema.MCPServer, schemas ...*mcp.ToolInputSchema) InvokeCallback {
+	declaresRuntime := false
+	if len(schemas) > 0 && schemas[0] != nil && schemas[0].Properties != nil {
+		_, declaresRuntime = schemas[0].Properties.Get("runtime_id")
+	}
 	serverName := server.Name
 	recipient := interaction.QuestionRecipient{Kind: interaction.ReplyToTool, ServerName: serverName}
 	if server.URL != "" {
@@ -408,6 +454,9 @@ func createToolCallback(mcpClient client.MCPClient, toolName string, server *sch
 		log.Infof("calling mcp tool: %s from server: %s", toolName, serverName)
 
 		mcpParams := filterParamsForMCPCall(params)
+		if declaresRuntime && params.Has("runtime_id") {
+			mcpParams["runtime_id"] = params["runtime_id"]
+		}
 
 		callRequest := mcp.CallToolRequest{}
 		callRequest.Params.Name = toolName
