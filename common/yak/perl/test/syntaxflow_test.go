@@ -40,7 +40,11 @@ print $v;
 	})
 	t.Run("multi file project", func(t *testing.T) {
 		vf := filesys.NewVirtualFs()
-		vf.AddFile("main.pl", "my $x = 42;\nprint $x;\n")
-		ssatest.CheckSyntaxFlowWithFS(t, vf, `println(* #-> * as $source)`, map[string][]string{"source": {"42"}}, true, ssaapi.WithLanguage(ssaconfig.PERL))
+		vf.AddFile("Report.pm", `package Report;
+sub emit { my ($unused, $value) = @_; print $value; }
+1;
+`)
+		vf.AddFile("main.pl", "use Report;\nReport::emit(7, 42);\n")
+		ssatest.CheckSyntaxFlowWithFS(t, vf, `println(* #-> * as $source)`, map[string][]string{"source": {"42"}}, false, ssaapi.WithLanguage(ssaconfig.PERL), ssaapi.WithStrictMode(true))
 	})
 }

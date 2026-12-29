@@ -9,9 +9,8 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
-// TestFrontendLuaRustKotlinScalaCompile covers the SSA lowering of the added
-// frontends, including C++. Grammar-only parsing lives in the TestAllSyntax*_G4 drivers
-// under the language tests packages and runs in the syntax-g4 workflow.
+// TestFrontendLuaRustKotlinScalaCompile checks project-level symbol registration.
+// Grammar-only tests run separately in the syntax-g4 workflow.
 func TestFrontendLuaRustKotlinScalaCompile(t *testing.T) {
 	cases := []struct {
 		name string
@@ -120,6 +119,34 @@ object Main {
 }
 `,
 			refs: []string{"add", "main"},
+		},
+		{
+			name: "swift",
+			lang: ssaconfig.SWIFT,
+			file: "main.swift",
+			code: `
+struct Counter {
+    let start: Int
+    func add(_ delta: Int) -> Int { return start + delta }
+}
+func run() -> Int { return Counter(start: 2).add(3) }
+`,
+			refs: []string{"Counter", "run"},
+		},
+		{
+			name: "objective-c",
+			lang: ssaconfig.OBJC,
+			file: "main.m",
+			code: `
+@interface Counter : NSObject
+- (int)add:(int)delta;
+@end
+@implementation Counter
+- (int)add:(int)delta { return delta + 2; }
+@end
+int run(Counter *counter) { return [counter add:3]; }
+`,
+			refs: []string{"Counter", "run"},
 		},
 		{
 			name: "perl",
@@ -251,6 +278,8 @@ func TestAddedFrontendsRegistration(t *testing.T) {
 		ext     string
 		aliases []string
 	}{
+		{ssaconfig.SWIFT, "Swift", ".swift", []string{"swift", "swiftlang"}},
+		{ssaconfig.OBJC, "ObjectiveC", ".m", []string{"objc", "objective-c", "objectivec", "objective_c", "obj-c"}},
 		{ssaconfig.PERL, "Perl", ".pl", []string{"perl", "pl"}},
 		{ssaconfig.ERLANG, "Erlang", ".erl", []string{"erlang", "erl"}},
 		{ssaconfig.RUBY, "Ruby", ".rb", []string{"ruby", "rb"}},

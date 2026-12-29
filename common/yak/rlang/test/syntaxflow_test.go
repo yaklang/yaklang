@@ -42,7 +42,8 @@ print(x)
 	})
 	t.Run("multi file project", func(t *testing.T) {
 		vf := filesys.NewVirtualFs()
-		vf.AddFile("main.r", "x <- 42\nprint(x)\n")
-		ssatest.CheckSyntaxFlowWithFS(t, vf, `println(* #-> * as $source)`, map[string][]string{"source": {"42"}}, false, ssaapi.WithLanguage(ssaconfig.R))
+		vf.AddFile("display.R", "emit <- function(unused, value) print(value)\n")
+		vf.AddFile("main.r", "source('display.R')\nemit(7, 42)\n")
+		ssatest.CheckSyntaxFlowWithFS(t, vf, `println(* #-> * as $source)`, map[string][]string{"source": {"42"}}, false, ssaapi.WithLanguage(ssaconfig.R), ssaapi.WithStrictMode(true))
 	})
 }

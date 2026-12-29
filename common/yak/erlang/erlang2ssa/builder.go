@@ -6,6 +6,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/utils"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
+	"github.com/yaklang/yaklang/common/utils/memedit"
 	erlangparser "github.com/yaklang/yaklang/common/yak/erlang/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
@@ -53,6 +54,19 @@ func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, 
 		}
 	}
 	return tree, err
+}
+
+// Publish exported functions before lowering callers in other modules.
+func (s *SSABuilder) PreHandlerProject(_ fi.FileSystem, raw ssa.FrontAST, fb *ssa.FunctionBuilder, editor *memedit.MemEditor) error {
+	ast, ok := raw.(erlangparser.IFormsContext)
+	if !ok || fb == nil || editor == nil {
+		return nil
+	}
+	defer fb.SetEditor(fb.GetEditor())
+	fb.SetEditor(editor)
+	v := &erlangVisitor{FunctionBuilder: fb, ast: ast}
+	v.declareFunctions(true)
+	return nil
 }
 
 func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder) error {

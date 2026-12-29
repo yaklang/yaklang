@@ -13,6 +13,17 @@ print(l$b)
 `, "20", "30", "1", "2")
 }
 
+func TestRAggregateArgumentEvaluatedOnce(t *testing.T) {
+	checkSyntaxFlow(t, `
+sampleValue <- function(x) x
+items <- list(item = sampleValue(37))
+print(items$item)
+`, `sampleValue(* as $arg) as $calls
+println(* #-> * as $source)`, map[string][]string{
+		"arg": {"37"}, "calls": {"Function-sampleValue(37)"}, "source": {"37"},
+	})
+}
+
 func TestRBuiltinsStringsAndPipes(t *testing.T) {
 	checkPrintlnValue(t, `
 print(toupper("ab"))

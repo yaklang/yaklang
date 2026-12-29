@@ -45,7 +45,13 @@ puts arr[0]
 	})
 	t.Run("multi file project", func(t *testing.T) {
 		vf := filesys.NewVirtualFs()
-		vf.AddFile("main.rb", "x = 42\nputs x\n")
-		ssatest.CheckSyntaxFlowWithFS(t, vf, `println(* #-> * as $source)`, map[string][]string{"source": {"42"}}, true, ssaapi.WithLanguage(ssaconfig.RUBY))
+		vf.AddFile("display.rb", `class Display
+  def emit(unused, value)
+    puts value
+  end
+end
+`)
+		vf.AddFile("main.rb", "require_relative 'display'\nDisplay.new.emit(7, 42)\n")
+		ssatest.CheckSyntaxFlowWithFS(t, vf, `println(* #-> * as $source)`, map[string][]string{"source": {"42"}}, false, ssaapi.WithLanguage(ssaconfig.RUBY), ssaapi.WithStrictMode(true))
 	})
 }

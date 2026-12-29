@@ -103,33 +103,7 @@ func (v *erlangVisitor) visitRoot() {
 	if v.ast == nil {
 		return
 	}
-	v.functions = make(map[signature]*ssa.Function)
-	type declaration struct {
-		fn   *ssa.Function
-		node *erlangparser.Function_Context
-	}
-	var declarations []declaration
-	for _, form := range v.ast.AllForm() {
-		fc, ok := form.(*erlangparser.FormContext)
-		if !ok || fc == nil || fc.Function_() == nil {
-			continue
-		}
-		decl, ok := fc.Function_().(*erlangparser.Function_Context)
-		if !ok || decl == nil || len(decl.AllFunctionClause()) == 0 {
-			continue
-		}
-		key := v.signature(decl)
-		if key.name == "" {
-			continue
-		}
-		v.SetRange(decl)
-		fn := v.NewFunc(key.name)
-		declarations = append(declarations, declaration{fn: fn, node: decl})
-		v.functions[key] = fn
-		v.AssignVariable(v.CreateVariable(key.name), fn)
-		v.GetProgram().SetExportValue(key.name, fn)
-	}
-	for _, decl := range declarations {
+	for _, decl := range v.declareFunctions(false) {
 		v.fillFunction(decl.fn, decl.node)
 	}
 }
@@ -752,7 +726,7 @@ func (v *erlangVisitor) evalCall(ctx antlr.ParserRuleContext) ssa.Value {
 		if mod == "lists" && fun == "nth" && len(args) >= 2 {
 			return v.ReadMemberCallValue(v.nilValue(args[1]), args[0])
 		}
-		if fn := v.ReadValue(mod + ":" + fun); fn != nil {
+		if fn := v.GetProgram().GetExportValue(remoteName(mod, fun, len(args))); fn != nil {
 			return v.EmitCall(v.NewCall(fn, args))
 		}
 		return v.EmitCall(v.NewCall(v.EmitUndefined(mod+":"+fun), args))
@@ -1159,32 +1133,17 @@ func (v *erlangVisitor) evalFunExpr(ctx antlr.ParserRuleContext) ssa.Value {
 			}
 			return v.EmitUndefined(name)
 		}
-		var names []string
-		for _, raw := range n.AllAtomOrVar() {
-			if pc, ok := raw.(antlr.ParserRuleContext); ok {
-				names = append(names, v.atomName(pc))
-				if names[len(names)-1] == "" {
-					names[len(names)-1] = strings.TrimSpace(pc.GetText())
+		parts := n.AllAtomOrVar()
+		if len(parts) == 2 && parts[0].TokAtom() != nil && parts[1].TokAtom() != nil && n.IntegerOrVar() != nil {
+			if arity, err := strconv.Atoi(strings.ReplaceAll(n.IntegerOrVar().GetText(), "_", "")); err == nil {
+				name := remoteName(v.atomName(parts[0].TokAtom()), v.atomName(parts[1].TokAtom()), arity)
+				if fn := v.GetProgram().GetExportValue(name); fn != nil {
+					return fn
 				}
+				return v.EmitUndefined(name)
 			}
 		}
-		arity := 0
-		if n.IntegerOrVar() != nil {
-			if pc, ok := n.IntegerOrVar().(antlr.ParserRuleContext); ok {
-				if i, err := strconv.Atoi(strings.ReplaceAll(pc.GetText(), "_", "")); err == nil {
-					arity = i
-				}
-			}
-		}
-		full := strings.Join(names, ":")
-		if fn := v.functions[signature{name: names[len(names)-1], arity: arity}]; len(names) >= 2 && fn != nil {
-			_ = full
-			return fn
-		}
-		if fn := v.ReadValue(full); fn != nil {
-			return fn
-		}
-		return v.EmitUndefined(fmt.Sprintf("%s/%d", full, arity))
+		return v.EmitUndefined(strings.TrimPrefix(n.GetText(), "fun"))
 	}
 	fn := v.NewFunc(fmt.Sprintf("fun_%d", n.GetSourceInterval().Start))
 	prev := v.FunctionBuilder

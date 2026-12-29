@@ -582,7 +582,7 @@ func (v *perlVisitor) evalListValuesContext(ctx perlparser.IList_expressionConte
 }
 
 func (v *perlVisitor) makeArray(values []ssa.Value) ssa.Value {
-	container := v.EmitEmptyContainer()
+	container := v.EmitMakeBuildWithType(ssa.NewSliceType(ssa.CreateAnyType()), nil, nil)
 	for i, val := range values {
 		key := v.EmitConstInst(int64(i))
 		v.AssignVariable(v.CreateMemberCallVariable(container, key), v.nilValue(val))
@@ -595,7 +595,7 @@ func (v *perlVisitor) makeArray(values []ssa.Value) ssa.Value {
 }
 
 func (v *perlVisitor) makeHash(values []ssa.Value) ssa.Value {
-	container := v.EmitEmptyContainer()
+	container := v.EmitMakeBuildWithType(ssa.NewMapType(ssa.CreateAnyType(), ssa.CreateAnyType()), nil, nil)
 	if v.hashKeys == nil {
 		v.hashKeys = make(map[int64][]ssa.Value)
 	}
@@ -610,7 +610,7 @@ func (v *perlVisitor) makeHash(values []ssa.Value) ssa.Value {
 
 func (v *perlVisitor) evalAnonymousHash(n *perlparser.Anonymous_hash_expressionContext) ssa.Value {
 	if n == nil || n.List_expression() == nil {
-		return v.EmitEmptyContainer()
+		return v.makeHash(nil)
 	}
 	values := v.evalRawListValues(n.List_expression(), true)
 	return v.makeHash(values)
@@ -618,7 +618,7 @@ func (v *perlVisitor) evalAnonymousHash(n *perlparser.Anonymous_hash_expressionC
 
 func (v *perlVisitor) evalAnonymousArray(n *perlparser.Anonymous_array_expressionContext) ssa.Value {
 	if n == nil || n.List_expression() == nil {
-		return v.EmitEmptyContainer()
+		return v.makeArray(nil)
 	}
 	values := v.evalRawListValues(n.List_expression(), false)
 	return v.makeArray(values)
