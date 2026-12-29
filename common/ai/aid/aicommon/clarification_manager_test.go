@@ -185,3 +185,128 @@ func TestClarificationManagerConcurrentFinishAndAnswer(t *testing.T) {
 		require.Empty(t, mgr.FinishBlockReason(latest, true, true))
 	}
 }
+
+func TestClarificationManagerWaitMultiQuestionDefaultIDsWakesOnFirstAnswer(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cfg := NewTestConfig(
+		ctx,
+		WithClientUI(`{"protocol":"memfit.ui/1","questions":true}`),
+		WithPerTaskUserInteractiveLimitedTimes(10),
+	)
+	if cfg.GetTimeline() == nil {
+		require.NoError(t, cfg.SetTimeline(NewTimeline(cfg, nil)))
+	}
+
+	mgr := cfg.AcquireClarificationManager("multi-wait-task")
+	defer mgr.Release()
+
+	r1, err := cfg.RequestQuestions(ctx, "multi-wait-task", uiQuestions(), false, 0)
+	require.NoError(t, err)
+	q1ID := r1.(map[string]any)["requestId"].(string)
+
+	r2, err := cfg.RequestQuestions(ctx, "multi-wait-task", uiQuestions(), false, 0)
+	require.NoError(t, err)
+	q2ID := r2.(map[string]any)["requestId"].(string)
+
+	obsCh := make(chan *ClarificationObservation, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		obs, waitErr := mgr.Wait(ctx, nil, 3*time.Second)
+		if waitErr != nil {
+			errCh <- waitErr
+			return
+		}
+		obsCh <- obs
+	}()
+
+	time.Sleep(40 * time.Millisecond)
+	raw, err := json.Marshal(interaction.Submission{
+		ID:        "sub-q2-first",
+		Source:    "questionnaire",
+		RequestID: q2ID,
+		Answers:   []interaction.Answer{{QuestionID: "scope", Selected: []string{"a"}}},
+	})
+	require.NoError(t, err)
+	require.NoError(t, cfg.AcceptQuestionAnswer(&ypb.AIInputEvent{UserInteraction: string(raw)}, func(text string, _ string, origin *Config) (string, error) {
+		require.NotNil(t, origin)
+		_, appendErr := origin.AppendUserInputHistory(text, time.Now())
+		return "", appendErr
+	}))
+
+	select {
+	case waitErr := <-errCh:
+		t.Fatalf("unexpected Wait error: %v", waitErr)
+	case obs := <-obsCh:
+		require.NotNil(t, obs)
+		require.False(t, obs.TimedOut, "Wait with omitted request_ids must wake immediately when any target question settles")
+		require.Equal(t, "state_changed", obs.Reason)
+		require.Len(t, obs.Questions, 2)
+		require.Equal(t, q1ID, obs.Questions[0].RequestID)
+		require.Equal(t, "pending", obs.Questions[0].State)
+		require.Equal(t, q2ID, obs.Questions[1].RequestID)
+		require.Equal(t, "submitted", obs.Questions[1].State)
+	case <-time.After(1500 * time.Millisecond):
+		t.Fatal("Wait did not wake up after one of multiple pending questions was answered")
+	}
+}
+
+func TestClarificationManagerNestedAcquireSharesStateAndSeenRevision(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cfg := NewTestConfig(
+		ctx,
+		WithClientUI(`{"protocol":"memfit.ui/1","questions":true}`),
+		WithPerTaskUserInteractiveLimitedTimes(10),
+	)
+	if cfg.GetTimeline() == nil {
+		require.NoError(t, cfg.SetTimeline(NewTimeline(cfg, nil)))
+	}
+
+	const taskID = "nested-focus-task"
+	parentMgr := cfg.AcquireClarificationManager(taskID)
+	parentInitialSeen := cfg.CurrentClarificationRevision(parentMgr)
+
+	// Parent asks an async question before delegating to a nested Focus loop with the same taskID.
+	res, err := cfg.RequestQuestions(ctx, taskID, uiQuestions(), false, 0)
+	require.NoError(t, err)
+	qID := res.(map[string]any)["requestId"].(string)
+
+	// Child Focus loop acquires the same taskID: must share parentMgr without closing it.
+	childMgr := cfg.AcquireClarificationManager(taskID)
+	require.Same(t, parentMgr, childMgr)
+
+	// User answers while child loop is active: must steer into the shared task, NOT enqueue follow-up.
+	raw, err := json.Marshal(interaction.Submission{
+		ID:        "sub-during-child",
+		Source:    "questionnaire",
+		RequestID: qID,
+		Answers:   []interaction.Answer{{QuestionID: "scope", Selected: []string{"a"}}},
+	})
+	require.NoError(t, err)
+	var steered bool
+	require.NoError(t, cfg.AcceptQuestionAnswer(&ypb.AIInputEvent{UserInteraction: string(raw)}, func(text string, _ string, origin *Config) (string, error) {
+		steered = origin != nil
+		if steered {
+			_, appendErr := origin.AppendUserInputHistory(text, time.Now())
+			return "", appendErr
+		}
+		return "followup", nil
+	}))
+	require.True(t, steered, "nested acquire must keep parent question steerable")
+
+	// Child consumes the answer in its prompt and advances shared seen revision.
+	childSeen := cfg.CurrentClarificationRevision(childMgr)
+	require.True(t, childSeen.NewerThan(parentInitialSeen))
+	childMgr.AdvanceSeenRevision(childSeen)
+
+	// Child finishes: closeOnAdmit=true must NOT prematurely close while parent still holds a reference.
+	require.Empty(t, childMgr.FinishBlockReason(childSeen, true, true))
+	childMgr.Release()
+	require.Same(t, parentMgr, cfg.GetClarificationManager(taskID), "manager must stay active until outermost loop releases")
+
+	// Parent exits using its older local parentInitialSeen cursor: shared seenRev prevents false rejection and closes on admit.
+	require.Empty(t, parentMgr.FinishBlockReason(parentInitialSeen, true, true))
+	parentMgr.Release()
+	require.Nil(t, cfg.GetClarificationManager(taskID))
+}

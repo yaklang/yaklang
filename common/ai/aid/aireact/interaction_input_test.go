@@ -352,8 +352,11 @@ func TestAsyncClarificationAtLoopExit(t *testing.T) {
 				aicommon.WithClientUI(`{"protocol":"memfit.ui/1","questions":true}`),
 				aicommon.WithEventHandler(func(e *schema.AiOutputEvent) {
 					var q interaction.QuestionRequest
-					if e.Type == "ui_question" && json.Unmarshal(e.Content, &q) == nil && q.State == "pending" {
-						questions <- q.ID
+					if e.Type == "ui_question" && json.Unmarshal(e.Content, &q) == nil && q.State == "pending" && q.Resolution == "" {
+						select {
+						case questions <- q.ID:
+						default:
+						}
 					}
 				}),
 				aicommon.WithAICallback(func(c aicommon.AICallerConfigIf, req *aicommon.AIRequest) (*aicommon.AIResponse, error) {

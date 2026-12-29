@@ -27,8 +27,16 @@ func (r *ReActLoop) HasClarificationControlAction() bool {
 	if r == nil {
 		return false
 	}
-	_, err := r.GetActionHandler(ClarificationManageAction)
-	return err == nil
+	action, err := r.GetActionHandler(ClarificationManageAction)
+	if err != nil || action == nil {
+		return false
+	}
+	for _, filter := range r.actionFilters {
+		if filter != nil && !filter(action) {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *ReActLoop) beginTaskClarifications(task aicommon.AIStatefulTask) func() {
@@ -39,18 +47,28 @@ func (r *ReActLoop) beginTaskClarifications(task aicommon.AIStatefulTask) func()
 	if !ok || cfg == nil {
 		return func() {}
 	}
-	mgr := cfg.OpenClarificationManager(task.GetId())
+	mgr := cfg.AcquireClarificationManager(task.GetId())
 	r.clarificationManager = mgr
-	r.modelSeenClarificationRev = cfg.CurrentClarificationRevision(mgr)
+	r.modelSeenClarificationRev = mgr.EffectiveSeenRevision(cfg.CurrentClarificationRevision(mgr))
 	r.requestClarificationRev = r.modelSeenClarificationRev
 	r.clarificationControlRounds = 0
 	r.clarificationControlRev = 0
 	return func() {
-		mgr.Close()
+		mgr.Release()
 		if r.clarificationManager == mgr {
 			r.clarificationManager = nil
 		}
 	}
+}
+
+func (r *ReActLoop) effectiveSeenClarificationRevision() aicommon.ClarificationRevision {
+	if r == nil {
+		return aicommon.ClarificationRevision{}
+	}
+	if r.clarificationManager != nil {
+		return r.clarificationManager.EffectiveSeenRevision(r.modelSeenClarificationRev)
+	}
+	return r.modelSeenClarificationRev
 }
 
 func (r *ReActLoop) prepareClarificationIteration(maxIterations int) {
@@ -69,12 +87,12 @@ func (r *ReActLoop) snapshotClarificationPromptRevision(mode aicommon.LoopPrompt
 		return aicommon.ClarificationRevision{}
 	}
 	if r.useSpeedPriorityAI || mode == aicommon.LoopPromptModeCompressContext {
-		return r.modelSeenClarificationRev
+		return r.effectiveSeenClarificationRevision()
 	}
 	if cfg, ok := r.config.(*aicommon.Config); ok && cfg != nil {
 		return cfg.CurrentClarificationRevision(r.clarificationManager)
 	}
-	return r.modelSeenClarificationRev
+	return r.effectiveSeenClarificationRevision()
 }
 
 func (r *ReActLoop) commitClarificationPromptAssembly(rev aicommon.ClarificationRevision, mode aicommon.LoopPromptMode) {
@@ -82,7 +100,7 @@ func (r *ReActLoop) commitClarificationPromptAssembly(rev aicommon.Clarification
 		return
 	}
 	if r.useSpeedPriorityAI || mode == aicommon.LoopPromptModeCompressContext {
-		r.requestClarificationRev = r.modelSeenClarificationRev
+		r.requestClarificationRev = r.effectiveSeenClarificationRevision()
 		return
 	}
 	r.requestClarificationRev = rev
@@ -92,14 +110,20 @@ func (r *ReActLoop) confirmClarificationPromptRevision() {
 	if r == nil || r.useSpeedPriorityAI || r.promptMode == aicommon.LoopPromptModeCompressContext {
 		return
 	}
-	if r.requestClarificationRev.NewerThan(r.modelSeenClarificationRev) {
+	seen := r.effectiveSeenClarificationRevision()
+	if r.requestClarificationRev.NewerThan(seen) {
 		r.modelSeenClarificationRev = r.requestClarificationRev
+		if r.clarificationManager != nil {
+			r.clarificationManager.AdvanceSeenRevision(r.requestClarificationRev)
+		}
 		r.Delete(loopVarDirectlyAnswerDeliveredWithoutTodoDelta)
+	} else {
+		r.modelSeenClarificationRev = seen
 	}
 }
 
 func (r *ReActLoop) HasUnacknowledgedUserInput() bool {
-	return r != nil && r.requestClarificationRev.NewerThan(r.modelSeenClarificationRev)
+	return r != nil && r.requestClarificationRev.NewerThan(r.effectiveSeenClarificationRevision())
 }
 
 func (r *ReActLoop) ClarificationFinishBlockReason() string {
@@ -107,7 +131,7 @@ func (r *ReActLoop) ClarificationFinishBlockReason() string {
 		return ""
 	}
 	return r.clarificationManager.FinishBlockReason(
-		r.modelSeenClarificationRev,
+		r.effectiveSeenClarificationRevision(),
 		r.HasClarificationControlAction(),
 		false,
 	)
@@ -118,7 +142,7 @@ func (r *ReActLoop) tryFinishClarifications() string {
 		return ""
 	}
 	return r.clarificationManager.FinishBlockReason(
-		r.modelSeenClarificationRev,
+		r.effectiveSeenClarificationRevision(),
 		r.HasClarificationControlAction(),
 		true,
 	)

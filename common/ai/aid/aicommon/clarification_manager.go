@@ -64,10 +64,12 @@ type ClarificationManager struct {
 	config          *Config
 	session         *UISession
 	taskID          string
+	activeLoops     int
 	closed          bool
 	steeringAllowed bool
 	items           map[string]*managedClarification
 	order           []string
+	seenRev         ClarificationRevision
 	answerRevision  uint64
 	stateRevision   uint64
 	changed         chan struct{}
@@ -122,6 +124,39 @@ func (c *Config) OpenClarificationManager(taskID string) *ClarificationManager {
 		prev.closeLocked()
 	}
 	mgr := newClarificationManager(c, s, taskID)
+	mgr.activeLoops = 1
+	mgr.seenRev = ClarificationRevision{
+		UserInput: c.UserInputRevision(),
+		Answers:   mgr.answerRevision,
+	}
+	if taskID != "" {
+		s.tasks[taskID] = mgr
+	}
+	return mgr
+}
+
+// AcquireClarificationManager reuses an active ClarificationManager when a
+// nested Focus/pipeline loop runs under the same taskID, closing it only when
+// the outermost loop releases its reference.
+func (c *Config) AcquireClarificationManager(taskID string) *ClarificationManager {
+	s := c.UISession()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if taskID != "" {
+		if existing := s.tasks[taskID]; existing != nil && !existing.closed && existing.activeLoops > 0 {
+			existing.activeLoops++
+			return existing
+		}
+		if prev := s.tasks[taskID]; prev != nil {
+			prev.closeLocked()
+		}
+	}
+	mgr := newClarificationManager(c, s, taskID)
+	mgr.activeLoops = 1
+	mgr.seenRev = ClarificationRevision{
+		UserInput: c.UserInputRevision(),
+		Answers:   mgr.answerRevision,
+	}
 	if taskID != "" {
 		s.tasks[taskID] = mgr
 	}
@@ -160,6 +195,17 @@ func (c *Config) CurrentClarificationRevision(mgr *ClarificationManager) Clarifi
 
 func (r ClarificationRevision) NewerThan(seen ClarificationRevision) bool {
 	return r.UserInput > seen.UserInput || r.Answers > seen.Answers
+}
+
+func mergeClarificationRevision(a, b ClarificationRevision) ClarificationRevision {
+	out := a
+	if b.UserInput > out.UserInput {
+		out.UserInput = b.UserInput
+	}
+	if b.Answers > out.Answers {
+		out.Answers = b.Answers
+	}
+	return out
 }
 
 func (m *ClarificationManager) registerLocked(q *uiQuestion) {
@@ -229,7 +275,46 @@ func (m *ClarificationManager) Close() {
 	}
 	m.session.mu.Lock()
 	defer m.session.mu.Unlock()
+	m.activeLoops = 0
 	m.closeLocked()
+}
+
+// Release decrements the active loop reference count for taskID and closes the
+// manager when the outermost loop finishes.
+func (m *ClarificationManager) Release() {
+	if m == nil || m.session == nil {
+		return
+	}
+	m.session.mu.Lock()
+	defer m.session.mu.Unlock()
+	if m.activeLoops > 0 {
+		m.activeLoops--
+	}
+	if m.activeLoops == 0 {
+		m.closeLocked()
+	}
+}
+
+// AdvanceSeenRevision monotonically records the latest prompt revision seen by
+// any nested loop sharing this task's ClarificationManager.
+func (m *ClarificationManager) AdvanceSeenRevision(rev ClarificationRevision) {
+	if m == nil || m.session == nil {
+		return
+	}
+	m.session.mu.Lock()
+	defer m.session.mu.Unlock()
+	m.seenRev = mergeClarificationRevision(m.seenRev, rev)
+}
+
+// EffectiveSeenRevision merges a loop's local cursor with the shared monotonic
+// cursor confirmed by nested loops executing the same taskID.
+func (m *ClarificationManager) EffectiveSeenRevision(local ClarificationRevision) ClarificationRevision {
+	if m == nil || m.session == nil {
+		return local
+	}
+	m.session.mu.Lock()
+	defer m.session.mu.Unlock()
+	return mergeClarificationRevision(local, m.seenRev)
 }
 
 // Reopen restores steering registration if a subsequent exit gate (such as
@@ -241,6 +326,9 @@ func (m *ClarificationManager) Reopen() {
 	m.session.mu.Lock()
 	defer m.session.mu.Unlock()
 	m.closed = false
+	if m.activeLoops <= 0 {
+		m.activeLoops = 1
+	}
 	if m.taskID != "" && m.session.tasks[m.taskID] == nil {
 		m.session.tasks[m.taskID] = m
 	}
@@ -336,23 +424,27 @@ func (m *ClarificationManager) Wait(ctx context.Context, ids []string, timeout t
 	if timeout < 0 || timeout > ClarificationMaxWaitTimeout {
 		return nil, fmt.Errorf("timeout_ms must be between 0 and %d", ClarificationMaxWaitTimeout.Milliseconds())
 	}
+
+	m.session.mu.Lock()
+	targetIDs := append([]string(nil), ids...)
+	if len(targetIDs) == 0 {
+		for _, id := range m.order {
+			if m.snapshotEntryLocked(m.items[id]).NeedsResolution() {
+				targetIDs = append(targetIDs, id)
+			}
+		}
+		if len(targetIDs) == 0 {
+			targetIDs = append(targetIDs, m.order...)
+		}
+	}
+	m.session.mu.Unlock()
+
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 
 	waited := false
 	for {
 		m.session.mu.Lock()
-		targetIDs := ids
-		if len(targetIDs) == 0 {
-			for _, id := range m.order {
-				if m.snapshotEntryLocked(m.items[id]).NeedsResolution() {
-					targetIDs = append(targetIDs, id)
-				}
-			}
-			if len(targetIDs) == 0 {
-				targetIDs = m.order
-			}
-		}
 		questions, err := m.snapshotsLocked(targetIDs)
 		changed := m.changed
 		m.session.mu.Unlock()
@@ -481,11 +573,12 @@ func (m *ClarificationManager) FinishBlockReason(seen ClarificationRevision, req
 	m.session.mu.Lock()
 	defer m.session.mu.Unlock()
 
+	effectiveSeen := mergeClarificationRevision(seen, m.seenRev)
 	current := ClarificationRevision{
 		UserInput: m.config.UserInputRevision(),
 		Answers:   m.answerRevision,
 	}
-	if current.NewerThan(seen) {
+	if current.NewerThan(effectiveSeen) {
 		return "用户刚刚补充了输入或回答了追问，请先结合 Timeline 中的最新用户消息继续处理，再判断是否结束任务。"
 	}
 	if requirePendingResolution {
@@ -523,7 +616,7 @@ func (m *ClarificationManager) FinishBlockReason(seen ClarificationRevision, req
 			)
 		}
 	}
-	if closeOnAdmit {
+	if closeOnAdmit && m.activeLoops <= 1 {
 		m.closeLocked()
 	}
 	return ""

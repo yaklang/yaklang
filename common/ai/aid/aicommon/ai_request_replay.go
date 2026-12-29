@@ -58,12 +58,16 @@ func (c *Config) beginAIRequestReplay(
 	}
 
 	if existing, ok := yakit.GetAIRequestCheckpoint(c.GetDB(), c.id, seq); ok && existing.Finished {
-		return nil, replayRecordedAIResponse(caller, request, existing)
+		rspParams := aiddb.AiCheckPointGetResponseParams(existing)
+		if rspParams.GetString("reason") != "" || rspParams.GetString("output") != "" {
+			return nil, replayRecordedAIResponse(caller, request, existing)
+		}
 	}
 
 	record := c.CreateAIRequestCheckpoint(seq)
 	if err := c.SubmitCheckpointRequest(record, request.GetPrompt()); err != nil {
 		c.EmitWarning("ai request save replay request failed err: %v", err)
+		return nil, nil
 	}
 	return &aiRequestReplay{
 		config:  c,

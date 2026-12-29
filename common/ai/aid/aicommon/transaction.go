@@ -349,8 +349,10 @@ func callAITransaction(
 		if commitReplay != nil {
 			cp, err := commitReplay()
 			if err != nil || cp == nil {
-				emitter.EmitError("cannot save ai request replay checkpoint")
-				return err
+				if ctxErr := transactionCtx.Err(); ctxErr != nil {
+					return ctxErr
+				}
+				emitter.EmitWarning("cannot save ai request replay checkpoint: %v", err)
 			}
 		}
 		return nil
