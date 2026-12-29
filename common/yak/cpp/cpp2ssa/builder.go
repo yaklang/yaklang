@@ -16,6 +16,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/cfamily/preprocess"
 	cppparser "github.com/yaklang/yaklang/common/yak/cpp/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/planscan"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
@@ -83,15 +84,16 @@ func (*SSABuilder) CompileCapabilities() ssa.CompileCapabilities {
 	return ssa.CompileCapabilities{DependencyGraphComplete: true}
 }
 
+var cppCompileUnitPlanner = planscan.NewPlanner(cunit.PlannerConfig(
+	ssaconfig.CPP,
+	[]string{".cpp", ".cc", ".cxx", ".hpp", ".hxx", ".hh", ".h"},
+	cunit.IncludeExtCandidates,
+))
+
 // PlanCompileUnits groups C++ sources and header units by directory. Include
 // edges are scanned only when dependencies are requested.
 func (*SSABuilder) PlanCompileUnits(fs fi.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
-	units := ssa.DefaultPartitionCompileUnits(ssaconfig.CPP, fs, files)
-	if !opts.IncludeDependencies {
-		return units, nil
-	}
-	exts := []string{".cpp", ".cc", ".cxx", ".hpp", ".hxx", ".hh", ".h"}
-	return units, cunit.IncludeEdges(fs, units, exts, cunit.IncludeExtCandidates)
+	return cppCompileUnitPlanner.Plan(fs, files, opts)
 }
 
 // GetRuleLanguages also enables C rules on C++ programs.

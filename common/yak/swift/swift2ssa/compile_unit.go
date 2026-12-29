@@ -121,13 +121,28 @@ func swiftUnitDependencies(fs fi.FileSystem, units []*ssa.CompileUnit) []ssa.Uni
 	return ssa.DedupeUnitRefs(edges)
 }
 
+var swiftCompileUnitPlanner = planscan.NewPlanner(planscan.PlannerConfig{
+	Name:       "swift",
+	Language:   ssaconfig.SWIFT,
+	Extensions: []string{".swift"},
+	Profile:    planscan.ProfileSwift,
+	Rules: []planscan.RuleSpec{{
+		ID: swiftRuleImport, Role: planscan.RoleImport, EdgeKind: "import",
+		Expr: `(?m)^[ \t]*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)\r\n]*\))?[ \t]+)*` +
+			`(?:(?:public|internal|package|fileprivate|private)[ \t]+)?` +
+			`import\b[ \t]+(?:(?:typealias|struct|class|enum|protocol|let|var|func|actor)[ \t]+)?` +
+			`[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*`,
+		ExtractRe:      swiftImportParseRe,
+		Normalize:      func(s string) string { return strings.TrimSpace(strings.TrimRight(s, ".")) },
+		DependencyOnly: true,
+	}},
+	PartitionMode: planscan.PartitionByDirectory,
+	ResolveMode:   planscan.ResolveByModulePath,
+})
+
 // PlanCompileUnits partitions by directory and scans Swift import declarations
 // for dependency edges when requested. The dependency graph remains incomplete
 // for entry reachability because SPM target layout is not modeled.
 func (*SSABuilder) PlanCompileUnits(fs fi.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
-	units := ssa.DefaultPartitionCompileUnits(ssaconfig.SWIFT, fs, files)
-	if !opts.IncludeDependencies {
-		return units, nil
-	}
-	return units, swiftUnitDependencies(fs, units)
+	return swiftCompileUnitPlanner.Plan(fs, files, opts)
 }

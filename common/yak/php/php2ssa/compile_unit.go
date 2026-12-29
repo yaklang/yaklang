@@ -30,19 +30,73 @@ func (*SSABuilder) CompileCapabilities() ssa.CompileCapabilities {
 	}
 }
 
+type phpPlannerExtra struct {
+	Dirs []string
+}
+
+var phpCompileUnitPlanner = planscan.NewPlanner(planscan.PlannerConfig{
+	Name:                 "php",
+	Language:             ssaconfig.PHP,
+	Extensions:           []string{".php"},
+	Rules:                []planscan.RuleSpec{{ID: phpRuleIncludeAll, Role: planscan.RoleCustom, Expr: `(?i)\b(?:require|include)(?:_once)?\b[^\r\n;]*`, DependencyOnly: true}},
+	PartitionMode:        planscan.PartitionByDirectory,
+	ResolveMode:          planscan.ResolveByRelativeFile,
+	ResolveExts:          []string{".php"},
+	NeedFullCodeWhenDeps: true,
+	ExtractCustom: func(file string, res planscan.ScanResult, facts *planscan.FileFacts) {
+		extra, _ := facts.Extra.(*phpPlannerExtra)
+		if extra == nil {
+			extra = &phpPlannerExtra{}
+			facts.Extra = extra
+		}
+		for _, m := range res.Matches {
+			snippet := string(res.Masked[m.From:m.To])
+			raw, kind, ok := phpParseIncludeSnippet(snippet)
+			if !ok {
+				facts.DynamicAll = true
+				continue
+			}
+			switch kind {
+			case phpIncludeLiteral:
+				facts.Imports = append(facts.Imports, planscan.ImportRef{Kind: "require", Raw: raw})
+			case phpIncludeDir:
+				extra.Dirs = append(extra.Dirs, raw)
+			default:
+				facts.DynamicAll = true
+			}
+		}
+	},
+	ResolveExtra: func(fs filesys_interface.FileSystem, units []*ssa.CompileUnit, facts map[string]*planscan.FileFacts, idx planscan.PlanIndex) []ssa.UnitRef {
+		var edges []ssa.UnitRef
+		for _, unit := range units {
+			if unit == nil {
+				continue
+			}
+			for _, file := range unit.Files {
+				fact := facts[ssa.NormalizeUnitPath(fs, file)]
+				if fact == nil {
+					continue
+				}
+				extra, _ := fact.Extra.(*phpPlannerExtra)
+				if extra == nil {
+					continue
+				}
+				for _, raw := range extra.Dirs {
+					target := ssa.CleanUnitPath(fs, fs.Join(ssa.UnitDir(fs, file), strings.TrimPrefix(raw, "/")))
+					if to := idx.FileToKey[ssa.NormalizeUnitPath(fs, target)]; to != "" && to != unit.Key {
+						edges = append(edges, ssa.UnitRef{From: unit.Key, To: to, Kind: "require", Raw: raw})
+					}
+				}
+			}
+		}
+		return edges
+	},
+})
+
 // PlanCompileUnits partitions files by directory. Include/require edges are
 // scanned only when dependencies are requested.
 func (*SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
-	units := ssa.DefaultPartitionCompileUnits(ssaconfig.PHP, fs, files)
-	if !opts.IncludeDependencies {
-		return units, nil
-	}
-	session, err := planscan.OpenSession(phpPlanRules, phpPlanRules.Allowed(true))
-	if err != nil {
-		return units, nil
-	}
-	defer session.Close()
-	return units, phpUnitDependenciesWithSession(session, fs, units)
+	return phpCompileUnitPlanner.Plan(fs, files, opts)
 }
 
 func phpUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []ssa.UnitRef {

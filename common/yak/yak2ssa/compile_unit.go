@@ -19,39 +19,32 @@ func (*SSABuilder) CompileCapabilities() ssa.CompileCapabilities {
 	return ssa.CompileCapabilities{}
 }
 
+var yakCompileUnitPlanner = planscan.NewPlanner(planscan.PlannerConfig{
+	Name:                 "yak",
+	Language:             ssaconfig.Yak,
+	Rules:                []planscan.RuleSpec{{ID: yakRuleInclude, Role: planscan.RoleCustom, Expr: `\binclude\b`, DependencyOnly: true}},
+	PartitionMode:        planscan.PartitionByDirectory,
+	ResolveMode:          planscan.ResolveByRelativeFile,
+	ResolveExts:          []string{".yak", ".yaklang"},
+	NeedFullCodeWhenDeps: true,
+	ExtractCustom: func(_ string, res planscan.ScanResult, facts *planscan.FileFacts) {
+		for _, m := range res.Matches {
+			if m.ID != yakRuleInclude {
+				continue
+			}
+			if match := yakIncludeLiteralRe.FindStringSubmatch(string(res.Masked[m.To:])); match != nil {
+				facts.Imports = append(facts.Imports, planscan.ImportRef{Kind: "include", Raw: decodeYakString(match[1])})
+				continue
+			}
+			facts.DynamicAll = true
+		}
+	},
+})
+
 // PlanCompileUnits keeps directory units and scans literal include edges when
 // dependencies are requested. Dynamic operands emit UnitRefKindDynamicAll.
 func (*SSABuilder) PlanCompileUnits(fs fi.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
-	units := ssa.DefaultPartitionCompileUnits(ssaconfig.Yak, fs, files)
-	if !opts.IncludeDependencies {
-		return units, nil
-	}
-	fileToKey := ssa.UnitFileIndex(fs, units)
-	session, err := planscan.OpenSession(yakPlanRules, yakPlanRules.Allowed(true))
-	if err != nil {
-		return units, nil
-	}
-	defer session.Close()
-	var edges []ssa.UnitRef
-	for _, unit := range units {
-		if unit == nil {
-			continue
-		}
-		for _, file := range unit.Files {
-			src := ssa.ReadUnitSource(fs, file)
-			includes := scanYakIncludesWithSession(session, []byte(src))
-			for _, inc := range includes {
-				if !inc.literal {
-					edges = append(edges, ssa.UnitRef{From: unit.Key, Kind: ssa.UnitRefKindDynamicAll, Raw: file})
-					continue
-				}
-				if to := resolveYakInclude(fs, fileToKey, file, inc.path); to != "" && to != unit.Key {
-					edges = append(edges, ssa.UnitRef{From: unit.Key, To: to, Kind: "include", Raw: inc.path})
-				}
-			}
-		}
-	}
-	return units, ssa.DedupeUnitRefs(edges)
+	return yakCompileUnitPlanner.Plan(fs, files, opts)
 }
 
 type yakIncludeScan struct {

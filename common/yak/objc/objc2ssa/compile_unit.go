@@ -47,14 +47,89 @@ func (*SSABuilder) CompileCapabilities() ssa.CompileCapabilities {
 	return ssa.CompileCapabilities{DependencyGraphComplete: true}
 }
 
+type objcPlannerExtra struct {
+	Modules []string
+}
+
+func objcPlannerReadFile(fs filesys_interface.FileSystem, file string) ([]byte, error) {
+	raw, err := cunit.ReadSourceRaw(fs, file)
+	if err != nil {
+		return nil, err
+	}
+	if cunit.HasMacroIncludeOrImportRaw(raw) {
+		return []byte(ssa.ReadUnitSource(fs, file)), nil
+	}
+	return raw, nil
+}
+
+var objcCompileUnitPlanner = planscan.NewPlanner(planscan.PlannerConfig{
+	Name:       "objc",
+	Language:   ssaconfig.OBJC,
+	Extensions: []string{".m", ".mm", ".h"},
+	Profile:    planscan.ProfileObjC,
+	Rules: []planscan.RuleSpec{
+		{ID: objcRuleInclude, Role: planscan.RoleCustom, Expr: `(?m)^[ \t]*#[ \t]*include\b(?:[^\r\n]*\\\r?\n)*[^\r\n]*`, DependencyOnly: true},
+		{ID: objcRuleImportDirective, Role: planscan.RoleCustom, Expr: `(?m)^[ \t]*#[ \t]*import\b(?:[^\r\n]*\\\r?\n)*[^\r\n]*`, DependencyOnly: true},
+		{ID: objcRuleModuleImport, Role: planscan.RoleCustom, Expr: `@import\b[^\r\n;{]*`, DependencyOnly: true},
+	},
+	ReadFile:      objcPlannerReadFile,
+	ResolveMode:   planscan.ResolveByRelativeFile,
+	ResolveExts:   objcIncludeExtCandidates,
+	PartitionMode: planscan.PartitionByDirectory,
+	ExtractCustom: func(_ string, res planscan.ScanResult, facts *planscan.FileFacts) {
+		extra, _ := facts.Extra.(*objcPlannerExtra)
+		if extra == nil {
+			extra = &objcPlannerExtra{}
+			facts.Extra = extra
+		}
+		for _, m := range res.Matches {
+			snippet := string(res.Masked[m.From:m.To])
+			switch m.ID {
+			case objcRuleInclude, objcRuleImportDirective:
+				if raw, ok := cunit.ParseIncludeDirective(snippet, nil); ok {
+					facts.Imports = append(facts.Imports, planscan.ImportRef{Kind: "include", Raw: raw})
+				}
+			case objcRuleModuleImport:
+				if match := objcModuleImportParseRe.FindStringSubmatch(snippet); match != nil {
+					if module := strings.TrimRight(match[1], "."); module != "" {
+						extra.Modules = append(extra.Modules, module)
+					}
+				}
+			}
+		}
+	},
+	ResolveExtra: func(fs filesys_interface.FileSystem, units []*ssa.CompileUnit, facts map[string]*planscan.FileFacts, idx planscan.PlanIndex) []ssa.UnitRef {
+		var edges []ssa.UnitRef
+		for _, unit := range units {
+			if unit == nil {
+				continue
+			}
+			for _, file := range unit.Files {
+				fact := facts[ssa.NormalizeUnitPath(fs, file)]
+				if fact == nil {
+					continue
+				}
+				extra, _ := fact.Extra.(*objcPlannerExtra)
+				if extra == nil {
+					continue
+				}
+				for _, module := range extra.Modules {
+					for _, to := range resolveObjCModule(fs, units, idx.FileToKey, module) {
+						if to != "" && to != unit.Key {
+							edges = append(edges, ssa.UnitRef{From: unit.Key, To: to, Kind: "module", Raw: module})
+						}
+					}
+				}
+			}
+		}
+		return edges
+	},
+})
+
 // PlanCompileUnits partitions by directory and extracts #include, #import
 // and project @import edges only when dependencies are requested.
 func (*SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
-	units := ssa.DefaultPartitionCompileUnits(ssaconfig.OBJC, fs, files)
-	if !opts.IncludeDependencies {
-		return units, nil
-	}
-	return units, objcUnitDependencies(fs, units)
+	return objcCompileUnitPlanner.Plan(fs, files, opts)
 }
 
 // objcUnitDependencies scans #include/#import directives and @import modules

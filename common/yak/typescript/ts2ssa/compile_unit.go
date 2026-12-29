@@ -45,14 +45,39 @@ func (*SSABuilder) CompileCapabilities() ssa.CompileCapabilities {
 	}
 }
 
+var jsCompileUnitPlanner = planscan.NewPlanner(planscan.PlannerConfig{
+	Name:       "typescript",
+	Language:   ssaconfig.TS,
+	Extensions: []string{".js", ".ts", ".tsx", ".jsx"},
+	Rules: []planscan.RuleSpec{
+		{
+			ID: jsRuleImportExport, Role: planscan.RoleImport, EdgeKind: "import",
+			Expr:           `(?m)^[ \t]*(?:import(?:\s+type)?(?:\s+[^'";]+?\s+from)?|export(?:\s+type)?\s+[^'";]+?\s+from)\s*['"][^'"]+['"]`,
+			ExtractRe:      jsStringLiteralRe,
+			DependencyOnly: true,
+		},
+		{
+			ID: jsRuleRequire, Role: planscan.RoleImport, EdgeKind: "import",
+			Expr:           `\brequire\s*\(\s*['"][^'"]+['"]\s*\)`,
+			ExtractRe:      jsStringLiteralRe,
+			DependencyOnly: true,
+		},
+		{
+			ID: jsRuleDynImport, Role: planscan.RoleImport, EdgeKind: "import",
+			Expr:           `\bimport\s*\(\s*['"][^'"]+['"]\s*\)`,
+			ExtractRe:      jsStringLiteralRe,
+			DependencyOnly: true,
+		},
+	},
+	PartitionMode: planscan.PartitionByDirectory,
+	ResolveMode:   planscan.ResolveByRelativeFile,
+	ResolveExts:   jsModuleExtensions,
+})
+
 // PlanCompileUnits partitions files by directory. Relative import edges are
 // scanned only when dependencies are requested.
 func (*SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
-	units := ssa.DefaultPartitionCompileUnits(ssaconfig.TS, fs, files)
-	if !opts.IncludeDependencies {
-		return units, nil
-	}
-	return units, jsUnitDependencies(fs, units)
+	return jsCompileUnitPlanner.Plan(fs, files, opts)
 }
 
 func jsUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []ssa.UnitRef {

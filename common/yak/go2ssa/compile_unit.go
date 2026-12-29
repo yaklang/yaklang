@@ -148,33 +148,113 @@ func fileExt(p string) string {
 	return ""
 }
 
-// PlanCompileUnits groups Go files by import path. IncludeDependencies=false
-// reads only package clauses and skips go.mod contents. IncludeDependencies=true
-// reads each file's import header once and resolves the dependency graph.
-func (s *SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
-	files = append([]string(nil), files...)
-	sort.Strings(files)
-	headers := make(map[string]goFileHeader)
-	session, err := planscan.OpenSession(goPlanRules, goPlanRules.Allowed(opts.IncludeDependencies))
-	if err == nil {
-		for _, file := range files {
-			if !strings.EqualFold(fileExt(file), ".go") {
-				continue
-			}
-			headers[file] = scanGoHeaderWithSession(session, []byte(ssa.ReadUnitSource(fs, file)))
+func decodeGoImportLiteral(raw string) string {
+	if len(raw) >= 2 && raw[0] == '"' {
+		if decoded, err := strconv.Unquote(raw); err == nil {
+			return decoded
 		}
-		session.Close()
+		return raw[1 : len(raw)-1]
 	}
-	units := make(map[string]*ssa.CompileUnit)
-	order := make([]*ssa.CompileUnit, 0)
-	add := func(key, unitPath, file string) {
-		if key == "" {
-			key = "unit:" + ssa.NormalizeUnitPath(fs, unitPath)
+	if len(raw) >= 2 && raw[0] == '`' && raw[len(raw)-1] == '`' {
+		return raw[1 : len(raw)-1]
+	}
+	return raw
+}
+
+var (
+	goImportLiteralRe    = regexp.MustCompile("(\"(?:\\\\.|[^\"\\\\\\r\\n])*\"|`[^`]*`)")
+	goHeaderStopRe       = regexp.MustCompile(`(?m)^(?:func|type|var|const)\b`)
+	goCompileUnitPlanner = planscan.NewPlanner(planscan.PlannerConfig{
+		Name:       "go",
+		Language:   ssaconfig.GO,
+		Extensions: []string{".go"},
+		Profile:    planscan.ProfileGo,
+		Rules: []planscan.RuleSpec{
+			{
+				ID: goRulePackage, Role: planscan.RolePackage,
+				Expr:      `(?m)^[ \t]*package[ \t]+[A-Za-z_][A-Za-z0-9_]*`,
+				ExtractRe: goPackageParseRe,
+				Normalize: func(name string) string {
+					if name == "_" {
+						return ""
+					}
+					return strings.TrimSpace(name)
+				},
+				LineOnly: true, LinePrefix: "package",
+			},
+			{
+				ID: goRuleImportSingle, Role: planscan.RoleImport, EdgeKind: "import",
+				Expr:      `(?m)^[ \t]*import[ \t]+(?:(?:\.|_|[A-Za-z_][A-Za-z0-9_]*)[ \t]+)?(?:"[^"\r\n]+"|` + "`[^`]+`" + `)`,
+				ExtractRe: goImportLiteralRe, Normalize: decodeGoImportLiteral,
+				DependencyOnly: true,
+			},
+			{
+				ID: goRuleImportBlock, Role: planscan.RoleImport, EdgeKind: "import",
+				Expr:      `(?ms)^[ \t]*import[ \t]*\([^)]*\)`,
+				ExtractRe: goImportLiteralRe, ExtractAll: true, Normalize: decodeGoImportLiteral,
+				DependencyOnly: true,
+			},
+		},
+		PartitionMode: planscan.PartitionByDirectory,
+		HeaderStopRe:  goHeaderStopRe,
+		PostPartition: goPostPartition,
+	})
+)
+
+func goNamesFromFacts(fs filesys_interface.FileSystem, files []string, facts map[string]*planscan.FileFacts) []string {
+	seen := map[string]struct{}{}
+	var names []string
+	sorted := append([]string(nil), files...)
+	sort.Strings(sorted)
+	for _, file := range sorted {
+		if !strings.EqualFold(fs.Ext(file), ".go") {
+			continue
 		}
-		unit := units[key]
+		fact := facts[ssa.NormalizeUnitPath(fs, file)]
+		if fact == nil || len(fact.CurrentPackages) == 0 {
+			continue
+		}
+		name := fact.CurrentPackages[0]
+		if name == "" {
+			continue
+		}
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		seen[name] = struct{}{}
+		names = append(names, name)
+	}
+	sort.SliceStable(names, func(i, j int) bool {
+		iTest := strings.HasSuffix(names[i], "_test")
+		jTest := strings.HasSuffix(names[j], "_test")
+		if iTest != jTest {
+			return !iTest
+		}
+		return names[i] < names[j]
+	})
+	return names
+}
+
+func goPostPartition(fs filesys_interface.FileSystem, units []*ssa.CompileUnit, facts map[string]*planscan.FileFacts) []*ssa.CompileUnit {
+	fileKey := make(map[string]string)
+	var allFiles []string
+	for _, unit := range units {
+		if unit == nil {
+			continue
+		}
+		for _, file := range unit.Files {
+			fileKey[file] = unit.Key
+			allFiles = append(allFiles, file)
+		}
+	}
+	sort.Strings(allFiles)
+	byKey := make(map[string]*ssa.CompileUnit)
+	order := make([]*ssa.CompileUnit, 0, len(units))
+	add := func(key, unitPath, file string) {
+		unit := byKey[key]
 		if unit == nil {
 			unit = &ssa.CompileUnit{Key: key, Path: unitPath, Language: ssaconfig.GO}
-			units[key] = unit
+			byKey[key] = unit
 			order = append(order, unit)
 		}
 		unit.Files = append(unit.Files, file)
@@ -182,40 +262,62 @@ func (s *SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []s
 			unit.Bytes += info.Size()
 		}
 	}
-	for _, file := range files {
-		unitPath := ssa.UnitDir(fs, file)
-		key := "dir:" + ssa.NormalizeUnitPath(fs, unitPath)
+	for _, file := range allFiles {
+		dir := ssa.UnitDir(fs, file)
 		if strings.EqualFold(fs.Base(file), "go.mod") {
-			key = "resource:go.mod"
-			unitPath = ssa.UnitDir(fs, file)
+			add("resource:go.mod", dir, file)
+			continue
 		}
-		add(key, unitPath, file)
+		key := fileKey[file]
+		if key == "" {
+			key = "dir:" + ssa.NormalizeUnitPath(fs, dir)
+		}
+		add(key, dir, file)
 	}
-	imports := make(map[string][]string)
 	for _, unit := range order {
-		sort.Strings(unit.Files)
 		if !strings.HasPrefix(unit.Key, "dir:") {
 			continue
 		}
 		unit.DeclaredLibrary = true
-		names := goNamesFromHeaders(unit.Files, headers)
+		names := goNamesFromFacts(fs, unit.Files, facts)
 		if len(names) == 1 {
 			unit.LibraryName = names[0]
 		} else if len(names) > 1 {
 			unit.LibraryNames = names
 		}
-		if opts.IncludeDependencies {
-			for _, file := range unit.Files {
-				if strings.EqualFold(fileExt(file), ".go") {
-					imports[file] = headers[file].imports
+	}
+	return order
+}
+
+func (s *SSABuilder) goResolveExtra(fs filesys_interface.FileSystem, units []*ssa.CompileUnit, facts map[string]*planscan.FileFacts, _ planscan.PlanIndex) []ssa.UnitRef {
+	imports := make(map[string][]string)
+	for _, unit := range units {
+		if unit == nil {
+			continue
+		}
+		for _, file := range unit.Files {
+			if !strings.EqualFold(fs.Ext(file), ".go") {
+				continue
+			}
+			paths := make([]string, 0)
+			if fact := facts[ssa.NormalizeUnitPath(fs, file)]; fact != nil {
+				for _, imp := range fact.Imports {
+					if imp.Raw != "" {
+						paths = append(paths, imp.Raw)
+					}
 				}
 			}
+			imports[file] = paths
 		}
 	}
-	if !opts.IncludeDependencies {
-		return order, nil
-	}
-	return order, s.compileUnitDependencies(fs, order, imports)
+	return s.compileUnitDependencies(fs, units, imports)
+}
+
+// PlanCompileUnits groups Go files by import path. IncludeDependencies=false
+// reads only package clauses and skips go.mod contents. IncludeDependencies=true
+// reads each file's import header once and resolves the dependency graph.
+func (s *SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
+	return goCompileUnitPlanner.PlanWithHooks(fs, files, opts, planscan.PlanHooks{ResolveExtra: s.goResolveExtra})
 }
 
 func partitionGoUnits(fs filesys_interface.FileSystem, files []string, imports map[string][]string) []*ssa.CompileUnit {

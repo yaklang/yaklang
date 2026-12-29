@@ -216,11 +216,15 @@ func csharpActiveNamespace(stack []string, fileScoped string) string {
 	return fileScoped
 }
 func scanCSharpFileWithSession(session *planscan.Session, source string) csharpFileScan {
-	scan := csharpFileScan{}
 	res, err := session.ScanSource(maskCSharpInactive([]byte(source)), planscan.CommentFamilyC, planscan.MaskConfig{})
 	if err != nil {
-		return scan
+		return csharpFileScan{}
 	}
+	return scanCSharpResult(res)
+}
+
+func scanCSharpResult(res planscan.ScanResult) csharpFileScan {
+	scan := csharpFileScan{}
 	braces := csharpBraceRe.FindAllIndex(res.Code, -1)
 	var stack []string
 	fileScoped := ""

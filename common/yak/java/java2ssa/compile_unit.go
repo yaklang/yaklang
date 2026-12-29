@@ -2,8 +2,6 @@ package java2ssa
 
 import (
 	"regexp"
-	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/yaklang/minirehs"
@@ -24,13 +22,17 @@ const (
 
 var javaPlanRules = planscan.MustRuleSet("java",
 	planscan.Rule{
-		ID:   javaRulePackage,
-		Expr: `(?m)^[ \t]*package[ \t]+[A-Za-z_][A-Za-z0-9_.]*[ \t]*;`,
+		ID:         javaRulePackage,
+		Expr:       `(?m)^[ \t]*package[ \t]+[A-Za-z_][A-Za-z0-9_.]*[ \t]*;`,
+		LineOnly:   true,
+		LinePrefix: "package",
 	},
 	planscan.Rule{
 		ID:             javaRuleImport,
 		Expr:           `(?m)^[ \t]*import[ \t]+(?:static[ \t]+)?[A-Za-z_][A-Za-z0-9_.]*(?:\.\*)?[ \t]*;`,
 		DependencyOnly: true,
+		LineOnly:       true,
+		LinePrefix:     "import",
 	},
 	planscan.Rule{
 		ID:             javaRuleClassForName,
@@ -193,58 +195,166 @@ func scanJavaFile(src string, includeDependencies bool) javaFileScan {
 	return scanJavaFileWithSession(session, []byte(src), includeDependencies, true)
 }
 
+type javaPlannerExtra struct {
+	ScanPackages     []string
+	TemplateLiterals []string
+}
+
+var javaHeaderStopRe = regexp.MustCompile(`(?m)^(?:import|public|class|interface|enum|record|sealed|data|open|abstract|fun|val|var|object)\b`)
+
+var javaCompileUnitPlanner = planscan.NewPlanner(planscan.PlannerConfig{
+	Name:              "java",
+	Language:          ssaconfig.JAVA,
+	Extensions:        []string{".java"},
+	PackageExtensions: []string{".java"},
+	ResourcePrefix:    "resource:",
+	Profile:           planscan.ProfileJava,
+	Rules: []planscan.RuleSpec{
+		{
+			ID: javaRulePackage, Role: planscan.RolePackage,
+			Expr:      `(?m)^[ \t]*package[ \t]+[A-Za-z_][A-Za-z0-9_.]*[ \t]*;`,
+			ExtractRe: javaPackageParseRe,
+			LineOnly:  true, LinePrefix: "package",
+		},
+		{
+			ID: javaRuleImport, Role: planscan.RoleImport, EdgeKind: "import",
+			Expr:           `(?m)^[ \t]*import[ \t]+(?:static[ \t]+)?[A-Za-z_][A-Za-z0-9_.]*(?:\.\*)?[ \t]*;`,
+			ExtractRe:      javaImportParseRe,
+			Normalize:      func(s string) string { return strings.TrimSuffix(strings.TrimSpace(s), ".*") },
+			DependencyOnly: true, LineOnly: true, LinePrefix: "import",
+		},
+		{
+			ID: javaRuleClassForName, Role: planscan.RoleImport, EdgeKind: "forName",
+			Expr:           `\bClass\s*\.\s*forName\s*\(\s*"[^"]+"`,
+			ExtractRe:      planscan.DoubleQuotedRe,
+			Normalize:      func(s string) string { return strings.TrimSpace(s) },
+			DependencyOnly: true,
+		},
+		{
+			ID: javaRuleSpringBoot, Role: planscan.RoleCustom,
+			Expr: `@SpringBootApplication\b(?:\s*\([^)]*\))?`, DependencyOnly: true,
+		},
+		{
+			ID: javaRuleComponentScan, Role: planscan.RoleCustom,
+			Expr: `@ComponentScan\s*\([^)]*\)`, DependencyOnly: true,
+		},
+	},
+	PartitionMode:      planscan.PartitionByPackage,
+	UnitKeyPrefix:      "java:",
+	MaxFilesPerUnit:    javaMaxFilesPerUnit,
+	QualifiedRefs:      true,
+	HeaderStopRe:       javaHeaderStopRe,
+	HeaderStopPartOnly: true,
+	ResolveMode:        planscan.ResolveByPackagePrefix,
+	PostPartition: func(fs filesys_interface.FileSystem, units []*ssa.CompileUnit, facts map[string]*planscan.FileFacts) []*ssa.CompileUnit {
+		for _, unit := range units {
+			if unit == nil || strings.HasPrefix(unit.Key, "java:") {
+				continue
+			}
+			for _, file := range unit.Files {
+				switch strings.ToLower(fs.Ext(file)) {
+				case ".jsp", ".jspx":
+					unit.LibraryName = template2java.TemplatePackageName(file)
+					unit.DeclaredLibrary = true
+					goto nextUnit
+				}
+			}
+		nextUnit:
+		}
+		return units
+	},
+})
+
+func javaExtractCustom(hasTemplates bool, _ string, res planscan.ScanResult, facts *planscan.FileFacts) {
+	extra, _ := facts.Extra.(*javaPlannerExtra)
+	if extra == nil {
+		extra = &javaPlannerExtra{}
+		facts.Extra = extra
+	}
+	springBoot := false
+	var springSnippets []string
+	explicit := false
+	for _, m := range res.Matches {
+		frag := string(res.Masked[m.From:m.To])
+		switch m.ID {
+		case javaRuleSpringBoot:
+			springBoot = true
+			springSnippets = append(springSnippets, frag)
+		case javaRuleComponentScan:
+			springSnippets = append(springSnippets, frag)
+		}
+	}
+	if springBoot || len(springSnippets) > 0 {
+		for _, snippet := range springSnippets {
+			for _, lit := range javaStringLiterals(snippet) {
+				if pkg := strings.TrimSpace(lit); pkg != "" {
+					extra.ScanPackages = append(extra.ScanPackages, pkg)
+					explicit = true
+				}
+			}
+		}
+		if !explicit && springBoot && len(facts.CurrentPackages) > 0 {
+			extra.ScanPackages = append(extra.ScanPackages, facts.CurrentPackages[0])
+		}
+	}
+	if hasTemplates {
+		for _, raw := range javaStringLiterals(string(res.Masked)) {
+			extra.TemplateLiterals = append(extra.TemplateLiterals, javaUnquoteLight(raw))
+		}
+	}
+}
+
+func javaResolveExtra(fs filesys_interface.FileSystem, units []*ssa.CompileUnit, facts map[string]*planscan.FileFacts, _ planscan.PlanIndex) []ssa.UnitRef {
+	var edges []ssa.UnitRef
+	templates := javaTemplateResourceIndexes(fs, units)
+	for _, unit := range units {
+		if unit == nil {
+			continue
+		}
+		for _, file := range unit.Files {
+			if !strings.EqualFold(fs.Ext(file), ".java") {
+				continue
+			}
+			fact := facts[ssa.NormalizeUnitPath(fs, file)]
+			if fact == nil {
+				continue
+			}
+			extra, _ := fact.Extra.(*javaPlannerExtra)
+			if extra == nil {
+				continue
+			}
+			for _, base := range extra.ScanPackages {
+				basePath := ssa.PackagePath(base)
+				for _, other := range units {
+					if other == nil || other.Key == unit.Key || !strings.HasPrefix(other.Key, "java:") {
+						continue
+					}
+					otherPath := ssa.NormalizeUnitPath(fs, other.Path)
+					if otherPath == basePath || strings.HasPrefix(otherPath, basePath+"/") {
+						edges = append(edges, ssa.UnitRef{From: unit.Key, To: other.Key, Kind: "component-scan", Raw: base})
+					}
+				}
+			}
+			if len(templates.names) == 0 {
+				continue
+			}
+			for _, raw := range extra.TemplateLiterals {
+				if to := templates.resolve(fs, raw); to != "" && to != unit.Key {
+					edges = append(edges,
+						ssa.UnitRef{From: unit.Key, To: to, Kind: "template", Raw: raw},
+						ssa.UnitRef{From: to, To: unit.Key, Kind: "template-owner", Raw: raw},
+					)
+				}
+			}
+		}
+	}
+	return edges
+}
+
 // PlanCompileUnits groups .java files by declared package and resources by
 // directory. Each .java file is read once; dependency facts are captured during
 // that read when IncludeDependencies is requested.
 func (*SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
-	sort.Strings(files)
-	scans := make(map[string]javaFileScan)
-	units := make(map[string]*ssa.CompileUnit)
-	order := make([]*ssa.CompileUnit, 0)
-	add := func(key, unitPath, file string) {
-		if key == "" {
-			key = "unit:" + ssa.NormalizeUnitPath(fs, unitPath)
-		}
-		unit := units[key]
-		if unit == nil {
-			unit = &ssa.CompileUnit{Key: key, Path: unitPath, Language: ssaconfig.JAVA}
-			units[key] = unit
-			order = append(order, unit)
-		}
-		if len(unit.Files) >= javaMaxFilesPerUnit && isShardableUnitKey(key) {
-			// Overflow into a shard so one huge directory cannot serialize the
-			// whole batch. The suffix is a path segment, which keeps the library
-			// name derived from the key (libraryNameFromCompileUnitKey) a legal
-			// dotted name.
-			for shard := 2; ; shard++ {
-				shardKey := key + "/__shard" + strconv.Itoa(shard)
-				next := units[shardKey]
-				if next == nil {
-					next = &ssa.CompileUnit{Key: shardKey, Path: unitPath, Language: ssaconfig.JAVA}
-					units[shardKey] = next
-					order = append(order, next)
-				}
-				unit = next
-				if len(unit.Files) < javaMaxFilesPerUnit {
-					break
-				}
-			}
-		}
-		// Keep the resource key for template dependencies. The generated
-		// methods live in the directory's Java package. Without that owner
-		// their lazy builders retain the page ASTs until the final Finish.
-		if !unit.DeclaredLibrary {
-			switch strings.ToLower(fs.Ext(file)) {
-			case ".jsp", ".jspx":
-				unit.LibraryName = template2java.TemplatePackageName(file)
-				unit.DeclaredLibrary = true
-			}
-		}
-		unit.Files = append(unit.Files, file)
-		if info, err := fs.Stat(file); err == nil && info != nil {
-			unit.Bytes += info.Size()
-		}
-	}
 	hasTemplates := false
 	for _, file := range files {
 		if isJavaTemplatePath(file) {
@@ -252,35 +362,12 @@ func (*SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []str
 			break
 		}
 	}
-	session, sessionErr := planscan.OpenSession(javaPlanRules, javaPlanRules.Allowed(opts.IncludeDependencies))
-	if sessionErr == nil {
-		defer session.Close()
-	}
-	for _, file := range files {
-		unitPath := ssa.UnitDir(fs, file)
-		key := "dir:" + ssa.NormalizeUnitPath(fs, unitPath)
-		if strings.EqualFold(fs.Ext(file), ".java") {
-			var scan javaFileScan
-			if session != nil {
-				scan = scanJavaFileWithSession(session, []byte(ssa.ReadUnitSource(fs, file)), opts.IncludeDependencies, hasTemplates)
-			}
-			scans[ssa.NormalizeUnitPath(fs, file)] = scan
-			if scan.pkg != "" {
-				key = "java:" + scan.pkg
-				unitPath = ssa.PackagePath(scan.pkg)
-			}
-		} else {
-			key = "resource:" + ssa.NormalizeUnitPath(fs, unitPath)
-		}
-		add(key, unitPath, file)
-	}
-	for _, unit := range order {
-		sort.Strings(unit.Files)
-	}
-	if !opts.IncludeDependencies {
-		return order, nil
-	}
-	return order, javaUnitDependencies(fs, order, scans)
+	return javaCompileUnitPlanner.PlanWithHooks(fs, files, opts, planscan.PlanHooks{
+		ExtractCustom: func(file string, res planscan.ScanResult, facts *planscan.FileFacts) {
+			javaExtractCustom(hasTemplates, file, res, facts)
+		},
+		ResolveExtra: javaResolveExtra,
+	})
 }
 
 // isShardableUnitKey reports whether a unit may be split across workers. Only
@@ -406,15 +493,26 @@ func resolveJavaImport(packageToKey map[string]string, raw string) string {
 
 // javaQualifiedReferences extracts dotted identifier chains from code-masked
 // source so comments, strings and character literals cannot invent packages.
+var javaImportQualifiedRe = regexp.MustCompile(`(?m)^\s*import\s+(?:static\s+)?([A-Za-z_][A-Za-z0-9_.]*)`)
+
 func javaQualifiedReferences(code []byte) []string {
 	var out []string
 	seen := make(map[string]struct{})
-	for _, raw := range planscan.QualifiedRefRe.FindAllString(string(code), -1) {
+	add := func(raw string) {
+		if raw == "" {
+			return
+		}
 		if _, ok := seen[raw]; ok {
-			continue
+			return
 		}
 		seen[raw] = struct{}{}
 		out = append(out, raw)
+	}
+	for _, raw := range planscan.QualifiedRefRe.FindAllString(string(code), -1) {
+		add(raw)
+	}
+	for _, match := range javaImportQualifiedRe.FindAllStringSubmatch(string(code), -1) {
+		add(strings.TrimSuffix(strings.TrimSuffix(match[1], ".*"), "."))
 	}
 	return out
 }

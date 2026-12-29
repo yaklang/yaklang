@@ -21,19 +21,80 @@ func (*SSABuilder) CompileCapabilities() ssa.CompileCapabilities {
 	}
 }
 
+type pyPlannerExtra struct {
+	Imports []pyImportEdge
+}
+
+var pyCompileUnitPlanner = planscan.NewPlanner(planscan.PlannerConfig{
+	Name:          "python",
+	Language:      ssaconfig.PYTHON,
+	Extensions:    []string{".py"},
+	Profile:       planscan.ProfilePython,
+	NeedFullCode:  true,
+	PartitionMode: planscan.PartitionByDirectory,
+	Rules: []planscan.RuleSpec{
+		{ID: pyRuleFrom, Role: planscan.RoleCustom, Expr: `(?m)(?:^|;)[ \t]*from[ \t]+[^;\r\n#]+import\b`, DependencyOnly: true},
+		{ID: pyRuleImport, Role: planscan.RoleCustom, Expr: `(?m)(?:^|;)[ \t]*import[ \t]+[^;\r\n#]+`, DependencyOnly: true},
+		{ID: pyRuleDynamic, Role: planscan.RoleCustom, Expr: `(?:__import__|import_module)[ \t]*\([^)\r\n]+`, DependencyOnly: true},
+	},
+})
+
+func pyExtractCustom(_ string, res planscan.ScanResult, facts *planscan.FileFacts) {
+	edges := scanPyImportEdgesFromResult(res)
+	facts.Extra = &pyPlannerExtra{Imports: edges}
+}
+
+func pyResolveExtra(fs filesys_interface.FileSystem, units []*ssa.CompileUnit, facts map[string]*planscan.FileFacts, _ planscan.PlanIndex) []ssa.UnitRef {
+	pathToKey := pythonImportPathIndex(fs, units)
+	var edges []ssa.UnitRef
+	addEdge := func(from, to, raw string) {
+		if to == "" || to == from {
+			return
+		}
+		edges = append(edges, ssa.UnitRef{From: from, To: to, Kind: "import", Raw: raw})
+	}
+	for _, unit := range units {
+		if unit == nil {
+			continue
+		}
+		for _, file := range unit.Files {
+			if !strings.EqualFold(fs.Ext(file), ".py") {
+				continue
+			}
+			fact := facts[ssa.NormalizeUnitPath(fs, file)]
+			if fact == nil {
+				continue
+			}
+			extra, _ := fact.Extra.(*pyPlannerExtra)
+			if extra == nil {
+				continue
+			}
+			for _, imp := range extra.Imports {
+				switch imp.kind {
+				case pyImportRelative:
+					if to := resolvePyRelativeImport(fs, pathToKey, file, imp.dots, imp.module); to != "" {
+						addEdge(unit.Key, to, strings.TrimSpace(imp.dots+imp.module))
+					}
+				case pyImportDynamic:
+					if to := resolvePyDynamicImport(fs, pathToKey, file, imp.module, imp.pkg); to != "" {
+						addEdge(unit.Key, to, imp.module)
+					}
+				default:
+					addEdge(unit.Key, ssa.ResolvePathImport(pathToKey, strings.ReplaceAll(imp.module, ".", "/")), imp.module)
+				}
+			}
+		}
+	}
+	return edges
+}
+
 // PlanCompileUnits partitions files by directory. IncludeDependencies=false
 // skips the import scan entirely; true scans each .py file once by regex.
 func (*SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
-	units := ssa.DefaultPartitionCompileUnits(ssaconfig.PYTHON, fs, files)
-	if !opts.IncludeDependencies {
-		return units, nil
-	}
-	session, err := planscan.OpenSession(pyPlanRules, pyPlanRules.Allowed(true))
-	if err != nil {
-		return units, nil
-	}
-	defer session.Close()
-	return units, pythonUnitDependenciesWithSession(session, fs, units)
+	return pyCompileUnitPlanner.PlanWithHooks(fs, files, opts, planscan.PlanHooks{
+		ExtractCustom: pyExtractCustom,
+		ResolveExtra:  pyResolveExtra,
+	})
 }
 
 func pythonUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []ssa.UnitRef {
@@ -363,6 +424,14 @@ func pyDynamicReceiverOK(masked []byte, offset int) bool {
 }
 
 func scanPyImportEdgesWithSession(session *planscan.Session, src []byte) []pyImportEdge {
+	res, err := session.ScanSource(src, planscan.CommentFamilyHash, planscan.MaskConfig{})
+	if err != nil {
+		return nil
+	}
+	return scanPyImportEdgesFromResult(res)
+}
+
+func scanPyImportEdgesFromResult(res planscan.ScanResult) []pyImportEdge {
 	var edges []pyImportEdge
 	seen := make(map[string]bool)
 	add := func(edge pyImportEdge) {
@@ -372,10 +441,6 @@ func scanPyImportEdgesWithSession(session *planscan.Session, src []byte) []pyImp
 		}
 		seen[key] = true
 		edges = append(edges, edge)
-	}
-	res, err := session.ScanSource(src, planscan.CommentFamilyHash, planscan.MaskConfig{})
-	if err != nil {
-		return edges
 	}
 	for _, m := range res.Matches {
 		frag := string(res.Masked[m.From:m.To])
