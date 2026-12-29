@@ -85,3 +85,15 @@ func TestFinalLineWrapRespectsBoundAndIndent(t *testing.T) {
 		t.Fatalf("line splice changed identifier:\n%s", text)
 	}
 }
+
+func TestReadableFallthroughGotoDropped(t *testing.T) {
+	text := "int f(void) {\n    goto L_b1_2;\nL_b1_2: ;\n    return 0;\n}\n"
+	edits := collectReadableFallthroughGotoEdits(nil, text)
+	if len(edits) != 1 {
+		t.Fatalf("edits = %+v", edits)
+	}
+	next, _ := applySimplifyEdits(text, nil, edits)
+	if strings.Contains(next, "goto ") || !strings.Contains(next, "L_b1_2: ;") {
+		t.Fatalf("got %q", next)
+	}
+}

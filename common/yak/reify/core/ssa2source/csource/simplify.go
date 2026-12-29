@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unsafe"
 )
 
@@ -528,25 +529,43 @@ func collectSimplifyEdits(text string, spans []codeSpan, masked string, pointerB
 		line := text[lineStart:pos]
 		return strings.Contains(line, "memcpy(") || strings.Contains(line, "memmove(") || strings.Contains(line, "memset(")
 	}
-	var edits []textEdit
-	for _, pattern := range []string{"(const void *)&", "(void *)&"} {
-		edits = append(edits, collectLiteralEdits(text, spans, pattern, "&", memCall)...)
+	var slots [7][]textEdit
+	var wg sync.WaitGroup
+	run := func(slot int, collect func() []textEdit) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			slots[slot] = collect()
+		}()
 	}
-	edits = append(edits, collectStagingCastEdits(text, spans)...)
+	run(0, func() []textEdit {
+		var out []textEdit
+		for _, pattern := range []string{"(const void *)&", "(void *)&"} {
+			out = append(out, collectLiteralEdits(text, spans, pattern, "&", memCall)...)
+		}
+		return out
+	})
+	run(1, func() []textEdit { return collectStagingCastEdits(text, spans) })
 	if pointerBits == 64 {
-		// On LP64/LLP64, uintptr_t and uint64_t are both 64-bit. Converting
-		// through uintptr_t before uint64_t is the same as a direct cast.
-		edits = append(edits, collectLiteralEdits(text, spans, "(uint64_t)(uintptr_t)", "(uint64_t)", nil)...)
-		edits = append(edits, collectDataPointerCastEdits(text, spans)...)
-		// (uint64_t)((uintptr_t)(x)) -> (uint64_t)(x): uintptr_t is an
-		// identity step before the same-width uint64_t conversion.
-		edits = append(edits, collectNestedCastEdits(text, spans, "(uint64_t)", "(uintptr_t)", "(uint64_t)")...)
+		run(2, func() []textEdit {
+			var out []textEdit
+			out = append(out, collectLiteralEdits(text, spans, "(uint64_t)(uintptr_t)", "(uint64_t)", nil)...)
+			out = append(out, collectDataPointerCastEdits(text, spans)...)
+			out = append(out, collectNestedCastEdits(text, spans, "(uint64_t)", "(uintptr_t)", "(uint64_t)")...)
+			return out
+		})
 	}
-	// Redundant repeated uintptr_t casts appear on both pointer widths.
-	edits = append(edits, collectNestedCastEdits(text, spans, "(uintptr_t)", "(uintptr_t)", "(uintptr_t)")...)
-	edits = append(edits, collectDeclCastEdits(text, masked, spans, pointerBits, readable)...)
-	edits = append(edits, collectSimpleCastEdits(text, masked, spans, pointerBits)...)
-	edits = append(edits, collectByteAssignCastEdits(text, masked, spans)...)
+	run(3, func() []textEdit {
+		return collectNestedCastEdits(text, spans, "(uintptr_t)", "(uintptr_t)", "(uintptr_t)")
+	})
+	run(4, func() []textEdit { return collectDeclCastEdits(text, masked, spans, pointerBits, readable) })
+	run(5, func() []textEdit { return collectSimpleCastEdits(text, masked, spans, pointerBits) })
+	run(6, func() []textEdit { return collectByteAssignCastEdits(text, masked, spans) })
+	wg.Wait()
+	var edits []textEdit
+	for i := range slots {
+		edits = append(edits, slots[i]...)
+	}
 	return edits
 }
 

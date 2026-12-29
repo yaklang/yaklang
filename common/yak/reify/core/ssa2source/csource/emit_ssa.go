@@ -195,7 +195,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 	if e.readableC {
 		groups := []readableEditGroup{
 			{rounds: 4, collectors: []readableEditCollector{collectReadableCoreSimplifyEdits}},
-			{rounds: 8, collectors: []readableEditCollector{
+			{rounds: 8, parallel: true, collectors: []readableEditCollector{
 				collectReadableDerefEdits,
 				collectReadableArrayCastEdits,
 				collectReadableBytePointerEdits,
@@ -235,6 +235,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 			{rounds: 8, collectors: []readableEditCollector{collectReadableMacroCleanupEdits}},
 			{rounds: 12, collectors: []readableEditCollector{collectReadableBranchCleanupEdits}},
 			{rounds: 2, collectors: []readableEditCollector{collectReadableDeadCodeEdits}},
+			{rounds: 2, collectors: []readableEditCollector{collectReadableFallthroughGotoEdits}},
 			{rounds: 1, collectors: []readableEditCollector{collectReadableNativeMacroEdits}},
 			{rounds: 1, collectors: []readableEditCollector{collectReadableLineWrapEdits}},
 		}

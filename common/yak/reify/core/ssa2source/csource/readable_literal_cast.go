@@ -2,15 +2,9 @@ package csource
 
 import (
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 )
-
-// literalCastPrefixRE finds a scalar or pointer cast whose operand may be a
-// literal constant. The operand is validated by hand so nested parentheses and
-// truncating arithmetic are handled explicitly.
-var literalCastPrefixRE = regexp.MustCompile(`\(\s*(?:(?:const|volatile)\s+)*(?:(?:(?:unsigned|signed|long)\s+)*(?:u?int(?:8|16|32|64)_t|intptr_t|uintptr_t|size_t|ssize_t|int|unsigned|signed|short|char|long|float|double|bool|_Bool|void)|(?:struct|union|enum)\s+[A-Za-z_]\w*|[A-Za-z_]\w*_t|[A-Z_][A-Z0-9_]*)\s*(?:\*\s*){0,2}\)`)
 
 // collectReadableLiteralCastEdits rewrites casts of integer literals to typed
 // literals of the same width and signedness. This keeps the exact arithmetic
@@ -30,18 +24,28 @@ func collectReadableLiteralCastEdits(e *ssaEmitter, text string) []textEdit {
 	}
 	var edits []textEdit
 	for start := 0; start < len(masked); {
-		loc := literalCastPrefixRE.FindStringIndex(masked[start:])
-		if loc == nil {
+		rel := strings.IndexByte(masked[start:], '(')
+		if rel < 0 {
 			break
 		}
-		cs := start + loc[0]
-		ce := start + loc[1]
-		start = ce
-		cast := strings.Join(strings.Fields(masked[cs+1:ce-1]), "")
-		if cast == "" {
+		cs := start + rel
+		close := simpleCastClose(masked, cs, len(masked))
+		if close <= cs {
+			start = cs + 1
 			continue
 		}
-		p := skipTailSpace(masked, ce)
+		token := strings.TrimSpace(masked[cs+1 : close])
+		if _, ok := parseCastTypeToken(token); !ok {
+			start = close + 1
+			continue
+		}
+		cast := strings.Join(strings.Fields(token), "")
+		if cast == "" {
+			start = close + 1
+			continue
+		}
+		start = close + 1
+		p := skipTailSpace(masked, close+1)
 		opens := 0
 		for p < len(masked) && masked[p] == '(' {
 			opens++
