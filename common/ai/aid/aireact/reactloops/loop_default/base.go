@@ -118,11 +118,15 @@ func NewLoop(name string, r aicommon.AIInvokeRuntime, opts ...reactloops.ReActLo
 				log.Warnf("iteration %d: skip final summary because last action is empty", iteration)
 				return
 			}
-			if lastAction.ActionType == schema.AI_REACT_LOOP_ACTION_DIRECTLY_ANSWER {
+			if loop.HasDeliveredFinalDirectlyAnswer() {
 				log.Infof("iteration %d: action is directly answer, exiting loop and returning final answer", iteration)
 				return
 			}
-			if lastAction.ActionType == schema.AI_REACT_LOOP_ACTION_REQUEST_PLAN || lastAction.ActionType == schema.AI_REACT_LOOP_ACTION_REQUEST_PLAN_EXECUTION {
+			lastSubstantive := loop.GetLastSubstantiveAction()
+			if lastSubstantive == nil {
+				lastSubstantive = lastAction
+			}
+			if lastSubstantive.ActionType == schema.AI_REACT_LOOP_ACTION_REQUEST_PLAN || lastSubstantive.ActionType == schema.AI_REACT_LOOP_ACTION_REQUEST_PLAN_EXECUTION {
 				// Coordinator owns the review panel and final report. Another
 				// model summary here delays the root task's terminal event.
 				return
