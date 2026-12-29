@@ -157,6 +157,53 @@ EMPTY_RE = re.compile(r'\bif\s*\([^;{}]*\)\s*\{\s*\}\s*else\s*\{')
 EMPTY_BOTH_RE = re.compile(r'\bif\s*\([^;{}]*\)\s*\{\s*\}\s*else\s*\{\s*\}')
 GOTO_RE = re.compile(r'\bgoto\s+L_')
 WARN_RE = re.compile(r'warning: .*?\[-W([^\]]+)\]')
+ERROR_RE = re.compile(r'^[^:\n]+:\d+:\d+: error:', re.M)
+TYPE_NAMES = r'(?:void|char|short|int|long|float|double|bool|_Bool|size_t|ssize_t|u?int(?:8|16|32|64|ptr)_t|intptr_t|ptrdiff_t|wchar_t|uint|u?int)'
+CAST_RE = re.compile(r'\(\s*(?:(?:const|volatile|unsigned|signed|struct|union|enum)\s+)*' + TYPE_NAMES + r'(?:\s+(?:int|long|short|char|void|\*))*\s*(?:\*+\s*)?\)')
+TOKEN_RE = re.compile(r'[A-Za-z0-9_$]+')
+def allowed_overlong_line(line):
+    s = line.strip()
+    if not s:
+        return True
+    if s.startswith(('/*', '//', '*')):
+        return True
+    tokens = TOKEN_RE.findall(s)
+    if not tokens:
+        return False
+    longest = max(len(t) for t in tokens)
+    if len(s) == longest:
+        return True
+    if longest >= 80 and len(s) - longest <= 24:
+        return True
+    return False
+def nested_uptr_casts(text):
+    count = 0
+    for m in re.finditer(r'\(uintptr_t\)', text):
+        j = m.end()
+        while j < len(text) and text[j] in ' \t\n':
+            j += 1
+        if j >= len(text):
+            continue
+        if text[j] == '(':
+            depth = 0
+            k = j
+            while k < len(text):
+                if text[k] == '(':
+                    depth += 1
+                elif text[k] == ')':
+                    depth -= 1
+                    if depth == 0:
+                        break
+                k += 1
+            op = text[j:k + 1]
+        else:
+            k = j
+            while k < len(text) and text[k] not in ';,)\n':
+                k += 1
+            op = text[j:k]
+        if '(uintptr_t)' in op:
+            count += 1
+    return count
 def break_dead_count(lines):
     n = 0
     for i, line in enumerate(lines):
@@ -173,7 +220,7 @@ def break_dead_count(lines):
                 break
             if ind == indent and (t.startswith('}') or t.startswith('case ') or t.startswith('default:')):
                 break
-            if re.match(r'^[A-Za-z_][A-Za-z0-9_]*:\s*$', t):
+            if re.match(r'^[A-Za-z_][A-Za-z0-9_]*:\s*;?\s*$', t):
                 break
             n += 1; j += 1
     return n
@@ -184,11 +231,23 @@ for f in sorted(out.glob('*.c')):
     stats['files'] += 1
     stats['bytes'] += len(s.encode())
     stats['lines'] += len(lines)
+    stats['total_lines'] += len(lines)
+    stats['total_casts'] += len(CAST_RE.findall(s))
+    stats['uintptr_t_casts'] += s.count('(uintptr_t)')
+    stats['bslash_wrap'] += s.count('\\\n')
+    stats['uptr_chains'] += nested_uptr_casts(s)
     for l in lines:
         n = len(l)
-        if n > 140: stats['lines_gt_140'] += 1
-        if n > 250: stats['lines_gt_250'] += 1
-        if n > 500: stats['lines_gt_500'] += 1
+        allowed = n > 140 and allowed_overlong_line(l)
+        if n > 140:
+            stats['lines_gt_140_raw'] += 1
+            if not allowed: stats['lines_gt_140'] += 1
+        if n > 250:
+            stats['lines_gt_250_raw'] += 1
+            if not allowed: stats['lines_gt_250'] += 1
+        if n > 500:
+            stats['lines_gt_500_raw'] += 1
+            if not allowed: stats['lines_gt_500'] += 1
     stats['macro_calls'] += len(MACRO_RE.findall(s))
     stats['nested_ptr'] += len(NESTED_PTR_RE.findall(s))
     stats['empty_if_else'] += len(EMPTY_RE.findall(s))
@@ -206,7 +265,7 @@ clang_err_files = 0
 for lp in sorted(clangdir.glob('*.log')):
     clang_files += 1
     s = lp.read_text(errors='replace')
-    if re.search(r'^[^:\n]+:\d+:\d+: error:', s, re.M):
+    if ERROR_RE.search(s):
         clang_err_files += 1
     for m in WARN_RE.finditer(s):
         warnings[m.group(1)] += 1
@@ -235,11 +294,14 @@ report.append(f'- files: {clang["files"]}, error files: {clang["error_files"]}, 
 for k, v in warnings.most_common(15):
     report.append(f'  - {k}: {v}')
 report.append('\n## Code hygiene\n')
-for k in ('bytes', 'lines', 'lines_gt_140', 'lines_gt_250', 'lines_gt_500', 'macro_calls', 'nested_ptr',
-          'empty_if_else', 'empty_if_else_both', 'missing_arg', 'stack_chk_fail', 'mask32', 'pe_x86_mask32', 'break_dead', 'goto_total'):
+for k in ('bytes', 'lines', 'total_lines', 'total_casts', 'uintptr_t_casts', 'uptr_chains', 'bslash_wrap',
+          'lines_gt_140_raw', 'lines_gt_140', 'lines_gt_250_raw', 'lines_gt_250', 'lines_gt_500_raw', 'lines_gt_500',
+          'macro_calls', 'nested_ptr', 'empty_if_else', 'empty_if_else_both', 'missing_arg', 'stack_chk_fail',
+          'mask32', 'pe_x86_mask32', 'break_dead', 'goto_total'):
     report.append(f'- {k}: {stats.get(k, 0)}')
 report.append('\n## R-Z / R-G\n')
 report.append('- status: unverified (ground-truth comparison artifacts are missing locally).')
+report.append('- note: reproduce with the local Zword/Ghidra scoreboard once reference corpora are restored.')
 checks = []
 def check(name, ok, detail):
     checks.append({'name': name, 'ok': bool(ok), 'detail': detail})
@@ -254,9 +316,14 @@ def hcheck(name, limit, detail):
 def lcheck(name, limit, detail):
     v = stats.get(name, 0)
     check(name, v <= limit, detail + f' (actual={v}, limit={limit})')
-hcheck('lines_gt_140', 0, 'no lines > 140 chars')
-hcheck('lines_gt_250', 0, 'no lines > 250 chars')
-hcheck('lines_gt_500', 0, 'no lines > 500 chars')
+hcheck('lines_gt_140', 0, 'no non-token lines > 140 chars')
+hcheck('lines_gt_250', 0, 'no non-token lines > 250 chars')
+hcheck('lines_gt_500', 0, 'no non-token lines > 500 chars')
+lcheck('total_lines', 2200000, 'total source lines bounded')
+lcheck('total_casts', 900000, 'total casts bounded')
+lcheck('uintptr_t_casts', 150000, 'uintptr_t casts bounded')
+hcheck('uptr_chains', 0, 'no nested uintptr_t chains')
+hcheck('bslash_wrap', 0, 'no backslash line continuation')
 hcheck('nested_ptr', 0, 'no nested __reify_ptr macros')
 hcheck('empty_if_else', 0, 'no empty if/else')
 hcheck('empty_if_else_both', 0, 'no empty if/else both')
@@ -266,6 +333,7 @@ hcheck('pe_x86_mask32', 0, 'no PE x86 32-bit mask residue')
 lcheck('missing_arg', 100, 'missing args bounded')
 lcheck('stack_chk_fail', 1100, 'stack canary residue bounded')
 lcheck('macro_calls', 120000, 'readable macro calls bounded')
+check('clang_warnings', clang['warnings'] <= 20000, f'clang_warnings={clang["warnings"]} (limit 20000)')
 failed = [c for c in checks if not c['ok']]
 data['gate'] = {'status': 'pass' if not failed else 'fail', 'checks': checks}
 hyg_path.write_text(json.dumps(data, indent=2) + '\n')

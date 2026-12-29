@@ -1,0 +1,204 @@
+[
+  {
+    "name": "abi_pointer_integer_helpers",
+    "collector": "abi",
+    "rounds": 8,
+    "input": "static void f(void *p0, uint64_t x, struct recovered_0x8 *s0) {\n    uint8_t *frame = 0;\n    uint64_t a = (uint64_t)(p0);\n    uint32_t b = (uint32_t)(p0);\n    void *c = (void *)(x);\n    uint32_t d = (uint32_t)((void *)(x));\n    uintptr_t e = (uintptr_t)(x);\n    uint64_t g = (uint64_t)(s0->field_0x0_ptr);\n    uint64_t h = (uint64_t)(s0->field_0x8_u32);\n    uint64_t m = (uint64_t)(frame[-4]);\n    uint64_t n = (uint64_t)(s0[1]);\n}\n",
+    "want": [
+      "uint64_t a = reify_ptr_to_u64((p0));",
+      "uint32_t b = reify_ptr_to_u32((p0));",
+      "void *c = reify_u64_to_ptr((x));",
+      "uint32_t d = reify_ptr_to_u32((reify_u64_to_ptr((x))));",
+      "uintptr_t e = reify_u64_to_uptr((x));",
+      "uint64_t g = reify_ptr_to_u64((s0->field_0x0_ptr));",
+      "uint64_t h = (uint64_t)(s0->field_0x8_u32);",
+      "uint64_t m = (uint64_t)(frame[-4]);"
+    ],
+    "forbidden": [
+      "(uint64_t)(p0)",
+      "(uint32_t)(p0)",
+      "(void *)(x)",
+      "(uintptr_t)(x)",
+      "reify_ptr_to_u64(s0->field_0x8_u32)",
+      "reify_ptr_to_u64(frame[-4])"
+    ]
+  },
+  {
+    "name": "dead_value_control_and_whole_line",
+    "collector": "deadvalue",
+    "input": "static void f(int c, struct S *v1) {\n    if (c) {\n        (v1->field);\n    } else {\n        v1->other;\n    }\n    (v1->third);\n    v2 = v1->value + 1;\n}\n",
+    "want": [
+      "if (c) {\n    } else {\n    }",
+      "v2 = v1->value + 1;"
+    ],
+    "forbidden": [
+      "(v1->field);",
+      "v1->other;",
+      "(v1->third);"
+    ]
+  },
+  {
+    "name": "bit_test_rewrite_const_shift",
+    "collector": "bittest",
+    "input": "static void f(uint64_t v1) {\n    uint64_t v2 = ((((uint64_t)(v1)) >> (0ULL)) & 0x1ULL);\n    uint64_t v3 = ((((uint64_t)(v1)) >> (2ULL)) & 0x1ULL);\n    uint64_t v4 = ((((uint64_t)(v1)) >> (4ULL)) & 0x1ULL);\n}\n",
+    "want": [
+      "uint64_t v2 = ((v1) & 0x1ULL);",
+      "(v1) >> (2ULL)"
+    ],
+    "forbidden": [
+      "(uint64_t)(v1)"
+    ]
+  },
+  {
+    "name": "branch_cleanup_empty_arms",
+    "collector": "branch",
+    "input": "static void f(int c, int flag) {\n    if (c) {\n    } else {\n        v1 = 2;\n    }\n    if (flag) {\n        v2 = 3;\n    } else {\n    }\n}\n",
+    "want": [
+      "if (!(c)) {",
+      "v1 = 2;",
+      "if (flag) {",
+      "v2 = 3;"
+    ],
+    "forbidden": [
+      "{\n    } else {",
+      "else {\n    }"
+    ]
+  },
+  {
+    "name": "native_macro_lowering",
+    "collector": "native",
+    "input": "void f(void *p, void *q, uint64_t v) {\n    x = __reify_load_u32(__reify_ptr(p));\n    __reify_store_u64(__reify_byte_ptr(q), v);\n}\n",
+    "want": [
+      "*(const uint32_t *)(((void *)(p)))",
+      "*(uint64_t *)(((uint8_t *)(q)))"
+    ],
+    "forbidden": [
+      "__reify_load_u32(",
+      "__reify_store_u64(",
+      "__reify_ptr(",
+      "__reify_byte_ptr("
+    ]
+  },
+  {
+    "name": "linewrap_safe_break_no_backslash",
+    "collector": "linewrap",
+    "input": "static void f(int a, int b, int c, int d, int e) { v = a + b + c + d + e + a + b + c + d + e + a + b + c + d + e + a + b + c + d + e; }\n",
+    "want": [
+      "v ="
+    ],
+    "forbidden": [
+      "\\\n"
+    ]
+  },
+  {
+    "name": "scalar_cast_elide_declared_type",
+    "collector": "scalar",
+    "input": "static uint64_t f(void *p0) {\n    uint64_t v1 = 0;\n    uint32_t v2 = 0;\n    v1 = (uint64_t)(v1);\n    v2 = (uint32_t)(v2);\n    return (uint64_t)(p0);\n}\n",
+    "want": [
+      "v1 = (v1);",
+      "v2 = (v2);"
+    ],
+    "forbidden": [
+      "v1 = (uint64_t)(v1);",
+      "v2 = (uint32_t)(v2);"
+    ]
+  },
+  {
+    "name": "dead_value_control_braces",
+    "collector": "deadvalue",
+    "input": "static void f(int c, struct S *v1) {\n    if (c) (v1->field); else (v1->other);\n}\n",
+    "want": [
+      "if (c) { ; } else { ; }"
+    ],
+    "forbidden": [
+      "{}; else",
+      "(v1->field);",
+      "(v1->other);"
+    ]
+  },
+  {
+    "name": "pointer_pivot_cast_frame_field",
+    "collector": "pointer",
+    "input": "static void f(void *p0) {\n    union { uint8_t bytes[1424]; void *ptr[178]; } frame_data = {0};\n    uint8_t *frame = frame_data.bytes + 1360;\n    v1 = ((*((void **)((uintptr_t)(frame_data.ptr[103])))));\n    v2 = ((*((void **)((uintptr_t)(p0)))));\n}\n",
+    "want": [
+      "v1 = ((*((void **)((frame_data.ptr[103])))));",
+      "v2 = ((*((void **)((p0)))));"
+    ],
+    "forbidden": [
+      "(uintptr_t)"
+    ]
+  },
+  {
+    "name": "float_uptr_cast_64bit_to_u64",
+    "collector": "floatbridge",
+    "input": "static void f(double d) {\n    uint64_t v = (uintptr_t)((d));\n    void *p = (void *)(uintptr_t)(d);\n}\n",
+    "want": [
+      "uint64_t v = (uint64_t)((d));",
+      "void *p = (void *)(uint64_t)(d);"
+    ],
+    "forbidden": [
+      "(uintptr_t)"
+    ]
+  },
+  {
+    "name": "goto_block_wrap_forward_exit",
+    "collector": "gotowrap",
+    "rounds": 3,
+    "input": "static void f(int a, int b) {\n    if (a) {\n        if (b) goto L_end;\n        a = 1;\n    }\n    b = 2;\nL_end: ;\n    a = 3;\n}\n",
+    "want": [
+      "do {\n",
+      "if (b) break;",
+      "b = 2;",
+      "} while (0);"
+    ],
+    "forbidden": [
+      "goto L_end;"
+    ]
+  },
+  {
+    "name": "goto_direct_break_after_loop",
+    "collector": "gotonative",
+    "rounds": 1,
+    "input": "static void f(int x) {\n    while (x > 0) {\n        if (x == 1) goto L_out;\n        x--;\n    }\nL_out: ;\n    return;\n}\n",
+    "want": [
+      "if (x == 1) break;"
+    ],
+    "forbidden": [
+      "goto L_out;"
+    ]
+  },
+  {
+    "name": "goto_loop_flag_multi_exit",
+    "collector": "gotoflag",
+    "rounds": 1,
+    "input": "static void f(int a, int b) {\n    while (a > 0) {\n        if (b == 1) goto L_1;\n        if (b == 2) goto L_2;\n        a--;\n    }\n    a = 10;\nL_1: ;\n    a = 100;\nL_2: ;\n    a = 1000;\n}\n",
+    "want": [
+      "uint8_t __reify_goto_flag = 0;",
+      "__reify_goto_flag = 0;",
+      "if (b == 1) { __reify_goto_flag = 1; break; }",
+      "if (b == 2) { __reify_goto_flag = 2; break; }",
+      "if (__reify_goto_flag < 1) {",
+      "L_1: ;",
+      "if (__reify_goto_flag < 2) {",
+      "L_2: ;",
+      "a = 1000;"
+    ],
+    "forbidden": [
+      "goto L_1;",
+      "goto L_2;"
+    ]
+  },
+  {
+    "name": "pack_lines_statement_and_close",
+    "collector": "pack",
+    "rounds": 1,
+    "input": "static void f(void) {\n    a = 1;\n    b = 2;\n    return;\n}\n",
+    "want": [
+      "    a = 1; b = 2; return; }"
+    ],
+    "forbidden": [
+      "    b = 2;",
+      "    return;"
+    ]
+  }
+]
