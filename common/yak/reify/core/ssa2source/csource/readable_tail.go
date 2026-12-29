@@ -1,6 +1,10 @@
 package csource
 
-import "strings"
+import (
+	"runtime"
+	"strings"
+	"sync"
+)
 
 type topBraceSpan struct {
 	start int
@@ -43,16 +47,20 @@ func collectReadableTailBlockEdits(e *ssaEmitter, text string) []textEdit {
 	if len(masked) != len(text) {
 		return nil
 	}
-	var edits []textEdit
-	var lineBuf []tailCloneRec
-	for _, sp := range topLevelBraceSpans(masked) {
+	spans := topLevelBraceSpans(masked)
+	if len(spans) == 0 {
+		return nil
+	}
+	results := make([][]textEdit, len(spans))
+	process := func(idx int, lineBuf *[]tailCloneRec) {
+		sp := spans[idx]
 		body := text[sp.start:sp.end]
 		if !strings.Contains(body, "goto L_") {
-			continue
+			return
 		}
-		local := tailCompoundGotoEditsMaskedInto(body, masked[sp.start:sp.end], 256, 16384, 500000, &lineBuf)
+		local := tailCompoundGotoEditsMaskedInto(body, masked[sp.start:sp.end], 256, 16384, 500000, lineBuf)
 		if len(local) == 0 {
-			continue
+			return
 		}
 		updated := applyTextEdits(body, local)
 		// Remove labels that are no longer referenced after this rewrite.
@@ -78,11 +86,46 @@ func collectReadableTailBlockEdits(e *ssaEmitter, text string) []textEdit {
 			}
 			lineStart = next
 		}
-		for _, ed := range local {
-			ed.start += sp.start
-			ed.end += sp.start
-			edits = append(edits, ed)
+		for i := range local {
+			local[i].start += sp.start
+			local[i].end += sp.start
 		}
+		results[idx] = local
+	}
+	workers := runtime.GOMAXPROCS(0)
+	if workers > 8 {
+		workers = 8
+	}
+	if workers > len(spans) {
+		workers = len(spans)
+	}
+	if workers <= 1 {
+		var lineBuf []tailCloneRec
+		for idx := range spans {
+			process(idx, &lineBuf)
+		}
+	} else {
+		jobs := make(chan int)
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				var lineBuf []tailCloneRec
+				for idx := range jobs {
+					process(idx, &lineBuf)
+				}
+			}()
+		}
+		for idx := range spans {
+			jobs <- idx
+		}
+		close(jobs)
+		wg.Wait()
+	}
+	var edits []textEdit
+	for _, local := range results {
+		edits = append(edits, local...)
 	}
 	return edits
 }

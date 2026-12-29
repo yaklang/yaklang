@@ -363,3 +363,80 @@ func collectReadableDeadCodeEdits(e *ssaEmitter, text string) []textEdit {
 	}
 	return edits
 }
+
+// collectReadableFallthroughGotoEdits removes an unconditional goto whose
+// target label is the next statement. Falling through to that label preserves
+// control flow and keeps every other incoming branch intact.
+func collectReadableFallthroughGotoEdits(e *ssaEmitter, text string) []textEdit {
+	masked := cleanupCodeMasked(text, e)
+	linesMasked := len(masked) == len(text)
+	var edits []textEdit
+	for lineStart := 0; lineStart < len(text); {
+		nl := strings.IndexByte(text[lineStart:], '\n')
+		lineEnd, nlEnd := len(text), len(text)
+		if nl >= 0 {
+			lineEnd = lineStart + nl
+			nlEnd = lineEnd + 1
+		}
+		maskedRaw := text[lineStart:lineEnd]
+		if linesMasked {
+			maskedRaw = masked[lineStart:lineEnd]
+		}
+		mt := strings.TrimSpace(maskedRaw)
+		target := ""
+		if strings.HasPrefix(mt, "goto ") && strings.HasSuffix(mt, ";") && strings.Count(mt, ";") == 1 {
+			target = strings.TrimSpace(mt[len("goto ") : len(mt)-1])
+			if !validCleanupIdent(target) {
+				target = ""
+			}
+		}
+		if target == "" {
+			lineStart = nlEnd
+			continue
+		}
+		jStart := nlEnd
+		matched := false
+		for jStart < len(text) {
+			jnl := strings.IndexByte(text[jStart:], '\n')
+			jEnd, jnlEnd := len(text), len(text)
+			if jnl >= 0 {
+				jEnd = jStart + jnl
+				jnlEnd = jEnd + 1
+			}
+			jmasked := text[jStart:jEnd]
+			if linesMasked {
+				jmasked = masked[jStart:jEnd]
+			}
+			jt := strings.TrimSpace(jmasked)
+			if jt == "" || strings.HasPrefix(jt, "/*") || strings.HasPrefix(jt, "//") {
+				jStart = jnlEnd
+				continue
+			}
+			if strings.HasPrefix(jt, target+":") {
+				rest := strings.TrimSpace(jt[len(target)+1:])
+				if rest == "" || rest == ";" {
+					matched = true
+				}
+			}
+			break
+		}
+		if matched {
+			edits = append(edits, textEdit{start: lineStart, end: nlEnd})
+		}
+		lineStart = nlEnd
+	}
+	return edits
+}
+
+func validCleanupIdent(s string) bool {
+	if s == "" || !(s[0] == '_' || s[0] >= 'A' && s[0] <= 'Z' || s[0] >= 'a' && s[0] <= 'z') {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		if !(c == '_' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	return true
+}
