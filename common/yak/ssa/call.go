@@ -812,6 +812,12 @@ func (c *Call) handleCalleeFunction() {
 			// Synthetic map slots belong to instances, not the declared class.
 			// Forward their snapshot even when the caller is itself a parameter.
 			if res := checkCanMemberCallExist(object, actualKey); !res.exist && !payload && !IsMapEntryKey(actualKey) {
+				// Dynamic indexing can dispatch at runtime. Keep the actual as
+				// an input rather than losing this argument slot altogether.
+				if cfg := builder.GetProgram().Application.config; cfg != nil && cfg.dynamicMemberReads && !wantFunction && p.MemberCallKind == ParameterMemberCall {
+					c.bindArgumentMember(p, object)
+					continue
+				}
 				builder.NewErrorWithPos(Error, SSATAG,
 					p.GetRange(),
 					ValueNotMember(

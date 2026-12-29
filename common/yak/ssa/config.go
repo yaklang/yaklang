@@ -19,6 +19,13 @@ func WithLanguageConfigSupportConstMethod(support bool) LanguageConfigOpt {
 		config.isSupportConstMethod = support
 	}
 }
+
+// WithDynamicMemberReads lets a frontend retain the receiver as the
+// dependency when the concrete field of a formal is only known at runtime.
+func WithDynamicMemberReads(enabled bool) LanguageConfigOpt {
+	return func(config *LanguageConfig) { config.dynamicMemberReads = enabled }
+}
+
 func WithLanguageConfigTryBuildValue(try bool) LanguageConfigOpt {
 	return func(config *LanguageConfig) {
 		config.isTryBuildValue = try
@@ -126,8 +133,9 @@ func (b *FunctionBuilder) allowStaticMemberAccessByInstance() bool {
 }
 
 type LanguageConfig struct {
-	isBindLanguage  bool
-	isTryBuildValue bool
+	isBindLanguage     bool
+	isTryBuildValue    bool
+	dynamicMemberReads bool
 	// Support obtaining static members and static method, even if the class is not instantiated.
 	isSupportClass                    bool
 	isSupportClassStaticModifier      bool

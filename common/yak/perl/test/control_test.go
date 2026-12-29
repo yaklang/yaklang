@@ -68,3 +68,35 @@ print $last;
 		"source": {"7", "4"},
 	})
 }
+
+func TestPerlGivenStatement(t *testing.T) {
+	code := `
+sub classify {
+  my ($k) = @_;
+  my $value = 0;
+  given ($k) {
+    when (1) { $value = 23; }
+    when (2) { $value = 47; }
+    default { $value = 99; }
+  }
+  return $value;
+}
+print classify(1);
+my $k = 2;
+given ($k) {
+  when (1) { print 11; }
+  when (2) { print 22; }
+  default { print 33; }
+}
+`
+	prog := parsePerlCode(t, code)
+	require.Positive(t, countPerlInstructions(prog, func(inst ssa.Instruction) bool {
+		return inst.GetOpcode() == ssa.SSAOpcodeSwitch
+	}))
+	require.Positive(t, countPerlInstructions(prog, func(inst ssa.Instruction) bool {
+		return inst.GetOpcode() == ssa.SSAOpcodePhi
+	}))
+	checkSyntaxFlowContain(t, code, `println(* #-> * as $source)`, map[string][]string{
+		"source": {"11", "22", "33"},
+	})
+}

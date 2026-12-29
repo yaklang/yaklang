@@ -10,6 +10,7 @@ statement
     : expression_statement
     | subroutine_declaration_statement
     | conditional_statement
+    | given_statement
     | loop_statement
     | cstyle_for_statement
     | for_statement
@@ -22,8 +23,10 @@ statement
 
 // A Perl extension, regex or unsupported operator may span lines. Stop at
 // the next statement boundary, not at EOF, so later subs remain visible.
+// Keep the recovery alternative from swallowing a given statement. SLL
+// prediction otherwise commits to the catch-all and never reaches LL.
 other_statement
-    : ~(SEMI | LBRACE | RBRACE)+
+    : ~(SEMI | LBRACE | RBRACE | GIVEN)+
     ;
 
 import_statement
@@ -48,6 +51,16 @@ block_stmt
 
 conditional_statement
     : operator=(IF | UNLESS) LPAREN condition=expression RPAREN block=block_stmt elsif_clause* else_clause?
+    ;
+
+// Literal when arms have simple equality semantics. Do not treat arbitrary
+// smartmatch expressions as equality tests.
+given_statement
+    : GIVEN LPAREN expression RPAREN LBRACE when_clause+ (DEFAULT block_stmt)? SEMI* RBRACE
+    ;
+
+when_clause
+    : WHEN LPAREN label=(NUMBER | SQ_STRING | DQ_STRING) RPAREN block_stmt
     ;
 
 elsif_clause
@@ -86,7 +99,7 @@ builtin_name
     ;
 
 bareword_ref
-    : BARE (COLON COLON BARE)*
+    : (BARE | GIVEN | WHEN | DEFAULT) (COLON COLON BARE)*
     | builtin_name (COLON COLON BARE)*
     | output_command
     ;
@@ -143,7 +156,7 @@ expression
     | NUMBER #number
     | (SQ_STRING | DQ_STRING) #string_literal
     | BARE COLON COLON BARE (COLON COLON BARE)* #qualified_bareword
-    | BARE #bareword
+    | (BARE | GIVEN | WHEN | DEFAULT) #bareword
     | OPWORD_X #bareword
     ;
 
@@ -317,6 +330,9 @@ ABS_KW: 'abs';
 SQRT_KW: 'sqrt';
 UC_KW: 'uc';
 LC_KW: 'lc';
+GIVEN: 'given';
+WHEN: 'when';
+DEFAULT: 'default';
 
 BARE
     : [A-Za-z_] [A-Za-z0-9_]*

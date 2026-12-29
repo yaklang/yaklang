@@ -28,3 +28,26 @@ print *, total
 end program main
 `, `println(* #-> * as $source)`, map[string][]string{"source": {"3"}})
 }
+
+func TestFortranSelectCaseAndDerivedType(t *testing.T) {
+	checkPrintlnValue(t, `
+program main
+integer :: k
+type :: pair
+  integer :: item
+end type pair
+type(pair) :: data
+k = 2
+data%item = 37
+print *, data%item
+select case (k)
+case (1)
+  print *, 23
+case (2, 4)
+  print *, 47
+case default
+  print *, 99
+end select
+end program main
+`, "37", "23", "47", "99")
+}

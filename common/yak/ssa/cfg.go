@@ -1206,7 +1206,7 @@ func (t *SwitchBuilder) Finish() {
 	merge := generatePhi(builder, done, t.enter)
 	// Do not associate inputs with labels if fallthrough, break or
 	// early return changed the mapping of switch arms to join edges.
-	if t.MatchLabels && t.AutoBreak && branch != nil && cond != nil &&
+	if t.MatchLabels && branch != nil && cond != nil &&
 		len(done.Preds) == t.caseSize+1 && len(defaultb.Preds) == 1 {
 		ordered := true
 		for _, handler := range handlers {

@@ -6,26 +6,8 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
-// A switch may keep unreachable labels in the IR. Resolve only plain
-// comparable constants, optionally through the current call's formal.
 func (a *AnalyzeContext) switchOperand(sw *ssa.Switch, site *Value, id int64) (any, bool) {
-	value, ok := a.getResolvedValue(sw, id)
-	if !ok || value == nil {
-		return nil, false
-	}
-	if p, ok := ssa.ToParameter(value); ok {
-		fn := sw.GetFunc()
-		if site == nil || fn == nil || p.IsFreeValue || p.Masked() {
-			return nil, false
-		}
-		call, ok := ssa.ToCall(site.getValue())
-		i := p.FormalParameterIndex
-		if !ok || call.Method != fn.GetId() || call.IsEllipsis || i < 0 || i >= len(call.Args) || i >= len(fn.Params) || fn.Params[i] != id {
-			return nil, false
-		}
-		value, _ = a.getResolvedValue(call, call.Args[i])
-	}
-	c, ok := ssa.ReachingConstant(value)
+	c, ok := a.controlConstant(sw, site, id)
 	if !ok || c.Const == nil {
 		return nil, false
 	}

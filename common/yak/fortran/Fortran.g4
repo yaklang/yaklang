@@ -75,6 +75,8 @@ end_function_statement
 
 statement
     : left=ident '=' right=expression #assignment_statement
+    | target=component_ref '=' right=expression #component_assignment
+    | TYPE '(' ident ')' '::'? names+=ident (',' names+=ident)* #derived_declaration
     | left=ident '=>' right=expression #pointer_assignment_statement
     | PRINT format_identifier? (','? output_item_list)? #print_statement
     | WRITE '(' control_list ')' output_item_list? #write_statement
@@ -94,8 +96,17 @@ statement
       end_if_statement #if_statement
     | IF '(' condition=expression ')' statement #if_statement
     | do_statement NL (NL | statement NL)*? end_do_loop_statement #do_loop
-    | END (TYPE | ID) ~NL* #other_statement
+    | SELECT CASE '(' selector=expression ')' NL NL* case_clause+ (END SELECT | ENDSELECT) #select_case_statement
+    | END (TYPE | ID | SELECT) ~NL* #other_statement
     | ~(END | ENDPROGRAM | ENDMODULE | ENDSUBROUTINE | ENDFUNCTION | NL) ~NL* #other_statement
+    ;
+
+component_ref
+    : base=ident ('%' members+=ident)+
+    ;
+
+case_clause
+    : CASE (DEFAULT | '(' labels+=expression (',' labels+=expression)* ')') NL (NL | statement NL)*?
     ;
 
 init_decl_item
@@ -150,7 +161,7 @@ output_item_list
 expression
     : <assoc=right> left=expression operator='**' right=expression #math_expression
     | operator=('+' | '-' | DOT_NOT) argument=expression #unary_expression
-    | left=expression operator=('*' | '/' | '%') right=expression #math_expression
+    | left=expression operator=('*' | '/') right=expression #math_expression
     | left=expression operator=('+' | '-') right=expression #math_expression
     | left=expression operator=REL_OP right=expression #relational_expression
     | left=expression operator=LOGICAL_OP right=expression #logical_expression
@@ -160,7 +171,8 @@ expression
     | DOT_TRUE #boolean_literal
     | DOT_FALSE #boolean_literal
     | func_name=ident arguments=argument_list #function_call
-    | ID #identifier
+    | component_ref #component_expression
+    | ident #identifier
     | parenthesized_expression #paren_expression
     ;
 
@@ -173,7 +185,7 @@ argument_list
     ;
 
 ident
-    : ID
+    : ID | SELECT | CASE | DEFAULT | ENDSELECT
     ;
 
 REL_OP: '==' | '/=' | '<=' | '>=' | '<' | '>' | DOT_EQ | DOT_NE | DOT_LT | DOT_LE | DOT_GT | DOT_GE;
@@ -228,6 +240,10 @@ RESULT: 'result';
 RECURSIVE: 'recursive';
 PURE: 'pure';
 ELEMENTAL: 'elemental';
+SELECT: 'select';
+CASE: 'case';
+DEFAULT: 'default';
+ENDSELECT: 'endselect';
 REAL_LITERAL: ([0-9]+ '.' [0-9]* | '.' [0-9]+) ([ed] [+-]? [0-9]+)? ('_' [a-z0-9]+)?
             | [0-9]+ [ed] [+-]? [0-9]+ ('_' [a-z0-9]+)?;
 INT_LITERAL: [0-9]+ ('_' [a-z0-9]+)?;

@@ -94,7 +94,7 @@ func (v *rVisitor) readIndex(obj, key ssa.Value) ssa.Value {
 	if v.IsBlockFinish() {
 		return v.EmitConstInstNil()
 	}
-	if v.isContainer(obj) {
+	if obj.IsParameter() || v.isContainer(obj) {
 		if val := v.ReadMemberCallValue(obj, key); val != nil {
 			return val
 		}
@@ -123,29 +123,18 @@ type namedValue struct {
 	val  ssa.Value
 }
 
-func (v *rVisitor) namedArguments(ctx rparser.IArgument_listContext) []namedValue {
-	if ctx == nil {
-		return nil
+func argumentParts(arg rparser.IArgumentContext) (string, rparser.IExpressionContext) {
+	node := arg.GetValue()
+	if arg.Argument_name() != nil {
+		return unquoteRString(arg.Argument_name().GetText()), node
 	}
-	var out []namedValue
-	for _, raw := range ctx.AllArgument() {
-		arg, ok := raw.(*rparser.ArgumentContext)
-		if !ok || arg == nil {
-			continue
+	if bin, ok := node.(*rparser.Binary_operatorContext); ok && tokenText(bin.GetOperator()) == "=" {
+		switch id := bin.GetLhs().(type) {
+		case *rparser.IdentifierContext, *rparser.StringContext:
+			return unquoteRString(id.GetText()), bin.GetRhs()
 		}
-		name := ""
-		valueNode := arg.GetValue()
-		if arg.Argument_name() != nil {
-			name = unquoteRString(arg.Argument_name().GetText())
-		} else if bin, ok := valueNode.(*rparser.Binary_operatorContext); ok && bin != nil && tokenText(bin.GetOperator()) == "=" {
-			if id, ok := bin.GetLhs().(*rparser.IdentifierContext); ok && id != nil {
-				name = unquoteRString(id.GetText())
-				valueNode = bin.GetRhs()
-			}
-		}
-		out = append(out, namedValue{name: name, val: v.eval(valueNode)})
 	}
-	return out
+	return "", node
 }
 
 func (v *rVisitor) intValue(n int64) ssa.Value {
