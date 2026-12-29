@@ -150,7 +150,9 @@ func (e *ssaEmitter) runReadableGroupsParallel(bodyText string, groups []readabl
 		workers = len(chunks)
 	}
 	returns := parseRenderedFunctionReturns(bodyText, masked)
+	mergeReadableHeaderReturns(returns, e.readableHeaderReturns)
 	paramSigs := parseRenderedFunctionParamSignatures(bodyText, masked)
+	mergeReadableHeaderSigs(paramSigs, e.readableHeaderParamSigs)
 	results := make([]string, len(chunks))
 	macros := make([]map[string]string, len(chunks))
 	var next int64

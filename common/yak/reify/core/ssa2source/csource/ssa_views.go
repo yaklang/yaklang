@@ -23,9 +23,9 @@ func (e *ssaEmitter) planSSAViews() {
 	for id, name := range written {
 		count := counts[name]
 		if count == nil || shared[name] {
-			if shared[name] && count != nil && count.integer >= 2 && count.integer > count.writes &&
-				count.all == count.integer+count.writes {
-				if _, temporary := parseValueName(name); temporary && pointerCType(e.declNameTypes[name]) {
+			if shared[name] && count != nil && count.integer >= 1 &&
+				count.all == count.integer+count.writes+count.edges {
+				if _, temporary := parseValueName(name); temporary && pointerCType(e.valueType(id)) {
 					e.integerNames[name] = true
 				}
 			}
@@ -34,13 +34,37 @@ func (e *ssaEmitter) planSSAViews() {
 		if count.integer < 2 || count.integer <= count.writes {
 			continue
 		}
-		if count.integer <= count.all-count.integer-count.writes {
+		if count.integer <= count.all-count.edges-count.integer-count.writes {
 			continue
 		}
 		if typ := e.valueType(id); typ == nil || !pointerCType(typ) {
 			continue
 		}
 		e.integerViews[id] = true
+	}
+	for id, name := range written {
+		count := counts[name]
+		if count == nil || shared[name] || count.integerTarget == nil || count.integerMixed {
+			continue
+		}
+		if count.integerTyped == 0 || count.integerTyped != count.integer {
+			continue
+		}
+		if count.all != count.writes+count.integer || count.integer <= count.writes {
+			continue
+		}
+		typ := e.valueType(id)
+		if typ == nil || !integerCType(typ) || typ.Bits <= 0 {
+			continue
+		}
+		target := count.integerTarget
+		if !integerCType(target) || target.Bits <= 0 || target.Bits > typ.Bits {
+			continue
+		}
+		if CTypeName(target) == CTypeName(typ) {
+			continue
+		}
+		e.integerViewTypes[id] = target
 	}
 	e.planFrameArgumentsSSA(counts, shared, written)
 	e.planAbsoluteViewsSSA()
@@ -169,6 +193,9 @@ func (e *ssaEmitter) ssaNameUseCounts(written map[int64]string) map[string]*valu
 			c := get(name)
 			c.all++
 			if use.effect || use.edge {
+				if use.edge {
+					c.edges++
+				}
 				continue
 			}
 			user := e.instructionValue(use.at)
@@ -178,6 +205,12 @@ func (e *ssaEmitter) ssaNameUseCounts(written map[int64]string) map[string]*valu
 				switch {
 				case integerCType(typ):
 					c.integer++
+					c.integerTyped++
+					if c.integerTarget == nil {
+						c.integerTarget = typ
+					} else if CTypeName(c.integerTarget) != CTypeName(typ) {
+						c.integerMixed = true
+					}
 				case pointerCType(typ):
 					c.pointer++
 				}

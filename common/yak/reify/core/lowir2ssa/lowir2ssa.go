@@ -2661,14 +2661,15 @@ func (c *converter) emitBinary(instruction core.Instruction, op ssa.BinaryOpcode
 	if len(instruction.Results) == 1 {
 		bits = instruction.Results[0].Type.Bits
 	}
-	result := c.emitBinOpWidth(op, values[0], values[1], bits)
+	allowLinear := len(instruction.Results) != 1 || instruction.Results[0].Type.Kind != core.TypePointer
+	result := c.emitBinOpWidth(op, values[0], values[1], bits, allowLinear)
 	if len(values) >= 3 && (op == ssa.OpAdd || op == ssa.OpSub) && values[2] != nil {
 		if typ := values[2].GetType(); typ == nil || typ.GetTypeKind() != ssa.StringTypeKind {
 			carry := values[2]
 			if bits > 0 {
 				carry = c.castType(carry, c.typeFor(integerType(bits)))
 			}
-			result = c.emitBinOpWidth(op, result, carry, bits)
+			result = c.emitBinOpWidth(op, result, carry, bits, allowLinear)
 		}
 	}
 	c.setResult(instruction, result)
@@ -2676,7 +2677,7 @@ func (c *converter) emitBinary(instruction core.Instruction, op ssa.BinaryOpcode
 
 // emitBinOpWidth folds one operation and truncates the result to the width the
 // instruction declares.
-func (c *converter) emitBinOpWidth(op ssa.BinaryOpcode, left, right ssa.Value, bits uint16) ssa.Value {
+func (c *converter) emitBinOpWidth(op ssa.BinaryOpcode, left, right ssa.Value, bits uint16, allowLinear bool) ssa.Value {
 	if left != nil && right != nil && left.GetId() == right.GetId() {
 		switch op {
 		case ssa.OpXor, ssa.OpSub:
@@ -2690,7 +2691,7 @@ func (c *converter) emitBinOpWidth(op ssa.BinaryOpcode, left, right ssa.Value, b
 			return left
 		}
 	}
-	if value, ok := c.foldBinOpWidth(op, left, right, bits); ok {
+	if value, ok := c.foldBinOpWidth(op, left, right, bits, allowLinear); ok {
 		return value
 	}
 	return c.builder.EmitBinOp(op, left, right)
@@ -2719,9 +2720,30 @@ func sameRegisterInput(left, right ssa.Value) bool {
 }
 
 // foldBinOpWidth folds constants and register clears at the result width.
-func (c *converter) foldBinOpWidth(op ssa.BinaryOpcode, left, right ssa.Value, bits uint16) (ssa.Value, bool) {
+func (c *converter) foldBinOpWidth(op ssa.BinaryOpcode, left, right ssa.Value, bits uint16, allowLinear bool) (ssa.Value, bool) {
 	if op == ssa.OpXor && sameRegisterInput(left, right) {
 		return c.newConstant(int64(0), c.typeFor(integerType(bits))), true
+	}
+	if allowLinear && (op == ssa.OpAdd || op == ssa.OpSub) && bits > 0 {
+		if folded, ok := c.foldLinearOffsetChain(op, left, right, bits); ok {
+			return folded, true
+		}
+	}
+	if op == ssa.OpAnd {
+		if lv, ok := c.unwrapConstInt(left); ok && lv == 0 {
+			return c.newConstant(0, c.typeFor(integerType(bits))), true
+		}
+		if rv, ok := c.unwrapConstInt(right); ok && rv == 0 {
+			return c.newConstant(0, c.typeFor(integerType(bits))), true
+		}
+	}
+	if op == ssa.OpOr {
+		if lv, ok := c.unwrapConstInt(left); ok && lv == 0 && right != nil {
+			return right, true
+		}
+		if rv, ok := c.unwrapConstInt(right); ok && rv == 0 && left != nil {
+			return left, true
+		}
 	}
 	if la, ok := c.unwrapConstInt(left); ok && right != nil {
 		switch op {
@@ -5249,6 +5271,139 @@ func (c *converter) unwrapConstInt(val ssa.Value) (int64, bool) {
 		cur = inner
 	}
 	return 0, false
+}
+
+// linearAddSubForm describes a linear constant offset chain over one base
+// value: ((base ± c1) ± c2) ± ... . hops counts the folded Add/Sub layers.
+type linearAddSubForm struct {
+	base ssa.Value
+	disp int64
+	hops int
+}
+
+func wrapSignedWidth(value int64, bits uint16) int64 {
+	if bits > 0 && bits < 64 {
+		shift := uint(64 - bits)
+		return int64(uint64(value)<<shift) >> shift
+	}
+	return value
+}
+
+func pointerishSSAType(typ ssa.Type) bool {
+	if typ == nil {
+		return false
+	}
+	if typ.GetTypeKind() == ssa.PointerKind {
+		return true
+	}
+	return strings.HasPrefix(typ.String(), "ptr")
+}
+
+func (c *converter) linearFormOf(value ssa.Value, bits uint16, depth int) (linearAddSubForm, bool) {
+	if value == nil || depth > 8 {
+		return linearAddSubForm{}, false
+	}
+	if pointerishSSAType(value.GetType()) {
+		return linearAddSubForm{base: value}, true
+	}
+	bin, ok := ssa.ToBinOp(value)
+	if !ok || bin == nil || (bin.Op != ssa.OpAdd && bin.Op != ssa.OpSub) || c.function == nil {
+		return linearAddSubForm{base: value}, true
+	}
+	if valueBits := ssaTypeBits(value.GetType()); valueBits != 0 && bits != 0 && valueBits != bits {
+		return linearAddSubForm{base: value}, true
+	}
+	x, _ := c.function.GetValueById(bin.X)
+	y, _ := c.function.GetValueById(bin.Y)
+	if x == nil || y == nil {
+		return linearAddSubForm{base: value}, true
+	}
+	if delta, ok := constIntegerValue(y); ok {
+		form, ok := c.linearFormOf(x, bits, depth+1)
+		if !ok {
+			return linearAddSubForm{}, false
+		}
+		if bin.Op == ssa.OpSub {
+			form.disp -= delta
+		} else {
+			form.disp += delta
+		}
+		form.disp = wrapSignedWidth(form.disp, bits)
+		form.hops++
+		return form, true
+	}
+	if bin.Op == ssa.OpAdd {
+		if delta, ok := constIntegerValue(x); ok {
+			form, ok := c.linearFormOf(y, bits, depth+1)
+			if !ok {
+				return linearAddSubForm{}, false
+			}
+			form.disp = wrapSignedWidth(form.disp+delta, bits)
+			form.hops++
+			return form, true
+		}
+	}
+	return linearAddSubForm{base: value}, true
+}
+
+// foldLinearOffsetChain folds a chain of at least two constant pointer/integer
+// offset additions into a single base ± constant step. Single-step operations
+// are left untouched so the emitted expression keeps its original base name.
+func (c *converter) foldLinearOffsetChain(op ssa.BinaryOpcode, left, right ssa.Value, bits uint16) (ssa.Value, bool) {
+	var form linearAddSubForm
+	var delta int64
+	if d, ok := constIntegerValue(right); ok {
+		f, ok := c.linearFormOf(left, bits, 0)
+		if !ok || f.hops < 1 || f.base == nil {
+			return nil, false
+		}
+		form, delta = f, d
+	} else if op == ssa.OpAdd {
+		d, ok := constIntegerValue(left)
+		if !ok {
+			return nil, false
+		}
+		f, ok := c.linearFormOf(right, bits, 0)
+		if !ok || f.hops < 1 || f.base == nil {
+			return nil, false
+		}
+		form, delta = f, d
+	} else {
+		return nil, false
+	}
+	if op == ssa.OpSub {
+		form.disp -= delta
+	} else {
+		form.disp += delta
+	}
+	form.disp = wrapSignedWidth(form.disp, bits)
+	typ := c.typeFor(integerType(bits))
+	var result ssa.Value
+	if form.disp == 0 {
+		if baseBits := ssaTypeBits(form.base.GetType()); baseBits == 0 || baseBits == bits {
+			result = form.base
+		}
+	}
+	if result == nil {
+		var opcode ssa.BinaryOpcode = ssa.OpAdd
+		constVal := form.disp
+		if constVal < 0 {
+			opcode = ssa.OpSub
+			if constVal == int64(-1)<<63 {
+				return nil, false
+			}
+			constVal = -constVal
+		}
+		constant := c.newConstant(constVal, typ)
+		if constant == nil {
+			return nil, false
+		}
+		result = c.builder.EmitBinOp(opcode, form.base, constant)
+		if result == nil {
+			return nil, false
+		}
+	}
+	return result, true
 }
 
 // foldBinOp computes one operation on two constant operands.

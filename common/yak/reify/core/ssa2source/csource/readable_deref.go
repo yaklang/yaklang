@@ -128,6 +128,12 @@ func collectReadableDerefEdits(e *ssaEmitter, text string) []textEdit {
 		if outerOK && op < len(masked) && masked[op] == '=' && (op+1 >= len(masked) || masked[op+1] != '=') {
 			continue
 		}
+		// A dereference on the left of an assignment inside a grouping
+		// expression is a store target, not a load; rewriting it to a load
+		// helper would produce an assignment to a read-only const lvalue.
+		if derefIsAssignmentTarget(masked, derefEnd) {
+			continue
+		}
 		helper := "__reify_load_u" + width
 		if width == "ptr" {
 			helper = "__reify_ptr_load"
@@ -323,4 +329,22 @@ func stripOuterTextParens(s string) string {
 		s = strings.TrimSpace(s[1 : len(s)-1])
 	}
 	return s
+}
+
+// derefIsAssignmentTarget reports whether the dereference ending at end is
+// the left operand of an assignment, either directly or through closing
+// grouping parentheses.
+func derefIsAssignmentTarget(masked string, end int) bool {
+	p := end
+	for {
+		for p < len(masked) && (masked[p] == ' ' || masked[p] == '\t' || masked[p] == '\n' || masked[p] == '\r') {
+			p++
+		}
+		if p < len(masked) && masked[p] == ')' {
+			p++
+			continue
+		}
+		break
+	}
+	return p < len(masked) && masked[p] == '=' && (p+1 >= len(masked) || masked[p+1] != '=')
 }

@@ -63,7 +63,11 @@ func (e *ssaEmitter) readableFunctionParamSignatures(text, masked string) map[st
 	if e != nil && e.readableFrozenParamSigs != nil {
 		return e.readableFrozenParamSigs
 	}
-	return parseRenderedFunctionParamSignatures(text, masked)
+	sigs := parseRenderedFunctionParamSignatures(text, masked)
+	if e != nil {
+		mergeReadableHeaderSigs(sigs, e.readableHeaderParamSigs)
+	}
+	return sigs
 }
 
 func (e *ssaEmitter) readableFunctionReturns(text, masked string) map[string]renderedDeclInfo {
@@ -74,6 +78,9 @@ func (e *ssaEmitter) readableFunctionReturns(text, masked string) map[string]ren
 		return e.readableCacheReturns
 	}
 	returns := parseRenderedFunctionReturns(text, masked)
+	if e != nil {
+		mergeReadableHeaderReturns(returns, e.readableHeaderReturns)
+	}
 	if e != nil && e.readableCacheValid && e.readableCacheText == text {
 		e.readableCacheReturns = returns
 	}

@@ -171,7 +171,7 @@ func compactLooksLikeDeclaration(t string) bool {
 	return false
 }
 
-const compactMaxBlockLines = 2
+const compactMaxBlockLines = 8
 const compactMaxCombinedLen = 140
 
 // collectReadableCompactEdits compacts trivial brace blocks into one physical

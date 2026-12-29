@@ -1,10 +1,117 @@
 package csource
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 )
+
+// renderedIntegerLiteralInfo reports the C type an integer literal has before
+// any surrounding cast. Suffixless small literals are signed int, not uint64_t.
+func renderedIntegerLiteralInfo(raw string) (renderedDeclInfo, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" || s[0] < '0' || s[0] > '9' {
+		return renderedDeclInfo{}, false
+	}
+	i := 0
+	base := 10
+	if strings.HasPrefix(s, "0x") || strings.HasPrefix(s, "0X") {
+		base = 16
+		i = 2
+	} else if strings.HasPrefix(s, "0b") || strings.HasPrefix(s, "0B") {
+		base = 2
+		i = 2
+	} else if len(s) > 1 && s[0] == '0' {
+		base = 8
+		i = 1
+	}
+	digitStart := i
+	for i < len(s) {
+		c := s[i]
+		ok := false
+		switch base {
+		case 16:
+			ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+		case 10:
+			ok = c >= '0' && c <= '9'
+		case 8:
+			ok = c >= '0' && c <= '7'
+		case 2:
+			ok = c == '0' || c == '1'
+		}
+		if !ok {
+			break
+		}
+		i++
+	}
+	if i == digitStart {
+		return renderedDeclInfo{}, false
+	}
+	digits := s[:i]
+	hasU, lCount := false, 0
+	for ; i < len(s); i++ {
+		switch s[i] {
+		case 'u', 'U':
+			hasU = true
+		case 'l', 'L':
+			lCount++
+		default:
+			return renderedDeclInfo{}, false
+		}
+	}
+	clean := strings.TrimRight(strings.TrimLeft(digits, "0"), "")
+	if clean == "" {
+		clean = "0"
+	}
+	if base == 16 || base == 8 || base == 2 {
+		clean = strings.TrimPrefix(strings.TrimPrefix(clean, "0x"), "0X")
+	}
+	value, err := strconv.ParseUint(clean, base, 64)
+	if err != nil {
+		return renderedDeclInfo{}, false
+	}
+	info := renderedDeclInfo{integer: true}
+	if hasU && lCount > 0 {
+		info.bits, info.signed = 64, false
+		return info, true
+	}
+	if hasU {
+		if value > 0xffffffff || (base != 10 && value > 0xffffffff) {
+			info.bits = 64
+		} else {
+			info.bits = 32
+		}
+		info.signed = false
+		return info, true
+	}
+	if lCount > 0 {
+		info.bits = 64
+		info.signed = value <= 0x7fffffffffffffff
+		return info, true
+	}
+	if base == 10 {
+		if value <= 0x7fffffff {
+			info.bits, info.signed = 32, true
+		} else if value <= 0x7fffffffffffffff {
+			info.bits, info.signed = 64, true
+		} else {
+			info.bits, info.signed = 64, false
+		}
+		return info, true
+	}
+	switch {
+	case value <= 0x7fffffff:
+		info.bits, info.signed = 32, true
+	case value <= 0xffffffff:
+		info.bits, info.signed = 32, false
+	case value <= 0x7fffffffffffffff:
+		info.bits, info.signed = 64, true
+	default:
+		info.bits, info.signed = 64, false
+	}
+	return info, true
+}
 
 // renderedPointerInfo returns the rendered C pointer shape of an expression,
 // using only declarations and types present in the generated text. It is used
@@ -213,6 +320,31 @@ func renderedPointerInfo(e *ssaEmitter, scopes []renderedDeclScope, returns map[
 			}
 		}
 	}
+	if identEnd := leadingIdentifierEnd(s); identEnd > 0 && identEnd < len(s) {
+		q := identEnd
+		for q < len(s) && isWrapSpace(s[q]) {
+			q++
+		}
+		if q < len(s) && s[q] == '(' && matchingParen(s, q) == len(s)-1 {
+			name := s[:identEnd]
+			if info, ok := returns[name]; ok {
+				if info.pointer && info.pointerDepth <= 0 {
+					info.pointerDepth = 1
+				}
+				if info.pointer || info.integer || info.v128 || info.voidBase || info.floatBits > 0 {
+					return info, true
+				}
+			}
+			if e != nil && e.model != nil {
+				if fn := e.modelExtern(name); fn != nil && fn.Return != nil {
+					info := ctypeRenderedInfo(fn.Return)
+					if info.pointer || info.integer || info.v128 || info.voidBase || info.floatBits > 0 {
+						return info, true
+					}
+				}
+			}
+		}
+	}
 	if strings.HasPrefix(s, "__reify_data_") {
 		return renderedDeclInfo{pointer: true, pointerDepth: 1, typeTag: "uint8_t"}, true
 	}
@@ -230,7 +362,7 @@ func renderedPointerInfo(e *ssaEmitter, scopes []renderedDeclScope, returns map[
 			return info, true
 		}
 		if strings.HasSuffix(ident, "_ptr") {
-			return renderedDeclInfo{pointer: true, pointerDepth: 1, typeTag: "void", voidPointer: true}, true
+			return renderedDeclInfo{pointer: true, pointerDepth: 1}, true
 		}
 		if s[0] >= '0' && s[0] <= '9' {
 			return renderedDeclInfo{integer: true, bits: 64}, true
@@ -238,20 +370,28 @@ func renderedPointerInfo(e *ssaEmitter, scopes []renderedDeclScope, returns map[
 		return renderedDeclInfo{}, false
 	}
 	if s[0] >= '0' && s[0] <= '9' {
+		if info, ok := renderedIntegerLiteralInfo(s); ok {
+			return info, true
+		}
 		return renderedDeclInfo{integer: true, bits: 64}, true
 	}
-	// Member access at the tail: recovered pointer fields encode their type in
-	// the field name; other fields are values unless the base is known.
+	// Member access at the tail: prefer the recovered struct definition in
+	// the generated header before falling back to the field-name suffix.
+	if info, ok := readableFieldAccessDeclInfo(e, scopes, pos, s, 0); ok {
+		if info.pointer || info.integer || info.v128 || info.floatBits > 0 || info.typeTag != "" {
+			return info, true
+		}
+	}
 	if idx := strings.LastIndex(s, "->"); idx >= 0 {
 		field := strings.TrimSpace(s[idx+2:])
 		if strings.HasSuffix(field, "_ptr") {
-			tag := "void"
+			tag := ""
 			if strings.HasSuffix(field, "_char_ptr") {
 				tag = "char"
 			} else if strings.HasSuffix(field, "_u8_ptr") {
 				tag = "uint8_t"
 			}
-			return renderedDeclInfo{pointer: true, pointerDepth: 1, typeTag: tag, voidPointer: tag == "void"}, true
+			return renderedDeclInfo{pointer: true, pointerDepth: 1, typeTag: tag}, true
 		}
 		if field != "" && isCIdentifier(field) {
 			return renderedDeclInfo{}, true
@@ -260,11 +400,11 @@ func renderedPointerInfo(e *ssaEmitter, scopes []renderedDeclScope, returns map[
 	if idx := strings.LastIndex(s, "."); idx >= 0 {
 		field := strings.TrimSpace(s[idx+1:])
 		if strings.HasSuffix(field, "_ptr") {
-			tag := "void"
+			tag := ""
 			if strings.HasSuffix(field, "_char_ptr") {
 				tag = "char"
 			}
-			return renderedDeclInfo{pointer: true, pointerDepth: 1, typeTag: tag, voidPointer: tag == "void"}, true
+			return renderedDeclInfo{pointer: true, pointerDepth: 1, typeTag: tag}, true
 		}
 		if field != "" && isCIdentifier(field) {
 			return renderedDeclInfo{}, true

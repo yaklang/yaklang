@@ -4,7 +4,7 @@ import "strings"
 
 // maxSourceLine bounds one rendered line. A wide expression is broken at a
 // safe C boundary so valid output does not require horizontal scrolling.
-const maxSourceLine = 180
+const maxSourceLine = 140
 
 // finalSourceLine is the hard bound enforced after annotations settle.
 const finalSourceLine = 140
@@ -15,24 +15,27 @@ type lineWrapBreak struct {
 	replacement string
 }
 
+type lineWrapCandidate struct {
+	start int
+	end   int
+	keep  byte
+	score int
+}
+
 // lineWrapBreaks returns non-overlapping edits that break one overlong line at
-// whitespace, comma, or opening-parenthesis boundaries outside literals and
-// comments. The returned positions are byte offsets in line.
-func lineWrapBreaks(line string, allowSplice bool, width int) []lineWrapBreak {
+// a scored lexical boundary outside literals and casts. No backslash
+// continuation is emitted for ordinary code lines.
+func lineWrapBreaks(line string, _ bool, width int) []lineWrapBreak {
 	if len(line) <= width {
 		return nil
 	}
 	trimmed := strings.TrimLeft(line, " \t")
+	if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "//") {
+		return nil
+	}
 	if strings.HasSuffix(strings.TrimRight(line, " \t"), "\\") {
 		return nil
 	}
-	if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "//") {
-		if !allowSplice {
-			return nil
-		}
-		return hardSpliceBreaks(line, width)
-	}
-	commentLine := strings.HasPrefix(trimmed, "/*")
 	indentEnd := 0
 	for indentEnd < len(line) && (line[indentEnd] == ' ' || line[indentEnd] == '\t') {
 		indentEnd++
@@ -42,84 +45,161 @@ func lineWrapBreaks(line string, allowSplice bool, width int) []lineWrapBreak {
 		baseIndent = baseIndent[:maxIndent]
 	}
 	continuation := baseIndent + "    "
-	type candidate struct {
-		start, end int
-		keep       byte
-	}
-	var candidates []candidate
-	inString, inChar, inBlock, escaped := false, false, false, false
+	commentLine := strings.HasPrefix(trimmed, "/*")
+
+	castMask := make([]bool, len(line))
+	validSplits := make(map[int]bool)
+	var candidates []lineWrapCandidate
+	parenDepth := 0
+	inBlock := false
+	inLineComment := false
 	for i := 0; i < len(line); {
+		if commentLine && !inBlock && !inLineComment {
+			// A full-line block comment has no code structure to protect; only
+			// split at spaces so the continuation stays inside the comment.
+			switch line[i] {
+			case ' ', '\t':
+				j := i
+				for j < len(line) && (line[j] == ' ' || line[j] == '\t') {
+					j++
+				}
+				if i >= indentEnd && i > 0 && j < len(line) {
+					candidates = append(candidates, lineWrapCandidate{start: i, end: j, score: 8})
+				}
+				i = j
+				continue
+			}
+			i++
+			continue
+		}
 		ch := line[i]
+		if inLineComment {
+			break
+		}
 		if inBlock {
 			if ch == '*' && i+1 < len(line) && line[i+1] == '/' {
 				inBlock = false
 				i += 2
 				continue
 			}
-			if !commentLine {
-				i++
-				continue
-			}
-		}
-		if escaped {
-			escaped = false
 			i++
 			continue
 		}
-		if inString || inChar {
-			switch ch {
-			case '\\':
-				escaped = true
-			case '"':
-				if inString {
-					inString = false
-				}
-			case '\'':
-				if inChar {
-					inChar = false
-				}
-			}
-			i++
-			continue
-		}
-		switch {
-		case ch == '/' && i+1 < len(line) && line[i+1] == '/':
-			i = len(line)
-			continue
-		case ch == '/' && i+1 < len(line) && line[i+1] == '*':
+		if ch == '/' && i+1 < len(line) && line[i+1] == '*' {
 			inBlock = true
 			i += 2
 			continue
-		case ch == '"':
-			inString = true
-			i++
-			continue
-		case ch == '\'':
-			inChar = true
-			i++
+		}
+		if ch == '/' && i+1 < len(line) && line[i+1] == '/' {
+			inLineComment = true
+			i += 2
 			continue
 		}
-		if ch == ' ' || ch == '\t' {
+		if ch == '"' || ch == '\'' {
+			quote := ch
+			j := i + 1
+			var splits []int
+			for j < len(line) {
+				if line[j] == '\\' && j+1 < len(line) {
+					j++
+					switch line[j] {
+					case 'x', 'X':
+						j++
+						for n := 0; n < 2 && j < len(line) && isWrapHexDigit(line[j]); n++ {
+							j++
+						}
+					case 'u':
+						j++
+						for n := 0; n < 4 && j < len(line); n++ {
+							j++
+						}
+					case 'U':
+						j++
+						for n := 0; n < 8 && j < len(line); n++ {
+							j++
+						}
+					default:
+						if line[j] >= '0' && line[j] <= '7' {
+							j++
+							for n := 0; n < 2 && j < len(line) && line[j] >= '0' && line[j] <= '7'; n++ {
+								j++
+							}
+						} else if j < len(line) {
+							j++
+						}
+					}
+				} else if line[j] == quote {
+					break
+				} else {
+					j++
+				}
+				if quote == '"' && j < len(line) && line[j] != quote {
+					splits = append(splits, j)
+				}
+			}
+			if quote == '"' && j < len(line) && j > i+1 {
+				for _, p := range splits {
+					validSplits[p] = true
+				}
+			}
+			i = j + 1
+			continue
+		}
+		switch ch {
+		case '(':
+			isCast := false
+			if close := simpleCastClose(line, i, len(line)); close > i {
+				content := strings.TrimSpace(line[i+1 : close])
+				if isLineCastTypeContent(content) {
+					isCast = true
+					for p := i; p <= close && p < len(line); p++ {
+						castMask[p] = true
+					}
+				}
+			}
+			if !isCast && i > indentEnd {
+				identStart := i
+				for identStart > indentEnd && isIdentByte(line[identStart-1]) {
+					identStart--
+				}
+				if identStart == indentEnd && i-identStart > width/2 {
+					// A very long identifier leaves no room for its argument list.
+					// Breaking before '(' keeps the identifier alone on its line.
+					candidates = append(candidates, lineWrapCandidate{start: i, end: i, score: 12})
+				}
+			}
+			if !isCast && i > 0 && i+1 < len(line) && line[i+1] != ')' && line[i+1] != ',' && line[i+1] != ';' {
+				candidates = append(candidates, lineWrapCandidate{start: i, end: i + 1, keep: '(', score: 2})
+			}
+			parenDepth++
+		case ')':
+			if parenDepth > 0 {
+				parenDepth--
+			}
+		case ',':
+			if !castMask[i] {
+				j := i + 1
+				for j < len(line) && (line[j] == ' ' || line[j] == '\t') {
+					j++
+				}
+				if j < len(line) && line[j] != ')' && line[j] != ',' && line[j] != ';' && line[j] != '}' && line[j] != ']' {
+					candidates = append(candidates, lineWrapCandidate{start: i, end: j, keep: ',', score: commaWrapScore(parenDepth)})
+				}
+				if j > i+1 {
+					i = j
+					continue
+				}
+			}
+		case ' ', '\t':
 			j := i
 			for j < len(line) && (line[j] == ' ' || line[j] == '\t') {
 				j++
 			}
-			if i >= indentEnd && i > 0 && j < len(line) {
-				prev := line[i-1]
-				if prev != ' ' && prev != '\t' && prev != '(' && prev != '.' && line[j] != ')' && line[j] != ',' && line[j] != ';' {
-					candidates = append(candidates, candidate{start: i, end: j})
+			if i >= indentEnd && i > 0 && j < len(line) && !castMask[i] && !castMask[j-1] {
+				if canBreakAtSpace(line, i, j) {
+					score := spaceWrapScore(line, i, j, parenDepth)
+					candidates = append(candidates, lineWrapCandidate{start: i, end: j, score: score})
 				}
-			}
-			i = j
-			continue
-		}
-		if ch == ',' {
-			j := i + 1
-			for j < len(line) && (line[j] == ' ' || line[j] == '\t') {
-				j++
-			}
-			if j < len(line) && line[j] != ')' && line[j] != ',' && line[j] != ';' && line[j] != '}' {
-				candidates = append(candidates, candidate{start: i, end: j, keep: ch})
 			}
 			i = j
 			continue
@@ -129,21 +209,14 @@ func lineWrapBreaks(line string, allowSplice bool, width int) []lineWrapBreak {
 	var breaks []lineWrapBreak
 	segStart := 0
 	prefixLen := 0
-	for {
-		remaining := line[segStart:]
-		if len(remaining) == 0 || len(remaining) <= width-prefixLen {
-			break
-		}
+	for len(line)-segStart > width-prefixLen {
 		limit := width - prefixLen
-		if limit <= 0 {
-			if !allowSplice {
-				break
-			}
-			breaks = append(breaks, lineWrapBreak{start: segStart, end: segStart, replacement: "\\\n"})
-			prefixLen = 0
-			continue
+		if limit <= 1 {
+			limit = 1
 		}
 		best := -1
+		bestScore := -1 << 30
+		bestPos := -1
 		for ci, c := range candidates {
 			if c.start < segStart {
 				continue
@@ -158,7 +231,24 @@ func lineWrapBreaks(line string, allowSplice bool, width int) []lineWrapBreak {
 			if strings.TrimSpace(line[c.end:]) == "" {
 				continue
 			}
-			best = ci
+			if c.score > bestScore || (c.score == bestScore && c.start > bestPos) {
+				best = ci
+				bestScore = c.score
+				bestPos = c.start
+			}
+		}
+		if best < 0 {
+			// The current segment starts with an unbreakable token wider than
+			// the limit. Keep it alone on its line and wrap at the earliest later
+			// break rather than abandoning every break on the line.
+			for ci, c := range candidates {
+				if c.start < segStart || c.end <= segStart || strings.TrimSpace(line[c.end:]) == "" {
+					continue
+				}
+				if best < 0 || c.start < candidates[best].start {
+					best = ci
+				}
+			}
 		}
 		if best >= 0 {
 			c := candidates[best]
@@ -171,74 +261,179 @@ func lineWrapBreaks(line string, allowSplice bool, width int) []lineWrapBreak {
 			prefixLen = len(continuation)
 			continue
 		}
-		if !allowSplice {
-			for ci, c := range candidates {
-				if c.start < segStart {
-					continue
-				}
-				pieceEnd := c.start
-				if c.keep != 0 {
-					pieceEnd = c.start + 1
-				}
-				if pieceEnd > segStart && strings.TrimSpace(line[c.end:]) != "" {
-					best = ci
-					break
-				}
-			}
-			if best < 0 {
+		// Split a long string literal into adjacent literals so the physical
+		// line stays inside the bound without a backslash continuation.
+		split := -1
+		maxPos := segStart + limit - 1
+		if maxPos >= len(line) {
+			maxPos = len(line) - 1
+		}
+		for pos := maxPos; pos > segStart+1; pos-- {
+			if validSplits[pos] {
+				split = pos
 				break
 			}
-			c := candidates[best]
-			replacement := "\n" + continuation
-			if c.keep != 0 {
-				replacement = string(c.keep) + replacement
-			}
-			breaks = append(breaks, lineWrapBreak{start: c.start, end: c.end, replacement: replacement})
-			segStart = c.end
-			prefixLen = len(continuation)
+		}
+		if split > 0 {
+			breaks = append(breaks, lineWrapBreak{
+				start:       split,
+				end:         split,
+				replacement: "\"\n" + continuation + "\"",
+			})
+			segStart = split
+			prefixLen = len(continuation) + 1
 			continue
 		}
-		// No safe whitespace/comma boundary fits. Insert a C line splice
-		// (backslash-newline) so the physical line respects the bound. The
-		// splice is removed before tokenization, keeping tokens intact.
-		hard := segStart + limit - 1
-		if hard > len(line) {
-			hard = len(line)
-		}
-		if hard <= segStart {
-			hard = segStart + 1
-		}
-		for hard < len(line) && line[hard]&0xC0 == 0x80 {
-			hard++
-		}
-		if hard >= len(line) {
-			break
-		}
-		breaks = append(breaks, lineWrapBreak{start: hard, end: hard, replacement: "\\\n"})
-		segStart = hard
-		prefixLen = 0
+		// No safe break fits. Leave the unbreakable token on its own line
+		// rather than inserting a code-line backslash continuation.
+		break
 	}
 	return breaks
 }
 
-func hardSpliceBreaks(line string, width int) []lineWrapBreak {
-	if len(line) <= width {
-		return nil
+func commaWrapScore(depth int) int {
+	score := 30 - depth*4
+	if score < 4 {
+		score = 4
 	}
-	var breaks []lineWrapBreak
-	start := 0
-	for len(line)-start > width-1 {
-		hard := start + width - 1
-		for hard < len(line) && line[hard]&0xC0 == 0x80 {
-			hard++
-		}
-		if hard >= len(line) {
-			break
-		}
-		breaks = append(breaks, lineWrapBreak{start: hard, end: hard, replacement: "\\\n"})
-		start = hard
+	return score
+}
+
+func isWrapHexDigit(ch byte) bool {
+	return ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'f' || ch >= 'A' && ch <= 'F'
+}
+
+// isLineCastTypeContent reports whether the text inside a pair of
+// parentheses on one line looks like a C type name. It is used to keep cast
+// spellings such as `(const uint64_t *)` on one physical line.
+func isLineCastTypeContent(content string) bool {
+	if content == "" {
+		return false
 	}
-	return breaks
+	for i := 0; i < len(content); i++ {
+		ch := content[i]
+		if ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '_' || ch == ' ' || ch == '\t' || ch == '*' {
+			continue
+		}
+		return false
+	}
+	fields := strings.Fields(content)
+	if len(fields) == 0 {
+		return false
+	}
+	hasPointer := false
+	for _, f := range fields {
+		if f == "*" {
+			hasPointer = true
+			continue
+		}
+		if strings.HasPrefix(f, "*") {
+			// A parameter name after the pointer star, such as "*p0", is a
+			// declarator, not a type name.
+			if strings.Trim(f, "*") != "" {
+				return false
+			}
+			hasPointer = true
+			continue
+		}
+		word := strings.TrimRight(f, "*")
+		if word == "" || strings.Contains(word, "*") {
+			return false
+		}
+		if len(word) != len(f) {
+			hasPointer = true
+		}
+		if isCastTypeWord(word) || strings.HasPrefix(word, "reify_") {
+			continue
+		}
+		if hasPointer && isCIdentifier(word) {
+			continue
+		}
+		return false
+	}
+	return hasPointer || len(fields) >= 1
+}
+
+func isCastTypeWord(word string) bool {
+	switch word {
+	case "void", "char", "short", "int", "long", "float", "double", "signed", "unsigned",
+		"const", "volatile", "struct", "union", "enum", "bool", "_Bool", "size_t", "ssize_t",
+		"ptrdiff_t", "intptr_t", "uintptr_t", "wchar_t":
+		return true
+	}
+	if strings.HasPrefix(word, "uint") || strings.HasPrefix(word, "int") || strings.HasPrefix(word, "__reify_") || strings.HasPrefix(word, "recovered_") {
+		return true
+	}
+	return false
+}
+
+func canBreakAtSpace(line string, i, j int) bool {
+	if i <= 0 || j >= len(line) {
+		return false
+	}
+	prev := line[i-1]
+	next := line[j]
+	if prev == '(' || prev == '.' || next == ')' || next == ',' || next == ';' || next == '.' {
+		return false
+	}
+	if prev == '>' && i >= 2 && line[i-2] == '-' {
+		return false
+	}
+	if next == '>' && j+1 < len(line) && line[j+1] == '-' {
+		return false
+	}
+	if next == '-' && j+2 < len(line) && line[j+1] == '>' {
+		return false
+	}
+	return true
+}
+
+// spaceWrapScore ranks a whitespace break. Higher scores are preferred. The
+// score drops with parenthesis depth so outer statement boundaries win over
+// deeply nested argument boundaries.
+func spaceWrapScore(line string, i, j, depth int) int {
+	base := 8
+	prefix := line[:i]
+	switch {
+	case strings.HasSuffix(prefix, "&&"), strings.HasSuffix(prefix, "||"):
+		base = 26
+	case strings.HasSuffix(prefix, "=="), strings.HasSuffix(prefix, "!="),
+		strings.HasSuffix(prefix, "<="), strings.HasSuffix(prefix, ">="):
+		base = 22
+	case strings.HasSuffix(prefix, "<"), strings.HasSuffix(prefix, ">"):
+		if !(len(prefix) >= 2 && (prefix[len(prefix)-2] == '<' || prefix[len(prefix)-2] == '>' || prefix[len(prefix)-2] == '-')) {
+			base = 22
+		}
+	case strings.HasSuffix(prefix, "="):
+		if len(prefix) >= 2 {
+			prev := prefix[len(prefix)-2]
+			if prev == '=' || prev == '!' || prev == '<' || prev == '>' || prev == '+' || prev == '-' || prev == '*' || prev == '/' || prev == '%' || prev == '&' || prev == '|' || prev == '^' {
+				base = 18
+				break
+			}
+		}
+		base = 20
+	case strings.HasSuffix(prefix, "+"), strings.HasSuffix(prefix, "-"):
+		if len(prefix) >= 2 {
+			prev := prefix[len(prefix)-2]
+			if prev == '+' || prev == '-' || prev == '>' || prev == '=' {
+				base = 8
+				break
+			}
+			if prev == ' ' || prev == '\t' || prev == '(' || prev == ',' || prev == '=' || prev == '?' || prev == ':' {
+				base = 8
+				break
+			}
+		}
+		base = 16
+	case strings.HasSuffix(prefix, "?"), strings.HasSuffix(prefix, ":"):
+		base = 12
+	}
+	score := base - depth*4
+	if score < 1 {
+		score = 1
+	}
+	return score
 }
 
 // wrapStatement breaks text into lines no longer than maxSourceLine. The input
@@ -300,7 +495,146 @@ func wrapReadableFinalText(e *ssaEmitter, text string) string {
 		text, _ = applySimplifyEdits(text, nil, edits)
 	}
 	text, _ = applySimplifyEdits(text, nil, collectReadableFinalLineWrapEdits(e, text))
-	return text
+	return packReadableFinalLines(text)
+}
+
+func packableStatementLine(line string) bool {
+	s := strings.TrimSpace(line)
+	if s == "" || !strings.HasSuffix(s, ";") || len(line) > finalSourceLine {
+		return false
+	}
+	if strings.Contains(s, "/*") || strings.Contains(s, "*/") || strings.Contains(s, "//") || strings.HasSuffix(s, "\\") {
+		return false
+	}
+	if strings.HasPrefix(s, "#") || strings.HasPrefix(s, "case ") || strings.HasPrefix(s, "default:") {
+		return false
+	}
+	if colon := strings.IndexByte(s, ':'); colon > 0 {
+		if !strings.Contains(s[:colon], "?") && !strings.Contains(s[:colon], "::") {
+			ident := true
+			for i := 0; i < colon; i++ {
+				if !isIdentByte(s[i]) {
+					ident = false
+					break
+				}
+			}
+			if ident {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func leadingSpacePrefix(line string) string {
+	i := 0
+	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+		i++
+	}
+	return line[:i]
+}
+
+func packReadableFinalLines(text string) string {
+	if !strings.Contains(text, "\n") {
+		return text
+	}
+	lines := strings.Split(text, "\n")
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		s := strings.TrimSpace(line)
+		if len(out) > 0 && s != "" && s != "{" && s != "else" && !strings.HasPrefix(s, "#") && !strings.HasPrefix(s, "//") && !strings.HasPrefix(s, "/*") {
+			prev := out[len(out)-1]
+			prevTrim := strings.TrimSpace(prev)
+			if prevTrim != "" && prevTrim != "{" && len(leadingSpacePrefix(prev)) == len(leadingSpacePrefix(line)) &&
+				packableStatementLine(prev) && packableStatementLine(line) {
+				if merged := strings.TrimRight(prev, " \t") + " " + s; len(merged) <= finalSourceLine {
+					out[len(out)-1] = merged
+					continue
+				}
+			}
+			if (s == "}" || s == "};") &&
+				prevTrim != "" && !strings.HasPrefix(prevTrim, "#") && !strings.HasPrefix(prevTrim, "/*") &&
+				!strings.HasSuffix(prevTrim, "{") && !strings.HasSuffix(prevTrim, "\\") && !strings.HasSuffix(prevTrim, ":") {
+				if merged := strings.TrimRight(prev, " \t") + " " + s; len(merged) <= finalSourceLine {
+					out[len(out)-1] = merged
+					continue
+				}
+			}
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
+}
+
+// collectReadablePackLinesEdits mirrors packReadableFinalLines as text edits
+// so the readable pipeline can compact statement tails before source-map
+// ranges are built. Both raw and source-map outputs then share one layout.
+func collectReadablePackLinesEdits(_ *ssaEmitter, text string) []textEdit {
+	if !strings.Contains(text, "\n") {
+		return nil
+	}
+	type packRecord struct {
+		merged    string
+		lastEnd   int
+		indentLen int
+	}
+	var edits []textEdit
+	var out []packRecord
+	start := 0
+	for start <= len(text) {
+		contentEnd := len(text)
+		if nl := strings.IndexByte(text[start:], '\n'); nl >= 0 {
+			contentEnd = start + nl
+		}
+		line := text[start:contentEnd]
+		s := strings.TrimSpace(line)
+		if len(out) > 0 && s != "" && s != "{" && s != "else" && !strings.HasPrefix(s, "#") && !strings.HasPrefix(s, "//") && !strings.HasPrefix(s, "/*") {
+			prev := &out[len(out)-1]
+			prevTrim := strings.TrimSpace(prev.merged)
+			lineIndent := len(leadingSpacePrefix(line))
+			if prevTrim != "" && prevTrim != "{" && prev.indentLen == lineIndent &&
+				packableStatementLine(prev.merged) && packableStatementLine(line) {
+				if merged := strings.TrimRight(prev.merged, " \t") + " " + s; len(merged) <= finalSourceLine {
+					editStart := prev.lastEnd
+					for editStart > 0 && (text[editStart-1] == ' ' || text[editStart-1] == '\t') {
+						editStart--
+					}
+					edits = append(edits, textEdit{start: editStart, end: contentEnd, text: " " + s})
+					prev.merged = merged
+					prev.lastEnd = contentEnd
+					if contentEnd >= len(text) {
+						break
+					}
+					start = contentEnd + 1
+					continue
+				}
+			}
+			if (s == "}" || s == "};") &&
+				prevTrim != "" && !strings.HasPrefix(prevTrim, "#") && !strings.HasPrefix(prevTrim, "/*") &&
+				!strings.HasSuffix(prevTrim, "{") && !strings.HasSuffix(prevTrim, "\\") && !strings.HasSuffix(prevTrim, ":") {
+				if merged := strings.TrimRight(prev.merged, " \t") + " " + s; len(merged) <= finalSourceLine {
+					editStart := prev.lastEnd
+					for editStart > 0 && (text[editStart-1] == ' ' || text[editStart-1] == '\t') {
+						editStart--
+					}
+					edits = append(edits, textEdit{start: editStart, end: contentEnd, text: " " + s})
+					prev.merged = merged
+					prev.lastEnd = contentEnd
+					if contentEnd >= len(text) {
+						break
+					}
+					start = contentEnd + 1
+					continue
+				}
+			}
+		}
+		out = append(out, packRecord{merged: line, lastEnd: contentEnd, indentLen: len(leadingSpacePrefix(line))})
+		if contentEnd >= len(text) {
+			break
+		}
+		start = contentEnd + 1
+	}
+	return edits
 }
 
 func collectReadableLineWrapEdits(_ *ssaEmitter, text string) []textEdit {

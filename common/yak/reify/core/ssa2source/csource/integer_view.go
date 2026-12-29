@@ -11,11 +11,15 @@ import (
 
 // valueNameUse counts the occurrences of one value name in a rendered body.
 type valueNameUse struct {
-	all      int
-	integer  int
-	pointer  int
-	writes   int
-	compared bool
+	all           int
+	integer       int
+	pointer       int
+	writes        int
+	compared      bool
+	integerTyped  int
+	integerTarget *CType
+	integerMixed  bool
+	edges         int
 }
 
 // valueNameScanner visits temporary and stack-slot names without collecting
@@ -118,7 +122,9 @@ func (e *ssaEmitter) planIntegerViews(body string) {
 	for id, name := range e.written {
 		count := counts[name]
 		if count != nil && count.all == 2 && count.writes == 1 && count.integer <= 1 && !shared[name] {
-			e.planNarrowIntegerRead(id)
+			if !e.planSingleIntegerRead(id) {
+				e.planNarrowIntegerRead(id)
+			}
 		}
 		if count == nil || count.integer < 2 || count.integer <= count.writes {
 			// Converting many pointer writes costs more than the saved reads.
@@ -620,6 +626,31 @@ func wordReadPrefix(before, tail string) string {
 // A narrow load can inherit void * from a register copy. When the only
 // use is an inlined pointer cast read back as an integer, keep the
 // original load width and bypass just that pointer copy.
+// A pointer-typed local that is written once and read once through an
+// integer cast carries no pointer meaning. Declare it at the cast width so
+// both the assignment and the read lose their conversions.
+func (e *ssaEmitter) planSingleIntegerRead(id int64) bool {
+	typ := e.valueType(id)
+	if typ == nil || !pointerCType(typ) {
+		return false
+	}
+	uses := e.live[id]
+	if len(uses) != 1 || uses[0].effect || uses[0].edge {
+		return false
+	}
+	inst, _ := e.fn.GetInstructionById(uses[0].at)
+	cast, ok := ssa.ToTypeCast(inst)
+	if !ok || cast.Value != id {
+		return false
+	}
+	target := e.cType(cast.GetType())
+	if target == nil || !integerCType(target) || target.Bits <= 0 || target.Bits > int64(e.p.pointerSize)*8 {
+		return false
+	}
+	e.integerViewTypes[id] = target
+	return true
+}
+
 func (e *ssaEmitter) planNarrowIntegerRead(id int64) {
 	fx := e.loadResults[id]
 	if fx == nil || fx.Bytes != nil || fx.Signed || (fx.Width != 8 && fx.Width != 16 && fx.Width != 32) || e.inlineLoads[id] || e.aliasIDs[id] != 0 {
