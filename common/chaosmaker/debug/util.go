@@ -1,10 +1,10 @@
 package debug
 
 import (
-	"github.com/yaklang/gorm"
 	"github.com/samber/lo"
+	"github.com/yaklang/gorm"
+	surirule "github.com/yaklang/shark/suricata/rule"
 	"github.com/yaklang/yaklang/common/log"
-	surirule "github.com/yaklang/yaklang/common/suricata/rule"
 )
 
 type Rule struct {

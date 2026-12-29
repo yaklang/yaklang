@@ -4,11 +4,11 @@ import (
 	"context"
 
 	"github.com/gopacket/gopacket"
+	"github.com/yaklang/shark/suricata/eval"
+	surirule "github.com/yaklang/shark/suricata/rule"
 	"github.com/yaklang/yaklang/common/chaosmaker/rule"
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/log"
-	"github.com/yaklang/yaklang/common/suricata/match"
-	surirule "github.com/yaklang/yaklang/common/suricata/rule"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/bizhelper"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
@@ -198,8 +198,8 @@ func ParseSuricata(raw string, envs ...string) ([]*surirule.Rule, error) {
 // matcher = suricata.NewSuricataMatcher(rules[0])
 // println(matcher != nil)
 // ```
-func NewSuricataMatcher(r *surirule.Rule) *match.Matcher {
-	return match.New(r)
+func NewSuricataMatcher(r *surirule.Rule) *eval.Matcher {
+	return eval.New(r)
 }
 
 // NewSuricataMatcherGroup 创建一个 Suricata 规则匹配器组，可批量加载规则并对数据包进行匹配
@@ -221,8 +221,8 @@ func NewSuricataMatcher(r *surirule.Rule) *match.Matcher {
 //
 // println(group != nil)
 // ```
-func NewSuricataMatcherGroup(opt ...match.GroupOption) *match.Group {
-	return match.NewGroup(opt...)
+func NewSuricataMatcherGroup(opt ...eval.GroupOption) *eval.Group {
+	return eval.NewGroup(opt...)
 }
 
 // groupCallback 设置规则匹配器组在命中规则时触发的回调函数
@@ -242,13 +242,13 @@ func NewSuricataMatcherGroup(opt ...match.GroupOption) *match.Group {
 //	}))
 //
 // ```
-func GroupOnMatchedCallback(cb func(packet gopacket.Packet, match *surirule.Rule)) match.GroupOption {
-	return match.WithGroupOnMatchedCallback(cb)
+func GroupOnMatchedCallback(cb func(packet gopacket.Packet, match *surirule.Rule)) eval.GroupOption {
+	return eval.WithGroupOnMatchedCallback(cb)
 }
 
 func init() {
 	yakit.RegisterPostInitDatabaseFunction(func() error {
-		match.RegisterSuricataRuleLoader(func(query string) (chan *surirule.Rule, error) {
+		eval.RegisterSuricataRuleLoader(func(query string) (chan *surirule.Rule, error) {
 			var rc = make(chan *surirule.Rule)
 			go func() {
 				defer close(rc)

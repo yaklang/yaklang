@@ -102,6 +102,12 @@ func TestDefaultProfilesProtectScriptReflectedPackages(t *testing.T) {
 				continue
 			}
 			for _, guard := range protected {
+				// The generated suricata parser is the single explicit cold
+				// parser carve-out inside github.com/yaklang/shark; its runtime
+				// siblings remain protected by the !github.com/yaklang/shark guard.
+				if pat == "github.com/yaklang/shark/suricata/parser." {
+					continue
+				}
 				if strings.Contains(pat, guard) {
 					t.Errorf("profile %q must not exclude script-reflected package pattern %q (matches %q)", name, pat, guard)
 				}
@@ -129,10 +135,10 @@ func TestOnProfileProtectsScriptReachableReflectionPackages(t *testing.T) {
 		"!github.com/yaklang/gorm",
 		"!github.com/gopacket/gopacket",
 		"!common/pcapx",
-		"!common/suricata/config.",
-		"!common/suricata/engine.",
-		"!common/suricata/match.",
-		"!common/suricata/pcre.",
+		"!github.com/yaklang/shark/suricata/config.",
+		"!github.com/yaklang/shark/suricata/engine.",
+		"!github.com/yaklang/shark/suricata/eval.",
+		"!github.com/yaklang/shark/suricata/pcre.",
 		"!common/utils/omap.",
 		"!common/utils/dbcache",
 		"!github.com/yaklang/javajive",
@@ -196,7 +202,7 @@ func TestOnProfileProtectsScriptReachableReflectionPackages(t *testing.T) {
 				t.Errorf("the on profile must not exclude script-reachable package pattern %q", pat)
 			}
 		}
-		if strings.HasPrefix(pat, "common/suricata") && pat != "common/suricata/parser." {
+		if strings.HasPrefix(pat, "github.com/yaklang/shark/suricata") && pat != "github.com/yaklang/shark/suricata/parser." {
 			t.Errorf("the on profile must only prune the generated suricata rule parser, got %q", pat)
 		}
 	}
@@ -316,7 +322,7 @@ func main() {
 	ldr.Add(2, "type:*github.com/yaklang/yaklang/common/yak/php/parser.Foo[go.shape.string,*github.com/yaklang/yaklang/common/yak/ssa.Function]", "github.com/yaklang/yaklang/common/yak/php/parser")
 	ldr.Add(3, "type:*github.com/yaklang/yaklang/common/yak/ssaapi.Program", "github.com/yaklang/yaklang/common/yak/ssaapi")
 	ldr.Add(4, "type:*github.com/yaklang/yaklang/common/yak/ssa.Function", "github.com/yaklang/yaklang/common/yak/ssa")
-	ldr.Add(5, "type:*github.com/yaklang/yaklang/common/suricata/match.Matcher", "github.com/yaklang/yaklang/common/suricata/match")
+	ldr.Add(5, "type:*github.com/yaklang/shark/suricata/eval.Matcher", "github.com/yaklang/shark/suricata/eval")
 	ldr.Add(6, "type:*github.com/yaklang/yaklang/common/yak/suricata/parser.RuleParser", "github.com/yaklang/yaklang/common/yak/suricata/parser")
 	ldr.Add(7, "type:github.com/yaklang/yaklang/common/yak/yaklib.Kept", "github.com/yaklang/yaklang/common/yak/yaklib")
 

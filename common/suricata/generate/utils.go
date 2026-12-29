@@ -2,9 +2,9 @@ package generate
 
 import (
 	"bytes"
-	"github.com/yaklang/yaklang/common/suricata/data"
-	"github.com/yaklang/yaklang/common/suricata/data/modifier"
-	"github.com/yaklang/yaklang/common/suricata/rule"
+	"github.com/yaklang/shark/suricata/data"
+	"github.com/yaklang/shark/suricata/data/modifier"
+	"github.com/yaklang/shark/suricata/rule"
 	"math/rand"
 )
 

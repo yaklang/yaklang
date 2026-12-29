@@ -1,8 +1,8 @@
 package chaosmaker
 
 import (
+	surirule "github.com/yaklang/shark/suricata/rule"
 	"github.com/yaklang/yaklang/common/chaosmaker/rule"
-	surirule "github.com/yaklang/yaklang/common/suricata/rule"
 	"sync"
 )
 

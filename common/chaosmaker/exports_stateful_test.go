@@ -9,8 +9,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/shark/pcaputil"
-	"github.com/yaklang/yaklang/common/suricata/engine"
-	surirule "github.com/yaklang/yaklang/common/suricata/rule"
+	"github.com/yaklang/shark/suricata/engine"
+	surirule "github.com/yaklang/shark/suricata/rule"
 )
 
 func TestLoadStatefulRulesReportsRejectedRules(t *testing.T) {

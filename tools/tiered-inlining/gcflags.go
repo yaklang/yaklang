@@ -47,7 +47,7 @@ var Profiles = map[string][]string{
 		"github.com/yaklang/yaklang/common/yak/antlr4nasl/parser",
 		"github.com/yaklang/yaklang/common/yak/antlr4Lua/parser",
 		"github.com/yaklang/yaklang/common/syntaxflow/sf",
-		"github.com/yaklang/yaklang/common/suricata/parser",
+		"github.com/yaklang/shark/suricata/parser",
 		"github.com/yaklang/yaklang/common/yak/typescript/frontend/ast",
 		// heavy cold third-party / vendored libraries
 		"github.com/xuri/excelize/v2/...",

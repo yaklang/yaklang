@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"github.com/davecgh/go-spew/spew"
 	"github.com/stretchr/testify/assert"
-	"github.com/yaklang/yaklang/common/suricata/rule"
+	"github.com/yaklang/shark/suricata/rule"
 	"strings"
 	"testing"
 )

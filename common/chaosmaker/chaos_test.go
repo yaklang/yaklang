@@ -8,12 +8,12 @@ import (
 	"github.com/gopacket/gopacket/layers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/shark/suricata/eval"
+	surirule "github.com/yaklang/shark/suricata/rule"
 	"github.com/yaklang/yaklang/common/chaosmaker/rule"
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/pcapx"
-	"github.com/yaklang/yaklang/common/suricata/match"
-	surirule "github.com/yaklang/yaklang/common/suricata/rule"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/yaklib/codec"
 	"os"
@@ -101,7 +101,7 @@ func TestMUSTPASS_CrossVerify(t *testing.T) {
 					pcapx.InjectRaw(pk)
 				}
 				count++
-				if match.New(rr).Match(pk) {
+				if eval.New(rr).Match(pk) {
 					matchedCount++
 				}
 			}
@@ -137,7 +137,7 @@ func TestMUSTPASS_CrossVerifyGroup(t *testing.T) {
 		getMap  = make(map[string]int)
 		wantMap = make(map[string]int)
 	)
-	group := match.NewGroup(match.WithGroupOnMatchedCallback(func(packet gopacket.Packet, match *surirule.Rule) {
+	group := eval.NewGroup(eval.WithGroupOnMatchedCallback(func(packet gopacket.Packet, match *surirule.Rule) {
 		getMap[match.Raw]++
 	}))
 
@@ -496,7 +496,7 @@ func TestGenerateHttpTrafficBug(t *testing.T) {
 			mk.FeedRule(fRule...)
 			ok := false
 			for traffic := range mk.Generate() {
-				ok = match.New(rules[0]).Match(traffic)
+				ok = eval.New(rules[0]).Match(traffic)
 				if ok {
 					break
 				}
@@ -512,7 +512,7 @@ func _TestMatchFromServerKeywordBug(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	matcher := match.New(matcherRules[0])
+	matcher := eval.New(matcherRules[0])
 
 	ruleForMock := "alert tcp $HOME_NET 3306 -> any any (msg:\"ET SCAN Non-Allowed Host Tried to Connect to MySQL Server\"; flow:established; content:\"|6A 04|Host|20 27|\"; depth:70; content:\"|27 20|is not allowed to connect to this MySQL server\"; distance:0; reference:url,www.cyberciti.biz/tips/how-do-i-enable-remote-access-to-mysql-database-server.html; reference:url,doc.emergingthreats.net/2010493; classtype:attempted-recon; sid:2010493; rev:2; metadata:created_at 2010_07_30, updated_at 2010_07_30;)"
 	rules, err := surirule.Parse(ruleForMock)

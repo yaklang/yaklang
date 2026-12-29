@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/yaklang/shark/pcaputil"
-	"github.com/yaklang/yaklang/common/suricata/engine"
-	surirule "github.com/yaklang/yaklang/common/suricata/rule"
-	"github.com/yaklang/yaklang/common/suricata/state"
+	"github.com/yaklang/shark/suricata/engine"
+	surirule "github.com/yaklang/shark/suricata/rule"
+	"github.com/yaklang/shark/suricata/state"
 )
 
 // StatefulEngineOption configures a stateful Suricata engine created by

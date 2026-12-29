@@ -3,11 +3,12 @@ package vulinboxagentclient
 import (
 	"context"
 	"github.com/davecgh/go-spew/spew"
+	"github.com/yaklang/shark/pcaputil"
+	"github.com/yaklang/shark/suricata/eval"
+	surirule "github.com/yaklang/shark/suricata/rule"
 	"github.com/yaklang/yaklang/common/chaosmaker"
 	rule2 "github.com/yaklang/yaklang/common/chaosmaker/rule"
 	"github.com/yaklang/yaklang/common/pcapx"
-	"github.com/yaklang/yaklang/common/suricata/match"
-	surirule "github.com/yaklang/yaklang/common/suricata/rule"
 	"github.com/yaklang/yaklang/common/vulinbox"
 	proto "github.com/yaklang/yaklang/common/vulinboxagentproto"
 	"github.com/yaklang/yaklang/common/yak/yaklib/codec"
@@ -30,6 +31,13 @@ func TestMUSTPASS_Ping(t *testing.T) {
 }
 
 func TestSuricataRuleSubscribe(t *testing.T) {
+	// The end-to-end path injects and captures packets on the public
+	// interface, which requires packet-socket privileges.
+	handler, err := pcaputil.GetPublicInternetPcapHandler()
+	if err != nil {
+		t.Skipf("requires packet capture permission: %v", err)
+	}
+	handler.Close()
 	server, err := vulinbox.NewVulinServer(context.Background(), rand.Intn(55535)+10000)
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +58,7 @@ func TestSuricataRuleSubscribe(t *testing.T) {
 			t.Log(err)
 			return
 		}
-		if match.New(r).Match(raw) {
+		if eval.New(r).Match(raw) {
 			spew.Dump(raw)
 			count++
 		}

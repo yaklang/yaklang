@@ -2,8 +2,8 @@ package generate
 
 import (
 	"errors"
-	"github.com/yaklang/yaklang/common/suricata/data/protocol"
-	"github.com/yaklang/yaklang/common/suricata/rule"
+	"github.com/yaklang/shark/suricata/data/protocol"
+	"github.com/yaklang/shark/suricata/rule"
 )
 
 type ModifierGenerator interface {
