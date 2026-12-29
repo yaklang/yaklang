@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
@@ -65,7 +66,9 @@ type imSession struct {
 	// threadID 话题/线程 ID（飞书话题消息才有）。
 	threadID string
 
-	// sendCh 串行化发往 agent 的输入（同一会话一次只处理一个 turn）。
+	// retired 由引擎摘除会话时置位。普通 /new 复用同一会话，不设置此标志。
+	retired atomic.Bool
+	// sendMu 串行化发往 agent 的输入（同一会话一次只处理一个 turn）。
 	sendMu sync.Mutex
 
 	// presenter 渲染 agent 运行输出到 IM 平台（卡片或文本降级）。
@@ -315,10 +318,7 @@ func (e *Engine) dispatchToAgent(msg *notify.InboundMessage, content string) {
 	sess.sendMu.Lock()
 	defer sess.sendMu.Unlock()
 	// 等待上一条消息期间可能已换绑、停用或回收，不能为旧会话重建流。
-	e.mu.Lock()
-	current := e.sessions[sessionKey] == sess
-	e.mu.Unlock()
-	if !current {
+	if sess.retired.Load() {
 		return
 	}
 
@@ -344,7 +344,10 @@ func (e *Engine) dispatchToAgent(msg *notify.InboundMessage, content string) {
 	// AIInputEvent.AttachedResourceInfo(file/file_path)，由 attached-resource init 识别图片并走 vision 管线。
 	var attachedFilePaths []string
 	if len(msg.Attachments) > 0 {
-		attachedFilePaths = e.downloadAttachments(msg)
+		attachedFilePaths = e.downloadAttachments(sess, msg)
+		if sess.retired.Load() {
+			return
+		}
 		if len(attachedFilePaths) == 0 {
 			detail := "附件下载失败，AI 无法读取这次发送的文件或图片。\n\n请检查机器人文件权限、文件是否过大，或稍后重试。"
 			if strings.TrimSpace(content) == "" {
@@ -388,8 +391,14 @@ func (e *Engine) dispatchInputLocked(sess *imSession, msg *notify.InboundMessage
 	sess.streamMu.Lock()
 	started := sess.started
 	sess.streamMu.Unlock()
+	if sess.retired.Load() {
+		return
+	}
 	if !started {
 		if err := e.startAgentStream(sess); err != nil {
+			if sess.retired.Load() {
+				return
+			}
 			e.reply(msg, fmt.Sprintf("❌ 启动 AI 会话失败: %v", err))
 			return
 		}
@@ -399,6 +408,9 @@ func (e *Engine) dispatchInputLocked(sess *imSession, msg *notify.InboundMessage
 		e.writeSessionIMMeta(sess)
 	}
 
+	if sess.retired.Load() {
+		return
+	}
 	// turn 开始：通知 presenter 发占位卡片/打字反应
 	runCtx := &RunContext{Session: sess, RunID: newRunID(), senderID: msg.SenderID, replyID: msgIDToString(msg.ReplyContext)}
 	if msg.Platform == notify.PlatformDingTalk {
@@ -426,6 +438,14 @@ func (e *Engine) dispatchInputLocked(sess *imSession, msg *notify.InboundMessage
 	sess.streamMu.Lock()
 	stream := sess.stream
 	sess.streamMu.Unlock()
+	// 发卡和写入元数据都可能阻塞；恢复执行时不能向已撤销的流发送消息。
+	if sess.retired.Load() {
+		if r := runCtx.ding; r != nil {
+			r.retire()
+			r.finish("本次会话已结束。", true, false)
+		}
+		return
+	}
 	if stream == nil {
 		runCtx.ding.finish("会话已断开，请重试。", false, true)
 		if runCtx.ding == nil {
@@ -463,13 +483,16 @@ func buildFreeInputEvent(freeInput string, attachedFilePaths []string) *ypb.AIIn
 
 // downloadAttachments 下载入站消息中的附件到本地临时目录，返回成功下载的本地路径列表。
 // 下载失败只 log warn 并跳过（best-effort，不阻断用户文本发给 agent）。
-func (e *Engine) downloadAttachments(msg *notify.InboundMessage) []string {
+func (e *Engine) downloadAttachments(sess *imSession, msg *notify.InboundMessage) []string {
 	if msg == nil || len(msg.Attachments) == 0 {
 		return nil
 	}
 	cfg := e.botSendConfig(string(msg.Platform))
 	var paths []string
 	for _, att := range msg.Attachments {
+		if sess.retired.Load() {
+			break
+		}
 		resourceType := "file"
 		if att.Type == notify.MsgImage {
 			resourceType = "image"
@@ -499,7 +522,9 @@ func (e *Engine) downloadAttachments(msg *notify.InboundMessage) []string {
 func (e *Engine) startAgentStream(sess *imSession) error {
 	sess.streamMu.Lock()
 	defer sess.streamMu.Unlock()
-
+	if sess.retired.Load() {
+		return context.Canceled
+	}
 	ctx, cancel := context.WithCancel(e.ctx)
 	if e.streamFactory == nil {
 		cancel()

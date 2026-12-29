@@ -80,15 +80,17 @@ func (s *Server) SaveIMBot(ctx context.Context, req *ypb.SaveIMBotRequest) (*ypb
 	bot := pbToBot(req.GetBot())
 	bot.ClearOwnerID = req.GetClearOwnerId()
 	imEngineMu.Lock()
-	defer imEngineMu.Unlock()
 	previous, err := credential.GetBotConfig(bot.Platform)
 	if err != nil {
+		imEngineMu.Unlock()
 		return nil, err
 	}
 	saved, err := credential.SaveBotConfig(bot)
 	if err != nil {
+		imEngineMu.Unlock()
 		return nil, err
 	}
+	var cleanup func()
 	// 权限等设置由消息处理时读取，无须断开长连接或重复欢迎。
 	if previous == nil || previous.Enabled != saved.Enabled || previous.AppID != saved.AppID ||
 		previous.AppSecret != saved.AppSecret || previous.RobotSecret != saved.RobotSecret ||
@@ -100,7 +102,11 @@ func (s *Server) SaveIMBot(ctx context.Context, req *ypb.SaveIMBotRequest) (*ypb
 			}
 			s.pendingIMWelcomes[saved.Platform] = imWelcomeTarget{appID: saved.AppID, ownerID: saved.OwnerID}
 		}
-		s.restartIMPlatformLocked(saved.Platform)
+		cleanup = s.replaceIMPlatformLocked(saved.Platform, saved)
+	}
+	imEngineMu.Unlock()
+	if cleanup != nil {
+		cleanup()
 	}
 	return &ypb.SaveIMBotResponse{Bot: botToPB(saved)}, nil
 }
@@ -124,13 +130,17 @@ func (s *Server) DeleteIMBot(ctx context.Context, req *ypb.DeleteIMBotRequest) (
 		return nil, fmt.Errorf("platform is required")
 	}
 	imEngineMu.Lock()
-	defer imEngineMu.Unlock()
 	if err := credential.DeleteBotConfig(req.GetPlatform()); err != nil {
+		imEngineMu.Unlock()
 		return nil, err
 	}
 	delete(s.pendingIMWelcomes, req.GetPlatform())
 	// bot 删除后，如果 IM Engine 在运行，停止该平台的监听
-	s.restartIMPlatformLocked(req.GetPlatform())
+	cleanup := s.replaceIMPlatformLocked(req.GetPlatform(), nil)
+	imEngineMu.Unlock()
+	if cleanup != nil {
+		cleanup()
+	}
 	return &ypb.DeleteIMBotResponse{}, nil
 }
 

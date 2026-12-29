@@ -212,11 +212,15 @@ func buildIMRuntimePlatformConfigs(configs []*ypb.IMControlRuntimeConfig) map[st
 	return out
 }
 
-// 调用方持有 imEngineMu。RestartPlatform 只同步刷新配置，网络连接在后台建立。
-func (s *Server) restartIMPlatformLocked(platform string) {
-	if s.imEngine != nil {
-		if err := s.imEngine.RestartPlatform(platform); err != nil {
-			log.Warnf("auto-restart IM platform %s failed: %v", platform, err)
-		}
+// 调用方持有 imEngineMu，保证凭证、欢迎目标和新监听的切换顺序一致。
+// 这里只摘除旧会话，清理函数必须在解锁后执行。
+func (s *Server) replaceIMPlatformLocked(platform string, bot *credential.BotConfig) func() {
+	if s.imEngine == nil {
+		return nil
 	}
+	cleanup, err := s.imEngine.ReplacePlatform(platform, bot)
+	if err != nil {
+		log.Warnf("auto-restart IM platform %s failed: %v", platform, err)
+	}
+	return cleanup
 }

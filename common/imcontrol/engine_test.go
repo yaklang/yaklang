@@ -2,12 +2,18 @@ package imcontrol
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/notify"
+	"github.com/yaklang/yaklang/common/notify/credential"
+	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
 func TestPlatformStateIgnoresReplacedConnection(t *testing.T) {
@@ -42,6 +48,76 @@ func TestRestartPlatformRetiresOnlyReplacedBotSessions(t *testing.T) {
 	}
 	if e.sessions["other"] != feishu || !feishu.started {
 		t.Fatal("unrelated platform lost its session")
+	}
+}
+
+func TestRestartPlatformDuringAttachmentDownload(t *testing.T) {
+	downloading, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/open-apis/auth/v3/tenant_access_token/internal":
+			io.WriteString(w, `{"code":0,"tenant_access_token":"mock","expire":7200}`)
+		case "/open-apis/im/v1/messages/om_msg/resources/file":
+			close(downloading)
+			<-release
+			w.Header().Set("Content-Type", "text/plain")
+			io.WriteString(w, "old attachment")
+		default:
+			t.Errorf("unexpected request %s", req.URL.Path)
+			http.NotFound(w, req)
+		}
+	}))
+	defer srv.Close()
+	defer unblock()
+	setupIMAuthTestDB(t, &credential.BotConfig{
+		Platform: "feishu", AppID: "app", AppSecret: "secret", BaseURL: srv.URL, Enabled: true,
+	})
+	e := New(Config{})
+	e.ctx, e.cancel = context.WithCancel(context.Background())
+	e.started = true
+	defer e.Stop()
+	agent := &dingTestAgent{in: make(chan *ypb.AIInputEvent, 4)}
+	e.SetAIBackend(agent, nil)
+	msg := &notify.InboundMessage{
+		Platform: notify.PlatformFeishu, ChatID: "chat", SenderID: "user", ChatType: "private",
+		Attachments: []notify.IMAttachment{{MessageID: "om_msg", FileKey: "file"}},
+	}
+	key := imSessionKey(msg)
+	e.touchSession(key, msg)
+	old := e.sessions[key]
+	ctx, cancel := context.WithCancel(e.ctx)
+	old.started, old.stream, old.streamCancel = true, agent, cancel
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.dispatchToAgent(msg, "read this")
+	}()
+	waitDingEvent(t, downloading)
+	if err := credential.DeleteBotConfig("feishu"); err != nil {
+		t.Fatal(err)
+	}
+	restarted := make(chan error, 1)
+	go func() { restarted <- e.RestartPlatform("feishu") }()
+	select {
+	case err := <-restarted:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("platform restart blocked by the old download")
+		unblock()
+		waitDingEvent(t, restarted)
+	}
+	if ctx.Err() == nil {
+		t.Error("old agent stream still active")
+	}
+	// 同一用户在新绑定中可能已经创建了相同 key 的会话。
+	e.touchSession(key, msg)
+	unblock()
+	waitDingEvent(t, done)
+	if len(agent.in) != 0 {
+		t.Fatal("retired session submitted input after download")
 	}
 }
 
