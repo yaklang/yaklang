@@ -73,16 +73,20 @@ func TestFinalLineWrapRespectsBoundAndIndent(t *testing.T) {
 	text, _ = applySimplifyEdits(text, nil, edits)
 	text, _ = applySimplifyEdits(text, nil, collectReadableFinalLineWrapEdits(nil, text))
 	for i, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
-		if len(line) > finalSourceLine {
+		trimmed := strings.TrimSpace(line)
+		if len(line) > finalSourceLine && !(trimmed == longIdent) {
 			t.Fatalf("line %d length %d exceeds %d: %q", i, len(line), finalSourceLine, line)
 		}
 		if lead := len(line) - len(strings.TrimLeft(line, " ")); lead > maxFinalIndent {
 			t.Fatalf("line %d indentation %d exceeds %d", i, lead, maxFinalIndent)
 		}
 	}
-	joined := strings.ReplaceAll(text, "\\\n", "")
+	if strings.Contains(text, "\\\n") {
+		t.Fatalf("unexpected backslash continuation:\n%s", text)
+	}
+	joined := strings.ReplaceAll(text, "\n", "")
 	if !strings.Contains(joined, longIdent) {
-		t.Fatalf("line splice changed identifier:\n%s", text)
+		t.Fatalf("line wrap changed identifier:\n%s", text)
 	}
 }
 

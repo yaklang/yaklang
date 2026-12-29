@@ -29,12 +29,13 @@ var frameViews = [...]frameView{
 	{"u64", "uint64_t", 8},
 	{"i64", "int64_t", 8},
 	{"ptr", "void *", 8},
+	{"v128", "__reify_v128_t", 16},
 }
 
 // Use an element only for a complete, aligned scalar access inside the
 // original frame. Dynamic, partial and unaligned addresses keep byte offsets.
 func (e *ssaEmitter) frameElement(info addressInfo, t *CType) (string, bool) {
-	if info.base != "frame" || info.local != nil || info.isAbsolute || info.index != "" || t == nil || t.Alias != "" || e.frameStorage == "" {
+	if info.base != "frame" || info.local != nil || info.isAbsolute || info.index != "" || t == nil || e.frameStorage == "" || (t.Alias != "" && t.Kind != TypeVec128) {
 		return "", false
 	}
 	offset := e.frameSize + info.disp
@@ -48,6 +49,18 @@ func (e *ssaEmitter) frameElement(info addressInfo, t *CType) (string, bool) {
 		}
 		for i, view := range frameViews {
 			if view.width == width && view.declaration == "void *" {
+				e.frameAccesses[i] = true
+				return fmt.Sprintf("%s.%s[%d]", e.frameStorage, view.field, offset/width), true
+			}
+		}
+		return "", false
+	}
+	if t.Kind == TypeVec128 {
+		if width != 16 || offset%16 != 0 {
+			return "", false
+		}
+		for i, view := range frameViews {
+			if view.width == 16 && view.declaration == "__reify_v128_t" {
 				e.frameAccesses[i] = true
 				return fmt.Sprintf("%s.%s[%d]", e.frameStorage, view.field, offset/width), true
 			}

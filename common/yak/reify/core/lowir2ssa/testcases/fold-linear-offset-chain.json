@@ -1,0 +1,53 @@
+{
+  "name": "fold-linear-offset-chain",
+  "lowir": [
+    "target: unknown/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx,r12,r13,r14,r15 growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "canary: kind=segment register=fs offset=0x28",
+    "function offset_chain @ 0x10",
+    "block b1 @ 0x10",
+    "  0x10  v1:i64 = read_register %rsi [read_register]",
+    "  0x10  v2:i64 = constant 0x8",
+    "  0x10  v3:i64 = sub v1, v2",
+    "  0x10  v4:i64 = constant 0x10",
+    "  0x10  v5:i64 = sub v3, v4",
+    "  0x10  v6:i64 = constant 0x18",
+    "  0x10  v7:i64 = sub v5, v6",
+    "  0x10  v8:i64 = constant 0x0",
+    "  0x10  v9:i64 = and v7, v8",
+    "  0x10  v10:i64 = or v7, v8",
+    "  0x10  v11:i64 = xor v7, v7",
+    "  0x10  v12:i64 = add v10, v11",
+    "  0x10  write_register %rax, v12 [write_register]",
+    "  0x10  return v12"
+  ],
+  "ssair": [
+    "offset_chain \u003ci64\u003e (1) arg1",
+    "type: () -\u003e i64",
+    "entry_0: (\u003cnil condition\u003e)",
+    "\t\u003ci64\u003e t2 = \u003ci64\u003e 8",
+    "\t\u003ci64\u003e t3 = \u003ci64\u003e arg1 sub \u003ci64\u003e 8",
+    "\t\u003ci64\u003e t4 = \u003ci64\u003e 16",
+    "\t\u003ci64\u003e t5 = \u003ci64\u003e 24",
+    "\t\u003ci64\u003e t6 = \u003ci64\u003e arg1 sub \u003ci64\u003e 24",
+    "\t\u003ci64\u003e t7 = \u003ci64\u003e 24",
+    "\t\u003ci64\u003e t8 = \u003ci64\u003e 48",
+    "\t\u003ci64\u003e t9 = \u003ci64\u003e arg1 sub \u003ci64\u003e 48",
+    "\t\u003ci64\u003e t10 = \u003ci64\u003e 0",
+    "\t\u003ci64\u003e t11 = \u003ci64\u003e 0",
+    "\t\u003ci64\u003e t12 = \u003ci64\u003e 0",
+    "\t\u003ci64\u003e t13 = \u003ci64\u003e 48",
+    "\t\u003ci64\u003e t14 = \u003ci64\u003e arg1 sub \u003ci64\u003e 48",
+    "\tret \u003ci64\u003e t14",
+    ""
+  ],
+  "source": [
+    "uint64_t offset_chain(uint64_t arg1) {",
+    "    v14 = arg1 - 0x30;",
+    "    return v14;",
+    "}",
+    "",
+    ""
+  ]
+}

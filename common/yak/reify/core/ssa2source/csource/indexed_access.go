@@ -14,6 +14,7 @@ func (e *ssaEmitter) memoryLvalue(info addressInfo, access *CType) string {
 	if text, ok := e.frameElement(info, access); ok {
 		return text
 	}
+
 	if info.isAbsolute || info.local != nil || (!integerCType(access) && !e.pointerArrayAccess(info, access)) || access.Kind == TypeBool {
 		return e.lvalue(info, access)
 	}

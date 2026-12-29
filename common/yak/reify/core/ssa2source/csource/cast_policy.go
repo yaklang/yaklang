@@ -645,7 +645,7 @@ func (e *ssaEmitter) binOpTextCType(binop *ssa.BinOp, callArgument bool) *CType 
 		// even if a later phi gave their result a pointer type.
 		_, rhsConstant := constInt(right)
 		_, lhsConstant := constInt(left)
-		if e.paramNames[binop.X] == "frame" || e.paramNames[binop.Y] == "frame" {
+		if e.binOpOperandIsFrame(binop.X) || e.binOpOperandIsFrame(binop.Y) {
 			return e.bytePointerType()
 		}
 		if rhsConstant || (lhsConstant && binop.Op == ssa.OpAdd) {
@@ -1318,6 +1318,24 @@ func comparisonResult(text string) bool {
 			if depth == 1 {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+func (e *ssaEmitter) binOpOperandIsFrame(id int64) bool {
+	if e == nil {
+		return false
+	}
+	if e.paramNames[id] == "frame" || e.valueNames[id] == "frame" {
+		return true
+	}
+	if canonical, ok := e.aliasIDs[id]; ok && canonical != 0 && (e.paramNames[canonical] == "frame" || e.valueNames[canonical] == "frame") {
+		return true
+	}
+	if value, ok := e.getValue(id); ok && value != nil {
+		if value.GetName() == "frame" || value.GetName() == "entry_rsp" {
+			return true
 		}
 	}
 	return false

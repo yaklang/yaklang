@@ -32,6 +32,7 @@ func parseRenderedDeclScopes(text, masked string) []renderedDeclScope {
 	depth := 0
 	cur := -1
 	pendingDecl := ""
+	pendingDeclMasked := ""
 	for textOff < len(text) {
 		textEnd := textOff + strings.IndexByte(text[textOff:], '\n')
 		if textEnd < textOff {
@@ -59,21 +60,56 @@ func parseRenderedDeclScopes(text, masked string) []renderedDeclScope {
 			scopes = append(scopes, scope)
 			cur = len(scopes) - 1
 			pendingDecl = ""
+			pendingDeclMasked = ""
 			parseRenderedParams(scopes[cur].decls, lineText)
 		}
 		if cur >= 0 && !headerLine && trimmedMasked != "" && trimmedText != "" {
 			trimmedText = strings.TrimSpace(lineText)
 			if trimmedText != "" && !strings.HasPrefix(trimmedText, "//") && !strings.HasPrefix(trimmedText, "/*") {
 				if pendingDecl == "" {
-					pendingDecl = trimmedText
+					if !looksLikeRenderedDeclStart(trimmedText) {
+						// A packed line can start with a block statement or a
+						// union definition and continue with real declarations
+						// after a top-level semicolon.
+						restText, restMasked := trimmedText, trimmedMasked
+						for {
+							semi := topLevelSemicolonIndex(restMasked)
+							if semi < 0 {
+								break
+							}
+							seg := strings.TrimSpace(restText[:semi+1])
+							if looksLikeRenderedDeclStart(seg) {
+								parseRenderedDeclarations(scopes[cur].decls, seg)
+							}
+							restText = strings.TrimSpace(restText[semi+1:])
+							restMasked = strings.TrimSpace(restMasked[semi+1:])
+						}
+						pendingDecl = ""
+					} else {
+						pendingDecl = trimmedText
+						pendingDeclMasked = trimmedMasked
+					}
 				} else {
 					pendingDecl += " " + trimmedText
+					pendingDeclMasked += " " + trimmedMasked
 				}
-				if strings.Contains(pendingDecl, ";") {
-					parseRenderedDeclarations(scopes[cur].decls, pendingDecl)
+				for pendingDecl != "" {
+					semi := topLevelSemicolonIndex(pendingDeclMasked)
+					if semi < 0 {
+						break
+					}
+					stmt := strings.TrimSpace(pendingDecl[:semi+1])
+					parseRenderedDeclarations(scopes[cur].decls, stmt)
+					pendingDecl = strings.TrimSpace(pendingDecl[semi+1:])
+					pendingDeclMasked = strings.TrimSpace(pendingDeclMasked[semi+1:])
+					if pendingDecl != "" && !looksLikeRenderedDeclStart(pendingDecl) {
+						pendingDecl = ""
+						pendingDeclMasked = ""
+					}
+				}
+				if strings.HasSuffix(trimmedText, "{") || strings.HasPrefix(trimmedText, "}") {
 					pendingDecl = ""
-				} else if strings.HasSuffix(trimmedText, "{") || strings.HasPrefix(trimmedText, "}") {
-					pendingDecl = ""
+					pendingDeclMasked = ""
 				}
 			}
 		}
@@ -83,6 +119,7 @@ func parseRenderedDeclScopes(text, masked string) []renderedDeclScope {
 			scopes[cur].end = textEnd
 			cur = -1
 			pendingDecl = ""
+			pendingDeclMasked = ""
 		}
 		textOff = textEnd
 		maskedOff = maskedEnd
@@ -91,6 +128,77 @@ func parseRenderedDeclScopes(text, masked string) []renderedDeclScope {
 		scopes[cur].end = len(text)
 	}
 	return scopes
+}
+
+func looksLikeRenderedDeclStart(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	end := leadingIdentifierEnd(s)
+	if end <= 0 {
+		return false
+	}
+	word := s[:end]
+	if strings.HasPrefix(word, "__attribute__") {
+		return true
+	}
+	switch word {
+	case "if", "else", "for", "while", "do", "switch", "case", "default", "return", "goto", "break", "continue", "sizeof", "label":
+		return false
+	}
+	rest := strings.TrimSpace(s[end:])
+	if rest == "" {
+		return false
+	}
+	c := rest[0]
+	if isIdentByte(c) && !(c >= '0' && c <= '9') || c == '*' {
+		// Known statement words that can be followed by an identifier are
+		// already excluded above; an identifier followed by an identifier or
+		// pointer declarator is a declaration such as "uint64_t v" or
+		// "int (*fn)(void)".
+		if c != '(' {
+			return true
+		}
+	}
+	if c == '(' {
+		switch word {
+		case "void", "int", "char", "long", "short", "unsigned", "signed", "float", "double", "const", "volatile", "struct", "union":
+			return true
+		}
+	}
+	return false
+}
+
+func topLevelSemicolonIndex(masked string) int {
+	paren, bracket, brace := 0, 0, 0
+	for i := 0; i < len(masked); i++ {
+		switch masked[i] {
+		case '(':
+			paren++
+		case ')':
+			if paren > 0 {
+				paren--
+			}
+		case '[':
+			bracket++
+		case ']':
+			if bracket > 0 {
+				bracket--
+			}
+		case '{':
+			brace++
+		case '}':
+			if brace > 0 {
+				brace--
+			}
+		case ';':
+			if paren == 0 && bracket == 0 && brace == 0 {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 // parseRenderedReturnInfo extracts the return type of a rendered function
@@ -192,9 +300,24 @@ func parseRenderedDeclarations(decls map[string]renderedDeclInfo, line string) {
 	}
 	eachTopLevelCommaPart(rest, func(part string) {
 		if name, itemInfo, ok := parseRenderedDeclPart(base, strings.TrimSpace(part)); ok {
+			if prev, exists := decls[name]; exists && !sameRenderedDeclInfo(prev, itemInfo) {
+				// Reused block-scope temporaries (for example __phi_N) can
+				// have different types at different points in one function.
+				// Keep the name present but ambiguous instead of picking the
+				// last declaration in the function.
+				decls[name] = renderedDeclInfo{}
+				return
+			}
 			decls[name] = itemInfo
 		}
 	})
+}
+
+func sameRenderedDeclInfo(a, b renderedDeclInfo) bool {
+	return a.pointer == b.pointer && a.pointerDepth == b.pointerDepth &&
+		a.voidBase == b.voidBase && a.voidPointer == b.voidPointer &&
+		a.integer == b.integer && a.bits == b.bits && a.signed == b.signed &&
+		a.v128 == b.v128 && a.floatBits == b.floatBits && a.typeTag == b.typeTag
 }
 
 func consumeRenderedTypePrefix(s string) (renderedDeclInfo, string, bool) {
@@ -245,6 +368,58 @@ func consumeRenderedBaseType(s string) (renderedDeclInfo, string, bool) {
 	}
 	if first == "" {
 		return base, "", false
+	}
+	if first == "unsigned" || first == "signed" || first == "long" || first == "short" {
+		words := []string{first}
+		rest := afterFirst
+		for len(words) < 4 {
+			next, after := splitCField(rest)
+			if next == "" {
+				break
+			}
+			keep := false
+			switch words[0] {
+			case "unsigned", "signed":
+				switch words[len(words)-1] {
+				case "unsigned", "signed":
+					keep = next == "char" || next == "short" || next == "int" || next == "long"
+				case "short", "long":
+					if next == "long" && words[len(words)-1] == "long" && len(words) == 2 {
+						keep = true
+					} else {
+						keep = next == "int"
+					}
+				case "char":
+					keep = false
+				}
+			case "long":
+				keep = next == "long" || next == "int"
+			case "short":
+				keep = next == "int"
+			}
+			if !keep {
+				break
+			}
+			words = append(words, next)
+			rest = after
+		}
+		tag := strings.Join(words, " ")
+		info, ok := renderedBaseScalar(tag)
+		if !ok {
+			// Normalize "unsigned long int", "long int", "short int" and
+			// "unsigned short int" to their canonical keyword forms.
+			for len(words) > 1 && words[len(words)-1] == "int" {
+				words = words[:len(words)-1]
+			}
+			tag = strings.Join(words, " ")
+			info, ok = renderedBaseScalar(tag)
+		}
+		if !ok {
+			return base, "", false
+		}
+		base = info
+		base.typeTag = tag
+		return base, rest, true
 	}
 	scalar, ok := renderedBaseScalar(first)
 	if !ok {
@@ -298,7 +473,27 @@ func renderedBaseScalar(tok string) (renderedDeclInfo, bool) {
 		return renderedDeclInfo{voidBase: true}, true
 	case "char":
 		return renderedDeclInfo{integer: true, bits: 8}, true
-	case "uintptr_t", "intptr_t", "size_t":
+	case "wchar_t":
+		return renderedDeclInfo{integer: true, bits: 32, signed: true}, true
+	case "int":
+		return renderedDeclInfo{integer: true, bits: 32, signed: true}, true
+	case "short", "short int":
+		return renderedDeclInfo{integer: true, bits: 16, signed: true}, true
+	case "unsigned":
+		return renderedDeclInfo{integer: true, bits: 32}, true
+	case "unsigned int":
+		return renderedDeclInfo{integer: true, bits: 32}, true
+	case "signed":
+		return renderedDeclInfo{integer: true, bits: 32, signed: true}, true
+	case "signed int":
+		return renderedDeclInfo{integer: true, bits: 32, signed: true}, true
+	case "unsigned char":
+		return renderedDeclInfo{integer: true, bits: 8}, true
+	case "signed char":
+		return renderedDeclInfo{integer: true, bits: 8, signed: true}, true
+	case "unsigned short":
+		return renderedDeclInfo{integer: true, bits: 16}, true
+	case "uintptr_t", "intptr_t", "size_t", "ssize_t", "ptrdiff_t", "intmax_t", "uintmax_t":
 		return renderedDeclInfo{integer: true, bits: 64}, true
 	case "__reify_alias_ptr":
 		return renderedDeclInfo{voidPointer: true}, true
@@ -306,12 +501,84 @@ func renderedBaseScalar(tok string) (renderedDeclInfo, bool) {
 		return renderedDeclInfo{typeTag: "FILE"}, true
 	case "bool", "_Bool":
 		return renderedDeclInfo{integer: true, bits: 8}, true
-	case "long":
+	case "long", "long int":
 		return renderedDeclInfo{integer: true, bits: 64, signed: true}, true
-	case "unsigned long":
+	case "unsigned long", "unsigned long int":
+		return renderedDeclInfo{integer: true, bits: 64}, true
+	case "long long", "long long int":
+		return renderedDeclInfo{integer: true, bits: 64, signed: true}, true
+	case "unsigned long long", "unsigned long long int":
 		return renderedDeclInfo{integer: true, bits: 64}, true
 	}
 	return renderedDeclInfo{}, false
+}
+
+// parseRenderedParamInfo parses one function prototype parameter. Prototypes
+// in generated headers often omit parameter names, so abstract declarators such
+// as "const char *" and "char **" must still produce a typed parameter.
+func parseRenderedParamInfo(part string) (renderedDeclInfo, bool) {
+	part = strings.TrimSpace(part)
+	if part == "" || part == "..." {
+		return renderedDeclInfo{}, false
+	}
+	base, rest, ok := consumeRenderedBaseType(part)
+	if !ok {
+		return renderedDeclInfo{}, false
+	}
+	if name, info, ok := parseRenderedDeclPart(base, rest); ok && name != "" {
+		return info, true
+	}
+	info := base
+	r := strings.TrimSpace(rest)
+	for {
+		changed := false
+		for _, q := range []string{"const ", "volatile ", "restrict ", "const", "volatile", "restrict"} {
+			if r == q {
+				r = ""
+				changed = true
+				break
+			}
+			if strings.HasPrefix(r, q) && (len(r) == len(q) || r[len(q)] == ' ') {
+				r = strings.TrimSpace(r[len(q):])
+				changed = true
+				break
+			}
+		}
+		if changed {
+			continue
+		}
+		if strings.HasPrefix(r, "*") {
+			info.pointer = true
+			info.pointerDepth++
+			info.integer = false
+			info.bits = 0
+			r = strings.TrimSpace(r[1:])
+			continue
+		}
+		if strings.HasPrefix(r, "(") || strings.HasPrefix(r, "[") {
+			// Function-pointer and array declarators without a parameter name.
+			info.pointer = true
+			if info.pointerDepth == 0 {
+				info.pointerDepth = 1
+			}
+			info.integer = false
+			info.bits = 0
+			r = ""
+			break
+		}
+		break
+	}
+	if r != "" {
+		return renderedDeclInfo{}, false
+	}
+	if info.pointer {
+		info.integer = false
+		info.bits = 0
+		info.voidPointer = info.pointerDepth == 1 && info.voidBase
+	} else if info.voidBase {
+		return renderedDeclInfo{}, false
+	}
+	return info, true
 }
 
 func parseRenderedDeclPart(base renderedDeclInfo, part string) (string, renderedDeclInfo, bool) {

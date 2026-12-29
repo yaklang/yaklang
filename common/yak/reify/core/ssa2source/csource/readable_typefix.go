@@ -2283,11 +2283,7 @@ func parseRenderedFunctionParamSignatures(text, masked string) map[string]readab
 				sig.variadic = true
 				continue
 			}
-			base, rest, ok := consumeRenderedBaseType(part)
-			if !ok {
-				continue
-			}
-			if _, info, ok := parseRenderedDeclPart(base, rest); ok {
+			if info, ok := parseRenderedParamInfo(part); ok {
 				sig.params = append(sig.params, info)
 			}
 		}
@@ -2615,7 +2611,7 @@ func collectReadableCallArgumentEdits(e *ssaEmitter, text string) []textEdit {
 						repl = macro + "(" + arg + ")"
 					}
 				case info.v128 && e.p.bits == 64:
-					if strings.HasPrefix(arg, "__reify_v128_") || readableSimpleIdentIsV128(scopes, argStart, arg) {
+					if strings.HasPrefix(arg, "__reify_v128_") || readableSimpleIdentIsV128(scopes, argStart, arg) || readableFrameV128Ref(e, arg) {
 						continue
 					}
 					base := arg
@@ -2837,6 +2833,11 @@ func collectReadableFpBitOperandEdits(e *ssaEmitter, text string) []textEdit {
 				prev := readablePrevSignificant(masked, i, startOff)
 				if prev < 0 || !readablePrevOperandEnd(masked, prev, startOff) {
 					continue
+				}
+				if masked[prev] == ')' {
+					if open := matchingParenBackward(masked, prev); open >= 0 && isLineCastTypeContent(strings.TrimSpace(masked[open+1:prev])) {
+						continue
+					}
 				}
 			}
 			if lstart, lend, bits := readableFloatOperandLeft(e, text, masked, scope, returns, i, startOff); bits > 0 {

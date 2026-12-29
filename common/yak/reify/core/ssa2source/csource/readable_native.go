@@ -17,7 +17,22 @@ func collectReadableNativeMacroEdits(_ *ssaEmitter, text string) []textEdit {
 	return []textEdit{{start: 0, end: len(text), text: lowered}}
 }
 
+func collectReadableEarlyNativeMacroEdits(_ *ssaEmitter, text string) []textEdit {
+	if !strings.Contains(text, "__reify_") {
+		return nil
+	}
+	lowered := expandReadableNativeMacrosFiltered(text, 0, true)
+	if lowered == text {
+		return nil
+	}
+	return []textEdit{{start: 0, end: len(text), text: lowered}}
+}
+
 func expandReadableNativeMacros(text string, depth int) string {
+	return expandReadableNativeMacrosFiltered(text, depth, false)
+}
+
+func expandReadableNativeMacrosFiltered(text string, depth int, skipV128 bool) string {
 	if depth > 48 || !strings.Contains(text, "__reify_") {
 		return text
 	}
@@ -85,21 +100,24 @@ func expandReadableNativeMacros(text string, depth int) string {
 					if args, ok := splitReadableNativeArgs(text[j+1 : close]); ok {
 						expanded := make([]string, len(args))
 						for k, arg := range args {
-							expanded[k] = expandReadableNativeMacros(arg, depth+1)
+							expanded[k] = expandReadableNativeMacrosFiltered(arg, depth+1, skipV128)
 						}
-						if rendered, ok := renderReadableNativeMacro(name, expanded); ok {
-							b.WriteString(rendered)
-						} else {
-							b.WriteString(name)
-							b.WriteByte('(')
-							for k, arg := range expanded {
-								if k > 0 {
-									b.WriteString(", ")
-								}
-								b.WriteString(arg)
+						if !(skipV128 && strings.HasPrefix(name, "__reify_v128_")) {
+							if rendered, ok := renderReadableNativeMacro(name, expanded); ok {
+								b.WriteString(rendered)
+								i = close + 1
+								continue
 							}
-							b.WriteByte(')')
 						}
+						b.WriteString(name)
+						b.WriteByte('(')
+						for k, arg := range expanded {
+							if k > 0 {
+								b.WriteString(", ")
+							}
+							b.WriteString(arg)
+						}
+						b.WriteByte(')')
 						i = close + 1
 						continue
 					}
@@ -210,15 +228,15 @@ func nativeIntegerWidth(name, prefix string) (string, bool) {
 
 func renderReadableNativeMacro(name string, args []string) (string, bool) {
 	if structTag, ok := strings.CutPrefix(name, "__reify_ptr_struct_"); ok && len(args) == 1 && isCIdentifier(structTag) {
-		return "((struct " + structTag + " *)(uintptr_t)(" + args[0] + "))", true
+		return "((struct " + structTag + " *)(" + args[0] + "))", true
 	}
 	if bits, ok := nativeIntegerWidth(name, "__reify_load_"); ok && len(args) == 1 {
 		t := "uint" + bits + "_t"
-		return "(*((const " + t + " *)(uintptr_t)(" + args[0] + ")))", true
+		return "(*(const " + t + " *)(" + args[0] + "))", true
 	}
 	if bits, ok := nativeIntegerWidth(name, "__reify_store_"); ok && len(args) == 2 {
 		t := "uint" + bits + "_t"
-		return "((*(((" + t + " *)(uintptr_t)(" + args[0] + ")))) = ((" + t + ")(uintptr_t)(" + args[1] + ")))", true
+		return "((*(" + t + " *)(" + args[0] + ")) = " + renderNativeIntegerCast(t, args[1]) + ")", true
 	}
 	if strings.HasPrefix(name, "__reify_load_") && strings.HasSuffix(name, "_at") && len(args) == 2 {
 		width, ok := nativeIntegerWidth(strings.TrimSuffix(name, "_at"), "__reify_load_")
@@ -226,7 +244,7 @@ func renderReadableNativeMacro(name string, args []string) (string, bool) {
 			return "", false
 		}
 		t := "uint" + width + "_t"
-		return "(((const " + t + " *)(uintptr_t)(" + args[0] + "))[(uintptr_t)(" + args[1] + ")])", true
+		return "(((const " + t + " *)(" + args[0] + "))[" + args[1] + "])", true
 	}
 	if strings.HasPrefix(name, "__reify_store_") && strings.HasSuffix(name, "_at") && len(args) == 3 {
 		width, ok := nativeIntegerWidth(strings.TrimSuffix(name, "_at"), "__reify_store_")
@@ -234,24 +252,24 @@ func renderReadableNativeMacro(name string, args []string) (string, bool) {
 			return "", false
 		}
 		t := "uint" + width + "_t"
-		return "(((((" + t + " *)(uintptr_t)(" + args[0] + "))[(uintptr_t)(" + args[1] + ")]) = ((" + t + ")(uintptr_t)(" + args[2] + "))))", true
+		return "(((((" + t + " *)(" + args[0] + "))[" + args[1] + "]) = " + renderNativeIntegerCast(t, args[2]) + "))", true
 	}
 	switch name {
 	case "__reify_ptr":
 		if len(args) == 1 {
-			return "((void *)(uintptr_t)(" + args[0] + "))", true
+			return "((void *)(" + args[0] + "))", true
 		}
 	case "__reify_char_ptr":
 		if len(args) == 1 {
-			return "((char *)(uintptr_t)(" + args[0] + "))", true
+			return "((char *)(" + args[0] + "))", true
 		}
 	case "__reify_byte_ptr":
 		if len(args) == 1 {
-			return "((uint8_t *)(uintptr_t)(" + args[0] + "))", true
+			return "((uint8_t *)(" + args[0] + "))", true
 		}
 	case "__reify_ptr_bits":
 		if len(args) == 1 {
-			return "((uint64_t)(uintptr_t)(" + args[0] + "))", true
+			return "((uint64_t)(" + args[0] + "))", true
 		}
 	case "__reify_ptr_bits32":
 		if len(args) == 1 {
@@ -259,19 +277,19 @@ func renderReadableNativeMacro(name string, args []string) (string, bool) {
 		}
 	case "__reify_ptr_load":
 		if len(args) == 1 {
-			return "(*((void **)(uintptr_t)(" + args[0] + ")))", true
+			return "(*((void **)(" + args[0] + ")))", true
 		}
 	case "__reify_ptr_store":
 		if len(args) == 2 {
-			return "((*((void **)(uintptr_t)(" + args[0] + "))) = ((void *)(uintptr_t)(" + args[1] + ")))", true
+			return "((*((void **)(" + args[0] + "))) = ((void *)(" + args[1] + ")))", true
 		}
 	case "__reify_ptr_load_at":
 		if len(args) == 2 {
-			return "(((void **)(uintptr_t)(" + args[0] + "))[(uintptr_t)(" + args[1] + ")])", true
+			return "(((void **)(" + args[0] + "))[" + args[1] + "])", true
 		}
 	case "__reify_ptr_store_at":
 		if len(args) == 3 {
-			return "((((void **)(uintptr_t)(" + args[0] + "))[(uintptr_t)(" + args[1] + ")]) = ((void *)(uintptr_t)(" + args[2] + ")))", true
+			return "((((void **)(" + args[0] + "))[" + args[1] + "]) = ((void *)(" + args[2] + ")))", true
 		}
 	case "__reify_v128_zero":
 		if len(args) == 0 {
@@ -279,12 +297,55 @@ func renderReadableNativeMacro(name string, args []string) (string, bool) {
 		}
 	case "__reify_v128_load":
 		if len(args) == 1 {
-			return "(*((__reify_v128_t *)(uintptr_t)(" + args[0] + ")))", true
+			return "(*(__reify_v128_t *)(" + args[0] + "))", true
 		}
 	case "__reify_v128_store":
 		if len(args) == 2 {
-			return "((*((__reify_v128_t *)(uintptr_t)(" + args[0] + "))) = (" + args[1] + "))", true
+			return "((*(__reify_v128_t *)(" + args[0] + ")) = (" + args[1] + "))", true
 		}
 	}
 	return "", false
+}
+
+func renderNativeIntegerCast(t, arg string) string {
+	if isNativeIntegerLiteral(arg) {
+		return arg
+	}
+	return "((" + t + ")(" + arg + "))"
+}
+
+func isNativeIntegerLiteral(arg string) bool {
+	s := strings.TrimSpace(arg)
+	if s == "" {
+		return false
+	}
+	if s[0] == '-' || s[0] == '+' {
+		s = s[1:]
+	}
+	if strings.HasPrefix(s, "0x") || strings.HasPrefix(s, "0X") {
+		s = s[2:]
+		if s == "" {
+			return false
+		}
+		for i := 0; i < len(s); i++ {
+			c := s[i]
+			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+				if c == 'U' || c == 'u' || c == 'L' || c == 'l' {
+					continue
+				}
+				return false
+			}
+		}
+		return true
+	}
+	if s == "0" {
+		return true
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || c == 'U' || c == 'u' || c == 'L' || c == 'l') {
+			return false
+		}
+	}
+	return true
 }

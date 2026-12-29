@@ -55,6 +55,9 @@ func collectReadableCastEdits(e *ssaEmitter, text string) []textEdit {
 				continue
 			}
 			if ident, ok := simpleParenthesizedIdent(inner); ok {
+				if strings.HasPrefix(ident, "__phi_") {
+					continue
+				}
 				if info, found := lookupRenderedDecl(declScopes, i, ident, e.declNameTypes); found && info.v128 {
 					edits = append(edits, textEdit{start: i, end: end, text: ident})
 					lastEnd = end
@@ -63,6 +66,11 @@ func collectReadableCastEdits(e *ssaEmitter, text string) []textEdit {
 			}
 			expr := strings.TrimSpace(stripOuterTextParens(strings.TrimSpace(operand)))
 			if expr == "" {
+				continue
+			}
+			if readableFrameV128Ref(e, expr) {
+				edits = append(edits, textEdit{start: i, end: end, text: expr})
+				lastEnd = end
 				continue
 			}
 			var repl string
@@ -92,7 +100,7 @@ func collectReadableCastEdits(e *ssaEmitter, text string) []textEdit {
 			}
 		}
 		if repl == "" {
-			if ident, ok := simpleParenthesizedIdent(inner); ok {
+			if ident, ok := simpleParenthesizedIdent(inner); ok && !strings.HasPrefix(ident, "__phi_") {
 				info, found := lookupRenderedDecl(declScopes, i, ident, e.declNameTypes)
 				switch {
 				case found && info.v128 && (cast == "uint64_t" || cast == "int64_t" || cast == "uintptr_t" || cast == "intptr_t"):
@@ -244,6 +252,30 @@ func isV128ValueHelper(operand string) bool {
 		"__reify_v128_movmskb", "__reify_v128_pextr_u8", "__reify_v128_pextr_u16",
 		"__reify_v128_pextr_u32", "__reify_v128_pextr_u64":
 		return false
+	}
+	return true
+}
+
+func readableFrameV128Ref(e *ssaEmitter, expr string) bool {
+	s := strings.TrimSpace(expr)
+	for strings.HasPrefix(s, "(") && matchingParen(s, 0) == len(s)-1 {
+		s = strings.TrimSpace(s[1 : len(s)-1])
+	}
+	prefix := "frame_data.v128["
+	if e != nil && e.frameStorage != "" {
+		prefix = e.frameStorage + ".v128["
+	}
+	if !strings.HasPrefix(s, prefix) || !strings.HasSuffix(s, "]") {
+		return false
+	}
+	inner := s[len(prefix) : len(s)-1]
+	if inner == "" {
+		return false
+	}
+	for i := 0; i < len(inner); i++ {
+		if inner[i] < '0' || inner[i] > '9' {
+			return false
+		}
 	}
 	return true
 }
@@ -422,4 +454,125 @@ func renderedDeclByName(scopes []renderedDeclScope, pos int, name string, fallba
 		}, true
 	}
 	return renderedDeclInfo{}, false
+}
+
+// collectReadableFloatPointerCastEdits keeps pointer casts of floating values
+// legal: C forbids converting a double directly to a pointer, while the
+// integer bridge preserves the bit pattern.
+func collectReadableFloatPointerCastEdits(e *ssaEmitter, text string) []textEdit {
+	if e == nil || !e.readableC || e.p == nil || e.isBigEndian() {
+		return nil
+	}
+	spans, masked := e.readableTextInfo(text)
+	if len(spans) == 0 {
+		return nil
+	}
+	declScopes := e.readableDeclScopes(text, masked)
+	returns := e.readableFunctionReturns(text, masked)
+	var edits []textEdit
+	lastEnd := 0
+	for i := 0; i < len(masked); i++ {
+		if masked[i] != '(' || i < lastEnd {
+			continue
+		}
+		close := simpleCastClose(masked, i, len(masked))
+		if close <= i {
+			continue
+		}
+		cast := compactCastTypeToken(masked[i+1 : close])
+		pointerCast := strings.HasSuffix(cast, "*") && looksCastTypeText(masked[i+1:close])
+		floatIntegerCast := cast == "uintptr_t" && e.p.pointerSize == 8
+		if !pointerCast && !floatIntegerCast {
+			continue
+		}
+		q := close + 1
+		for q < len(masked) && (masked[q] == ' ' || masked[q] == '\t' || masked[q] == '\n' || masked[q] == '\r') {
+			q++
+		}
+		if q >= len(masked) || masked[q] == '(' && strings.HasPrefix(strings.TrimSpace(masked[q+1:]), "uintptr_t)") {
+			continue
+		}
+		end, inner := parseReadableCastOperand(masked, q)
+		if end <= q {
+			continue
+		}
+		expr := strings.TrimSpace(inner)
+		for strings.HasPrefix(expr, "(") && matchingParen(expr, 0) == len(expr)-1 {
+			expr = strings.TrimSpace(expr[1 : len(expr)-1])
+		}
+		if !readableFloatExpression(e, declScopes, returns, i, expr) {
+			continue
+		}
+		if floatIntegerCast {
+			edits = append(edits, textEdit{start: i, end: close + 1, text: "(uint64_t)"})
+			lastEnd = close + 1
+			continue
+		}
+		bridge := "(uintptr_t)"
+		if e.p.pointerSize == 8 {
+			bridge = "(uint64_t)"
+		}
+		edits = append(edits, textEdit{start: close + 1, end: close + 1, text: bridge})
+		lastEnd = close + 1
+	}
+	return edits
+}
+
+func readableFloatExpression(e *ssaEmitter, scopes []renderedDeclScope, returns map[string]renderedDeclInfo, pos int, expr string) bool {
+	expr = strings.TrimSpace(expr)
+	if expr == "" {
+		return false
+	}
+	if strings.HasPrefix(expr, "-") || strings.HasPrefix(expr, "+") {
+		expr = strings.TrimSpace(expr[1:])
+	}
+	if isSimpleOperandToken(expr) {
+		if strings.ContainsAny(expr, ".eE") && (expr[0] >= '0' && expr[0] <= '9' || expr[0] == '.') {
+			return true
+		}
+		if info, found := lookupRenderedDecl(scopes, pos, expr, e.declNameTypes); found && (info.floatBits > 0 || info.typeTag == "float" || info.typeTag == "double") {
+			return true
+		}
+		return false
+	}
+	if lower := strings.ToLower(expr); strings.HasPrefix(lower, "(double)") || strings.HasPrefix(lower, "(float)") {
+		return true
+	}
+	// Function call expression; look up its rendered return type.
+	i := 0
+	for i < len(expr) && isIdentByte(expr[i]) {
+		i++
+	}
+	if i > 0 {
+		name := expr[:i]
+		j := i
+		for j < len(expr) && (expr[j] == ' ' || expr[j] == '\t') {
+			j++
+		}
+		if j < len(expr) && expr[j] == '(' && matchingParen(expr, j) == len(expr)-1 {
+			if e != nil && e.readableFloatFunctions[name] {
+				return true
+			}
+			if info, ok := returns[name]; ok && (info.floatBits > 0 || info.typeTag == "float" || info.typeTag == "double") {
+				return true
+			}
+			if e != nil && e.model != nil {
+				if fn := e.model.Externs[name]; fn != nil && fn.Return != nil && fn.Return.Kind == TypeFloat {
+					return true
+				}
+				if fn := e.model.Functions[name]; fn != nil && fn.Return != nil && fn.Return.Kind == TypeFloat {
+					return true
+				}
+			}
+			if e != nil {
+				if fn := e.modelExtern(name); fn != nil && fn.Return != nil && fn.Return.Kind == TypeFloat {
+					return true
+				}
+				if fn := e.modelFunction(name); fn != nil && fn.Return != nil && fn.Return.Kind == TypeFloat {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }

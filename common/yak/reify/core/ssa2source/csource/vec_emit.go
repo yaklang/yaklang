@@ -514,6 +514,14 @@ func (e *ssaEmitter) emitVecCall(rawName string, args []string, argVals []ssa.Va
 			if len(argVals) > 0 {
 				v = argVals[0]
 			}
+			if e.readableC && v != nil && e.p != nil && e.p.bits == 64 && !e.isBigEndian() {
+				info := e.analyze(v, 0)
+				if info.base == "frame" && info.local == nil && !info.isAbsolute && info.index == "" {
+					if ref, ok := e.frameElement(info, cTypeVec128); ok {
+						return ref, true
+					}
+				}
+			}
 			return fmt.Sprintf("__reify_v128_load(%s)", wrapMacroArg(e.vecAddrExpr(v, args[0]))), true
 		}
 	case "__reify_v128_store":
@@ -521,6 +529,14 @@ func (e *ssaEmitter) emitVecCall(rawName string, args []string, argVals []ssa.Va
 			var v ssa.Value
 			if len(argVals) > 0 {
 				v = argVals[0]
+			}
+			if e.readableC && v != nil && e.p != nil && e.p.bits == 64 && !e.isBigEndian() {
+				info := e.analyze(v, 0)
+				if info.base == "frame" && info.local == nil && !info.isAbsolute && info.index == "" {
+					if ref, ok := e.frameElement(info, cTypeVec128); ok {
+						return "(" + ref + " = " + vecArg(1) + ")", true
+					}
+				}
 			}
 			return fmt.Sprintf("__reify_v128_store(%s, %s)", wrapMacroArg(e.vecAddrExpr(v, args[0])), vecArg(1)), true
 		}
