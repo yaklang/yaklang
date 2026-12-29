@@ -236,8 +236,15 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 			{rounds: 12, collectors: []readableEditCollector{collectReadableBranchCleanupEdits}},
 			{rounds: 2, collectors: []readableEditCollector{collectReadableDeadCodeEdits}},
 			{rounds: 2, collectors: []readableEditCollector{collectReadableFallthroughGotoEdits}},
+			{rounds: 2, collectors: []readableEditCollector{collectReadableUnusedLabelEdits}},
+			{rounds: 2, collectors: []readableEditCollector{collectReadableDeadCodeEdits}},
+			{rounds: 1, collectors: []readableEditCollector{collectReadableFallthroughGotoEdits}},
+			{rounds: 1, collectors: []readableEditCollector{collectReadableUnusedLabelEdits}},
 			{rounds: 1, collectors: []readableEditCollector{collectReadableNativeMacroEdits}},
 			{rounds: 1, collectors: []readableEditCollector{collectReadableLineWrapEdits}},
+			{rounds: 2, collectors: []readableEditCollector{collectReadableDeadCodeEdits}},
+			{rounds: 1, collectors: []readableEditCollector{collectReadableFallthroughGotoEdits}},
+			{rounds: 1, collectors: []readableEditCollector{collectReadableUnusedLabelEdits}},
 		}
 		bodyText = e.runReadableEditGroups(bodyText, groups)
 	}
