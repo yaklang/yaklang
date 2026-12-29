@@ -23,9 +23,75 @@ func usesManualTaskReview(policy aicommon.AgreePolicyType) bool {
 	}
 }
 
+func (s *Session) manualTaskReview() bool {
+	return usesManualTaskReview(s.GetAgreePolicy())
+}
+
+// Change the owner of unsettled reviews without deciding any task. Read the
+// latest policy under the scheduler lock so concurrent updates cannot replay
+// an older value after a newer one.
+func (s *Session) syncTaskReviewPolicy() {
+	c := s.controller
+	c.mu.Lock()
+	manual := s.manualTaskReview()
+	if !c.automatic || c.closed || c.manualReview == manual {
+		c.mu.Unlock()
+		return
+	}
+	var pending []Attempt
+	for _, a := range c.state.Attempts {
+		if a.State == AwaitingReview {
+			pending = append(pending, a)
+		}
+	}
+	c.manualReview = manual
+	if len(pending) == 0 {
+		c.mu.Unlock()
+		return
+	}
+	if !manual {
+		for _, a := range pending {
+			key := fmt.Sprintf("%s:%d", a.Task.ID, a.ID)
+			if job := c.reviewJobs[key]; job != nil {
+				job.cancel()
+				delete(c.reviewJobs, key)
+			}
+		}
+	}
+	c.syncReviewMessagesLocked()
+	// Even an already delivered settlement must wake waitMessages: the
+	// coordinator can now review the existing result without a new worker.
+	c.notifyLocked()
+	c.mu.Unlock()
+	c.publish()
+	if manual {
+		for _, a := range pending {
+			c.beginTaskReview(a)
+		}
+	}
+}
+
+func (c *Controller) syncReviewMessagesLocked() bool {
+	changed := false
+	for i := range c.state.Inbox {
+		m := &c.state.Inbox[i]
+		if m.Type != "task_settled" || m.NeedsDecision == !c.manualReview {
+			continue
+		}
+		if a := c.state.Attempts[m.TaskID]; a.ID == m.AttemptID && a.State == AwaitingReview {
+			m.NeedsDecision = !c.manualReview
+			changed = true
+		}
+	}
+	return changed
+}
+
 // Only the existing selector DTO is reused from the compatibility catalog.
 // No legacy coordinator, task execution or replanning runtime is instantiated.
 func (s *Session) ReviewExecutionTask(ctx context.Context, a Attempt) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	ep := s.Epm.CreateEndpointWithEventType(schema.EVENT_TYPE_TASK_REVIEW_REQUIRE)
 	ep.SetDefaultSuggestionContinue()
 	s.mu.Lock()
@@ -41,12 +107,16 @@ func (s *Session) ReviewExecutionTask(ctx context.Context, a Attempt) error {
 		return fmt.Errorf("persist task review checkpoint: %w", err)
 	}
 	s.EmitInteractiveJSON(ep.GetId(), schema.EVENT_TYPE_TASK_REVIEW_REQUIRE, "review-require", payload)
-	s.DoWaitAgreeWithPolicy(ctx, aicommon.AgreePolicyManual, ep)
-	params := ep.GetParams()
-	s.ReleaseInteractiveEvent(ep.GetId(), params)
+	if ctx.Err() == nil {
+		s.DoWaitAgreeWithPolicy(ctx, aicommon.AgreePolicyManual, ep)
+	}
 	if err := ctx.Err(); err != nil {
+		// The endpoint's default suggestion is not a user decision.
+		s.ReleaseInteractiveEvent(ep.GetId(), nil)
 		return err
 	}
+	params := ep.GetParams()
+	s.ReleaseInteractiveEvent(ep.GetId(), params)
 	if params == nil {
 		return fmt.Errorf("task review returned no decision")
 	}
@@ -57,13 +127,13 @@ func (s *Session) ReviewExecutionTask(ctx context.Context, a Attempt) error {
 		reason = params.GetString("reason")
 	}
 	if suggestion == "continue" {
-		return s.controller.applyReview(a.Task.ID, a.ID, "accept", "用户通过当前任务审核。", true)
+		return s.controller.applyReview(ctx, a.Task.ID, a.ID, "accept", "用户通过当前任务审核。", true)
 	}
 	if suggestion == "cancel" || suggestion == "end" || suggestion == "close" {
 		if reason == "" {
 			reason = "用户明确停止此任务。"
 		}
-		if err := s.controller.applyReview(a.Task.ID, a.ID, "cancel", reason, true); err != nil {
+		if err := s.controller.applyReview(ctx, a.Task.ID, a.ID, "cancel", reason, true); err != nil {
 			return err
 		}
 		return s.controller.CancelTasks([]string{a.Task.ID}, reason)
@@ -74,7 +144,7 @@ func (s *Session) ReviewExecutionTask(ctx context.Context, a Attempt) error {
 	if reason == "" {
 		reason = "用户要求进一步核对当前任务（" + suggestion + "），未提供额外原因。"
 	}
-	if err := s.controller.applyReview(a.Task.ID, a.ID, "reject", reason, true); err != nil {
+	if err := s.controller.applyReview(ctx, a.Task.ID, a.ID, "reject", reason, true); err != nil {
 		return err
 	}
 	if patch, exists := params["tasks_patch"]; exists {

@@ -71,8 +71,8 @@ func (c *Controller) modifyExecutingPlan(ctx context.Context, params map[string]
 			cancels = append(cancels, cancel)
 		}
 		if a, ok := c.state.Attempts[id]; ok {
-			if cancel := c.reviewJobs[fmt.Sprintf("%s:%d", id, a.ID)]; cancel != nil {
-				cancels = append(cancels, cancel)
+			if job := c.reviewJobs[fmt.Sprintf("%s:%d", id, a.ID)]; job != nil {
+				cancels = append(cancels, job.cancel)
 			}
 		}
 	}

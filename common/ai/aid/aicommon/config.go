@@ -314,6 +314,7 @@ type Config struct {
 	// require_user and review config
 	AllowRequireForUserInteract bool
 	AgreePolicy                 AgreePolicyType
+	agreePolicyChangeHandler    func()
 	AiAgreeRiskControl          RiskControl
 	AgreeInterval               time.Duration
 	AgreeAIScoreLow             float64 // 0 ~ low ~ mid ~ 1 ; default 0.4
@@ -2248,6 +2249,14 @@ func (c *Config) GetAgreePolicy() AgreePolicyType {
 	return c.AgreePolicy
 }
 
+// SetAgreePolicyChangeHandler binds a runtime-local listener. Child configs
+// inherit the policy value, but own their own pending reviews.
+func (c *Config) SetAgreePolicyChangeHandler(handler func()) {
+	c.m.Lock()
+	c.agreePolicyChangeHandler = handler
+	c.m.Unlock()
+}
+
 // WithAgreePolicy 设置操作审批策略（导出名为 aiagent.agreePolicy）
 // 参数:
 //   - p: 审批策略，如自动、AI、手动等
@@ -2267,8 +2276,13 @@ func WithAgreePolicy(p AgreePolicyType) ConfigOption {
 			c.m = &sync.Mutex{}
 		}
 		c.m.Lock()
+		changed := c.AgreePolicy != p
 		c.AgreePolicy = p
+		handler := c.agreePolicyChangeHandler
 		c.m.Unlock()
+		if changed && handler != nil {
+			handler()
+		}
 		return nil
 	}
 }
@@ -2286,12 +2300,7 @@ func WithAgreePolicy(p AgreePolicyType) ConfigOption {
 // println(opt)
 // ```
 func WithAIAgree() ConfigOption {
-	return func(c *Config) error {
-		c.m.Lock()
-		defer c.m.Unlock()
-		c.AgreePolicy = AgreePolicyAI
-		return nil
-	}
+	return WithAgreePolicy(AgreePolicyAI)
 }
 
 // WithAgreeManual 设置由人工手动审批操作（导出名为 aiagent.agreeManual）
@@ -2307,12 +2316,7 @@ func WithAIAgree() ConfigOption {
 // println(opt)
 // ```
 func WithAgreeManual() ConfigOption {
-	return func(c *Config) error {
-		c.m.Lock()
-		defer c.m.Unlock()
-		c.AgreePolicy = AgreePolicyManual
-		return nil
-	}
+	return WithAgreePolicy(AgreePolicyManual)
 }
 
 // WithAgreeAuto 设置自动审批通过所有操作（导出名为 aiagent.agreeAuto）
@@ -2328,12 +2332,7 @@ func WithAgreeManual() ConfigOption {
 // println(opt)
 // ```
 func WithAgreeAuto() ConfigOption {
-	return func(c *Config) error {
-		c.m.Lock()
-		defer c.m.Unlock()
-		c.AgreePolicy = AgreePolicyAuto
-		return nil
-	}
+	return WithAgreePolicy(AgreePolicyAuto)
 }
 
 func WithAiAgreeRiskControl(rc RiskControl) ConfigOption {
@@ -4668,7 +4667,7 @@ func convertConfigToOptions(i *Config, inheritHotPatch bool) []ConfigOption {
 	}
 
 	// Agree policy mapping
-	opts = append(opts, WithAgreePolicy(i.AgreePolicy))
+	opts = append(opts, WithAgreePolicy(i.GetAgreePolicy()))
 	if i.AiAgreeRiskControl != nil {
 		opts = append(opts, WithAiAgreeRiskControl(i.AiAgreeRiskControl))
 	}

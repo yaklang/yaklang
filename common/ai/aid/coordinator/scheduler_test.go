@@ -88,6 +88,80 @@ func settled(t *testing.T, c *Controller, id string) Attempt {
 	return c.Snapshot().Attempts[id]
 }
 
+type pendingReviewHost struct {
+	*executionHost
+	requests chan context.Context
+}
+
+func (h *pendingReviewHost) ReviewExecutionTask(ctx context.Context, _ Attempt) error {
+	select {
+	case h.requests <- ctx:
+		<-ctx.Done()
+	case <-ctx.Done():
+	}
+	return ctx.Err()
+}
+
+func TestExecutionReviewPolicySwitchRevokesStaleDecision(t *testing.T) {
+	c, h := executionFixture(t, false)
+	requests := make(chan context.Context, 2)
+	c.host = &pendingReviewHost{h, requests}
+	t.Cleanup(func() {
+		c.Close()
+		c.owned.Wait()
+	})
+	cfg := c.resultConfig.(*aicommon.Config)
+	require.NoError(t, aicommon.WithAgreeYOLO()(cfg))
+	s := &Session{Config: cfg, controller: c}
+	cfg.SetAgreePolicyChangeHandler(s.syncTaskReviewPolicy)
+	defer cfg.SetAgreePolicyChangeHandler(nil)
+
+	require.NoError(t, c.SubmitPlan(context.Background()))
+	nextStart(t, h)
+	nextStart(t, h)
+	close(h.gates["a"])
+	a := settled(t, c, "a")
+	require.Equal(t, AwaitingReview, a.State)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	awaitManual := func() context.Context {
+		t.Helper()
+		require.NoError(t, aicommon.WithAgreeManual()(cfg))
+		select {
+		case review := <-requests:
+			return review
+		case <-ctx.Done():
+			t.Fatal("manual review did not start")
+			return nil
+		}
+	}
+	first := awaitManual()
+	require.False(t, c.actionAllowed("review_task"))
+	require.ErrorContains(t, c.ReviewTask("a", a.ID, "accept", "model reply"), "manual")
+	c.mu.Lock()
+	actionable := c.actionableLocked()
+	c.mu.Unlock()
+	require.False(t, actionable)
+	// A manual settlement must let the loop sleep. Simulate a policy change
+	// after the notification was consumed, with no new worker result.
+	through, err := c.deliverMessages()
+	require.NoError(t, err)
+	c.checkedMessages(through)
+	require.NoError(t, c.waitMessages(ctx, time.Minute, func() {
+		require.NoError(t, aicommon.WithAIAgree()(cfg))
+	}, false))
+	require.ErrorIs(t, first.Err(), context.Canceled)
+	require.True(t, c.actionAllowed("review_task"))
+
+	second := awaitManual()
+	require.ErrorIs(t, c.applyReview(first, "a", a.ID, "accept", "late reply", true), context.Canceled)
+	require.Equal(t, AwaitingReview, c.Snapshot().Attempts["a"].State)
+	require.Equal(t, Pending, c.Snapshot().Attempts["c"].State)
+	require.NoError(t, c.applyReview(second, "a", a.ID, "accept", "current reply", true))
+	require.Equal(t, "c", nextStart(t, h).Task.ID)
+}
+
 func TestExecutionAutomaticDAGApprovalAndReview(t *testing.T) {
 	c, h := executionFixture(t, false)
 	select {
@@ -143,7 +217,7 @@ func TestExecutionManualAcceptanceHasNoModelGate(t *testing.T) {
 	close(h.gates["a"])
 	a := settled(t, c, "a")
 	require.ErrorContains(t, c.ReviewTask("a", a.ID, "accept", "attempt to bypass human"), "manual")
-	require.NoError(t, c.applyReview("a", a.ID, "accept", "user approved", true))
+	require.NoError(t, c.applyReview(c.ctx, "a", a.ID, "accept", "user approved", true))
 	require.Equal(t, "c", nextStart(t, h).Task.ID)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()

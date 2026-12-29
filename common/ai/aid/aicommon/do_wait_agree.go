@@ -226,7 +226,7 @@ func waitAgreeCountdown(ctx context.Context, duration time.Duration) bool {
 }
 
 func (c *Config) DoWaitAgree(ctx context.Context, endpoint *Endpoint) {
-	c.DoWaitAgreeWithPolicy(ctx, c.AgreePolicy, endpoint)
+	c.DoWaitAgreeWithPolicy(ctx, c.GetAgreePolicy(), endpoint)
 }
 
 type RiskControl func(ctx context.Context, config *Config, ep *Endpoint) (*Action, error)
