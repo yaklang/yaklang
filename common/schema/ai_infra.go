@@ -145,9 +145,17 @@ func (a *AIAgentRuntime) ToGRPC() *ypb.AITask {
 type AiCheckpointType string
 
 const (
-	AiCheckpointType_AIInteractive AiCheckpointType = "ai-request"
-	AiCheckpointType_ToolCall      AiCheckpointType = "tool-call"
-	AiCheckpointType_Review        AiCheckpointType = "review"
+	// AiCheckpointType_AIRequest records a single LLM request/response step for
+	// deterministic replay and audit ("ai-request").
+	AiCheckpointType_AIRequest AiCheckpointType = "ai-request"
+	// AiCheckpointType_ToolCall records a tool execution step ("tool-call").
+	AiCheckpointType_ToolCall AiCheckpointType = "tool-call"
+	// AiCheckpointType_Review records a human review / interactive gate ("review").
+	AiCheckpointType_Review AiCheckpointType = "review"
+
+	// Deprecated: use AiCheckpointType_AIRequest. Historically named
+	// AIInteractive for engine-to-model communication, not user interaction.
+	AiCheckpointType_AIInteractive AiCheckpointType = AiCheckpointType_AIRequest
 )
 
 type AiCheckpoint struct {
@@ -173,7 +181,7 @@ func (c *AiCheckpoint) BeforeSave() error {
 	}
 
 	switch c.Type {
-	case AiCheckpointType_AIInteractive, AiCheckpointType_ToolCall, AiCheckpointType_Review:
+	case AiCheckpointType_AIRequest, AiCheckpointType_ToolCall, AiCheckpointType_Review:
 		break
 	default:
 		return fmt.Errorf("invalid checkpoint type: %s", c.Type)

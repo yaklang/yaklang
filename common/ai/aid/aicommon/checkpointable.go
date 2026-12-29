@@ -10,10 +10,13 @@ import (
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 )
 
-// CheckpointableStorage 检查点存储接口
+// CheckpointableStorage manages durable runtime step records (LLM request
+// replay, tool-call replay, and human review gates).
 type CheckpointableStorage interface {
 	CreateReviewCheckpoint(id int64) *schema.AiCheckpoint
 	CreateToolCallCheckpoint(id int64) *schema.AiCheckpoint
+	CreateAIRequestCheckpoint(id int64) *schema.AiCheckpoint
+	// Deprecated: use CreateAIRequestCheckpoint.
 	CreateAIInteractiveCheckpoint(id int64) *schema.AiCheckpoint
 	SubmitCheckpointRequest(checkpoint *schema.AiCheckpoint, req any) error
 	SubmitCheckpointResponse(checkpoint *schema.AiCheckpoint, rsp any) error
@@ -84,9 +87,14 @@ func (s *BaseCheckpointableStorage) CreateToolCallCheckpoint(id int64) *schema.A
 	return s.createCheckpoint(s.runtimeId, schema.AiCheckpointType_ToolCall, id)
 }
 
-// CreateAIInteractiveCheckpoint 创建AI交互检查点
+// CreateAIRequestCheckpoint creates an "ai-request" step replay record.
+func (s *BaseCheckpointableStorage) CreateAIRequestCheckpoint(id int64) *schema.AiCheckpoint {
+	return s.createCheckpoint(s.runtimeId, schema.AiCheckpointType_AIRequest, id)
+}
+
+// Deprecated: use CreateAIRequestCheckpoint.
 func (s *BaseCheckpointableStorage) CreateAIInteractiveCheckpoint(id int64) *schema.AiCheckpoint {
-	return s.createCheckpoint(s.runtimeId, schema.AiCheckpointType_AIInteractive, id)
+	return s.CreateAIRequestCheckpoint(id)
 }
 
 // SubmitCheckpointRequest 提交检查点请求

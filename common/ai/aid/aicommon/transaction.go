@@ -85,10 +85,11 @@ func callAITransaction(
 	// Honour a caller-reserved sequence. Batch parameter generation allocates
 	// sequences in model order before launching goroutines.
 	seedRequest := NewAIRequest("", requestOpts...)
+	callerOnAcquireSeq := seedRequest.onAcquireSeq
 	transactionCtx, stopTransactionCtx := combineAIRequestAndConfigContext(c.GetContext(), seedRequest.GetContext())
 	defer stopTransactionCtx()
 	seq := seedRequest.GetSeqId()
-	var saver CheckpointCommitHandler
+	var replayCommitter AIRequestReplayCommitFunc
 	var transactionStateMu sync.Mutex
 	getSeq := func() int64 {
 		transactionStateMu.Lock()
@@ -131,13 +132,16 @@ func callAITransaction(
 	requestOpts = append(requestOpts,
 		WithAIRequest_OnAcquireSeq(func(i int64) {
 			transactionStateMu.Lock()
-			defer transactionStateMu.Unlock()
 			seq = i
+			transactionStateMu.Unlock()
+			if callerOnAcquireSeq != nil {
+				callerOnAcquireSeq(i)
+			}
 		}),
-		WithAIRequest_SaveCheckpointCallback(func(handler CheckpointCommitHandler) {
+		WithAIRequest_DeferReplayCommit(func(commitFn AIRequestReplayCommitFunc) {
 			transactionStateMu.Lock()
 			defer transactionStateMu.Unlock()
-			saver = handler
+			replayCommitter = commitFn
 		}),
 	)
 
@@ -169,6 +173,9 @@ func callAITransaction(
 			aiReq.retryTrace.fillRecord(&rec)
 			return rec
 		}
+		transactionStateMu.Lock()
+		replayCommitter = nil
+		transactionStateMu.Unlock()
 		rsp, err := callAi(aiReq)
 		// Observe asynchronous provider errors before classifying a nil callback error.
 		if err == nil && rsp != nil && !rsp.WaitForCallbackDone(transactionCtx) {
@@ -337,12 +344,12 @@ func callAITransaction(
 			continue
 		}
 		transactionStateMu.Lock()
-		checkpointSaver := saver
+		commitReplay := replayCommitter
 		transactionStateMu.Unlock()
-		if checkpointSaver != nil {
-			cp, err := checkpointSaver()
-			if cp == nil {
-				emitter.EmitError("cannot save checkpoint")
+		if commitReplay != nil {
+			cp, err := commitReplay()
+			if err != nil || cp == nil {
+				emitter.EmitError("cannot save ai request replay checkpoint")
 				return err
 			}
 		}

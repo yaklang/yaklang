@@ -82,28 +82,41 @@ func NewAIRequest(prompt string, opt ...AIRequestOption) *AIRequest {
 
 type AIRequestOption func(req *AIRequest)
 
-// WithAIRequest_DetachCheckpoint marks an auxiliary AI request as independent
-// from the coordinator's replay sequence. Progress/interval reviews use this so
-// a timing-dependent number of reviews cannot shift later deterministic
-// checkpoints on recovery.
-func WithAIRequest_DetachCheckpoint() AIRequestOption {
+// WithAIRequest_SkipReplay marks an auxiliary AI request as independent from
+// the runtime's deterministic replay sequence (for example background progress
+// or interval reviews whose count is timing-dependent).
+func WithAIRequest_SkipReplay() AIRequestOption {
 	return func(req *AIRequest) {
-		req.SetDetachCheckpoint(true)
+		req.SetSkipReplay(true)
 	}
 }
 
-func (a *AIRequest) HaveSaveCheckpointCallback() bool {
+// WithAIRequest_DetachCheckpoint is retained as a compatible alias for
+// WithAIRequest_SkipReplay.
+func WithAIRequest_DetachCheckpoint() AIRequestOption {
+	return WithAIRequest_SkipReplay()
+}
+
+func (a *AIRequest) HasDeferredReplayCommit() bool {
 	if a == nil {
 		return false
 	}
 	return a.saveCheckpointCallback != nil
 }
 
-func (a *AIRequest) CallSaveCheckpointCallback(handler CheckpointCommitHandler) {
+func (a *AIRequest) BindDeferredReplayCommit(commitFn AIRequestReplayCommitFunc) {
 	if a == nil || a.saveCheckpointCallback == nil {
 		return
 	}
-	a.saveCheckpointCallback(handler)
+	a.saveCheckpointCallback(commitFn)
+}
+
+func (a *AIRequest) HaveSaveCheckpointCallback() bool {
+	return a.HasDeferredReplayCommit()
+}
+
+func (a *AIRequest) CallSaveCheckpointCallback(handler CheckpointCommitHandler) {
+	a.BindDeferredReplayCommit(handler)
 }
 
 func (a *AIRequest) GetImageList() []*ImageData {
@@ -159,15 +172,33 @@ func (a *AIRequest) SetTaskIndex(taskIndex string) {
 	a.taskIndex = taskIndex
 }
 
-func (ai *AIRequest) SetDetachCheckpoint(b bool) {
-	ai.detachCheckpoint = b
+func (ai *AIRequest) SetSkipReplay(skip bool) {
+	if ai == nil {
+		return
+	}
+	ai.detachCheckpoint = skip
 }
 
-func (ai *AIRequest) IsDetachedCheckpoint() bool {
+func (ai *AIRequest) ShouldSkipReplay() bool {
+	if ai == nil {
+		return false
+	}
 	return ai.detachCheckpoint
 }
 
-type CheckpointCommitHandler func() (*schema.AiCheckpoint, error)
+func (ai *AIRequest) SetDetachCheckpoint(b bool) {
+	ai.SetSkipReplay(b)
+}
+
+func (ai *AIRequest) IsDetachedCheckpoint() bool {
+	return ai.ShouldSkipReplay()
+}
+
+// AIRequestReplayCommitFunc persists the captured response of a validated AI
+// request attempt and marks its replay record as finished.
+type AIRequestReplayCommitFunc func() (*schema.AiCheckpoint, error)
+
+type CheckpointCommitHandler = AIRequestReplayCommitFunc
 
 func (r *AIRequest) GetPrompt() string {
 	return r.prompt
@@ -186,10 +217,14 @@ func (r *AIRequest) CallOnAcquireSeq(seq int64) {
 	}
 }
 
-func WithAIRequest_SaveCheckpointCallback(callback func(CheckpointCommitHandler)) AIRequestOption {
+func WithAIRequest_DeferReplayCommit(callback func(AIRequestReplayCommitFunc)) AIRequestOption {
 	return func(req *AIRequest) {
 		req.saveCheckpointCallback = callback
 	}
+}
+
+func WithAIRequest_SaveCheckpointCallback(callback func(CheckpointCommitHandler)) AIRequestOption {
+	return WithAIRequest_DeferReplayCommit(callback)
 }
 
 func WithAIRequest_OnAcquireSeq(callback func(int64)) AIRequestOption {
