@@ -364,6 +364,15 @@ func collectReadableDeadCodeEdits(e *ssaEmitter, text string) []textEdit {
 	return edits
 }
 
+// collectReadableGotoInvertEdits turns guarded forward gotos into structured
+// blocks so later cleanup can drop the labels and branches.
+func collectReadableGotoInvertEdits(e *ssaEmitter, text string) []textEdit {
+	if e == nil || !e.readableC || !strings.Contains(text, "goto L_") {
+		return nil
+	}
+	return invertGotoBranchEdits(text)
+}
+
 // collectReadableFallthroughGotoEdits removes an unconditional goto whose
 // target label is the next statement. Falling through to that label preserves
 // control flow and keeps every other incoming branch intact.

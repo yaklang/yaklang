@@ -167,8 +167,10 @@ func TestInvertGotoBranchEdits(t *testing.T) {
 		}
 	}
 	shared := "    if (a) goto L_x;\n    b();\n    if (c) goto L_x;\nL_x: ;\n"
-	if edits := invertGotoBranchEdits(shared); len(edits) != 0 {
-		t.Fatalf("shared standalone guard must not add a line: %#v", edits)
+	sharedGot := applyTextEdits(shared, invertGotoBranchEdits(shared))
+	sharedWant := "    if (!(a)) {\n        b();\n        if (c) goto L_x;\n    }\nL_x: ;\n"
+	if sharedGot != sharedWant {
+		t.Fatalf("shared standalone guard:\ngot:\n%s\nwant:\n%s", sharedGot, sharedWant)
 	}
 	multi := "    if (a) {\n        x = 1;\n        goto L_x;\n    }\n    y = 2;\n    if (c) goto L_x;\nL_x: ;\n    z = 3;\n"
 	got := applyTextEdits(multi, invertGotoBranchEdits(multi))

@@ -865,10 +865,8 @@ func (s *cStructurer) findNaturalLoops() {
 				loop.followID = tid
 			}
 		} else if len(loop.exitTargets) > 1 {
-			if pd := s.ipdomID[loop.headerID]; pd != 0 {
-				if pi, ok := s.rpoIdx[pd]; ok && marks[pi] != stamp {
-					loop.followID = pd
-				}
+			if pd := s.ipdomID[loop.headerID]; pd != 0 && loop.exitTargets[pd] > 0 {
+				loop.followID = pd
 			}
 			if loop.followID == 0 {
 				bestID := int64(0)
@@ -1286,6 +1284,7 @@ func (s *cStructurer) planCloneTail(from, to *ssa.BasicBlock, stop int64, loopCt
 	cur := to
 	prevID := from.GetId()
 	pending := []phiCopy(nil)
+	escaped := false
 	for step := 0; step < maxCloneSteps; step++ {
 		if cur == nil {
 			return nil, 0, false
@@ -1295,33 +1294,46 @@ func (s *cStructurer) planCloneTail(from, to *ssa.BasicBlock, stop int64, loopCt
 			return nil, 0, false
 		}
 		ci, ok := s.rpoIdx[cid]
-		if !ok || s.inProgress[ci] || s.loops[cid] != nil || !inLoopScope(loopCtx, ci) {
+		if !ok || s.inProgress[ci] || s.loops[cid] != nil {
 			return nil, 0, false
 		}
-		// The entry tail may have several predecessors, but all of them must
-		// stay inside the current loop scope. An external predecessor would
-		// need the shared exit outside the loop; cloning it inside would move
-		// that exit across the loop boundary. Later chain blocks are linear.
+		inside := inLoopScope(loopCtx, ci)
+		if !inside {
+			escaped = true
+		}
+		// The entry tail may have several predecessors. Keep the original
+		// scope checks when it stays in the current loop. An out-of-scope
+		// chain is only cloned when it ends in return, so no shared loop
+		// exit is moved across the loop boundary.
 		preds := s.predsIdx[ci]
-		if step == 0 {
-			if len(preds) == 0 {
-				return nil, 0, false
-			}
+		if escaped {
 			for _, pi := range preds {
 				if pi == s.rpoIdx[from.GetId()] {
 					continue
 				}
-				if loopCtx == nil {
-					// A top-level clone must not duplicate a block that a loop
-					// body also reaches; that shared exit has to stay outside
-					// the loop as a single label target.
-					if s.blockInAnyLoop(ci) || s.blockInAnyLoop(pi) {
+				if loopCtx == nil || !inLoopScope(loopCtx, pi) {
+					return nil, 0, false
+				}
+			}
+		}
+		if step == 0 {
+			if len(preds) == 0 {
+				return nil, 0, false
+			}
+			if !escaped {
+				for _, pi := range preds {
+					if pi == s.rpoIdx[from.GetId()] {
+						continue
+					}
+					if loopCtx == nil {
+						if s.blockInAnyLoop(ci) || s.blockInAnyLoop(pi) {
+							return nil, 0, false
+						}
+						continue
+					}
+					if !inLoopScope(loopCtx, pi) || s.inProgress[pi] {
 						return nil, 0, false
 					}
-					continue
-				}
-				if !inLoopScope(loopCtx, pi) || s.inProgress[pi] {
-					return nil, 0, false
 				}
 			}
 		} else if len(preds) != 1 || preds[0] != s.rpoIdx[prevID] {
@@ -1345,12 +1357,14 @@ func (s *cStructurer) planCloneTail(from, to *ssa.BasicBlock, stop int64, loopCt
 			if nextID == 0 {
 				return nil, 0, false
 			}
-			if stop != 0 && nextID == stop {
-				return entries, cost, true
-			}
-			if loopCtx != nil {
-				if nextID == loopCtx.headerID || (loopCtx.followID != 0 && nextID == loopCtx.followID && loopCtx.switchDepth == 0) {
+			if !escaped {
+				if stop != 0 && nextID == stop {
 					return entries, cost, true
+				}
+				if loopCtx != nil {
+					if nextID == loopCtx.headerID || (loopCtx.followID != 0 && nextID == loopCtx.followID && loopCtx.switchDepth == 0) {
+						return entries, cost, true
+					}
 				}
 			}
 			nextBlk, _ := s.e.getBlock(nextID)

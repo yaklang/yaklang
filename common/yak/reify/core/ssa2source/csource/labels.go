@@ -439,7 +439,7 @@ func invertGotoBranchEdits(body string) []textEdit {
 			return "", false
 		}
 		name := strings.TrimSpace(t[len("goto ") : len(t)-1])
-		if !strings.HasPrefix(name, "L_") {
+		if !strings.HasPrefix(name, "L_") || strings.ContainsAny(name, " \t;(){}") {
 			return "", false
 		}
 		return name, true
@@ -456,12 +456,12 @@ func invertGotoBranchEdits(body string) []textEdit {
 	}
 	findLabel := func(start, in int, target string) (int, bool) {
 		labelIdx, ok := labelLine[target]
-		if !ok || labelIdx < start || lines[labelIdx].depth != in {
+		if !ok || labelIdx < start || lines[labelIdx].depth != in || lines[labelIdx].depthAfter != in {
 			return -1, false
 		}
 		for j := start; j < labelIdx; j++ {
 			lj := lines[j]
-			if lj.depth < in {
+			if lj.depth < in || lj.depthAfter < in {
 				return -1, false
 			}
 			if lj.depth > in {
@@ -472,9 +472,6 @@ func invertGotoBranchEdits(body string) []textEdit {
 				continue
 			}
 			if strings.HasPrefix(mt, "}") {
-				return -1, false
-			}
-			if _, isLabel := labelName(lj.masked); isLabel {
 				return -1, false
 			}
 			if strings.HasPrefix(mt, "case ") || strings.HasPrefix(mt, "default:") || declLike.MatchString(mt) {
@@ -497,58 +494,103 @@ func invertGotoBranchEdits(body string) []textEdit {
 			i++
 			continue
 		}
-		// Pattern 1: if (cond) goto L;
-		if strings.HasPrefix(trimmed, "if (") && strings.HasSuffix(trimmed, ";") {
-			k := strings.LastIndex(trimmed, ") goto ")
-			if k < len("if (")-1 {
-				i++
-				continue
-			}
-			origTrimmed := strings.TrimSpace(raw)
-			if len(origTrimmed) < len(trimmed) {
-				i++
-				continue
-			}
-			cond := strings.TrimSpace(origTrimmed[len("if ("):k])
-			target, ok := gotoName(trimmed[k+2:])
-			if cond == "" || !ok || jumpCount[target] != 1 {
-				i++
-				continue
-			}
-			unique := true
-			labelIdx, ok := findLabel(i+1, in, target)
-			if !ok || lines[labelIdx].depthAfter != in {
-				i++
-				continue
-			}
-			if labelIdx == i+1 {
-				// Both outcomes reach the next label, but the condition may
-				// still have side effects, so keep evaluating it.
-				edits = append(edits, textEdit{start: line.start, end: line.end, text: indent + "if (" + cond + ") { }\n"})
-				if unique {
-					edits = append(edits, textEdit{start: lines[labelIdx].start, end: lines[labelIdx].end})
+		// Pattern 1: if (cond) goto L; or a terminating else-if guard.
+		guardPrefix, guardIn := "", in
+		if strings.HasPrefix(trimmed, "if (") {
+			guardPrefix = "if ("
+		} else if strings.HasPrefix(trimmed, "} else if (") {
+			guardPrefix = "} else if ("
+			guardIn = line.depthAfter
+		}
+		if guardPrefix != "" {
+			open := len(guardPrefix) - 1
+			depth, close := 0, -1
+			for j := open; j < len(trimmed); j++ {
+				switch trimmed[j] {
+				case '(':
+					depth++
+				case ')':
+					depth--
+					if depth == 0 {
+						close = j
+					}
 				}
-				i = labelIdx + 1
-				continue
-			}
-			edits = append(edits, textEdit{start: line.start, end: line.end, text: indent + "if (!(" + cond + ")) {\n"})
-			for k := i + 1; k < labelIdx; k++ {
-				if !isBlank(k) {
-					edits = append(edits, textEdit{start: lines[k].start, end: lines[k].start, text: "    "})
+				if close >= 0 {
+					break
 				}
 			}
-			if unique {
-				edits = append(edits, textEdit{start: lines[labelIdx].start, end: lines[labelIdx].end, text: indent + "}\n"})
-			} else {
-				edits = append(edits, textEdit{start: lines[labelIdx].start, end: lines[labelIdx].start, text: indent + "}\n"})
+			if close >= 0 {
+				restMasked := trimmed[close+1:]
+				semi := strings.IndexByte(restMasked, ';')
+				var target string
+				var ok bool
+				if semi >= 0 {
+					target, ok = gotoName(restMasked[:semi+1])
+				}
+				if ok {
+					origTrimmed := strings.TrimSpace(raw)
+					if len(origTrimmed) >= len(trimmed) {
+						cond := strings.TrimSpace(origTrimmed[len(guardPrefix):close])
+						if cond != "" {
+							suffixMasked := strings.TrimSpace(restMasked[semi+1:])
+							bodyText := ""
+							hasBody := false
+							if suffixMasked != "" {
+								rawRest := origTrimmed[close+1:]
+								rawSuffix := ""
+								if semi+1 <= len(rawRest) {
+									rawSuffix = strings.TrimSpace(rawRest[semi+1:])
+								}
+								if strings.HasPrefix(suffixMasked, "else") && (len(suffixMasked) == 4 || !isIdentifierByte(suffixMasked[4])) {
+									if strings.HasPrefix(rawSuffix, "else") {
+										bodyText = strings.TrimSpace(rawSuffix[4:])
+										hasBody = true
+									}
+								} else if rawSuffix != "" {
+									bodyText = rawSuffix
+									hasBody = true
+								}
+							}
+							unique := jumpCount[target] == 1
+							labelIdx, found := findLabel(i+1, guardIn, target)
+							if found {
+								if labelIdx == i+1 && !hasBody {
+									// Both outcomes reach the next label, but the condition may
+									// still have side effects, so keep evaluating it.
+									edits = append(edits, textEdit{start: line.start, end: line.end, text: indent + guardPrefix + cond + ") { }\n"})
+									if unique {
+										edits = append(edits, textEdit{start: lines[labelIdx].start, end: lines[labelIdx].end})
+									}
+									i = labelIdx + 1
+									continue
+								}
+								newLine := indent + guardPrefix + "!(" + cond + ")) {\n"
+								if hasBody && bodyText != "" {
+									newLine += indent + "    " + bodyText + "\n"
+								}
+								edits = append(edits, textEdit{start: line.start, end: line.end, text: newLine})
+								for k := i + 1; k < labelIdx; k++ {
+									if !isBlank(k) {
+										edits = append(edits, textEdit{start: lines[k].start, end: lines[k].start, text: "    "})
+									}
+								}
+								if unique {
+									edits = append(edits, textEdit{start: lines[labelIdx].start, end: lines[labelIdx].end, text: indent + "}\n"})
+								} else {
+									edits = append(edits, textEdit{start: lines[labelIdx].start, end: lines[labelIdx].start, text: indent + "}\n"})
+								}
+								i = labelIdx + 1
+								continue
+							}
+						}
+					}
+				}
 			}
-			i = labelIdx + 1
-			continue
 		}
 		// Pattern 2: if (cond) { ...; goto L; } followed later by L:
-		if strings.HasPrefix(trimmed, "if (") && strings.HasSuffix(trimmed, " {") {
+		if strings.HasPrefix(trimmed, "if (") && strings.HasSuffix(trimmed, " {") && !strings.Contains(trimmed, "goto L_") {
 			cond := strings.TrimSpace(strings.TrimSuffix(trimmed[len("if ("):], ") {"))
-			if cond == "" {
+			if cond == "" || strings.Contains(cond, ";") {
 				i++
 				continue
 			}

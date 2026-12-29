@@ -229,6 +229,8 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 	e.deferReadableStructHelpers = true
 	e.header()
 	rawHeaderText := e.out.String()
+	e.readableFloatFunctions = parseRenderedFloatFunctions(rawHeaderText)
+	e.readableHeaderParamSigs, e.readableHeaderReturns, e.readableStructFields = parseReadableHeaderInfo(rawHeaderText)
 	helperOffset := e.readableStructHelperOffset
 	if options.DiscardProgram {
 		e.releaseSSA()
@@ -246,6 +248,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 	}
 	if e.readableC {
 		groups := []readableEditGroup{
+			{rounds: 2, collectors: []readableEditCollector{collectReadableEarlyNativeMacroEdits}},
 			{rounds: 4, collectors: []readableEditCollector{collectReadableCoreSimplifyEdits}},
 			{rounds: 8, parallel: true, collectors: []readableEditCollector{
 				collectReadableDerefEdits,
@@ -292,13 +295,48 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 			{rounds: 2, collectors: []readableEditCollector{collectReadableDeadCodeEdits}},
 			{rounds: 1, collectors: []readableEditCollector{collectReadableFallthroughGotoEdits}},
 			{rounds: 1, collectors: []readableEditCollector{collectReadableUnusedLabelEdits}},
+			{rounds: 4, collectors: []readableEditCollector{collectReadableGotoInvertEdits}},
+			{rounds: 2, collectors: []readableEditCollector{collectReadableDeadCodeEdits}},
+			{rounds: 1, collectors: []readableEditCollector{collectReadableFallthroughGotoEdits}},
+			{rounds: 1, collectors: []readableEditCollector{collectReadableUnusedLabelEdits}},
+			{rounds: 2, collectors: []readableEditCollector{collectReadableEarlyNativeMacroEdits}},
+			{rounds: 2, parallel: true, collectors: []readableEditCollector{
+				collectReadableCastEdits,
+				collectReadablePointerCastEdits,
+				collectReadablePointerConversionEdits,
+				collectReadableLiteralCastEdits,
+				collectReadableCoreSimplifyEdits,
+			}},
 			{rounds: 1, collectors: []readableEditCollector{collectReadableNativeMacroEdits}},
+			{rounds: 1, collectors: []readableEditCollector{collectReadableBitTestEdits}},
+			{rounds: 3, collectors: []readableEditCollector{collectReadableVoidCastElideEdits}},
+			{rounds: 4, collectors: []readableEditCollector{collectReadableScalarCastElideEdits}},
+			{rounds: 2, collectors: []readableEditCollector{collectReadablePointerCastElideEdits}},
+			{rounds: 2, collectors: []readableEditCollector{collectReadableScalarCastElideEdits}},
+			{rounds: 1, collectors: []readableEditCollector{collectReadableDeadValueEdits}},
+			{rounds: 8, collectors: []readableEditCollector{collectReadableBranchCleanupEdits}},
+			{rounds: 2, collectors: []readableEditCollector{collectReadableDeadCodeEdits}},
+			{rounds: 8, collectors: []readableEditCollector{collectReadableABIHelperEdits}},
+			{rounds: 1, collectors: []readableEditCollector{collectReadableFloatPointerCastEdits}},
+			{rounds: 6, collectors: []readableEditCollector{collectReadableGotoBlockWrapEdits}},
+			{rounds: 1, collectors: []readableEditCollector{collectReadableGotoDirectBreakEdits}},
+			{rounds: 1, collectors: []readableEditCollector{collectReadableGotoLoopFlagEdits}},
+			{rounds: 1, collectors: []readableEditCollector{collectReadableDeadCodeEdits}},
+			{rounds: 1, collectors: []readableEditCollector{collectReadableFallthroughGotoEdits}},
 			{rounds: 1, collectors: []readableEditCollector{collectReadableLineWrapEdits}},
 			{rounds: 2, collectors: []readableEditCollector{collectReadableDeadCodeEdits}},
 			{rounds: 1, collectors: []readableEditCollector{collectReadableFallthroughGotoEdits}},
 			{rounds: 1, collectors: []readableEditCollector{collectReadableUnusedLabelEdits}},
+			{rounds: 1, collectors: []readableEditCollector{collectReadablePackLinesEdits}},
 		}
 		bodyText = e.applyReadableGroups(bodyText, groups)
+		if len(e.readableStructPtrMacros) > 0 {
+			for name, macro := range e.readableStructPtrMacros {
+				if !strings.Contains(bodyText, macro+"(") {
+					delete(e.readableStructPtrMacros, name)
+				}
+			}
+		}
 	}
 	e.out.Reset()
 	if helperOffset > 0 && helperOffset <= len(rawHeaderText) {
@@ -401,6 +439,8 @@ type ssaEmitter struct {
 	savedInts        map[int64]string
 	// integerViews holds values the body reads only as integers.
 	integerViews map[int64]bool
+	// integerViewTypes narrows pointer-typed locals read once as an integer.
+	integerViewTypes map[int64]*CType
 	// Shared temporary with exclusively integer readers.
 	integerNames map[string]bool
 	// paramViews holds parameters every reader casts to an integer.
@@ -461,6 +501,10 @@ type ssaEmitter struct {
 	readableCacheScopes        []renderedDeclScope
 	readableCacheReturns       map[string]renderedDeclInfo
 	readableFrozenReturns      map[string]renderedDeclInfo
+	readableFloatFunctions     map[string]bool
+	readableHeaderParamSigs    map[string]readableFuncSignature
+	readableHeaderReturns      map[string]renderedDeclInfo
+	readableStructFields       map[string]map[string]renderedDeclInfo
 	readableFrozenParamSigs    map[string]readableFuncSignature
 	readableNoInnerParallel    bool
 	readableCacheScopesValid   bool
@@ -1167,34 +1211,46 @@ func (e *ssaEmitter) header() {
 	if e.readableC {
 		e.out.WriteString("#ifndef __REIFY_READABLE_HELPERS_DEFINED\n#define __REIFY_READABLE_HELPERS_DEFINED\n")
 		e.out.WriteString("typedef void *__reify_alias_ptr __attribute__((__aligned__(1), __may_alias__));\n")
-		e.out.WriteString("#define __reify_byte_ptr(base) ((uint8_t *)(uintptr_t)(base))\n")
-		e.out.WriteString("#define __reify_ptr(value) ((void *)(uintptr_t)(value))\n")
-		e.out.WriteString("#define __reify_char_ptr(value) ((char *)(uintptr_t)(value))\n")
-		e.out.WriteString("#define __reify_ptr_bits(value) ((uint64_t)(uintptr_t)(value))\n")
-		e.out.WriteString("#define __reify_ptr_bits32(value) ((uint32_t)(uintptr_t)(value))\n")
+		e.out.WriteString("#define __reify_byte_ptr(b) ((uint8_t *)(uintptr_t)(b))\n")
+		e.out.WriteString("#define __reify_ptr(v) ((void *)(uintptr_t)(v))\n")
+		e.out.WriteString("#define __reify_char_ptr(v) ((char *)(uintptr_t)(v))\n")
+		e.out.WriteString("#define __reify_ptr_bits(v) ((uint64_t)(v))\n")
+		e.out.WriteString("#define __reify_ptr_bits32(v) ((uint32_t)(uintptr_t)(v))\n")
 		e.out.WriteString("static inline uint64_t __reify_fp_bits64(double x) { union { double d; uint64_t u; } v; v.d = x; return v.u; }\n")
 		e.out.WriteString("static inline uint32_t __reify_fp_bits32(float x) { union { float f; uint32_t u; } v; v.f = x; return v.u; }\n")
+		if !e.isBigEndian() {
+			e.out.WriteString("static inline uint64_t reify_ptr_to_u64(const void *p) { uint64_t v = 0; memcpy(&v, &p, sizeof(p)); return v; }\n")
+			e.out.WriteString("static inline int64_t reify_ptr_to_i64(const void *p) { uint64_t v = 0; memcpy(&v, &p, sizeof(p)); int64_t r; memcpy(&r, &v, sizeof(r)); return r; }\n")
+			e.out.WriteString("static inline uint32_t reify_ptr_to_u32(const void *p) { uint64_t v = 0; memcpy(&v, &p, sizeof(p)); uint32_t r = 0; memcpy(&r, &v, sizeof(r)); return r; }\n")
+			e.out.WriteString("static inline int32_t reify_ptr_to_i32(const void *p) { uint64_t v = 0; memcpy(&v, &p, sizeof(p)); int32_t r = 0; memcpy(&r, &v, sizeof(r)); return r; }\n")
+			e.out.WriteString("static inline uint16_t reify_ptr_to_u16(const void *p) { uint64_t v = 0; memcpy(&v, &p, sizeof(p)); uint16_t r = 0; memcpy(&r, &v, sizeof(r)); return r; }\n")
+			e.out.WriteString("static inline int16_t reify_ptr_to_i16(const void *p) { uint64_t v = 0; memcpy(&v, &p, sizeof(p)); int16_t r = 0; memcpy(&r, &v, sizeof(r)); return r; }\n")
+			e.out.WriteString("static inline uint8_t reify_ptr_to_u8(const void *p) { uint64_t v = 0; memcpy(&v, &p, sizeof(p)); uint8_t r = 0; memcpy(&r, &v, sizeof(r)); return r; }\n")
+			e.out.WriteString("static inline int8_t reify_ptr_to_i8(const void *p) { uint64_t v = 0; memcpy(&v, &p, sizeof(p)); int8_t r = 0; memcpy(&r, &v, sizeof(r)); return r; }\n")
+			e.out.WriteString("static inline void *reify_u64_to_ptr(uint64_t x) { uintptr_t v = x; void *p = 0; memcpy(&p, &v, sizeof(p)); return p; }\n")
+			e.out.WriteString("static inline uintptr_t reify_u64_to_uptr(uint64_t x) { return x; }\n")
+		}
 		e.out.WriteString("static inline __reify_alias_ptr __reify_ptr_load_raw(uintptr_t addr) { return *(const __reify_alias_ptr *)addr; }\n")
-		e.out.WriteString("#define __reify_ptr_load(addr) __reify_ptr_load_raw((uintptr_t)(addr))\n")
-		e.out.WriteString("static inline void __reify_ptr_store_raw(uintptr_t addr, __reify_alias_ptr value) { *(__reify_alias_ptr *)addr = value; }\n")
-		e.out.WriteString("#define __reify_ptr_store(addr, value) __reify_ptr_store_raw((uintptr_t)(addr), (__reify_alias_ptr)(uintptr_t)(value))\n")
-		e.out.WriteString("static inline __reify_alias_ptr __reify_ptr_load_at_raw(uintptr_t base, uintptr_t index) { return *(__reify_alias_ptr *)(base + index * sizeof(void *)); }\n")
-		e.out.WriteString("#define __reify_ptr_load_at(base, index) __reify_ptr_load_at_raw((uintptr_t)(base), (uintptr_t)(index))\n")
-		e.out.WriteString("static inline void __reify_ptr_store_at_raw(uintptr_t base, uintptr_t index, __reify_alias_ptr value) { *(__reify_alias_ptr *)(base + index * sizeof(void *)) = value; }\n")
-		e.out.WriteString("#define __reify_ptr_store_at(base, index, value) __reify_ptr_store_at_raw((uintptr_t)(base), (uintptr_t)(index), (__reify_alias_ptr)(uintptr_t)(value))\n")
+		e.out.WriteString("#define __reify_ptr_load(a) __reify_ptr_load_raw((uintptr_t)(a))\n")
+		e.out.WriteString("static inline void __reify_ptr_store_raw(uintptr_t p, __reify_alias_ptr v) { *(__reify_alias_ptr *)p = v; }\n")
+		e.out.WriteString("#define __reify_ptr_store(a, v) __reify_ptr_store_raw((uintptr_t)(a), (__reify_alias_ptr)(uintptr_t)(v))\n")
+		e.out.WriteString("static inline __reify_alias_ptr __reify_ptr_load_at_raw(uintptr_t b, uintptr_t i) { return *(__reify_alias_ptr *)(b + i * sizeof(void *)); }\n")
+		e.out.WriteString("#define __reify_ptr_load_at(b, i) __reify_ptr_load_at_raw((uintptr_t)(b), (uintptr_t)(i))\n")
+		e.out.WriteString("static inline void __reify_ptr_store_at_raw(uintptr_t b, uintptr_t i, __reify_alias_ptr v) { *(__reify_alias_ptr *)(b + i * sizeof(void *)) = v; }\n")
+		e.out.WriteString("#define __reify_ptr_store_at(b, i, v) __reify_ptr_store_at_raw((uintptr_t)(b), (uintptr_t)(i), (__reify_alias_ptr)(uintptr_t)(v))\n")
 		for _, h := range []struct {
 			bits int
 			c    string
 		}{{8, "uint8_t"}, {16, "uint16_t"}, {32, "uint32_t"}, {64, "uint64_t"}} {
 			e.out.WriteString(fmt.Sprintf("typedef %s __reify_u%d __attribute__((__aligned__(1), __may_alias__));\n", h.c, h.bits))
-			e.out.WriteString(fmt.Sprintf("static inline %s __reify_load_u%d_raw(uintptr_t addr) { return *(const __reify_u%d *)addr; }\n", h.c, h.bits, h.bits))
-			e.out.WriteString(fmt.Sprintf("#define __reify_load_u%d(addr) __reify_load_u%d_raw((uintptr_t)(addr))\n", h.bits, h.bits))
-			e.out.WriteString(fmt.Sprintf("static inline void __reify_store_u%d_raw(uintptr_t addr, %s value) { *(__reify_u%d *)addr = value; }\n", h.bits, h.c, h.bits))
-			e.out.WriteString(fmt.Sprintf("#define __reify_store_u%d(addr, value) __reify_store_u%d_raw((uintptr_t)(addr), (%s)(uintptr_t)(value))\n", h.bits, h.bits, h.c))
-			e.out.WriteString(fmt.Sprintf("static inline %s __reify_load_u%d_at_raw(uintptr_t base, uintptr_t index) { return *(const __reify_u%d *)(base + index * sizeof(%s)); }\n", h.c, h.bits, h.bits, h.c))
-			e.out.WriteString(fmt.Sprintf("#define __reify_load_u%d_at(base, index) __reify_load_u%d_at_raw((uintptr_t)(base), (uintptr_t)(index))\n", h.bits, h.bits))
-			e.out.WriteString(fmt.Sprintf("static inline void __reify_store_u%d_at_raw(uintptr_t base, uintptr_t index, %s value) { *(__reify_u%d *)(base + index * sizeof(%s)) = value; }\n", h.bits, h.c, h.bits, h.c))
-			e.out.WriteString(fmt.Sprintf("#define __reify_store_u%d_at(base, index, value) __reify_store_u%d_at_raw((uintptr_t)(base), (uintptr_t)(index), (%s)(uintptr_t)(value))\n", h.bits, h.bits, h.c))
+			e.out.WriteString(fmt.Sprintf("static inline %s __reify_load_u%d_raw(uintptr_t a) { return *(const __reify_u%d *)a; }\n", h.c, h.bits, h.bits))
+			e.out.WriteString(fmt.Sprintf("#define __reify_load_u%d(a) __reify_load_u%d_raw((uintptr_t)(a))\n", h.bits, h.bits))
+			e.out.WriteString(fmt.Sprintf("static inline void __reify_store_u%d_raw(uintptr_t a, %s v) { *(__reify_u%d *)a = v; }\n", h.bits, h.c, h.bits))
+			e.out.WriteString(fmt.Sprintf("#define __reify_store_u%d(a, v) __reify_store_u%d_raw((uintptr_t)(a), (%s)(uintptr_t)(v))\n", h.bits, h.bits, h.c))
+			e.out.WriteString(fmt.Sprintf("static inline %s __reify_load_u%d_at_raw(uintptr_t b, uintptr_t i) { return *(const __reify_u%d *)(b + i * sizeof(%s)); }\n", h.c, h.bits, h.bits, h.c))
+			e.out.WriteString(fmt.Sprintf("#define __reify_load_u%d_at(b, i) __reify_load_u%d_at_raw((uintptr_t)(b), (uintptr_t)(i))\n", h.bits, h.bits))
+			e.out.WriteString(fmt.Sprintf("static inline void __reify_store_u%d_at_raw(uintptr_t b, uintptr_t i, %s v) { *(__reify_u%d *)(b + i * sizeof(%s)) = v; }\n", h.bits, h.c, h.bits, h.c))
+			e.out.WriteString(fmt.Sprintf("#define __reify_store_u%d_at(b, i, v) __reify_store_u%d_at_raw((uintptr_t)(b), (uintptr_t)(i), (%s)(uintptr_t)(v))\n", h.bits, h.bits, h.c))
 		}
 		e.out.WriteString("#endif\n")
 	}
@@ -1229,10 +1285,7 @@ func (e *ssaEmitter) header() {
 			e.out.WriteString("    memset(arr, 0, total);\n")
 			e.out.WriteString("    return arr;\n")
 			e.out.WriteString("}\n")
-			e.out.WriteString("#define __REIFY_FRAME32(fb, fptr, save, total, aligned, off) \\\n")
-			e.out.WriteString("    __attribute__((cleanup(__reify_sp32_restore))) size_t save = __reify_sp32; \\\n")
-			e.out.WriteString("    uint8_t fb[total]; \\\n")
-			e.out.WriteString("    uint8_t *fptr = __reify_frame32(fb, total, aligned, &save) + (off)\n")
+
 		}
 	}
 	if tls || gs {
@@ -3714,6 +3767,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.initializedTemps = nil
 	e.declNameTypes = nil
 	e.integerViews = make(map[int64]bool)
+	e.integerViewTypes = make(map[int64]*CType)
 	e.integerNames = make(map[string]bool)
 	e.pointerViews = make(map[int64]bool)
 	e.derefPointees = make(map[string]string)
@@ -3882,7 +3936,9 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 			if e.p != nil && e.p.bits == 32 && !e.noExterns {
 				aligned := (total + 15) &^ 15
 				if e.readableC && !isUsedIdent(frameArrName) {
-					fmt.Fprintf(&e.out, "    __REIFY_FRAME32(%s_fb, frame, __reify_sp_save_%d, %d, %d, %d);\n", frameArrName, e.frameID, total, aligned, e.frameSize)
+					fmt.Fprintf(&e.out, "    __attribute__((cleanup(__reify_sp32_restore))) size_t __reify_sp_save_%d = __reify_sp32;\n", e.frameID)
+					fmt.Fprintf(&e.out, "    uint8_t %s_fb[%d];\n", frameArrName, total)
+					fmt.Fprintf(&e.out, "    uint8_t *frame = __reify_frame32(%s_fb, %d, %d, &__reify_sp_save_%d) + %d;\n", frameArrName, total, aligned, e.frameID, e.frameSize)
 				} else {
 					fmt.Fprintf(&e.out, "    __attribute__((cleanup(__reify_sp32_restore))) size_t __reify_sp_save_%d = __reify_sp32;\n", e.frameID)
 					fmt.Fprintf(&e.out, "    uint8_t %s_fb[%d];\n", frameArrName, total)
@@ -3912,7 +3968,9 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 			frameArrName := fmt.Sprintf("__reify_frame_%d", e.frameID)
 			aligned := (total + 15) &^ 15
 			if e.readableC && !isUsedIdent(frameArrName) {
-				fmt.Fprintf(&e.out, "    __REIFY_FRAME32(%s_fb, frame, __reify_sp_save_%d, %d, %d, %d);\n", frameArrName, e.frameID, total, aligned, e.frameSize)
+				fmt.Fprintf(&e.out, "    __attribute__((cleanup(__reify_sp32_restore))) size_t __reify_sp_save_%d = __reify_sp32;\n", e.frameID)
+				fmt.Fprintf(&e.out, "    uint8_t %s_fb[%d];\n", frameArrName, total)
+				fmt.Fprintf(&e.out, "    uint8_t *frame = __reify_frame32(%s_fb, %d, %d, &__reify_sp_save_%d) + %d;\n", frameArrName, total, aligned, e.frameID, e.frameSize)
 			} else {
 				fmt.Fprintf(&e.out, "    __attribute__((cleanup(__reify_sp32_restore))) size_t __reify_sp_save_%d = __reify_sp32;\n", e.frameID)
 				fmt.Fprintf(&e.out, "    uint8_t %s_fb[%d];\n", frameArrName, total)
@@ -4024,9 +4082,13 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 		// declNameTypes while valueType fell back to plain void * through an
 		// alias/load id. Only refine plain pointers: integer views stay under
 		// valueType's ownership and must not be replaced by a pointer here.
-		if name := e.valueName(id); name != "" && typ != nil && isVoidPointerCType(typ) && typ.Alias == "" {
-			if declared := e.declNameTypes[name]; declared != nil && pointerCType(declared) && (!isVoidPointerCType(declared) || declared.Alias != "") {
-				typ = declared
+		if name := e.valueName(id); name != "" && typ != nil {
+			if declared := e.declNameTypes[name]; declared != nil {
+				if isVoidPointerCType(typ) && typ.Alias == "" && pointerCType(declared) && (!isVoidPointerCType(declared) || declared.Alias != "") {
+					typ = declared
+				} else if pointerCType(typ) && integerCType(declared) {
+					typ = declared
+				}
 			}
 		}
 		if typ != nil && typ.Kind == TypeVec128 {
@@ -5438,7 +5500,13 @@ func (e *ssaEmitter) valueType(id int64) *CType {
 	if e.pointerViews[id] {
 		return voidPointerCType()
 	}
+	if typ := e.integerViewTypes[id]; typ != nil {
+		return typ
+	}
 	if e.integerViews[id] {
+		return integerViewType()
+	}
+	if name := e.valueName(id); name != "" && e.integerNames[name] {
 		return integerViewType()
 	}
 	if off := id - e.denseBase; uint64(off) < uint64(e.denseLen) {
@@ -6960,7 +7028,7 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 				// byte-pointer form for readability; --compilable keeps the
 				// strict integer form.
 				readableHandled := false
-				if e.readableC && e.p != nil && e.p.bits == 64 {
+				if e.readableC && e.p != nil && e.renderedPointer(binop) {
 					readableLeftPtr := e.readableCPointer(left, leftText)
 					readableRightPtr := e.readableCPointer(right, rightText)
 					if readableLeftPtr && !readableRightPtr {
@@ -7760,6 +7828,9 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 					val = argVals[index]
 				}
 				pt := params[index].Type
+				if pt != nil && integerCType(pt) && !pointerCType(from) && e.readablePointerText(args[index]) {
+					from = &CType{Kind: TypePointer, Size: int64(e.p.pointerSize)}
+				}
 				if pt != nil && pt.Kind == TypePointer && e.p != nil && e.p.bits != 64 {
 					args[index] = fmt.Sprintf("(%s)%s", CTypeName(pt), e.wrapPtr32(args[index]))
 				} else {
@@ -7975,13 +8046,17 @@ func (e *ssaEmitter) callArguments(call *ssa.Call, f *ssa.Function, name string,
 		if f != nil && e.inferredSizeArgument(call, f, index, params[index], from) {
 			continue
 		}
+		to := params[index].Type
+		if to != nil && integerCType(to) && !pointerCType(from) && e.readablePointerText(args[index]) {
+			from = &CType{Kind: TypePointer, Size: int64(e.p.pointerSize)}
+		}
 		var value ssa.Value
 		if call != nil && index < len(call.Args) {
 			if v, ok := call.GetValueById(call.Args[index]); ok {
 				value = v
 			}
 		}
-		args[index] = e.externArgumentValue(name, params[index].Type, from, args[index], value)
+		args[index] = e.externArgumentValue(name, to, from, args[index], value)
 	}
 	return args
 }
@@ -8779,8 +8854,8 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 			wantBytes = typ.SizeBytes()
 		}
 		if !directByte && e.readableC && e.p.bits == 64 && resType != nil && resType.Kind == TypePointer && wantBytes == int64(e.p.pointerSize) {
-			if addr, ok := e.readableFramePointerAddr(info, wantBytes); ok {
-				value = fmt.Sprintf("__reify_ptr_load(%s)", addr)
+			if ref, ok := e.readableFramePointerRef(info, wantBytes); ok {
+				value = ref
 				from = resType
 				targetType = resType
 				directByte = true
@@ -9020,20 +9095,36 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		return
 	}
 	if !aggregate && e.readableC && !swapBE && !e.isPointerOperand(effect.Value) &&
-		!isRenderedStringLiteral(value) &&
+		!e.isPointerValueText(value) && !isRenderedStringLiteral(value) &&
 		(width == 2 || width == 4 || width == 8) &&
 		(typ == nil || integerCType(typ)) && (targetType == nil || integerCType(targetType)) &&
 		(srcTyp == nil || integerCType(srcTyp)) {
-		if ref, _, ok := e.readableFrameScalarRef(info, int64(width)); ok {
-			e.writeStatement(fmt.Sprintf("    %s = %s;", ref, value))
+		if ref, scalarTyp, ok := e.readableFrameScalarRef(info, int64(width)); ok {
+			stored := value
+			if scalarTyp != nil {
+				from := e.exprCType(effect.Value)
+				if from == nil {
+					from = srcTyp
+				}
+				stored = assignText(scalarTyp, from, stored)
+			}
+			e.writeStatement(fmt.Sprintf("    %s = %s;", ref, stored))
 			return
 		}
 	}
+	pointerStore := (srcTyp != nil && srcTyp.Kind == TypePointer) || e.isPointerOperand(effect.Value) ||
+		e.isPointerValueText(value) || e.readablePointerText(value)
+	simplePointerStore := pointerStore && !readableHasTopLevelAddSub(value)
 	if !aggregate && e.readableC && e.p.bits == 64 && !e.isBigEndian() && int64(width) == e.p.pointerSize &&
-		((srcTyp != nil && srcTyp.Kind == TypePointer) || e.isPointerOperand(effect.Value)) &&
-		(typ == nil || pointerCType(typ)) && (targetType == nil || pointerCType(targetType)) {
-		if addr, ok := e.readableFramePointerAddr(info, int64(width)); ok {
-			e.writeStatement(fmt.Sprintf("    __reify_ptr_store(%s, %s);", addr, value))
+		simplePointerStore &&
+		(typ == nil || pointerCType(typ) || integerCType(typ)) &&
+		(targetType == nil || pointerCType(targetType) || integerCType(targetType)) {
+		if ref, ok := e.readableFramePointerRef(info, int64(width)); ok {
+			stored := value
+			if !e.isPointerValueText(value) && !e.readablePointerText(value) {
+				stored = "(void *)(" + value + ")"
+			}
+			e.writeStatement(fmt.Sprintf("    %s = %s;", ref, stored))
 			return
 		}
 	}
@@ -9231,7 +9322,14 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 	if info.local != nil {
 		info.local.noteSpill(info, effect.Width, e.declNameTypes[rawValue], true)
 	}
-	e.writeStatement(fmt.Sprintf("    %s = %s;", target, assignText(targetType, e.exprCType(effect.Value), value)))
+	src := e.exprCType(effect.Value)
+	if targetType != nil && integerCType(targetType) && (e.isPointerValueText(value) || e.readablePointerText(value)) {
+		src = &CType{Kind: TypePointer, Size: e.p.pointerSize}
+	}
+	if targetType != nil && pointerCType(targetType) && !e.isPointerValueText(value) && !e.readablePointerText(value) {
+		src = &CType{Kind: TypeUInt, Bits: int64(e.p.pointerSize) * 8, Size: int64(e.p.pointerSize)}
+	}
+	e.writeStatement(fmt.Sprintf("    %s = %s;", target, assignText(targetType, src, value)))
 }
 
 func localRemainingBytes(info addressInfo) int64 {
@@ -9565,27 +9663,22 @@ func (e *ssaEmitter) readableFrameScalarRef(info addressInfo, width int64) (stri
 	default:
 		return "", nil, false
 	}
-	offset := e.frameSize + info.disp
-	if offset < 0 || offset%width != 0 {
-		return "", nil, false
-	}
 	typ := &CType{Kind: TypeUInt, Bits: width * 8, Size: width}
-	return fmt.Sprintf("*(%s *)(%s)", uintTypeName(width), offsetExpression("frame", info.disp)), typ, true
+	if ref, ok := e.frameElement(info, typ); ok {
+		return ref, typ, true
+	}
+	return "", nil, false
 }
 
-// readableFramePointerAddr returns a naturally aligned pointer-slot address
+// readableFramePointerRef returns a direct naturally aligned pointer lvalue
 // for a frame access in readable mode.
-func (e *ssaEmitter) readableFramePointerAddr(info addressInfo, width int64) (string, bool) {
+func (e *ssaEmitter) readableFramePointerRef(info addressInfo, width int64) (string, bool) {
 	if e == nil || !e.readableC || e.isBigEndian() || info.failed || info.base != "frame" ||
 		info.local != nil || info.isAbsolute || info.index != "" || info.stride != 0 ||
-		width != int64(e.p.pointerSize) {
+		e.p == nil || e.p.bits != 64 || width != int64(e.p.pointerSize) {
 		return "", false
 	}
-	offset := e.frameSize + info.disp
-	if offset < 0 || offset%width != 0 {
-		return "", false
-	}
-	return offsetExpression("frame", info.disp), true
+	return e.frameElement(info, &CType{Kind: TypePointer, Elem: &CType{Kind: TypeVoid}})
 }
 
 func (e *ssaEmitter) overlapAddressExpr(info addressInfo, targetType string) (string, bool) {
@@ -12668,6 +12761,32 @@ func (e *ssaEmitter) computePointerUsed32(function *ssa.Function) map[int64]bool
 	return used
 }
 
+func readableHasTopLevelAddSub(text string) bool {
+	s := strings.TrimSpace(text)
+	for strings.HasPrefix(s, "(") && matchingParen(s, 0) == len(s)-1 {
+		s = strings.TrimSpace(s[1 : len(s)-1])
+	}
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth > 0 {
+				depth--
+			}
+		case '+', '-':
+			if depth == 0 && i > 0 {
+				prev := strings.TrimSpace(s[:i])
+				if prev != "" && !strings.ContainsRune("+-*/%&|^<>!=(", rune(prev[len(prev)-1])) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func isRenderedStringLiteral(text string) bool {
 	s := stripOuterTextParens(strings.TrimSpace(text))
 	return len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"'
@@ -12683,8 +12802,16 @@ func (e *ssaEmitter) isPointerValueText(text string) bool {
 		return strings.HasPrefix(name, "__reify_ptr(") || strings.HasPrefix(name, "__reify_char_ptr(") ||
 			strings.HasPrefix(name, "__reify_byte_ptr(") || strings.HasPrefix(name, "__reify_ptr_load(")
 	}
+	if name == "frame" {
+		return true
+	}
 	if t := e.declNameTypes[name]; t != nil && (t.Kind == TypePointer || t.Kind == TypeArray) {
 		return true
+	}
+	for _, p := range e.params {
+		if p != nil && p.Name == name && p.Type != nil && (p.Type.Kind == TypePointer || p.Type.Kind == TypeArray) {
+			return true
+		}
 	}
 	return false
 }
@@ -12696,7 +12823,13 @@ func (e *ssaEmitter) isPointerOperand(val ssa.Value) bool {
 	if e.integerViews[val.GetId()] {
 		return false
 	}
-	if canonical := e.aliasIDs[val.GetId()]; canonical != 0 && e.integerViews[canonical] {
+	if e.integerViewTypes[val.GetId()] != nil {
+		return false
+	}
+	if name := e.valueName(val.GetId()); name != "" && e.integerNames[name] {
+		return false
+	}
+	if canonical := e.aliasIDs[val.GetId()]; canonical != 0 && (e.integerViews[canonical] || e.integerViewTypes[canonical] != nil) {
 		return false
 	}
 	if isPointerSSA(val.GetType()) {
@@ -13271,6 +13404,7 @@ func (e *ssaEmitter) releaseSSA() {
 	e.pointerViews = nil
 	e.paramViews = nil
 	e.integerViews = nil
+	e.integerViewTypes = nil
 	e.integerNames = nil
 	e.derefPointees = nil
 	e.derefViews = nil
@@ -13374,4 +13508,52 @@ func (e *ssaEmitter) releaseSSA() {
 	e.predIndex = nil
 	e.inReturn = false
 	e.paramViews = nil
+}
+
+// parseRenderedFloatFunctions collects function names declared with a floating
+// return type in the rendered header. Readable passes run after SSA values are
+// released, so this keeps the return type available for safe cast lowering.
+func parseRenderedFloatFunctions(text string) map[string]bool {
+	var out map[string]bool
+	eachLine(text, func(line string) {
+		t := strings.TrimSpace(line)
+		for _, prefix := range []string{"extern ", "static ", "inline "} {
+			for strings.HasPrefix(t, prefix) {
+				t = strings.TrimSpace(t[len(prefix):])
+			}
+		}
+		if !strings.HasPrefix(t, "double ") && !strings.HasPrefix(t, "float ") {
+			return
+		}
+		space := strings.IndexByte(t, ' ')
+		if space <= 0 {
+			return
+		}
+		rest := strings.TrimSpace(t[space+1:])
+		open := strings.IndexByte(rest, '(')
+		if open <= 0 {
+			return
+		}
+		name := strings.TrimSpace(rest[:open])
+		if !validCleanupIdent(name) {
+			return
+		}
+		if out == nil {
+			out = make(map[string]bool)
+		}
+		out[name] = true
+	})
+	return out
+}
+
+func eachLine(text string, visit func(string)) {
+	for len(text) > 0 {
+		idx := strings.IndexByte(text, '\n')
+		if idx < 0 {
+			visit(text)
+			return
+		}
+		visit(text[:idx])
+		text = text[idx+1:]
+	}
 }
