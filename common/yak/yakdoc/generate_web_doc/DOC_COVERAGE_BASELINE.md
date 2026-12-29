@@ -6,7 +6,7 @@
 
 - 生成时间：2026-06-19 12:50 CST
 - 生成器：`common/yak/yakdoc/generate_web_doc/generate_web_doc.go`
-- 生成口径：与 CI（`.github/workflows/generate-web-doc.yml`）完全一致，使用 `-gcflags=all=-l` 禁用内联，保证 go/doc 注释按声明行正确关联。
+- 生成口径：与 GitLab CI（`release-pipelines/scripts/yaklang/generate-web-docs.sh`）完全一致，使用 `-gcflags=all=-l` 禁用内联，保证 go/doc 注释按声明行正确关联。
 - 生成器 `main()` 已固化 `debug.SetGCPercent(-1)`，规避 vendored ANTLR4 运行时的堆损坏崩溃；本次两次全量生成均一次通过，无崩溃、无重试。
 
 ## 总览数字
