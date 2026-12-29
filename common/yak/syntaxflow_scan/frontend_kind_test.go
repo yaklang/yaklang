@@ -30,15 +30,20 @@ func registerBinaryStub(t *testing.T, compile func(ctx context.Context, target s
 // the scan is expected to persist.
 func registerBinaryStubWithCoverage(t *testing.T, compile func(ctx context.Context, target string) ([]*ssaapi.Program, []ssaconfig.InputCoverage, error)) {
 	t.Helper()
-	original := ssaapi.LanguageBuilderCreater[ssaconfig.PHP]
-	stub := ssaapi.LanguageBuilder{
-		Kind: ssaapi.LanguageKindBinary,
+	language := ssaconfig.Language("test-binary")
+	original, existed := ssaapi.BinaryFrontends[language]
+	ssaapi.RegisterBinaryFrontend(language, ssaapi.BinaryFrontend{
 		Compile: func(ctx context.Context, _ *ssaconfig.Config, target string, _ ...ssaconfig.Option) ([]*ssaapi.Program, []ssaconfig.InputCoverage, error) {
 			return compile(ctx, target)
 		},
-	}
-	ssaapi.LanguageBuilderCreater[ssaconfig.PHP] = append(append([]ssaapi.LanguageBuilder{}, original...), stub)
-	t.Cleanup(func() { ssaapi.LanguageBuilderCreater[ssaconfig.PHP] = original })
+	})
+	t.Cleanup(func() {
+		if existed {
+			ssaapi.BinaryFrontends[language] = original
+			return
+		}
+		delete(ssaapi.BinaryFrontends, language)
+	})
 }
 
 func TestScanProjectLanguageKindAllSurvivesSourceFailure(t *testing.T) {
@@ -68,7 +73,7 @@ func TestScanProjectLanguageKindAllSurvivesSourceFailure(t *testing.T) {
 		ssaconfig.WithCodeSourceLocalFile(dir),
 		ssaconfig.WithSetProgramName(fmt.Sprintf("%s-%s", t.Name(), uuid.NewString())),
 		syntaxflow_scan.WithMode(syntaxflow_scan.SSAMode),
-		syntaxflow_scan.WithAllLanguages(ssaapi.LanguageKindAll),
+		syntaxflow_scan.WithAllLanguages(syntaxflow_scan.LanguageKindAll),
 	)
 	require.NoError(t, err, "one failed frontend must not discard the other frontend's program")
 	require.True(t, sourceCalled)
@@ -100,7 +105,7 @@ func TestScanProjectRecordsPartialCoverage(t *testing.T) {
 		ssaconfig.WithCodeSourceLocalFile(dir),
 		ssaconfig.WithSetProgramName(fmt.Sprintf("%s-%s", t.Name(), uuid.NewString())),
 		syntaxflow_scan.WithMode(syntaxflow_scan.SSAMode),
-		syntaxflow_scan.WithAllLanguages(ssaapi.LanguageKindBinary),
+		syntaxflow_scan.WithAllLanguages(syntaxflow_scan.LanguageKindBinary),
 	)
 	require.NoError(t, err)
 	require.True(t, result.Succeeded, "a partial input still keeps its scanned result")

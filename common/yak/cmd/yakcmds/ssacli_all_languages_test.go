@@ -31,9 +31,31 @@ func TestCodeScanAllLanguageConflictsWithExplicitLanguage(t *testing.T) {
 }
 
 func TestCodeScanAllLanguageRejectsUnknownKind(t *testing.T) {
-	err := runCodeScan(t, "yak", "code-scan", "--all-language", "bogus",
-		"--debug", filepath.Join(t.TempDir(), "debug"))
-	require.ErrorContains(t, err, `unknown --all-language value "bogus"`)
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{
+			name: "unknown value",
+			args: []string{"yak", "code-scan", "--all-language", "bogus",
+				"--debug", filepath.Join(t.TempDir(), "debug")},
+			want: `unknown language kind "bogus"`,
+		},
+		{
+			name: "explicit empty value",
+			args: []string{"yak", "code-scan", "--all-language=",
+				"--debug", filepath.Join(t.TempDir(), "debug")},
+			want: `unknown language kind ""`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := runCodeScan(t, tc.args...)
+			require.ErrorContains(t, err, "--all-language")
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
 }
 
 func TestCodeScanAllLanguageKindConflictsWithExplicitLanguage(t *testing.T) {

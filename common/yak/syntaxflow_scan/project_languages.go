@@ -11,7 +11,7 @@ import (
 // same source tree. Source rules still inspect the tree once; struct/SSA rules
 // then run on the program of their own language. An empty kind keeps the
 // historical single-language run.
-var WithAllLanguages = ssaconfig.SetOption("syntaxflow-scan/allLanguages", func(c *Config, kind ssaapi.LanguageKind) {
+var WithAllLanguages = ssaconfig.SetOption("syntaxflow-scan/allLanguages", func(c *Config, kind LanguageKind) {
 	c.allLanguages = kind
 })
 
@@ -23,10 +23,9 @@ func projectLanguageConfigs(cfg *ssaconfig.Config) ([]*ssaconfig.Config, error) 
 	if err != nil {
 		return nil, err
 	}
-	frontends := ssaapi.LanguageFrontends(ssaapi.LanguageKindSource)
-	configs := make([]*ssaconfig.Config, 0, len(frontends))
-	for _, frontend := range frontends {
-		language := frontend.Language
+	languages := ssaapi.SortedSourceLanguages()
+	configs := make([]*ssaconfig.Config, 0, len(languages))
+	for _, language := range languages {
 		child, err := ssaconfig.NewCLIScanConfig(
 			ssaconfig.WithJsonRawConfig(raw),
 			copyExtraInfoOption(cfg),

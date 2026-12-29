@@ -23,20 +23,25 @@ func newTestProjectConfig(t *testing.T, target string, opts ...ssaconfig.Option)
 	return cfg
 }
 
-// registerStubBinaryFrontend adds a binary form of a language that has none in
-// this build, so a scheduling test can observe binary jobs without ssa_compile.
-func registerStubBinaryFrontend(t *testing.T, language ssaconfig.Language, match func(string) bool) {
+// registerStubBinaryFrontend adds one binary frontend so a scheduling test can
+// observe binary jobs without ssa_compile.
+func registerStubBinaryFrontend(t *testing.T, match func(string) bool) {
 	t.Helper()
-	original := ssaapi.LanguageBuilderCreater[language]
-	stub := ssaapi.LanguageBuilder{
-		Kind:  ssaapi.LanguageKindBinary,
+	language := ssaconfig.Language("test-binary")
+	original, existed := ssaapi.BinaryFrontends[language]
+	ssaapi.RegisterBinaryFrontend(language, ssaapi.BinaryFrontend{
 		Match: func(_ context.Context, path string) (bool, error) { return match(path), nil },
 		Compile: func(context.Context, *ssaconfig.Config, string, ...ssaconfig.Option) ([]*ssaapi.Program, []ssaconfig.InputCoverage, error) {
 			return nil, nil, nil
 		},
-	}
-	ssaapi.LanguageBuilderCreater[language] = append(append([]ssaapi.LanguageBuilder{}, original...), stub)
-	t.Cleanup(func() { ssaapi.LanguageBuilderCreater[language] = original })
+	})
+	t.Cleanup(func() {
+		if existed {
+			ssaapi.BinaryFrontends[language] = original
+			return
+		}
+		delete(ssaapi.BinaryFrontends, language)
+	})
 }
 
 func TestProjectCompileJobsDefaultIsSingleSourceJob(t *testing.T) {
@@ -47,16 +52,16 @@ func TestProjectCompileJobsDefaultIsSingleSourceJob(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
 	require.False(t, jobs[0].isBinary())
-	require.Equal(t, cfg.GetLanguage(), jobs[0].Frontend.Language)
+	require.Equal(t, cfg.GetLanguage(), jobs[0].Language)
 }
 
 func TestProjectCompileJobsAllKindsOnDirectory(t *testing.T) {
-	registerStubBinaryFrontend(t, ssaconfig.PHP, func(string) bool { return false })
+	registerStubBinaryFrontend(t, func(string) bool { return false })
 
 	target := t.TempDir()
-	cfg := newTestProjectConfig(t, target, WithAllLanguages(ssaapi.LanguageKindAll))
+	cfg := newTestProjectConfig(t, target, WithAllLanguages(LanguageKindAll))
 	ssaconfig.ApplyExtraOptions(cfg, cfg.Config)
-	require.Equal(t, ssaapi.LanguageKindAll, cfg.allLanguages)
+	require.Equal(t, LanguageKindAll, cfg.allLanguages)
 
 	request, err := resolveProjectFrontendRequest(context.Background(), cfg)
 	require.NoError(t, err)
@@ -75,17 +80,17 @@ func TestProjectCompileJobsAllKindsOnDirectory(t *testing.T) {
 		require.False(t, job.Config.GetCodeSourceJarRecursiveParse(),
 			"archives belong to the binary frontends")
 	}
-	require.Equal(t, len(ssaapi.LanguageFrontends(ssaapi.LanguageKindSource)), sourceJobs)
-	require.Equal(t, len(ssaapi.LanguageFrontends(ssaapi.LanguageKindBinary)), binaryJobs)
+	require.Equal(t, len(ssaapi.SortedSourceLanguages()), sourceJobs)
+	require.Equal(t, len(ssaapi.SortedBinaryFrontendLanguages()), binaryJobs)
 	require.Greater(t, binaryJobs, 0)
 }
 
 func TestProjectCompileJobsBinaryClaimsFileTarget(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "sample")
 	require.NoError(t, os.WriteFile(file, []byte("binary"), 0o644))
-	registerStubBinaryFrontend(t, ssaconfig.PHP, func(path string) bool { return path == file })
+	registerStubBinaryFrontend(t, func(path string) bool { return path == file })
 
-	cfg := newTestProjectConfig(t, file, WithAllLanguages(ssaapi.LanguageKindAll))
+	cfg := newTestProjectConfig(t, file, WithAllLanguages(LanguageKindAll))
 	request, err := resolveProjectFrontendRequest(context.Background(), cfg)
 	require.NoError(t, err)
 	require.False(t, request.Source, "a binary frontend claims the file")
@@ -94,28 +99,26 @@ func TestProjectCompileJobsBinaryClaimsFileTarget(t *testing.T) {
 func TestResolveProjectFrontendRequestWithoutBinaryFrontendKeepsSource(t *testing.T) {
 	// The CLI links ssa_compile, so artifact frontends are normally present.
 	// A library build can omit it; removing the registrations reproduces that.
-	saved := make(map[ssaconfig.Language][]ssaapi.LanguageBuilder)
-	for _, language := range []ssaconfig.Language{ssaconfig.BINARY, ssaconfig.JAR} {
-		saved[language] = ssaapi.LanguageBuilderCreater[language]
-		delete(ssaapi.LanguageBuilderCreater, language)
+	saved := make(map[ssaconfig.Language]ssaapi.BinaryFrontend)
+	for _, language := range ssaapi.SortedBinaryFrontendLanguages() {
+		saved[language] = ssaapi.BinaryFrontends[language]
+		delete(ssaapi.BinaryFrontends, language)
 	}
 	t.Cleanup(func() {
-		for language, frontends := range saved {
-			if frontends != nil {
-				ssaapi.LanguageBuilderCreater[language] = frontends
-			}
+		for language, frontend := range saved {
+			ssaapi.BinaryFrontends[language] = frontend
 		}
 	})
-	require.Empty(t, ssaapi.LanguageFrontends(ssaapi.LanguageKindBinary))
+	require.Empty(t, ssaapi.SortedBinaryFrontendLanguages())
 
 	target := t.TempDir()
-	combined := newTestProjectConfig(t, target, WithAllLanguages(ssaapi.LanguageKindAll))
+	combined := newTestProjectConfig(t, target, WithAllLanguages(LanguageKindAll))
 	request, err := resolveProjectFrontendRequest(context.Background(), combined)
 	require.NoError(t, err)
 	require.True(t, request.Source)
 	require.False(t, request.Binary, "a combined request keeps the source scan")
 
-	binaryOnly := newTestProjectConfig(t, target, WithAllLanguages(ssaapi.LanguageKindBinary))
+	binaryOnly := newTestProjectConfig(t, target, WithAllLanguages(LanguageKindBinary))
 	request, err = resolveProjectFrontendRequest(context.Background(), binaryOnly)
 	require.NoError(t, err)
 	require.False(t, request.Source)
@@ -123,7 +126,7 @@ func TestResolveProjectFrontendRequestWithoutBinaryFrontendKeepsSource(t *testin
 }
 
 func TestResolveProjectFrontendRequestUnknownKind(t *testing.T) {
-	cfg := newTestProjectConfig(t, t.TempDir(), WithAllLanguages(ssaapi.LanguageKind("bogus")))
+	cfg := newTestProjectConfig(t, t.TempDir(), WithAllLanguages(LanguageKind("bogus")))
 	_, err := resolveProjectFrontendRequest(context.Background(), cfg)
 	require.ErrorContains(t, err, "unknown language kind")
 }

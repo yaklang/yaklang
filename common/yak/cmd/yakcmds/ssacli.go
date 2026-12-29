@@ -1446,25 +1446,6 @@ Use --severity and --rule to filter output.`,
 	},
 }
 
-// parseLanguageKind reads the optional value of --all-language: an omitted flag
-// keeps the historical single-language run, "source" compiles every source
-// language, "all" adds the binary frontends, and "binary" compiles only those.
-func parseLanguageKind(c *cli.Context) (ssaapi.LanguageKind, error) {
-	if !c.IsSet("all-language") {
-		return "", nil
-	}
-	switch strings.ToLower(strings.TrimSpace(c.String("all-language"))) {
-	case "", "source":
-		return ssaapi.LanguageKindSource, nil
-	case "all":
-		return ssaapi.LanguageKindAll, nil
-	case "binary":
-		return ssaapi.LanguageKindBinary, nil
-	default:
-		return "", utils.Errorf("unknown --all-language value %q (use all or binary)", c.String("all-language"))
-	}
-}
-
 var ssaCodeScan = &cli.Command{
 	Name:      "code-scan",
 	Aliases:   []string{"codescan,sfscan"},
@@ -1613,12 +1594,16 @@ Frontends default to source languages only. --all-language all also compiles bin
 		},
 	},
 	Action: func(c *cli.Context) (e error) {
-		if c.IsSet("all-language") && c.IsSet("language") {
-			return utils.Error("--all-language and --language/-l are mutually exclusive")
-		}
-		languageKind, err := parseLanguageKind(c)
-		if err != nil {
-			return err
+		var languageKind syntaxflow_scan.LanguageKind
+		var err error
+		if c.IsSet("all-language") {
+			if c.IsSet("language") {
+				return utils.Error("--all-language and --language/-l are mutually exclusive")
+			}
+			languageKind, err = syntaxflow_scan.ParseLanguageKind(c.String("all-language"))
+			if err != nil {
+				return utils.Wrap(err, "--all-language")
+			}
 		}
 		defer func() {
 			log.Infof("code scan done")

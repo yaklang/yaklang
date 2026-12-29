@@ -461,14 +461,14 @@ alert $hit`
 	dir := t.TempDir()
 	for _, tc := range []struct {
 		name         string
-		allLanguages ssaapi.LanguageKind
+		allLanguages LanguageKind
 		custom       bool
 		want         []ssaconfig.Language
 	}{
 		{name: "builtin single language"},
 		{name: "custom single language", custom: true},
-		{name: "builtin all languages", allLanguages: ssaapi.LanguageKindSource, want: []ssaconfig.Language{ssaconfig.JAVA}},
-		{name: "custom all languages", allLanguages: ssaapi.LanguageKindSource, custom: true},
+		{name: "builtin all languages", allLanguages: LanguageKindSource, want: []ssaconfig.Language{ssaconfig.JAVA}},
+		{name: "custom all languages", allLanguages: LanguageKindSource, custom: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var compiled []ssaconfig.Language
@@ -490,9 +490,7 @@ alert $hit`
 			}
 			want := tc.want
 			if tc.allLanguages != "" && tc.custom {
-				for _, frontend := range ssaapi.LanguageFrontends(ssaapi.LanguageKindSource) {
-					want = append(want, frontend.Language)
-				}
+				want = append(want, ssaapi.SortedSourceLanguages()...)
 			}
 			_, err := ScanProject(context.Background(), opts...)
 			if len(want) == 0 {

@@ -15,7 +15,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	_ "github.com/yaklang/yaklang/common/yak/ssa_compile"
-	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/sfreport"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/test/ssatest"
@@ -131,7 +130,7 @@ func scanPartialJar(t *testing.T, jarPath string, reporter sfreport.IReport) syn
 		ssaconfig.WithCodeSourceLocalFile(jarPath),
 		ssaconfig.WithSetProgramName(fmt.Sprintf("%s-%s", t.Name(), uuid.NewString())),
 		syntaxflow_scan.WithMode(syntaxflow_scan.SSAMode),
-		syntaxflow_scan.WithAllLanguages(ssaapi.LanguageKindBinary),
+		syntaxflow_scan.WithAllLanguages(syntaxflow_scan.LanguageKindBinary),
 		syntaxflow_scan.WithReporter(reporter),
 		ssaconfig.WithRuleInputRaw(partialJarRule()),
 	)
@@ -293,7 +292,7 @@ func scanMixedVersionJar(t *testing.T, jarPath string, reporter sfreport.IReport
 		ssaconfig.WithCodeSourceLocalFile(jarPath),
 		ssaconfig.WithSetProgramName(fmt.Sprintf("%s-%s", t.Name(), uuid.NewString())),
 		syntaxflow_scan.WithMode(syntaxflow_scan.SSAMode),
-		syntaxflow_scan.WithAllLanguages(ssaapi.LanguageKindBinary),
+		syntaxflow_scan.WithAllLanguages(syntaxflow_scan.LanguageKindBinary),
 		syntaxflow_scan.WithReporter(reporter),
 		ssaconfig.WithRuleInputRaw(partialJarRule()),
 	)
@@ -408,7 +407,7 @@ func scanArchiveDirectory(t *testing.T, dir string, reporter sfreport.IReport) s
 		ssaconfig.WithCodeSourceLocalFile(dir),
 		ssaconfig.WithSetProgramName(fmt.Sprintf("%s-%s", t.Name(), uuid.NewString())),
 		syntaxflow_scan.WithMode(syntaxflow_scan.SSAMode),
-		syntaxflow_scan.WithAllLanguages(ssaapi.LanguageKindBinary),
+		syntaxflow_scan.WithAllLanguages(syntaxflow_scan.LanguageKindBinary),
 		syntaxflow_scan.WithReporter(reporter),
 		ssaconfig.WithRuleInputRaw(partialJarRule()),
 	)

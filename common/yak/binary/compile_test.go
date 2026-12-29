@@ -1,8 +1,8 @@
-package ssa_compile
+package binary
 
 import (
 	"context"
-	"encoding/binary"
+	encbinary "encoding/binary"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,12 +40,12 @@ func minimalELFFile(t *testing.T, dir, name string) string {
 	t.Helper()
 	raw := make([]byte, 64)
 	copy(raw, []byte{0x7f, 'E', 'L', 'F', 2, 1, 1})
-	binary.LittleEndian.PutUint16(raw[16:], 2)  // ET_EXEC
-	binary.LittleEndian.PutUint16(raw[18:], 62) // EM_X86_64
-	binary.LittleEndian.PutUint32(raw[20:], 1)  // EV_CURRENT
-	binary.LittleEndian.PutUint64(raw[24:], 0x401000)
-	binary.LittleEndian.PutUint16(raw[52:], 64)
-	binary.LittleEndian.PutUint16(raw[58:], 64)
+	encbinary.LittleEndian.PutUint16(raw[16:], 2)  // ET_EXEC
+	encbinary.LittleEndian.PutUint16(raw[18:], 62) // EM_X86_64
+	encbinary.LittleEndian.PutUint32(raw[20:], 1)  // EV_CURRENT
+	encbinary.LittleEndian.PutUint64(raw[24:], 0x401000)
+	encbinary.LittleEndian.PutUint16(raw[52:], 64)
+	encbinary.LittleEndian.PutUint16(raw[58:], 64)
 	path := filepath.Join(dir, name)
 	require.NoError(t, os.WriteFile(path, raw, 0o644))
 	return path
@@ -56,21 +56,21 @@ func TestMatchJavaArchive(t *testing.T) {
 	dir := t.TempDir()
 
 	require.True(t, fileExists(t, testJarPath))
-	matched, err := matchJavaArchive(ctx, testJarPath)
+	matched, err := MatchJavaArchive(ctx, testJarPath)
 	require.NoError(t, err)
 	require.True(t, matched)
 
 	// A .jar suffix alone is not enough: the zip magic must be present.
 	fake := filepath.Join(dir, "fake.jar")
 	require.NoError(t, os.WriteFile(fake, []byte("not a zip"), 0o644))
-	matched, err = matchJavaArchive(ctx, fake)
+	matched, err = MatchJavaArchive(ctx, fake)
 	require.NoError(t, err)
 	require.False(t, matched)
 
 	// A real zip without a Java suffix is not claimed by this sub-type.
 	zipLike := filepath.Join(dir, "data.zip")
 	require.NoError(t, os.WriteFile(zipLike, []byte{'P', 'K', 3, 4, 0, 0}, 0o644))
-	matched, err = matchJavaArchive(ctx, zipLike)
+	matched, err = MatchJavaArchive(ctx, zipLike)
 	require.NoError(t, err)
 	require.False(t, matched)
 }
@@ -80,38 +80,37 @@ func TestMatchNativeBinary(t *testing.T) {
 	dir := t.TempDir()
 
 	elf := minimalELFFile(t, dir, "sample")
-	matched, err := matchNativeBinary(ctx, elf)
+	matched, err := MatchNative(ctx, elf)
 	require.NoError(t, err)
 	require.True(t, matched)
 
 	text := filepath.Join(dir, "notes.txt")
 	require.NoError(t, os.WriteFile(text, []byte("plain text"), 0o644))
-	matched, err = matchNativeBinary(ctx, text)
+	matched, err = MatchNative(ctx, text)
 	require.NoError(t, err)
 	require.False(t, matched)
 }
 
-// The artifact frontends register under their own language ids with the binary
-// kind. C and Java keep one source entry each; registration does not append to
-// the language it decompiles or lifts to.
+// The artifact frontends register under their own language ids in the binary
+// registry. C and Java keep their source builder; registration does not append
+// to the language it decompiles or lifts to.
 func TestBinaryFrontendsRegisterArtifactLanguages(t *testing.T) {
 	for _, language := range []ssaconfig.Language{ssaconfig.BINARY, ssaconfig.JAR} {
-		frontends := ssaapi.LanguageBuilderCreater[language]
-		require.Len(t, frontends, 1, "%s must register one frontend", language)
-		require.Equal(t, ssaapi.LanguageKindBinary, frontends[0].Kind)
-		require.NotNil(t, frontends[0].Compile, "%s must register a compiler", language)
-		require.NotNil(t, frontends[0].Match, "%s must register a matcher", language)
+		frontend, ok := ssaapi.BinaryFrontends[language]
+		require.True(t, ok, "%s must register one frontend", language)
+		require.NotNil(t, frontend.Compile, "%s must register a compiler", language)
+		require.NotNil(t, frontend.Match, "%s must register a matcher", language)
 	}
 
-	require.Len(t, ssaapi.LanguageBuilderCreater[ssaconfig.C], 1,
-		"native compilation must not append a frontend to C")
-	require.Len(t, ssaapi.LanguageBuilderCreater[ssaconfig.JAVA], 1,
-		"archive decompilation must not append a frontend to Java")
+	require.NotContains(t, ssaapi.LanguageBuilderCreater, ssaconfig.BINARY,
+		"native compilation must not add a source builder")
+	require.NotContains(t, ssaapi.LanguageBuilderCreater, ssaconfig.JAR,
+		"archive decompilation must not add a source builder")
+	require.NotNil(t, ssaapi.LanguageBuilderCreater[ssaconfig.C])
+	require.NotNil(t, ssaapi.LanguageBuilderCreater[ssaconfig.JAVA])
 
-	binaryFrontends := ssaapi.LanguageFrontends(ssaapi.LanguageKindBinary)
-	require.Len(t, binaryFrontends, 2)
-	require.Equal(t, ssaconfig.BINARY, binaryFrontends[0].Language)
-	require.Equal(t, ssaconfig.JAR, binaryFrontends[1].Language)
+	require.Equal(t, []ssaconfig.Language{ssaconfig.BINARY, ssaconfig.JAR},
+		ssaapi.SortedBinaryFrontendLanguages())
 
 	builder, ok := ssaapi.BuilderCreatorFor(ssaconfig.JAVA)
 	require.True(t, ok, "Java keeps its source builder")
@@ -122,16 +121,23 @@ func TestBinaryFrontendsRegisterArtifactLanguages(t *testing.T) {
 	require.False(t, ok, "an artifact frontend has no source builder")
 }
 
-func TestRegisterLanguageFrontendReplacesSameKind(t *testing.T) {
+func TestRegisterBinaryFrontendReplacesSameKind(t *testing.T) {
 	language := ssaconfig.Language("test-frontend")
-	t.Cleanup(func() { delete(ssaapi.LanguageBuilderCreater, language) })
+	t.Cleanup(func() { delete(ssaapi.BinaryFrontends, language) })
 
-	ssaapi.RegisterLanguageFrontend(language, ssaapi.LanguageBuilder{Kind: ssaapi.LanguageKindBinary})
-	ssaapi.RegisterLanguageFrontend(language, ssaapi.LanguageBuilder{Kind: ssaapi.LanguageKindBinary})
+	ssaapi.RegisterBinaryFrontend(language, ssaapi.BinaryFrontend{
+		Match: func(context.Context, string) (bool, error) { return false, nil },
+	})
+	ssaapi.RegisterBinaryFrontend(language, ssaapi.BinaryFrontend{
+		Compile: func(context.Context, *ssaconfig.Config, string, ...ssaconfig.Option) ([]*ssaapi.Program, []ssaconfig.InputCoverage, error) {
+			return nil, nil, nil
+		},
+	})
 
-	frontends := ssaapi.LanguageBuilderCreater[language]
-	require.Len(t, frontends, 1, "registering the same kind replaces the earlier entry")
-	require.Equal(t, ssaapi.LanguageKindBinary, frontends[0].Kind)
+	frontend, ok := ssaapi.BinaryFrontends[language]
+	require.True(t, ok)
+	require.Nil(t, frontend.Match, "registering the same language replaces the earlier frontend")
+	require.NotNil(t, frontend.Compile)
 }
 
 func TestDiscoverBinaryInputsFromDirectory(t *testing.T) {
@@ -146,13 +152,13 @@ func TestDiscoverBinaryInputsFromDirectory(t *testing.T) {
 	cfg, err := ssaconfig.NewCLIScanConfig(ssaconfig.WithCodeSourceLocalFile(dir))
 	require.NoError(t, err)
 
-	nativeInputs, err := discoverBinaryInputs(ctx, cfg, dir, matchNativeBinary)
+	nativeInputs, err := discoverBinaryInputs(ctx, cfg, dir, MatchNative)
 	require.NoError(t, err)
 	require.Len(t, nativeInputs, 1)
 	require.Equal(t, "app", filepath.Base(nativeInputs[0]))
 	require.True(t, fileExists(t, elf))
 
-	archiveInputs, err := discoverBinaryInputs(ctx, cfg, dir, matchJavaArchive)
+	archiveInputs, err := discoverBinaryInputs(ctx, cfg, dir, MatchJavaArchive)
 	require.NoError(t, err)
 	require.Len(t, archiveInputs, 1)
 	require.Equal(t, "sample.jar", filepath.Base(archiveInputs[0]))
@@ -165,11 +171,11 @@ func TestDiscoverBinaryInputsNoMatch(t *testing.T) {
 	cfg, err := ssaconfig.NewCLIScanConfig(ssaconfig.WithCodeSourceLocalFile(dir))
 	require.NoError(t, err)
 
-	inputs, err := discoverBinaryInputs(ctx, cfg, dir, matchNativeBinary)
+	inputs, err := discoverBinaryInputs(ctx, cfg, dir, MatchNative)
 	require.NoError(t, err)
 	require.Empty(t, inputs)
 
-	programs, _, err := compileNativeBinaries(ctx, cfg, dir)
+	programs, _, err := CompileNative(ctx, cfg, dir)
 	require.ErrorIs(t, err, ssaapi.ErrNoFoundCompiledFile)
 	require.Empty(t, programs)
 }
@@ -284,7 +290,7 @@ func TestLongSharedPrefixBasesPersistAndReloadSeparately(t *testing.T) {
 			ssaconfig.WithSetProgramName(base),
 		)
 		require.NoError(t, err)
-		programs, _, err := compileJavaArchives(context.Background(), cfg, testJarPath)
+		programs, _, err := CompileJavaArchive(context.Background(), cfg, testJarPath)
 		require.NoError(t, err)
 		require.Len(t, programs, 1)
 		names = append(names, programs[0].GetProgramName())
@@ -327,10 +333,10 @@ func TestSameStemNativeAndArchivePersistAndReloadSeparately(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	nativePrograms, _, err := compileNativeBinaries(context.Background(), cfg, dir)
+	nativePrograms, _, err := CompileNative(context.Background(), cfg, dir)
 	require.NoError(t, err)
 	require.Len(t, nativePrograms, 1)
-	archivePrograms, _, err := compileJavaArchives(context.Background(), cfg, dir)
+	archivePrograms, _, err := CompileJavaArchive(context.Background(), cfg, dir)
 	require.NoError(t, err)
 	require.Len(t, archivePrograms, 1)
 

@@ -1,4 +1,4 @@
-package ssa_compile
+package binary
 
 import (
 	"bytes"
@@ -31,15 +31,13 @@ import (
 // Both produce ordinary SSA programs, so the scan, risk and persistence
 // pipelines need no special case.
 func init() {
-	ssaapi.RegisterLanguageFrontend(ssaconfig.BINARY, ssaapi.LanguageBuilder{
-		Kind:    ssaapi.LanguageKindBinary,
-		Compile: compileNativeBinaries,
-		Match:   matchNativeBinary,
+	ssaapi.RegisterBinaryFrontend(ssaconfig.BINARY, ssaapi.BinaryFrontend{
+		Match:   MatchNative,
+		Compile: CompileNative,
 	})
-	ssaapi.RegisterLanguageFrontend(ssaconfig.JAR, ssaapi.LanguageBuilder{
-		Kind:    ssaapi.LanguageKindBinary,
-		Compile: compileJavaArchives,
-		Match:   matchJavaArchive,
+	ssaapi.RegisterBinaryFrontend(ssaconfig.JAR, ssaapi.BinaryFrontend{
+		Match:   MatchJavaArchive,
+		Compile: CompileJavaArchive,
 	})
 }
 
@@ -58,19 +56,19 @@ const (
 	binaryProgramHashLen = 10
 )
 
-// compileNativeBinaries builds one program per native executable under target.
-func compileNativeBinaries(ctx context.Context, cfg *ssaconfig.Config, target string, extra ...ssaconfig.Option) ([]*ssaapi.Program, []ssaconfig.InputCoverage, error) {
-	return compileBinaryInputs(ctx, cfg, target, binaryKindNative, matchNativeBinary, buildNativeBinaryProgram, extra...)
+// CompileNative builds one program per native executable under target.
+func CompileNative(ctx context.Context, cfg *ssaconfig.Config, target string, extra ...ssaconfig.Option) ([]*ssaapi.Program, []ssaconfig.InputCoverage, error) {
+	return compileBinaryInputs(ctx, cfg, target, binaryKindNative, MatchNative, buildNativeBinaryProgram, extra...)
 }
 
-// compileJavaArchives builds one program per jar/war/ear archive under target.
-func compileJavaArchives(ctx context.Context, cfg *ssaconfig.Config, target string, extra ...ssaconfig.Option) ([]*ssaapi.Program, []ssaconfig.InputCoverage, error) {
-	return compileBinaryInputs(ctx, cfg, target, binaryKindJar, matchJavaArchive, buildJavaArchiveProgram, extra...)
+// CompileJavaArchive builds one program per jar/war/ear archive under target.
+func CompileJavaArchive(ctx context.Context, cfg *ssaconfig.Config, target string, extra ...ssaconfig.Option) ([]*ssaapi.Program, []ssaconfig.InputCoverage, error) {
+	return compileBinaryInputs(ctx, cfg, target, binaryKindJar, MatchJavaArchive, buildJavaArchiveProgram, extra...)
 }
 
 // matchJavaArchive claims jar/war/ear inputs. The suffix decides cheaply and
 // the zip magic prevents a renamed text file from entering the decompiler.
-func matchJavaArchive(ctx context.Context, path string) (bool, error) {
+func MatchJavaArchive(ctx context.Context, path string) (bool, error) {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".jar", ".war", ".ear":
 	default:
@@ -95,7 +93,7 @@ func matchJavaArchive(ctx context.Context, path string) (bool, error) {
 // matchNativeBinary claims files a reify loader recognises by header. A file
 // with no native header is not an error: most files in a project are not
 // binaries, so detection reports "no match" instead of failing the walk.
-func matchNativeBinary(ctx context.Context, path string) (bool, error) {
+func MatchNative(ctx context.Context, path string) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -311,6 +309,62 @@ func binaryProgramName(base, target, input, kind string, used map[string]struct{
 	}
 }
 
+func cloneConfigWithOptions(base *ssaconfig.Config, options ...ssaconfig.Option) (*ssaconfig.Config, error) {
+	if base == nil {
+		return nil, utils.Errorf("base config is nil")
+	}
+	raw, err := base.ToJSONRaw()
+	if err != nil {
+		return nil, utils.Errorf("marshal config failed: %s", err)
+	}
+	cfg, err := ssaconfig.NewCLIScanConfig(ssaconfig.WithJsonRawConfig(raw))
+	if err != nil {
+		return nil, utils.Errorf("clone config failed: %s", err)
+	}
+	if err := cfg.Update(options...); err != nil {
+		return nil, utils.Errorf("apply config options failed: %s", err)
+	}
+	return cfg, nil
+}
+
+func compileWithConfig(ctx context.Context, cfg *ssaconfig.Config, extra ...ssaconfig.Option) (*ssaapi.Program, error) {
+	if cfg == nil {
+		return nil, utils.Errorf("compile config is nil")
+	}
+	raw, err := cfg.ToJSONString()
+	if err != nil {
+		return nil, err
+	}
+	opts := []ssaconfig.Option{
+		ssaconfig.WithConfigJson(raw),
+		ssaconfig.WithContext(ctx),
+		copyExtraInfo(cfg),
+	}
+	opts = append(opts, extra...)
+	progs, err := ssaapi.ParseProject(opts...)
+	if err != nil {
+		return nil, err
+	}
+	if len(progs) == 0 || progs[0] == nil {
+		return nil, utils.Errorf("compile result is empty")
+	}
+	return progs[0], nil
+}
+
+func copyExtraInfo(src *ssaconfig.Config) ssaconfig.Option {
+	return func(dst *ssaconfig.Config) error {
+		if src == nil || dst == nil {
+			return nil
+		}
+		for key, values := range src.ExtraInfo {
+			for _, value := range values {
+				dst.SetExtraInfo(key, value)
+			}
+		}
+		return nil
+	}
+}
+
 func buildJavaArchiveProgram(ctx context.Context, cfg *ssaconfig.Config, path, programName string, extra ...ssaconfig.Option) (*ssaapi.Program, *ssaconfig.InputCoverage, error) {
 	// The Java frontend opens the archive directly. The collector records each
 	// class outcome while the frontend reads it, so no source tree is written.
@@ -327,7 +381,7 @@ func buildJavaArchiveProgram(ctx context.Context, cfg *ssaconfig.Config, path, p
 	if err != nil {
 		return nil, nil, err
 	}
-	compiled, err := CompileWithConfig(ctx, sourceConfig, extra...)
+	compiled, err := compileWithConfig(ctx, sourceConfig, extra...)
 	record := coverage.Coverage()
 	if err == nil && record.Scanned == 0 {
 		// An archive with no scannable source is a failed input. The batch
