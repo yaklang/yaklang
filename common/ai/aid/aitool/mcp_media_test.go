@@ -391,3 +391,55 @@ func TestMCPResourceReadsShareToolInvocationDeadline(t *testing.T) {
 	require.True(t, ok)
 	require.Contains(t, string(result.StructuredContent), "checkpoint")
 }
+
+func TestMCPStructuredTextDeduplication(t *testing.T) {
+	const raw = `{"value":9007199254740993,"key":"真实值"}`
+	const pretty = "{\n  \"key\": \"真实值\", \"value\": 9007199254740993\n}\n"
+	block := mcp.NewTextContent(pretty)
+	var annotated mcp.TextContent
+	require.NoError(t, json.Unmarshal([]byte(`{"type":"text","annotations":{"priority":0.9}}`), &annotated))
+	annotated.Text = pretty
+	for _, tc := range []struct {
+		name            string
+		content         []any
+		isError, reduce bool
+	}{
+		{"SDK", []any{block}, false, true},
+		{"SDK pointer", []any{&block}, false, true},
+		{"wire", []any{map[string]any{"type": "text", "text": pretty}}, false, true},
+		{"distinct large integer", []any{mcp.NewTextContent(`{"value":9007199254740992,"key":"真实值"}`)}, false, false},
+		{"trailing JSON", []any{mcp.NewTextContent(raw + " {}")}, false, false},
+		{"malformed", []any{mcp.NewTextContent(raw + " log")}, false, false},
+		{"annotations", []any{annotated}, false, false},
+		{"wire annotations", []any{map[string]any{"type": "text", "text": pretty, "annotations": nil}}, false, false},
+		{"extension", []any{map[string]any{"type": "text", "text": pretty, "extra": 1}}, false, false},
+		{"multiple", []any{block, mcp.NewTextContent("")}, false, false},
+		{"error", []any{block}, true, false},
+		{"image", []any{block, mcp.NewImageContent(base64.StdEncoding.EncodeToString(mediaPNG(t)), "image/png")}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := &mcp.CallToolResult{Content: tc.content, StructuredContent: json.RawMessage(raw), IsError: tc.isError}
+			value, stdout, err := convertMCPToolResult(context.Background(), nil, result, aimedia.Source{})
+			if tc.isError {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			if tc.reduce {
+				require.Equal(t, pretty, stdout)
+				require.Equal(t, stdout, value)
+				return
+			}
+			if tc.name == "image" {
+				media := value.(*MediaResult)
+				require.Len(t, media.Images, 1)
+				value = media.Result
+			}
+			kept := value.(*mcp.CallToolResult)
+			require.Equal(t, raw, string(kept.StructuredContent))
+			require.Equal(t, tc.isError, kept.IsError)
+			require.Len(t, kept.Content, len(tc.content))
+			require.Equal(t, tc.content[0], kept.Content[0])
+		})
+	}
+}

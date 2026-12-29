@@ -19,6 +19,7 @@ var nativeDirectToolAction = &reactloops.LoopAction{
 		"参数必须来自当前可见的完整 Schema；缺少定义先 require_tool，下一轮观察后再构参。参数错误按 Schema 修正，不委托其他模型生成参数。",
 	Options: []aitool.ToolOption{
 		aitool.WithStringParam("directly_call_tool_name", aitool.WithParam_Description("单调用的业务工具名称；批次时省略。此名称不能作为原生 function.name。")),
+		directCopyOption(),
 		aitool.WithRawParam("directly_call_tool_params", map[string]any{"type": "object", "description": "单调用业务参数，字段必须遵循已加载的业务工具 Schema；无参数工具填 {}，批次时省略。长文本写入 JSON 字符串，不输出外置 AITAG。"}),
 		aitool.WithBoolParam("async_directly_call_tool", aitool.WithParam_Default(false),
 			aitool.WithParam_Description("可选的单调用异步标记，省略时遵循工具默认策略；显式 false 同步等待，true 提交后台执行并返回 execute_id，通过 manage_async_execution_runtime 查看或等待结果。批量调用使用每项 async，可混合同步和异步。")),
@@ -63,6 +64,13 @@ func verifyNativeDirectTool(loop *reactloops.ReActLoop, action *aicommon.Action)
 	}
 	name = strings.TrimSpace(name)
 	rawParams, _ := lookupCanonicalActionParam(action, "directly_call_tool_params")
+	spec, err := directCopySpec(action)
+	if err != nil {
+		return directToolParameterError(loop, name, err)
+	}
+	if rawParams == nil && spec != "" {
+		rawParams = map[string]any{}
+	}
 	params, err := strictBatchParams(rawParams)
 	if err != nil {
 		return directToolParameterError(loop, name, utils.Wrap(err, "directly_call_tool_params"))
@@ -74,6 +82,9 @@ func verifyNativeDirectTool(loop *reactloops.ReActLoop, action *aicommon.Action)
 	tool, err := manager.GetToolByName(name)
 	if err != nil || tool == nil {
 		return directToolParameterError(loop, name, utils.Errorf("tool %q is unavailable: %v", name, err))
+	}
+	if err := resolveDirectCopy(loop, spec, tool, params); err != nil {
+		return directToolParameterError(loop, name, err)
 	}
 	if valid, errors := tool.ValidateParams(params); !valid {
 		return directToolParameterError(loop, name, utils.Errorf("invalid arguments for %q: %s", name, strings.Join(errors, "; ")))

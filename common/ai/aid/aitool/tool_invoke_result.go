@@ -40,6 +40,10 @@ type ToolResult struct {
 
 	CallExpectations string `json:"call_expectations,omitempty"`
 
+	// VerbatimText aliases a complete stdout observation in Data. It is
+	// available only while the original observation is held in memory.
+	VerbatimText string `json:"-"`
+
 	// ExecutionStatus / ExecutionStatusDetail preserve the structured execution
 	// verdict across Data canonicalization (when artifact finalization replaces
 	// Data with a bounded "RESULT:/OBSERVATIONS:/ARTIFACT:" preview string) and

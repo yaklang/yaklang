@@ -308,6 +308,9 @@ func parseDirectToolBatchActionWithMetadata(loop *reactloops.ReActLoop, action *
 	if err != nil || !hasBatch {
 		return nil, hasBatch, err
 	}
+	if spec, err := directCopySpec(action); err != nil || spec != "" {
+		return nil, true, utils.Errorf("%s is only available for a single call", directCopyField)
+	}
 	// A redundant scalar async hint is harmless on a batch. Each child owns its
 	// flag; never inherit that top-level hint or read flattened sibling fields.
 	if hasAnyCanonicalActionParam(action, "directly_call_tool_name", "directly_call_tool_params") ||

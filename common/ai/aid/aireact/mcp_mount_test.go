@@ -29,6 +29,9 @@ import (
 func TestMCPHotMountPrefixAndWriteBatch(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	const written = `{
+  "value": 9007199254740993, "key": "written-once"
+}`
 	var calls, handshakes atomic.Int32
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -67,7 +70,9 @@ func TestMCPHotMountPrefixAndWriteBatch(t *testing.T) {
 			result = mcp.ListToolsResult{Tools: tools}
 		case "tools/call":
 			calls.Add(1)
-			result = mcp.NewToolResultText("written")
+			reply := mcp.NewToolResultText(written)
+			reply.StructuredContent = json.RawMessage(`{"key":"written-once","value":9007199254740993}`)
+			result = reply
 		default:
 			t.Errorf("unexpected MCP method %q", req.Method)
 			w.WriteHeader(400)
@@ -181,6 +186,18 @@ func TestMCPHotMountPrefixAndWriteBatch(t *testing.T) {
 	for _, after := range loaded {
 		require.Contains(t, after.SemiDynamic1, "Writer manual")
 	}
+	react.config.GetTimeline().PushToolResult(&aitool.ToolResult{
+		ID: react.config.AcquireId(), Name: "plain", Success: true, VerbatimText: "one line",
+		Data: "OBSERVATIONS:\none line\n\nARTIFACT:\n- combined: c\n- result: r",
+	})
+	for native, before := range loaded {
+		after := render("verbatim", native)
+		require.Contains(t, after.TimelineOpen, "1│one line")
+		require.Equal(t, before.HighStatic, after.HighStatic)
+		require.Equal(t, before.FrozenBlock, after.FrozenBlock)
+		require.Equal(t, before.SemiDynamic1, after.SemiDynamic1)
+		require.Equal(t, before.SemiDynamic2, after.SemiDynamic2)
+	}
 	result, err := react.ExecuteToolCallGroup(ctx, react.config.DefaultTask, &aicommon.ToolCallGroupRequest{
 		Calls: []aicommon.ToolCallGroupCall{
 			{ToolName: "mcp_writer_create", Reason: "create", Params: aitool.InvokeParams{}},
@@ -198,6 +215,18 @@ func TestMCPHotMountPrefixAndWriteBatch(t *testing.T) {
 		return err == nil
 	}, 5*time.Second, 10*time.Millisecond)
 	check("refreshed", loaded)
+	// The wire response contains both JSON representations. The canonical
+	// result, the checkpoint and the actual timeline must retain just one.
+	outcome := result.Outcomes[0].Result
+	require.Equal(t, written, aicommon.VisibleResultJSON(outcome))
+	checkpoint, err := json.Marshal(outcome)
+	require.NoError(t, err)
+	require.Equal(t, 1, strings.Count(string(checkpoint), "written-once"))
+	for _, native := range []bool{false, true} {
+		before := render("fourth", native)
+		require.Equal(t, 1, strings.Count(before.TimelineOpen, "written-once"))
+		require.Contains(t, before.TimelineOpen, "9007199254740993")
+	}
 	session.UnmountMCPServer("writer")
 	check("unmounted again", loaded)
 	tl.FreezeAll()
