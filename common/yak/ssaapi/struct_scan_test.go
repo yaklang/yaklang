@@ -682,9 +682,7 @@ func TestStructScanLanguageFallsBackToBuilder(t *testing.T) {
 	cfg.Config = sc
 	require.Empty(t, cfg.structScanLanguage(), "no language and no builder means unknown")
 
-	createPHP, ok := BuilderCreatorFor(ssaconfig.PHP)
-	require.True(t, ok)
-	cfg.LanguageBuilder = createPHP()
+	cfg.LanguageBuilder = LanguageBuilderCreater[ssaconfig.PHP]()
 	require.Equal(t, ssaconfig.PHP, cfg.structScanLanguage(),
 		"the frontend chosen by auto-detection decides the struct rule language")
 

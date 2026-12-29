@@ -13,7 +13,7 @@ import (
 // through it, mirroring how the engine drives partition + dependencies.
 func buildPlanForLanguage(t *testing.T, lang ssaconfig.Language, fs filesys_interface.FileSystem, files []string) *UnitPlan {
 	t.Helper()
-	create, ok := BuilderCreatorFor(lang)
+	create, ok := LanguageBuilderCreater[lang]
 	require.True(t, ok, "no builder registered for language %v", lang)
 	return buildCompileUnitPlan(create(), lang, fs, files)
 }
@@ -561,17 +561,13 @@ func TestCompileUnitSplitCycleDeclarations(t *testing.T) {
 	require.Len(t, plan.Order, 1)
 	batches := buildCompileUnitExecutionBatches(plan.Order, 1, 1)
 	require.Len(t, batches, 4)
-	scalaCreate, ok := BuilderCreatorFor(ssaconfig.SCALA)
-	require.True(t, ok)
-	builder := scalaCreate()
+	builder := LanguageBuilderCreater[ssaconfig.SCALA]()
 	deps := splitCycleDeclarations(builder, plan, batches)
 	require.Len(t, deps, 1)
 	require.Len(t, deps[0], 1)
 	require.Equal(t, []string{files[0]}, deps[0][0].Files)
 	require.Empty(t, splitCycleDeclarations(builder, plan, []compileUnitExecutionBatch{buildSingleBatch(plan.Order)}))
-	javaCreate, ok := BuilderCreatorFor(ssaconfig.JAVA)
-	require.True(t, ok)
-	require.Empty(t, splitCycleDeclarations(javaCreate(), plan, batches))
+	require.Empty(t, splitCycleDeclarations(LanguageBuilderCreater[ssaconfig.JAVA](), plan, batches))
 }
 
 func TestCompileUnitGoRootAndNestedModules(t *testing.T) {

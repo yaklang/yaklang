@@ -287,7 +287,7 @@ func ScanProject(ctx context.Context, opts ...ssaconfig.Option) (result ProjectR
 				applicable = append(applicable, compileJob)
 				continue
 			}
-			language := ssaconfig.CanonicalLanguage(compileJob.Frontend.Language)
+			language := ssaconfig.CanonicalLanguage(compileJob.Language)
 			matches := general || unspecified || language == "" || cfg.GetScanIgnoreLanguage()
 			if !matches {
 				for allowed := range ruleLanguageAllowlist(selected, language) {
@@ -393,7 +393,7 @@ func ScanProject(ctx context.Context, opts ...ssaconfig.Option) (result ProjectR
 			var jobCoverage []ssaconfig.InputCoverage
 			var jobErr error
 			if job.isBinary() {
-				jobPrograms, jobCoverage, jobErr = job.Frontend.Compile(compileCtx, cfg.Config, job.Target, compileOpts...)
+				jobPrograms, jobCoverage, jobErr = job.Binary.Compile(compileCtx, cfg.Config, job.Target, compileOpts...)
 			} else {
 				var prog *ssaapi.Program
 				prog, jobErr = compileProductProject(compileCtx, job.Config, compileOpts...)
@@ -578,7 +578,7 @@ func finishScanProject(cfg *Config, recorder *stageOutcomeRecorder, programName 
 		result.SourceStatistics = recorder.SourceStatistics()
 		result.Coverage = recorder.Coverage()
 	}
-	if cfg.allLanguages == ssaapi.LanguageKindSource || cfg.allLanguages == ssaapi.LanguageKindAll {
+	if cfg.allLanguages.includesSourceFanout() {
 		result.LanguagePrograms = make(map[string]string)
 		for _, prog := range cfg.Programs {
 			if prog != nil {

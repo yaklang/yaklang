@@ -49,8 +49,8 @@ var entryReachabilityUnsupportedReason = map[ssaconfig.Language]string{
 // table fails here, and so does a table entry with no supporting frontend.
 func TestEntryReachabilityLanguageMatrix(t *testing.T) {
 	for _, language := range sortedLanguages(LanguageBuilderCreater) {
-		create, ok := BuilderCreatorFor(language)
-		if !ok {
+		create := LanguageBuilderCreater[language]
+		if create == nil {
 			continue
 		}
 		builder := create()
@@ -77,7 +77,7 @@ func TestEntryReachabilityLanguageMatrix(t *testing.T) {
 	}
 }
 
-func sortedLanguages(m map[ssaconfig.Language][]LanguageBuilder) []ssaconfig.Language {
+func sortedLanguages(m map[ssaconfig.Language]ssa.CreateBuilder) []ssaconfig.Language {
 	languages := make([]ssaconfig.Language, 0, len(m))
 	for language := range m {
 		languages = append(languages, language)

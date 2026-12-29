@@ -172,7 +172,7 @@ func (m *scanManager) deterministicRuleSkip(rule *schema.SyntaxFlowRule, target 
 	var sourceLanguage ssaconfig.Language
 	// When the run fans out over every source language, each program carries
 	// its own language and the configured one must not narrow source rules.
-	if m.Config.allLanguages != ssaapi.LanguageKindSource && m.Config.allLanguages != ssaapi.LanguageKindAll {
+	if !m.Config.allLanguages.includesSourceFanout() {
 		sourceLanguage = m.Config.GetLanguage()
 	}
 	return deterministicRuleSkip(m.Config.GetScanIgnoreLanguage(), sourceLanguage, m.selectedRuleLanguages(), rule, target)

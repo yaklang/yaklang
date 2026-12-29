@@ -143,9 +143,7 @@ func (c *Config) parseSimple(r *memedit.MemEditor) (ret *ssa.Program, err error)
 	}()
 	// path is empty, use language or YakLang as default
 	if c.LanguageBuilder == nil {
-		if create, ok := BuilderCreatorFor(ssaconfig.Yak); ok {
-			c.LanguageBuilder = create()
-		}
+		c.LanguageBuilder = LanguageBuilderCreater[ssaconfig.Yak]()
 		log.Debugf("use default language [%s] for empty path", ssaconfig.Yak)
 	}
 
@@ -229,8 +227,8 @@ func (c *Config) checkLanguageEx(path string, handler func(ssa.Builder) bool) er
 		languageBuilder, err = processBuilders(languageBuilder)
 	} else {
 		log.Warn("no language builder specified, try to use all language builders, but it may cause some error and extra file analyzing disabled")
-		for _, frontend := range LanguageFrontends(LanguageKindSource) {
-			languageBuilder, err = processBuilders(frontend.Builder())
+		for _, builder := range LanguageBuilderCreater {
+			languageBuilder, err = processBuilders(builder())
 			if err == nil {
 				break
 			}

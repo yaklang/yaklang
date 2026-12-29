@@ -11,27 +11,56 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
+// LanguageKind is the requested scan fan-out mode: source languages, binary
+// artifact frontends, or both. An empty kind keeps the configured language.
+type LanguageKind string
+
+const (
+	LanguageKindSource LanguageKind = "source"
+	LanguageKindBinary LanguageKind = "binary"
+	LanguageKindAll    LanguageKind = "all"
+)
+
+// ParseLanguageKind parses and validates an explicit --all-language value.
+func ParseLanguageKind(raw string) (LanguageKind, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case string(LanguageKindSource):
+		return LanguageKindSource, nil
+	case string(LanguageKindBinary):
+		return LanguageKindBinary, nil
+	case string(LanguageKindAll):
+		return LanguageKindAll, nil
+	default:
+		return "", utils.Errorf("unknown language kind %q (use source, binary, or all)", raw)
+	}
+}
+
+func (k LanguageKind) includesSourceFanout() bool {
+	return k == LanguageKindSource || k == LanguageKindAll
+}
+
 // projectCompileJob is one registered frontend this run compiles.
 type projectCompileJob struct {
-	Frontend ssaapi.LanguageFrontend
+	Language ssaconfig.Language
 	// Config is the source compile config of a source job.
 	Config *ssaconfig.Config
-	// Target is the original project target of a binary job.
+	// Binary and Target are set for a binary artifact job.
+	Binary *ssaapi.BinaryFrontend
 	Target string
 }
 
 func (j projectCompileJob) isBinary() bool {
-	return j.Frontend.Kind == ssaapi.LanguageKindBinary
+	return j.Binary != nil
 }
 
 func (j projectCompileJob) label() string {
 	if j.isBinary() {
-		return "binary " + string(j.Frontend.Language)
+		return "binary " + string(j.Language)
 	}
-	if j.Frontend.Language == "" {
+	if j.Language == "" {
 		return "source"
 	}
-	return "source language " + string(j.Frontend.Language)
+	return "source language " + string(j.Language)
 }
 
 // projectFrontendRequest is the set of frontends this run compiles.
@@ -53,23 +82,30 @@ func resolveProjectFrontendRequest(ctx context.Context, cfg *Config) (projectFro
 		return projectFrontendRequest{}, utils.Error("scan config is nil")
 	}
 	request := projectFrontendRequest{Target: strings.TrimSpace(cfg.GetCodeSourceLocalFileOrURL())}
-	switch cfg.allLanguages {
+	kind := cfg.allLanguages
+	if kind != "" {
+		parsed, err := ParseLanguageKind(string(kind))
+		if err != nil {
+			return request, err
+		}
+		kind = parsed
+		cfg.allLanguages = parsed
+	}
+	switch kind {
 	case "":
 		request.Source = true // the configured language only
-	case ssaapi.LanguageKindSource:
+	case LanguageKindSource:
 		request.Source = true // every source language
-	case ssaapi.LanguageKindBinary:
+	case LanguageKindBinary:
 		request.Binary = true
-	case ssaapi.LanguageKindAll:
+	case LanguageKindAll:
 		request.Source, request.Binary = true, true
-	default:
-		return request, utils.Errorf("unknown language kind %q (use source, binary, or all)", cfg.allLanguages)
 	}
 	if !request.Binary {
 		return request, nil
 	}
-	binaryFrontends := ssaapi.LanguageFrontends(ssaapi.LanguageKindBinary)
-	if len(binaryFrontends) == 0 {
+	binaryLanguages := ssaapi.SortedBinaryFrontendLanguages()
+	if len(binaryLanguages) == 0 {
 		// No binary frontend is linked into this build. A combined request
 		// keeps the source scan; a binary-only request has no job, and the
 		// scan reports that no frontend compiled.
@@ -80,7 +116,7 @@ func resolveProjectFrontendRequest(ctx context.Context, cfg *Config) (projectFro
 	if statErr != nil {
 		// A remote target has no local artifact to lift. Only a request that
 		// asks for binaries alone is an error; a combined request keeps source.
-		if cfg.allLanguages == ssaapi.LanguageKindBinary {
+		if kind == LanguageKindBinary {
 			return request, utils.Errorf("binary frontend requires a local target: %s", request.Target)
 		}
 		request.Binary = false
@@ -90,7 +126,8 @@ func resolveProjectFrontendRequest(ctx context.Context, cfg *Config) (projectFro
 	// A single file that a binary frontend claims is not compiled twice by the
 	// source frontend.
 	if !info.IsDir() && request.Source {
-		for _, frontend := range binaryFrontends {
+		for _, language := range binaryLanguages {
+			frontend := ssaapi.BinaryFrontends[language]
 			if frontend.Match == nil {
 				continue
 			}
@@ -119,20 +156,23 @@ func projectCompileJobs(cfg *Config, request projectFrontendRequest) ([]projectC
 		}
 		for _, child := range configs {
 			jobs = append(jobs, projectCompileJob{
-				Frontend: ssaapi.LanguageFrontend{
-					Language:        child.GetLanguage(),
-					LanguageBuilder: ssaapi.LanguageBuilder{Kind: ssaapi.LanguageKindSource},
-				},
-				Config: child,
+				Language: child.GetLanguage(),
+				Config:   child,
 			})
 		}
 	}
 	if request.Binary {
-		for _, frontend := range ssaapi.LanguageFrontends(ssaapi.LanguageKindBinary) {
+		for _, language := range ssaapi.SortedBinaryFrontendLanguages() {
+			frontend := ssaapi.BinaryFrontends[language]
 			if frontend.Compile == nil {
 				continue
 			}
-			jobs = append(jobs, projectCompileJob{Frontend: frontend, Target: request.Target})
+			jobFrontend := frontend
+			jobs = append(jobs, projectCompileJob{
+				Language: language,
+				Binary:   &jobFrontend,
+				Target:   request.Target,
+			})
 		}
 	}
 	return jobs, nil
@@ -148,7 +188,7 @@ func projectSourceConfigs(cfg *Config, hideArchives bool) ([]*ssaconfig.Config, 
 	if cfg == nil || cfg.Config == nil {
 		return nil, utils.Error("scan config is nil")
 	}
-	if cfg.allLanguages == ssaapi.LanguageKindSource || cfg.allLanguages == ssaapi.LanguageKindAll {
+	if cfg.allLanguages.includesSourceFanout() {
 		configs, err := projectLanguageConfigs(cfg.Config)
 		if err != nil {
 			return nil, err
