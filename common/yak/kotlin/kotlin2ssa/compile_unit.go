@@ -2,8 +2,6 @@ package kotlin2ssa
 
 import (
 	"regexp"
-	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/yaklang/minirehs"
@@ -22,13 +20,17 @@ const (
 
 var kotlinPlanRules = planscan.MustRuleSet("kotlin",
 	planscan.Rule{
-		ID:   kotlinRulePackage,
-		Expr: `(?m)^[ \t]*package[ \t]+[^\r\n;{]+`,
+		ID:         kotlinRulePackage,
+		Expr:       `(?m)^[ \t]*package[ \t]+[^\r\n;{]+`,
+		LineOnly:   true,
+		LinePrefix: "package",
 	},
 	planscan.Rule{
 		ID:             kotlinRuleImport,
 		Expr:           `(?m)^[ \t]*import[ \t]+[^\r\n;]+`,
 		DependencyOnly: true,
+		LineOnly:       true,
+		LinePrefix:     "import",
 	},
 )
 
@@ -49,6 +51,7 @@ var (
 	kotlinPackageParseRe = regexp.MustCompile("(?m)^[ \\t]*package[ \\t]+((?:" + kotlinDottedSegment + ")(?:[ \\t]*\\.[ \\t]*(?:" + kotlinDottedSegment + "))*)")
 	kotlinImportParseRe  = regexp.MustCompile("(?m)^[ \\t]*import[ \\t]+((?:" + kotlinDottedSegment + ")(?:[ \\t]*\\.[ \\t]*(?:" + kotlinDottedSegment + "))*)")
 	kotlinSpaceDotRe     = regexp.MustCompile(`[ \t]*\.[ \t]*`)
+	kotlinHeaderStopRe   = regexp.MustCompile(`(?m)^(?:import|public|class|interface|enum|record|sealed|data|open|abstract|fun|val|var|object)\b`)
 )
 
 func cleanKotlinDotted(raw string) string {
@@ -151,73 +154,41 @@ func (*SSABuilder) CompileCapabilities() ssa.CompileCapabilities {
 	return ssa.CompileCapabilities{DependencyGraphComplete: true}
 }
 
+var kotlinCompileUnitPlanner = planscan.NewPlanner(planscan.PlannerConfig{
+	Name:                 "kotlin",
+	Language:             ssaconfig.KOTLIN,
+	Extensions:           []string{".kt"},
+	DependencyExtensions: []string{".kts"},
+	PackageExtensions:    []string{".kt"},
+	Profile:              planscan.ProfileKotlinScala,
+	Rules: []planscan.RuleSpec{
+		{
+			ID: kotlinRulePackage, Role: planscan.RolePackage,
+			Expr:      `(?m)^[ \t]*package[ \t]+[^\r\n;{]+`,
+			ExtractRe: kotlinPackageParseRe, Normalize: cleanKotlinDotted,
+			LineOnly: true, LinePrefix: "package",
+		},
+		{
+			ID: kotlinRuleImport, Role: planscan.RoleImport, EdgeKind: "import",
+			Expr:      `(?m)^[ \t]*import[ \t]+[^\r\n;]+`,
+			ExtractRe: kotlinImportParseRe, Normalize: cleanKotlinDotted,
+			DependencyOnly: true, LineOnly: true, LinePrefix: "import",
+		},
+	},
+	PartitionMode:      planscan.PartitionByPackage,
+	UnitKeyPrefix:      "kotlin:",
+	MaxFilesPerUnit:    kotlinMaxFilesPerUnit,
+	QualifiedRefs:      true,
+	HeaderStopRe:       kotlinHeaderStopRe,
+	HeaderStopPartOnly: true,
+	ResolveMode:        planscan.ResolveByPackagePrefix,
+})
+
 // PlanCompileUnits scans each Kotlin file once with minirehs. Files with a
 // package header form package units; scripts and package-less files stay
 // directory units.
 func (*SSABuilder) PlanCompileUnits(fs fi.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
-	sort.Strings(files)
-	scans := make(map[string]kotlinFileScan)
-	units := make(map[string]*ssa.CompileUnit)
-	order := make([]*ssa.CompileUnit, 0)
-	session, err := planscan.OpenSession(kotlinPlanRules, kotlinPlanRules.Allowed(opts.IncludeDependencies))
-	if err == nil {
-		defer session.Close()
-	}
-	add := func(key, unitPath, file string) {
-		if key == "" {
-			key = "unit:" + ssa.NormalizeUnitPath(fs, unitPath)
-		}
-		unit := units[key]
-		if unit == nil {
-			unit = &ssa.CompileUnit{Key: key, Path: unitPath, Language: ssaconfig.KOTLIN}
-			units[key] = unit
-			order = append(order, unit)
-		}
-		if len(unit.Files) >= kotlinMaxFilesPerUnit && (strings.HasPrefix(key, "dir:") || strings.HasPrefix(key, "unit:")) {
-			for shard := 2; ; shard++ {
-				shardKey := key + "/__shard" + strconv.Itoa(shard)
-				next := units[shardKey]
-				if next == nil {
-					next = &ssa.CompileUnit{Key: shardKey, Path: unitPath, Language: ssaconfig.KOTLIN}
-					units[shardKey] = next
-					order = append(order, next)
-				}
-				unit = next
-				if len(unit.Files) < kotlinMaxFilesPerUnit {
-					break
-				}
-			}
-		}
-		unit.Files = append(unit.Files, file)
-		if info, err := fs.Stat(file); err == nil && info != nil {
-			unit.Bytes += info.Size()
-		}
-	}
-	for _, file := range files {
-		unitPath := ssa.UnitDir(fs, file)
-		key := "dir:" + ssa.NormalizeUnitPath(fs, unitPath)
-		ext := strings.ToLower(fs.Ext(file))
-		if ext == ".kt" || ext == ".kts" {
-			needScan := ext == ".kt" || opts.IncludeDependencies
-			var scan kotlinFileScan
-			if needScan && session != nil {
-				scan = scanKotlinFileWithSession(session, []byte(ssa.ReadUnitSource(fs, file)), opts.IncludeDependencies)
-				scans[ssa.NormalizeUnitPath(fs, file)] = scan
-			}
-			if ext == ".kt" && scan.pkg != "" {
-				key = "kotlin:" + scan.pkg
-				unitPath = ssa.PackagePath(scan.pkg)
-			}
-		}
-		add(key, unitPath, file)
-	}
-	for _, unit := range order {
-		sort.Strings(unit.Files)
-	}
-	if !opts.IncludeDependencies {
-		return order, nil
-	}
-	return order, kotlinUnitDependencies(fs, order, scans)
+	return kotlinCompileUnitPlanner.Plan(fs, files, opts)
 }
 
 func kotlinUnitDependencies(fs fi.FileSystem, units []*ssa.CompileUnit, scans map[string]kotlinFileScan) []ssa.UnitRef {

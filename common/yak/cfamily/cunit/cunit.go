@@ -11,11 +11,12 @@ import (
 	"github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa/planscan"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
 // IncludeExtCandidates are extensions tried when an include path has no
 // extension (e.g. `#include "util"`).
-var IncludeExtCandidates = []string{".h", ".hpp", ".hxx", ".c", ".cc", ".cpp", ".cxx"}
+var IncludeExtCandidates = []string{".h", ".hpp", ".hxx", ".hh", ".c", ".cc", ".cpp", ".cxx"}
 
 // ReadSourceRaw reads unexpanded source without running the read hooks.
 //
@@ -187,4 +188,73 @@ func IncludeEdges(fs filesys_interface.FileSystem, units []*ssa.CompileUnit, ext
 		}
 	}
 	return ssa.DedupeUnitRefs(edges)
+}
+
+var (
+	rawIncludeDirectiveRe         = regexp.MustCompile(`(?m)^[ \t]*#[ \t]*include\b(?:[^\r\n]*\\\r?\n)*[^\r\n]*`)
+	rawIncludeOrImportDirectiveRe = regexp.MustCompile(`(?m)^[ \t]*#[ \t]*(?:include|import)\b(?:[^\r\n]*\\\r?\n)*[^\r\n]*`)
+)
+
+func rawHasMacroDirective(data []byte, include, importDirective bool) bool {
+	if !include && !importDirective {
+		return false
+	}
+	re := rawIncludeDirectiveRe
+	if importDirective {
+		re = rawIncludeOrImportDirectiveRe
+	}
+	for _, loc := range re.FindAllIndex(data, -1) {
+		directive := strings.TrimSpace(string(data[loc[0]:loc[1]]))
+		hasMacro := false
+		if _, ok := ParseIncludeDirective(directive, &hasMacro); !ok && hasMacro {
+			return true
+		}
+	}
+	return false
+}
+
+// HasMacroIncludeRaw is a cheap raw-text precheck for non-literal #include
+// operands, used to decide whether to fall back to preprocessed source.
+func HasMacroIncludeRaw(data []byte) bool {
+	return rawHasMacroDirective(data, true, false)
+}
+
+// HasMacroIncludeOrImportRaw detects non-literal #include or #import operands.
+func HasMacroIncludeOrImportRaw(data []byte) bool {
+	return rawHasMacroDirective(data, true, true)
+}
+
+func plannerReadFile(fs filesys_interface.FileSystem, file string) ([]byte, error) {
+	raw, err := ReadSourceRaw(fs, file)
+	if err != nil {
+		return nil, err
+	}
+	if HasMacroIncludeRaw(raw) {
+		return []byte(ssa.ReadUnitSource(fs, file)), nil
+	}
+	return raw, nil
+}
+
+// PlannerConfig returns the shared declarative compile-unit planner config
+// for C-family frontends. Literal includes are scanned from raw source; files
+// with macro includes fall back once to preprocessed source.
+func PlannerConfig(language ssaconfig.Language, scanExtensions []string, resolveExts []string) planscan.PlannerConfig {
+	return planscan.PlannerConfig{
+		Name:        "cfamily",
+		Language:    language,
+		Extensions:  scanExtensions,
+		Profile:     planscan.ProfileCFamily,
+		ResolveMode: planscan.ResolveByRelativeFile,
+		ResolveExts: resolveExts,
+		ReadFile:    plannerReadFile,
+		Rules:       []planscan.RuleSpec{{ID: cunitRuleInclude, Role: planscan.RoleCustom, Expr: `(?m)^[ \t]*#[ \t]*include\b(?:[^\r\n]*\\\r?\n)*[^\r\n]*`, DependencyOnly: true}},
+		ExtractCustom: func(_ string, res planscan.ScanResult, facts *planscan.FileFacts) {
+			for _, m := range res.Matches {
+				snippet := string(res.Masked[m.From:m.To])
+				if raw, ok := ParseIncludeDirective(snippet, nil); ok {
+					facts.Imports = append(facts.Imports, planscan.ImportRef{Kind: "include", Raw: raw})
+				}
+			}
+		},
+	}
 }

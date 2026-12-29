@@ -16,66 +16,53 @@ func (*SSABuilder) CompileCapabilities() ssa.CompileCapabilities {
 	return ssa.CompileCapabilities{DependencyGraphComplete: true}
 }
 
-// PlanCompileUnits scans each .cs file once for namespaces, usings and global
-// using directives. Dependency edges reuse that scan map when requested.
-func (s *SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
-	sort.Strings(files)
-	s.constructors.reset()
-	s.declaredTypes.reset()
-	fileScans := make(map[string]csharpFileScan)
+var csharpCompileUnitPlanner = planscan.NewPlanner(planscan.PlannerConfig{
+	Name:          "csharp",
+	Language:      ssaconfig.CSHARP,
+	Extensions:    []string{".cs"},
+	Profile:       planscan.ProfileCSharp,
+	NeedFullCode:  true,
+	PartitionMode: planscan.PartitionByPackage,
+	UnitKeyPrefix: "csharp:",
+	Preprocess:    maskCSharpInactive,
+	Rules: []planscan.RuleSpec{
+		{ID: csharpRuleNamespace, Role: planscan.RoleCustom, Expr: `\bnamespace\s+[A-Za-z_@][A-Za-z0-9_.@\s]*?(?:\{|;)`},
+		{ID: csharpRuleUsing, Role: planscan.RoleCustom, Expr: `\b(?:global\s+)?using\s+(?:static\s+)?[^;{}]+;`},
+	},
+})
+
+func (s *SSABuilder) csharpPostPartition(fs filesys_interface.FileSystem, units []*ssa.CompileUnit, facts map[string]*planscan.FileFacts) []*ssa.CompileUnit {
+	var allFiles []string
+	for _, unit := range units {
+		if unit != nil {
+			allFiles = append(allFiles, unit.Files...)
+		}
+	}
+	sort.Strings(allFiles)
 	globalFiles := make(map[string]bool)
 	globalDirectives := make([]string, 0)
-	session, err := planscan.OpenSession(csharpPlanRules, csharpPlanRules.Allowed(opts.IncludeDependencies))
-	if err != nil {
-		return nil, nil
-	}
-	for _, file := range files {
+	for _, file := range allFiles {
 		if !strings.EqualFold(fs.Ext(file), ".cs") {
 			continue
 		}
-		cacheKey := ssa.NormalizeUnitPath(fs, file)
-		scan := scanCSharpFileWithSession(session, ssa.ReadUnitSource(fs, file))
-		fileScans[cacheKey] = scan
-		if len(scan.globalDirectives) == 0 {
+		fact := facts[ssa.NormalizeUnitPath(fs, file)]
+		if fact == nil {
+			continue
+		}
+		scan, _ := fact.Extra.(*csharpFileScan)
+		if scan == nil || len(scan.globalDirectives) == 0 {
 			continue
 		}
 		globalFiles[file] = true
 		globalDirectives = append(globalDirectives, scan.globalDirectives...)
 	}
-	session.Close()
 	// Replace, rather than append, so reusing an SSABuilder cannot carry
 	// globals into the next project.
 	s.prepareGlobalUsings(globalDirectives)
-
-	units := make(map[string]*ssa.CompileUnit)
-	order := make([]*ssa.CompileUnit, 0)
-	add := func(key, unitPath, file string) {
-		if key == "" {
-			key = "unit:" + ssa.NormalizeUnitPath(fs, unitPath)
-		}
-		unit := units[key]
+	for _, unit := range units {
 		if unit == nil {
-			unit = &ssa.CompileUnit{Key: key, Path: unitPath, Language: ssaconfig.CSHARP}
-			units[key] = unit
-			order = append(order, unit)
+			continue
 		}
-		unit.Files = append(unit.Files, file)
-		if info, err := fs.Stat(file); err == nil && info != nil {
-			unit.Bytes += info.Size()
-		}
-	}
-	for _, file := range files {
-		unitPath := ssa.UnitDir(fs, file)
-		key := "dir:" + ssa.NormalizeUnitPath(fs, unitPath)
-		if strings.EqualFold(fs.Ext(file), ".cs") {
-			if ns := fileScans[ssa.NormalizeUnitPath(fs, file)].namespaceName; ns != "" {
-				key = "csharp:" + ns
-				unitPath = ssa.PackagePath(ns)
-			}
-		}
-		add(key, unitPath, file)
-	}
-	for _, unit := range order {
 		sort.SliceStable(unit.Files, func(i, j int) bool {
 			leftGlobal, rightGlobal := globalFiles[unit.Files[i]], globalFiles[unit.Files[j]]
 			if leftGlobal != rightGlobal {
@@ -84,10 +71,49 @@ func (s *SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []s
 			return unit.Files[i] < unit.Files[j]
 		})
 	}
-	if !opts.IncludeDependencies {
-		return order, nil
+	return units
+}
+
+func (s *SSABuilder) csharpResolveExtra(fs filesys_interface.FileSystem, units []*ssa.CompileUnit, facts map[string]*planscan.FileFacts, _ planscan.PlanIndex) []ssa.UnitRef {
+	fileScans := make(map[string]csharpFileScan)
+	for _, unit := range units {
+		if unit == nil {
+			continue
+		}
+		for _, file := range unit.Files {
+			if !strings.EqualFold(fs.Ext(file), ".cs") {
+				continue
+			}
+			fact := facts[ssa.NormalizeUnitPath(fs, file)]
+			if fact == nil {
+				continue
+			}
+			if scan, ok := fact.Extra.(*csharpFileScan); ok && scan != nil {
+				fileScans[ssa.NormalizeUnitPath(fs, file)] = *scan
+			}
+		}
 	}
-	return order, s.csharpUnitDependencies(fs, order, fileScans)
+	return s.csharpUnitDependencies(fs, units, fileScans)
+}
+
+func csharpExtractCustom(_ string, res planscan.ScanResult, facts *planscan.FileFacts) {
+	scan := scanCSharpResult(res)
+	if scan.namespaceName != "" {
+		facts.CurrentPackages = []string{scan.namespaceName}
+	}
+	facts.Extra = &scan
+}
+
+// PlanCompileUnits scans each .cs file once for namespaces, usings and global
+// using directives. Dependency edges reuse that scan map when requested.
+func (s *SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
+	s.constructors.reset()
+	s.declaredTypes.reset()
+	return csharpCompileUnitPlanner.PlanWithHooks(fs, files, opts, planscan.PlanHooks{
+		ExtractCustom: csharpExtractCustom,
+		PostPartition: s.csharpPostPartition,
+		ResolveExtra:  s.csharpResolveExtra,
+	})
 }
 
 func (s *SSABuilder) csharpUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit, fileScans map[string]csharpFileScan) []ssa.UnitRef {

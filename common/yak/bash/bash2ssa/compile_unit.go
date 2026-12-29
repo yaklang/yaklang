@@ -3,7 +3,6 @@ package bash2ssa
 import (
 	"path"
 	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/yaklang/minirehs"
@@ -45,79 +44,40 @@ func (*SSABuilder) CompileCapabilities() ssa.CompileCapabilities {
 	return ssa.CompileCapabilities{DependencyGraphComplete: true}
 }
 
+var bashCompileUnitPlanner = planscan.NewPlanner(planscan.PlannerConfig{
+	Name:     "bash",
+	Language: ssaconfig.BASH,
+	Profile:  planscan.ProfileBash,
+	Rules: []planscan.RuleSpec{
+		{ID: bashRuleSource, Role: planscan.RoleCustom, Expr: `(?m)(?:^|[;&|][ \t]*)source[ \t]+[^\r\n#;&|]+`, DependencyOnly: true},
+		{ID: bashRuleDotSpace, Role: planscan.RoleCustom, Expr: `(?m)(?:^|[;&|][ \t]*)\. [^\r\n#;&|]+`, DependencyOnly: true},
+		{ID: bashRuleDotTab, Role: planscan.RoleCustom, Expr: `(?m)(?:^|[;&|][ \t]*)\.\t[^\r\n#;&|]+`, DependencyOnly: true},
+	},
+	PartitionMode:        planscan.PartitionByFile,
+	UnitKeyPrefix:        "bash:",
+	DeclaredLibrary:      true,
+	ResolveMode:          planscan.ResolveByRelativeFile,
+	NeedFullCodeWhenDeps: true,
+	ExtractCustom: func(_ string, res planscan.ScanResult, facts *planscan.FileFacts) {
+		for _, m := range res.Matches {
+			snippet := string(res.Masked[m.From:m.To])
+			word, dynamic, ok := bashSourceWord(m.ID, snippet)
+			if !ok {
+				continue
+			}
+			if dynamic {
+				facts.DynamicAll = true
+				continue
+			}
+			facts.Imports = append(facts.Imports, planscan.ImportRef{Kind: "source", Raw: word})
+		}
+	},
+})
+
 // PlanCompileUnits creates one unit per script. Dependency planning scans each
 // script once with minirehs only when dependencies are requested.
 func (*SSABuilder) PlanCompileUnits(fs fi.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
-	sort.Strings(files)
-	out := make([]*ssa.CompileUnit, 0, len(files))
-	fileToKey := make(map[string]string, len(files))
-	for _, filename := range files {
-		u := &ssa.CompileUnit{
-			Key:             "bash:" + ssa.NormalizeUnitPath(fs, filename),
-			Path:            ssa.UnitDir(fs, filename),
-			Files:           []string{filename},
-			Language:        ssaconfig.BASH,
-			DeclaredLibrary: true,
-		}
-		if info, err := fs.Stat(filename); err == nil {
-			u.Bytes = info.Size()
-		}
-		out = append(out, u)
-		fileToKey[ssa.NormalizeUnitPath(fs, filename)] = u.Key
-	}
-	if !opts.IncludeDependencies || len(out) == 0 {
-		return out, nil
-	}
-	session, err := planscan.OpenSession(bashPlanRules, bashPlanRules.Allowed(true))
-	if err != nil {
-		return out, nil
-	}
-	defer session.Close()
-	var edges []ssa.UnitRef
-	for _, u := range out {
-		for _, file := range u.Files {
-			src := []byte(ssa.ReadUnitSource(fs, file))
-			res, err := session.ScanSource(src, planscan.CommentFamilyHash, bashMaskConfig)
-			if err != nil {
-				continue
-			}
-			for _, m := range res.Matches {
-				snippet := string(res.Masked[m.From:m.To])
-				word, dynamic, ok := bashSourceWord(m.ID, snippet)
-				if !ok {
-					continue
-				}
-				if dynamic {
-					edges = append(edges, ssa.UnitRef{From: u.Key, Kind: ssa.UnitRefKindDynamicAll, Raw: file})
-					continue
-				}
-				if rel, ok := normalizeBashSourceWord(word); ok {
-					if to := fileToKey[ssa.NormalizeUnitPath(fs, path.Join(ssa.UnitDir(fs, file), rel))]; to != "" && to != u.Key {
-						edges = append(edges, ssa.UnitRef{From: u.Key, To: to, Kind: "source", Raw: rel})
-					}
-					continue
-				}
-				if target, ok := staticBashWord(word); ok {
-					if target == "" {
-						continue
-					}
-					if to, found := resolveBashScript(fs, fileToKey, file, target); found {
-						if to != u.Key {
-							edges = append(edges, ssa.UnitRef{From: u.Key, To: to, Kind: "source", Raw: target})
-						}
-						continue
-					}
-					// An absolute path outside the project is ignored. A
-					// relative path that does not resolve is ignored too; the
-					// old AST walk took the same branch when staticWord failed
-					// to resolve to a project script.
-					continue
-				}
-				edges = append(edges, ssa.UnitRef{From: u.Key, Kind: ssa.UnitRefKindDynamicAll, Raw: file})
-			}
-		}
-	}
-	return out, ssa.DedupeUnitRefs(edges)
+	return bashCompileUnitPlanner.Plan(fs, files, opts)
 }
 
 func bashSourceWord(ruleID minirehs.PatternID, snippet string) (word string, dynamic, ok bool) {

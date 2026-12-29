@@ -60,19 +60,20 @@ const scalaIdentPattern = "`[^`\\r\\n]+`|[A-Za-z_$][A-Za-z0-9_$]*"
 const scalaDottedPattern = "(?:" + scalaIdentPattern + ")(?:\\s*\\.\\s*(?:" + scalaIdentPattern + "))*"
 
 var (
-	scalaPkgObjParseRe  = regexp.MustCompile("^\\s*package\\s+object\\s+(" + scalaIdentPattern + ")")
-	scalaPkgObjHeadRe   = regexp.MustCompile(`^\s*package\s+object\b`)
-	scalaPkgParseRe     = regexp.MustCompile(`(?s)^\s*package\s+(.+?)\s*$`)
-	scalaDottedRe       = regexp.MustCompile("^" + scalaDottedPattern + "$")
-	scalaPathDotSpaceRe = regexp.MustCompile(`\s*\.\s*`)
-	scalaDeclParseRe    = regexp.MustCompile("^\\s*(?:object|class|trait|enum)\\s+(" + scalaIdentPattern + ")")
-	scalaNextBraceRe    = regexp.MustCompile(`^\s*\{`)
-	scalaBraceRe        = regexp.MustCompile(`[{}]`)
-	scalaPrevDotRe      = regexp.MustCompile(`\.[ \t\r\n]*$`)
-	scalaDeclKeywordRe  = regexp.MustCompile(`\b(?:object|class|trait|enum|def|val|var|type)\b`)
-	scalaImportClauseRe = regexp.MustCompile("(?s)(?:^|,)\\s*(" + scalaDottedPattern + `)(?:\s*\.\s*\{([^}]*)\})?`)
-	scalaSelectorPathRe = regexp.MustCompile("^(" + scalaDottedPattern + ")")
-	scalaCallRefRe      = regexp.MustCompile(`\b(?:new\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\s*[(\[]`)
+	scalaPkgObjParseRe   = regexp.MustCompile("^\\s*package\\s+object\\s+(" + scalaIdentPattern + ")")
+	scalaPkgObjHeadRe    = regexp.MustCompile(`^\s*package\s+object\b`)
+	scalaPkgParseRe      = regexp.MustCompile(`(?s)^\s*package\s+(.+?)\s*$`)
+	scalaDottedRe        = regexp.MustCompile("^" + scalaDottedPattern + "$")
+	scalaPathDotSpaceRe  = regexp.MustCompile(`\s*\.\s*`)
+	scalaDeclParseRe     = regexp.MustCompile("^\\s*(?:object|class|trait|enum)\\s+(" + scalaIdentPattern + ")")
+	scalaNextBraceRe     = regexp.MustCompile(`^\s*\{`)
+	scalaBraceRe         = regexp.MustCompile(`[{}]`)
+	scalaPrevDotRe       = regexp.MustCompile(`\.[ \t\r\n]*$`)
+	scalaDeclKeywordRe   = regexp.MustCompile(`\b(?:object|class|trait|enum|def|val|var|type)\b`)
+	scalaImportClauseRe  = regexp.MustCompile("(?s)(?:^|,)\\s*(" + scalaDottedPattern + `)(?:\s*\.\s*\{([^}]*)\})?`)
+	scalaSelectorPathRe  = regexp.MustCompile("^(" + scalaDottedPattern + ")")
+	scalaCallRefRe       = regexp.MustCompile(`\b(?:new\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\s*[(\[]`)
+	scalaSimpleTypeRefRe = regexp.MustCompile(`\b([A-Z][A-Za-z0-9_$]*)[ \t]*\.`)
 )
 
 func cleanScalaPath(raw string) string {
@@ -121,11 +122,15 @@ func scalaParseImportText(stmt string) []string {
 }
 
 func scanScalaFileWithSession(session *planscan.Session, src string, includeDependencies bool) scalaFileScan {
-	scan := scalaFileScan{}
 	res, err := session.ScanSource([]byte(src), planscan.CommentFamilyC, scalaMaskConfig)
 	if err != nil {
-		return scan
+		return scalaFileScan{}
 	}
+	return scanScalaResult(res, includeDependencies)
+}
+
+func scanScalaResult(res planscan.ScanResult, includeDependencies bool) scalaFileScan {
+	scan := scalaFileScan{}
 	code := res.Code
 	codeStr := string(code)
 	braces := scalaBraceRe.FindAllIndex(code, -1)
@@ -314,6 +319,15 @@ func scanScalaFileWithSession(session *planscan.Session, src string, includeDepe
 			scan.refs = appendUniqueScala(scan.refs, strings.Clone(root))
 		}
 	}
+	for _, loc := range scalaSimpleTypeRefRe.FindAllStringSubmatchIndex(codeStr, -1) {
+		if inSkip(loc[0]) {
+			continue
+		}
+		root := codeStr[loc[2]:loc[3]]
+		if root != "" {
+			scan.refs = appendUniqueScala(scan.refs, strings.Clone(root))
+		}
+	}
 	for _, loc := range scalaCallRefRe.FindAllStringSubmatchIndex(codeStr, -1) {
 		if inSkip(loc[0]) || scalaPrevDotRe.Match(code[:loc[0]]) {
 			continue
@@ -383,50 +397,57 @@ func (*SSABuilder) CompileCapabilities() ssa.CompileCapabilities {
 	return ssa.CompileCapabilities{PredeclareSplitCycles: true}
 }
 
+var scalaCompileUnitPlanner = planscan.NewPlanner(planscan.PlannerConfig{
+	Name:            "scala",
+	Language:        ssaconfig.SCALA,
+	Extensions:      []string{".scala"},
+	Profile:         planscan.ProfileKotlinScala,
+	PartitionMode:   planscan.PartitionByPackage,
+	UnitKeyPrefix:   "scala:",
+	MaxFilesPerUnit: 64,
+	NeedFullCode:    true,
+	Rules: []planscan.RuleSpec{
+		{ID: scalaRulePkgObj, Role: planscan.RoleCustom, Expr: `\bpackage\s+object\s+(?:` + "`[^`\r\n]+`" + `|[A-Za-z_$][A-Za-z0-9_$]*)`},
+		{ID: scalaRulePkg, Role: planscan.RoleCustom, Expr: `\bpackage[ \t]+[^\r\n;{]+`},
+		{ID: scalaRuleImport, Role: planscan.RoleCustom, Expr: `(?ms)^[ \t]*import[ \t]+[^\r\n;{]+(?:\{[^}]*\})?`, DependencyOnly: true},
+		{ID: scalaRuleDecl, Role: planscan.RoleCustom, Expr: `\b(?:object|class|trait|enum)[ \t]+(?:` + "`[^`\r\n]+`" + `|[A-Za-z_$][A-Za-z0-9_$]*)`, DependencyOnly: true},
+	},
+})
+
 // PlanCompileUnits groups Scala sources into package units (directory units for
 // package-less or multi-package files) and scans each file once.
 func (*SSABuilder) PlanCompileUnits(fs fi.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
-	sort.Strings(files)
-	scans := make(map[string]scalaFileScan)
-	session, err := planscan.OpenSession(scalaPlanRules, scalaPlanRules.Allowed(opts.IncludeDependencies))
-	if err != nil {
-		return nil, nil
-	}
-	defer session.Close()
-	units := make(map[string]*ssa.CompileUnit)
-	order := make([]*ssa.CompileUnit, 0)
-	add := func(key, unitPath, file string) {
-		unit := units[key]
-		if unit == nil {
-			unit = &ssa.CompileUnit{Key: key, Path: unitPath, Language: ssaconfig.SCALA}
-			units[key] = unit
-			order = append(order, unit)
-		}
-		unit.Files = append(unit.Files, file)
-		if info, err := fs.Stat(file); err == nil && info != nil {
-			unit.Bytes += info.Size()
-		}
-	}
-	for _, file := range files {
-		unitPath := ssa.UnitDir(fs, file)
-		key := "dir:" + ssa.NormalizeUnitPath(fs, unitPath)
-		if strings.EqualFold(fs.Ext(file), ".scala") {
-			scan := scanScalaFileWithSession(session, ssa.ReadUnitSource(fs, file), opts.IncludeDependencies)
-			scans[ssa.NormalizeUnitPath(fs, file)] = scan
+	return scalaCompileUnitPlanner.PlanWithHooks(fs, files, opts, planscan.PlanHooks{
+		ExtractCustom: func(_ string, res planscan.ScanResult, facts *planscan.FileFacts) {
+			scan := scanScalaResult(res, opts.IncludeDependencies)
 			if scan.primary != "" {
-				key = "scala:" + scan.primary
-				unitPath = ssa.PackagePath(scan.primary)
+				pkgs := make([]string, 0, len(scan.packages)+1)
+				pkgs = append(pkgs, scan.primary)
+				for _, pkg := range scan.packages {
+					if pkg != scan.primary {
+						pkgs = append(pkgs, pkg)
+					}
+				}
+				facts.CurrentPackages = pkgs
 			}
-		}
-		add(key, unitPath, file)
-	}
-	for _, unit := range order {
-		sort.Strings(unit.Files)
-	}
-	if !opts.IncludeDependencies {
-		return order, nil
-	}
-	return order, scalaUnitDependencies(fs, order, scans)
+			if opts.IncludeDependencies {
+				scanCopy := scan
+				facts.Extra = &scanCopy
+			}
+		},
+		ResolveExtra: func(fs fi.FileSystem, units []*ssa.CompileUnit, facts map[string]*planscan.FileFacts, _ planscan.PlanIndex) []ssa.UnitRef {
+			scans := make(map[string]scalaFileScan)
+			for norm, fact := range facts {
+				if fact == nil {
+					continue
+				}
+				if scan, ok := fact.Extra.(*scalaFileScan); ok && scan != nil {
+					scans[norm] = *scan
+				}
+			}
+			return scalaUnitDependencies(fs, units, scans)
+		},
+	})
 }
 
 func scalaUnitDependencies(fs fi.FileSystem, units []*ssa.CompileUnit, scans map[string]scalaFileScan) []ssa.UnitRef {
