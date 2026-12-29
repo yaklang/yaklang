@@ -25,6 +25,19 @@ import (
 	"github.com/yaklang/yaklang/common/utils/shlex"
 )
 
+// LimitMCPDisplayText bounds remote documentation in runes without allocating
+// a rune slice proportional to the entire server response.
+func LimitMCPDisplayText(text string, limit int) string {
+	for i := range text {
+		if limit <= 0 {
+			text = text[:i]
+			break
+		}
+		limit--
+	}
+	return strings.ToValidUTF8(text, "")
+}
+
 // Keep untrusted display metadata short and single-line. A malformed label
 // must not hide the original identifier or change the advertised tool schema.
 func mcpTitle(value any) string {
@@ -93,6 +106,19 @@ func LoadAllEnabledAIToolsFromMCPServersWithCallback(
 	onAllDone func(tools []*Tool, err error),
 	onToolsListChanged MCPToolsListChangedHandler,
 ) ([]*Tool, error) {
+	return LoadEnabledMCPServers(db, ctx, onStart, onDone, onAllDone, func(name string) ([]*Tool, error) {
+		return LoadAIToolFromMCPServers(db, ctx, name, onToolsListChanged)
+	})
+}
+
+// LoadEnabledMCPServers shares bounded startup concurrency between standalone
+// callers and sessions that own the resulting connections.
+func LoadEnabledMCPServers(db *gorm.DB, ctx context.Context,
+	onStart func(*schema.MCPServer),
+	onDone func(*schema.MCPServer, []*Tool, error),
+	onAllDone func([]*Tool, error),
+	load func(string) ([]*Tool, error),
+) ([]*Tool, error) {
 	swg := utils.NewSizedWaitGroup(10)
 	var results []*Tool
 	var m sync.Mutex
@@ -114,20 +140,10 @@ func LoadAllEnabledAIToolsFromMCPServersWithCallback(
 		}
 		go func() {
 			defer swg.Done()
-			done := utils.NewOnce()
-			defer func() {
-				done.Do(func() {
-					if onDone != nil {
-						onDone(mcpServer, results, nil)
-					}
-				})
-			}()
-			tools, err := LoadAIToolFromMCPServers(db, ctx, mcpServer.Name, onToolsListChanged)
-			done.Do(func() {
-				if onDone != nil {
-					onDone(mcpServer, tools, err)
-				}
-			})
+			tools, err := load(mcpServer.Name)
+			if onDone != nil {
+				onDone(mcpServer, tools, err)
+			}
 			if err != nil {
 				log.Errorf("load aitools from mcp server %s failed: %v", mcpServer.Name, err)
 				return
@@ -194,7 +210,7 @@ func loadSessionMCPTools(ctx context.Context, server *schema.MCPServer, db *gorm
 		cancelClient()
 		return nil, utils.Errorf("create mcp client failed: %v", err)
 	}
-	mcpClient := &sessionMCPClient{MCPClient: rawClient, cancel: cancelClient}
+	mcpClient := &sessionMCPClient{MCPClient: rawClient, ctx: clientCtx, cancel: cancelClient, name: server.Name}
 	// createMCPClient already opened a live connection (sse) or spawned a
 	// subprocess (stdio). On any failure path below we must close it; only when
 	// tools are returned does ownership transfer to the caller (the returned
@@ -215,12 +231,26 @@ func loadSessionMCPTools(ctx context.Context, server *schema.MCPServer, db *gorm
 	if server.Enable && server.Type == "streamable_http" {
 		initRequest.Params.Capabilities.Elicitation = &mcp.ElicitationCapabilities{Form: &struct{}{}}
 	}
-	var listChangedState *mcpToolsListChangedState
+	// A notification handler runs on the transport's response reader. Queue
+	// refreshes there and run RPCs on a worker only after the first list.
+	var changes chan struct{}
 	if onChange != nil {
-		listChangedState = registerMCPToolsListChangedHandler(mcpClient, db, server, nil, onChange)
+		changes = make(chan struct{}, 1)
+		mcpClient.OnNotification(func(n mcp.JSONRPCNotification) {
+			if n.Method == mcpToolsListChangedMethod {
+				select {
+				case changes <- struct{}{}:
+				default:
+				}
+			}
+		})
 	}
-	if _, err = mcpClient.Initialize(initCtx, initRequest); err != nil {
+	initialized, err := mcpClient.Initialize(initCtx, initRequest)
+	if err != nil {
 		return nil, utils.Errorf("initialize mcp client failed: %v", err)
+	}
+	if initialized != nil {
+		mcpClient.instructions = LimitMCPDisplayText(strings.TrimSpace(initialized.Instructions), 4096)
 	}
 
 	var aiTools []*Tool
@@ -235,7 +265,19 @@ func loadSessionMCPTools(ctx context.Context, server *schema.MCPServer, db *gorm
 	if err != nil {
 		return nil, err
 	}
-	SyncMCPToolsListChangedState(listChangedState, aiTools)
+	if changes != nil {
+		state := newMCPToolsListChangedState(aiTools)
+		go func() {
+			for {
+				select {
+				case <-clientCtx.Done():
+					return
+				case <-changes:
+					state.applyRefresh(db, server, mcpClient, onChange)
+				}
+			}
+		}()
+	}
 	success = true
 	context.AfterFunc(clientCtx, func() { _ = mcpClient.Close() })
 	return aiTools, nil
@@ -277,17 +319,35 @@ func listAllowedMCPTools(initCtx context.Context, mcpClient client.MCPClient, se
 // whether construction rolls back, the session ends, or the owner closes it.
 type sessionMCPClient struct {
 	client.MCPClient
-	cancel    context.CancelFunc
-	closeOnce sync.Once
-	closeErr  error
+	name         string
+	instructions string
+	ctx          context.Context
+	refreshMu    sync.Mutex
+	cancel       context.CancelFunc
+	closeOnce    sync.Once
+	closeErr     error
 }
 
 func (c *sessionMCPClient) Close() error {
 	c.closeOnce.Do(func() {
 		c.cancel()
+		// Drain any in-flight tools/list cache write before registry deletion.
+		c.refreshMu.Lock()
+		defer c.refreshMu.Unlock()
 		c.closeErr = c.MCPClient.Close()
 	})
 	return c.closeErr
+}
+
+// MCPDocumentation returns only the bounded handshake text of a live tool.
+// Read at load time, never while assembling a prompt.
+func (t *Tool) MCPDocumentation() (name, text string) {
+	if t != nil {
+		if c, ok := t.BridgeMCPClient.(*sessionMCPClient); ok && c.ctx.Err() == nil {
+			return c.name, c.instructions
+		}
+	}
+	return "", ""
 }
 
 func streamableHTTPTransport(transport client.MCPClient) *client.StreamableHTTPMCPClient {
@@ -313,6 +373,8 @@ func createMCPClientWithContext(ctx context.Context, server *schema.MCPServer) (
 		for k, v := range server.Envs {
 			env = append(env, fmt.Sprintf("%s=%v", k, v))
 		}
+		// Session cancellation calls Close, which signals EOF before falling
+		// back to killing an unresponsive process.
 		return client.NewStdioMCPClient(command, env, args...)
 
 	case "sse":

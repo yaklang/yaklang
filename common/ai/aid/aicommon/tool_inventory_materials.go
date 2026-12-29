@@ -23,8 +23,6 @@ var inventoryPriorityToolNames = []string{
 	"query_http_packet_history",
 	"fetch_http_packet_by_id",
 	"manage_mcp_server",
-	"query_mcp_tools",
-	"call_mcp_tool",
 	"web_search",
 	"grep",
 	"read_file",

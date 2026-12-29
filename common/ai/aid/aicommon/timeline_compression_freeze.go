@@ -233,11 +233,12 @@ func (m *Timeline) promptBlocksLocked(excludeToolCache bool, onlyUserInput bool,
 				if !open {
 					continue
 				}
-				if op.Kind == TimelinePromotedKindRecentTool && excludeToolCache {
+				if excludeToolCache && (op.Kind == TimelinePromotedKindRecentTool || op.Kind == TimelinePromotedKindMCPDocumentation) {
 					filteredToolCache = true
 					continue
 				}
 				if op.Kind != TimelinePromotedKindEvidence && op.Kind != TimelinePromotedKindRecentTool &&
+					op.Kind != TimelinePromotedKindMCPDocumentation &&
 					op.Kind != TimelinePromotedKindUserInput && op.Kind != TimelinePromotedKindSkillContent &&
 					op.Kind != TimelinePromotedKindReportedRisk && op.Kind != TimelinePromotedKindAIWorkSpace {
 					continue

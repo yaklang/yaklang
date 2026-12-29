@@ -19,11 +19,11 @@ func TestDeprecatedAIToolsHiddenFromStoredInventory(t *testing.T) {
 		old := &schema.AIYakTool{Name: name, Path: "pcap/" + name, Keywords: "pcap", IsBuiltin: i != 1, IsFavorite: true}
 		require.NoError(t, db.Create(old).Error)
 		_, err := GetAIYakTool(db, name)
-		require.ErrorContains(t, err, "query_pcapdb")
+		require.ErrorContains(t, err, schema.AIToolDeprecationError(name).Error())
 		_, err = GetAIYakToolByID(db, old.ID)
-		require.ErrorContains(t, err, "load_pcapfile")
+		require.ErrorContains(t, err, schema.AIToolDeprecationError(name).Error())
 		_, err = ToggleAIYakToolFavoriteByID(db, old.ID)
-		require.ErrorContains(t, err, "pcapdb")
+		require.ErrorContains(t, err, schema.AIToolDeprecationError(name).Error())
 	}
 	for _, name := range []string{"load_pcapfile", "query_pcapdb", "manage_pcapdb"} {
 		_, err := CreateAIYakTool(db, &schema.AIYakTool{Name: name, Path: "pcap/" + name, Keywords: "pcap", IsFavorite: true})
@@ -69,13 +69,13 @@ func TestDeprecatedAIToolsCannotBeRecreated(t *testing.T) {
 	require.NoError(t, err)
 	for _, name := range schema.DeprecatedAIToolNames() {
 		_, err := CreateAIYakTool(db, &schema.AIYakTool{Name: name})
-		require.ErrorContains(t, err, "pcapdb")
+		require.ErrorContains(t, err, schema.AIToolDeprecationError(name).Error())
 		_, err = SaveAIYakTool(db, &schema.AIYakTool{Name: name})
-		require.ErrorContains(t, err, "pcapdb")
+		require.ErrorContains(t, err, schema.AIToolDeprecationError(name).Error())
 		renamed := *current
 		renamed.Name = name
 		_, err = UpdateAIYakToolByID(db, &renamed)
-		require.ErrorContains(t, err, "pcapdb")
+		require.ErrorContains(t, err, schema.AIToolDeprecationError(name).Error())
 	}
 	_, err = GetAIYakTool(db, "query_pcapdb")
 	require.NoError(t, err)

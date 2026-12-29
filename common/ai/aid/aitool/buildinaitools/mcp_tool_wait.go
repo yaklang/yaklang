@@ -25,10 +25,9 @@ func IsMCPToolName(name string) bool {
 	return strings.HasPrefix(name, "mcp_")
 }
 
-// IsMCPRelatedToolName also covers the Yak tools that manage and connect to
-// servers, so disabling MCP hides all of its first-party entry points.
+// IsMCPRelatedToolName also covers the registry tool, so disabling MCP hides all of its first-party entry points.
 func IsMCPRelatedToolName(name string) bool {
-	return IsMCPToolName(name) || name == "manage_mcp_server" || name == "query_mcp_tools" || name == "call_mcp_tool"
+	return IsMCPToolName(name) || name == "manage_mcp_server"
 }
 
 // IsMCPPendingStub reports whether the tool is still a DB-cache stub awaiting live connection.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -45,6 +46,12 @@ type RecentToolCacheMutation struct {
 
 // AiToolManager 是工具管理器的默认实现
 type AiToolManager struct {
+	// The source getter stays immutable after construction. Replacements are
+	// indexed by name so a refresh never retains a chain of obsolete clients.
+	registryMu    sync.RWMutex
+	overrides     map[string]*aitool.Tool // nil value masks a removed source tool
+	overrideOrder []string
+
 	// onlyTools is an explicit authority boundary; nil preserves ordinary lookup.
 	onlyTools             map[string]*aitool.Tool
 	toolsGetter           func() []*aitool.Tool
@@ -146,7 +153,10 @@ func WithExtendTools(tools []*aitool.Tool, suggested ...bool) ToolManagerOption 
 
 		originGetter := m.toolsGetter
 		m.toolsGetter = func() []*aitool.Tool {
-			return append(originGetter(), extTools...)
+			if originGetter == nil {
+				return slices.Clone(extTools)
+			}
+			return append(slices.Clone(originGetter()), extTools...)
 		}
 	}
 }
@@ -217,16 +227,19 @@ func NewToolManagerByToolGetter(getter func() []*aitool.Tool, options ...ToolMan
 }
 
 // ForkForSession copies registry policy and recent-tool state for a private
-// session without writing changes back to the caller's manager. As with the
-// other registry methods, callers must serialize registry changes while forking;
-// the independently synchronized recent-tool cache is copied under its lock.
+// session without writing changes back to the caller's manager.
+// The recent-tool cache is copied under its own lock.
 // Tool definitions and dynamic source/searcher functions remain shared inputs.
 func (m *AiToolManager) ForkForSession() *AiToolManager {
 	if m == nil {
 		return nil
 	}
+	m.registryMu.RLock()
+	defer m.registryMu.RUnlock()
 	getter := m.toolsGetter
 	fork := &AiToolManager{
+		overrides:     maps.Clone(m.overrides),
+		overrideOrder: slices.Clone(m.overrideOrder),
 		toolsGetter: func() []*aitool.Tool {
 			if getter == nil {
 				return nil
@@ -300,6 +313,12 @@ func NewToolManager(options ...ToolManagerOption) *AiToolManager {
 }
 
 func (m *AiToolManager) safeToolsGetter() []*aitool.Tool {
+	return m.registryTools(false)
+}
+
+// Call dynamic providers outside the lock. Merge the source and apply policy
+// under a single read lock so readers never see half of a replacement.
+func (m *AiToolManager) registryTools(enabledOnly bool) []*aitool.Tool {
 	if m.onlyTools != nil {
 		var result []*aitool.Tool
 		for _, tool := range m.onlyTools {
@@ -310,41 +329,57 @@ func (m *AiToolManager) safeToolsGetter() []*aitool.Tool {
 		sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
 		return result
 	}
-	if m.toolsGetter == nil {
-		return []*aitool.Tool{}
+	var source []*aitool.Tool
+	if m.toolsGetter != nil {
+		source = m.toolsGetter()
 	}
-	allTools := m.toolsGetter()
-	allTools = lo.Filter(allTools, func(tool *aitool.Tool, _ int) bool {
-		return tool != nil && schema.AIToolDeprecationError(tool.Name) == nil
-	})
-	if m.disallowMCPServers.Load() {
-		allTools = lo.Filter(allTools, func(tool *aitool.Tool, _ int) bool {
-			return !IsMCPRelatedToolName(tool.Name)
-		})
+	m.registryMu.RLock()
+	defer m.registryMu.RUnlock()
+	disallowMCP := m.disallowMCPServers.Load()
+	result := make([]*aitool.Tool, 0, len(source)+len(m.overrideOrder))
+	seen := make(map[string]bool, len(m.overrides))
+	add := func(tool *aitool.Tool) {
+		if tool == nil || schema.AIToolDeprecationError(tool.Name) != nil {
+			return
+		}
+		if _, disabled := m.disableTools[tool.Name]; disabled || disallowMCP && IsMCPRelatedToolName(tool.Name) {
+			return
+		}
+		if !enabledOnly || m.enableAllTools || m.toolEnabled[tool.Name] {
+			result = append(result, tool)
+		}
 	}
-	if len(m.disableTools) > 0 {
-		allTools = lo.Filter(allTools, func(tool *aitool.Tool, _ int) bool {
-			_, ok := m.disableTools[tool.Name]
-			return !ok
-		})
+	for _, tool := range source {
+		if tool == nil {
+			continue
+		}
+		if replacement, ok := m.overrides[tool.Name]; ok {
+			if !seen[tool.Name] {
+				seen[tool.Name] = true
+				add(replacement)
+			}
+		} else {
+			add(tool)
+		}
 	}
-	return allTools
+	for _, name := range m.overrideOrder {
+		if !seen[name] {
+			add(m.overrides[name])
+		}
+	}
+	return result
 }
 
 // GetEnableTools 获取所有可用的工具
 func (m *AiToolManager) GetEnableTools() ([]*aitool.Tool, error) {
+	enabledTools := m.registryTools(true)
 	if m.onlyTools != nil {
-		return m.safeToolsGetter(), nil
+		return enabledTools, nil
 	}
-
-	var enabledTools []*aitool.Tool
-	for _, tool := range m.safeToolsGetter() {
-		if m.enableAllTools || m.toolEnabled[tool.Name] {
-			enabledTools = append(enabledTools, tool)
-		}
-	}
-
-	if m.enableSearchTool {
+	m.registryMu.RLock()
+	search, forgeSearch := m.enableSearchTool, m.enableForgeSearchTool
+	m.registryMu.RUnlock()
+	if search {
 		tool, err := m.getSearchTools()
 		if err != nil {
 			log.Errorf("getSearchTools err: %v", err)
@@ -353,7 +388,7 @@ func (m *AiToolManager) GetEnableTools() ([]*aitool.Tool, error) {
 			enabledTools = append(enabledTools, tool...)
 		}
 	}
-	if m.enableForgeSearchTool {
+	if forgeSearch {
 		tool, err := m.getForgeSearchTools()
 		if err != nil {
 			log.Errorf("getForgeSearchTools err: %v", err)
@@ -432,7 +467,14 @@ func (m *AiToolManager) GetToolByName(name string) (*aitool.Tool, error) {
 	// DB, YakScript plugin, or cached MCP lookups would bypass toolEnabled and
 	// let a model invoke a local builtin such as read_file by name even though
 	// the prompt inventory correctly exposed only the injected Session MCP set.
-	if m.restrictToTools {
+	m.registryMu.RLock()
+	restricted := m.restrictToTools
+	override, changed := m.overrides[name]
+	m.registryMu.RUnlock()
+	if changed && override == nil {
+		return nil, fmt.Errorf("tool %q was removed from this session", name)
+	}
+	if restricted {
 		return nil, fmt.Errorf("tool [%v] is outside the restricted tool set", name)
 	}
 
@@ -480,10 +522,13 @@ func (m *AiToolManager) SearchTools(method string, query string) ([]*aitool.Tool
 	if m.onlyTools != nil {
 		return nil, fmt.Errorf("dynamic tool discovery is disabled for this runtime")
 	}
-	if !m.enableSearchTool {
+	m.registryMu.RLock()
+	enabled, searcher := m.enableSearchTool, m.aiToolsSearcher
+	m.registryMu.RUnlock()
+	if !enabled || searcher == nil {
 		return nil, fmt.Errorf("工具搜索功能已被禁用")
 	}
-	res, err := m.aiToolsSearcher(query, m.safeToolsGetter())
+	res, err := searcher(query, m.safeToolsGetter())
 	if err != nil {
 		return nil, err
 	}
@@ -494,14 +539,24 @@ func (m *AiToolManager) SearchTools(method string, query string) ([]*aitool.Tool
 
 // EnableTool 开启单个工具
 func (m *AiToolManager) EnableTool(name string) {
+	m.registryMu.Lock()
+	defer m.registryMu.Unlock()
+	m.enableToolLocked(name)
+}
+
+func (m *AiToolManager) enableToolLocked(name string) {
 	m.toolEnabled[name] = true
-	if m.disableTools != nil {
-		delete(m.disableTools, name)
-	}
+	delete(m.disableTools, name)
 }
 
 // DisableTool 关闭单个工具
 func (m *AiToolManager) DisableTool(name string) {
+	m.registryMu.Lock()
+	defer m.registryMu.Unlock()
+	m.disableToolLocked(name)
+}
+
+func (m *AiToolManager) disableToolLocked(name string) {
 	m.toolEnabled[name] = false
 	if m.disableTools == nil {
 		m.disableTools = make(map[string]struct{})
@@ -509,50 +564,64 @@ func (m *AiToolManager) DisableTool(name string) {
 	m.disableTools[name] = struct{}{}
 }
 
+func (m *AiToolManager) overrideLocked(tool *aitool.Tool) {
+	if m.overrides == nil {
+		m.overrides = make(map[string]*aitool.Tool)
+	}
+	if m.overrides[tool.Name] == nil {
+		m.overrideOrder = append(m.overrideOrder, tool.Name)
+	}
+	m.overrides[tool.Name] = tool
+	m.enableToolLocked(tool.Name)
+}
+
 func (m *AiToolManager) AppendTools(tools ...*aitool.Tool) error {
-	var allTools []*aitool.Tool
-	if m.toolsGetter != nil {
-		allTools = m.toolsGetter()
-	}
-
-	toolsMap := map[string]*aitool.Tool{}
-	for _, tool := range allTools {
-		toolsMap[tool.Name] = tool
-	}
-
-	var extTools []*aitool.Tool
-	lo.ForEach(tools, func(tool *aitool.Tool, _ int) {
-		m.EnableTool(tool.Name)
-		if _, ok := toolsMap[tool.Name]; !ok {
-			extTools = append(extTools, tool)
-		}
-	})
-
-	originGetter := m.toolsGetter
-	m.toolsGetter = func() []*aitool.Tool {
-		return append(originGetter(), extTools...)
-	}
-	return nil
+	_, err := m.appendTools(false, tools...)
+	return err
 }
 
 // AppendScopedTool admits a call-scoped tool without overriding explicit
 // denials or expanding an already restricted inventory.
 func (m *AiToolManager) AppendScopedTool(tool *aitool.Tool) (bool, error) {
-	if m.onlyTools != nil {
+	if tool == nil || m.onlyTools != nil {
 		return false, nil
 	}
-	if _, disabled := m.disableTools[tool.Name]; disabled {
-		return false, nil
-	}
-	if enabled, exists := m.toolEnabled[tool.Name]; (exists || m.restrictToTools) && !enabled {
-		return false, nil
-	}
-	for _, existing := range m.safeToolsGetter() {
-		if existing.Name == tool.Name {
-			return false, fmt.Errorf("scoped tool %q conflicts with an existing tool", tool.Name)
+	return m.appendTools(true, tool)
+}
+
+func (m *AiToolManager) appendTools(scoped bool, tools ...*aitool.Tool) (bool, error) {
+	source := make(map[string]bool)
+	if m.toolsGetter != nil {
+		for _, t := range m.toolsGetter() {
+			if t != nil {
+				source[t.Name] = true
+			}
 		}
 	}
-	return true, m.AppendTools(tool)
+	m.registryMu.Lock()
+	defer m.registryMu.Unlock()
+	for _, t := range tools {
+		if t == nil {
+			continue
+		}
+		if scoped {
+			_, disabled := m.disableTools[t.Name]
+			enabled, exists := m.toolEnabled[t.Name]
+			if disabled || (exists || m.restrictToTools) && !enabled {
+				return false, nil
+			}
+		}
+		current, changed := m.overrides[t.Name]
+		if current != nil || !changed && source[t.Name] {
+			if scoped {
+				return false, fmt.Errorf("scoped tool %q conflicts with an existing tool", t.Name)
+			}
+			m.enableToolLocked(t.Name)
+			continue
+		}
+		m.overrideLocked(t)
+	}
+	return true, nil
 }
 
 // RestrictToTools confines the manager to exactly the named tools: it clears the
@@ -563,6 +632,8 @@ func (m *AiToolManager) RestrictToTools(names ...string) {
 	if m == nil {
 		return
 	}
+	m.registryMu.Lock()
+	defer m.registryMu.Unlock()
 	m.enableAllTools = false
 	m.enableSearchTool = false
 	m.enableForgeSearchTool = false
@@ -577,53 +648,51 @@ func (m *AiToolManager) RestrictToTools(names ...string) {
 // OverrideToolByName replaces all tools with the given name, keeping only the new one.
 // If no tool with that name exists, the new tool is appended.
 func (m *AiToolManager) OverrideToolByName(newTool *aitool.Tool) {
-	originGetter := m.toolsGetter
-	m.toolsGetter = func() []*aitool.Tool {
-		var result []*aitool.Tool
-		found := false
-		for _, t := range originGetter() {
-			if t.Name == newTool.Name {
-				if !found {
-					result = append(result, newTool)
-					found = true
-				}
-			} else {
-				result = append(result, t)
-			}
-		}
-		if !found {
-			result = append(result, newTool)
-		}
-		return result
-	}
-	m.EnableTool(newTool.Name)
+	m.registryMu.Lock()
+	defer m.registryMu.Unlock()
+	m.overrideLocked(newTool)
 }
 
-// RemoveToolByName drops every tool with the given name from the in-memory registry.
-func (m *AiToolManager) RemoveToolByName(name string) {
+// RemoveToolByName drops a name, optionally only if it is still the exact
+// registration installed by the caller. A stale connection cannot remove
+// another server's replacement.
+func (m *AiToolManager) RemoveToolByName(name string, expected ...*aitool.Tool) {
 	if name == "" {
 		return
 	}
-	originGetter := m.toolsGetter
-	m.toolsGetter = func() []*aitool.Tool {
-		var result []*aitool.Tool
-		for _, t := range originGetter() {
-			if t.Name != name {
-				result = append(result, t)
-			}
-		}
-		return result
+	m.registryMu.Lock()
+	defer m.registryMu.Unlock()
+	if len(expected) > 0 && m.overrides[name] != expected[0] {
+		return
 	}
-	m.DisableTool(name)
+	if m.overrides == nil {
+		m.overrides = make(map[string]*aitool.Tool)
+	}
+	m.overrides[name] = nil
+	m.overrideOrder = slices.DeleteFunc(m.overrideOrder, func(n string) bool { return n == name })
+	m.disableToolLocked(name)
+	m.recentToolsMu.Lock()
+	defer m.recentToolsMu.Unlock()
+	m.recentToolsCache = slices.DeleteFunc(m.recentToolsCache, func(t *RecentToolEntry) bool { return t.Name == name })
 }
 
 func (m *AiToolManager) EnableAIToolSearch(searcher searchtools.AISearcher[*aitool.Tool]) error {
+	m.searchToolsMu.Lock()
+	defer m.searchToolsMu.Unlock()
+	m.registryMu.Lock()
+	defer m.registryMu.Unlock()
+	m.searchTool = nil
 	m.enableSearchTool = true
 	m.aiToolsSearcher = searcher
 	return nil
 }
 
 func (m *AiToolManager) EnableAIForgeSearch(searcher searchtools.AISearcher[*schema.AIForge]) error {
+	m.searchToolsMu.Lock()
+	defer m.searchToolsMu.Unlock()
+	m.registryMu.Lock()
+	defer m.registryMu.Unlock()
+	m.forgeSearchTool = nil
 	m.enableForgeSearchTool = true
 	m.aiForgeSearcher = searcher
 	return nil

@@ -9,7 +9,9 @@
 {{/* PromotedRecentTools: Timeline 冻结后提升的工具说明和直接调用参数 schema；未冻结的变更留在 Timeline Open。 */ -}}
 {{ if .PromotedRecentTools }}
 
-{{ .PromotedRecentTools }}{{ end }}{{/* PromotedUserInputHistory: Timeline 冻结后提升的用户输入原文，含当前任务输入和后续补充；未冻结的输入留在 Timeline Open。 */ -}}
+{{ .PromotedRecentTools }}{{ end }}{{ if .PromotedMCPDocumentation }}
+
+{{ .PromotedMCPDocumentation }}{{ end }}{{/* PromotedUserInputHistory: Timeline 冻结后提升的用户输入原文，含当前任务输入和后续补充；未冻结的输入留在 Timeline Open。 */ -}}
 {{ if .PromotedUserInputHistory }}
 
 {{ .PromotedUserInputHistory }}{{ end }}

@@ -87,7 +87,7 @@ SQL 中原有 quoted 存储由 API 解码；直接使用 dump 文本和导出文
 已有 `db.QueryHTTPFlowByID(id)` 保留原 HTTPFlow 类型和完整存储字段，可以继续传给 `db.SaveHTTPFlowInstance`；有限展示与文件导出使用上述历史条目 API。
 ## MCP 服务器与客户端
 
-MCP 配置保存于 profile 系统表 `mcp_servers`，与 Yakit 的 MCP 管理共用。AI 先 require `manage_mcp_server`，再用 `op=add/delete/list` 操作。add 不覆盖同名配置，也不连接网络或启动进程；delete 使用精确名称，清理对应工具与桥接缓存。list 包含禁用服务器；按 `has_more` 和 `next_offset` 续查，列表只展示环境变量和请求头的键。
+MCP 配置保存于 profile 系统表 `mcp_servers`，与 Yakit 的 MCP 管理共用。AI 先 require `manage_mcp_server`，再用 `op=add/delete/list` 操作。add 保存新配置并连接启用的服务，同名配置不能覆盖。delete 按精确名称卸载本会话的工具并断开连接，再删除配置与桥接缓存。list 包含禁用服务器，按 `has_more` 和 `next_offset` 续查，列表只展示环境变量和请求头的键。
 
 ```json
 {"op":"add","name":"demo","type":"streamable_http","endpoint":"http://127.0.0.1:8080/mcp","headers":{"Authorization":"Bearer token"}}
@@ -95,10 +95,10 @@ MCP 配置保存于 profile 系统表 `mcp_servers`，与 Yakit 的 MCP 管理�
 
 `type` 支持 `stdio/sse/streamable_http`。stdio 的 endpoint 为完整命令行，支持引号和空格路径，按 argv 执行，不经过 shell；`env` 为字符串值对象。`disabled` 默认 false；true 只保存禁用配置。HTTP 的 endpoint 必须为绝对 HTTP(S) URL。
 
-添加后，当前会话 require `query_mcp_tools`，传 `server_name`。其输出是实时的远端工具清单和完整 inputSchema；`nextCursor` 非空时传给下次的 `cursor`。再 require `call_mcp_tool`，传 `server_name`、远端裸 `remote_tool`、符合 schema 的 `arguments` 对象。两工具均支持单次请求 `timeout`（秒），调用后关闭连接；远端 `isError=true` 会输出错误内容并使工具调用失败。
+会话启动时自动挂载已启用服务的工具。`manage_mcp_server(op=add)` 会立即返回本次挂载的工具名和简介。先用 `require_tool` 加载完整名称 `mcp_<server>_<tool>` 对应的参数定义，再用 `directly_call_tool` 传入业务参数。同一服务的工具共用当前会话的连接。以下示例假设 demo 服务提供 echo 工具。
 
 ```json
-{"server_name":"demo","remote_tool":"echo","arguments":{"message":"hello"}}
+{"directly_call_tool_name":"mcp_demo_echo","directly_call_tool_params":{"message":"hello"}}
 ```
 
 Yak 的 `mcp` 标准库也能直接编写客户端：

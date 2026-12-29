@@ -1,0 +1,21 @@
+AI 管理 MCP 服务器的核心入口。先 require_tool 加载 manage_mcp_server，再传业务参数。
+op=add：name、type、endpoint 必填。type 为 stdio/sse/streamable_http；stdio 的 endpoint 是带引号的完整命令行，直接按 argv 启动，不经过 shell；HTTP 类型为完整 URL。env/headers 是 JSON 对象，值必须为字符串。disabled 默认 false；设为 true 只保存禁用配置。只添加新名称，重复名称报错，不覆盖。启用时立即连接服务或启动 stdio 进程，并返回已挂载的工具名和简介。
+op=list：keyword 只匹配名称/类型，limit 1..100，offset 非负；包含禁用服务器。has_more=true 时继续 next_offset，直到完整。输出不包含命令参数、环境变量值、请求头值或 URL 查询凭据。
+op=delete：name 必填，只删除精确名称及其工具/桥接缓存；不存在时报错。删除后再 list 核实。
+使用返回的完整工具名 mcp_<server>_<tool> 调用 require_tool 加载参数定义，再通过 directly_call_tool 传入业务参数。删除时先从当前会话卸载并关闭连接。
+
+[[- if .FunctionCallMode -]]
+```json
+{"op":"add","name":"local-demo","type":"streamable_http","endpoint":"http://127.0.0.1:8080/mcp","headers":{"X-Client":"demo"}}
+```
+```json
+{"op":"list","limit":20,"offset":0}
+```
+[[- else -]]
+```json
+{"@action":"directly_call_tool","directly_call_tool_name":"manage_mcp_server","directly_call_tool_params":{"op":"add","name":"local-demo","type":"streamable_http","endpoint":"http://127.0.0.1:8080/mcp","headers":{"X-Client":"demo"}}}
+```
+```json
+{"@action":"directly_call_tool","directly_call_tool_name":"manage_mcp_server","directly_call_tool_params":{"op":"list","limit":20,"offset":0}}
+```
+[[- end -]]

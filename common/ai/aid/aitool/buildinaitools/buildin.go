@@ -37,7 +37,7 @@ func GetBasicBuildInTools() []*aitool.Tool {
 		log.Errorf("create now tool: %v", err)
 	}
 
-	tools := []*aitool.Tool{nowTime}
+	tools := []*aitool.Tool{nowTime, newMCPManagementTool(nil)}
 	tools = append(tools, scheduletools.CreateScheduleTools()...)
 	tools = append(tools, pcaptools.CreateTools()...)
 	return lo.Filter(tools, func(item *aitool.Tool, index int) bool {

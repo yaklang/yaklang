@@ -10,8 +10,9 @@ import (
 )
 
 const (
-	TimelinePromotedTargetSemiDynamic1 = "semi-dynamic-1"
-	TimelinePromotedKindRecentTool     = "recent-tool-cache"
+	TimelinePromotedTargetSemiDynamic1   = "semi-dynamic-1"
+	TimelinePromotedKindRecentTool       = "recent-tool-cache"
+	TimelinePromotedKindMCPDocumentation = "mcp-documentation"
 	// TimelinePromotedKindSkillContent carries Skill SKILL.md / resource bodies
 	// that must follow the same Open -> freeze -> promote path as evidence.
 	//
@@ -46,6 +47,9 @@ func (p *PromotableTimelineItem) SetShrinkResult(string)         {}
 // OpenPromptText is the exact, non-reducible payload used for open-bucket
 // accounting. String remains empty for ordinary history/UI compatibility.
 func (p *PromotableTimelineItem) OpenPromptText() string {
+	if p != nil && p.Kind == TimelinePromotedKindMCPDocumentation {
+		return mcpDocumentationDelta(p)
+	}
 	if p != nil && p.Kind == TimelinePromotedKindRecentTool {
 		return timelineToolCacheDeltaPrompt(p)
 	}

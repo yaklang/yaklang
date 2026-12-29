@@ -2,6 +2,7 @@ package aicommon
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -18,7 +19,7 @@ func TestBuildToolCallReasonPrompt_ContainsContext(t *testing.T) {
 	task := NewStatefulTaskBase("task-1", "scan 10.0.0.1 for open ports", context.Background(), nil, true)
 	task.name = "recon"
 
-	prompt := buildToolCallReasonPrompt(tool, aitool.InvokeParams{"target": "10.0.0.1"}, task, "")
+	prompt := buildToolCallReasonPrompt(tool, aitool.InvokeParams{"target": "10.0.0.1"}, task, "", "")
 
 	require.Contains(t, prompt, "Tool: port_scan")
 	require.Contains(t, prompt, "Tool description: Scan a target for open ports.")
@@ -35,7 +36,7 @@ func TestBuildToolCallReasonPrompt_ContainsContext(t *testing.T) {
 func TestBuildToolCallReasonPrompt_NilTaskAndEmptyParams(t *testing.T) {
 	tool := aitool.NewWithoutCallback("noop_tool")
 
-	prompt := buildToolCallReasonPrompt(tool, nil, nil, "")
+	prompt := buildToolCallReasonPrompt(tool, nil, nil, "", "")
 
 	require.Contains(t, prompt, "Tool: noop_tool")
 	require.NotContains(t, prompt, "User input:")
@@ -45,8 +46,8 @@ func TestBuildToolCallReasonPrompt_NilTaskAndEmptyParams(t *testing.T) {
 
 func TestBuildToolCallReasonPrompt_DistinguishesBatchCallIntents(t *testing.T) {
 	tool := aitool.NewWithoutCallback("do_http_request")
-	register := buildToolCallReasonPrompt(tool, nil, nil, "guest_register")
-	health := buildToolCallReasonPrompt(tool, nil, nil, "portal_health")
+	register := buildToolCallReasonPrompt(tool, nil, nil, "guest_register", "")
+	health := buildToolCallReasonPrompt(tool, nil, nil, "portal_health", "")
 
 	require.Contains(t, register, "This call's intent identifier: guest_register")
 	require.NotContains(t, register, "portal_health")
@@ -83,7 +84,7 @@ func TestBuildToolCallReasonPrompt_IncludesRecentSteps(t *testing.T) {
 	task.PushToolCallResult(&aitool.ToolResult{ID: 2, Name: "do_http_request", Success: true})
 	task.PushToolCallResult(&aitool.ToolResult{ID: 3, Name: "grep", Success: false, Error: "no matches found"})
 
-	prompt := buildToolCallReasonPrompt(tool, nil, task, "")
+	prompt := buildToolCallReasonPrompt(tool, nil, task, "", "")
 
 	require.Contains(t, prompt, "Recent steps")
 	require.Contains(t, prompt, "- bash: completed")
@@ -147,4 +148,49 @@ func newToolCallerWithReasonRuntime(t *testing.T, rt AIInvokeRuntime) *ToolCalle
 	)
 	require.NoError(t, err)
 	return tc
+}
+
+type captureToolReasonConfig struct {
+	*Config
+	prompt string
+}
+
+func (c *captureToolReasonConfig) ResolveAuxiliaryTask(string) AuxiliaryTaskDecision {
+	return AuxiliaryTaskDecision{Action: SingleModelRun}
+}
+
+func (c *captureToolReasonConfig) ScheduleAuxiliaryTask(_ context.Context, name string, builder func() string, _ func(*Action), _ ...AuxiliaryTaskOption) {
+	if name == CallerLabelToolCallReason {
+		c.prompt = builder()
+	}
+}
+
+func TestReviewToolCallReasonUsesIdentifierAndRealParams(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cfg := &captureToolReasonConfig{Config: NewTestConfig(ctx, WithAgreeYOLO())}
+	cfg.Language = ""
+	caller, err := NewToolCaller(ctx, WithToolCaller_AICallerConfig(cfg),
+		WithToolCaller_Task(cfg.DefaultTask), WithToolCaller_Emitter(cfg.Emitter))
+	require.NoError(t, err)
+	tool := aitool.NewWithoutCallback("store_text", aitool.WithStringParam("path"),
+		aitool.WithStringParam("content"), aitool.WithDangerousNoNeedUserReview(true))
+	long := strings.Repeat("字", 86)
+	review, err := caller.ReviewToolCall(tool, aitool.InvokeParams{
+		ReservedKeyIdentifier: "write_summary", "path": "notes.md", "content": long,
+	})
+	require.NoError(t, err)
+	require.Equal(t, "write_summary", review.DestinationIdentifier)
+	require.Equal(t, long, review.Params["content"])
+	require.NotContains(t, review.Params, ReservedKeyIdentifier)
+	require.Contains(t, cfg.prompt, "intent identifier: write_summary")
+	require.Contains(t, cfg.prompt, "notes.md")
+	require.Contains(t, cfg.prompt, "text omitted, 258 bytes")
+	require.NotContains(t, cfg.prompt, long)
+	require.Contains(t, cfg.prompt, "Match the language of the user input")
+
+	boundary := strings.Repeat("a", 256)
+	prompt := buildToolCallReasonPrompt(tool, aitool.InvokeParams{"content": boundary}, nil, "", "English")
+	require.Contains(t, prompt, boundary)
+	require.Contains(t, prompt, "Write the reason in English")
 }

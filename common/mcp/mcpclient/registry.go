@@ -124,7 +124,8 @@ func AddServer(name, transport, endpoint string, opts ...Option) (*ServerInfo, e
 // DeleteServer deletes exactly one named server and its tool/bridge caches via
 // the existing transactional Yakit operation. A missing name is an error.
 func DeleteServer(name string, opts ...Option) error {
-	if strings.TrimSpace(name) == "" {
+	name = strings.TrimSpace(name)
+	if name == "" {
 		return fmt.Errorf("MCP server name is required")
 	}
 	o, err := registryOptions(opts...)

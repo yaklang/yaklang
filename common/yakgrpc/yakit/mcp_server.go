@@ -395,12 +395,13 @@ func DeleteMCPServer(db *gorm.DB, id int64) error {
 		return utils.Errorf("database connection is nil")
 	}
 
-	existing, err := GetMCPServer(db, id)
-	if err != nil {
-		return err
-	}
-
 	return utils.GormTransaction(db, func(tx *gorm.DB) error {
+		// Resolve the ID within each transaction attempt. A retry must not
+		// clear name-keyed caches belonging to a replacement server.
+		existing, err := GetMCPServer(tx, id)
+		if err != nil {
+			return err
+		}
 		if err := DeleteMCPServerToolConfigs(tx, existing.Name); err != nil {
 			return err
 		}

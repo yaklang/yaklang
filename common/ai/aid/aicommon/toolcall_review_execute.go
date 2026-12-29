@@ -38,11 +38,6 @@ func (t *ToolCaller) ReviewToolCall(tool *aitool.Tool, invokeParams aitool.Invok
 	}
 
 	t.start.Do(func() { t.emitStart(tool) })
-	if strings.TrimSpace(t.reason) != "" {
-		t.emitReason(t.reason)
-	} else {
-		t.generateReasonIfNeeded(tool, nil)
-	}
 	t.emitter.EmitInfo("start explicit tool[%v] call in task: %v", tool.Name, t.task.GetName())
 
 	var destinationIdentifier string
@@ -60,6 +55,8 @@ func (t *ToolCaller) ReviewToolCall(tool *aitool.Tool, invokeParams aitool.Invok
 	t.emitter.EmitInfo("use explicit params for tool[%v]: %v", tool.Name, invokeParams)
 	if t.destinationIdentifier != "" {
 		destinationIdentifier = t.destinationIdentifier
+	} else {
+		t.destinationIdentifier = destinationIdentifier
 	}
 	if invokeParams == nil {
 		err := &ToolCallRetryError{
@@ -68,6 +65,11 @@ func (t *ToolCaller) ReviewToolCall(tool *aitool.Tool, invokeParams aitool.Invok
 		}
 		t.finishToolCallError(err)
 		return nil, err
+	}
+	if strings.TrimSpace(t.reason) != "" {
+		t.emitReason(t.reason)
+	} else {
+		t.generateReasonIfNeeded(tool, invokeParams)
 	}
 	if t.paramAugmentForTool != nil {
 		invokeParams = t.paramAugmentForTool(tool, invokeParams)
@@ -163,13 +165,16 @@ func (t *ToolCaller) ReviewToolCall(tool *aitool.Tool, invokeParams aitool.Invok
 	} else {
 		ep.SetDefaultSuggestionContinue()
 	}
+	t.m.Lock()
+	reviewReason := t.reason
+	t.m.Unlock()
 	reqs := map[string]any{
 		"id":               ep.GetId(),
 		"selectors":        toolUseReviewSelectors(securityNeedsReview),
 		"tool":             tool.Name,
 		"tool_description": tool.Description,
 		"params":           invokeParams,
-		"reason":           t.reason,
+		"reason":           reviewReason,
 	}
 	if t.batchID != "" {
 		reqs["batch_id"] = t.batchID

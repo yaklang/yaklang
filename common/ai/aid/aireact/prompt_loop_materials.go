@@ -152,21 +152,45 @@ func (pm *PromptManager) getLoopPromptBaseMaterials(
 		materials.AIForgeList = pm.GetAvailableAIForgeBlueprints()
 	}
 
+	if !allowToolCall {
+		return materials, nil
+	}
+	var scope inventoryScope
 	var scenarioWL []string
 	if loop != nil {
 		scenarioWL = loop.GetScenarioToolWhitelist()
+		scope = inventoryScope{loop.GetLoopName(), strings.Join(scenarioWL, "\x00")}
 	}
-	selection := aicommon.ResolvePromptToolInventory(pm.react.config, tools, scenarioWL, allowToolCall)
-	if len(selection.VisibleTools) == 0 {
-		return materials, nil
-	}
-	materials.ToolsCount = len(selection.VisibleTools)
-	materials.TopTools = selection.DisplayTools
-	materials.TopToolsCount = len(selection.DisplayTools)
-	materials.HasMoreTools = selection.MoreToolsCount() > 0
-	materials.MoreToolsCount = selection.MoreToolsCount()
-
+	snapshot := pm.inventorySnapshot(scope, tools, scenarioWL)
+	materials.ToolsCount = snapshot.count
+	materials.TopTools = append([]*aitool.Tool(nil), snapshot.top...)
+	materials.TopToolsCount = len(snapshot.top)
+	materials.MoreToolsCount = snapshot.count - len(snapshot.top)
+	materials.HasMoreTools = materials.MoreToolsCount > 0
 	return materials, nil
+}
+
+type inventoryScope struct {
+	loop, whitelist string
+}
+
+type toolInventorySnapshot struct {
+	count int
+	top   []*aitool.Tool
+}
+
+func (pm *PromptManager) inventorySnapshot(scope inventoryScope, tools []*aitool.Tool, whitelist []string) *toolInventorySnapshot {
+	if snapshot, ok := pm.inventories.Load(scope); ok {
+		return snapshot.(*toolInventorySnapshot)
+	}
+	selection := aicommon.ResolvePromptToolInventory(pm.react.config, tools, whitelist, true)
+	snapshot := &toolInventorySnapshot{count: len(selection.VisibleTools)}
+	for _, tool := range selection.DisplayTools {
+		// Keep only rendered fields, never callbacks or live connections.
+		snapshot.top = append(snapshot.top, aitool.NewWithoutCallback(tool.Name, aitool.WithDescription(tool.Description)))
+	}
+	actual, _ := pm.inventories.LoadOrStore(scope, snapshot)
+	return actual.(*toolInventorySnapshot)
 }
 
 func (pm *PromptManager) AssembleLoopPrompt(tools []*aitool.Tool, input *reactloops.LoopPromptAssemblyInput) (*reactloops.LoopPromptAssemblyResult, error) {
@@ -730,6 +754,10 @@ func (pm *PromptManager) buildSemiDynamic1Observation(
 			aicommon.PromptSectionRoleSemiDynamic1,
 			true,
 			materials.PromotedRecentTools,
+		),
+		aicommon.NewPromptSectionObservation(
+			"section.semi_dynamic_1.mcp_documentation", "MCP Tool Documentation",
+			aicommon.PromptSectionRoleSemiDynamic1, true, materials.PromotedMCPDocumentation,
 		),
 		aicommon.NewPromptSectionObservation(
 			"section.semi_dynamic_1.user_history", "User Input History",

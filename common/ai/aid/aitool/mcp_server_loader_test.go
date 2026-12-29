@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -535,4 +537,14 @@ func TestLoadAllEnabledAIToolsFromMCPServers_Empty(t *testing.T) {
 		assert.False(t, utils.MatchAnyOfSubString(tool.Name, serverName),
 			"should not load tools from disabled server")
 	}
+}
+
+func TestMCPDisplayTextUTF8(t *testing.T) {
+	for _, limit := range []int{512, 4096} {
+		want := strings.Repeat("字", limit-1) + "🌍"
+		got := LimitMCPDisplayText(want+"尾", limit)
+		require.True(t, utf8.ValidString(got))
+		require.Equal(t, want, got)
+	}
+	require.True(t, utf8.ValidString(LimitMCPDisplayText("a\xffb", 3)))
 }

@@ -32,6 +32,8 @@ type PromptMaterials struct {
 	//   - aid: PlanHelp / OriginalUserInput / StableInstruction 等 prompt-specific
 	//     但仍属可缓存半动态前缀的内容
 	SkillsContext string
+	// PromotedMCPDocumentation contains only frozen handshake documentation.
+	PromotedMCPDocumentation string
 	// PromotedRecentTools contains frozen tool descriptions and direct-call schemas.
 	PromotedRecentTools string
 	// PromotedUserInputHistory contains exact user inputs from frozen Timeline records.
@@ -110,6 +112,7 @@ func (m *PromptMaterials) SemiDynamicData() map[string]any {
 		"AIWorkSpaceContext":         m.AIWorkSpaceContext,
 		"SkillsContext":              m.SkillsContext,
 		"PromotedRecentTools":        m.PromotedRecentTools,
+		"PromotedMCPDocumentation":   m.PromotedMCPDocumentation,
 		"PromotedUserInputHistory":   m.PromotedUserInputHistory,
 		"PlanDocument":               m.PlanDocument,
 		"PlanDefinition":             m.PlanDefinition,
@@ -194,6 +197,7 @@ type TimelineFrozenOpenBlocks struct {
 	Open                     string
 	SkillsContext            string
 	AIWorkSpaceContext       string
+	PromotedMCPDocumentation string
 	PromotedRecentTools      string
 	PromotedUserInputHistory string
 	PromotedReportedRisks    string
@@ -206,7 +210,7 @@ type TimelineFrozenOpenBlocks struct {
 // not journal JSON, compression-request text, or an extra effective-state fold.
 func (b TimelineFrozenOpenBlocks) PromptText() string {
 	var parts []string
-	for _, text := range []string{b.Frozen, b.SkillsContext, b.AIWorkSpaceContext, b.PromotedRecentTools,
+	for _, text := range []string{b.Frozen, b.SkillsContext, b.AIWorkSpaceContext, b.PromotedRecentTools, b.PromotedMCPDocumentation,
 		b.PromotedUserInputHistory, b.EvidenceSemiDynamic, b.PromotedReportedRisks, b.Open} {
 		if text != "" {
 			parts = append(parts, text)
@@ -323,9 +327,10 @@ func (timeline *Timeline) renderTimelinePromptLocked(options TimelinePromptOptio
 
 	// Semi-dynamic sections are stable snapshots and never capped by ThroughID.
 	promoted := timeline.promotedState
-	var recentTools string
+	var recentTools, documentation string
 	if !options.ExcludeToolCache && !options.UserInputOnly {
 		recentTools = renderPromotedRecentTools(promoted)
+		documentation = renderPromotedMCPDocumentation(promoted)
 	}
 	var userInputHistory string
 	if options.PromoteUserInput || options.UserInputOnly {
@@ -344,6 +349,7 @@ func (timeline *Timeline) renderTimelinePromptLocked(options TimelinePromptOptio
 		SkillsContext:            renderPromotedSkillContent(promoted),
 		AIWorkSpaceContext:       renderPromotedAIWorkSpaceContent(promoted),
 		PromotedRecentTools:      recentTools,
+		PromotedMCPDocumentation: documentation,
 		PromotedUserInputHistory: userInputHistory,
 		PromotedReportedRisks:    renderPromotedReportedRisks(promoted),
 		FrozenTimeUnix:           timelineFrozenTimeUnixFromRenderable(rawBlocks),
@@ -359,6 +365,7 @@ type PromptFrozenOpenMaterials struct {
 	TimelineOpen               string
 	SkillsContext              string
 	AIWorkSpaceContext         string
+	PromotedMCPDocumentation   string
 	PromotedRecentTools        string
 	PromotedUserInputHistory   string
 	PromotedReportedRisks      string
@@ -394,6 +401,7 @@ func BuildPromptFrozenOpenMaterialsWithOptions(config *Config, options TimelineP
 		SkillsContext:              timelineBlocks.SkillsContext,
 		AIWorkSpaceContext:         timelineBlocks.AIWorkSpaceContext,
 		PromotedRecentTools:        timelineBlocks.PromotedRecentTools,
+		PromotedMCPDocumentation:   timelineBlocks.PromotedMCPDocumentation,
 		PromotedUserInputHistory:   timelineBlocks.PromotedUserInputHistory,
 		PromotedReportedRisks:      timelineBlocks.PromotedReportedRisks,
 		TimelineFrozenTimeUnix:     timelineBlocks.FrozenTimeUnix,
@@ -411,6 +419,7 @@ func ApplyPromptFrozenOpenMaterials(materials *PromptMaterials, frozenOpen Promp
 	materials.SkillsContext = frozenOpen.SkillsContext
 	materials.AIWorkSpaceContext = frozenOpen.AIWorkSpaceContext
 	materials.PromotedRecentTools = frozenOpen.PromotedRecentTools
+	materials.PromotedMCPDocumentation = frozenOpen.PromotedMCPDocumentation
 	materials.PromotedUserInputHistory = frozenOpen.PromotedUserInputHistory
 	materials.PromotedReportedRisks = frozenOpen.PromotedReportedRisks
 	materials.TimelineFrozenTimeUnix = frozenOpen.TimelineFrozenTimeUnix

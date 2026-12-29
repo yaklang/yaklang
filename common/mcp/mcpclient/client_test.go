@@ -204,7 +204,7 @@ func TestRegistrySharedConfiguration(t *testing.T) {
 	require.NoError(t, yakit.UpsertMCPServerToolMetadata(db, entry.Name, "echo", "description", "[]"))
 	_, err = yakit.GetOrCreateMCPClientToolConfig(db, "bridge-fixture", schema.MCPClientToolSourceBridge, entry.Name, "description")
 	require.NoError(t, err)
-	require.NoError(t, DeleteServer(entry.Name, opts...))
+	require.NoError(t, DeleteServer("  "+entry.Name+" ", opts...))
 	var count int
 	require.NoError(t, db.Model(&schema.MCPServerToolConfig{}).Where("server_name = ?", entry.Name).Count(&count).Error)
 	require.Zero(t, count)
