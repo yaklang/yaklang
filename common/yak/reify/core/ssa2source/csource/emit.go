@@ -1959,7 +1959,7 @@ func (e *emitter) branch(instruction core.Instruction) {
 			return fmt.Sprintf("abort(); /* unresolved: %s */", slot.Reason)
 		}
 	}
-	fmt.Fprintf(&e.out, "    if (%s) { %s } else { %s }\n", condition, emitSlot(slots[0]), emitSlot(slots[1]))
+	fmt.Fprintf(&e.out, "    if (%s) { %s } else { %s }\n", conditionTextForParens(condition), emitSlot(slots[0]), emitSlot(slots[1]))
 }
 
 func stripOuterParens(text string) string {

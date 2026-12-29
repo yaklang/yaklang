@@ -239,14 +239,14 @@ func collectReadableBranchCleanupEdits(e *ssaEmitter, text string) []textEdit {
 			elseEmpty := strings.TrimSpace(masked[elseOpen+1:elseClose]) == ""
 			if thenEmpty {
 				if elseEmpty {
-					edits = append(edits, textEdit{start: i, end: elseClose + 1, text: "if (" + cleanupNormalizeCondition(text[p+1:close]) + ") { }"})
+					edits = append(edits, textEdit{start: i, end: elseClose + 1, text: "if (" + conditionTextForParens(cleanupNormalizeCondition(text[p+1:close])) + ") { }"})
 				} else {
 					cond := cleanupNormalizeCondition(text[p+1 : close])
 					if neg := negateConditionExpr(cond); neg != "" {
 						edits = append(edits, textEdit{
 							start: i,
 							end:   elseClose + 1,
-							text:  "if (" + neg + ") {" + text[elseOpen+1:elseClose] + "}",
+							text:  "if (" + conditionTextForParens(neg) + ") {" + text[elseOpen+1:elseClose] + "}",
 						})
 					}
 				}

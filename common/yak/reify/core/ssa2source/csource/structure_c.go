@@ -1762,7 +1762,7 @@ func (s *cStructurer) emitLoop(lp *cLoopInfo, stop int64, outerCtx *cLoopScope, 
 					byteOffset: s.e.out.Len(),
 					indent:     indent,
 				})
-				fmt.Fprintf(&s.e.out, "    %swhile (%s) {\n", indent, loopCond)
+				fmt.Fprintf(&s.e.out, "    %swhile (%s) {\n", indent, conditionTextForParens(loopCond))
 				bodyIndent := indent + "    "
 				bodyTerm := s.emitRegion(bodyStart, hid, innerCtx, bodyIndent)
 				for _, bi := range lp.blocks {
@@ -1813,7 +1813,7 @@ func (s *cStructurer) emitLoop(lp *cLoopInfo, stop int64, outerCtx *cLoopScope, 
 							_, _ = s.emitBlockBodyStmts(header, bodyIndent)
 							s.writePhiCopies(bodyIndent, copies)
 							s.inProgress[hi] = false
-							fmt.Fprintf(&s.e.out, "    %s} while (%s);\n", indent, loopCond)
+							fmt.Fprintf(&s.e.out, "    %s} while (%s);\n", indent, conditionTextForParens(loopCond))
 							return s.afterLoop(lp, exitBlk, followBlk, stop, outerCtx, indent)
 						}
 					}
@@ -1900,7 +1900,7 @@ func (s *cStructurer) emitLoop(lp *cLoopInfo, stop int64, outerCtx *cLoopScope, 
 						if !branchExit && term == ifInst {
 							s.writePhiCopies(bodyIndent, copies)
 							s.inProgress[hi] = false
-							fmt.Fprintf(&s.e.out, "    %s} while (%s);\n", indent, loopCond)
+							fmt.Fprintf(&s.e.out, "    %s} while (%s);\n", indent, conditionTextForParens(loopCond))
 							exitBlk, _ := s.e.getBlock(exitID)
 							return s.afterLoop(lp, exitBlk, followBlk, stop, outerCtx, indent)
 						}
@@ -2175,7 +2175,7 @@ func (s *cStructurer) emitIfStructured(block *ssa.BasicBlock, instruction *ssa.I
 	}
 	if tIsExit && fIsExit && loopCtx != nil {
 		if trueBlock != nil && trueBlock.GetId() == loopCtx.headerID {
-			fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, condText)
+			fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, conditionTextForParens(condText))
 			s.emitEdgeJumpOrContinue(curBlock, trueBlock, indent+"    ", stop, loopCtx, false)
 			fmt.Fprintf(&s.e.out, "    %s}\n", indent)
 			term := s.emitEdgeJumpOrContinue(curBlock, falseBlock, indent, stop, loopCtx, false)
@@ -2186,7 +2186,7 @@ func (s *cStructurer) emitIfStructured(block *ssa.BasicBlock, instruction *ssa.I
 			if curIf == instruction {
 				negCond = s.e.branchCondition(condition, true)
 			}
-			fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, negCond)
+			fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, conditionTextForParens(negCond))
 			s.emitEdgeJumpOrContinue(curBlock, falseBlock, indent+"    ", stop, loopCtx, false)
 			fmt.Fprintf(&s.e.out, "    %s}\n", indent)
 			term := s.emitEdgeJumpOrContinue(curBlock, trueBlock, indent, stop, loopCtx, false)
@@ -2199,7 +2199,7 @@ func (s *cStructurer) emitIfStructured(block *ssa.BasicBlock, instruction *ssa.I
 			if loopCtx == nil && curIf == instruction {
 				guardCond = s.e.branchCondition(condition, false)
 			}
-			fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, guardCond)
+			fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, conditionTextForParens(guardCond))
 			s.emitEdgeJumpOrContinue(curBlock, trueBlock, indent+"    ", stop, loopCtx, false)
 			fmt.Fprintf(&s.e.out, "    %s}\n", indent)
 			term := s.emitEdgeJumpOrContinue(curBlock, falseBlock, indent, stop, loopCtx, false)
@@ -2209,7 +2209,7 @@ func (s *cStructurer) emitIfStructured(block *ssa.BasicBlock, instruction *ssa.I
 		if loopCtx == nil && curIf == instruction {
 			guardCond = s.e.branchCondition(condition, true)
 		}
-		fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, guardCond)
+		fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, conditionTextForParens(guardCond))
 		s.emitEdgeJumpOrContinue(curBlock, falseBlock, indent+"    ", stop, loopCtx, false)
 		fmt.Fprintf(&s.e.out, "    %s}\n", indent)
 		term := s.emitEdgeJumpOrContinue(curBlock, trueBlock, indent, stop, loopCtx, false)
@@ -2242,14 +2242,14 @@ func (s *cStructurer) emitIfStructured(block *ssa.BasicBlock, instruction *ssa.I
 		if curIf == instruction {
 			negCond = s.e.branchCondition(condition, true)
 		}
-		fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, negCond)
+		fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, conditionTextForParens(negCond))
 		_ = s.emitEdgeJumpOrContinue(curBlock, falseBlock, indent+"    ", armStop, loopCtx, false)
 		fmt.Fprintf(&s.e.out, "    %s}\n", indent)
 		return s.continueAtMerge(block.GetId(), mergeID, stop, loopCtx, indent)
 	}
 
 	// Build flat if / else if / else chain whenever else branch is a clean single-pred branch sharing armStop.
-	fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, condText)
+	fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, conditionTextForParens(condText))
 	tTerm := s.emitEdgeJumpOrContinue(curBlock, trueBlock, indent+"    ", armStop, loopCtx, false)
 	elsePred := curBlock
 	elseBlk := falseBlock
@@ -2268,7 +2268,7 @@ func (s *cStructurer) emitIfStructured(block *ssa.BasicBlock, instruction *ssa.I
 			nextMerge := s.ipdomID[elseBlk.GetId()]
 			if armStop == 0 || nextMerge == armStop || nextMerge == 0 || s.postDominates(armStop, nextMerge) {
 				s.emitted[ebi] = true
-				fmt.Fprintf(&s.e.out, "    %s} else if (%s) {\n", indent, nextCond)
+				fmt.Fprintf(&s.e.out, "    %s} else if (%s) {\n", indent, conditionTextForParens(nextCond))
 				ntBlk, _ := s.e.getBlock(nextIf.True)
 				_ = s.emitEdgeJumpOrContinue(elseBlk, ntBlk, indent+"    ", armStop, loopCtx, false)
 				elsePred = elseBlk
@@ -2775,6 +2775,18 @@ func (s *cStructurer) applyUsedLabels() {
 			r.end += eShift
 		}
 	}
+}
+
+func conditionTextForParens(expr string) string {
+	text := strings.TrimSpace(expr)
+	for text != "" && wholeOuterParens(text) {
+		inner := strings.TrimSpace(text[1 : len(text)-1])
+		if inner == "" {
+			break
+		}
+		text = inner
+	}
+	return text
 }
 
 func negateConditionExpr(expr string) string {

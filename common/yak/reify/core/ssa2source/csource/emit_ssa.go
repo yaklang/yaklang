@@ -6307,7 +6307,7 @@ func (e *ssaEmitter) branch(block *ssa.BasicBlock, instruction *ssa.If) {
 		}
 		return
 	}
-	fmt.Fprintf(&e.out, "    if (%s) {\n", e.expression(condition))
+	fmt.Fprintf(&e.out, "    if (%s) {\n", conditionTextForParens(e.expression(condition)))
 	e.edge(block, trueBlock)
 	e.out.WriteString("    } else {\n")
 	e.edge(block, falseBlock)
