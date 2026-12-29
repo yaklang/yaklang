@@ -319,16 +319,27 @@ func tailFormatClone(text string, siteIndent int) string {
 	}
 	indent := strings.Repeat(" ", siteIndent)
 	inner := strings.Repeat(" ", siteIndent+4)
+	lineCount := strings.Count(text, "\n") + 1
 	var b strings.Builder
+	b.Grow(len(text) + lineCount*(len(inner)+1) + len(indent) + 8)
 	b.WriteString("{\n")
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimRight(line, " \t")
-		if strings.TrimSpace(line) == "" {
-			continue
+	for {
+		line := text
+		if nl := strings.IndexByte(text, '\n'); nl >= 0 {
+			line = text[:nl]
+			text = text[nl+1:]
+		} else {
+			text = ""
 		}
-		b.WriteString(inner)
-		b.WriteString(line)
-		b.WriteByte('\n')
+		line = strings.TrimRight(line, " \t")
+		if strings.TrimSpace(line) != "" {
+			b.WriteString(inner)
+			b.WriteString(line)
+			b.WriteByte('\n')
+		}
+		if text == "" {
+			break
+		}
 	}
 	b.WriteString(indent)
 	b.WriteByte('}')
