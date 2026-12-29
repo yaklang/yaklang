@@ -240,7 +240,50 @@ for k in ('bytes', 'lines', 'lines_gt_140', 'lines_gt_250', 'lines_gt_500', 'mac
     report.append(f'- {k}: {stats.get(k, 0)}')
 report.append('\n## R-Z / R-G\n')
 report.append('- status: unverified (ground-truth comparison artifacts are missing locally).')
+checks = []
+def check(name, ok, detail):
+    checks.append({'name': name, 'ok': bool(ok), 'detail': detail})
+check('corpus_ok', summary.get('ok', 0) == summary.get('jobs', 0) and summary.get('failed', 0) == 0,
+      f'ok={summary.get("ok", 0)}/{summary.get("jobs", 0)} failed={summary.get("failed", 0)}')
+check('corpus_timeouts', summary.get('timeouts', 0) == 0, f'timeouts={summary.get("timeouts", 0)}')
+check('max_rss', summary.get('max_rss_mib', 0) <= 700.0, f'max_rss_mib={summary.get("max_rss_mib", 0)} (limit 700)')
+check('clang_errors', clang['error_files'] == 0, f'error_files={clang["error_files"]}')
+def hcheck(name, limit, detail):
+    v = stats.get(name, 0)
+    check(name, v == limit, detail + f' (actual={v}, limit={limit})')
+def lcheck(name, limit, detail):
+    v = stats.get(name, 0)
+    check(name, v <= limit, detail + f' (actual={v}, limit={limit})')
+hcheck('lines_gt_140', 0, 'no lines > 140 chars')
+hcheck('lines_gt_250', 0, 'no lines > 250 chars')
+hcheck('lines_gt_500', 0, 'no lines > 500 chars')
+hcheck('nested_ptr', 0, 'no nested __reify_ptr macros')
+hcheck('empty_if_else', 0, 'no empty if/else')
+hcheck('empty_if_else_both', 0, 'no empty if/else both')
+hcheck('break_dead', 0, 'no dead statements after break/continue/return')
+hcheck('mask32', 0, 'no 32-bit mask residue')
+hcheck('pe_x86_mask32', 0, 'no PE x86 32-bit mask residue')
+lcheck('missing_arg', 100, 'missing args bounded')
+lcheck('stack_chk_fail', 1100, 'stack canary residue bounded')
+lcheck('macro_calls', 120000, 'readable macro calls bounded')
+failed = [c for c in checks if not c['ok']]
+data['gate'] = {'status': 'pass' if not failed else 'fail', 'checks': checks}
+hyg_path.write_text(json.dumps(data, indent=2) + '\n')
+report.append('\n## Gate checks\n')
+report.append(f'- verdict: {"PASS" if not failed else "FAIL"} ({len(checks) - len(failed)}/{len(checks)})')
+for c in checks:
+    report.append(f'- [{"pass" if c["ok"] else "FAIL"}] {c["name"]}: {c["detail"]}')
+by_key = {r.get('key'): r for r in rows}
+report.append('\n## Performance targets (informational)\n')
+report.append(f'- corpus wall: {summary.get("seconds", 0)}s (target < 140s, {"met" if summary.get("seconds", 999) < 140 else "unmet"})')
+for key, limit in (('elf-x86_64/opencode', 6.0), ('elf-x86_64/sunshine', 5.0)):
+    r = by_key.get(key)
+    if r:
+        secs = r.get('seconds', 0)
+        report.append(f'- {key}: {secs}s (target < {limit}s, {"met" if secs < limit else "unmet"})')
 report_path.write_text('\n'.join(report) + '\n')
 print(json.dumps(data, indent=2))
+if failed:
+    raise SystemExit(1)
 PY
 fi

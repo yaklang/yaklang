@@ -166,17 +166,20 @@ func eachCall(program *ssa.Program, visit func(*ssa.Function, *ssa.Call)) {
 			if !ok || block == nil {
 				continue
 			}
-			instructionIDs := make([]int64, 0, len(block.Insts)+len(block.Phis))
-			instructionIDs = append(instructionIDs, block.Insts...)
-			instructionIDs = append(instructionIDs, block.Phis...)
-			for _, instructionID := range instructionIDs {
+			visitID := func(instructionID int64) {
 				instruction, ok := function.GetInstructionById(instructionID)
 				if !ok || instruction == nil {
-					continue
+					return
 				}
 				if call, ok := ssa.ToCall(instruction); ok && call != nil {
 					visit(function, call)
 				}
+			}
+			for _, instructionID := range block.Insts {
+				visitID(instructionID)
+			}
+			for _, instructionID := range block.Phis {
+				visitID(instructionID)
 			}
 		}
 		return true
