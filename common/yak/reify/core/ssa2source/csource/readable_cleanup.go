@@ -408,7 +408,7 @@ func collectReadableFallthroughGotoEdits(e *ssaEmitter, text string) []textEdit 
 				jmasked = masked[jStart:jEnd]
 			}
 			jt := strings.TrimSpace(jmasked)
-			if jt == "" || strings.HasPrefix(jt, "/*") || strings.HasPrefix(jt, "//") {
+			if jt == "" || jt == "}" || strings.HasPrefix(jt, "/*") || strings.HasPrefix(jt, "//") {
 				jStart = jnlEnd
 				continue
 			}
@@ -439,4 +439,64 @@ func validCleanupIdent(s string) bool {
 		}
 	}
 	return true
+}
+
+// collectReadableUnusedLabelEdits removes standalone generated labels that no
+// goto in the rendered text references. Labels are file-unique enough that a
+// whole-text reference scan is conservative.
+func collectReadableUnusedLabelEdits(e *ssaEmitter, text string) []textEdit {
+	masked := cleanupCodeMasked(text, e)
+	linesMasked := len(masked) == len(text)
+	referenced := make(map[string]struct{})
+	for i := 0; i+5 <= len(masked); i++ {
+		if masked[i] != 'g' || !cleanupKeywordAt(masked, i, "goto") {
+			continue
+		}
+		j := i + 4
+		for j < len(masked) && (masked[j] == ' ' || masked[j] == '\t' || masked[j] == '\n' || masked[j] == '\r') {
+			j++
+		}
+		start := j
+		for j < len(masked) && isIdentByte(masked[j]) {
+			j++
+		}
+		if j > start {
+			name := masked[start:j]
+			k := j
+			for k < len(masked) && (masked[k] == ' ' || masked[k] == '\t' || masked[k] == '\n' || masked[k] == '\r') {
+				k++
+			}
+			if k < len(masked) && masked[k] == ';' {
+				referenced[name] = struct{}{}
+			}
+		}
+		i = j
+	}
+	var edits []textEdit
+	for lineStart := 0; lineStart < len(text); {
+		nl := strings.IndexByte(text[lineStart:], '\n')
+		lineEnd, nlEnd := len(text), len(text)
+		if nl >= 0 {
+			lineEnd = lineStart + nl
+			nlEnd = lineEnd + 1
+		}
+		maskedRaw := text[lineStart:lineEnd]
+		if linesMasked {
+			maskedRaw = masked[lineStart:lineEnd]
+		}
+		mt := strings.TrimSpace(maskedRaw)
+		if strings.HasPrefix(mt, "L_") {
+			if colon := strings.IndexByte(mt, ':'); colon > 0 {
+				name := mt[:colon]
+				rest := strings.TrimSpace(mt[colon+1:])
+				if validCleanupIdent(name) && (rest == "" || rest == ";") {
+					if _, used := referenced[name]; !used {
+						edits = append(edits, textEdit{start: lineStart, end: nlEnd})
+					}
+				}
+			}
+		}
+		lineStart = nlEnd
+	}
+	return edits
 }

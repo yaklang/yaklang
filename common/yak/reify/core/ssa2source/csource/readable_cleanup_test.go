@@ -97,3 +97,27 @@ func TestReadableFallthroughGotoDropped(t *testing.T) {
 		t.Fatalf("got %q", next)
 	}
 }
+
+func TestReadableFallthroughGotoAcrossClosingBrace(t *testing.T) {
+	text := "int f(void) {\n    if (1) {\n        goto L_b2_2;\n    }\nL_b2_2: ;\n    return 0;\n}\n"
+	edits := collectReadableFallthroughGotoEdits(nil, text)
+	if len(edits) != 1 {
+		t.Fatalf("edits = %+v", edits)
+	}
+	next, _ := applySimplifyEdits(text, nil, edits)
+	if strings.Contains(next, "goto ") || !strings.Contains(next, "L_b2_2: ;") {
+		t.Fatalf("got %q", next)
+	}
+}
+
+func TestReadableUnusedLabelDropped(t *testing.T) {
+	text := "int f(void) {\nL_b1_2: ;\n    goto L_b2_3;\nL_b2_3: ;\n    return 0;\n}\n"
+	edits := collectReadableUnusedLabelEdits(nil, text)
+	if len(edits) != 1 {
+		t.Fatalf("edits = %+v", edits)
+	}
+	next, _ := applySimplifyEdits(text, nil, edits)
+	if strings.Contains(next, "L_b1_2") || !strings.Contains(next, "L_b2_3: ;") {
+		t.Fatalf("got %q", next)
+	}
+}

@@ -20,6 +20,11 @@ func codeSpans(text string) []codeSpan {
 	var spans []codeSpan
 	start := 0
 	for i := 0; i < len(text); {
+		j := strings.IndexAny(text[i:], "/\"'")
+		if j < 0 {
+			break
+		}
+		i += j
 		switch {
 		case text[i] == '/' && i+1 < len(text) && text[i+1] == '/':
 			if i > start {
@@ -71,7 +76,6 @@ func codeSpans(text string) []codeSpan {
 	}
 	return spans
 }
-
 func (s codeSpan) slice(text string) string { return text[s.start:s.end] }
 
 func applySimplifyEdits(text string, ranges []sourceRange, edits []textEdit) (string, []sourceRange) {
@@ -473,15 +477,20 @@ func maskRenderedCInto(text string, spans []codeSpan, dst *[]byte) string {
 	} else {
 		masked = make([]byte, len(text))
 	}
-	for i := range masked {
-		if text[i] == '\n' {
-			masked[i] = '\n'
-		} else {
-			masked[i] = ' '
-		}
+	const spaces = "                                                                "
+	for off := 0; off < len(masked); {
+		off += copy(masked[off:], spaces)
 	}
 	for _, span := range spans {
 		copy(masked[span.start:span.end], text[span.start:span.end])
+	}
+	for pos := 0; pos < len(text); {
+		idx := strings.IndexByte(text[pos:], '\n')
+		if idx < 0 {
+			break
+		}
+		masked[pos+idx] = '\n'
+		pos += idx + 1
 	}
 	return unsafe.String(unsafe.SliceData(masked), len(masked))
 }
