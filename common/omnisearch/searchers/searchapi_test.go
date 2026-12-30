@@ -208,3 +208,38 @@ func TestSearchApi_Timeout(t *testing.T) {
 		t.Fatalf("timeout was not applied, took %s", elapsed)
 	}
 }
+
+func TestSearchApi_AdapterTimeoutUnits(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(4 * time.Second):
+			_, _ = w.Write([]byte(`{}`))
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+
+	tests := []struct {
+		name    string
+		timeout time.Duration
+	}{
+		{"yak bare seconds", time.Duration(1)},
+		{"go duration", time.Second},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			start := time.Now()
+			_, err := searchApiTestSearch(srv.URL, ostype.WithTimeout(tc.timeout))
+			if err == nil {
+				t.Fatal("expected a timeout error")
+			}
+			elapsed := time.Since(start)
+			if elapsed < 500*time.Millisecond {
+				t.Fatalf("timeout was applied as %s, expected about 1s", elapsed)
+			}
+			if elapsed > 3*time.Second {
+				t.Fatalf("timeout was not applied, took %s", elapsed)
+			}
+		})
+	}
+}

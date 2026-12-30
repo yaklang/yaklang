@@ -2,6 +2,7 @@ package searchers
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/yaklang/yaklang/common/omnisearch/ostype"
 )
@@ -24,8 +25,11 @@ func (c *OmniSearchApiSearchClient) Search(query string, config *ostype.SearchCo
 	if config.ApiKey != "" {
 		searchApiConfig.APIKey = config.ApiKey
 	}
-	if config.Timeout != 0 {
-		searchApiConfig.Timeout = float64(config.Timeout)
+	if config.Timeout < 0 {
+		return nil, fmt.Errorf("searchapi search timeout must not be negative")
+	}
+	if config.Timeout > 0 {
+		searchApiConfig.Timeout = searchApiTimeoutSeconds(config.Timeout)
 	}
 	if config.BaseURL != "" {
 		searchApiConfig.BaseURL = config.BaseURL
@@ -61,4 +65,14 @@ func (c *OmniSearchApiSearchClient) Search(query string, config *ostype.SearchCo
 		})
 	}
 	return res, nil
+}
+
+// Yak's omnisearch.timeout(10) arrives as Duration(10), meaning seconds, while
+// Go callers pass real durations such as 10*time.Second. Values below 1ms are
+// treated as the raw Yak-style second count.
+func searchApiTimeoutSeconds(d time.Duration) float64 {
+	if d < time.Millisecond {
+		return float64(d)
+	}
+	return d.Seconds()
 }
