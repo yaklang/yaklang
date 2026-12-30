@@ -117,7 +117,7 @@ func collectReadableV128MacroArgEdits(e *ssaEmitter, text string) []textEdit {
 				i = start + 1
 				continue
 			}
-			close := matchingParen(masked, nameEnd)
+			close := matchingParenMasked(masked, nameEnd)
 			if close <= nameEnd {
 				i = start + 1
 				continue
@@ -915,7 +915,7 @@ func collectReadablePointerTernaryArithmeticEdits(text, masked, ptrBits string) 
 					depth--
 					continue
 				}
-				if close := matchingParen(masked, j); close > i {
+				if close := matchingParenMasked(masked, j); close > i {
 					open = j
 				}
 			}
@@ -932,7 +932,7 @@ func collectReadablePointerTernaryArithmeticEdits(text, masked, ptrBits string) 
 				continue
 			}
 		}
-		close := matchingParen(masked, open)
+		close := matchingParenMasked(masked, open)
 		if close <= i {
 			continue
 		}
@@ -1247,7 +1247,7 @@ func readableNextOperandIsPointer(masked string, op int, scope renderedDeclScope
 		return false
 	}
 	if masked[pos] == '(' {
-		close := matchingParen(masked, pos)
+		close := matchingParenMasked(masked, pos)
 		if close <= pos {
 			return false
 		}
@@ -1345,7 +1345,7 @@ func readableSkipOperandForward(masked string, pos, limit int) int {
 		}
 	}
 	if masked[pos] == '(' {
-		close := matchingParen(masked, pos)
+		close := matchingParenMasked(masked, pos)
 		if close > pos {
 			pos = close + 1
 		}
@@ -1355,7 +1355,7 @@ func readableSkipOperandForward(masked string, pos, limit int) int {
 		}
 		q := readableNextSignificant(masked, pos, limit)
 		if q >= 0 && masked[q] == '(' {
-			close := matchingParen(masked, q)
+			close := matchingParenMasked(masked, q)
 			if close > q {
 				pos = close + 1
 			}
@@ -1381,7 +1381,7 @@ func readableSkipOperandForward(masked string, pos, limit int) int {
 				continue
 			}
 		} else if masked[q] == '(' {
-			close := matchingParen(masked, q)
+			close := matchingParenMasked(masked, q)
 			if close > q {
 				pos = close + 1
 				continue
@@ -1545,7 +1545,7 @@ func readableArithmeticNeighborIsPointer(masked string, scope renderedDeclScope,
 		return false
 	}
 	if masked[pos] == '(' {
-		end := matchingParen(masked, pos)
+		end := matchingParenMasked(masked, pos)
 		if end <= pos {
 			return false
 		}
@@ -1970,7 +1970,7 @@ func readableCastOperandEnd(masked string, p int) (int, bool) {
 	}
 	switch c := masked[p]; {
 	case c == '(':
-		close := matchingParen(masked, p)
+		close := matchingParenMasked(masked, p)
 		if close <= p {
 			return 0, false
 		}
@@ -1985,7 +1985,7 @@ func readableCastOperandEnd(masked string, p int) (int, bool) {
 				break
 			}
 			if masked[n] == '(' {
-				close := matchingParen(masked, n)
+				close := matchingParenMasked(masked, n)
 				if close <= n {
 					break
 				}
@@ -2162,7 +2162,7 @@ func collectReadablePointerCallOperandEdits(e *ssaEmitter, text string) []textEd
 			if open >= scope.end || masked[open] != '(' {
 				continue
 			}
-			close := matchingParen(masked, open)
+			close := matchingParenMasked(masked, open)
 			if close <= open {
 				continue
 			}
@@ -2266,7 +2266,7 @@ func parseRenderedFunctionParamSignatures(text, masked string) map[string]readab
 		if _, rest, ok := consumeRenderedTypePrefix(typePrefix); !ok || strings.TrimSpace(rest) != "" {
 			continue
 		}
-		close := matchingParen(lineMasked, open)
+		close := matchingParenMasked(lineMasked, open)
 		if close <= open {
 			continue
 		}
@@ -2559,7 +2559,7 @@ func collectReadableCallArgumentEdits(e *ssaEmitter, text string) []textEdit {
 			if open < 0 || masked[open] != '(' {
 				continue
 			}
-			close := matchingParen(masked, open)
+			close := matchingParenMasked(masked, open)
 			if close <= open || close >= scope.end {
 				continue
 			}
@@ -2680,7 +2680,7 @@ func collectReadableV128IntArgEdits(e *ssaEmitter, text string) []textEdit {
 		if open >= len(masked) || masked[open] != '(' {
 			continue
 		}
-		close := matchingParen(masked, open)
+		close := matchingParenMasked(masked, open)
 		if close <= open {
 			continue
 		}
@@ -3070,7 +3070,7 @@ func readableFloatOperandRight(e *ssaEmitter, text, masked string, scope rendere
 		return 0, 0, 0
 	}
 	if masked[pos] == '(' {
-		close := matchingParen(masked, pos)
+		close := matchingParenMasked(masked, pos)
 		if close <= pos || close > limit {
 			return 0, 0, 0
 		}

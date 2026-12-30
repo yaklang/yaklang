@@ -229,6 +229,25 @@ func simpleCastClose(masked string, open, limit int) int {
 }
 
 // matchingParen returns the closing index of the opening parenthesis at open.
+func matchingParenMasked(masked string, open int) int {
+	if open < 0 || open >= len(masked) || masked[open] != '(' {
+		return -1
+	}
+	depth := 0
+	for i := open; i < len(masked); i++ {
+		switch masked[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
 func matchingParen(text string, open int) int {
 	if open < 0 || open >= len(text) || text[open] != '(' {
 		return -1
@@ -590,7 +609,7 @@ func collectByteAssignCastEdits(text, masked string, spans []codeSpan) []textEdi
 		if pos >= len(masked) || masked[pos] != '(' {
 			continue
 		}
-		close := matchingParen(masked, pos)
+		close := matchingParenMasked(masked, pos)
 		if close <= pos || close >= len(masked) {
 			continue
 		}
@@ -606,7 +625,7 @@ func collectByteAssignCastEdits(text, masked string, spans []codeSpan) []textEdi
 		if op >= len(masked) || masked[op] != '(' {
 			continue
 		}
-		opClose := matchingParen(masked, op)
+		opClose := matchingParenMasked(masked, op)
 		if opClose <= op || opClose >= len(masked) {
 			continue
 		}
@@ -794,7 +813,7 @@ func cCastOperandIntegral(masked string, pos, end int, decls cTypeDecls) bool {
 		return false
 	}
 	if masked[pos] == '(' {
-		close := matchingParen(masked, pos)
+		close := matchingParenMasked(masked, pos)
 		if close > pos && close < end {
 			token := strings.TrimSpace(masked[pos+1 : close])
 			if norm, ok := parseCastTypeToken(token); ok {
@@ -1252,18 +1271,18 @@ func collectSimpleCastEdits(text, masked string, spans []codeSpan, pointerBits i
 			}
 			// Duplicate cast: (T)(T)(x) or (T)((T)(x)).
 			if masked[pos] == '(' {
-				operandClose := matchingParen(masked, pos)
+				operandClose := matchingParenMasked(masked, pos)
 				if operandClose > pos && operandClose < span.end {
 					inner := cSkipSpaces(masked, pos+1, operandClose)
 					if inner < operandClose && masked[inner] == '(' {
-						innerClose := matchingParen(masked, inner)
+						innerClose := matchingParenMasked(masked, inner)
 						if innerClose > inner && innerClose < operandClose &&
 							compactCType(masked[inner+1:innerClose]) == target {
 							after := cSkipSpaces(masked, innerClose+1, operandClose)
 							if after < operandClose {
 								covered := false
 								if masked[after] == '(' {
-									opOperandClose := matchingParen(masked, after)
+									opOperandClose := matchingParenMasked(masked, after)
 									if opOperandClose == operandClose-1 {
 										covered = true
 									}
@@ -1293,7 +1312,7 @@ func collectSimpleCastEdits(text, masked string, spans []codeSpan, pointerBits i
 			}
 			// Direct duplicate: (T)(T)(x) where the operand itself opens a cast.
 			if masked[pos] == '(' {
-				innerClose := matchingParen(masked, pos)
+				innerClose := matchingParenMasked(masked, pos)
 				if innerClose > pos && innerClose < span.end && compactCType(masked[pos+1:innerClose]) == target {
 					edits = append(edits, textEdit{start: i, end: close + 1})
 					continue
@@ -1302,7 +1321,7 @@ func collectSimpleCastEdits(text, masked string, spans []codeSpan, pointerBits i
 			// Integer literal with the same C type as the cast target.
 			litStart, litEnd := -1, -1
 			if masked[pos] == '(' {
-				litClose := matchingParen(masked, pos)
+				litClose := matchingParenMasked(masked, pos)
 				if litClose > pos && litClose < span.end {
 					litStart = cSkipSpaces(masked, pos+1, litClose)
 					litEnd = litClose - 1
@@ -1356,6 +1375,12 @@ func collectDeclCastEdits(text, masked string, spans []codeSpan, pointerBits int
 				if masked[i] != '(' {
 					continue
 				}
+				if i > 0 && isIdentByte(masked[i-1]) {
+					continue
+				}
+				if !maskedCastTypeStart(masked, i+1, end) {
+					continue
+				}
 				close := simpleCastClose(masked, i, end)
 				if close <= i || close >= end {
 					continue
@@ -1377,7 +1402,7 @@ func collectDeclCastEdits(text, masked string, spans []codeSpan, pointerBits int
 				operand := pos
 				parenClose := -1
 				if masked[operand] == '(' {
-					parenClose = matchingParen(masked, operand)
+					parenClose = matchingParenMasked(masked, operand)
 					if parenClose > operand && parenClose < end {
 						inner := strings.TrimSpace(masked[operand+1 : parenClose])
 						if identCName(inner) != "" {
@@ -1410,7 +1435,7 @@ func collectDeclCastEdits(text, masked string, spans []codeSpan, pointerBits int
 				innerTarget := ""
 				operandEnd := end
 				if masked[innerPos] == '(' {
-					if c := matchingParen(masked, innerPos); c > innerPos && c < end {
+					if c := matchingParenMasked(masked, innerPos); c > innerPos && c < end {
 						tok := strings.TrimSpace(masked[innerPos+1 : c])
 						if norm, ok := parseCastTypeToken(tok); ok {
 							innerClose = c
@@ -1419,7 +1444,7 @@ func collectDeclCastEdits(text, masked string, spans []codeSpan, pointerBits int
 							// (outer)((inner)(operand)) groups the whole operand.
 							cand := cSkipSpaces(masked, innerPos+1, c)
 							if cand < c && masked[cand] == '(' {
-								if cc := matchingParen(masked, cand); cc > cand && cc < c {
+								if cc := matchingParenMasked(masked, cand); cc > cand && cc < c {
 									tok2 := strings.TrimSpace(masked[cand+1 : cc])
 									if norm, ok := parseCastTypeToken(tok2); ok {
 										innerPos, innerClose, innerTarget = cand, cc, norm
@@ -1468,7 +1493,7 @@ func collectDeclCastEdits(text, masked string, spans []codeSpan, pointerBits int
 				if strings.Contains(target, "*") {
 					litStart, litEnd := next, next
 					if masked[next] == '(' {
-						litClose := matchingParen(masked, next)
+						litClose := matchingParenMasked(masked, next)
 						if litClose > next && litClose < end {
 							litStart = cSkipSpaces(masked, next+1, litClose)
 							litEnd = litClose - 1
@@ -1497,7 +1522,7 @@ func collectDeclCastEdits(text, masked string, spans []codeSpan, pointerBits int
 				// Peel one level of grouping parentheses around a simple name.
 				groupClose := -1
 				if next < end && masked[next] == '(' {
-					groupClose = matchingParen(masked, next)
+					groupClose = matchingParenMasked(masked, next)
 					if groupClose > next && groupClose < end {
 						inner := strings.TrimSpace(masked[next+1 : groupClose])
 						if identCName(inner) == "" {
@@ -1669,7 +1694,7 @@ func collectIdentityUnsigned64CastEdits(text, masked string, spans []codeSpan, d
 		}
 		opEnd := pos
 		if masked[pos] == '(' {
-			pc := matchingParen(masked, pos)
+			pc := matchingParenMasked(masked, pos)
 			if pc <= pos || pc >= end {
 				continue
 			}

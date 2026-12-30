@@ -50,4 +50,33 @@ func TestIncrementalMaskAfterEditsMatchesFreshMask(t *testing.T) {
 	if e.updateReadableMaskAfterEdits(old, badEdits, nextBad) {
 		t.Fatal("edit inside string must not update incrementally")
 	}
+	// Replacing a complete code span that crosses a string literal is safe
+	// when the replacement's literal/comment tokens are self-contained.
+	e = &ssaEmitter{}
+	_, _ = e.readableTextInfo(old)
+	wrapStart := strings.Index(old, "x =")
+	wrapEnd := strings.Index(old, "return y")
+	if wrapStart < 0 || wrapEnd < 0 {
+		t.Fatal("fixture missing wrap range")
+	}
+	wrapEdits := normalizeSimplifyEdits(old, []textEdit{{start: wrapStart, end: wrapEnd, text: `x = __wrap("a//b"); `}})
+	buf = buf[:0]
+	nextWrap, _ := applySimplifyEditsInto(old, nil, wrapEdits, &buf)
+	if !e.updateReadableMaskAfterEdits(old, wrapEdits, nextWrap) {
+		t.Fatal("multi-span edit with complete literal failed incremental update")
+	}
+	gotSpans2, got2 := e.readableTextInfo(nextWrap)
+	wantSpans2 := codeSpans(nextWrap)
+	want2 := maskRenderedC(nextWrap, wantSpans2)
+	if got2 != want2 {
+		t.Fatalf("multi-span mask mismatch:\n got %q\nwant %q", got2, want2)
+	}
+	if len(gotSpans2) != len(wantSpans2) {
+		t.Fatalf("multi-span span count = %d, want %d", len(gotSpans2), len(wantSpans2))
+	}
+	for i := range gotSpans2 {
+		if gotSpans2[i] != wantSpans2[i] {
+			t.Fatalf("multi-span span %d = %+v, want %+v", i, gotSpans2[i], wantSpans2[i])
+		}
+	}
 }

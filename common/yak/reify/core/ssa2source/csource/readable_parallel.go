@@ -107,6 +107,7 @@ func cloneEmitterForReadable(e *ssaEmitter, returns map[string]renderedDeclInfo)
 	w.readableCacheSpans = nil
 	w.readableCacheMasked = ""
 	w.readableCacheScopes = nil
+	w.readableDeclMapPool = nil
 	w.readableCacheReturns = nil
 	w.readableCacheScopesValid = false
 	w.readableCacheValid = false

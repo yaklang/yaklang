@@ -378,8 +378,15 @@ func (e *ssaEmitter) invertGotoBranches(firstRange int) {
 // suffix; when the target label has one reference, the label disappears and
 // the skipped region becomes the condition's false branch (or a following
 // empty continuation).
+var (
+	gotoBranchDeclLikeRE = regexp.MustCompile(`^(?:static\s+|const\s+|volatile\s+)*(?:u?int(?:8|16|32|64)_t|u?intptr_t|size_t|ssize_t|void|char|short|int|long|float|double|struct\s+\w+|union\s+\w+|__reify_\w+)\b`)
+)
+
 func invertGotoBranchEdits(body string) []textEdit {
-	masked := maskRenderedC(body, codeSpans(body))
+	return invertGotoBranchEditsMasked(body, maskRenderedC(body, codeSpans(body)))
+}
+
+func invertGotoBranchEditsMasked(body, masked string) []textEdit {
 	type lineInfo struct {
 		start, end int
 		text       string
@@ -414,8 +421,15 @@ func invertGotoBranchEdits(body string) []textEdit {
 		return nil
 	}
 	jumpCount := make(map[string]int)
-	for _, match := range regexp.MustCompile(`\bgoto\s+(L_[A-Za-z0-9_]+)\s*;`).FindAllStringSubmatch(masked, -1) {
-		jumpCount[match[1]]++
+	for i := 0; i < len(masked); {
+		if masked[i] == 'g' && (i == 0 || !isIdentByte(masked[i-1])) && strings.HasPrefix(masked[i:], "goto") {
+			if end, ns, ne, ok := gotoWrapParseGotoAt(masked, i); ok {
+				jumpCount[masked[ns:ne]]++
+				i = end
+				continue
+			}
+		}
+		i++
 	}
 	labelName := func(line string) (string, bool) {
 		t := strings.TrimSpace(line)
@@ -447,7 +461,6 @@ func invertGotoBranchEdits(body string) []textEdit {
 	indentOf := func(line string) string {
 		return line[:len(line)-len(strings.TrimLeft(line, " \t"))]
 	}
-	declLike := regexp.MustCompile(`^(?:static\s+|const\s+|volatile\s+)*(?:u?int(?:8|16|32|64)_t|u?intptr_t|size_t|ssize_t|void|char|short|int|long|float|double|struct\s+\w+|union\s+\w+|__reify_\w+)\b`)
 	labelLine := make(map[string]int)
 	for i, ln := range lines {
 		if name, ok := labelName(ln.masked); ok {
@@ -474,7 +487,7 @@ func invertGotoBranchEdits(body string) []textEdit {
 			if strings.HasPrefix(mt, "}") {
 				return -1, false
 			}
-			if strings.HasPrefix(mt, "case ") || strings.HasPrefix(mt, "default:") || declLike.MatchString(mt) {
+			if strings.HasPrefix(mt, "case ") || strings.HasPrefix(mt, "default:") || gotoBranchDeclLikeRE.MatchString(mt) {
 				return -1, false
 			}
 		}

@@ -234,7 +234,7 @@ func readablePointerCastContextAllowed(e *ssaEmitter, scopes []renderedDeclScope
 // operand span after stripping grouping parentheses around that span.
 func readableWholeLeadingPointerCast(masked string, start, end int) (int, int, bool) {
 	start, end = readableTrimSpan(masked, start, end)
-	for start < end && masked[start] == '(' && matchingParen(masked, start) == end-1 {
+	for start < end && masked[start] == '(' && matchingParenMasked(masked, start) == end-1 {
 		start, end = readableTrimSpan(masked, start+1, end-1)
 	}
 	if start >= end || masked[start] != '(' {
