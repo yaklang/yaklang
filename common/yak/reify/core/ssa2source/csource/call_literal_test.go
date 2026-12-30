@@ -22,7 +22,7 @@ func TestWordLiteralConversions(t *testing.T) {
 		if got := castText(tc.to, unsignedType(8), tc.text); got != tc.want {
 			t.Errorf("expression %s: got %s, want %s", tc.text, got, tc.want)
 		}
-		if got := callArgText(tc.to, unsignedType(8), tc.text); got != tc.want {
+		if got := (&ssaEmitter{}).callArgText(tc.to, unsignedType(8), tc.text, nil); got != tc.want {
 			t.Errorf("argument %s: got %s, want %s", tc.text, got, tc.want)
 		}
 	}

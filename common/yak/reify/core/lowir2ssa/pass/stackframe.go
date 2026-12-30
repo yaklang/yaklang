@@ -194,10 +194,11 @@ func spillAddress(group frameGroup, index int) string {
 	if len(access.Operands) == 0 || access.Operands[0].Kind != core.OperandValue {
 		return ""
 	}
-	defs := make(map[core.ValueID]core.Instruction)
-	for _, inst := range group.insts[:index] {
-		for _, result := range inst.Results {
-			defs[result.ID] = inst
+	defs := make(map[core.ValueID]*core.Instruction)
+	for i := range group.insts[:index] {
+		item := &group.insts[i]
+		for _, result := range item.Results {
+			defs[result.ID] = item
 		}
 	}
 	return valueKey(defs, access.Operands[0].Value)

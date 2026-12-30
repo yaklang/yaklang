@@ -45,13 +45,12 @@
       "",
       "/* ABI sysv64: args none; return rax(u64) */",
       "static uint64_t reify_sub_0x1400014c0(void) {",
-      "    uint8_t __reify_frame_1[352] = {0};",
-      "    uint8_t *frame = __reify_frame_1 + 288;",
+      "    uint8_t *frame = (uint8_t[352]){0} + 288;",
       "    uint64_t v4 = 0;",
       "",
-      "    (*(uint64_t *)(uintptr_t)((((uintptr_t)(frame)) - 0x8))) = v4;",
-      "    fill_out((void *)(uintptr_t)(((void *)(uintptr_t)(((uintptr_t)(frame)) - 0x18))));",
-      "    return (*((uint64_t *)(uintptr_t)((((uintptr_t)(frame)) - 0x18))));",
+      "    (*(uint64_t *)((frame - 0x8))) = v4;",
+      "    fill_out(((void *)(uintptr_t)(frame - 0x18)));",
+      "    return (*((uint64_t *)((frame - 0x18))));",
       "}"
     ]
   }

@@ -33,10 +33,9 @@
       "/* ABI sysv64: args rdi(u64); return rax(ptr) */",
       "static void * reify_divide(uint64_t p0) {",
       "    void *v12;",
-      "    uint64_t v14;",
       "",
       "    v12 = (void *)((0x80ULL / p0));",
-      "    v14 = (0x80ULL % p0);",
+      "    (void)(0x80ULL % p0);",
       "    return (void *)(uintptr_t)(v12);",
       "}"
     ]
