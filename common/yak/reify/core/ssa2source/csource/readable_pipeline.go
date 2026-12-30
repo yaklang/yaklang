@@ -51,9 +51,12 @@ func (e *ssaEmitter) runReadableEditGroups(bodyText string, groups []readableEdi
 	var editBuffers [2][]byte
 	editNext := 0
 	apply := func(text string, ranges []sourceRange, edits []textEdit) (string, []sourceRange) {
+		edits = normalizeSimplifyEdits(text, edits)
+		if len(edits) == 0 {
+			return text, ranges
+		}
 		idx := editNext & 1
 		editNext++
-		edits = normalizeSimplifyEdits(text, edits)
 		next, updated := applySimplifyEditsInto(text, ranges, edits, &editBuffers[idx])
 		if next != text {
 			if e == nil || !e.updateReadableMaskAfterEdits(text, edits, next) {
@@ -75,10 +78,11 @@ func (e *ssaEmitter) runReadableEditGroups(bodyText string, groups []readableEdi
 					}
 					next, ranges := apply(bodyText, e.sourceRanges, edits)
 					e.sourceRanges = ranges
-					if next == bodyText {
+					changed := next != bodyText
+					bodyText = next
+					if !changed {
 						break
 					}
-					bodyText = next
 				}
 			}
 			continue
@@ -148,10 +152,11 @@ func (e *ssaEmitter) runReadableEditGroups(bodyText string, groups []readableEdi
 			}
 			next, ranges := apply(bodyText, e.sourceRanges, edits)
 			e.sourceRanges = ranges
-			if next == bodyText {
+			changed := next != bodyText
+			bodyText = next
+			if !changed {
 				break
 			}
-			bodyText = next
 		}
 	}
 	return bodyText

@@ -253,5 +253,62 @@
       "a = 1; b = 2;",
       "return; }"
     ]
+  },
+  {
+    "name": "p1_hex_void_literal_scalar_elide",
+    "collector": "scalar",
+    "rounds": 1,
+    "input": "static void f(void) {\n    v1 = (void *)(uint64_t)0xaULL;\n    v2 = (uint64_t)0xaULL;\n}\n",
+    "want": [
+      "(void *)0xaULL",
+      "v2 = 0xaULL;"
+    ],
+    "forbidden": [
+      "(uint64_t)0xaULL"
+    ]
+  },
+  {
+    "name": "p1_paren_lhs_deref_rhs_and_frame",
+    "collector": "paren",
+    "rounds": 2,
+    "input": "static void f(uint8_t *frame, uint32_t *p) {\n    (*(uint32_t *)(frame - 0x2c)) = 0;\n    v1 = (v264);\n    *(__reify_v128_t *)((frame) - 0x20) = v1689;\n}\n",
+    "want": [
+      "*(uint32_t *)(frame - 0x2c) = 0;",
+      "v1 = v264;",
+      "*(__reify_v128_t *)(frame - 0x20) = v1689;"
+    ],
+    "forbidden": [
+      "(*(uint32_t *)(frame - 0x2c)) =",
+      "v1 = (v264);",
+      "((frame) -"
+    ]
+  },
+  {
+    "name": "p1_paren_outer_cast_groups",
+    "collector": "paren",
+    "rounds": 2,
+    "input": "static void f(uint64_t v1736, uint64_t v1739) {\n    if (((uintptr_t)v1736) < ((uintptr_t)v1739)) {\n        v1 = ((uintptr_t)v1736);\n    }\n}\n",
+    "want": [
+      "if ((uintptr_t)v1736 < (uintptr_t)v1739)",
+      "v1 = (uintptr_t)v1736;"
+    ],
+    "forbidden": [
+      "((uintptr_t)v1736)",
+      "((uintptr_t)v1739)"
+    ]
+  },
+  {
+    "name": "p1_uptr_chain_deletes_outer_cast",
+    "collector": "uptr",
+    "rounds": 1,
+    "input": "static void f(uintptr_t p0) {\n    v = (uintptr_t)((uintptr_t)p0 + 0x10);\n    w = (uintptr_t)(uintptr_t)p0;\n}\n",
+    "want": [
+      "((uintptr_t)p0 + 0x10)",
+      "w = (uintptr_t)p0;"
+    ],
+    "forbidden": [
+      "(uint64_t)((uintptr_t)",
+      "(uintptr_t)((uintptr_t)"
+    ]
   }
 ]

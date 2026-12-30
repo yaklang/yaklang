@@ -484,7 +484,7 @@ func parseRenderedFunctionReturns(text, masked string) map[string]renderedDeclIn
 		if open <= 0 {
 			continue
 		}
-		prefix := strings.TrimSpace(line[:open])
+		prefix := strings.TrimSpace(lineMasked[:open])
 		for _, keyword := range []string{"static ", "inline ", "extern "} {
 			for strings.HasPrefix(prefix, keyword) {
 				prefix = strings.TrimSpace(prefix[len(keyword):])
