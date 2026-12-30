@@ -60,8 +60,6 @@ type TinyfishSearchConfig struct {
 // TinyfishSearchClient is the client for TinySearch, TinyFish's web search API.
 type TinyfishSearchClient struct {
 	Config *TinyfishSearchConfig
-	// ctx, when set, bounds dialing and reading of every request.
-	ctx context.Context
 }
 
 // NewDefaultTinyfishConfig returns a default configuration for TinySearch.
@@ -87,6 +85,13 @@ func (c *TinyfishSearchClient) Search(query string) (*TinyfishSearchResponse, er
 
 // SearchWithCustomParams performs a search with optional custom parameters.
 func (c *TinyfishSearchClient) SearchWithCustomParams(query string, customParams *TinyfishSearchRequest) (*TinyfishSearchResponse, error) {
+	return c.searchWithTimeout(context.Background(), c.Config.Timeout, query, customParams)
+}
+
+// searchWithTimeout performs one request using the given context and timeout in
+// seconds. Adapters use it to share a single deadline across several pages
+// without mutating the client's config.
+func (c *TinyfishSearchClient) searchWithTimeout(ctx context.Context, timeout float64, query string, customParams *TinyfishSearchRequest) (*TinyfishSearchResponse, error) {
 	if c.Config.APIKey == "" {
 		return nil, errors.New("tinyfish search api key is required")
 	}
@@ -133,21 +138,23 @@ func (c *TinyfishSearchClient) SearchWithCustomParams(query string, customParams
 
 	opts := []lowhttp.LowhttpOpt{
 		lowhttp.WithHttps(isHttps),
-		lowhttp.WithTimeoutFloat(c.Config.Timeout),
-		lowhttp.WithConnectTimeoutFloat(c.Config.Timeout),
+		lowhttp.WithTimeoutFloat(timeout),
+		lowhttp.WithConnectTimeoutFloat(timeout),
+		// The API key travels in a custom header, which lowhttp does not carry
+		// across redirects. Do not silently follow redirects and lose auth.
+		lowhttp.WithRedirectTimes(0),
 	}
-	if c.ctx != nil {
-		opts = append(opts, lowhttp.WithContext(c.ctx))
+	if ctx != nil {
+		opts = append(opts, lowhttp.WithContext(ctx))
 	}
 	if c.Config.Proxy != "" {
 		opts = append(opts, lowhttp.WithProxy(c.Config.Proxy))
 	}
 
 	raw, err := Request("GET", baseURL, map[string]string{
-		"Accept":           "application/json",
-		"X-API-Key":        c.Config.APIKey,
-		"X-TF-Client-Name": "yaklang",
-		"User-Agent":       "Yaklang-TinyfishSearch/1.0",
+		"Accept":     "application/json",
+		"X-API-Key":  c.Config.APIKey,
+		"User-Agent": "Yaklang-TinyfishSearch/1.0",
 	}, params, nil, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("request failed: %w", err)
@@ -156,7 +163,7 @@ func (c *TinyfishSearchClient) SearchWithCustomParams(query string, customParams
 	body := lowhttp.GetHTTPPacketBody(raw)
 	statusCode := lowhttp.GetStatusCodeFromResponse(raw)
 	if statusCode < 200 || statusCode >= 300 {
-		return nil, fmt.Errorf("tinyfish search request returned status code %d: %s", statusCode, string(body))
+		return nil, fmt.Errorf("tinyfish search request returned status code %d: %s", statusCode, tinyfishErrorBody(body))
 	}
 
 	var result TinyfishSearchResponse
@@ -164,4 +171,14 @@ func (c *TinyfishSearchClient) SearchWithCustomParams(query string, customParams
 		return nil, fmt.Errorf("failed to parse tinyfish search results: %w", err)
 	}
 	return &result, nil
+}
+
+// tinyfishErrorBody limits how much of an error response is copied into errors
+// and logs.
+func tinyfishErrorBody(body []byte) string {
+	const maxBytes = 512
+	if len(body) <= maxBytes {
+		return string(body)
+	}
+	return strings.ToValidUTF8(string(body[:maxBytes]), "") + "... (truncated)"
 }

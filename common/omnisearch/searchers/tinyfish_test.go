@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -83,9 +84,6 @@ func TestTinyfishSearchClient_Success(t *testing.T) {
 	req := (*seen)[0]
 	if req.Header.Get("X-API-Key") != "tf_test_123" {
 		t.Fatalf("unexpected X-API-Key header: %q", req.Header.Get("X-API-Key"))
-	}
-	if req.Header.Get("X-TF-Client-Name") != "yaklang" {
-		t.Fatalf("unexpected X-TF-Client-Name header: %q", req.Header.Get("X-TF-Client-Name"))
 	}
 	if q := req.URL.Query(); q.Get("query") != "go security" || q.Has("page") {
 		t.Fatalf("unexpected query: %v", q)
@@ -212,9 +210,9 @@ func TestTinyfishTimeoutSeconds(t *testing.T) {
 }
 
 func TestTinyfishSearchClient_LaterPageFailureKeepsFetchedResults(t *testing.T) {
-	var calls int
+	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
+		calls.Add(1)
 		if r.URL.Query().Get("page") == "1" {
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
@@ -229,8 +227,8 @@ func TestTinyfishSearchClient_LaterPageFailureKeepsFetchedResults(t *testing.T) 
 
 	opts := []ostype.SearchOption{ostype.WithApiKey("k"), ostype.WithBaseURL(srv.URL + "/"), ostype.WithPageSize(20)}
 	results, err := NewOmniTinyfishSearchClient().Search("go", ostype.NewSearchConfig(append(opts, ostype.WithPage(1))...))
-	if err != nil || len(results) != 10 || calls != 2 {
-		t.Fatalf("expected 10 kept results from 2 calls, got %d results, %d calls, err %v", len(results), calls, err)
+	if err != nil || len(results) != 10 || calls.Load() != 2 {
+		t.Fatalf("expected 10 kept results from 2 calls, got %d results, %d calls, err %v", len(results), calls.Load(), err)
 	}
 	if _, err := NewOmniTinyfishSearchClient().Search("go", ostype.NewSearchConfig(append(opts[:2], ostype.WithPageSize(10), ostype.WithPage(2))...)); err == nil {
 		t.Fatal("expected error when the only requested page fails")
@@ -257,38 +255,40 @@ func TestTinyfishSearchClient_ErrorStatus(t *testing.T) {
 	}
 }
 
-// slowTinyfishServer answers full pages after delay and counts calls.
-func slowTinyfishServer(delay time.Duration) (*httptest.Server, func() int) {
-	var mu sync.Mutex
-	var calls int
+// tinyfishStallServer answers full pages immediately except for stallPage,
+// which blocks until the client cancels the request, and counts calls.
+func tinyfishStallServer(stallPage int) (*httptest.Server, func() int32) {
+	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		calls++
-		mu.Unlock()
-		time.Sleep(delay)
+		calls.Add(1)
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		if page == stallPage {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(2 * time.Second):
+			}
+			return
+		}
 		var results []TinyfishResult
 		for i := 0; i < 10; i++ {
 			results = append(results, TinyfishResult{Title: fmt.Sprintf("Result %d", i), URL: fmt.Sprintf("https://example.com/%d", i)})
 		}
 		_ = json.NewEncoder(w).Encode(TinyfishSearchResponse{Results: results})
 	}))
-	return srv, func() int {
-		mu.Lock()
-		defer mu.Unlock()
-		return calls
-	}
+	return srv, calls.Load
 }
 
 func TestTinyfishSearchClient_TimeoutCoversAllPages(t *testing.T) {
-	srv, calls := slowTinyfishServer(1200 * time.Millisecond)
+	// The first page is fast. A page size of 30 needs two more pages; the
+	// second one stalls, so it must be cut off by the shared deadline.
+	srv, calls := tinyfishStallServer(1)
 	defer srv.Close()
 
-	// Each page fits in 2s, but three pages do not.
 	start := time.Now()
 	results, err := NewOmniTinyfishSearchClient().Search("go", ostype.NewSearchConfig(
 		ostype.WithApiKey("k"),
 		ostype.WithBaseURL(srv.URL+"/"),
-		ostype.WithTimeout(2*time.Second),
+		ostype.WithTimeout(400*time.Millisecond),
 		ostype.WithPageSize(30),
 	))
 	elapsed := time.Since(start)
@@ -298,32 +298,75 @@ func TestTinyfishSearchClient_TimeoutCoversAllPages(t *testing.T) {
 	if len(results) != 10 {
 		t.Fatalf("expected only the page that finished in time (10 results), got %d", len(results))
 	}
-	if elapsed > 3*time.Second {
-		t.Fatalf("search should end near its 2s timeout, took %v", elapsed)
+	if elapsed > 2*time.Second {
+		t.Fatalf("search should end near its 400ms timeout, took %v", elapsed)
 	}
-	if n := calls(); n > 2 {
-		t.Fatalf("no page should start after the timeout, got %d calls", n)
+	if n := calls(); n != 2 {
+		t.Fatalf("expected the stalled page to be attempted once, got %d calls", n)
 	}
 }
 
 func TestTinyfishSearchClient_TimeoutWithNoResultsIsAnError(t *testing.T) {
-	srv, calls := slowTinyfishServer(2 * time.Second)
+	srv, calls := tinyfishStallServer(0)
 	defer srv.Close()
 
 	start := time.Now()
 	_, err := NewOmniTinyfishSearchClient().Search("go", ostype.NewSearchConfig(
 		ostype.WithApiKey("k"),
 		ostype.WithBaseURL(srv.URL+"/"),
-		ostype.WithTimeout(time.Second),
+		ostype.WithTimeout(300*time.Millisecond),
 		ostype.WithPageSize(20),
 	))
 	if err == nil {
 		t.Fatal("expected an error when the first page misses the timeout")
 	}
-	if elapsed := time.Since(start); elapsed > 1800*time.Millisecond {
-		t.Fatalf("search should end near its 1s timeout, took %v", elapsed)
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("search should end near its 300ms timeout, took %v", elapsed)
 	}
 	if n := calls(); n > 1 {
 		t.Fatalf("expected at most one call, got %d", n)
+	}
+}
+
+func TestTinyfishSearchClient_DoesNotFollowRedirect(t *testing.T) {
+	var targetCalls atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetCalls.Add(1)
+		_, _ = w.Write([]byte(`{"results":[]}`))
+	}))
+	defer target.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/", http.StatusFound)
+	}))
+	defer srv.Close()
+
+	_, err := NewOmniTinyfishSearchClient().Search("go", ostype.NewSearchConfig(
+		ostype.WithApiKey("k"),
+		ostype.WithBaseURL(srv.URL+"/"),
+	))
+	if err == nil || !strings.Contains(err.Error(), "302") {
+		t.Fatalf("expected a 302 error, got %v", err)
+	}
+	if n := targetCalls.Load(); n != 0 {
+		t.Fatalf("redirect target must not be called, got %d calls", n)
+	}
+}
+
+func TestTinyfishSearchClient_ErrorBodyIsTruncated(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(strings.Repeat("x", 10*1024)))
+	}))
+	defer srv.Close()
+
+	_, err := NewOmniTinyfishSearchClient().Search("go", ostype.NewSearchConfig(
+		ostype.WithApiKey("k"),
+		ostype.WithBaseURL(srv.URL+"/"),
+	))
+	if err == nil || !strings.Contains(err.Error(), "502") {
+		t.Fatalf("expected a 502 error, got %v", err)
+	}
+	if len(err.Error()) > 1024 {
+		t.Fatalf("expected the error body to be truncated, got %d bytes", len(err.Error()))
 	}
 }
