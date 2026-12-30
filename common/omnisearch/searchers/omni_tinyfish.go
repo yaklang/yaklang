@@ -31,6 +31,9 @@ func (c *OmniTinyfishSearchClient) Search(query string, config *ostype.SearchCon
 	if config.ApiKey != "" {
 		tinyfishConfig.APIKey = config.ApiKey
 	}
+	if config.Timeout < 0 {
+		return nil, fmt.Errorf("tinyfish search timeout must not be negative")
+	}
 	if config.Timeout > 0 {
 		tinyfishConfig.Timeout = tinyfishTimeoutSeconds(config.Timeout)
 	}
@@ -52,15 +55,13 @@ func (c *OmniTinyfishSearchClient) Search(query string, config *ostype.SearchCon
 	if pageSize > tinyfishMaxResults {
 		pageSize = tinyfishMaxResults
 	}
-	if page > tinyfishMaxResults {
-		return nil, fmt.Errorf("tinyfish search returns at most %d results; page %d is out of range", tinyfishMaxResults, page)
+	maxPage := 1 + (tinyfishMaxResults-1)/pageSize
+	if page > maxPage {
+		return nil, fmt.Errorf("tinyfish search returns at most %d results; page %d with page size %d is out of range", tinyfishMaxResults, page, pageSize)
 	}
 
 	offset := (page - 1) * pageSize
 	firstPage := offset / tinyfishPageSize
-	if firstPage > tinyfishMaxPage {
-		return nil, fmt.Errorf("tinyfish search returns at most %d results; page %d is out of range", tinyfishMaxResults, page)
-	}
 	lastPage := (offset + pageSize - 1) / tinyfishPageSize
 	if lastPage > tinyfishMaxPage {
 		lastPage = tinyfishMaxPage
@@ -72,7 +73,6 @@ func (c *OmniTinyfishSearchClient) Search(query string, config *ostype.SearchCon
 	deadline := time.Now().Add(time.Duration(tinyfishConfig.Timeout * float64(time.Second)))
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
-	client.ctx = ctx
 	var window []TinyfishResult
 	for p := firstPage; p <= lastPage; p++ {
 		haveResults := p > firstPage && len(window) > skip
@@ -84,8 +84,7 @@ func (c *OmniTinyfishSearchClient) Search(query string, config *ostype.SearchCon
 			}
 			return nil, fmt.Errorf("tinyfish search timed out after %gs", tinyfishConfig.Timeout)
 		}
-		client.Config.Timeout = remaining
-		response, err := client.SearchWithCustomParams(query, &TinyfishSearchRequest{Page: p})
+		response, err := client.searchWithTimeout(ctx, remaining, query, &TinyfishSearchRequest{Page: p})
 		if err != nil {
 			// Keep the pages already fetched when a later page fails.
 			if haveResults {
@@ -121,7 +120,9 @@ func (c *OmniTinyfishSearchClient) Search(query string, config *ostype.SearchCon
 	return res, nil
 }
 
-// Yak's omnisearch.timeout(10) arrives as Duration(10), meaning seconds.
+// Yak's omnisearch.timeout(10) arrives as Duration(10), meaning seconds, while
+// Go callers pass real durations such as 10*time.Second. Values below 1ms are
+// treated as the raw Yak-style second count.
 func tinyfishTimeoutSeconds(d time.Duration) float64 {
 	if d < time.Millisecond {
 		return float64(d)
