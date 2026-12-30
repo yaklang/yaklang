@@ -31,6 +31,7 @@
       "",
       "/* ABI sysv64: args none; return rax(u64) */",
       "static uint64_t reify_probe(void) {",
+      "",
       "    return getchar();",
       "}"
     ]

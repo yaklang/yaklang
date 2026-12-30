@@ -36,11 +36,13 @@
       "",
       "/* ABI sysv64: args none; return rax(u64) */",
       "static uint64_t reify_probe(void) {",
+      "    extern char *reify_missing_arg_21_0;",
+      "",
       "    alpha();",
       "    rand();",
       "    beta();",
       "    alpha();",
-      "    return puts(0);",
+      "    return puts(reify_missing_arg_21_0);",
       "}"
     ]
   }

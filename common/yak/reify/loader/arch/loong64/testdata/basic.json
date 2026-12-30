@@ -484,7 +484,7 @@
       "  0x2c00  v2:i64 = read_register %r4 [read_register]",
       "  0x2c00  v3:i64 = constant 0x3",
       "  0x2c00  v4:i64 = shl v1, v3",
-      "  0x2c00  v5:i64 = add v2, v4",
+      "  0x2c00  v5:i64 = add v4, v2",
       "  0x2c00  write_register %r5, v5 [write_register]",
       "  0x2c04  v6:i64 = read_register %r6 [read_register]",
       "  0x2c04  v7:i64 = read_register %r4 [read_register]",

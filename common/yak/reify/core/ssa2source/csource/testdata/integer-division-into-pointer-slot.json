@@ -36,7 +36,7 @@
       "",
       "    v12 = (void *)((0x80ULL / p0));",
       "    (void)(0x80ULL % p0);",
-      "    return (void *)(uintptr_t)(v12);",
+      "    return v12;",
       "}"
     ]
   }

@@ -33,6 +33,7 @@
       "",
       "/* ABI sysv64: args rdi(ptr); return rax(u8) */",
       "static uint8_t reify_probe(void *p0) {",
+      "",
       "    return ((uint64_t)(p0) == 0x15ULL);",
       "}"
     ]

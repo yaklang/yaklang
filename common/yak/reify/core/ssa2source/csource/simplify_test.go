@@ -55,3 +55,39 @@ func TestFallthroughGotoEdits(t *testing.T) {
 		t.Fatalf("unexpected fallthrough rewrite:\ngot:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+func TestSimplifyRenderedCSimpleCasts64(t *testing.T) {
+	src := "static uint64_t f(void *p0) {\n" +
+		"    int64_t slot_40 = {0};\n" +
+		"    uint32_t v = (uint32_t)((uint32_t)(slot_40));\n" +
+		"    uint64_t w = (uint64_t)(0x8ULL);\n" +
+		"    uint32_t x = (uint32_t)(0x1U);\n" +
+		"    uint32_t keep = (uint32_t)(0x1ULL);\n" +
+		"    void *q = (void *)(uintptr_t)(0x1000ULL);\n" +
+		"    return (uintptr_t)(slot_40) + (uint64_t)(0) + keep;\n" +
+		"}\n"
+	got, _ := simplifyRenderedC(src, nil, 64)
+	for _, unwanted := range []string{
+		"(uint32_t)((uint32_t)(slot_40))",
+		"(uint64_t)(0x8ULL)",
+		"(uint32_t)(0x1U)",
+		"(void *)(uintptr_t)(0x1000ULL)",
+	} {
+		if strings.Contains(got, unwanted) {
+			t.Fatalf("64-bit output still contains %q:\n%s", unwanted, got)
+		}
+	}
+	for _, wanted := range []string{
+		"(uint32_t)(0x1ULL)",
+		"(uint64_t)(0)",
+		"(uintptr_t)(slot_40)",
+	} {
+		if !strings.Contains(got, wanted) {
+			t.Fatalf("64-bit output lost required %q:\n%s", wanted, got)
+		}
+	}
+	got32, _ := simplifyRenderedC(src, nil, 32)
+	if !strings.Contains(got32, "(uint64_t)(0x8ULL)") {
+		t.Fatalf("32-bit output changed literal casts:\n%s", got32)
+	}
+}

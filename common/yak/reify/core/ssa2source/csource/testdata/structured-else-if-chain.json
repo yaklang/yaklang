@@ -58,6 +58,7 @@
       "",
       "/* ABI sysv64: args rdi(u64); return rax(u64) */",
       "static uint64_t reify_range_elseif(uint64_t p0) {",
+      "",
       "    if ((int64_t)(p0) < 10) {",
       "        return 0x1ULL;",
       "    } else if (((int64_t)(p0) < 20)) {",

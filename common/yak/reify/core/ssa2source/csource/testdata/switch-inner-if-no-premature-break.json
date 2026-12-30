@@ -72,7 +72,7 @@
       "static uint64_t reify_switch_inner_if(uint64_t p0, uint64_t p1) {",
       "    uint64_t v13 = 0;",
       "",
-      "    switch ((uint64_t)(p0)) {",
+      "    switch ((p0)) {",
       "    case 0ULL:",
       "        if ((int64_t)(p1) < 10) {",
       "            v13 = (p1 + 0x7ULL);",

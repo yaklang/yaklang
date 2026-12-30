@@ -26,11 +26,12 @@
       "void exit(int) __attribute__((__noreturn__));",
       "void _exit(int) __attribute__((__noreturn__));",
       "#include <string.h>",
-      "/* ABI sysv64: args rdi(u64), rsi(u64); return rax(u64) */",
-      "static uint64_t reify_probe(uint64_t p0, uint64_t p1);",
+      "/* ABI sysv64: args none; return rax(u64) */",
+      "static uint64_t reify_probe(void);",
       "",
-      "/* ABI sysv64: args rdi(u64), rsi(u64); return rax(u64) */",
-      "static uint64_t reify_probe(uint64_t p0, uint64_t p1) {",
+      "/* ABI sysv64: args none; return rax(u64) */",
+      "static uint64_t reify_probe(void) {",
+      "",
       "    return fopen(0, 0);",
       "}"
     ]
