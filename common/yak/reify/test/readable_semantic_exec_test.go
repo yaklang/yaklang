@@ -169,7 +169,7 @@ int main(void) {
 			if strings.TrimSpace(result.Source) == "" {
 				t.Fatal("lift produced no C source")
 			}
-			if strings.Contains(result.Source, "__reify_missing_arg_") {
+			if strings.Contains(result.Source, "reify_missing_arg_") {
 				t.Fatalf("recovered C has missing argument marker")
 			}
 			recovered := filepath.Join(dir, "recovered.c")

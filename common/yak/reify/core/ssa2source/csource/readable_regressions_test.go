@@ -30,6 +30,7 @@ type readableRegressionCase struct {
 func readableRegressionCollectors() map[string]func(*ssaEmitter, string) []textEdit {
 	return map[string]func(*ssaEmitter, string) []textEdit{
 		"abi":         collectReadableABIHelperEdits,
+		"uptr":        collectReadableUintptrChainEdits,
 		"scalar":      collectReadableScalarCastElideEdits,
 		"pointer":     collectReadablePointerCastElideEdits,
 		"void":        collectReadableVoidCastElideEdits,
@@ -116,6 +117,100 @@ func readableRegressionABIAndParenEdits(e *ssaEmitter, text string) []textEdit {
 	return []textEdit{{start: 0, end: len(text), text: cur}}
 }
 
+func TestRenderedIntegerLiteralInfo(t *testing.T) {
+	cases := []struct {
+		raw    string
+		bits   int64
+		signed bool
+	}{
+		{"0x1ULL", 64, false},
+		{"0xaULL", 64, false},
+		{"0x10001d5bcULL", 64, false},
+		{"0x0", 32, true},
+		{"0b1010ULL", 64, false},
+		{"077U", 32, false},
+		{"42", 32, true},
+	}
+	for _, tc := range cases {
+		info, ok := renderedIntegerLiteralInfo(tc.raw)
+		if !ok || !info.integer || info.bits != tc.bits || info.signed != tc.signed {
+			t.Errorf("renderedIntegerLiteralInfo(%q) = %+v, %v; want bits=%d signed=%v", tc.raw, info, ok, tc.bits, tc.signed)
+		}
+	}
+}
+
+func TestReadableP1ABIPointerRewrite(t *testing.T) {
+	run := func(src string, bits int) string {
+		e := &ssaEmitter{p: &platform{pointerSize: int64(bits / 8), bits: bits}, readableC: true}
+		cur := src
+		for round := 0; round < 8; round++ {
+			next, _ := applySimplifyEdits(cur, nil, collectReadableABIHelperEdits(e, cur))
+			if next == cur {
+				break
+			}
+			cur = next
+		}
+		return cur
+	}
+	t.Run("32bit_frame_offset", func(t *testing.T) {
+		got := run("static void f(uint8_t *frame) {\n    v = (void *)((uint64_t)frame - 0x4ULL);\n}\n", 32)
+		if strings.Contains(got, "reify_u64_to_ptr") || !strings.Contains(got, "(void *)(frame - 0x4ULL)") {
+			t.Fatalf("unexpected 32-bit frame lowering:\n%s", got)
+		}
+	})
+	t.Run("32bit_uintptr_pointer", func(t *testing.T) {
+		got := run("static void f(uint8_t *frame) {\n    v = (void *)((uintptr_t)(frame - 0x4ULL));\n}\n", 32)
+		if strings.Contains(got, "reify_u64_to_ptr") || !strings.Contains(got, "(void *)(frame - 0x4ULL)") {
+			t.Fatalf("unexpected 32-bit uintptr lowering:\n%s", got)
+		}
+	})
+	t.Run("comma_zero_no_int_to_void_warning", func(t *testing.T) {
+		src := "void free(void *);\nstatic void *f(void *p) {\n    void *v = ((void *)(((void)(free(p))), 0));\n    return v;\n}\n"
+		got := run(src, 64)
+		if strings.Contains(got, "((void *)(((void)") || !strings.Contains(got, ", (void *)0)") {
+			t.Fatalf("unexpected comma-zero rewrite:\n%s", got)
+		}
+		clang, err := exec.LookPath("clang")
+		if err != nil {
+			t.Skip("clang is not installed")
+		}
+		path := filepath.Join(t.TempDir(), "comma_zero.c")
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		check := exec.Command(clang, "-std=c11", "-D_GNU_SOURCE", "-fsyntax-only", "-Wno-deprecated-non-prototype", "-Werror=int-to-void-pointer-cast", path)
+		if out, err := check.CombinedOutput(); err != nil {
+			t.Fatalf("clang warning check failed: %v\n%s\n%s", err, out, got)
+		}
+	})
+	t.Run("narrow_pointer_casts_rewritten", func(t *testing.T) {
+		src := "static void f(void) {\n    void *v4114 = 0, *v6764 = 0;\n    v = ((void *)((uint64_t)(uint8_t)v4114));\n    w = (uint32_t)v6764 * 0xffffff9cU;\n}\n"
+		got := run(src, 64)
+		if strings.Contains(got, "(uint8_t)v4114") || strings.Contains(got, "(uint32_t)v6764") {
+			t.Fatalf("narrow pointer casts survived:\n%s", got)
+		}
+		if !strings.Contains(got, "reify_ptr_to_u8(v4114)") || !strings.Contains(got, "reify_ptr_to_u32(v6764)") {
+			t.Fatalf("missing pointer helpers:\n%s", got)
+		}
+	})
+}
+
+func TestReadableP1ParenPreservesCastBeforePostfix(t *testing.T) {
+	src := "static void f(void *x) {\n    v620 = (((struct recovered_0x10 *)(frame_data.ptr[34]))->field_0x0_ptr);\n}\n"
+	e := &ssaEmitter{p: &platform{pointerSize: 8, bits: 64}, readableC: true}
+	cur := src
+	for round := 0; round < 4; round++ {
+		next, _ := applySimplifyEdits(cur, nil, collectReadableParenCleanupEdits(e, cur))
+		if next == cur {
+			break
+		}
+		cur = next
+	}
+	if !strings.Contains(cur, "((struct recovered_0x10 *)(frame_data.ptr[34]))->field_0x0_ptr") {
+		t.Fatalf("cast wrapper was removed before postfix member access:\n%s", cur)
+	}
+}
+
 func TestReadableArm64ErrorTailPreservesStores(t *testing.T) {
 	raw, err := os.ReadFile("testdata/readable-arm64-error-tail-preserves-stores.json")
 	if err != nil {
@@ -154,7 +249,7 @@ func TestReadableArm64ErrorTailPreservesStores(t *testing.T) {
 	if got := len(v128StoreRE.FindAllString(source, -1)); got != 2 {
 		t.Errorf("v128 frame stores = %d, want 2:\n%s", got, source)
 	}
-	if !regexp.MustCompile(`\(\*\(\(uint32_t \*\)0x20170ULL\)\)\s*=|\*\(uint32_t \*\)0x20170ULL\s*=`).MatchString(source) {
+	if !regexp.MustCompile(`\(\*\(\(uint32_t \*\)0x20170ULL\)\)\s*=|\*\(\(uint32_t \*\)0x20170ULL\)\s*=|\*\(uint32_t \*\)0x20170ULL\s*=`).MatchString(source) {
 		t.Errorf("global increment store missing:\n%s", source)
 	}
 	if !regexp.MustCompile(`\(\*\(uint8_t \*\)p3\)\s*=|\*\(uint8_t \*\)p3\s*=`).MatchString(source) {

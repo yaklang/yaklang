@@ -538,6 +538,9 @@ func readableFloatExpression(e *ssaEmitter, scopes []renderedDeclScope, returns 
 		expr = strings.TrimSpace(expr[1:])
 	}
 	if isSimpleOperandToken(expr) {
+		if lit, ok := renderedIntegerLiteralInfo(expr); ok && lit.integer {
+			return false
+		}
 		if strings.ContainsAny(expr, ".eE") && (expr[0] >= '0' && expr[0] <= '9' || expr[0] == '.') {
 			return true
 		}

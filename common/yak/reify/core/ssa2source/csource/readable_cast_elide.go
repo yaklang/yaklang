@@ -120,7 +120,7 @@ func collectReadableScalarCastElideEdits(e *ssaEmitter, text string) []textEdit 
 			lastEnd = end
 			continue
 		}
-		if readableCastContextRemovable(e, scopes, returns, masked, i, i, end, castInfo, operandInfo, hasOperandInfo, integerOperand, pointerOperand) {
+		if !(pointerOperand && castInfo.bits < int64(e.p.pointerSize)*8) && readableCastContextRemovable(e, scopes, returns, masked, i, i, end, castInfo, operandInfo, hasOperandInfo, integerOperand, pointerOperand) {
 			edits = append(edits, textEdit{start: i, end: end, text: repl})
 			lastEnd = end
 			continue
@@ -150,7 +150,7 @@ func collectReadableScalarCastElideEdits(e *ssaEmitter, text string) []textEdit 
 					if info, found := readableLooseSiblingInfo(e, scopes, returns, i, masked, innerExpr); found && info.pointer {
 						innerOperandPointer = true
 					}
-					if innerOperandInteger || innerOperandPointer {
+					if (innerOperandInteger || innerOperandPointer) && !(innerOperandPointer && castInfo.bits < int64(e.p.pointerSize)*8) {
 						edits = append(edits, textEdit{start: innerStart, end: innerClose + 1, text: ""})
 						lastEnd = innerClose + 1
 						continue
@@ -787,7 +787,13 @@ func readableExprDeclInfo(e *ssaEmitter, scopes []renderedDeclScope, returns map
 					return info, true
 				}
 			}
-			if info, rest, ok := consumeRenderedTypePrefix(strings.TrimSpace(s[1:close])); ok && strings.TrimSpace(rest) == "" && info.pointer {
+			q := close + 1
+			for q < len(s) && isWrapSpace(s[q]) {
+				q++
+			}
+			opEnd, _ := parseReadableCastOperand(s, q)
+			complete := opEnd > q && strings.TrimSpace(s[opEnd:]) == ""
+			if info, rest, ok := consumeRenderedTypePrefix(strings.TrimSpace(s[1:close])); ok && strings.TrimSpace(rest) == "" && info.pointer && complete {
 				return info, true
 			}
 		}
@@ -1367,6 +1373,29 @@ func readablePrefixUnaryContext(s string, i int) bool {
 	return false
 }
 
+// buildMaskedParenTable computes matching parentheses for masked source in one
+// linear stack pass. Entry [open] is the matching close index (or -1).
+func buildMaskedParenTable(masked string) []int {
+	match := make([]int, len(masked))
+	for i := range match {
+		match[i] = -1
+	}
+	stack := make([]int, 0, 64)
+	for i := 0; i < len(masked); i++ {
+		switch masked[i] {
+		case '(':
+			stack = append(stack, i)
+		case ')':
+			if n := len(stack); n > 0 {
+				open := stack[n-1]
+				stack = stack[:n-1]
+				match[open] = i
+			}
+		}
+	}
+	return match
+}
+
 // collectReadableParenCleanupEdits strips redundant parenthesis layers around
 // simple values, call arguments, conditions, return expressions, and cast
 // operands. Only parenthesis characters are removed, so expression values and
@@ -1377,12 +1406,13 @@ func collectReadableParenCleanupEdits(e *ssaEmitter, text string) []textEdit {
 		return nil
 	}
 	preproc := readableParenPreprocMask(masked)
+	parenMatch := buildMaskedParenTable(masked)
 	protect := make([]bool, len(text))
 	for i := 0; i < len(masked); i++ {
 		if masked[i] != '(' || preproc[i] {
 			continue
 		}
-		close := matchingParenMasked(masked, i)
+		close := parenMatch[i]
 		if close <= i || close >= len(masked) {
 			continue
 		}
@@ -1394,6 +1424,7 @@ func collectReadableParenCleanupEdits(e *ssaEmitter, text string) []textEdit {
 			protect[close] = true
 		}
 	}
+	readableParenProtectKeywordGroups(masked, preproc, parenMatch, protect)
 	marked := make([]bool, len(text))
 	mark := func(pos int) {
 		if pos >= 0 && pos < len(marked) && !preproc[pos] && !protect[pos] && (masked[pos] == '(' || masked[pos] == ')') {
@@ -1405,7 +1436,7 @@ func collectReadableParenCleanupEdits(e *ssaEmitter, text string) []textEdit {
 		if masked[i] != '(' || preproc[i] {
 			continue
 		}
-		close := matchingParenMasked(masked, i)
+		close := parenMatch[i]
 		if close <= i {
 			continue
 		}
@@ -1416,7 +1447,7 @@ func collectReadableParenCleanupEdits(e *ssaEmitter, text string) []textEdit {
 		if j >= close || masked[j] != '(' {
 			continue
 		}
-		innerClose := matchingParenMasked(masked, j)
+		innerClose := parenMatch[j]
 		if innerClose <= j {
 			continue
 		}
@@ -1430,7 +1461,7 @@ func collectReadableParenCleanupEdits(e *ssaEmitter, text string) []textEdit {
 		if masked[i] != '(' || preproc[i] {
 			continue
 		}
-		close := matchingParenMasked(masked, i)
+		close := parenMatch[i]
 		if close <= i {
 			continue
 		}
@@ -1447,7 +1478,7 @@ func collectReadableParenCleanupEdits(e *ssaEmitter, text string) []textEdit {
 			word = masked[start : prev+1]
 		}
 		if word == "if" || word == "while" || word == "switch" {
-			readableParenCleanCondition(masked, preproc, i+1, close, mark, text)
+			readableParenCleanCondition(masked, preproc, parenMatch, i+1, close, mark, text)
 			continue
 		}
 		if word == "for" || word == "return" || word == "sizeof" || word == "_Alignof" ||
@@ -1459,7 +1490,7 @@ func collectReadableParenCleanupEdits(e *ssaEmitter, text string) []textEdit {
 		}
 		// Call argument list (including calls through a function pointer).
 		if word != "" || (prev >= 0 && (masked[prev] == ')' || masked[prev] == ']')) {
-			readableParenCleanCallArgs(masked, preproc, i+1, close, mark)
+			readableParenCleanCallArgs(masked, preproc, parenMatch, i+1, close, mark)
 		}
 	}
 	// Return expressions wrapped as a whole.
@@ -1471,7 +1502,7 @@ func collectReadableParenCleanupEdits(e *ssaEmitter, text string) []textEdit {
 		if start >= len(masked) || masked[start] != '(' || preproc[start] {
 			continue
 		}
-		close := matchingParenMasked(masked, start)
+		close := parenMatch[start]
 		if close <= start {
 			continue
 		}
@@ -1479,7 +1510,7 @@ func collectReadableParenCleanupEdits(e *ssaEmitter, text string) []textEdit {
 		if after >= len(masked) || masked[after] != ';' {
 			continue
 		}
-		readableParenMarkWholeLayers(masked, preproc, start, close+1, mark)
+		readableParenMarkWholeLayers(masked, preproc, parenMatch, start, close+1, mark)
 	}
 	// Cast operands: (T)(simple) -> (T)simple.
 	for i := 0; i < len(masked); i++ {
@@ -1501,7 +1532,7 @@ func collectReadableParenCleanupEdits(e *ssaEmitter, text string) []textEdit {
 		if q >= len(masked) || masked[q] != '(' || preproc[q] {
 			continue
 		}
-		qclose := matchingParenMasked(masked, q)
+		qclose := parenMatch[q]
 		if qclose <= q {
 			continue
 		}
@@ -1516,6 +1547,175 @@ func collectReadableParenCleanupEdits(e *ssaEmitter, text string) []textEdit {
 		mark(q)
 		mark(qclose)
 	}
+	// Unwrap LHS dereference assignments: (*(T *)addr) = value;
+	for i := 0; i < len(masked); i++ {
+		if masked[i] != '(' || preproc[i] || !readableParenAtStatementStart(masked, i) {
+			continue
+		}
+		close := parenMatch[i]
+		if close <= i {
+			continue
+		}
+		after := readableParenSkipSpace(masked, close+1)
+		if after >= len(masked) || masked[after] != '=' || after+1 < len(masked) && masked[after+1] == '=' {
+			continue
+		}
+		first := readableParenSkipSpace(masked, i+1)
+		if first >= close || masked[first] != '*' {
+			continue
+		}
+		paren, bracket, brace := 0, 0, 0
+		topLevelBad := false
+		for k := first + 1; k < close; k++ {
+			switch masked[k] {
+			case '(':
+				paren++
+			case ')':
+				if paren > 0 {
+					paren--
+				}
+			case '[':
+				bracket++
+			case ']':
+				if bracket > 0 {
+					bracket--
+				}
+			case '{':
+				brace++
+			case '}':
+				if brace > 0 {
+					brace--
+				}
+			default:
+				if paren == 0 && bracket == 0 && brace == 0 && (masked[k] == ',' || masked[k] == ';' || masked[k] == '=') {
+					topLevelBad = true
+				}
+			}
+			if topLevelBad {
+				break
+			}
+		}
+		if !topLevelBad {
+			mark(i)
+			mark(close)
+		}
+	}
+	// Unwrap whole-expression assignment RHS parentheses: v = (expr);
+	for i := 0; i < len(masked); i++ {
+		if masked[i] != '=' || i+1 < len(masked) && masked[i+1] == '=' {
+			continue
+		}
+		prev := i - 1
+		for prev >= 0 && (masked[prev] == ' ' || masked[prev] == '\t' || masked[prev] == '\n' || masked[prev] == '\r') {
+			prev--
+		}
+		if prev >= 0 && strings.ContainsRune("=!<>+-*/%&|^", rune(masked[prev])) {
+			continue
+		}
+		start := readableParenSkipSpace(masked, i+1)
+		if start >= len(masked) || masked[start] != '(' || preproc[start] {
+			continue
+		}
+		close := parenMatch[start]
+		if close <= start {
+			continue
+		}
+		after := readableParenSkipSpace(masked, close+1)
+		if after >= len(masked) || masked[after] != ';' {
+			continue
+		}
+		readableParenMarkWholeLayers(masked, preproc, parenMatch, start, close+1, mark)
+	}
+	// Unwrap redundant (ident) groups inside expressions, including frame
+	// offsets: ((frame) - 0x20) -> (frame - 0x20).
+	for i := 0; i < len(masked); i++ {
+		if masked[i] != '(' || preproc[i] || readableParenIsCallOrControl(masked, i) {
+			continue
+		}
+		close := parenMatch[i]
+		if close <= i {
+			continue
+		}
+		inner := strings.TrimSpace(text[i+1 : close])
+		if !isCIdentifier(inner) || readableParenLooksLikeCastType(inner) {
+			continue
+		}
+		next := readableParenSkipSpace(masked, close+1)
+		if next < len(masked) && masked[next] == '(' {
+			continue
+		}
+		if readableParenSizeofLikeBefore(masked, i) {
+			continue
+		}
+		mark(i)
+		mark(close)
+	}
+	// Unwrap redundant parentheses around a complete cast expression.
+	for i := 0; i < len(masked); i++ {
+		if masked[i] != '(' || preproc[i] || readableParenIsCallOrControl(masked, i) {
+			continue
+		}
+		close := parenMatch[i]
+		if close <= i {
+			continue
+		}
+		castStart := readableParenSkipSpace(masked, i+1)
+		if castStart >= close || masked[castStart] != '(' {
+			continue
+		}
+		castClose := simpleCastClose(masked, castStart, close)
+		if castClose <= castStart || castClose >= close {
+			continue
+		}
+		if !readableParenLooksLikeCastType(masked[castStart+1 : castClose]) {
+			continue
+		}
+		operandStart := readableParenSkipSpace(masked, castClose+1)
+		if operandStart >= close {
+			continue
+		}
+		operandEnd, _ := parseReadableCastOperand(masked, operandStart)
+		if operandEnd <= operandStart || readableParenSkipSpace(masked, operandEnd) != close {
+			continue
+		}
+		prev := i - 1
+		for prev >= 0 && (masked[prev] == ' ' || masked[prev] == '\t' || masked[prev] == '\n' || masked[prev] == '\r') {
+			prev--
+		}
+		if prev < 0 || !strings.ContainsRune("(,=?:<>!&|^+-", rune(masked[prev])) {
+			continue
+		}
+		if masked[prev] == '>' && prev > 0 && masked[prev-1] == '-' {
+			continue
+		}
+		next := readableParenSkipSpace(masked, close+1)
+		if next >= len(masked) || !strings.ContainsRune("),;?:<>=!&|^+-", rune(masked[next])) {
+			continue
+		}
+		if masked[next] == '+' && next+1 < len(masked) && masked[next+1] == '+' {
+			continue
+		}
+		if masked[next] == '-' && next+1 < len(masked) && (masked[next+1] == '-' || masked[next+1] == '>') {
+			continue
+		}
+		if masked[prev] == '(' && (masked[next] == '+' || masked[next] == '-') {
+			castInfo, rest, ok := consumeRenderedTypePrefix(strings.TrimSpace(masked[castStart+1 : castClose]))
+			if ok && strings.TrimSpace(rest) == "" && castInfo.pointer {
+				continue
+			}
+		}
+		// An immediately enclosing non-call group around this cast layer is
+		// already removed by the repeated-group collapse; removing both
+		// layers in one pass would leave a bare cast before postfix syntax.
+		if masked[prev] == '(' {
+			outerClose := parenMatch[prev]
+			if outerClose > close && readableParenSkipSpace(masked, prev+1) == i && readableParenSkipSpace(masked, close+1) == outerClose && !readableParenIsCallOrControl(masked, prev) {
+				continue
+			}
+		}
+		mark(i)
+		mark(close)
+	}
 	var edits []textEdit
 	for i, ok := range marked {
 		if ok {
@@ -1523,6 +1723,66 @@ func collectReadableParenCleanupEdits(e *ssaEmitter, text string) []textEdit {
 		}
 	}
 	return edits
+}
+
+func readableParenProtectKeywordGroups(masked string, preproc []bool, parenMatch []int, protect []bool) {
+	for i := 0; i < len(masked); i++ {
+		if preproc[i] || !isIdentByte(masked[i]) || i > 0 && isIdentByte(masked[i-1]) {
+			continue
+		}
+		j := i
+		for j < len(masked) && isIdentByte(masked[j]) {
+			j++
+		}
+		word := masked[i:j]
+		switch word {
+		case "__attribute__", "__attribute", "__declspec", "_Alignas", "alignas", "typeof", "__typeof__", "defined":
+			open := readableParenSkipSpace(masked, j)
+			if open >= len(masked) || masked[open] != '(' {
+				continue
+			}
+			close := parenMatch[open]
+			if close <= open {
+				continue
+			}
+			for k := open; k <= close && k < len(protect); k++ {
+				protect[k] = true
+			}
+		}
+	}
+}
+
+func readableParenAtStatementStart(masked string, pos int) bool {
+	for i := pos - 1; i >= 0; i-- {
+		switch masked[i] {
+		case ' ', '\t', '\n', '\r':
+			continue
+		case ';', '{', '}':
+			return true
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func readableParenSizeofLikeBefore(masked string, pos int) bool {
+	j := pos - 1
+	for j >= 0 && (masked[j] == ' ' || masked[j] == '\t' || masked[j] == '\n' || masked[j] == '\r') {
+		j--
+	}
+	if j < 0 || !isIdentByte(masked[j]) {
+		return false
+	}
+	start := j
+	for start > 0 && isIdentByte(masked[start-1]) {
+		start--
+	}
+	switch masked[start : j+1] {
+	case "sizeof", "_Alignof", "alignof", "typeof", "__typeof__":
+		return true
+	}
+	return false
 }
 
 func readableParenIsCallOrControl(masked string, i int) bool {
@@ -1688,13 +1948,13 @@ func readableParenLooksLikeCastType(content string) bool {
 	return info.pointer || info.integer || info.v128 || info.floatBits > 0
 }
 
-func readableParenMarkWholeLayers(masked string, preproc []bool, start, end int, mark func(int)) {
+func readableParenMarkWholeLayers(masked string, preproc []bool, parenMatch []int, start, end int, mark func(int)) {
 	for {
 		start, end = readableParenTrimRange(masked, start, end)
 		if end-start < 2 || masked[start] != '(' || masked[end-1] != ')' {
 			return
 		}
-		close := matchingParenMasked(masked, start)
+		close := parenMatch[start]
 		if close != end-1 || preproc[start] || preproc[close] {
 			return
 		}
@@ -1711,7 +1971,7 @@ func readableParenMarkWholeLayers(masked string, preproc []bool, start, end int,
 	}
 }
 
-func readableParenCleanCallArgs(masked string, preproc []bool, start, end int, mark func(int)) {
+func readableParenCleanCallArgs(masked string, preproc []bool, parenMatch []int, start, end int, mark func(int)) {
 	argStart := start
 	paren, bracket, brace := 0, 0, 0
 	for i := start; i <= end; i++ {
@@ -1739,18 +1999,18 @@ func readableParenCleanCallArgs(masked string, preproc []bool, start, end int, m
 			}
 		}
 		if atEnd || (masked[i] == ',' && paren == 0 && bracket == 0 && brace == 0) {
-			readableParenMarkWholeLayers(masked, preproc, argStart, i, mark)
+			readableParenMarkWholeLayers(masked, preproc, parenMatch, argStart, i, mark)
 			argStart = i + 1
 		}
 	}
 }
 
-func readableParenCleanCondition(masked string, preproc []bool, start, end int, mark func(int), text string) {
+func readableParenCleanCondition(masked string, preproc []bool, parenMatch []int, start, end int, mark func(int), text string) {
 	for i := start; i < end; i++ {
 		if masked[i] != '(' || preproc[i] {
 			continue
 		}
-		close := matchingParenMasked(masked, i)
+		close := parenMatch[i]
 		if close <= i || close >= end {
 			continue
 		}

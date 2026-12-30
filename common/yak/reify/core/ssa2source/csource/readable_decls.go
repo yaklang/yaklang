@@ -69,7 +69,7 @@ func parseRenderedDeclScopesPool(text, masked string, pool *[]map[string]rendere
 		lineMasked := strings.TrimRight(masked[maskedOff:maskedEnd], "\r\n")
 		trimmedMasked := strings.TrimSpace(lineMasked)
 		trimmedText := strings.TrimSpace(lineText)
-		headerLine := depth == 0 && trimmedMasked != "" && strings.HasSuffix(trimmedMasked, "{") && strings.Contains(trimmedMasked, "(")
+		headerLine := depth == 0 && readableLineLooksLikeFunctionHeader(trimmedMasked)
 		skipDecl := false
 		if inHeader {
 			headerText += " " + trimmedText
@@ -112,7 +112,8 @@ func parseRenderedDeclScopesPool(text, masked string, pool *[]map[string]rendere
 			parseRenderedParams(scopes[cur].decls, lineText)
 			skipDecl = true
 		} else if depth == 0 && trimmedMasked != "" && strings.HasPrefix(trimmedText, "static ") &&
-			!strings.HasSuffix(trimmedMasked, ";") {
+			!strings.HasSuffix(trimmedMasked, ";") && !strings.Contains(trimmedMasked, "=") &&
+			readableLineStartsFunctionHeader(trimmedMasked) {
 			headerText = trimmedText
 			headerStart = textOff
 			inHeader = true
@@ -128,27 +129,27 @@ func parseRenderedDeclScopesPool(text, masked string, pool *[]map[string]rendere
 						// A packed line can start with a block statement or a
 						// union definition and continue with real declarations
 						// after a top-level semicolon.
-						restText, restMasked := trimmedText, trimmedMasked
+						restText, restMasked := lineText, lineMasked
 						for {
 							semi := topLevelSemicolonIndex(restMasked)
-							if semi < 0 {
+							if semi < 0 || semi >= len(restText) || semi >= len(restMasked) {
 								break
 							}
 							seg := strings.TrimSpace(restText[:semi+1])
 							if looksLikeRenderedDeclStart(seg) {
 								scopes[cur].decls = parseRenderedDeclarations(scopes[cur].decls, seg)
 							}
-							restText = strings.TrimSpace(restText[semi+1:])
-							restMasked = strings.TrimSpace(restMasked[semi+1:])
+							restText = restText[semi+1:]
+							restMasked = restMasked[semi+1:]
 						}
 					} else {
-						pendingDecl.WriteString(trimmedText)
+						pendingDecl.WriteString(trimmedMasked)
 						pendingDeclMasked.WriteString(trimmedMasked)
 						pendingActive = true
 					}
 				} else {
 					pendingDecl.WriteByte(' ')
-					pendingDecl.WriteString(trimmedText)
+					pendingDecl.WriteString(trimmedMasked)
 					pendingDeclMasked.WriteByte(' ')
 					pendingDeclMasked.WriteString(trimmedMasked)
 				}
@@ -157,7 +158,7 @@ func parseRenderedDeclScopesPool(text, masked string, pool *[]map[string]rendere
 						declText := pendingDecl.String()
 						maskText := pendingDeclMasked.String()
 						semi := topLevelSemicolonIndex(maskText)
-						if semi < 0 {
+						if semi < 0 || semi >= len(declText) {
 							break
 						}
 						stmt := strings.TrimSpace(declText[:semi+1])
@@ -198,6 +199,29 @@ func parseRenderedDeclScopesPool(text, masked string, pool *[]map[string]rendere
 		scopes[cur].end = len(text)
 	}
 	return scopes
+}
+
+func readableLineStartsFunctionHeader(trimmed string) bool {
+	if trimmed == "" {
+		return false
+	}
+	end := leadingIdentifierEnd(trimmed)
+	if end <= 0 {
+		return false
+	}
+	switch trimmed[:end] {
+	case "if", "else", "for", "while", "do", "switch", "case", "default", "return", "goto", "typedef":
+		return false
+	}
+	return true
+}
+
+func readableLineLooksLikeFunctionHeader(trimmed string) bool {
+	if trimmed == "" || !strings.HasSuffix(trimmed, "{") || !strings.Contains(trimmed, "(") ||
+		strings.Contains(trimmed, "=") || !strings.Contains(trimmed, ")") {
+		return false
+	}
+	return readableLineStartsFunctionHeader(trimmed)
 }
 
 func looksLikeRenderedDeclStart(s string) bool {

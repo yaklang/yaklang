@@ -48,7 +48,7 @@ func renderedIntegerLiteralInfo(raw string) (renderedDeclInfo, bool) {
 	if i == digitStart {
 		return renderedDeclInfo{}, false
 	}
-	digits := s[:i]
+	digits := s[digitStart:i]
 	hasU, lCount := false, 0
 	for ; i < len(s); i++ {
 		switch s[i] {
@@ -60,12 +60,9 @@ func renderedIntegerLiteralInfo(raw string) (renderedDeclInfo, bool) {
 			return renderedDeclInfo{}, false
 		}
 	}
-	clean := strings.TrimRight(strings.TrimLeft(digits, "0"), "")
+	clean := strings.TrimLeft(digits, "0")
 	if clean == "" {
 		clean = "0"
-	}
-	if base == 16 || base == 8 || base == 2 {
-		clean = strings.TrimPrefix(strings.TrimPrefix(clean, "0x"), "0X")
 	}
 	value, err := strconv.ParseUint(clean, base, 64)
 	if err != nil {
