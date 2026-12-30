@@ -3,6 +3,7 @@ package csource
 import (
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -186,7 +187,7 @@ func collectNestedCastEdits(text string, spans []codeSpan, castTarget, innerTarg
 
 // stagingCastPattern matches the byte-staging load form emitted for
 // overlapping or unaligned memory accesses.
-var stagingCastPattern = regexp.MustCompile(`\{ ([^\n;{}]+?) (__reify_lv[i]?) = [^;\n]*; memcpy\(&__reify_lv[i]?, [^\n]*?; [A-Za-z0-9_]+ = \(([^()\n]+)\)\((__reify_lv[i]?)\); \}`)
+var stagingCastPattern = regexp.MustCompile(`\{ ([^\n;{}]+?) (__reify_lv[i]?) = [^;\n]*; memcpy\((?:\((?:const )?void \*\))?&__reify_lv[i]?, [^\n]*?; [A-Za-z0-9_]+ = \(([^()\n]+)\)\((__reify_lv[i]?)\); \}`)
 
 func compactTypeName(name string) string {
 	name = strings.TrimSpace(name)
@@ -324,11 +325,27 @@ func collectDataPointerCastEdits(text string, spans []codeSpan) []textEdit {
 // simplifyRenderedC strips cast syntax that C already supplies implicitly, or
 // whose intermediate type is identical to the target on a 64-bit pointer
 // target. It leaves every 32-bit pointer bridge intact.
+func maskRenderedC(text string, spans []codeSpan) string {
+	masked := make([]byte, len(text))
+	for i := range masked {
+		if text[i] == '\n' {
+			masked[i] = '\n'
+		} else {
+			masked[i] = ' '
+		}
+	}
+	for _, span := range spans {
+		copy(masked[span.start:span.end], text[span.start:span.end])
+	}
+	return string(masked)
+}
+
 func simplifyRenderedC(text string, ranges []sourceRange, pointerBits int) (string, []sourceRange) {
 	spans := codeSpans(text)
 	if len(spans) == 0 {
 		return text, ranges
 	}
+	masked := maskRenderedC(text, spans)
 	// memcpy/memmove parameters already convert any object pointer to void *.
 	memCall := func(pos int) bool {
 		lineStart := strings.LastIndexByte(text[:pos], '\n') + 1
@@ -351,5 +368,737 @@ func simplifyRenderedC(text string, ranges []sourceRange, pointerBits int) (stri
 	}
 	// Redundant repeated uintptr_t casts appear on both pointer widths.
 	edits = append(edits, collectNestedCastEdits(text, spans, "(uintptr_t)", "(uintptr_t)", "(uintptr_t)")...)
+	edits = append(edits, collectDeclCastEdits(text, masked, spans, pointerBits)...)
+	edits = append(edits, collectSimpleCastEdits(text, masked, spans, pointerBits)...)
 	return applySimplifyEdits(text, ranges, edits)
+}
+
+// cTypeDecls maps an identifier inside one rendered C function to its
+// whitespace-free declared type ("void*", "uint64_t", ...). Conflicting
+// declarations are marked invalid so a cast is never erased on a guess.
+type cTypeDecls map[string]string
+
+func compactCType(text string) string {
+	var b strings.Builder
+	for _, r := range text {
+		switch r {
+		case ' ', '\t', '\r', '\n':
+			continue
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+var cTypeBuiltin = map[string]bool{
+	"void": true, "char": true, "short": true, "int": true, "long": true,
+	"float": true, "double": true, "bool": true, "_Bool": true,
+	"unsigned": true, "signed": true, "uint8_t": true, "uint16_t": true,
+	"uint32_t": true, "uint64_t": true, "int8_t": true, "int16_t": true,
+	"int32_t": true, "int64_t": true, "uintptr_t": true, "intptr_t": true,
+	"size_t": true, "ssize_t": true, "uint": true, "ulong": true,
+}
+
+func cCastTypeToken(token string) bool {
+	token = strings.TrimSpace(token)
+	if token == "" || strings.ContainsAny(token, "()[]{};=,+*/%&|^!<>?:") && !strings.Contains(token, "*") {
+		return false
+	}
+	if strings.ContainsAny(token, "\"'") {
+		return false
+	}
+	compact := compactCType(token)
+	base := strings.TrimRight(compact, "*")
+	if base == "" {
+		return false
+	}
+	for _, r := range base {
+		if !(r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
+			return false
+		}
+	}
+	if compact != base {
+		return true
+	}
+	if cTypeBuiltin[base] || strings.HasSuffix(base, "_t") || strings.HasPrefix(base, "struct") || strings.HasPrefix(base, "union") || strings.HasPrefix(base, "enum") || strings.HasPrefix(base, "__reify_") {
+		return true
+	}
+	return false
+}
+
+func wide64CType(norm string) bool {
+	if strings.Contains(norm, "*") {
+		return true
+	}
+	switch norm {
+	case "uint64_t", "int64_t", "uintptr_t", "intptr_t", "size_t", "ssize_t", "uint64", "int64":
+		return true
+	}
+	return false
+}
+
+func integerCastTarget(norm string) bool {
+	if strings.Contains(norm, "*") {
+		return false
+	}
+	if strings.HasPrefix(norm, "__reify_v128") || strings.HasPrefix(norm, "struct") || strings.HasPrefix(norm, "union") {
+		return false
+	}
+	if cTypeBuiltin[norm] {
+		return norm != "void" && norm != "float" && norm != "double"
+	}
+	return strings.HasSuffix(norm, "_t")
+}
+
+func scalarCType(norm string) bool {
+	if norm == "" {
+		return false
+	}
+	base := strings.TrimRight(norm, "*")
+	if strings.Contains(norm, "*") {
+		return true
+	}
+	return cTypeBuiltin[base] || strings.HasSuffix(base, "_t") || strings.HasPrefix(norm, "struct") || strings.HasPrefix(norm, "recovered_")
+}
+
+func declareCName(decls cTypeDecls, invalid map[string]bool, name, typ string) {
+	if name == "" || invalid[name] {
+		return
+	}
+	norm := compactCType(typ)
+	if norm == "" {
+		return
+	}
+	if existing, ok := decls[name]; ok && existing != norm {
+		delete(decls, name)
+		invalid[name] = true
+		return
+	}
+	decls[name] = norm
+}
+
+func cDeclTypePart(part string) (string, string, bool) {
+	part = strings.TrimSpace(part)
+	if part == "" {
+		return "", "", false
+	}
+	if idx := strings.Index(part, "="); idx >= 0 {
+		part = strings.TrimSpace(part[:idx])
+	}
+	if idx := strings.Index(part, "["); idx >= 0 {
+		part = strings.TrimSpace(part[:idx])
+	}
+	if part == "" || strings.ContainsAny(part, "()[]{}") {
+		return "", "", false
+	}
+	// Last identifier is the declarator name; everything before it is type.
+	end := len(part)
+	for end > 0 && (part[end-1] == ' ' || part[end-1] == '\t') {
+		end--
+	}
+	start := end
+	for start > 0 {
+		ch := part[start-1]
+		if ch == '_' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' {
+			start--
+			continue
+		}
+		break
+	}
+	if start == end {
+		return "", "", false
+	}
+	name := part[start:end]
+	prefix := strings.TrimSpace(part[:start])
+	if prefix == "" || strings.ContainsAny(name, "()[]{}") {
+		return "", "", false
+	}
+	for index, r := range name {
+		if index == 0 && !(r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
+			return "", "", false
+		}
+	}
+	return prefix, name, true
+}
+
+func splitTopLevelCommas(text string) []string {
+	var out []string
+	start, paren, bracket, brace := 0, 0, 0, 0
+	for i := 0; i < len(text); i++ {
+		switch text[i] {
+		case '(':
+			paren++
+		case ')':
+			if paren > 0 {
+				paren--
+			}
+		case '[':
+			bracket++
+		case ']':
+			if bracket > 0 {
+				bracket--
+			}
+		case '{':
+			brace++
+		case '}':
+			if brace > 0 {
+				brace--
+			}
+		case ',':
+			if paren == 0 && bracket == 0 && brace == 0 {
+				out = append(out, text[start:i])
+				start = i + 1
+			}
+		}
+	}
+	out = append(out, text[start:])
+	return out
+}
+
+func parseCParams(params string, decls cTypeDecls, invalid map[string]bool) {
+	params = strings.TrimSpace(params)
+	if params == "" || params == "void" {
+		return
+	}
+	for _, part := range splitTopLevelCommas(params) {
+		typ, name, ok := cDeclTypePart(part)
+		if !ok {
+			continue
+		}
+		if strings.HasSuffix(strings.TrimSpace(part), "...") || !cCastTypeToken(typ) {
+			continue
+		}
+		declareCName(decls, invalid, name, typ)
+	}
+}
+
+func parseCStatement(segment string, decls cTypeDecls, invalid map[string]bool) {
+	trimmed := strings.TrimSpace(segment)
+	if trimmed == "" {
+		return
+	}
+	for _, keyword := range []string{"if", "else", "for", "while", "switch", "do", "return", "goto", "case", "default", "break", "continue", "typedef", "extern"} {
+		if !strings.HasPrefix(trimmed, keyword) {
+			continue
+		}
+		if len(trimmed) == len(keyword) {
+			return
+		}
+		n := trimmed[len(keyword)]
+		if !(n == '_' || n >= 'a' && n <= 'z' || n >= 'A' && n <= 'Z' || n >= '0' && n <= '9') {
+			return
+		}
+	}
+	parts := splitTopLevelCommas(trimmed)
+	if len(parts) == 0 {
+		return
+	}
+	firstPrefix, firstName, ok := cDeclTypePart(parts[0])
+	if !ok || !cCastTypeToken(firstPrefix) {
+		return
+	}
+	base := strings.TrimRight(compactCType(firstPrefix), "*")
+	if base == "" || !cCastTypeToken(base) {
+		return
+	}
+	stars := strings.Count(compactCType(firstPrefix), "*")
+	declareCName(decls, invalid, firstName, base+strings.Repeat("*", stars))
+	for _, part := range parts[1:] {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if idx := strings.IndexAny(part, "=["); idx >= 0 {
+			part = strings.TrimSpace(part[:idx])
+		}
+		if strings.ContainsAny(part, "(){}") {
+			continue
+		}
+		stars := strings.Count(part, "*")
+		name := strings.Trim(part, "* ")
+		if name == "" || strings.ContainsAny(name, "* ") {
+			continue
+		}
+		declareCName(decls, invalid, name, base+strings.Repeat("*", stars))
+	}
+}
+
+func buildCFunctionDecls(masked string, bodyStart, bodyEnd int, signature string) cTypeDecls {
+	decls := make(cTypeDecls)
+	invalid := make(map[string]bool)
+	if open := strings.IndexByte(signature, '('); open >= 0 {
+		if close := strings.LastIndexByte(signature, ')'); close > open {
+			parseCParams(signature[open+1:close], decls, invalid)
+		}
+	}
+	stmtStart := bodyStart
+	paren, bracket := 0, 0
+	process := func(end int) {
+		if end > stmtStart {
+			parseCStatement(masked[stmtStart:end], decls, invalid)
+		}
+		stmtStart = end + 1
+	}
+	brace := 0
+	for i := bodyStart; i < bodyEnd; i++ {
+		switch masked[i] {
+		case '(':
+			paren++
+		case ')':
+			if paren > 0 {
+				paren--
+			}
+		case '[':
+			bracket++
+		case ']':
+			if bracket > 0 {
+				bracket--
+			}
+		case ';':
+			if paren == 0 && bracket == 0 && brace == 0 {
+				process(i)
+			}
+		case '{':
+			if paren == 0 && bracket == 0 {
+				if brace == 0 && cBlockOpener(masked[stmtStart:i]) {
+					stmtStart = i + 1
+				} else {
+					brace++
+				}
+			}
+		case '}':
+			if paren == 0 && bracket == 0 {
+				if brace > 0 {
+					brace--
+				} else {
+					stmtStart = i + 1
+				}
+			}
+		}
+	}
+	return decls
+}
+
+func cBlockOpener(segment string) bool {
+	trimmed := strings.TrimSpace(segment)
+	if trimmed == "" {
+		return true
+	}
+	for _, keyword := range []string{"if", "else", "for", "while", "switch", "do", "case", "default", "typedef", "struct", "union", "enum"} {
+		if !strings.HasPrefix(trimmed, keyword) {
+			continue
+		}
+		if len(trimmed) == len(keyword) {
+			if keyword == "struct" || keyword == "union" || keyword == "enum" {
+				return false
+			}
+			return true
+		}
+		ch := trimmed[len(keyword)]
+		if ch == '_' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' {
+			continue
+		}
+		if keyword == "struct" || keyword == "union" || keyword == "enum" {
+			return false
+		}
+		return true
+	}
+	return false
+}
+
+var cIntLiteralPattern = regexp.MustCompile(`^([0-9]+|0[xX][0-9a-fA-F]+)([uUlL]*)$`)
+
+func cSkipSpaces(text string, pos, end int) int {
+	for pos < end {
+		switch text[pos] {
+		case ' ', '\t', '\n', '\r':
+			pos++
+		default:
+			return pos
+		}
+	}
+	return pos
+}
+
+func cLiteralIsZero(s string) bool {
+	for _, r := range s {
+		if r != '0' && r != 'x' && r != 'X' {
+			return false
+		}
+	}
+	return s != ""
+}
+
+func cLiteralWide64Suffix(suffix string) bool {
+	return strings.Count(strings.ToLower(suffix), "l") >= 2
+}
+
+func cLiteralFitsInt32(body string) bool {
+	if strings.HasPrefix(body, "0x") || strings.HasPrefix(body, "0X") {
+		if len(body) > 10 {
+			return false
+		}
+		v, err := strconv.ParseUint(body[2:], 16, 64)
+		return err == nil && v <= 1<<31-1
+	}
+	v, err := strconv.ParseUint(body, 10, 64)
+	return err == nil && v <= 1<<31-1
+}
+
+func cCastLiteralRemoveable(target string, lit []int, text string) bool {
+	start, end := lit[0], lit[1]
+	m := cIntLiteralPattern.FindStringSubmatchIndex(text[start:end])
+	if m == nil {
+		return false
+	}
+	// Submatch indices are relative to text[start:end].
+	body := text[start+m[2] : start+m[3]]
+	suffix := text[start+m[4] : start+m[5]]
+	lowerTarget := target
+	if strings.HasPrefix(lowerTarget, "const") {
+		lowerTarget = strings.TrimSpace(strings.TrimPrefix(lowerTarget, "const"))
+	}
+	switch lowerTarget {
+	case "uint64_t", "uintptr_t", "uint64", "size_t":
+		return cLiteralWide64Suffix(suffix) && strings.ContainsAny(suffix, "uU")
+	case "uint32_t", "uint32":
+		return suffix == "u" || suffix == "U"
+	case "int32_t", "int32":
+		return suffix == "" && cLiteralFitsInt32(body)
+	}
+	return false
+}
+
+// collectSimpleCastEdits removes a cast when the operand is already an
+// expression of the same cast type, or an integer literal whose C type is
+// already identical to the target.
+func collectSimpleCastEdits(text, masked string, spans []codeSpan, pointerBits int) []textEdit {
+	if pointerBits != 64 {
+		return nil
+	}
+	var edits []textEdit
+	for _, span := range spans {
+		for i := span.start; i < span.end; i++ {
+			if masked[i] != '(' {
+				continue
+			}
+			close := matchingParen(masked, i)
+			if close <= i || close >= span.end {
+				continue
+			}
+			token := strings.TrimSpace(masked[i+1 : close])
+			if !cCastTypeToken(token) {
+				continue
+			}
+			target := compactCType(token)
+			pos := cSkipSpaces(masked, close+1, span.end)
+			if pos >= span.end {
+				continue
+			}
+			// Duplicate cast: (T)(T)(x) or (T)((T)(x)).
+			if masked[pos] == '(' {
+				operandClose := matchingParen(masked, pos)
+				if operandClose > pos && operandClose < span.end {
+					inner := cSkipSpaces(masked, pos+1, operandClose)
+					if inner < operandClose && masked[inner] == '(' {
+						innerClose := matchingParen(masked, inner)
+						if innerClose > inner && innerClose < operandClose &&
+							compactCType(masked[inner+1:innerClose]) == target {
+							after := cSkipSpaces(masked, innerClose+1, operandClose)
+							if after < operandClose {
+								covered := false
+								if masked[after] == '(' {
+									opOperandClose := matchingParen(masked, after)
+									if opOperandClose == operandClose-1 {
+										covered = true
+									}
+								} else {
+									// Identifier/literal operand filling the group.
+									j := after
+									for j < operandClose {
+										ch := masked[j]
+										if ch == '_' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' {
+											j++
+											continue
+										}
+										break
+									}
+									if cSkipSpaces(masked, j, operandClose) == operandClose {
+										covered = true
+									}
+								}
+								if covered {
+									edits = append(edits, textEdit{start: i, end: close + 1})
+									continue
+								}
+							}
+						}
+					}
+				}
+			}
+			// Direct duplicate: (T)(T)(x) where the operand itself opens a cast.
+			if masked[pos] == '(' {
+				innerClose := matchingParen(masked, pos)
+				if innerClose > pos && innerClose < span.end && compactCType(masked[pos+1:innerClose]) == target {
+					edits = append(edits, textEdit{start: i, end: close + 1})
+					continue
+				}
+			}
+			// Integer literal with the same C type as the cast target.
+			litStart, litEnd := -1, -1
+			if masked[pos] == '(' {
+				litClose := matchingParen(masked, pos)
+				if litClose > pos && litClose < span.end {
+					litStart = cSkipSpaces(masked, pos+1, litClose)
+					litEnd = litClose - 1
+					for litEnd >= litStart && (masked[litEnd] == ' ' || masked[litEnd] == '\t') {
+						litEnd--
+					}
+					litEnd++
+					if cCastLiteralRemoveable(target, []int{litStart, litEnd}, masked) {
+						edits = append(edits, textEdit{start: i, end: close + 1})
+						continue
+					}
+				}
+			} else if masked[pos] >= '0' && masked[pos] <= '9' {
+				j := pos
+				for j < span.end && (masked[j] == 'x' || masked[j] == 'X' || masked[j] == 'u' || masked[j] == 'U' || masked[j] == 'l' || masked[j] == 'L' || masked[j] >= '0' && masked[j] <= '9' || masked[j] >= 'a' && masked[j] <= 'f' || masked[j] >= 'A' && masked[j] <= 'F') {
+					j++
+				}
+				if cCastLiteralRemoveable(target, []int{pos, j}, masked) {
+					edits = append(edits, textEdit{start: i, end: close + 1})
+					continue
+				}
+			}
+		}
+	}
+	return edits
+}
+
+// collectDeclCastEdits erases casts whose target equals the operand's declared
+// type and removes an intermediate 64-bit bridge around an operand already
+// known to be 64-bit or integer. It only rewrites identifiers inside rendered
+// function bodies on a 64-bit target.
+func collectDeclCastEdits(text, masked string, spans []codeSpan, pointerBits int) []textEdit {
+	if pointerBits != 64 {
+		return nil
+	}
+	var edits []textEdit
+	// Locate rendered function definitions and their balanced bodies.
+	for _, loc := range regexp.MustCompile(`(?m)^static [^{};\n]*\([^{};\n]*\)\s*\{`).FindAllStringIndex(masked, -1) {
+		lineStart := loc[0]
+		braceOpen := loc[1] - 1
+		braceClose := matchingBrace(masked, braceOpen)
+		if braceClose < 0 {
+			continue
+		}
+		decls := buildCFunctionDecls(masked, braceOpen+1, braceClose, masked[lineStart:braceOpen])
+		if len(decls) == 0 {
+			continue
+		}
+		processBody := func(start, end int) {
+			for i := start; i < end; i++ {
+				if masked[i] != '(' {
+					continue
+				}
+				close := matchingParen(masked, i)
+				if close <= i || close >= end {
+					continue
+				}
+				token := strings.TrimSpace(masked[i+1 : close])
+				if !cCastTypeToken(token) {
+					continue
+				}
+				target := compactCType(token)
+				pos := close + 1
+				for pos < end && (masked[pos] == ' ' || masked[pos] == '\t' || masked[pos] == '\n' || masked[pos] == '\r') {
+					pos++
+				}
+				if pos >= end {
+					continue
+				}
+				// Drop this cast when its operand is an identifier of the same
+				// declared type, with optional grouping parentheses.
+				operand := pos
+				parenClose := -1
+				if masked[operand] == '(' {
+					parenClose = matchingParen(masked, operand)
+					if parenClose > operand && parenClose < end {
+						inner := strings.TrimSpace(masked[operand+1 : parenClose])
+						if identCName(inner) != "" {
+							if decls[inner] == target {
+								edits = append(edits, textEdit{start: i, end: close + 1})
+								continue
+							}
+						}
+					}
+				} else {
+					rest := masked[operand:min(end, operand+128)]
+					identLen := 0
+					for identLen < len(rest) {
+						ch := rest[identLen]
+						if ch == '_' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || identLen > 0 && ch >= '0' && ch <= '9' {
+							identLen++
+							continue
+						}
+						break
+					}
+					ident := rest[:identLen]
+					if decls[ident] == target {
+						edits = append(edits, textEdit{start: i, end: close + 1})
+						continue
+					}
+				}
+				// Chain: (outer)(bridge)(operand), possibly with grouping parens.
+				if masked[pos] != '(' {
+					continue
+				}
+				innerClose := matchingParen(masked, pos)
+				if innerClose <= pos || innerClose >= end {
+					continue
+				}
+				innerToken := strings.TrimSpace(masked[pos+1 : innerClose])
+				if !cCastTypeToken(innerToken) {
+					continue
+				}
+				innerTarget := compactCType(innerToken)
+				if innerTarget == target {
+					edits = append(edits, textEdit{start: i, end: close + 1})
+					continue
+				}
+				if !wide64CType(innerTarget) {
+					continue
+				}
+				next := innerClose + 1
+				for next < end && (masked[next] == ' ' || masked[next] == '\t' || masked[next] == '\n' || masked[next] == '\r') {
+					next++
+				}
+				if next >= end {
+					continue
+				}
+				// An integer target keeps the explicit outer cast, so dropping
+				// an inner 64-bit cast cannot hide an implicit pointer/integer
+				// conversion. Low bits of the result are the same on a 64-bit
+				// target for every integer or pointer operand.
+				if integerCastTarget(target) {
+					edits = append(edits, textEdit{start: pos, end: innerClose + 1})
+					continue
+				}
+				// A pointer cast around a zero or 64-bit-suffixed literal keeps its
+				// meaning when the uintptr_t bridge is dropped.
+				if strings.Contains(target, "*") {
+					litStart, litEnd := next, next
+					if masked[next] == '(' {
+						litClose := matchingParen(masked, next)
+						if litClose > next && litClose < end {
+							litStart = cSkipSpaces(masked, next+1, litClose)
+							litEnd = litClose - 1
+							for litEnd >= litStart && (masked[litEnd] == ' ' || masked[litEnd] == '\t') {
+								litEnd--
+							}
+							litEnd++
+						}
+					} else {
+						j := next
+						for j < end && (masked[j] == 'x' || masked[j] == 'X' || masked[j] == 'u' || masked[j] == 'U' || masked[j] == 'l' || masked[j] == 'L' || masked[j] >= '0' && masked[j] <= '9' || masked[j] >= 'a' && masked[j] <= 'f' || masked[j] >= 'A' && masked[j] <= 'F') {
+							j++
+						}
+						litEnd = j
+					}
+					if litEnd > litStart {
+						literal := strings.TrimSpace(masked[litStart:litEnd])
+						if m := cIntLiteralPattern.FindStringSubmatch(literal); m != nil {
+							if cLiteralIsZero(m[1]) || cLiteralWide64Suffix(m[2]) {
+								edits = append(edits, textEdit{start: pos, end: innerClose + 1})
+								continue
+							}
+						}
+					}
+				}
+				// Peel one level of grouping parentheses around a simple name.
+				groupClose := -1
+				if next < end && masked[next] == '(' {
+					groupClose = matchingParen(masked, next)
+					if groupClose > next && groupClose < end {
+						inner := strings.TrimSpace(masked[next+1 : groupClose])
+						if identCName(inner) == "" {
+							continue
+						}
+						next++
+					}
+				}
+				rest := masked[next:min(end, next+128)]
+				identLen := 0
+				for identLen < len(rest) {
+					ch := rest[identLen]
+					if ch == '_' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || identLen > 0 && ch >= '0' && ch <= '9' {
+						identLen++
+						continue
+					}
+					break
+				}
+				if identLen == 0 {
+					continue
+				}
+				ident := rest[:identLen]
+				declType := decls[ident]
+				if declType == "" || !scalarCType(declType) {
+					continue
+				}
+				// Removing the bridge is safe when the operand's declared type
+				// is wide enough for the outer pointer or integer conversion.
+				outerWide := wide64CType(target)
+				operandPtr := strings.Contains(declType, "*")
+				if operandPtr {
+					if outerWide || strings.Contains(target, "*") {
+						edits = append(edits, textEdit{start: pos, end: innerClose + 1})
+					}
+				} else if !strings.Contains(target, "*") {
+					edits = append(edits, textEdit{start: pos, end: innerClose + 1})
+				} else if wide64CType(declType) {
+					edits = append(edits, textEdit{start: pos, end: innerClose + 1})
+				}
+			}
+		}
+		processBody(braceOpen+1, braceClose)
+	}
+	return edits
+}
+
+func matchingBrace(text string, open int) int {
+	if open < 0 || open >= len(text) || text[open] != '{' {
+		return -1
+	}
+	depth := 0
+	for i := open; i < len(text); i++ {
+		switch text[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func identCName(text string) string {
+	if text == "" {
+		return ""
+	}
+	for i := 0; i < len(text); i++ {
+		ch := text[i]
+		if ch == '_' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || i > 0 && ch >= '0' && ch <= '9' {
+			continue
+		}
+		return ""
+	}
+	first := text[0]
+	if !(first == '_' || first >= 'a' && first <= 'z' || first >= 'A' && first <= 'Z') {
+		return ""
+	}
+	return text
 }

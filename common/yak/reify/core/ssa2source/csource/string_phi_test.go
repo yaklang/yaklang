@@ -29,8 +29,7 @@ block b4 @ 0x1030
 		return body
 	}
 	if text := render(addr + 1); !strings.Contains(text, "char *v") ||
-		!(strings.Contains(text, `? "hello" : "ello"`) ||
-			(strings.Contains(text, `"hello"`) && strings.Contains(text, `"ello"`))) {
+		!strings.Contains(text, `? "hello" : "ello"`) {
 		t.Fatalf("expected two strings to stay pointers:\n%s", text)
 	}
 	if text := render(7); strings.Contains(text, "char *v") {

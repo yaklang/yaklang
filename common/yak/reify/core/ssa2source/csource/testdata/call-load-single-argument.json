@@ -35,7 +35,7 @@
       "    void *v5;",
       "",
       "    v5 = (void *)(produce());",
-      "    consume(((uint32_t)((*((uint32_t *)(uintptr_t)((uintptr_t)(v5)))))));",
+      "    consume(((uint32_t)((*((uint32_t *)(uintptr_t)(v5))))));",
       "    return;",
       "}"
     ]

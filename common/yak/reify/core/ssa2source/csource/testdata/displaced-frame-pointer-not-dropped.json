@@ -49,7 +49,7 @@
       "    uint64_t v4 = 0;",
       "",
       "    (*(uint64_t *)((frame - 0x8))) = v4;",
-      "    fill_out(((void *)(uintptr_t)(frame - 0x18)));",
+      "    fill_out((frame - 0x18));",
       "    return (*((uint64_t *)((frame - 0x18))));",
       "}"
     ]

@@ -230,26 +230,26 @@ func readJumpEntries(artifact *core.Artifact, table JumpTable, limit int) ([]uin
 	if relBase == 0 {
 		relBase = table.Base
 	}
-	var relocByAddr map[uint64][]core.Relocation
-	if artifact.Image != nil && len(artifact.Image.Relocations) > 0 {
-		tableEnd := table.Base + uint64(limit*table.EntrySize)
-		for _, r := range artifact.Image.RelocationsInRange(table.Base, tableEnd) {
-			if r.Value != 0 || r.HasValue {
-				if relocByAddr == nil {
-					relocByAddr = make(map[uint64][]core.Relocation, 16)
-				}
-				relocByAddr[r.Address] = append(relocByAddr[r.Address], r)
-			}
-		}
+	var image *core.Image
+	if artifact != nil {
+		image = artifact.Image
 	}
 	entries := make([]uint64, 0, min(limit, 1024))
 	for position := 0; position < limit; position++ {
 		address := table.Base + uint64(position*table.EntrySize)
-		if rels := relocByAddr[address]; len(rels) > 0 {
-			if relTarget, ok := resolveJumpEntryRelocs(rels, address, relBase, table); ok {
-				if _, err := artifact.ExecutableRegionAt(relTarget, 1); err == nil {
-					entries = append(entries, relTarget)
-					continue
+		if image != nil && len(image.Relocations) > 0 {
+			var rels []core.Relocation
+			for _, r := range image.RelocationsInRange(address, address+1) {
+				if r.Value != 0 || r.HasValue {
+					rels = append(rels, r)
+				}
+			}
+			if len(rels) > 0 {
+				if relTarget, ok := resolveJumpEntryRelocs(rels, address, relBase, table); ok {
+					if _, err := artifact.ExecutableRegionAt(relTarget, 1); err == nil {
+						entries = append(entries, relTarget)
+						continue
+					}
 				}
 			}
 		}

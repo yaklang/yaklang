@@ -34,6 +34,7 @@
       "",
       "/* ABI sysv64: args rdi(u64), rsi(u64); return rax(u8) */",
       "static uint8_t reify_probe(uint64_t p0, uint64_t p1) {",
+      "",
       "    return ((uint64_t)((((p0 + p1) & 0xffULL) < (p0 & 0xffULL))) | (uint64_t)((((p0 + p1) & 0xffULL) == 0)));",
       "}"
     ]

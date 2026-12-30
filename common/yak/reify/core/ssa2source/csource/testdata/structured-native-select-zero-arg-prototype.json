@@ -41,7 +41,8 @@
       "",
       "/* ABI sysv64: args none; return rax(u64) */",
       "static uint64_t reify_zero_arg_sel(void) {",
-      "    return ((0x1ULL) ? ((uint64_t)(0xaULL)) : ((uint64_t)(0x14ULL)));",
+      "",
+      "    return ((0x1ULL) ? ((0xaULL)) : ((0x14ULL)));",
       "}"
     ]
   }

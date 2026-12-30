@@ -39,6 +39,7 @@
       "",
       "/* ABI sysv64: args rdi(u64); return rax(u64) */",
       "static uint64_t reify_probe(uint64_t p0) {",
+      "",
       "    if (p0) return 0xbULL;",
       "    return 0x16ULL;",
       "}"

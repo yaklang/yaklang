@@ -34,8 +34,9 @@
       "",
       "/* ABI sysv64: args rdi(ptr), rsi(ptr); return rax(ptr) */",
       "static void * reify_probe(void *p0, void *p1) {",
+      "",
       "    memcpy((p0 + 0x1), (void *[]){ p1 }, sizeof p1);",
-      "    return (void *)(uintptr_t)(p1);",
+      "    return p1;",
       "}"
     ]
   }

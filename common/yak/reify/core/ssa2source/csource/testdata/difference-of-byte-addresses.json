@@ -32,6 +32,7 @@
       "",
       "/* ABI sysv64: args rdi(ptr), rsi(ptr); return rax(u64) */",
       "static uint64_t reify_probe(void *p0, void *p1) {",
+      "",
       "    return (p0 - p1);",
       "}"
     ]

@@ -52,6 +52,7 @@
       "",
       "/* ABI sysv64: args rdi(ptr), rsi(u64), rdx(u64), rcx(u64); return rax(u64) */",
       "static uint64_t reify_probe(void *p0, uint64_t p1, uint64_t p2, uint64_t p3) {",
+      "",
       "    while (1) {",
       "        if (!(p1)) {",
       "            (*(uint64_t *)(p0)) = p1;",

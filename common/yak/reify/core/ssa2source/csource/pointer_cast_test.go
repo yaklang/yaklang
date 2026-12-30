@@ -109,7 +109,7 @@ block b4 @ 0x1030
 	em.assignCNames()
 	em.function(fn)
 	code := em.out.String()
-	if !strings.Contains(code, "(uint64_t)(uintptr_t)(((struct Node *)(") {
+	if !strings.Contains(code, "(uint64_t)(uintptr_t)(head->next)") {
 		t.Fatalf("expected (uintptr_t) bridge for struct pointer load into uint64_t:\n%s", code)
 	}
 	if strings.Contains(code, "(uint64_t)(head->next)") {
