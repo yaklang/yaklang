@@ -162,25 +162,23 @@ func readablePureDiscardedExpr(expr string) bool {
 				return false
 			}
 		case '=':
-			if paren == 0 && bracket == 0 {
-				prev := byte(0)
-				if i > 0 {
-					prev = expr[i-1]
-				}
-				next := byte(0)
-				if i+1 < len(expr) {
-					next = expr[i+1]
-				}
-				if next == '=' {
-					i++
-					continue
-				}
-				if prev != '=' && prev != '!' && prev != '<' && prev != '>' {
-					return false
-				}
+			prev := byte(0)
+			if i > 0 {
+				prev = expr[i-1]
+			}
+			next := byte(0)
+			if i+1 < len(expr) {
+				next = expr[i+1]
+			}
+			if next == '=' {
+				i++
+				continue
+			}
+			if prev != '=' && prev != '!' && prev != '<' && prev != '>' {
+				return false
 			}
 		case '+', '-':
-			if paren == 0 && bracket == 0 && i+1 < len(expr) && expr[i+1] == c {
+			if i+1 < len(expr) && expr[i+1] == c {
 				return false
 			}
 		}

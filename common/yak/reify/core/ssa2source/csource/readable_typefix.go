@@ -1760,7 +1760,18 @@ func readableUnaryDerefBefore(masked string, pos, floor int) bool {
 		return true
 	}
 	c := masked[before]
-	return !(isIdentByte(c) || c == ')' || c == ']')
+	if isIdentByte(c) {
+		start := before
+		for start > floor && isIdentByte(masked[start-1]) {
+			start--
+		}
+		switch masked[start : before+1] {
+		case "return", "sizeof", "case", "else", "do", "goto":
+			return true
+		}
+		return false
+	}
+	return c != ')' && c != ']'
 }
 
 func readableInSubscript(masked string, pos int) bool {
@@ -3031,6 +3042,15 @@ func readableFloatOperandLeft(e *ssaEmitter, text, masked string, scope rendered
 			start = prev
 			for start > floor && isIdentByte(masked[start-1]) {
 				start--
+			}
+			word := masked[start : prev+1]
+			switch word {
+			case "return", "if", "while", "for", "switch", "sizeof", "case", "else":
+				start = open
+				if bits := readableFloatOperandText(e, text, []renderedDeclScope{scope}, returns, start, text[start:end]); bits > 0 {
+					return start, end, bits
+				}
+				return 0, 0, 0
 			}
 			if bits := readableFloatOperandText(e, text, []renderedDeclScope{scope}, returns, start, text[start:end]); bits > 0 {
 				return start, end, bits

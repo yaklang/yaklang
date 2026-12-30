@@ -1,16 +1,16 @@
 [
   {
     "name": "abi_pointer_integer_helpers",
-    "collector": "abi",
-    "rounds": 8,
+    "collector": "abiparen",
+    "rounds": 1,
     "input": "static void f(void *p0, uint64_t x, struct recovered_0x8 *s0) {\n    uint8_t *frame = 0;\n    uint64_t a = (uint64_t)(p0);\n    uint32_t b = (uint32_t)(p0);\n    void *c = (void *)(x);\n    uint32_t d = (uint32_t)((void *)(x));\n    uintptr_t e = (uintptr_t)(x);\n    uint64_t g = (uint64_t)(s0->field_0x0_ptr);\n    uint64_t h = (uint64_t)(s0->field_0x8_u32);\n    uint64_t m = (uint64_t)(frame[-4]);\n    uint64_t n = (uint64_t)(s0[1]);\n}\n",
     "want": [
-      "uint64_t a = reify_ptr_to_u64((p0));",
-      "uint32_t b = reify_ptr_to_u32((p0));",
-      "void *c = reify_u64_to_ptr((x));",
-      "uint32_t d = reify_ptr_to_u32((reify_u64_to_ptr((x))));",
-      "uintptr_t e = reify_u64_to_uptr((x));",
-      "uint64_t g = reify_ptr_to_u64((s0->field_0x0_ptr));",
+      "uint64_t a = (uintptr_t)p0;",
+      "uint32_t b = reify_ptr_to_u32(p0);",
+      "void *c = (void *)x;",
+      "uint32_t d = reify_ptr_to_u32((void *)x);",
+      "uintptr_t e = (uintptr_t)x;",
+      "uint64_t g = (uintptr_t)s0->field_0x0_ptr;",
       "uint64_t h = (uint64_t)(s0->field_0x8_u32);",
       "uint64_t m = (uint64_t)(frame[-4]);"
     ],
@@ -19,6 +19,9 @@
       "(uint32_t)(p0)",
       "(void *)(x)",
       "(uintptr_t)(x)",
+      "reify_ptr_to_u64",
+      "reify_u64_to_ptr",
+      "reify_u64_to_uptr",
       "reify_ptr_to_u64(s0->field_0x8_u32)",
       "reify_ptr_to_u64(frame[-4])"
     ]
@@ -69,8 +72,8 @@
     "collector": "native",
     "input": "void f(void *p, void *q, uint64_t v) {\n    x = __reify_load_u32(__reify_ptr(p));\n    __reify_store_u64(__reify_byte_ptr(q), v);\n}\n",
     "want": [
-      "*(const uint32_t *)(((void *)(p)))",
-      "*(uint64_t *)(((uint8_t *)(q)))"
+      "x = (*(const __reify_u32 *)(((void *)(p))));",
+      "*(uint64_t *)((uint8_t *)(q)) = ((uint64_t)(v));"
     ],
     "forbidden": [
       "__reify_load_u32(",
@@ -189,16 +192,66 @@
     ]
   },
   {
-    "name": "pack_lines_statement_and_close",
-    "collector": "pack",
+    "name": "dead_value_preserves_parenthesized_stores",
+    "collector": "deadvalue",
+    "rounds": 1,
+    "input": "static void f(struct S *v1, __reify_v128_t v2, uint8_t *buf, int x, int y) {\n    ((*((uint8_t *)(v1))) = 0xaU);\n    ((*(__reify_v128_t *)(frame - 0x20)) = v2);\n    ((*(uint32_t *)(buf + 64)) = (*(const uint32_t *)(buf + 64)) + 1);\n    (x = y + 1);\n    (i++);\n    (v1->unused);\n}\n",
+    "want": [
+      "((*((uint8_t *)(v1))) = 0xaU);",
+      "((*(__reify_v128_t *)(frame - 0x20)) = v2);",
+      "((*(uint32_t *)(buf + 64)) = (*(const uint32_t *)(buf + 64)) + 1);",
+      "(x = y + 1);",
+      "(i++);"
+    ],
+    "forbidden": [
+      "(v1->unused);"
+    ]
+  },
+  {
+    "name": "native_macro_standalone_store_no_outer_parens",
+    "collector": "native",
+    "rounds": 1,
+    "input": "void f(uint8_t *v1, uint32_t *buf, uint64_t v2, struct V v3) {\n    __reify_store_u8(v1, 0xaU);\n    __reify_store_u32(buf + 64, v2);\n    __reify_v128_store(frame - 0x20, v3);\n}\n",
+    "want": [
+      "*(uint8_t *)v1 = 0xaU;",
+      "*(uint32_t *)(buf + 64) =",
+      "*(__reify_v128_t *)(frame - 0x20) ="
+    ],
+    "forbidden": [
+      "__reify_store_u8(",
+      "__reify_store_u32(",
+      "__reify_v128_store(",
+      "((*("
+    ]
+  },
+  {
+    "name": "abi_and_parens_clean_pointer_compare",
+    "collector": "abiparen",
+    "rounds": 1,
+    "input": "static void f(void *p0, void *p1, void *p2) {\n    if (((p1)) != 0) {\n        exit((((p0))));\n    }\n    int c = (uint64_t)(p1) < (uint64_t)(p2);\n}\n",
+    "want": [
+      "if (p1 != 0) {",
+      "exit(p0);",
+      "(uintptr_t)p1 < (uintptr_t)p2"
+    ],
+    "forbidden": [
+      "reify_u64_to_uptr",
+      "reify_ptr_to_u64",
+      "(((p0)))",
+      "((p1))"
+    ]
+  },
+  {
+    "name": "linewrap_no_multi_stmt_packing_or_brace_cram",
+    "collector": "linewrap",
     "rounds": 1,
     "input": "static void f(void) {\n    a = 1;\n    b = 2;\n    return;\n}\n",
     "want": [
-      "    a = 1; b = 2; return; }"
+      "    a = 1;\n    b = 2;\n    return;\n}"
     ],
     "forbidden": [
-      "    b = 2;",
-      "    return;"
+      "a = 1; b = 2;",
+      "return; }"
     ]
   }
 ]

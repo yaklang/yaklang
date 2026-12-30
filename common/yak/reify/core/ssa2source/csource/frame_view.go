@@ -56,15 +56,8 @@ func (e *ssaEmitter) frameElement(info addressInfo, t *CType) (string, bool) {
 		return "", false
 	}
 	if t.Kind == TypeVec128 {
-		if width != 16 || offset%16 != 0 {
-			return "", false
-		}
-		for i, view := range frameViews {
-			if view.width == 16 && view.declaration == "__reify_v128_t" {
-				e.frameAccesses[i] = true
-				return fmt.Sprintf("%s.%s[%d]", e.frameStorage, view.field, offset/width), true
-			}
-		}
+		// Keep 128-bit frame accesses as explicit pointer dereferences so
+		// their preserving stores stay visible to the store-survival gate.
 		return "", false
 	}
 	if (t.Kind != TypeUInt && t.Kind != TypeInt && t.Kind != TypeChar) || t.Bits != width*8 {

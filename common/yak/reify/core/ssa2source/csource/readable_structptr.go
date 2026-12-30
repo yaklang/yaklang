@@ -48,8 +48,17 @@ func collectReadableStructPointerCastEdits(e *ssaEmitter, text string) []textEdi
 		if q >= len(masked) {
 			continue
 		}
-		end, ok := parseMaskedAddress(masked, q)
-		if !ok || end <= q {
+		end := 0
+		if masked[q] == '(' {
+			var ok bool
+			end, ok = parseMaskedAddress(masked, q)
+			if !ok {
+				continue
+			}
+		} else {
+			end, _ = parseReadableCastOperand(masked, q)
+		}
+		if end <= q {
 			continue
 		}
 		operand := stripOuterTextParens(strings.TrimSpace(text[q:end]))

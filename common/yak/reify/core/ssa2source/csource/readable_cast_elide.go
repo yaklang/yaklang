@@ -1366,3 +1366,413 @@ func readablePrefixUnaryContext(s string, i int) bool {
 	}
 	return false
 }
+
+// collectReadableParenCleanupEdits strips redundant parenthesis layers around
+// simple values, call arguments, conditions, return expressions, and cast
+// operands. Only parenthesis characters are removed, so expression values and
+// evaluation order are unchanged.
+func collectReadableParenCleanupEdits(e *ssaEmitter, text string) []textEdit {
+	masked := cleanupCodeMasked(text, e)
+	if len(masked) != len(text) {
+		return nil
+	}
+	preproc := readableParenPreprocMask(masked)
+	protect := make([]bool, len(text))
+	for i := 0; i < len(masked); i++ {
+		if masked[i] != '(' || preproc[i] {
+			continue
+		}
+		close := matchingParenMasked(masked, i)
+		if close <= i || close >= len(masked) {
+			continue
+		}
+		// Keep parentheses around string/character literals: masked text is
+		// all spaces inside, and downstream passes identify literals by the
+		// enclosing group.
+		if strings.TrimSpace(masked[i+1:close]) == "" && strings.TrimSpace(text[i+1:close]) != "" {
+			protect[i] = true
+			protect[close] = true
+		}
+	}
+	marked := make([]bool, len(text))
+	mark := func(pos int) {
+		if pos >= 0 && pos < len(marked) && !preproc[pos] && !protect[pos] && (masked[pos] == '(' || masked[pos] == ')') {
+			marked[pos] = true
+		}
+	}
+	// Collapse repeated enclosing groups: ((expr)) -> (expr).
+	for i := 0; i < len(masked); i++ {
+		if masked[i] != '(' || preproc[i] {
+			continue
+		}
+		close := matchingParenMasked(masked, i)
+		if close <= i {
+			continue
+		}
+		if readableParenIsCallOrControl(masked, i) {
+			continue
+		}
+		j := readableParenSkipSpace(masked, i+1)
+		if j >= close || masked[j] != '(' {
+			continue
+		}
+		innerClose := matchingParenMasked(masked, j)
+		if innerClose <= j {
+			continue
+		}
+		if readableParenSkipSpace(masked, innerClose+1) == close {
+			mark(i)
+			mark(close)
+		}
+	}
+	// Scan keywords and calls.
+	for i := 0; i < len(masked); i++ {
+		if masked[i] != '(' || preproc[i] {
+			continue
+		}
+		close := matchingParenMasked(masked, i)
+		if close <= i {
+			continue
+		}
+		prev := i - 1
+		for prev >= 0 && (masked[prev] == ' ' || masked[prev] == '\t' || masked[prev] == '\n' || masked[prev] == '\r') {
+			prev--
+		}
+		word := ""
+		if prev >= 0 && isIdentByte(masked[prev]) {
+			start := prev
+			for start > 0 && isIdentByte(masked[start-1]) {
+				start--
+			}
+			word = masked[start : prev+1]
+		}
+		if word == "if" || word == "while" || word == "switch" {
+			readableParenCleanCondition(masked, preproc, i+1, close, mark, text)
+			continue
+		}
+		if word == "for" || word == "return" || word == "sizeof" || word == "_Alignof" ||
+			word == "alignof" || word == "typeof" || word == "__typeof__" ||
+			word == "__builtin_offsetof" || word == "defined" ||
+			word == "__attribute__" || word == "__attribute" ||
+			word == "__declspec" || word == "_Alignas" || word == "alignas" {
+			continue
+		}
+		// Call argument list (including calls through a function pointer).
+		if word != "" || (prev >= 0 && (masked[prev] == ')' || masked[prev] == ']')) {
+			readableParenCleanCallArgs(masked, preproc, i+1, close, mark)
+		}
+	}
+	// Return expressions wrapped as a whole.
+	for i := 0; i+6 <= len(masked); i++ {
+		if !cleanupKeywordAt(masked, i, "return") {
+			continue
+		}
+		start := readableParenSkipSpace(masked, i+6)
+		if start >= len(masked) || masked[start] != '(' || preproc[start] {
+			continue
+		}
+		close := matchingParenMasked(masked, start)
+		if close <= start {
+			continue
+		}
+		after := readableParenSkipSpace(masked, close+1)
+		if after >= len(masked) || masked[after] != ';' {
+			continue
+		}
+		readableParenMarkWholeLayers(masked, preproc, start, close+1, mark)
+	}
+	// Cast operands: (T)(simple) -> (T)simple.
+	for i := 0; i < len(masked); i++ {
+		if masked[i] != '(' || preproc[i] {
+			continue
+		}
+		if i > 0 && isIdentByte(masked[i-1]) {
+			continue
+		}
+		close := simpleCastClose(masked, i, len(masked))
+		if close <= i {
+			continue
+		}
+		content := strings.TrimSpace(masked[i+1 : close])
+		if !readableParenLooksLikeCastType(content) {
+			continue
+		}
+		q := readableParenSkipSpace(masked, close+1)
+		if q >= len(masked) || masked[q] != '(' || preproc[q] {
+			continue
+		}
+		qclose := matchingParenMasked(masked, q)
+		if qclose <= q {
+			continue
+		}
+		inner := strings.TrimSpace(text[q+1 : qclose])
+		if !readableBareSimpleExpr(inner) || readableParenLooksLikeCastType(inner) {
+			continue
+		}
+		next := readableParenSkipSpace(masked, qclose+1)
+		if next < len(masked) && masked[next] == '(' {
+			continue
+		}
+		mark(q)
+		mark(qclose)
+	}
+	var edits []textEdit
+	for i, ok := range marked {
+		if ok {
+			edits = append(edits, textEdit{start: i, end: i + 1, text: ""})
+		}
+	}
+	return edits
+}
+
+func readableParenIsCallOrControl(masked string, i int) bool {
+	prev := i - 1
+	for prev >= 0 && (masked[prev] == ' ' || masked[prev] == '\t' || masked[prev] == '\n' || masked[prev] == '\r') {
+		prev--
+	}
+	if prev < 0 {
+		return false
+	}
+	if masked[prev] == ')' || masked[prev] == ']' {
+		return true
+	}
+	if !isIdentByte(masked[prev]) {
+		return false
+	}
+	start := prev
+	for start > 0 && isIdentByte(masked[start-1]) {
+		start--
+	}
+	word := masked[start : prev+1]
+	switch word {
+	case "if", "while", "for", "switch", "sizeof", "_Alignof", "alignof",
+		"typeof", "__typeof__", "__builtin_offsetof", "defined":
+		return true
+	case "return":
+		return false
+	}
+	return true
+}
+
+func readableParenPreprocMask(masked string) []bool {
+	skip := make([]bool, len(masked))
+	lineStart := 0
+	for lineStart < len(masked) {
+		lineEnd := len(masked)
+		if nl := strings.IndexByte(masked[lineStart:], '\n'); nl >= 0 {
+			lineEnd = lineStart + nl
+		}
+		p := lineStart
+		for p < lineEnd && (masked[p] == ' ' || masked[p] == '\t') {
+			p++
+		}
+		if p < lineEnd && masked[p] == '#' {
+			for k := lineStart; k < lineEnd; k++ {
+				skip[k] = true
+			}
+		}
+		lineStart = lineEnd + 1
+	}
+	return skip
+}
+
+func readableParenSkipSpace(masked string, pos int) int {
+	for pos < len(masked) && (masked[pos] == ' ' || masked[pos] == '\t' || masked[pos] == '\n' || masked[pos] == '\r') {
+		pos++
+	}
+	return pos
+}
+
+func readableParenTrimRange(masked string, start, end int) (int, int) {
+	for start < end && (masked[start] == ' ' || masked[start] == '\t' || masked[start] == '\n' || masked[start] == '\r') {
+		start++
+	}
+	for end > start && (masked[end-1] == ' ' || masked[end-1] == '\t' || masked[end-1] == '\n' || masked[end-1] == '\r') {
+		end--
+	}
+	return start, end
+}
+
+func readableParenUnwrapSafe(inner string) bool {
+	s := strings.TrimSpace(inner)
+	if s == "" {
+		return false
+	}
+	paren, bracket, brace := 0, 0, 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			paren++
+		case ')':
+			if paren > 0 {
+				paren--
+			}
+		case '[':
+			bracket++
+		case ']':
+			if bracket > 0 {
+				bracket--
+			}
+		case '{':
+			brace++
+		case '}':
+			if brace > 0 {
+				brace--
+			}
+		case ',', ';':
+			if paren == 0 && bracket == 0 && brace == 0 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func readableBareSimpleExpr(s string) bool {
+	v := strings.TrimSpace(s)
+	if v == "" {
+		return false
+	}
+	if _, ok := readableIntegerLiteralToken(v); ok {
+		return true
+	}
+	if strings.HasPrefix(v, "\"") {
+		return true
+	}
+	if (strings.HasPrefix(v, "-") || strings.HasPrefix(v, "+")) && len(v) > 1 {
+		return readableBareSimpleExpr(v[1:])
+	}
+	if !isIdentByte(v[0]) || (v[0] >= '0' && v[0] <= '9') {
+		return false
+	}
+	for i := 1; i < len(v); i++ {
+		if !isIdentByte(v[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func readableParenSimpleExpr(s string) bool {
+	v := strings.TrimSpace(s)
+	if v == "" {
+		return false
+	}
+	if readableNativeSimpleAddress(v) {
+		return true
+	}
+	if _, ok := readableIntegerLiteralToken(v); ok {
+		return true
+	}
+	if strings.HasPrefix(v, "\"") {
+		return true
+	}
+	if (strings.HasPrefix(v, "-") || strings.HasPrefix(v, "+")) && len(v) > 1 {
+		return readableParenSimpleExpr(v[1:])
+	}
+	return false
+}
+
+func readableParenLooksLikeCastType(content string) bool {
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return false
+	}
+	if _, ok := renderedCastScalarInfo(content); ok {
+		return true
+	}
+	info, rest, ok := consumeRenderedTypePrefix(content)
+	if !ok || strings.TrimSpace(rest) != "" {
+		return false
+	}
+	return info.pointer || info.integer || info.v128 || info.floatBits > 0
+}
+
+func readableParenMarkWholeLayers(masked string, preproc []bool, start, end int, mark func(int)) {
+	for {
+		start, end = readableParenTrimRange(masked, start, end)
+		if end-start < 2 || masked[start] != '(' || masked[end-1] != ')' {
+			return
+		}
+		close := matchingParenMasked(masked, start)
+		if close != end-1 || preproc[start] || preproc[close] {
+			return
+		}
+		if readableParenLooksLikeCastType(strings.TrimSpace(masked[start+1 : close])) {
+			return
+		}
+		if !readableParenUnwrapSafe(masked[start+1 : close]) {
+			return
+		}
+		mark(start)
+		mark(close)
+		start++
+		end--
+	}
+}
+
+func readableParenCleanCallArgs(masked string, preproc []bool, start, end int, mark func(int)) {
+	argStart := start
+	paren, bracket, brace := 0, 0, 0
+	for i := start; i <= end; i++ {
+		atEnd := i == end
+		if !atEnd {
+			switch masked[i] {
+			case '(':
+				paren++
+			case ')':
+				if paren > 0 {
+					paren--
+				}
+			case '[':
+				bracket++
+			case ']':
+				if bracket > 0 {
+					bracket--
+				}
+			case '{':
+				brace++
+			case '}':
+				if brace > 0 {
+					brace--
+				}
+			}
+		}
+		if atEnd || (masked[i] == ',' && paren == 0 && bracket == 0 && brace == 0) {
+			readableParenMarkWholeLayers(masked, preproc, argStart, i, mark)
+			argStart = i + 1
+		}
+	}
+}
+
+func readableParenCleanCondition(masked string, preproc []bool, start, end int, mark func(int), text string) {
+	for i := start; i < end; i++ {
+		if masked[i] != '(' || preproc[i] {
+			continue
+		}
+		close := matchingParenMasked(masked, i)
+		if close <= i || close >= end {
+			continue
+		}
+		prev := i - 1
+		for prev >= start && (masked[prev] == ' ' || masked[prev] == '\t' || masked[prev] == '\n' || masked[prev] == '\r') {
+			prev--
+		}
+		if prev >= start && isIdentByte(masked[prev]) {
+			continue
+		}
+		if readableParenIsCallOrControl(masked, i) {
+			continue
+		}
+		inner := strings.TrimSpace(text[i+1 : close])
+		if !readableBareSimpleExpr(inner) || readableParenLooksLikeCastType(inner) {
+			continue
+		}
+		next := readableParenSkipSpace(masked, close+1)
+		if next < end && masked[next] == '(' {
+			continue
+		}
+		mark(i)
+		mark(close)
+	}
+}

@@ -76,6 +76,8 @@ func collectReadableVoidCastElideEdits(e *ssaEmitter, text string) []textEdit {
 			_ = inner
 			repl = innerExpr
 			sourceInfo = innerInfo
+		} else if readableVoidBuiltinCallArgHasPointerShape(masked, expr, i, end) {
+			repl = expr
 		}
 		if repl == "" {
 			continue
@@ -133,9 +135,54 @@ func readableVoidRoundTripPointer(e *ssaEmitter, scopes []renderedDeclScope, ret
 	return innerExpr, info, true
 }
 
+func readableVoidBuiltinCallArgHasPointerShape(masked, expr string, castStart, operandEnd int) bool {
+	switch readableEnclosingCallName(masked, castStart) {
+	case "memcpy", "memmove", "memset", "memcmp", "memchr", "bzero", "bcopy", "free", "realloc":
+	default:
+		return false
+	}
+	s := strings.TrimSpace(expr)
+	for len(s) >= 2 && s[0] == '(' && matchingParen(s, 0) == len(s)-1 {
+		inner := strings.TrimSpace(s[1 : len(s)-1])
+		if inner == "" || inner == s {
+			break
+		}
+		s = inner
+	}
+	if s == "" {
+		return false
+	}
+	if strings.HasPrefix(s, "&") && !strings.HasPrefix(s, "&&") {
+		return true
+	}
+	if strings.HasPrefix(s, "\"") {
+		return true
+	}
+	if strings.HasPrefix(s, "__reify_data_") || strings.HasPrefix(s, "__reify_ptr") || strings.HasPrefix(s, "__reify_char_ptr") || strings.HasPrefix(s, "__reify_byte_ptr") {
+		return true
+	}
+	if strings.HasPrefix(s, "frame") && (len(s) == len("frame") || !isIdentByte(s[len("frame")])) {
+		return true
+	}
+	if strings.HasPrefix(s, "(") {
+		if close := simpleCastClose(s, 0, len(s)); close > 0 {
+			if info, rest, ok := consumeRenderedTypePrefix(strings.TrimSpace(s[1:close])); ok && strings.TrimSpace(rest) == "" && info.pointer {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func readableVoidCastContextAllowed(e *ssaEmitter, scopes []renderedDeclScope, returns map[string]renderedDeclInfo, masked, text string, castStart, operandEnd int, sourceInfo renderedDeclInfo) bool {
 	if sourceInfo.voidPointer || (sourceInfo.typeTag == "void" && sourceInfo.pointerDepth <= 1) {
 		return true
+	}
+	if name := readableEnclosingCallName(masked, castStart); name != "" {
+		switch name {
+		case "memcpy", "memmove", "memset", "memcmp", "memchr", "free", "realloc":
+			return true
+		}
 	}
 	wrapStart, wrapEnd, _ := readableWrappedCastRange(masked, castStart, operandEnd)
 	if readableCastConditionContext(masked, wrapStart, wrapEnd) {
@@ -165,6 +212,57 @@ func readableVoidCastContextAllowed(e *ssaEmitter, scopes []renderedDeclScope, r
 		}
 	}
 	return false
+}
+
+func readableEnclosingCallName(masked string, pos int) string {
+	paren, bracket, brace := 0, 0, 0
+	for i := pos - 1; i >= 0; i-- {
+		switch masked[i] {
+		case ')':
+			paren++
+		case '(':
+			if paren > 0 {
+				paren--
+				continue
+			}
+			if bracket == 0 && brace == 0 {
+				j := i - 1
+				for j >= 0 && (masked[j] == ' ' || masked[j] == '\t') {
+					j--
+				}
+				end := j + 1
+				for j >= 0 && isIdentByte(masked[j]) {
+					j--
+				}
+				name := masked[j+1 : end]
+				switch name {
+				case "if", "for", "while", "switch", "return", "sizeof":
+					return ""
+				}
+				if isCIdentifier(name) {
+					return name
+				}
+				continue
+			}
+		case ']':
+			bracket++
+		case '[':
+			if bracket > 0 {
+				bracket--
+			}
+		case '}':
+			brace++
+		case '{':
+			if brace > 0 {
+				brace--
+			}
+		case ';':
+			if paren == 0 && bracket == 0 && brace == 0 {
+				return ""
+			}
+		}
+	}
+	return ""
 }
 
 func readableImplicitPointerCompatible(target, source renderedDeclInfo) bool {
