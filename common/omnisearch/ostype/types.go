@@ -12,6 +12,7 @@ const (
 	SearcherTypeQwen      SearcherType = "qwen"
 	SearcherTypeKeenable  SearcherType = "keenable"
 	SearcherTypeTinyfish  SearcherType = "tinyfish"
+	SearcherTypeSearchApi SearcherType = "searchapi"
 )
 
 func (s SearcherType) String() string {
