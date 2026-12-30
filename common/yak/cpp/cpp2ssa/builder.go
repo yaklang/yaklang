@@ -84,16 +84,20 @@ func (*SSABuilder) CompileCapabilities() ssa.CompileCapabilities {
 	return ssa.CompileCapabilities{DependencyGraphComplete: true}
 }
 
-var cppCompileUnitPlanner = planscan.NewPlanner(cunit.PlannerConfig(
-	ssaconfig.CPP,
-	[]string{".cpp", ".cc", ".cxx", ".hpp", ".hxx", ".hh", ".h"},
-	cunit.IncludeExtCandidates,
-))
+var cppCompileUnitPlanner = planscan.NewPlanner(func() planscan.PlannerConfig {
+	cfg := cunit.PlannerConfig(
+		ssaconfig.CPP,
+		[]string{".cpp", ".cc", ".cxx", ".hpp", ".hxx", ".hh", ".h"},
+		cunit.IncludeExtCandidates,
+	)
+	cfg.Syntax.CppRaw = true
+	return cfg
+}())
 
 // PlanCompileUnits groups C++ sources and header units by directory. Include
 // edges are scanned only when dependencies are requested.
 func (*SSABuilder) PlanCompileUnits(fs fi.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
-	return cppCompileUnitPlanner.Plan(fs, files, opts)
+	return cppCompileUnitPlanner.PlanWithHooks(fs, files, opts, cunit.PlannerHooks(false))
 }
 
 // GetRuleLanguages also enables C rules on C++ programs.

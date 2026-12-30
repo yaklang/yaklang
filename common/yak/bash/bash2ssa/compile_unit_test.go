@@ -39,3 +39,16 @@ func TestBashPlanCompileUnitsDynamicSource(t *testing.T) {
 	_, edges := new(SSABuilder).PlanCompileUnits(vf, []string{"main.sh", "other.sh"}, ssa.UnitPlanOptions{IncludeDependencies: true})
 	require.Contains(t, edges, ssa.UnitRef{From: "bash:main.sh", Kind: ssa.UnitRefKindDynamicAll, Raw: "main.sh"})
 }
+
+func TestBashPlanCompileUnitsIndentedAndFloatLiteral(t *testing.T) {
+	vf := filesys.NewVirtualFs()
+	vf.AddFile("main.sh", "  source ./lib/a.sh\nx=1.5\n  . ./lib/b.sh\n")
+	vf.AddFile("lib/a.sh", "echo a\n")
+	vf.AddFile("lib/b.sh", "echo b\n")
+	_, edges := new(SSABuilder).PlanCompileUnits(vf, []string{"main.sh", "lib/a.sh", "lib/b.sh"}, ssa.UnitPlanOptions{IncludeDependencies: true})
+	require.Contains(t, edges, ssa.UnitRef{From: "bash:main.sh", To: "bash:lib/a.sh", Kind: "source", Raw: "./lib/a.sh"})
+	require.Contains(t, edges, ssa.UnitRef{From: "bash:main.sh", To: "bash:lib/b.sh", Kind: "source", Raw: "./lib/b.sh"})
+	for _, edge := range edges {
+		require.NotEqual(t, ssa.UnitRefKindDynamicAll, edge.Kind)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/yaklang/minirehs"
+	"github.com/yaklang/yaklang/common/utils/filesys"
 	"github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa/planscan"
@@ -29,8 +30,8 @@ var pyCompileUnitPlanner = planscan.NewPlanner(planscan.PlannerConfig{
 	Name:          "python",
 	Language:      ssaconfig.PYTHON,
 	Extensions:    []string{".py"},
-	Profile:       planscan.ProfilePython,
-	NeedFullCode:  true,
+	Profile:       planscan.ProfileHash,
+	Syntax:        planscan.SyntaxOptions{Triple: true},
 	PartitionMode: planscan.PartitionByDirectory,
 	Rules: []planscan.RuleSpec{
 		{ID: pyRuleFrom, Role: planscan.RoleCustom, Expr: `(?m)(?:^|;)[ \t]*from[ \t]+[^;\r\n#]+import\b`, DependencyOnly: true},
@@ -95,51 +96,6 @@ func (*SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []str
 		ExtractCustom: pyExtractCustom,
 		ResolveExtra:  pyResolveExtra,
 	})
-}
-
-func pythonUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []ssa.UnitRef {
-	session, err := planscan.OpenSession(pyPlanRules, pyPlanRules.Allowed(true))
-	if err != nil {
-		return nil
-	}
-	defer session.Close()
-	return pythonUnitDependenciesWithSession(session, fs, units)
-}
-
-func pythonUnitDependenciesWithSession(session *planscan.Session, fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []ssa.UnitRef {
-	pathToKey := pythonImportPathIndex(fs, units)
-	var edges []ssa.UnitRef
-	addEdge := func(from, to, raw string) {
-		if to == "" || to == from {
-			return
-		}
-		edges = append(edges, ssa.UnitRef{From: from, To: to, Kind: "import", Raw: raw})
-	}
-	for _, unit := range units {
-		for _, file := range unit.Files {
-			if !strings.EqualFold(fs.Ext(file), ".py") {
-				continue
-			}
-			src := ssa.ReadUnitSource(fs, file)
-			imports := scanPyImportEdgesWithSession(session, []byte(src))
-			for _, imp := range imports {
-				switch imp.kind {
-				case pyImportRelative:
-					if to := resolvePyRelativeImport(fs, pathToKey, file, imp.dots, imp.module); to != "" {
-						addEdge(unit.Key, to, strings.TrimSpace(imp.dots+imp.module))
-					}
-				case pyImportDynamic:
-					if to := resolvePyDynamicImport(fs, pathToKey, file, imp.module, imp.pkg); to != "" {
-						addEdge(unit.Key, to, imp.module)
-					}
-				default:
-					// Absolute import: the dependency is on the module itself.
-					addEdge(unit.Key, ssa.ResolvePathImport(pathToKey, strings.ReplaceAll(imp.module, ".", "/")), imp.module)
-				}
-			}
-		}
-	}
-	return ssa.DedupeUnitRefs(edges)
 }
 
 // pyImportKind classifies a collected import edge.
@@ -336,21 +292,6 @@ const (
 	pyRuleDynamic
 )
 
-var pyPlanRules = planscan.MustRuleSet("python",
-	planscan.Rule{
-		ID:   pyRuleFrom,
-		Expr: `(?m)(?:^|;)[ \t]*from[ \t]+[^;\r\n#]+import\b`,
-	},
-	planscan.Rule{
-		ID:   pyRuleImport,
-		Expr: `(?m)(?:^|;)[ \t]*import[ \t]+[^;\r\n#]+`,
-	},
-	planscan.Rule{
-		ID:   pyRuleDynamic,
-		Expr: `(?:__import__|import_module)[ \t]*\([^)\r\n]+`,
-	},
-)
-
 func pyValidModuleName(s string) bool {
 	return pyModuleNameRe.MatchString(s)
 }
@@ -423,12 +364,16 @@ func pyDynamicReceiverOK(masked []byte, offset int) bool {
 	return pyImportlibReceiver.MatchString(prefix)
 }
 
-func scanPyImportEdgesWithSession(session *planscan.Session, src []byte) []pyImportEdge {
-	res, err := session.ScanSource(src, planscan.CommentFamilyHash, planscan.MaskConfig{})
-	if err != nil {
-		return nil
-	}
-	return scanPyImportEdgesFromResult(res)
+func scanPyImportEdges(src string) []pyImportEdge {
+	vf := filesys.NewVirtualFs()
+	vf.AddFile("scan.py", src)
+	var edges []pyImportEdge
+	pyCompileUnitPlanner.PlanWithHooks(vf, []string{"scan.py"}, ssa.UnitPlanOptions{IncludeDependencies: true}, planscan.PlanHooks{
+		ExtractCustom: func(_ string, res planscan.ScanResult, _ *planscan.FileFacts) {
+			edges = scanPyImportEdgesFromResult(res)
+		},
+	})
+	return edges
 }
 
 func scanPyImportEdgesFromResult(res planscan.ScanResult) []pyImportEdge {
@@ -485,13 +430,4 @@ func scanPyImportEdgesFromResult(res planscan.ScanResult) []pyImportEdge {
 		}
 	}
 	return edges
-}
-
-func scanPyImportEdges(src string) []pyImportEdge {
-	session, err := planscan.OpenSession(pyPlanRules, pyPlanRules.Allowed(true))
-	if err != nil {
-		return nil
-	}
-	defer session.Close()
-	return scanPyImportEdgesWithSession(session, []byte(src))
 }

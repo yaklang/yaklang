@@ -382,12 +382,88 @@ func languagePlanFixtures() map[ssaconfig.Language]languagePlanFixture {
 			},
 			strictEdgeOrder: true,
 		},
+		ssaconfig.PERL: {
+			files: map[string]string{
+				"app/main.pl":       "use My::Service;\n",
+				"lib/My/Service.pm": "package My::Service;\n1;\n",
+			},
+			units: map[string]contractUnitSpec{
+				"dir:app":    {path: "app", files: []string{"app/main.pl"}},
+				"dir:lib/My": {path: "lib/My", files: []string{"lib/My/Service.pm"}},
+			},
+			edges: []ssa.UnitRef{
+				{From: "dir:app", To: "dir:lib/My", Kind: "use", Raw: "My::Service"},
+			},
+			astReadFiles:    []string{"app/main.pl", "lib/My/Service.pm"},
+			strictEdgeOrder: true,
+		},
+		ssaconfig.RUBY: {
+			files: map[string]string{
+				"app/main.rb":    "require_relative \"../lib/service\"\n",
+				"lib/service.rb": "class Service; end\n",
+			},
+			units: map[string]contractUnitSpec{
+				"ruby:app/main.rb":    {path: "app", files: []string{"app/main.rb"}, declaredLibrary: true},
+				"ruby:lib/service.rb": {path: "lib", files: []string{"lib/service.rb"}, declaredLibrary: true},
+			},
+			edges: []ssa.UnitRef{
+				{From: "ruby:app/main.rb", To: "ruby:lib/service.rb", Kind: "require_relative", Raw: "../lib/service"},
+			},
+			strictEdgeOrder: true,
+		},
+		ssaconfig.ERLANG: {
+			files: map[string]string{
+				"src/app.erl":      "-module(app).\n-include(\"../include/defs.hrl\").\n-import(util, [run/1]).\n",
+				"src/util.erl":     "-module(util).\n",
+				"include/defs.hrl": "-define(X, 1).\n",
+			},
+			units: map[string]contractUnitSpec{
+				"erlang:src/app.erl":      {path: "src", files: []string{"src/app.erl"}, declaredLibrary: true},
+				"erlang:src/util.erl":     {path: "src", files: []string{"src/util.erl"}, declaredLibrary: true},
+				"erlang:include/defs.hrl": {path: "include", files: []string{"include/defs.hrl"}, declaredLibrary: true},
+			},
+			edges: []ssa.UnitRef{
+				{From: "erlang:src/app.erl", To: "erlang:include/defs.hrl", Kind: "include", Raw: "../include/defs.hrl"},
+				{From: "erlang:src/app.erl", To: "erlang:src/util.erl", Kind: "import", Raw: "util"},
+			},
+			astReadFiles:    []string{"src/app.erl", "src/util.erl", "include/defs.hrl"},
+			strictEdgeOrder: true,
+		},
+		ssaconfig.R: {
+			files: map[string]string{
+				"app/main.R": "source(\"../lib/util.R\")\n",
+				"lib/util.R": "f <- function() 1\n",
+			},
+			units: map[string]contractUnitSpec{
+				"r:app/main.R": {path: "app", files: []string{"app/main.R"}, declaredLibrary: true},
+				"r:lib/util.R": {path: "lib", files: []string{"lib/util.R"}, declaredLibrary: true},
+			},
+			edges: []ssa.UnitRef{
+				{From: "r:app/main.R", To: "r:lib/util.R", Kind: "source", Raw: "../lib/util.R"},
+			},
+			strictEdgeOrder: true,
+		},
+		ssaconfig.FORTRAN: {
+			files: map[string]string{
+				"src/main.f90": "PROGRAM main\nUSE math_mod\nEND PROGRAM\n",
+				"src/math.f90": "MODULE math_mod\nEND MODULE\n",
+			},
+			units: map[string]contractUnitSpec{
+				"fortran:src/main.f90": {path: "src", files: []string{"src/main.f90"}, declaredLibrary: true},
+				"fortran:src/math.f90": {path: "src", files: []string{"src/math.f90"}, declaredLibrary: true},
+			},
+			edges: []ssa.UnitRef{
+				{From: "fortran:src/main.f90", To: "fortran:src/math.f90", Kind: "use", Raw: "math_mod"},
+			},
+			astReadFiles:    []string{"src/main.f90", "src/math.f90"},
+			strictEdgeOrder: true,
+		},
 	}
 }
 
 func TestCompileUnitPlanAllLanguagesContract(t *testing.T) {
 	fixtures := languagePlanFixtures()
-	require.Len(t, fixtures, 16)
+	require.Len(t, fixtures, 21)
 	for _, language := range sortedLanguages(LanguageBuilderCreater) {
 		fixture, ok := fixtures[language]
 		require.Truef(t, ok, "missing contract fixture for %v", language)
@@ -563,12 +639,40 @@ func languageCycleFixtures() map[ssaconfig.Language]cycleFixture {
 			},
 			from: "dir:a", to: "dir:b",
 		},
+		ssaconfig.PERL: {
+			files: map[string]string{
+				"a/A.pm": "package A;\nuse B;\n",
+				"b/B.pm": "package B;\nuse A;\n",
+			},
+			from: "dir:a", to: "dir:b",
+		},
+		ssaconfig.RUBY: {
+			files: map[string]string{
+				"a/a.rb": "require_relative \"../b/b\"\n",
+				"b/b.rb": "require_relative \"../a/a\"\n",
+			},
+			from: "ruby:a/a.rb", to: "ruby:b/b.rb",
+		},
+		ssaconfig.R: {
+			files: map[string]string{
+				"a/a.R": "source(\"../b/b.R\")\n",
+				"b/b.R": "source(\"../a/a.R\")\n",
+			},
+			from: "r:a/a.R", to: "r:b/b.R",
+		},
+		ssaconfig.FORTRAN: {
+			files: map[string]string{
+				"a/a.f90": "module a\nuse b\nend module\n",
+				"b/b.f90": "module b\nuse a\nend module\n",
+			},
+			from: "fortran:a/a.f90", to: "fortran:b/b.f90",
+		},
 	}
 }
 
 func TestCompileUnitPlanAllLanguagesCycle(t *testing.T) {
 	cycles := languageCycleFixtures()
-	require.Len(t, cycles, 15)
+	require.Len(t, cycles, 19)
 	for _, language := range sortedLanguages(LanguageBuilderCreater) {
 		fixture, ok := cycles[language]
 		if !ok {
@@ -605,24 +709,29 @@ func findEdgesBetween(plan *UnitPlan, from, to string) []ssa.UnitRef {
 func TestCompileUnitPlanBuilderReuseIsolation(t *testing.T) {
 	fixtures := languagePlanFixtures()
 	secondFiles := map[ssaconfig.Language]map[string]string{
-		ssaconfig.GO:     {"zeta/zeta.go": "package zeta\n"},
-		ssaconfig.JAVA:   {"zeta/Zeta.java": "package zeta; class Zeta {}\n"},
-		ssaconfig.PYTHON: {"zeta/zeta.py": "x = 1\n"},
-		ssaconfig.TS:     {"zeta/zeta.ts": "export const zeta = 1\n"},
-		ssaconfig.PHP:    {"zeta/zeta.php": "<?php function zeta() {}\n"},
-		ssaconfig.CSHARP: {"zeta/Zeta.cs": "namespace Zeta { class Zeta {} }\n"},
-		ssaconfig.C:      {"zeta/zeta.c": "int zeta(void){return 0;}\n"},
-		ssaconfig.OBJC:   {"zeta/zeta.m": "int zeta(void){return 0;}\n"},
-		ssaconfig.CPP:    {"zeta/zeta.cpp": "int zeta(){return 0;}\n"},
-		ssaconfig.KOTLIN: {"zeta/Zeta.kt": "package zeta\n"},
-		ssaconfig.SCALA:  {"zeta/Zeta.scala": "package zeta\nobject Zeta\n"},
-		ssaconfig.RUST:   {"zeta/src/lib.rs": "pub fn zeta() {}\n"},
-		ssaconfig.SWIFT:  {"zeta/Zeta.swift": "func zeta() {}\n"},
-		ssaconfig.LUA:    {"zeta/zeta.lua": "return {}\n"},
-		ssaconfig.BASH:   {"zeta/zeta.sh": "echo zeta\n"},
-		ssaconfig.Yak:    {"zeta/zeta.yak": "x = 1\n"},
+		ssaconfig.GO:      {"zeta/zeta.go": "package zeta\n"},
+		ssaconfig.JAVA:    {"zeta/Zeta.java": "package zeta; class Zeta {}\n"},
+		ssaconfig.PYTHON:  {"zeta/zeta.py": "x = 1\n"},
+		ssaconfig.TS:      {"zeta/zeta.ts": "export const zeta = 1\n"},
+		ssaconfig.PHP:     {"zeta/zeta.php": "<?php function zeta() {}\n"},
+		ssaconfig.CSHARP:  {"zeta/Zeta.cs": "namespace Zeta { class Zeta {} }\n"},
+		ssaconfig.C:       {"zeta/zeta.c": "int zeta(void){return 0;}\n"},
+		ssaconfig.OBJC:    {"zeta/zeta.m": "int zeta(void){return 0;}\n"},
+		ssaconfig.CPP:     {"zeta/zeta.cpp": "int zeta(){return 0;}\n"},
+		ssaconfig.KOTLIN:  {"zeta/Zeta.kt": "package zeta\n"},
+		ssaconfig.SCALA:   {"zeta/Zeta.scala": "package zeta\nobject Zeta\n"},
+		ssaconfig.RUST:    {"zeta/src/lib.rs": "pub fn zeta() {}\n"},
+		ssaconfig.SWIFT:   {"zeta/Zeta.swift": "func zeta() {}\n"},
+		ssaconfig.LUA:     {"zeta/zeta.lua": "return {}\n"},
+		ssaconfig.BASH:    {"zeta/zeta.sh": "echo zeta\n"},
+		ssaconfig.Yak:     {"zeta/zeta.yak": "x = 1\n"},
+		ssaconfig.PERL:    {"zeta/zeta.pm": "package Zeta;\n1;\n"},
+		ssaconfig.RUBY:    {"zeta/zeta.rb": "class Zeta; end\n"},
+		ssaconfig.ERLANG:  {"zeta/zeta.erl": "-module(zeta).\n"},
+		ssaconfig.R:       {"zeta/zeta.R": "z <- 1\n"},
+		ssaconfig.FORTRAN: {"zeta/zeta.f90": "module zeta\nend module\n"},
 	}
-	require.Len(t, secondFiles, 16)
+	require.Len(t, secondFiles, 21)
 	for _, language := range sortedLanguages(LanguageBuilderCreater) {
 		fixture := fixtures[language]
 		t.Run(string(language), func(t *testing.T) {

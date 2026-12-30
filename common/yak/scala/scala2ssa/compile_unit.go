@@ -33,29 +33,6 @@ const (
 	scalaRuleDecl
 )
 
-var scalaPlanRules = planscan.MustRuleSet("scala",
-	planscan.Rule{
-		ID:   scalaRulePkgObj,
-		Expr: `\bpackage\s+object\s+(?:` + "`[^`\r\n]+`" + `|[A-Za-z_$][A-Za-z0-9_$]*)`,
-	},
-	planscan.Rule{
-		ID:   scalaRulePkg,
-		Expr: `\bpackage[ \t]+[^\r\n;{]+`,
-	},
-	planscan.Rule{
-		ID:             scalaRuleImport,
-		Expr:           `(?ms)^[ \t]*import[ \t]+[^\r\n;{]+(?:\{[^}]*\})?`,
-		DependencyOnly: true,
-	},
-	planscan.Rule{
-		ID:             scalaRuleDecl,
-		Expr:           `\b(?:object|class|trait|enum)[ \t]+(?:` + "`[^`\r\n]+`" + `|[A-Za-z_$][A-Za-z0-9_$]*)`,
-		DependencyOnly: true,
-	},
-)
-
-var scalaMaskConfig = planscan.MaskConfig{NestedBlockComments: true, KeepBackticks: true}
-
 const scalaIdentPattern = "`[^`\\r\\n]+`|[A-Za-z_$][A-Za-z0-9_$]*"
 const scalaDottedPattern = "(?:" + scalaIdentPattern + ")(?:\\s*\\.\\s*(?:" + scalaIdentPattern + "))*"
 
@@ -119,14 +96,6 @@ func scalaParseImportText(stmt string) []string {
 		}
 	}
 	return out
-}
-
-func scanScalaFileWithSession(session *planscan.Session, src string, includeDependencies bool) scalaFileScan {
-	res, err := session.ScanSource([]byte(src), planscan.CommentFamilyC, scalaMaskConfig)
-	if err != nil {
-		return scalaFileScan{}
-	}
-	return scanScalaResult(res, includeDependencies)
 }
 
 func scanScalaResult(res planscan.ScanResult, includeDependencies bool) scalaFileScan {
@@ -340,15 +309,6 @@ func scanScalaResult(res planscan.ScanResult, includeDependencies bool) scalaFil
 	return scan
 }
 
-func scanScalaFile(src string, includeDependencies bool) scalaFileScan {
-	session, err := planscan.OpenSession(scalaPlanRules, scalaPlanRules.Allowed(includeDependencies))
-	if err != nil {
-		return scalaFileScan{}
-	}
-	defer session.Close()
-	return scanScalaFileWithSession(session, src, includeDependencies)
-}
-
 func appendUniqueScala(list []string, value string) []string {
 	for _, item := range list {
 		if item == value {
@@ -401,11 +361,12 @@ var scalaCompileUnitPlanner = planscan.NewPlanner(planscan.PlannerConfig{
 	Name:            "scala",
 	Language:        ssaconfig.SCALA,
 	Extensions:      []string{".scala"},
-	Profile:         planscan.ProfileKotlinScala,
+	Profile:         planscan.ProfileC,
+	Syntax:          planscan.SyntaxOptions{Nested: true, Triple: true},
 	PartitionMode:   planscan.PartitionByPackage,
 	UnitKeyPrefix:   "scala:",
 	MaxFilesPerUnit: 64,
-	NeedFullCode:    true,
+	QualifiedRefs:   true,
 	Rules: []planscan.RuleSpec{
 		{ID: scalaRulePkgObj, Role: planscan.RoleCustom, Expr: `\bpackage\s+object\s+(?:` + "`[^`\r\n]+`" + `|[A-Za-z_$][A-Za-z0-9_$]*)`},
 		{ID: scalaRulePkg, Role: planscan.RoleCustom, Expr: `\bpackage[ \t]+[^\r\n;{]+`},

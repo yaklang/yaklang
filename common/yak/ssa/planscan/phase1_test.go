@@ -3,171 +3,221 @@ package planscan_test
 import (
 	"regexp"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/yaklang/minirehs"
 	"github.com/yaklang/yaklang/common/utils/filesys"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
+	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa/planscan"
 )
 
-func TestRuleSetRegistrationValidationAndConcurrency(t *testing.T) {
-	require.Panics(t, func() {
-		planscan.MustRuleSet("bad-out-of-range", planscan.Rule{ID: 3, Expr: `a`})
-	})
-	require.Panics(t, func() {
-		planscan.MustRuleSet("bad-duplicate", planscan.Rule{ID: 0, Expr: `a`}, planscan.Rule{ID: 0, Expr: `b`})
-	})
-	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			name := "concurrent-reg-" + string(rune('a'+i))
-			rs := planscan.MustRuleSet(name, planscan.Rule{ID: 0, Expr: `token`})
-			require.Equal(t, name, rs.Name())
-		}(i)
+func TestDynamicFallbackContainment(t *testing.T) {
+	capture := func(src string) (imports []string, dynamic bool) {
+		vf := filesys.NewVirtualFs()
+		require.NoError(t, vf.WriteFile("a.yak", []byte(src), 0o644))
+		planner := planscan.NewPlanner(planscan.PlannerConfig{
+			Name: "layer1-contain", Extensions: []string{".yak"},
+			Rules: []planscan.RuleSpec{
+				{ID: 0, Role: planscan.RoleImport, EdgeKind: "include", DependencyOnly: true,
+					Expr: `(?m)^[ \t]*include[ \t]+"[^"]+"`, Extract: planscan.ExtractQuoted},
+				{ID: 1, Role: planscan.RoleDynamicFallback, DependencyOnly: true, Expr: `\binclude\b`},
+			},
+		})
+		planner.PlanWithHooks(vf, []string{"a.yak"}, ssa.UnitPlanOptions{IncludeDependencies: true}, planscan.PlanHooks{
+			ResolveExtra: func(_ fi.FileSystem, _ []*ssa.CompileUnit, facts map[string]*planscan.FileFacts, _ planscan.PlanIndex) []ssa.UnitRef {
+				f := facts["a.yak"]
+				require.NotNil(t, f)
+				for _, imp := range f.Imports {
+					imports = append(imports, imp.Raw)
+				}
+				dynamic = f.DynamicAll
+				return nil
+			},
+		})
+		return
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for i := 0; i < 100; i++ {
-			_ = planscan.RuleSets()
-		}
-	}()
-	wg.Wait()
+	imports, dynamic := capture("  include \"a.yak\"\n")
+	require.False(t, dynamic)
+	require.Equal(t, []string{"a.yak"}, imports)
+	_, dynamic = capture("  include \"a.yak\"\n  include target\n")
+	require.True(t, dynamic)
 }
 
-func TestFastPathFiltersStringsAndComments(t *testing.T) {
-	rs := planscan.MustRuleSet("test-fastpath", planscan.Rule{ID: 0, Expr: `import [A-Za-z_][A-Za-z0-9_.]*`})
-	session, err := planscan.OpenSession(rs, rs.Allowed(true))
-	require.NoError(t, err)
-	defer session.Close()
-	src := []byte("import real.One\n" +
-		"// import fake.Line\n" +
-		`var s = "import fake.String"` + "\n" +
-		"import real.Two // comment after code\n")
-	res, err := session.ScanSource(src, planscan.CommentFamilyC, planscan.MaskConfig{})
-	require.NoError(t, err)
-	require.Len(t, res.Matches, 2)
-	require.Equal(t, "import real.One", string(res.Masked[res.Matches[0].From:res.Matches[0].To]))
-	require.Equal(t, "import real.Two", string(res.Masked[res.Matches[1].From:res.Matches[1].To]))
-
-	first, err := session.ScanSource([]byte("import kept.Name\n"), planscan.CommentFamilyC, planscan.MaskConfig{})
-	require.NoError(t, err)
-	_, err = session.ScanSource([]byte("no match here\n"), planscan.CommentFamilyC, planscan.MaskConfig{})
-	require.NoError(t, err)
-	require.Len(t, first.Matches, 1)
-	require.Equal(t, "import kept.Name", string(first.Masked[first.Matches[0].From:first.Matches[0].To]))
-}
-
-func TestSlowPathPrefixTruncationAndFullCode(t *testing.T) {
-	rs := planscan.MustRuleSet("test-prefix", planscan.Rule{ID: 0, Expr: `import [A-Za-z_][A-Za-z0-9_.]*`})
-	session, err := planscan.OpenSession(rs, rs.Allowed(true))
-	require.NoError(t, err)
-	defer session.Close()
-	tail := strings.Repeat("func filler() { x := 1 }\n", 5000)
-	src := []byte("/* header\ncomment */\nimport real.One\n" + tail)
-	res, err := session.ScanSource(src, planscan.CommentFamilyC, planscan.MaskConfig{})
-	require.NoError(t, err)
-	require.Len(t, res.Matches, 1)
-	require.Less(t, len(res.Masked), len(src))
-	require.Less(t, len(res.Code), len(src))
-	full, err := session.ScanSourceWithOptions(src, planscan.ScanSourceOptions{NeedFullCode: true})
-	require.NoError(t, err)
-	require.Len(t, full.Matches, 1)
-	require.Equal(t, len(src), len(full.Masked))
-	require.Equal(t, len(src), len(full.Code))
-}
-
-func TestHeaderStopGuardAndBlockCommentFallback(t *testing.T) {
-	rs := planscan.MustRuleSet("test-header-stop", planscan.Rule{ID: 0, Expr: `FAKE_IMPORT`})
-	session, err := planscan.OpenSession(rs, rs.Allowed(true))
-	require.NoError(t, err)
-	defer session.Close()
-	stop := regexp.MustCompile(`(?m)^func\b`)
-	src := []byte("package main\nimport \"fmt\"\nfunc body() {\n\t_ = FAKE_IMPORT\n}\n")
-	res, err := session.ScanSourceWithOptions(src, planscan.ScanSourceOptions{HeaderStopRe: stop})
-	require.NoError(t, err)
-	require.Empty(t, res.Matches)
-	commented := []byte("package main\n/* license */\nimport \"fmt\"\nfunc body() {\n\t_ = FAKE_IMPORT\n}\n")
-	res, err = session.ScanSourceWithOptions(commented, planscan.ScanSourceOptions{HeaderStopRe: stop})
-	require.NoError(t, err)
-	require.Len(t, res.Matches, 1)
-}
-
-func TestDualDatabaseIsolationAndBatchReadsOnce(t *testing.T) {
-	rs := planscan.MustRuleSet("test-batch-dual",
-		planscan.Rule{ID: 0, Expr: `always`, LineOnly: true, LinePrefix: "always"},
-		planscan.Rule{ID: 1, Expr: `deponly`, DependencyOnly: true, LineOnly: true, LinePrefix: "deponly"},
-	)
-	full, err := planscan.OpenSession(rs, rs.Allowed(true))
-	require.NoError(t, err)
-	defer full.Close()
-	part, err := planscan.OpenSession(rs, rs.Allowed(false))
-	require.NoError(t, err)
-	defer part.Close()
-	src := []byte("always\n deponly\n")
-	m, err := full.Scan(src)
-	require.NoError(t, err)
-	require.Len(t, m, 2)
-	m, err = part.Scan(src)
-	require.NoError(t, err)
-	require.Len(t, m, 1)
-	require.Equal(t, minirehs.PatternID(0), m[0].ID)
-
+func TestDepOnlyExtensionsASTOnlyZeroReads(t *testing.T) {
 	vf := filesys.NewVirtualFs()
-	files := make([]string, 0, 130)
-	for i := 0; i < 130; i++ {
-		name := "file" + string(rune('A'+i/26)) + string(rune('a'+i%26)) + ".txt"
-		files = append(files, name)
-		require.NoError(t, vf.WriteFile(name, []byte("always\n deponly\n"), 0o644))
-	}
-	var reads int32
-	counts := make(map[string]int)
-	var mu sync.Mutex
-	var callbacks int32
-	last := -1
-	err = full.ScanBatchFiles(vf, files, func(_ fi.FileSystem, file string) ([]byte, error) {
-		atomic.AddInt32(&reads, 1)
-		mu.Lock()
-		counts[file]++
-		mu.Unlock()
+	require.NoError(t, vf.WriteFile("app.kt", []byte("package app\n"), 0o644))
+	require.NoError(t, vf.WriteFile("lib.kt", []byte("package lib\n"), 0o644))
+	require.NoError(t, vf.WriteFile("run.kts", []byte("import lib\n"), 0o644))
+	files := []string{"app.kt", "lib.kt", "run.kts"}
+	reads := map[string]int{}
+	planner := planscan.NewPlanner(planscan.PlannerConfig{
+		Name: "layer1-deponly", Extensions: []string{".kt"}, DepOnlyExtensions: []string{".kts"},
+		PartitionMode: planscan.PartitionByPackage, UnitKeyPrefix: "kotlin:",
+		ResolveMode: planscan.ResolveByPackagePrefix,
+		Rules: []planscan.RuleSpec{
+			{ID: 0, Role: planscan.RolePackage, Expr: `(?m)^[ \t]*package[ \t]+[A-Za-z_][A-Za-z0-9_.]*`,
+				ExtractRe: regexp.MustCompile(`(?m)^[ \t]*package[ \t]+([A-Za-z_][A-Za-z0-9_.]*)`)},
+			{ID: 1, Role: planscan.RoleImport, EdgeKind: "import", DependencyOnly: true,
+				Expr:      `(?m)^[ \t]*import[ \t]+[A-Za-z_][A-Za-z0-9_.]*`,
+				ExtractRe: regexp.MustCompile(`(?m)^[ \t]*import[ \t]+([A-Za-z_][A-Za-z0-9_.]*)`)},
+		},
+	})
+	hooks := planscan.PlanHooks{ReadFile: func(_ fi.FileSystem, file string) ([]byte, error) {
+		reads[file]++
 		return vf.ReadFile(file)
-	}, func(file string, _ planscan.ScanResult) error {
-		atomic.AddInt32(&callbacks, 1)
-		idx := 0
-		for i, f := range files {
-			if f == file {
-				idx = i
-				break
+	}}
+	units, edges := planner.PlanWithHooks(vf, files, ssa.UnitPlanOptions{IncludeDependencies: false}, hooks)
+	require.Empty(t, edges)
+	require.Zero(t, reads["run.kts"])
+	var runUnit *ssa.CompileUnit
+	for _, u := range units {
+		for _, f := range u.Files {
+			if f == "run.kts" {
+				runUnit = u
 			}
 		}
-		require.Greater(t, idx, last)
-		last = idx
-		return nil
-	})
-	require.NoError(t, err)
-	require.EqualValues(t, len(files), atomic.LoadInt32(&reads))
-	require.EqualValues(t, len(files), atomic.LoadInt32(&callbacks))
-	for _, n := range counts {
-		require.Equal(t, 1, n)
 	}
+	require.NotNil(t, runUnit)
+	require.Equal(t, "dir:.", runUnit.Key)
+	reads = map[string]int{}
+	_, edges = planner.PlanWithHooks(vf, files, ssa.UnitPlanOptions{IncludeDependencies: true}, hooks)
+	require.Equal(t, 1, reads["run.kts"])
+	require.Contains(t, edges, ssa.UnitRef{From: "dir:.", To: "kotlin:lib", Kind: "import", Raw: "lib"})
+}
 
-	depOnly := planscan.MustRuleSet("test-dep-only-ast",
-		planscan.Rule{ID: 0, Expr: `deponly`, DependencyOnly: true, LineOnly: true, LinePrefix: "deponly"},
-	)
-	partDepOnly, err := planscan.OpenSession(depOnly, depOnly.Allowed(false))
-	require.NoError(t, err)
-	defer partDepOnly.Close()
-	var depReads int32
-	err = partDepOnly.ScanBatchFiles(vf, files[:2], func(_ fi.FileSystem, _ string) ([]byte, error) {
-		atomic.AddInt32(&depReads, 1)
-		return nil, nil
-	}, nil)
-	require.NoError(t, err)
-	require.Zero(t, atomic.LoadInt32(&depReads))
+func TestProfileSyntaxEdgeCases(t *testing.T) {
+	t.Run("cpp-raw-string", func(t *testing.T) {
+		vf := filesys.NewVirtualFs()
+		src := "const char *s = R\"(\n#include \"fake.h\"\n)\";\n#include \"real.h\"\n"
+		require.NoError(t, vf.WriteFile("a.cpp", []byte(src), 0o644))
+		var got []string
+		planner := planscan.NewPlanner(planscan.PlannerConfig{
+			Name: "layer1-cppraw", Extensions: []string{".cpp"}, Profile: planscan.ProfileC,
+			Syntax: planscan.SyntaxOptions{CppRaw: true},
+			Rules: []planscan.RuleSpec{{ID: 0, Role: planscan.RoleImport, DependencyOnly: true,
+				Expr: `(?m)^[ \t]*#[ \t]*include[^\r\n]*`, Extract: planscan.ExtractQuoted}},
+		})
+		planner.PlanWithHooks(vf, []string{"a.cpp"}, ssa.UnitPlanOptions{IncludeDependencies: true}, planscan.PlanHooks{
+			ResolveExtra: func(_ fi.FileSystem, _ []*ssa.CompileUnit, facts map[string]*planscan.FileFacts, _ planscan.PlanIndex) []ssa.UnitRef {
+				for _, imp := range facts["a.cpp"].Imports {
+					got = append(got, imp.Raw)
+				}
+				return nil
+			},
+		})
+		require.Equal(t, []string{"real.h"}, got)
+	})
+	t.Run("rust-lifetimes", func(t *testing.T) {
+		vf := filesys.NewVirtualFs()
+		require.NoError(t, vf.WriteFile("a.rs", []byte("fn f<'a, 'b>(x: &'a str) -> &'b str { use real::x; }\n"), 0o644))
+		var got []string
+		planner := planscan.NewPlanner(planscan.PlannerConfig{
+			Name: "layer1-rustlife", Extensions: []string{".rs"}, Profile: planscan.ProfileC,
+			Syntax: planscan.SyntaxOptions{RustRaw: true},
+			Rules: []planscan.RuleSpec{{ID: 0, Role: planscan.RoleImport, DependencyOnly: true,
+				Expr: `\buse\s+([^;]+);`, ExtractRe: regexp.MustCompile(`\buse\s+([^;]+);`)}},
+		})
+		planner.PlanWithHooks(vf, []string{"a.rs"}, ssa.UnitPlanOptions{IncludeDependencies: true}, planscan.PlanHooks{
+			ResolveExtra: func(_ fi.FileSystem, _ []*ssa.CompileUnit, facts map[string]*planscan.FileFacts, _ planscan.PlanIndex) []ssa.UnitRef {
+				for _, imp := range facts["a.rs"].Imports {
+					got = append(got, imp.Raw)
+				}
+				return nil
+			},
+		})
+		require.Equal(t, []string{"real::x"}, got)
+	})
+	t.Run("erlang-char-and-atom", func(t *testing.T) {
+		vf := filesys.NewVirtualFs()
+		src := "f() -> $%, 'a%b', \"-include(\\\"fake.hrl\\\").\".\n-include(\"real.hrl\").\n"
+		require.NoError(t, vf.WriteFile("a.erl", []byte(src), 0o644))
+		var got []string
+		planner := planscan.NewPlanner(planscan.PlannerConfig{
+			Name: "layer1-erlang", Extensions: []string{".erl"}, Profile: planscan.ProfileErlang,
+			Rules: []planscan.RuleSpec{{ID: 0, Role: planscan.RoleImport, DependencyOnly: true,
+				Expr: `(?m)^[ \t]*-include[^\r\n]*`, Extract: planscan.ExtractQuoted}},
+		})
+		planner.PlanWithHooks(vf, []string{"a.erl"}, ssa.UnitPlanOptions{IncludeDependencies: true}, planscan.PlanHooks{
+			ResolveExtra: func(_ fi.FileSystem, _ []*ssa.CompileUnit, facts map[string]*planscan.FileFacts, _ planscan.PlanIndex) []ssa.UnitRef {
+				for _, imp := range facts["a.erl"].Imports {
+					got = append(got, imp.Raw)
+				}
+				return nil
+			},
+		})
+		require.Equal(t, []string{"real.hrl"}, got)
+	})
+	t.Run("fortran-comments-and-strings", func(t *testing.T) {
+		vf := filesys.NewVirtualFs()
+		src := "C     use fake_fixed\n* use fake_star\n! use fake_bang\n  character :: s = 'don''t use fake_str'\n  use real_mod\n"
+		require.NoError(t, vf.WriteFile("a.f", []byte(src), 0o644))
+		var got []string
+		planner := planscan.NewPlanner(planscan.PlannerConfig{
+			Name: "layer1-fortran", Extensions: []string{".f"}, Profile: planscan.ProfileFortran,
+			Rules: []planscan.RuleSpec{{ID: 0, Role: planscan.RoleImport, DependencyOnly: true,
+				Expr: `(?m)^[ \t]*use[ \t]+[a-z_][a-z0-9_]*`,
+				Extract: func(s string) []string {
+					fields := strings.Fields(s)
+					return []string{fields[len(fields)-1]}
+				}}},
+		})
+		planner.PlanWithHooks(vf, []string{"a.f"}, ssa.UnitPlanOptions{IncludeDependencies: true}, planscan.PlanHooks{
+			ResolveExtra: func(_ fi.FileSystem, _ []*ssa.CompileUnit, facts map[string]*planscan.FileFacts, _ planscan.PlanIndex) []ssa.UnitRef {
+				for _, imp := range facts["a.f"].Imports {
+					got = append(got, imp.Raw)
+				}
+				return nil
+			},
+		})
+		require.Equal(t, []string{"real_mod"}, got)
+	})
+}
+
+func TestPlanFastPathFiltersStringsAndComments(t *testing.T) {
+	vf := filesys.NewVirtualFs()
+	src := "import real.One\n// import fake.Line\nvar s = \"import fake.String\"\nimport real.Two // tail\n"
+	require.NoError(t, vf.WriteFile("a.txt", []byte(src), 0o644))
+	var got []string
+	planner := planscan.NewPlanner(planscan.PlannerConfig{
+		Name: "layer1-fastpath", Extensions: []string{".txt"},
+		Rules: []planscan.RuleSpec{{ID: 0, Role: planscan.RoleImport, DependencyOnly: true,
+			Expr: `import [A-Za-z_][A-Za-z0-9_.]*`, Extract: func(s string) []string { return []string{s} }}},
+	})
+	hooks := planscan.PlanHooks{ResolveExtra: func(_ fi.FileSystem, _ []*ssa.CompileUnit, facts map[string]*planscan.FileFacts, _ planscan.PlanIndex) []ssa.UnitRef {
+		for _, imp := range facts["a.txt"].Imports {
+			got = append(got, imp.Raw)
+		}
+		return nil
+	}}
+	planner.PlanWithHooks(vf, []string{"a.txt"}, ssa.UnitPlanOptions{IncludeDependencies: true}, hooks)
+	require.Equal(t, []string{"import real.One", "import real.Two"}, got)
+	vf2 := filesys.NewVirtualFs()
+	require.NoError(t, vf2.WriteFile("a.txt", []byte("import kept.Name\n"), 0o644))
+	planner.PlanWithHooks(vf2, []string{"a.txt"}, ssa.UnitPlanOptions{IncludeDependencies: true}, hooks)
+	require.Equal(t, []string{"import real.One", "import real.Two", "import kept.Name"}, got)
+}
+
+func TestPlanPrefixTruncationAndFullCode(t *testing.T) {
+	vf := filesys.NewVirtualFs()
+	tail := strings.Repeat("func filler() { x := 1 }\n", 5000)
+	src := "/* header\ncomment */\nimport real.One\n" + tail
+	require.NoError(t, vf.WriteFile("a.txt", []byte(src), 0o644))
+	var maskedLen, codeLen int
+	newPlanner := func(name string, qualified bool) *planscan.Planner {
+		return planscan.NewPlanner(planscan.PlannerConfig{
+			Name: name, Extensions: []string{".txt"}, QualifiedRefs: qualified,
+			Rules: []planscan.RuleSpec{{ID: 0, Role: planscan.RoleImport, DependencyOnly: true,
+				Expr: `import [A-Za-z_][A-Za-z0-9_.]*`, Extract: func(s string) []string { return []string{s} }}},
+		})
+	}
+	hooks := planscan.PlanHooks{ExtractCustom: func(_ string, res planscan.ScanResult, _ *planscan.FileFacts) {
+		maskedLen, codeLen = len(res.Masked), len(res.Code)
+	}}
+	newPlanner("layer1-prefix", false).PlanWithHooks(vf, []string{"a.txt"}, ssa.UnitPlanOptions{IncludeDependencies: true}, hooks)
+	require.Less(t, maskedLen, len(src))
+	require.Less(t, codeLen, len(src))
+	newPlanner("layer1-full", true).PlanWithHooks(vf, []string{"a.txt"}, ssa.UnitPlanOptions{IncludeDependencies: true}, hooks)
+	require.Equal(t, len(src), maskedLen)
+	require.Equal(t, len(src), codeLen)
 }

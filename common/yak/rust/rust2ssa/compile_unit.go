@@ -37,35 +37,6 @@ const (
 	rustRuleCrateSuper
 )
 
-var rustPlanRules = planscan.MustRuleSet("rust",
-	planscan.Rule{
-		ID:   rustRulePathAttr,
-		Expr: `#\s*!?\s*\[\s*path\s*=\s*(?:"[^"\r\n]+"|r#*"[^"\r\n]+"#*)`,
-	},
-	planscan.Rule{
-		ID:   rustRuleMod,
-		Expr: `\bmod\s+(?:r#)?[A-Za-z_][A-Za-z0-9_]*\s*(?:;|\{)`,
-	},
-	planscan.Rule{
-		ID:   rustRuleUse,
-		Expr: `\buse\s+[^;]+;`,
-	},
-	planscan.Rule{
-		ID:   rustRuleExternCrate,
-		Expr: `\bextern\s+crate\s+(?:r#)?[A-Za-z_][A-Za-z0-9_]*`,
-	},
-	planscan.Rule{
-		ID:   rustRuleIncludeMacro,
-		Expr: `\binclude!\s*[\(\[]`,
-	},
-	planscan.Rule{
-		ID:   rustRuleCrateSuper,
-		Expr: `\b(?:crate|super)\s*::`,
-	},
-)
-
-var rustMaskConfig = planscan.MaskConfig{NestedBlockComments: true, RustLifetimes: true}
-
 var (
 	rustPathAttrParseRe = regexp.MustCompile(`(?s)#\s*!?\s*\[\s*path\s*=\s*(?:"((?:\\.|[^"\\\r\n])*)"|r#*"([^"\r\n]*)"#*)`)
 	rustModParseRe      = regexp.MustCompile(`^\s*mod\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*(;|\{)`)
@@ -152,14 +123,6 @@ func rustModGapAllowed(code []byte, from, to int) bool {
 		return false
 	}
 	return rustModGapRe.Match(code[from:to])
-}
-
-func rustScanWithSession(session *planscan.Session, src string) rustFileScan {
-	res, err := session.ScanSource([]byte(src), planscan.CommentFamilyC, rustMaskConfig)
-	if err != nil {
-		return rustFileScan{}
-	}
-	return rustScanResult(res)
 }
 
 func rustScanResult(res planscan.ScanResult) rustFileScan {
@@ -255,15 +218,6 @@ func rustScanResult(res planscan.ScanResult) rustFileScan {
 		}
 	}
 	return scan
-}
-
-func scanRustFile(src string) rustFileScan {
-	session, err := planscan.OpenSession(rustPlanRules, rustPlanRules.Allowed(true))
-	if err != nil {
-		return rustFileScan{}
-	}
-	defer session.Close()
-	return rustScanWithSession(session, src)
 }
 
 type cargoDependency struct {
@@ -427,11 +381,11 @@ func rustExtractCustom(_ string, res planscan.ScanResult, facts *planscan.FileFa
 }
 
 var rustCompileUnitPlanner = planscan.NewPlanner(planscan.PlannerConfig{
-	Name:         "rust",
-	Language:     ssaconfig.RUST,
-	Extensions:   []string{".rs"},
-	Profile:      planscan.ProfileRust,
-	NeedFullCode: true,
+	Name:       "rust",
+	Language:   ssaconfig.RUST,
+	Extensions: []string{".rs"},
+	Profile:    planscan.ProfileC,
+	Syntax:     planscan.SyntaxOptions{Nested: true, RustRaw: true},
 	Rules: []planscan.RuleSpec{
 		{ID: rustRulePathAttr, Role: planscan.RoleCustom, Expr: `#\s*!?\s*\[\s*path\s*=\s*(?:"[^"\r\n]+"|r#*"[^"\r\n]+"#*)`, DependencyOnly: true},
 		{ID: rustRuleMod, Role: planscan.RoleCustom, Expr: `\bmod\s+(?:r#)?[A-Za-z_][A-Za-z0-9_]*\s*(?:;|\{)`, DependencyOnly: true},
@@ -441,13 +395,13 @@ var rustCompileUnitPlanner = planscan.NewPlanner(planscan.PlannerConfig{
 		{ID: rustRuleCrateSuper, Role: planscan.RoleCustom, Expr: `\b(?:crate|super)\s*::`, DependencyOnly: true},
 	},
 	PartitionMode: planscan.PartitionByDirectory,
-	PostPartition: rustCompilePostPartition,
 })
 
 // PlanCompileUnits groups .rs files by directory and Cargo manifests into the
 // resource:cargo unit. AST-only planning reads neither source nor Cargo.toml.
 func (*SSABuilder) PlanCompileUnits(fs fi.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
 	return rustCompileUnitPlanner.PlanWithHooks(fs, files, opts, planscan.PlanHooks{
+		PostPartition: rustCompilePostPartition,
 		ExtractCustom: rustExtractCustom,
 		ResolveExtra: func(fs fi.FileSystem, units []*ssa.CompileUnit, facts map[string]*planscan.FileFacts, _ planscan.PlanIndex) []ssa.UnitRef {
 			fileToKey := make(map[string]string)
@@ -476,24 +430,6 @@ func (*SSABuilder) PlanCompileUnits(fs fi.FileSystem, files []string, opts ssa.U
 			return rustUnitDependenciesWithScans(fs, units, cargoFiles, fileToKey, fileScans)
 		},
 	})
-}
-
-func rustUnitDependencies(fs fi.FileSystem, units []*ssa.CompileUnit, cargoFiles []string, fileToKey map[string]string) []ssa.UnitRef {
-	fileScans := make(map[string]rustFileScan)
-	session, err := planscan.OpenSession(rustPlanRules, rustPlanRules.Allowed(true))
-	if err != nil {
-		return nil
-	}
-	for file, key := range fileToKey {
-		if key == "resource:cargo" || !strings.HasSuffix(strings.ToLower(file), ".rs") {
-			continue
-		}
-		if src := ssa.ReadUnitSource(fs, file); src != "" || fs != nil {
-			fileScans[file] = rustScanWithSession(session, src)
-		}
-	}
-	session.Close()
-	return rustUnitDependenciesWithScans(fs, units, cargoFiles, fileToKey, fileScans)
 }
 
 func rustUnitDependenciesWithScans(fs fi.FileSystem, units []*ssa.CompileUnit, cargoFiles []string, fileToKey map[string]string, fileScans map[string]rustFileScan) []ssa.UnitRef {

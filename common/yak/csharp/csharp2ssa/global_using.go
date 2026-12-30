@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/yaklang/minirehs"
+	"github.com/yaklang/yaklang/common/utils/filesys"
 	csharpparser "github.com/yaklang/yaklang/common/yak/csharp/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa/planscan"
@@ -192,7 +193,6 @@ type csharpFileScan struct {
 const csharpRuleNamespace, csharpRuleUsing = minirehs.PatternID(0), minirehs.PatternID(1)
 
 var (
-	csharpPlanRules        = planscan.MustRuleSet("csharp", planscan.Rule{ID: csharpRuleNamespace, Expr: `\bnamespace\s+[A-Za-z_@][A-Za-z0-9_.@\s]*?(?:\{|;)`}, planscan.Rule{ID: csharpRuleUsing, Expr: `\b(?:global\s+)?using\s+(?:static\s+)?[^;{}]+;`})
 	csharpInactiveRe       = regexp.MustCompile(`(?ms)^[ \t]*#[ \t]*if[ \t]+false\b[\s\S]*?^[ \t]*#[ \t]*(?:endif|else|elif)\b`)
 	csharpNonNewlineRe     = regexp.MustCompile(`[^\r\n]`)
 	csharpBraceRe          = regexp.MustCompile(`[{}]`)
@@ -215,14 +215,6 @@ func csharpActiveNamespace(stack []string, fileScoped string) string {
 	}
 	return fileScoped
 }
-func scanCSharpFileWithSession(session *planscan.Session, source string) csharpFileScan {
-	res, err := session.ScanSource(maskCSharpInactive([]byte(source)), planscan.CommentFamilyC, planscan.MaskConfig{})
-	if err != nil {
-		return csharpFileScan{}
-	}
-	return scanCSharpResult(res)
-}
-
 func scanCSharpResult(res planscan.ScanResult) csharpFileScan {
 	scan := csharpFileScan{}
 	braces := csharpBraceRe.FindAllIndex(res.Code, -1)
@@ -285,12 +277,16 @@ func scanCSharpResult(res planscan.ScanResult) csharpFileScan {
 	return scan
 }
 func scanCSharpFile(source string) csharpFileScan {
-	session, err := planscan.OpenSession(csharpPlanRules, csharpPlanRules.Allowed(true))
-	if err != nil {
-		return csharpFileScan{}
-	}
-	defer session.Close()
-	return scanCSharpFileWithSession(session, source)
+	vf := filesys.NewVirtualFs()
+	vf.AddFile("scan.cs", source)
+	var scan csharpFileScan
+	csharpCompileUnitPlanner.PlanWithHooks(vf, []string{"scan.cs"}, ssa.UnitPlanOptions{IncludeDependencies: true}, planscan.PlanHooks{
+		Preprocess: maskCSharpInactive,
+		ExtractCustom: func(_ string, res planscan.ScanResult, _ *planscan.FileFacts) {
+			scan = scanCSharpResult(res)
+		},
+	})
+	return scan
 }
 func scanCSharpGlobalUsingDirectives(source string) []string {
 	return scanCSharpFile(source).globalDirectives

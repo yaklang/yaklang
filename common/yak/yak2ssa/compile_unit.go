@@ -1,12 +1,6 @@
 package yak2ssa
 
 import (
-	"path"
-	"regexp"
-	"strconv"
-	"strings"
-
-	"github.com/yaklang/minirehs"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa/planscan"
@@ -20,102 +14,27 @@ func (*SSABuilder) CompileCapabilities() ssa.CompileCapabilities {
 }
 
 var yakCompileUnitPlanner = planscan.NewPlanner(planscan.PlannerConfig{
-	Name:                 "yak",
-	Language:             ssaconfig.Yak,
-	Rules:                []planscan.RuleSpec{{ID: yakRuleInclude, Role: planscan.RoleCustom, Expr: `\binclude\b`, DependencyOnly: true}},
-	PartitionMode:        planscan.PartitionByDirectory,
-	ResolveMode:          planscan.ResolveByRelativeFile,
-	ResolveExts:          []string{".yak", ".yaklang"},
-	NeedFullCodeWhenDeps: true,
-	ExtractCustom: func(_ string, res planscan.ScanResult, facts *planscan.FileFacts) {
-		for _, m := range res.Matches {
-			if m.ID != yakRuleInclude {
-				continue
-			}
-			if match := yakIncludeLiteralRe.FindStringSubmatch(string(res.Masked[m.To:])); match != nil {
-				facts.Imports = append(facts.Imports, planscan.ImportRef{Kind: "include", Raw: decodeYakString(match[1])})
-				continue
-			}
-			facts.DynamicAll = true
-		}
+	Name:     "yak",
+	Language: ssaconfig.Yak,
+	Syntax:   planscan.SyntaxOptions{Backtick: true},
+	Rules: []planscan.RuleSpec{
+		{
+			ID: 0, Role: planscan.RoleImport, EdgeKind: "include", DependencyOnly: true,
+			Expr:    "\\binclude[ \\t]+(?:\"(?:\\\\.|[^\"\\\\\\r\\n])*\"|`[^`]*`)",
+			Extract: planscan.ExtractQuoted,
+		},
+		{
+			ID: 1, Role: planscan.RoleDynamicFallback, DependencyOnly: true,
+			Expr: `\binclude\b`,
+		},
 	},
+	PartitionMode: planscan.PartitionByDirectory,
+	ResolveMode:   planscan.ResolveByRelativeFile,
+	ResolveExts:   []string{".yak", ".yaklang"},
 })
 
 // PlanCompileUnits keeps directory units and scans literal include edges when
 // dependencies are requested. Dynamic operands emit UnitRefKindDynamicAll.
 func (*SSABuilder) PlanCompileUnits(fs fi.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
 	return yakCompileUnitPlanner.Plan(fs, files, opts)
-}
-
-type yakIncludeScan struct {
-	literal bool
-	path    string
-}
-
-const yakRuleInclude minirehs.PatternID = 0
-
-var yakPlanRules = planscan.MustRuleSet("yak",
-	planscan.Rule{
-		ID:   yakRuleInclude,
-		Expr: `\binclude\b`,
-	},
-)
-
-func decodeYakString(raw string) string {
-	if len(raw) >= 2 && raw[0] == '`' && raw[len(raw)-1] == '`' {
-		return raw[1 : len(raw)-1]
-	}
-	if unquoted, err := strconv.Unquote(raw); err == nil {
-		return unquoted
-	}
-	if len(raw) >= 2 {
-		return raw[1 : len(raw)-1]
-	}
-	return raw
-}
-
-var yakIncludeLiteralRe = regexp.MustCompile("^\\s*(\"(?:\\\\.|[^\"\\\\\\r\\n])*\"|`[^`]*`)")
-
-func scanYakIncludesWithSession(session *planscan.Session, src []byte) []yakIncludeScan {
-	res, err := session.ScanSource(src, planscan.CommentFamilyC, planscan.MaskConfig{})
-	if err != nil {
-		return nil
-	}
-	var out []yakIncludeScan
-	for _, m := range res.Matches {
-		if m.ID != yakRuleInclude {
-			continue
-		}
-		if match := yakIncludeLiteralRe.FindStringSubmatch(string(res.Masked[m.To:])); match != nil {
-			out = append(out, yakIncludeScan{literal: true, path: strings.Clone(decodeYakString(match[1]))})
-			continue
-		}
-		out = append(out, yakIncludeScan{})
-	}
-	return out
-}
-
-func scanYakIncludes(src string) []yakIncludeScan {
-	session, err := planscan.OpenSession(yakPlanRules, yakPlanRules.Allowed(true))
-	if err != nil {
-		return nil
-	}
-	defer session.Close()
-	return scanYakIncludesWithSession(session, []byte(src))
-}
-
-func resolveYakInclude(fs fi.FileSystem, fileToKey map[string]string, importerFile, raw string) string {
-	raw = strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
-	if raw == "" {
-		return ""
-	}
-	candidates := []string{raw, path.Join(ssa.UnitDir(fs, importerFile), raw)}
-	for _, candidate := range candidates {
-		for _, p := range []string{candidate, candidate + ".yak", candidate + ".yaklang"} {
-			if key := fileToKey[ssa.NormalizeUnitPath(fs, p)]; key != "" {
-				return key
-			}
-		}
-	}
-	return ""
 }
