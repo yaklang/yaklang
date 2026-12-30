@@ -1,11 +1,13 @@
 package searchers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/yaklang/yaklang/common/utils/lowhttp"
 )
@@ -69,6 +71,22 @@ func NewSearchApiClient(config *SearchApiConfig) *SearchApiClient {
 
 // Search returns one page of Google results. Pages start at 1.
 func (c *SearchApiClient) Search(query string, page int) (*SearchApiResponse, error) {
+	if c.Config.Timeout < 0 {
+		return nil, errors.New("searchapi timeout must not be negative")
+	}
+	timeout := c.Config.Timeout
+	if timeout == 0 {
+		timeout = 30
+	}
+	// The timeout is the deadline for the whole search, covering connecting,
+	// sending the request and reading the full response.
+	deadline := time.Now().Add(time.Duration(timeout * float64(time.Second)))
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	defer cancel()
+	return c.searchWithContext(ctx, timeout, query, page)
+}
+
+func (c *SearchApiClient) searchWithContext(ctx context.Context, timeout float64, query string, page int) (*SearchApiResponse, error) {
 	if c.Config.APIKey == "" {
 		return nil, errors.New("searchapi api key is required")
 	}
@@ -78,13 +96,24 @@ func (c *SearchApiClient) Search(query string, page int) (*SearchApiResponse, er
 	if page < 1 {
 		page = 1
 	}
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining := time.Until(deadline).Seconds()
+		if remaining <= 0 {
+			return nil, errors.New("searchapi search timed out")
+		}
+		if remaining < timeout {
+			timeout = remaining
+		}
+	}
 
 	baseURL := c.Config.BaseURL
 	if baseURL == "" {
 		baseURL = DefaultSearchApiBaseURL
 	}
 	opts := []lowhttp.LowhttpOpt{
-		lowhttp.WithTimeoutFloat(c.Config.Timeout),
+		lowhttp.WithContext(ctx),
+		lowhttp.WithTimeoutFloat(timeout),
+		lowhttp.WithConnectTimeoutFloat(timeout),
 	}
 	if c.Config.Proxy != "" {
 		opts = append(opts, lowhttp.WithProxy(c.Config.Proxy))
