@@ -588,7 +588,6 @@ func (e *ssaEmitter) planFrameArgumentsSSA(counts map[string]*valueNameUse, shar
 			if e.frameSize <= 0 || offset < 0 || info.disp > -8 || offset%8 != 0 {
 				return
 			}
-			e.frameAccesses[3] = true // u64 view
 			if fx.Kind == ssamachine.Store && fx.Block != nil && fx.Block.GetId() == e.fn.EnterBlock &&
 				fx.Value != nil && fx.After != nil {
 				if id := fx.Value.GetId(); e.paramNames[id] != "" {
