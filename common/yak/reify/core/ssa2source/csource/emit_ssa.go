@@ -1207,7 +1207,9 @@ func (e *ssaEmitter) header() {
 		e.out.WriteString(entry.decl + "\n")
 		e.declaredExterns[entry.name] = true
 	}
-	e.out.WriteString("void *calloc(size_t, size_t);\n")
+	if !e.declaredExterns["calloc"] {
+		e.out.WriteString("void *calloc(size_t, size_t);\n")
+	}
 	e.out.WriteString("#include <string.h>\n")
 	if e.readableC {
 		e.out.WriteString("#ifndef __REIFY_READABLE_HELPERS_DEFINED\n#define __REIFY_READABLE_HELPERS_DEFINED\n")
