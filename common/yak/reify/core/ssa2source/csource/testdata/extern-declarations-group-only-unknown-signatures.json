@@ -29,6 +29,7 @@
       "void exit(int) __attribute__((__noreturn__));",
       "void _exit(int) __attribute__((__noreturn__));",
       "int rand(void);",
+      "void *calloc(size_t, size_t);",
       "#include <string.h>",
       "uint64_t alpha(), beta();",
       "/* ABI sysv64: args none; return rax(u64) */",

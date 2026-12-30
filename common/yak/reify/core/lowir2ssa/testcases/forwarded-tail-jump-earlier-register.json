@@ -1,0 +1,49 @@
+{
+  "name": "forwarded-tail-jump-earlier-register",
+  "note": "A tail jump keeps a write to an earlier argument register.",
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx,r12,r13,r14,r15 growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function wrapper @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:i64 = constant 0x6",
+    "  0x1001  write_register %rsi, v1",
+    "  0x1002  v2:i64 = read_register %rcx",
+    "  0x1003  branch v2 -> b2, b3",
+    "block b2 @ 0x1010",
+    "  0x1010  v3:i64 = constant 0x5",
+    "  0x1011  write_register %rdi, v3",
+    "  0x1012  jump 0x2000",
+    "block b3 @ 0x1020",
+    "  0x1020  return"
+  ],
+  "ssair": [
+    "extern sub_0x2000",
+    "wrapper <i64> (1) arg3",
+    "type: () -> any",
+    "entry_0: (<nil condition>)",
+    "<i64> t2 = <i64> 6",
+    "If [<i64> arg3] true -> b2_1, false -> b3_2",
+    "b2_1: <- entry_0  (<nil condition>)",
+    "<i64> t3 = <i64> 5",
+    "<any> t4 = call <any> sub_0x2000 (<i64> 5, <i64> 6) binding[] member[]",
+    "ret <any> t4",
+    "b3_2: <- entry_0  (<nil condition>)",
+    "ret <any> t5",
+    ""
+  ],
+  "source": [
+    "void wrapper(uint64_t arg3) {",
+    "    v2 = undefined; /* undefined source */",
+    "    if (arg3) {",
+    "      v6 = sub_0x2000(0x5, 0x6);",
+    "      return v6;",
+    "    } else {",
+    "      return v2;",
+    "    }",
+    "}",
+    "",
+    ""
+  ]
+}

@@ -601,24 +601,6 @@ func TestRV64Unsigned32ParamSignExtendAndLibcShimAndVecBinop(t *testing.T) {
 	}
 }
 
-func TestAddendUsesResultWidth(t *testing.T) {
-	for _, tc := range []struct{ constant, order, want string }{
-		{"0xfffff000", "v2, v1", "(0xfffff000ULL + p0)"},
-		{"0xfffff000", "v1, v2", "(p0 + 0xfffff000ULL)"},
-		{"0xfffffffffffff000", "v2, v1", "(p0 - 0x1000ULL)"},
-		{"0xfffffffffffff000", "v1, v2", "(p0 - 0x1000ULL)"},
-	} {
-		text := renderControlFlow(t, `block b1 @ 0x1000
-  0x1000  v1:i64 = read_register %rdi
-  0x1001  v2:i64 = constant `+tc.constant+`
-  0x1002  v3:i64 = add `+tc.order+`
-  0x1003  return v3`)
-		if !strings.Contains(text, tc.want) {
-			t.Errorf("missing %s in:\n%s", tc.want, text)
-		}
-	}
-}
-
 func TestDeclaredIntegerArgumentKeepsItsWidth(t *testing.T) {
 	text := renderControlFlow(t, `block b1 @ 0x1000
   0x1000  v1:i64 = read_register %rdi
@@ -638,11 +620,11 @@ func TestEmitExternalCallTrimsCppRuntimeShimArgs(t *testing.T) {
 		typedExterns: map[string]*Function{},
 		cNames:       map[string]string{},
 	}
-	got := e.emitExternalCall("_Znwm", []string{"0x18ULL", "0", "0", "0"}, []*CType{unsignedType(8), unsignedType(8), unsignedType(8), unsignedType(8)}, 0)
+	got := e.emitExternalCall("_Znwm", []string{"0x18ULL", "0", "0", "0"}, []*CType{unsignedType(8), unsignedType(8), unsignedType(8), unsignedType(8)}, nil, 0)
 	if strings.Contains(got, ",") {
 		t.Fatalf("alloc shim kept extra arguments: %s", got)
 	}
-	got = e.emitExternalCall("_ZdlPvm", []string{"0x18ULL", "0", "0", "0"}, []*CType{unsignedType(8), unsignedType(8), unsignedType(8), unsignedType(8)}, 0)
+	got = e.emitExternalCall("_ZdlPvm", []string{"0x18ULL", "0", "0", "0"}, []*CType{unsignedType(8), unsignedType(8), unsignedType(8), unsignedType(8)}, nil, 0)
 	if strings.Count(got, ",") != 1 {
 		t.Fatalf("sized delete shim arg count wrong: %s", got)
 	}

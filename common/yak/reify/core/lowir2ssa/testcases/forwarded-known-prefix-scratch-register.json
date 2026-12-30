@@ -1,0 +1,37 @@
+{
+  "name": "forwarded-known-prefix-scratch-register",
+  "note": "A scratch register beyond the prototype does not hide the first input.",
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx,r12,r13,r14,r15 growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function wrapper @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:ptr64 = constant 0x8000",
+    "  0x1001  write_register %rsi, v1",
+    "  0x1002  v2:i64 = constant 0x5",
+    "  0x1003  write_register %rdx, v2",
+    "  0x1003  write_register %r8, v2",
+    "  0x1004  call @strncmp",
+    "  0x1005  return"
+  ],
+  "ssair": [
+    "extern strncmp",
+    "wrapper <any> (1) arg0",
+    "type: () -> any",
+    "entry_0: (<nil condition>)",
+    "<ptr64> t2 = <ptr64> 32768",
+    "<i64> t3   = <i64> 5",
+    "<any> t4   = call <any> strncmp (<any> arg0, <ptr64> 32768, <i64> 5) binding[] member[]",
+    "ret <any> t4",
+    ""
+  ],
+  "source": [
+    "void wrapper(uint64_t arg0) {",
+    "    v4 = strncmp(arg0, 0x8000, 0x5);",
+    "    return v4;",
+    "}",
+    "",
+    ""
+  ]
+}

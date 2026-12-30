@@ -36,6 +36,7 @@
       "void abort(void) __attribute__((__noreturn__));",
       "void exit(int) __attribute__((__noreturn__));",
       "void _exit(int) __attribute__((__noreturn__));",
+      "void *calloc(size_t, size_t);",
       "#include <string.h>",
       "/* ABI sysv64: args rcx(ptr), rdx(u64); return rax(u64) */",
       "static uint64_t reify_store_at_minus8(void *p0, uint64_t p1);",
@@ -43,12 +44,13 @@
       "/* ABI sysv64: args rcx(ptr), rdx(u64); return rax(u64) */",
       "static uint64_t reify_store_at_minus8(void *p0, uint64_t p1) {",
       "    union { uint8_t bytes[208]; uint64_t u64[26]; void * ptr[26]; } frame_data = {0};",
-      "    void *v16 = 0;",
+      "    uint8_t *frame = frame_data.bytes + 144;",
+      "    uint64_t v18 = 0;",
       "",
-      "    memcpy((frame_data.bytes + 136), (void *[]){ p0 }, sizeof p0);",
+      "    memcpy((frame - 0x8), (void *[]){ p0 }, sizeof p0);",
       "    (*(uint8_t *)(p0)) = 0x7fULL;",
-      "    v16 = frame_data.ptr[17];",
-      "    return (*((uint8_t *)((((uintptr_t)(v16)) + ((uintptr_t)(p1))))));",
+      "    v18 = (*((uint8_t *)((((uintptr_t)(frame_data.ptr[17])) + ((uintptr_t)(p1))))));",
+      "    return v18;",
       "}"
     ]
   }

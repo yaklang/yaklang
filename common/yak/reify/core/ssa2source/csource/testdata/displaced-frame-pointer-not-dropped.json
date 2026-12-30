@@ -38,6 +38,7 @@
       "void abort(void) __attribute__((__noreturn__));",
       "void exit(int) __attribute__((__noreturn__));",
       "void _exit(int) __attribute__((__noreturn__));",
+      "void *calloc(size_t, size_t);",
       "#include <string.h>",
       "uint64_t fill_out();",
       "/* ABI sysv64: args none; return rax(u64) */",
@@ -45,12 +46,11 @@
       "",
       "/* ABI sysv64: args none; return rax(u64) */",
       "static uint64_t reify_sub_0x1400014c0(void) {",
-      "    uint8_t *frame = (uint8_t[352]){0} + 288;",
-      "    uint64_t v4 = 0;",
+      "    union { uint8_t bytes[352]; uint64_t u64[44]; } frame_data = {0};",
+      "    uint8_t *frame = frame_data.bytes + 288;",
       "",
-      "    (*(uint64_t *)((frame - 0x8))) = v4;",
       "    fill_out((frame - 0x18));",
-      "    return (*((uint64_t *)((frame - 0x18))));",
+      "    return frame_data.u64[33];",
       "}"
     ]
   }

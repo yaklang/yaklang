@@ -33,6 +33,7 @@
       "void abort(void) __attribute__((__noreturn__));",
       "void exit(int) __attribute__((__noreturn__));",
       "void _exit(int) __attribute__((__noreturn__));",
+      "void *calloc(size_t, size_t);",
       "#include <string.h>",
       "static uint8_t __reify_tls[65536] __attribute__((unused));",
       "static uint8_t __reify_gs[65536] __attribute__((unused));",

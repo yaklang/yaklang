@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-//go:embed testdata/readable_regressions.json
+//go:embed testdata/readable/readable_regressions.json
 var readableRegressionFS embed.FS
 
 type readableRegressionCase struct {
@@ -40,7 +40,7 @@ func readableRegressionCollectors() map[string]func(*ssaEmitter, string) []textE
 }
 
 func TestReadableRegressionJSONFixtures(t *testing.T) {
-	raw, err := readableRegressionFS.ReadFile("testdata/readable_regressions.json")
+	raw, err := readableRegressionFS.ReadFile("testdata/readable/readable_regressions.json")
 	if err != nil {
 		t.Fatal(err)
 	}
