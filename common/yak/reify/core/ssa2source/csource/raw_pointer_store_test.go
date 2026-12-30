@@ -1,6 +1,7 @@
 package csource
 
 import (
+	"strings"
 	"testing"
 )
 

@@ -34,6 +34,7 @@
       "void abort(void) __attribute__((__noreturn__));",
       "void exit(int) __attribute__((__noreturn__));",
       "void _exit(int) __attribute__((__noreturn__));",
+      "void *calloc(size_t, size_t);",
       "#include <string.h>",
       "/* ABI win64: args rcx(u64); return rax(i64) */",
       "static int64_t reify_dispatch(uint64_t p0);",

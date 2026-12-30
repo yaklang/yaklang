@@ -1,0 +1,43 @@
+{
+  "name": "forwarded-gap-does-not-leak-past-call",
+  "note": "An argument gap from an earlier call does not leak into a later call.",
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx,r12,r13,r14,r15 growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function wrapper @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:i64 = constant 0x9",
+    "  0x1001  write_register %rdx, v1",
+    "  0x1002  call @before",
+    "  0x1003  v2:i64 = constant 0x4",
+    "  0x1004  write_register %rdi, v2",
+    "  0x1005  v3:i64 = constant 0x7",
+    "  0x1006  write_register %rsi, v3",
+    "  0x1007  call @after",
+    "  0x1008  return"
+  ],
+  "ssair": [
+    "extern after",
+    "extern before",
+    "wrapper",
+    "type: () -> any",
+    "entry_0: (<nil condition>)",
+    "<i64> t1 = <i64> 9",
+    "<any> t2 = call <any> before () binding[] member[]",
+    "<i64> t3 = <i64> 4",
+    "<i64> t4 = <i64> 7",
+    "<any> t5 = call <any> after (<i64> 4, <i64> 7) binding[] member[]",
+    "ret <any> t5",
+    ""
+  ],
+  "source": [
+    "void wrapper(void) {",
+    "    v2 = before();",
+    "    v5 = after(0x4, 0x7);",
+    "    return v5;",
+    "}",
+    "",
+    ""
+  ]
+}

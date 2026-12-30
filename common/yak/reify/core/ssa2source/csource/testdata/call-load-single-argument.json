@@ -25,6 +25,7 @@
       "void abort(void) __attribute__((__noreturn__));",
       "void exit(int) __attribute__((__noreturn__));",
       "void _exit(int) __attribute__((__noreturn__));",
+      "void *calloc(size_t, size_t);",
       "#include <string.h>",
       "uint64_t produce(), consume();",
       "/* ABI sysv64: args none; return none(void) */",
@@ -32,10 +33,10 @@
       "",
       "/* ABI sysv64: args none; return none(void) */",
       "static void reify_probe(void) {",
-      "    void *v5;",
+      "    uint64_t v5;",
       "",
-      "    v5 = (void *)(produce());",
-      "    consume(((uint32_t)((*((uint32_t *)(uintptr_t)(v5))))));",
+      "    v5 = produce();",
+      "    consume(((uint32_t)((*((uint32_t *)(v5))))));",
       "    return;",
       "}"
     ]

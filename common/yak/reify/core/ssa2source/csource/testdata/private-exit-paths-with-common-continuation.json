@@ -45,6 +45,7 @@
       "void abort(void) __attribute__((__noreturn__));",
       "void exit(int) __attribute__((__noreturn__));",
       "void _exit(int) __attribute__((__noreturn__));",
+      "void *calloc(size_t, size_t);",
       "#include <string.h>",
       "uint64_t private_exit(), after_loop();",
       "/* ABI sysv64: args rdi(ptr), rsi(u64), rdx(u64), rcx(u64); return rax(u64) */",

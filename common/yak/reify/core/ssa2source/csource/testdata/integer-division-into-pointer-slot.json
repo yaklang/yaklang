@@ -26,6 +26,7 @@
       "void abort(void) __attribute__((__noreturn__));",
       "void exit(int) __attribute__((__noreturn__));",
       "void _exit(int) __attribute__((__noreturn__));",
+      "void *calloc(size_t, size_t);",
       "#include <string.h>",
       "/* ABI sysv64: args rdi(u64); return rax(ptr) */",
       "static void * reify_divide(uint64_t p0);",

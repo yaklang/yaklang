@@ -1,0 +1,47 @@
+{
+  "name": "forwarded-sibling-read-insufficient-b2-first",
+  "note": "A sibling read does not prove a register input for a later call.",
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx,r12,r13,r14,r15 growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function wrapper @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:i64 = read_register %rcx",
+    "  0x1001  branch v1 -> b2, b3",
+    "block b2 @ 0x1010",
+    "  0x1010  v2:i64 = read_register %rdi",
+    "  0x1011  return v2",
+    "block b3 @ 0x1020",
+    "  0x1020  v3:i64 = constant 0x7",
+    "  0x1021  write_register %rsi, v3",
+    "  0x1022  call @helper",
+    "  0x1023  return"
+  ],
+  "ssair": [
+    "extern helper",
+    "wrapper <i64> (1) arg0, <i64> (2) arg3",
+    "type: () -> any",
+    "entry_0: (<nil condition>)",
+    "If [<i64> arg3] true -> b2_1, false -> b3_2",
+    "b2_1: <- entry_0  (<nil condition>)",
+    "ret <i64> arg0",
+    "b3_2: <- entry_0  (<nil condition>)",
+    "<i64> t3 = <i64> 7",
+    "<any> t4 = call <any> helper () binding[] member[]",
+    "ret <any> t4",
+    ""
+  ],
+  "source": [
+    "void wrapper(uint64_t arg0, uint64_t arg3) {",
+    "    if (arg3) {",
+    "      return arg0;",
+    "    } else {",
+    "      v6 = helper();",
+    "      return v6;",
+    "    }",
+    "}",
+    "",
+    ""
+  ]
+}

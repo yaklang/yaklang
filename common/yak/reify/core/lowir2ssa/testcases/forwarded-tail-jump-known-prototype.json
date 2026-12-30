@@ -1,0 +1,49 @@
+{
+  "name": "forwarded-tail-jump-known-prototype",
+  "note": "A known tail call receives both required inputs.",
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx,r12,r13,r14,r15 growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function wrapper @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:i64 = constant 0x6",
+    "  0x1001  write_register %rsi, v1",
+    "  0x1002  v2:i64 = read_register %rsi",
+    "  0x1003  branch v2 -> b2, b3",
+    "block b2 @ 0x1010",
+    "  0x1010  v3:i64 = constant 0x5",
+    "  0x1011  write_register %rdi, v3",
+    "  0x1012  jump @strcmp",
+    "block b3 @ 0x1020",
+    "  0x1020  return"
+  ],
+  "ssair": [
+    "extern strcmp",
+    "wrapper",
+    "type: () -> any",
+    "entry_0: (<nil condition>)",
+    "<i64> t1 = <i64> 6",
+    "If [<i64> 6] true -> b2_1, false -> b3_2",
+    "b2_1: <- entry_0  (<nil condition>)",
+    "<i64> t2 = <i64> 5",
+    "<any> t3 = call <any> strcmp (<i64> 5, <i64> 6) binding[] member[]",
+    "ret <any> t3",
+    "b3_2: <- entry_0  (<nil condition>)",
+    "ret <any> t4",
+    ""
+  ],
+  "source": [
+    "void wrapper(void) {",
+    "    v1 = undefined; /* undefined source */",
+    "    if (0x6) {",
+    "      v5 = strcmp(0x5, 0x6);",
+    "      return v5;",
+    "    } else {",
+    "      return v1;",
+    "    }",
+    "}",
+    "",
+    ""
+  ]
+}

@@ -31,6 +31,7 @@
       "void abort(void) __attribute__((__noreturn__));",
       "void exit(int) __attribute__((__noreturn__));",
       "void _exit(int) __attribute__((__noreturn__));",
+      "void *calloc(size_t, size_t);",
       "#include <string.h>",
       "/* ABI sysv64: args rdi(ptr), rsi(u64); return rax(u64) */",
       "static uint64_t reify_probe(void *p0, uint64_t p1);",

@@ -1,0 +1,46 @@
+{
+  "name": "forwarded-across-join-b3-first",
+  "note": "An input survives a call-free join.",
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx,r12,r13,r14,r15 growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function wrapper @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:i64 = read_register %rdi",
+    "  0x1001  branch v1 -> b3, b2",
+    "block b2 @ 0x1010",
+    "  0x1010  jump -> b4",
+    "block b3 @ 0x1020",
+    "  0x1020  jump -> b4",
+    "block b4 @ 0x1030",
+    "  0x1030  v2:i64 = constant 0x9",
+    "  0x1031  write_register %rsi, v2",
+    "  0x1032  call 0x2000",
+    "  0x1033  return"
+  ],
+  "ssair": [
+    "extern sub_0x2000",
+    "wrapper <i64> (1) arg0",
+    "type: () -> any",
+    "entry_0: (<nil condition>)",
+    "If [<i64> arg0] true -> b3_1, false -> b2_2",
+    "b3_1: <- entry_0  (<nil condition>)",
+    "jump -> b4_3",
+    "b2_2: <- entry_0  (<nil condition>)",
+    "jump -> b4_3",
+    "b4_3: <- b3_1 b2_2  (<nil condition>)",
+    "<i64> t2 = <i64> 9",
+    "<any> t3 = call <any> sub_0x2000 (<i64> arg0, <i64> 9) binding[] member[]",
+    "ret <any> t3",
+    ""
+  ],
+  "source": [
+    "void wrapper(uint64_t arg0) {",
+    "    v6 = sub_0x2000(arg0, 0x9);",
+    "    return v6;",
+    "}",
+    "",
+    ""
+  ]
+}
