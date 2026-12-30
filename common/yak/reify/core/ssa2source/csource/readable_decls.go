@@ -593,7 +593,7 @@ func renderedBaseScalar(tok string) (renderedDeclInfo, bool) {
 	case "uintptr_t", "intptr_t", "size_t", "ssize_t", "ptrdiff_t", "intmax_t", "uintmax_t":
 		return renderedDeclInfo{integer: true, bits: 64}, true
 	case "__reify_alias_ptr":
-		return renderedDeclInfo{voidPointer: true}, true
+		return renderedDeclInfo{pointer: true, pointerDepth: 1, typeTag: "void", voidPointer: true}, true
 	case "FILE":
 		return renderedDeclInfo{typeTag: "FILE"}, true
 	case "bool", "_Bool":

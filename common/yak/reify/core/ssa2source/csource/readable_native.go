@@ -1,6 +1,9 @@
 package csource
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 // collectReadableNativeMacroEdits lowers the small readable helper macros to
 // equivalent native C expressions. The helpers remain in the prelude for
@@ -103,7 +106,8 @@ func expandReadableNativeMacrosFiltered(text string, depth int, skipV128 bool) s
 							expanded[k] = expandReadableNativeMacrosFiltered(arg, depth+1, skipV128)
 						}
 						if !(skipV128 && strings.HasPrefix(name, "__reify_v128_")) {
-							if rendered, ok := renderReadableNativeMacro(name, expanded); ok {
+							standalone := readableNativeStandaloneStatement(text, i, close+1)
+							if rendered, ok := renderReadableNativeMacro(name, expanded, standalone); ok {
 								b.WriteString(rendered)
 								i = close + 1
 								continue
@@ -226,25 +230,170 @@ func nativeIntegerWidth(name, prefix string) (string, bool) {
 	return bits, true
 }
 
-func renderReadableNativeMacro(name string, args []string) (string, bool) {
+func readableNativeIsStoreMacro(name string) bool {
+	if name == "__reify_ptr_store" || name == "__reify_ptr_store_at" || name == "__reify_v128_store" {
+		return true
+	}
+	if strings.HasPrefix(name, "__reify_store_") {
+		trimmed := strings.TrimSuffix(name, "_at")
+		_, ok := nativeIntegerWidth(trimmed, "__reify_store_")
+		return ok
+	}
+	return false
+}
+
+func readableNativeStandaloneStatement(text string, start, end int) bool {
+	if start < 0 || end > len(text) || start >= end {
+		return false
+	}
+	j := start - 1
+	for j >= 0 && (text[j] == ' ' || text[j] == '\t' || text[j] == '\r') {
+		j--
+	}
+	if j >= 0 && text[j] != '\n' && text[j] != '{' && text[j] != '}' && text[j] != ';' {
+		return false
+	}
+	k := end
+	for k < len(text) {
+		switch text[k] {
+		case ' ', '\t', '\r', '\n':
+			k++
+		default:
+			return text[k] == ';'
+		}
+	}
+	return false
+}
+
+func readableNativeStoreAddress(arg string) string {
+	s := strings.TrimSpace(arg)
+	for len(s) >= 2 && s[0] == '(' && matchingParen(s, 0) == len(s)-1 {
+		inner := strings.TrimSpace(s[1 : len(s)-1])
+		if inner == "" || inner == s {
+			break
+		}
+		s = inner
+	}
+	if readableNativeSimpleAddress(s) {
+		return s
+	}
+	return "(" + s + ")"
+}
+
+// readableNativeSimpleAddress reports a primary expression that can follow a
+// cast without another enclosing pair: identifier, member, index, or call.
+func readableNativeSimpleAddress(s string) bool {
+	if s == "" {
+		return false
+	}
+	if c := s[0]; c != '_' && !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') {
+		return false
+	}
+	i := 0
+	for i < len(s) && isIdentByte(s[i]) {
+		i++
+	}
+	for i < len(s) {
+		switch s[i] {
+		case '.':
+			i++
+			j := i
+			for j < len(s) && isIdentByte(s[j]) {
+				j++
+			}
+			if j == i {
+				return false
+			}
+			i = j
+		case '-':
+			if i+1 >= len(s) || s[i+1] != '>' {
+				return false
+			}
+			i += 2
+			j := i
+			for j < len(s) && isIdentByte(s[j]) {
+				j++
+			}
+			if j == i {
+				return false
+			}
+			i = j
+		case '[':
+			close := matchingBracket(s, i)
+			if close <= i {
+				return false
+			}
+			i = close + 1
+		case '(':
+			close := matchingParen(s, i)
+			if close <= i {
+				return false
+			}
+			i = close + 1
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func readableNativeLooksLikePointer(s string) bool {
+	v := strings.TrimSpace(s)
+	for len(v) >= 2 && v[0] == '(' && matchingParen(v, 0) == len(v)-1 {
+		inner := strings.TrimSpace(v[1 : len(v)-1])
+		if inner == "" || inner == v {
+			break
+		}
+		v = inner
+	}
+	if v == "0" || v == "0ULL" || v == "0U" || v == "NULL" {
+		return true
+	}
+	if strings.HasPrefix(v, "\"") || strings.HasPrefix(v, "&") && !strings.HasPrefix(v, "&&") {
+		return true
+	}
+	if strings.HasPrefix(v, "(") {
+		if close := simpleCastClose(v, 0, len(v)); close > 0 {
+			typeText := v[1:close]
+			if strings.Contains(typeText, "*") {
+				if _, ok := parseCastTypeToken(typeText); ok {
+					return true
+				}
+			}
+		}
+	}
+	if v == "frame" || strings.HasPrefix(v, "__reify_data_") {
+		return true
+	}
+	if ident, ok := readableSimpleIdent(v); ok && strings.HasSuffix(ident, "_ptr") {
+		return true
+	}
+	return false
+}
+
+func renderReadableNativeMacro(name string, args []string, standalone bool) (string, bool) {
 	if structTag, ok := strings.CutPrefix(name, "__reify_ptr_struct_"); ok && len(args) == 1 && isCIdentifier(structTag) {
 		return "((struct " + structTag + " *)(" + args[0] + "))", true
 	}
 	if bits, ok := nativeIntegerWidth(name, "__reify_load_"); ok && len(args) == 1 {
-		t := "uint" + bits + "_t"
-		return "(*(const " + t + " *)(" + args[0] + "))", true
+		alias := "__reify_u" + bits
+		return "(*(const " + alias + " *)(" + args[0] + "))", true
 	}
 	if bits, ok := nativeIntegerWidth(name, "__reify_store_"); ok && len(args) == 2 {
 		t := "uint" + bits + "_t"
-		return "((*(" + t + " *)(" + args[0] + ")) = " + renderNativeIntegerCast(t, args[1]) + ")", true
+		value := renderNativeIntegerCast(t, args[1])
+		if standalone {
+			return "*(" + t + " *)" + readableNativeStoreAddress(args[0]) + " = " + value, true
+		}
+		return "((*(" + t + " *)(" + args[0] + ")) = " + value + ")", true
 	}
 	if strings.HasPrefix(name, "__reify_load_") && strings.HasSuffix(name, "_at") && len(args) == 2 {
 		width, ok := nativeIntegerWidth(strings.TrimSuffix(name, "_at"), "__reify_load_")
 		if !ok {
 			return "", false
 		}
-		t := "uint" + width + "_t"
-		return "(((const " + t + " *)(" + args[0] + "))[" + args[1] + "])", true
+		alias := "__reify_u" + width
+		return "(((const " + alias + " *)(" + args[0] + "))[" + args[1] + "])", true
 	}
 	if strings.HasPrefix(name, "__reify_store_") && strings.HasSuffix(name, "_at") && len(args) == 3 {
 		width, ok := nativeIntegerWidth(strings.TrimSuffix(name, "_at"), "__reify_store_")
@@ -252,7 +401,11 @@ func renderReadableNativeMacro(name string, args []string) (string, bool) {
 			return "", false
 		}
 		t := "uint" + width + "_t"
-		return "(((((" + t + " *)(" + args[0] + "))[" + args[1] + "]) = " + renderNativeIntegerCast(t, args[2]) + "))", true
+		value := renderNativeIntegerCast(t, args[2])
+		if standalone {
+			return "((" + t + " *)" + readableNativeStoreAddress(args[0]) + ")[" + args[1] + "] = " + value, true
+		}
+		return "(((" + t + " *)(" + args[0] + "))[" + args[1] + "] = " + value + ")", true
 	}
 	switch name {
 	case "__reify_ptr":
@@ -277,19 +430,33 @@ func renderReadableNativeMacro(name string, args []string) (string, bool) {
 		}
 	case "__reify_ptr_load":
 		if len(args) == 1 {
-			return "(*((void **)(" + args[0] + ")))", true
+			return "(*((const __reify_alias_ptr *)(" + args[0] + ")))", true
 		}
 	case "__reify_ptr_store":
 		if len(args) == 2 {
-			return "((*((void **)(" + args[0] + "))) = ((void *)(" + args[1] + ")))", true
+			value := args[1]
+			if !readableNativeLooksLikePointer(value) {
+				value = "((void *)(" + value + "))"
+			}
+			if standalone {
+				return "*(void **)" + readableNativeStoreAddress(args[0]) + " = " + value, true
+			}
+			return "((*((void **)(" + args[0] + "))) = (" + value + "))", true
 		}
 	case "__reify_ptr_load_at":
 		if len(args) == 2 {
-			return "(((void **)(" + args[0] + "))[" + args[1] + "])", true
+			return "(((const __reify_alias_ptr *)(" + args[0] + "))[" + args[1] + "])", true
 		}
 	case "__reify_ptr_store_at":
 		if len(args) == 3 {
-			return "((((void **)(" + args[0] + "))[" + args[1] + "]) = ((void *)(" + args[2] + ")))", true
+			value := args[2]
+			if !readableNativeLooksLikePointer(value) {
+				value = "((void *)(" + value + "))"
+			}
+			if standalone {
+				return "((void **)" + readableNativeStoreAddress(args[0]) + ")[" + args[1] + "] = " + value, true
+			}
+			return "(((void **)(" + args[0] + "))[" + args[1] + "] = (" + value + "))", true
 		}
 	case "__reify_v128_zero":
 		if len(args) == 0 {
@@ -301,6 +468,9 @@ func renderReadableNativeMacro(name string, args []string) (string, bool) {
 		}
 	case "__reify_v128_store":
 		if len(args) == 2 {
+			if standalone {
+				return "*(__reify_v128_t *)" + readableNativeStoreAddress(args[0]) + " = " + args[1], true
+			}
 			return "((*(__reify_v128_t *)(" + args[0] + ")) = (" + args[1] + "))", true
 		}
 	}
@@ -308,10 +478,41 @@ func renderReadableNativeMacro(name string, args []string) (string, bool) {
 }
 
 func renderNativeIntegerCast(t, arg string) string {
-	if isNativeIntegerLiteral(arg) {
+	if isNativeIntegerLiteral(arg) && nativeIntegerLiteralFits(t, arg) {
 		return arg
 	}
 	return "((" + t + ")(" + arg + "))"
+}
+
+func nativeIntegerLiteralFits(t, arg string) bool {
+	bitsText := strings.TrimSuffix(strings.TrimPrefix(t, "uint"), "_t")
+	bits, err := strconv.Atoi(bitsText)
+	if err != nil || bits <= 0 || bits > 64 {
+		return false
+	}
+	s := strings.TrimSpace(arg)
+	if s == "" || s[0] == '-' {
+		return false
+	}
+	if s[0] == '+' {
+		s = strings.TrimSpace(s[1:])
+	}
+	i := len(s)
+	for i > 0 && (s[i-1] == 'u' || s[i-1] == 'U' || s[i-1] == 'l' || s[i-1] == 'L') {
+		i--
+	}
+	digits := s[:i]
+	if digits == "" {
+		return false
+	}
+	value, err := strconv.ParseUint(digits, 0, 64)
+	if err != nil {
+		return false
+	}
+	if bits == 64 {
+		return true
+	}
+	return value <= (uint64(1)<<uint(bits))-1
 }
 
 func isNativeIntegerLiteral(arg string) bool {

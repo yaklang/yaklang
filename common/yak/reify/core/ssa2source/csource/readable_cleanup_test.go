@@ -61,7 +61,7 @@ func TestReadableNativeMacrosLowerToExpressions(t *testing.T) {
 			t.Fatalf("native rewrite left %s in:\n%s", banned, got)
 		}
 	}
-	if !strings.Contains(got, "const uint32_t *") || !strings.Contains(got, "uint64_t *") {
+	if !strings.Contains(got, "const __reify_u32 *") || !strings.Contains(got, "uint64_t *") {
 		t.Fatalf("native rewrite did not emit typed dereferences:\n%s", got)
 	}
 }

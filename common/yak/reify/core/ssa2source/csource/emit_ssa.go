@@ -250,6 +250,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 		groups := []readableEditGroup{
 			{rounds: 2, collectors: []readableEditCollector{collectReadableEarlyNativeMacroEdits}},
 			{rounds: 4, collectors: []readableEditCollector{collectReadableCoreSimplifyEdits}},
+			{rounds: 3, collectors: []readableEditCollector{collectReadableParenCleanupEdits}},
 			{rounds: 8, parallel: true, collectors: []readableEditCollector{
 				collectReadableDerefEdits,
 				collectReadableArrayCastEdits,
@@ -317,17 +318,21 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 			{rounds: 8, collectors: []readableEditCollector{collectReadableBranchCleanupEdits}},
 			{rounds: 2, collectors: []readableEditCollector{collectReadableDeadCodeEdits}},
 			{rounds: 8, collectors: []readableEditCollector{collectReadableABIHelperEdits}},
+			{rounds: 2, collectors: []readableEditCollector{collectReadableUintptrChainEdits}},
+			{rounds: 2, collectors: []readableEditCollector{collectReadableParenCleanupEdits}},
 			{rounds: 1, collectors: []readableEditCollector{collectReadableFloatPointerCastEdits}},
+			{rounds: 2, collectors: []readableEditCollector{collectReadableUintptrChainEdits}},
 			{rounds: 6, collectors: []readableEditCollector{collectReadableGotoBlockWrapEdits}},
 			{rounds: 1, collectors: []readableEditCollector{collectReadableGotoDirectBreakEdits}},
 			{rounds: 1, collectors: []readableEditCollector{collectReadableGotoLoopFlagEdits}},
 			{rounds: 1, collectors: []readableEditCollector{collectReadableDeadCodeEdits}},
 			{rounds: 1, collectors: []readableEditCollector{collectReadableFallthroughGotoEdits}},
 			{rounds: 1, collectors: []readableEditCollector{collectReadableLineWrapEdits}},
+			{rounds: 1, collectors: []readableEditCollector{collectReadableLongCastLineWrapEdits}},
+			{rounds: 1, collectors: []readableEditCollector{collectReadableExitIndentFixEdits}},
 			{rounds: 2, collectors: []readableEditCollector{collectReadableDeadCodeEdits}},
 			{rounds: 1, collectors: []readableEditCollector{collectReadableFallthroughGotoEdits}},
 			{rounds: 1, collectors: []readableEditCollector{collectReadableUnusedLabelEdits}},
-			{rounds: 1, collectors: []readableEditCollector{collectReadablePackLinesEdits}},
 		}
 		bodyText = e.applyReadableGroups(bodyText, groups)
 		if len(e.readableStructPtrMacros) > 0 {
@@ -9631,6 +9636,15 @@ func (e *ssaEmitter) readablePointerText(text string) bool {
 // readableBytePointerOperand casts a pointer arithmetic base to byte
 // addressing only when its pointee is not already one byte wide.
 func (e *ssaEmitter) readableBytePointerOperand(v ssa.Value, text string) string {
+	token := strings.TrimSpace(text)
+	for len(token) >= 2 && token[0] == '(' && matchingParen(token, 0) == len(token)-1 {
+		token = strings.TrimSpace(token[1 : len(token)-1])
+	}
+	if info := e.declNameTypes[token]; info != nil && pointerCType(info) && info.Elem != nil {
+		if info.Kind == TypePointer && info.Elem.Kind != TypeVoid && info.Elem.SizeBytes() > 1 {
+			return "((uint8_t *)(" + text + "))"
+		}
+	}
 	if t := e.exprCType(v); t != nil && pointerCType(t) {
 		if t.Kind == TypePointer && t.Elem != nil && t.Elem.Kind == TypeVoid {
 			return text

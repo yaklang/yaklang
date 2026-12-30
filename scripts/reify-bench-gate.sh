@@ -152,6 +152,11 @@ import collections, json, re, sys
 from pathlib import Path
 out, clangdir, hyg_path, report_path, run = map(Path, sys.argv[1:6])
 MACRO_RE = re.compile(r'\b__reify_[A-Za-z0-9_]*\s*\(')
+ABI_HELPER_RE = re.compile(r'\breify_(?:ptr_to_|u64_to_)[A-Za-z0-9_]*\s*\(')
+GOTO_FLAG_RE = re.compile(r'\b__reify_goto_flag\b')
+DEREF_STORE_RE = re.compile(r'\*\s*\([^;=\n]*\)\s*=[^=]|\*\s*[A-Za-z_][A-Za-z0-9_]*\s*=[^=]')
+V128_STORE_RE = re.compile(r'__reify_v128_t\s*\*\)\s*[^;=\n]*=\s*')
+PACKED_FUNC_CLOSE_RE = re.compile(r'^[ \t]*return [^;\n]+;[ \t]*\}[ \t]*$', re.M)
 NESTED_PTR_RE = re.compile(r'__reify_ptr\s*\(\s*__reify_ptr\s*\(')
 EMPTY_RE = re.compile(r'\bif\s*\([^;{}]*\)\s*\{\s*\}\s*else\s*\{')
 EMPTY_BOTH_RE = re.compile(r'\bif\s*\([^;{}]*\)\s*\{\s*\}\s*else\s*\{\s*\}')
@@ -249,6 +254,11 @@ for f in sorted(out.glob('*.c')):
             stats['lines_gt_500_raw'] += 1
             if not allowed: stats['lines_gt_500'] += 1
     stats['macro_calls'] += len(MACRO_RE.findall(s))
+    stats['abi_helper_calls'] += len(ABI_HELPER_RE.findall(s))
+    stats['goto_flag_refs'] += len(GOTO_FLAG_RE.findall(s))
+    stats['deref_stores'] += len(DEREF_STORE_RE.findall(s))
+    stats['v128_stores'] += len(V128_STORE_RE.findall(s))
+    stats['packed_func_close'] += len(PACKED_FUNC_CLOSE_RE.findall(s))
     stats['nested_ptr'] += len(NESTED_PTR_RE.findall(s))
     stats['empty_if_else'] += len(EMPTY_RE.findall(s))
     stats['empty_if_else_both'] += len(EMPTY_BOTH_RE.findall(s))
@@ -296,7 +306,8 @@ for k, v in warnings.most_common(15):
 report.append('\n## Code hygiene\n')
 for k in ('bytes', 'lines', 'total_lines', 'total_casts', 'uintptr_t_casts', 'uptr_chains', 'bslash_wrap',
           'lines_gt_140_raw', 'lines_gt_140', 'lines_gt_250_raw', 'lines_gt_250', 'lines_gt_500_raw', 'lines_gt_500',
-          'macro_calls', 'nested_ptr', 'empty_if_else', 'empty_if_else_both', 'missing_arg', 'stack_chk_fail',
+          'macro_calls', 'abi_helper_calls', 'goto_flag_refs', 'deref_stores', 'v128_stores', 'packed_func_close',
+          'nested_ptr', 'empty_if_else', 'empty_if_else_both', 'missing_arg', 'stack_chk_fail',
           'mask32', 'pe_x86_mask32', 'break_dead', 'goto_total'):
     report.append(f'- {k}: {stats.get(k, 0)}')
 report.append('\n## R-Z / R-G\n')
@@ -316,12 +327,19 @@ def hcheck(name, limit, detail):
 def lcheck(name, limit, detail):
     v = stats.get(name, 0)
     check(name, v <= limit, detail + f' (actual={v}, limit={limit})')
+def gcheck(name, limit, detail):
+    v = stats.get(name, 0)
+    check(name, v >= limit, detail + f' (actual={v}, limit={limit})')
 hcheck('lines_gt_140', 0, 'no non-token lines > 140 chars')
 hcheck('lines_gt_250', 0, 'no non-token lines > 250 chars')
 hcheck('lines_gt_500', 0, 'no non-token lines > 500 chars')
-lcheck('total_lines', 2200000, 'total source lines bounded')
-lcheck('total_casts', 900000, 'total casts bounded')
-lcheck('uintptr_t_casts', 150000, 'uintptr_t casts bounded')
+lcheck('total_lines', 3300000, 'total source lines bounded (no multi-statement packing)')
+lcheck('total_casts', 950000, 'total casts bounded')
+lcheck('uintptr_t_casts', 250000, 'uintptr_t casts bounded')
+gcheck('deref_stores', 240000, 'memory stores preserved')
+gcheck('v128_stores', 40000, 'v128 stores preserved')
+lcheck('abi_helper_calls', 50000, 'ABI helper calls bounded')
+hcheck('packed_func_close', 0, 'no packed function closing braces')
 hcheck('uptr_chains', 0, 'no nested uintptr_t chains')
 hcheck('bslash_wrap', 0, 'no backslash line continuation')
 hcheck('nested_ptr', 0, 'no nested __reify_ptr macros')

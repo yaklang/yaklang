@@ -61,16 +61,40 @@ func collectReadableVoidPointerMemberEdits(e *ssaEmitter, text string) []textEdi
 			if !strings.Contains(line, "memcpy") {
 				continue
 			}
-			afterMemcpy := strings.Index(line, "__reify_lv")
-			targetRel := strings.Index(line[afterMemcpy:], "= (__reify_lv)")
-			if targetRel < 0 {
+			memcpyAt := strings.Index(line, "memcpy")
+			openAt := strings.IndexByte(line[memcpyAt:], '(')
+			if openAt < 0 {
 				continue
 			}
-			targetPart := strings.TrimSpace(line[lineStart-lineStart : afterMemcpy+targetRel])
-			// Extract the variable immediately before '='.
-			eq := strings.LastIndexByte(targetPart, '=')
-			_ = eq
-			targetPart = strings.TrimSpace(line[:afterMemcpy+targetRel])
+			openAt += memcpyAt
+			closeMem := matchingParenMasked(line, openAt)
+			if closeMem <= openAt {
+				continue
+			}
+			tail := closeMem + 1
+			for tail < len(line) && (line[tail] == ' ' || line[tail] == '\t') {
+				tail++
+			}
+			if tail < len(line) && line[tail] == ';' {
+				tail++
+			}
+			for tail < len(line) && (line[tail] == ' ' || line[tail] == '\t') {
+				tail++
+			}
+			stmtEnd := strings.IndexByte(line[tail:], ';')
+			if stmtEnd < 0 {
+				continue
+			}
+			stmt := line[tail : tail+stmtEnd]
+			eq := strings.IndexByte(stmt, '=')
+			if eq <= 0 {
+				continue
+			}
+			rhs := strings.TrimSpace(stmt[eq+1:])
+			if !strings.Contains(rhs, "__reify_lv") {
+				continue
+			}
+			targetPart := strings.TrimSpace(stmt[:eq])
 			tStart := len(targetPart)
 			for tStart > 0 && isIdentByte(targetPart[tStart-1]) {
 				tStart--

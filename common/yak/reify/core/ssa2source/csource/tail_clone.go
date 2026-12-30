@@ -400,7 +400,11 @@ func tailCompoundGotoEditsMaskedInto(body, masked string, maxStmts, maxBytes, cl
 			if !child.ok || child.kind == "break" || child.kind == "continue" || child.start <= labelStart {
 				return "", "", false
 			}
-			edits = append(edits, textEdit{start: scan.start, end: scan.end, text: "{ " + child.text + " }"})
+			wrapped := "{ " + child.text + " }"
+			if strings.Contains(child.text, "\n") {
+				wrapped = tailFormatClone(child.text, 0)
+			}
+			edits = append(edits, textEdit{start: scan.start, end: scan.end, text: wrapped})
 		}
 		if len(edits) == 0 {
 			return "", "", false

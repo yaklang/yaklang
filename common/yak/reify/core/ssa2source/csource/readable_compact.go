@@ -37,11 +37,7 @@ func compactableBlockHeader(t string) bool {
 	if body == "" {
 		return false
 	}
-	if body == "else" || body == "} else" {
-		return true
-	}
-	if strings.HasPrefix(body, "} else if (") || strings.HasPrefix(body, "else if (") ||
-		strings.HasPrefix(body, "if (") || strings.HasPrefix(body, "while (") {
+	if strings.HasPrefix(body, "if (") || strings.HasPrefix(body, "else if (") {
 		return !strings.Contains(body, "{") && !strings.Contains(body, "}")
 	}
 	return false
@@ -172,7 +168,15 @@ func compactLooksLikeDeclaration(t string) bool {
 }
 
 const compactMaxBlockLines = 8
-const compactMaxCombinedLen = 140
+const compactMaxCombinedLen = 120
+
+func compactSingleExitStatement(stmt string) bool {
+	s := strings.TrimSpace(stmt)
+	if !strings.HasSuffix(s, ";") {
+		return false
+	}
+	return s == "break;" || s == "continue;" || strings.HasPrefix(s, "return ") || s == "return;"
+}
 
 // collectReadableCompactEdits compacts trivial brace blocks into one physical
 // line. A single simple statement needs no braces; up to three short direct
@@ -223,31 +227,15 @@ func collectReadableCompactEdits(e *ssaEmitter, text string) []textEdit {
 		if closeIndent != headerIndent {
 			continue
 		}
-		isElseClose := closeTrim == "} else {" || (strings.HasPrefix(closeTrim, "} else if (") && strings.HasSuffix(closeTrim, "{"))
-		if closeTrim != "}" && !isElseClose {
+		if closeTrim != "}" {
 			continue
 		}
-		if strings.Contains(closeTrim, "//") || strings.Contains(closeTrim, "/*") {
+		if len(body) != 1 || !compactSingleExitStatement(body[0]) {
 			continue
 		}
 		indent := header.raw[:headerIndent]
 		prefix := strings.TrimRight(strings.TrimSuffix(headerTrim, "{"), " \t")
-		var replacement string
-		if len(body) == 1 {
-			stmt := body[0]
-			if isElseClose {
-				replacement = prefix + " " + stmt + " " + strings.TrimPrefix(closeTrim, "} ")
-			} else {
-				replacement = prefix + " " + stmt
-			}
-		} else {
-			joined := strings.Join(body, " ")
-			if isElseClose {
-				replacement = strings.TrimSpace(headerTrim) + " " + joined + " " + closeTrim
-			} else {
-				replacement = headerTrim + " " + joined + " }"
-			}
-		}
+		replacement := prefix + " " + body[0]
 		if len(indent)+len(replacement) > compactMaxCombinedLen {
 			continue
 		}

@@ -30,7 +30,9 @@ func collectReadableCastEdits(e *ssaEmitter, text string) []textEdit {
 		}
 		cast := compactCastTypeToken(masked[i+1 : close])
 		v128Cast := cast == "__reify_v128_t"
-		if !v128Cast && !isReadableScalarCast(cast) {
+		pointerCast := strings.HasSuffix(cast, "*") && !strings.ContainsAny(cast, "()") &&
+			cast != "__reify_v128_t*"
+		if !v128Cast && !pointerCast && !isReadableScalarCast(cast) {
 			continue
 		}
 		q := close + 1
@@ -45,6 +47,15 @@ func collectReadableCastEdits(e *ssaEmitter, text string) []textEdit {
 			continue
 		}
 		operand := strings.TrimSpace(text[q:end])
+		if pointerCast {
+			expr := strings.TrimSpace(stripOuterTextParens(strings.TrimSpace(operand)))
+			if expr != "" && (readableV128ValueExpr(e, declScopes, i, expr) || readableFrameV128Ref(e, expr)) {
+				repl := "__reify_v128_to_u64(" + expr + ")"
+				edits = append(edits, textEdit{start: i, end: end, text: repl})
+				lastEnd = end
+			}
+			continue
+		}
 		if v128Cast {
 			if isV128ValueHelper(inner) {
 				edits = append(edits, textEdit{start: i, end: end, text: stripOuterTextParens(strings.TrimSpace(operand))})

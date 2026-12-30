@@ -495,7 +495,7 @@ func wrapReadableFinalText(e *ssaEmitter, text string) string {
 		text, _ = applySimplifyEdits(text, nil, edits)
 	}
 	text, _ = applySimplifyEdits(text, nil, collectReadableFinalLineWrapEdits(e, text))
-	return packReadableFinalLines(text)
+	return text
 }
 
 func packableStatementLine(line string) bool {
@@ -642,7 +642,7 @@ func collectReadableLineWrapEdits(_ *ssaEmitter, text string) []textEdit {
 }
 
 func collectReadableFinalLineWrapEdits(_ *ssaEmitter, text string) []textEdit {
-	return collectRenderedLineWrapEdits(text, true, finalSourceLine)
+	return collectRenderedLineWrapEdits(text, false, finalSourceLine)
 }
 
 // collectRenderedLineWrapEdits wraps long lines after all other rewrites have

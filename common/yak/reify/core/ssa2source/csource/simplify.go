@@ -1370,6 +1370,27 @@ func collectDeclCastEdits(text, masked string, spans []codeSpan, pointerBits int
 		if len(decls) == 0 {
 			continue
 		}
+		volatilePointers := map[string]bool{}
+		if strings.Contains(masked[braceOpen+1:braceClose], "volatile void *") {
+			for pos := braceOpen + 1; pos < braceClose; {
+				rel := strings.Index(masked[pos:braceClose], "volatile void *")
+				if rel < 0 {
+					break
+				}
+				p := pos + rel + len("volatile void *")
+				for p < braceClose && (masked[p] == ' ' || masked[p] == '\t') {
+					p++
+				}
+				nameStart := p
+				for p < braceClose && isIdentByte(masked[p]) {
+					p++
+				}
+				if p > nameStart {
+					volatilePointers[masked[nameStart:p]] = true
+				}
+				pos = p
+			}
+		}
 		processBody := func(start, end int) {
 			for i := start; i < end; i++ {
 				if masked[i] != '(' {
@@ -1465,6 +1486,42 @@ func collectDeclCastEdits(text, masked string, spans []codeSpan, pointerBits int
 				next := innerClose + 1
 				for next < end && (masked[next] == ' ' || masked[next] == '\t' || masked[next] == '\n' || masked[next] == '\r') {
 					next++
+				}
+				innerOperandEnd, operandOK := readableCastOperandEnd(masked, next)
+				if operandOK && innerOperandEnd <= next {
+					continue
+				}
+				if readable {
+					if !operandOK {
+						continue
+					}
+					if operandEnd < end && innerOperandEnd != operandEnd {
+						continue
+					}
+					// Unparenthesized chains leave operandEnd at the function end.
+					// Keep the bridge unless it is a pointer-to-pointer cast of a
+					// volatile pointer variable (the bridge is then a redundant
+					// round-trip through uintptr_t).
+					if operandEnd == end {
+						if strings.Count(target, "*") < 2 {
+							continue
+						}
+						operandName := ""
+						if next < end && masked[next] == '(' {
+							if c := matchingParenMasked(masked, next); c > next && c < end {
+								operandName = strings.TrimSpace(masked[next+1 : c])
+							}
+						} else {
+							j := next
+							for j < end && isIdentByte(masked[j]) {
+								j++
+							}
+							operandName = masked[next:j]
+						}
+						if !volatilePointers[operandName] {
+							continue
+						}
+					}
 				}
 				if integerCastTarget(target) && integerCastTarget(innerTarget) {
 					outerBits := cIntegerBits(target)
