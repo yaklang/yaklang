@@ -94,7 +94,7 @@ func readableDeadValueExprStart(masked string, start, end int) (int, bool) {
 				continue
 			}
 			if (word == "if" || word == "while" || word == "for" || word == "switch") && k < end && masked[k] == '(' {
-				close := matchingParen(masked, k)
+				close := matchingParenMasked(masked, k)
 				if close <= k || close >= end {
 					return -1, false
 				}

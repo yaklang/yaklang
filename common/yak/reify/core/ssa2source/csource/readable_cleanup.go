@@ -209,7 +209,7 @@ func collectReadableBranchCleanupEdits(e *ssaEmitter, text string) []textEdit {
 			i += 2
 			continue
 		}
-		close := matchingParen(masked, p)
+		close := matchingParenMasked(masked, p)
 		if close <= p {
 			i += 2
 			continue
@@ -370,7 +370,11 @@ func collectReadableGotoInvertEdits(e *ssaEmitter, text string) []textEdit {
 	if e == nil || !e.readableC || !strings.Contains(text, "goto L_") {
 		return nil
 	}
-	return invertGotoBranchEdits(text)
+	_, masked := e.readableTextInfo(text)
+	if len(masked) != len(text) {
+		return nil
+	}
+	return invertGotoBranchEditsMasked(text, masked)
 }
 
 // collectReadableFallthroughGotoEdits removes an unconditional goto whose

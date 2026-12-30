@@ -23,7 +23,7 @@ func collectReadableArrayCastEdits(e *ssaEmitter, text string) []textEdit {
 		if spanAt >= len(spans) || i < spans[spanAt].start {
 			continue
 		}
-		close := matchingParen(masked, i)
+		close := matchingParenMasked(masked, i)
 		if close <= i || close+1 >= len(masked) || masked[close+1] != '[' {
 			continue
 		}
@@ -106,7 +106,7 @@ func parseCastPointerBase(masked string, start, end int) (typ string, baseStart,
 	if p >= end || masked[p] != '(' {
 		return "", 0, 0, false
 	}
-	close := matchingParen(masked, p)
+	close := matchingParenMasked(masked, p)
 	if close <= p || close >= end {
 		return "", 0, 0, false
 	}

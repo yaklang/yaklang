@@ -84,7 +84,7 @@ func collectReadableVoidPointerMemberEdits(e *ssaEmitter, text string) []textEdi
 				continue
 			}
 			open := lineStart + originAt + 1
-			close := matchingParen(masked, open)
+			close := matchingParenMasked(masked, open)
 			if close <= open || close > lineEnd {
 				continue
 			}

@@ -15,7 +15,7 @@ func readableWrappedCastRange(masked string, castStart, operandEnd int) (int, in
 		if j < 0 || masked[j] != '(' {
 			break
 		}
-		close := matchingParen(masked, j)
+		close := matchingParenMasked(masked, j)
 		if close < end {
 			break
 		}
@@ -92,7 +92,7 @@ func readableCastConditionContext(masked string, wrapStart, wrapEnd int) bool {
 	}
 	// Direct control-statement condition: if/while/switch ( ... ) with only
 	// the cast expression inside.
-	if wrapStart < len(masked) && masked[wrapStart] == '(' && matchingParen(masked, wrapStart) == wrapEnd-1 {
+	if wrapStart < len(masked) && masked[wrapStart] == '(' && matchingParenMasked(masked, wrapStart) == wrapEnd-1 {
 		end := wrapStart
 		p := wrapStart - 1
 		for p >= 0 && isWrapSpace(masked[p]) {
@@ -114,7 +114,7 @@ func readableCastSwitchCondition(masked string, wrapStart, wrapEnd int) bool {
 	if wrapStart < 0 || wrapStart >= len(masked) || masked[wrapStart] != '(' {
 		return false
 	}
-	if matchingParen(masked, wrapStart) != wrapEnd-1 {
+	if matchingParenMasked(masked, wrapStart) != wrapEnd-1 {
 		return false
 	}
 	p := wrapStart - 1
@@ -303,7 +303,7 @@ func readableOperandSpanForward(masked string, pos int) int {
 	}
 	start := p
 	if masked[p] == '(' {
-		close := matchingParen(masked, p)
+		close := matchingParenMasked(masked, p)
 		if close < 0 {
 			return start
 		}
@@ -352,7 +352,7 @@ func readablePostfixEnd(masked string, p int) int {
 	for end < len(masked) {
 		switch masked[end] {
 		case '(':
-			close := matchingParen(masked, end)
+			close := matchingParenMasked(masked, end)
 			if close <= end {
 				return end
 			}
@@ -581,7 +581,7 @@ func readablePointerArithmeticCastContext(e *ssaEmitter, scopes []renderedDeclSc
 		if j < 0 || masked[j] != '(' {
 			break
 		}
-		close := matchingParen(masked, j)
+		close := matchingParenMasked(masked, j)
 		if close < exprEnd {
 			break
 		}

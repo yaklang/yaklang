@@ -196,7 +196,7 @@ func readableTrimSpanEnd(s string, start, end int) int {
 func readableStripSpanParens(masked string, start, end int) (int, int) {
 	for start < end {
 		start, end = readableTrimSpan(masked, start, end)
-		if start >= end || masked[start] != '(' || matchingParen(masked, start) != end-1 {
+		if start >= end || masked[start] != '(' || matchingParenMasked(masked, start) != end-1 {
 			break
 		}
 		start++

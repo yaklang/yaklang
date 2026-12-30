@@ -80,7 +80,7 @@ func collectReadableOldStyleCallArgEdits(e *ssaEmitter, text string) []textEdit 
 			if open < 0 || masked[open] != '(' {
 				continue
 			}
-			close := matchingParen(masked, open)
+			close := matchingParenMasked(masked, open)
 			if close <= open || close >= scope.end {
 				continue
 			}

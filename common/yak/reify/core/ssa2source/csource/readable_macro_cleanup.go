@@ -64,7 +64,7 @@ func collectReadableMacroCleanupEdits(e *ssaEmitter, text string) []textEdit {
 			i = nameEnd
 			continue
 		}
-		outerClose := matchingParen(masked, outerOpen)
+		outerClose := matchingParenMasked(masked, outerOpen)
 		if outerClose < 0 {
 			i = nameEnd
 			continue
@@ -133,7 +133,7 @@ func collectReadableMacroCleanupEdits(e *ssaEmitter, text string) []textEdit {
 			i = outerClose + 1
 			continue
 		}
-		innerClose := matchingParen(masked, innerOpen)
+		innerClose := matchingParenMasked(masked, innerOpen)
 		if innerClose < 0 || macroSkipSpace(masked, innerClose+1) != outerClose {
 			i = outerClose + 1
 			continue

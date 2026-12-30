@@ -1,18 +1,9 @@
 package csource
 
 import (
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
-)
-
-var (
-	gotoWrapLabelParseRE = regexp.MustCompile(`^(L_[A-Za-z0-9_]+)\s*:\s*;?\s*$`)
-	gotoWrapGotoRE       = regexp.MustCompile(`\bgoto\s+(L_[A-Za-z0-9_]+)\s*;`)
-	gotoWrapCtrlRE       = regexp.MustCompile(`\b(break|continue)\s*;`)
-	gotoWrapKeywordRE    = regexp.MustCompile(`\b(switch|for|while|do|if|else)\b`)
-	gotoWrapWhile0RE     = regexp.MustCompile(`while\s*\(\s*0\s*\)\s*;`)
 )
 
 type gotoWrapLine struct {
@@ -73,17 +64,26 @@ func gotoWrapBraceKind(masked string, bracePos int) byte {
 		}
 	}
 	prefix := masked[cut:bracePos]
-	matches := gotoWrapKeywordRE.FindAllString(prefix, -1)
-	if len(matches) == 0 {
-		return 'b'
-	}
-	switch matches[len(matches)-1] {
-	case "switch":
-		return 's'
-	case "for", "while", "do":
-		return 'l'
-	case "if", "else":
-		return 'i'
+	for i := len(prefix); i > 0; {
+		for i > 0 && !isIdentByte(prefix[i-1]) {
+			i--
+		}
+		if i == 0 {
+			break
+		}
+		j := i
+		for j > 0 && isIdentByte(prefix[j-1]) {
+			j--
+		}
+		switch prefix[j:i] {
+		case "switch":
+			return 's'
+		case "for", "while", "do":
+			return 'l'
+		case "if", "else":
+			return 'i'
+		}
+		i = j
 	}
 	return 'b'
 }
@@ -92,13 +92,144 @@ func gotoWrapLineOf(pos int, starts []int) int {
 	return sort.Search(len(starts), func(i int) bool { return starts[i] > pos }) - 1
 }
 
-var gotoWrapLoopStartRE = regexp.MustCompile(`^(for|while|do|switch)\b`)
+func gotoWrapLoopStartWord(t string) bool {
+	for _, word := range [...]string{"for", "while", "do", "switch"} {
+		if strings.HasPrefix(t, word) {
+			if len(t) == len(word) || !isIdentByte(t[len(word)]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func gotoWrapSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'
+}
+
+func gotoWrapParseLabel(s string) (string, bool) {
+	if len(s) < 4 || s[0] != 'L' || s[1] != '_' {
+		return "", false
+	}
+	i := 2
+	for i < len(s) && isIdentByte(s[i]) {
+		i++
+	}
+	if i == 2 {
+		return "", false
+	}
+	name := s[:i]
+	for i < len(s) && gotoWrapSpace(s[i]) {
+		i++
+	}
+	if i >= len(s) || s[i] != ':' {
+		return "", false
+	}
+	i++
+	for i < len(s) && gotoWrapSpace(s[i]) {
+		i++
+	}
+	if i < len(s) && s[i] == ';' {
+		i++
+	}
+	for i < len(s) && gotoWrapSpace(s[i]) {
+		i++
+	}
+	return name, i == len(s)
+}
+
+func gotoWrapParseGotoAt(line string, i int) (end, nameStart, nameEnd int, ok bool) {
+	p := i + 4
+	if p >= len(line) || !gotoWrapSpace(line[p]) {
+		return 0, 0, 0, false
+	}
+	for p < len(line) && gotoWrapSpace(line[p]) {
+		p++
+	}
+	if p+2 > len(line) || line[p] != 'L' || line[p+1] != '_' {
+		return 0, 0, 0, false
+	}
+	nameStart = p
+	p += 2
+	nameEnd = p
+	for p < len(line) && isIdentByte(line[p]) {
+		p++
+		nameEnd = p
+	}
+	if nameEnd == nameStart+2 {
+		return 0, 0, 0, false
+	}
+	for p < len(line) && gotoWrapSpace(line[p]) {
+		p++
+	}
+	if p >= len(line) || line[p] != ';' {
+		return 0, 0, 0, false
+	}
+	return p + 1, nameStart, nameEnd, true
+}
+
+func gotoWrapParseCtrlAt(line string, i int) (end int, cont, ok bool) {
+	word := "break"
+	if line[i] == 'c' {
+		word = "continue"
+	}
+	p := i + len(word)
+	if p > len(line) || line[i:p] != word {
+		return 0, false, false
+	}
+	for p < len(line) && gotoWrapSpace(line[p]) {
+		p++
+	}
+	if p >= len(line) || line[p] != ';' {
+		return 0, false, false
+	}
+	return p + 1, word == "continue", true
+}
+
+func gotoWrapParseWhile0(s string) (int, bool) {
+	for off := 0; off < len(s); {
+		idx := strings.Index(s[off:], "while")
+		if idx < 0 {
+			return 0, false
+		}
+		start := off + idx
+		p := start + 5
+		if p < len(s) {
+			for p < len(s) && gotoWrapSpace(s[p]) {
+				p++
+			}
+			if p < len(s) && s[p] == '(' {
+				p++
+				for p < len(s) && gotoWrapSpace(s[p]) {
+					p++
+				}
+				if p < len(s) && s[p] == '0' {
+					p++
+					for p < len(s) && gotoWrapSpace(s[p]) {
+						p++
+					}
+					if p < len(s) && s[p] == ')' {
+						p++
+						for p < len(s) && gotoWrapSpace(s[p]) {
+							p++
+						}
+						if p < len(s) && s[p] == ';' {
+							return p + 1, true
+						}
+					}
+				}
+			}
+		}
+		off = start + 1
+	}
+	return 0, false
+}
 
 func gotoWrapSameDepthHeaderOK(lines []gotoWrapLine, hdr, firstLine int) bool {
 	t := lines[hdr].maskedTrim
 	if t == "" || strings.HasPrefix(t, "}") || strings.HasPrefix(t, "else") ||
 		strings.HasPrefix(t, "case ") || strings.HasPrefix(t, "default:") ||
-		gotoWrapLoopStartRE.MatchString(t) {
+		gotoWrapLoopStartWord(t) {
 		return false
 	}
 	for k := hdr - 1; k >= firstLine; k-- {
@@ -129,8 +260,9 @@ func collectReadableGotoBlockWrapEdits(e *ssaEmitter, text string) []textEdit {
 	if len(spans) == 0 {
 		return nil
 	}
-	var lines []gotoWrapLine
-	var lineStarts []int
+	lineCap := strings.Count(text, "\n") + 1
+	lines := make([]gotoWrapLine, 0, lineCap)
+	lineStarts := make([]int, 0, lineCap)
 	var stack []byte
 	nest := 0
 	for start := 0; start < len(text); {
@@ -174,28 +306,14 @@ func collectReadableGotoBlockWrapEdits(e *ssaEmitter, text string) []textEdit {
 		ln.nestStart = nest
 		base := ln.start
 		maskedLine := masked[base:ln.end]
-		var events []lineEvent
-		for i := 0; i < len(maskedLine); i++ {
-			switch maskedLine[i] {
+		for i := 0; i < len(maskedLine); {
+			c := maskedLine[i]
+			switch c {
 			case '{':
-				events = append(events, lineEvent{pos: i, kind: '{'})
-			case '}':
-				events = append(events, lineEvent{pos: i, kind: '}'})
-			}
-		}
-		for _, m := range gotoWrapGotoRE.FindAllStringSubmatchIndex(maskedLine, -1) {
-			events = append(events, lineEvent{pos: m[0], kind: 'g', m: m})
-		}
-		for _, m := range gotoWrapCtrlRE.FindAllStringSubmatchIndex(maskedLine, -1) {
-			events = append(events, lineEvent{pos: m[0], kind: 'c', m: m})
-		}
-		sort.SliceStable(events, func(i, j int) bool { return events[i].pos < events[j].pos })
-		for _, ev := range events {
-			switch ev.kind {
-			case '{':
-				kind := gotoWrapBraceKind(masked, base+ev.pos)
+				kind := gotoWrapBraceKind(masked, base+i)
 				stack = append(stack, kind)
 				stackLines = append(stackLines, li)
+				i++
 			case '}':
 				if len(stack) > 0 {
 					kind := stack[len(stack)-1]
@@ -203,42 +321,59 @@ func collectReadableGotoBlockWrapEdits(e *ssaEmitter, text string) []textEdit {
 					stack = stack[:len(stack)-1]
 					stackLines = stackLines[:len(stackLines)-1]
 					if kind == 'l' {
-						if loc := gotoWrapWhile0RE.FindStringIndex(maskedLine[ev.pos+1:]); loc != nil {
+						if rel, ok := gotoWrapParseWhile0(maskedLine[i+1:]); ok {
 							wrapperCloseLine[openLine] = li
-							wrapperExitOff[openLine] = base + ev.pos + 1 + loc[1]
+							wrapperExitOff[openLine] = base + i + 1 + rel
 						}
 					}
 					if len(stack) < ln.minDepth {
 						ln.minDepth = len(stack)
 					}
 				}
+				i++
 			case 'g':
-				gotos = append(gotos, gotoWrapOcc{
-					line:  li,
-					start: base + ev.m[0],
-					end:   base + ev.m[1],
-					name:  maskedLine[ev.m[2]:ev.m[3]],
-					stack: string(stack),
-				})
-			case 'c':
-				nearestLine := 0
-				var nearestKind byte
-				for si := len(stack) - 1; si >= 0; si-- {
-					if stack[si] == 'l' || stack[si] == 's' {
-						nearestLine = stackLines[si]
-						nearestKind = stack[si]
-						break
+				if (i == 0 || !isIdentByte(maskedLine[i-1])) && strings.HasPrefix(maskedLine[i:], "goto") {
+					if end, ns, ne, ok := gotoWrapParseGotoAt(maskedLine, i); ok {
+						gotos = append(gotos, gotoWrapOcc{
+							line:  li,
+							start: base + i,
+							end:   base + end,
+							name:  maskedLine[ns:ne],
+							stack: string(stack),
+						})
+						i = end
+						continue
 					}
 				}
-				ctrls = append(ctrls, gotoWrapOcc{
-					line:            li,
-					start:           base + ev.m[0],
-					end:             base + ev.m[1],
-					stack:           string(stack),
-					cont:            maskedLine[ev.m[2]:ev.m[3]] == "continue",
-					nearestLoopLine: nearestLine,
-					nearestLoopKind: nearestKind,
-				})
+				i++
+			case 'b', 'c':
+				if i == 0 || !isIdentByte(maskedLine[i-1]) {
+					if end, cont, ok := gotoWrapParseCtrlAt(maskedLine, i); ok {
+						nearestLine := 0
+						var nearestKind byte
+						for si := len(stack) - 1; si >= 0; si-- {
+							if stack[si] == 'l' || stack[si] == 's' {
+								nearestLine = stackLines[si]
+								nearestKind = stack[si]
+								break
+							}
+						}
+						ctrls = append(ctrls, gotoWrapOcc{
+							line:            li,
+							start:           base + i,
+							end:             base + end,
+							stack:           string(stack),
+							cont:            cont,
+							nearestLoopLine: nearestLine,
+							nearestLoopKind: nearestKind,
+						})
+						i = end
+						continue
+					}
+				}
+				i++
+			default:
+				i++
 			}
 		}
 		ln.endDepth = len(stack)
@@ -278,8 +413,8 @@ func collectReadableGotoBlockWrapEdits(e *ssaEmitter, text string) []textEdit {
 		}
 		labels := make(map[string]int)
 		for li := firstLine; li <= lastLine; li++ {
-			if m := gotoWrapLabelParseRE.FindStringSubmatch(lines[li].maskedTrim); m != nil {
-				labels[m[1]] = li
+			if name, ok := gotoWrapParseLabel(lines[li].maskedTrim); ok {
+				labels[name] = li
 			}
 		}
 		var cands []gotoWrapCandidate
@@ -417,8 +552,8 @@ func collectReadableGotoBlockWrapEdits(e *ssaEmitter, text string) []textEdit {
 		var chosen []interval
 		usedLabels := make(map[string]bool)
 		for _, ln := range lines {
-			if m := gotoWrapLabelParseRE.FindStringSubmatch(ln.maskedTrim); m != nil {
-				usedLabels[m[1]] = true
+			if name, ok := gotoWrapParseLabel(ln.maskedTrim); ok {
+				usedLabels[name] = true
 			}
 		}
 		wrapperLabel := make(map[int]string)
@@ -437,8 +572,8 @@ func collectReadableGotoBlockWrapEdits(e *ssaEmitter, text string) []textEdit {
 					rest = strings.TrimSpace(masked[exitOff:lines[closeLine].end])
 				}
 				if rest == "" && closeLine+1 < len(lines) {
-					if m := gotoWrapLabelParseRE.FindStringSubmatch(lines[closeLine+1].maskedTrim); m != nil {
-						lbl = m[1]
+					if name, ok := gotoWrapParseLabel(lines[closeLine+1].maskedTrim); ok {
+						lbl = name
 					}
 				}
 			}

@@ -165,20 +165,20 @@ func loopFlagGotoCompact(maskedLine string, g loopFlagGoto, flagName string, idx
 	return "", false
 }
 
-func collectReadableGotoLoopFlagEdits(e *ssaEmitter, text string) []textEdit {
-	if !strings.Contains(text, "goto L_") {
-		return nil
-	}
-	masked := cleanupCodeMasked(text, e)
-	if len(masked) != len(text) {
-		return nil
-	}
-	spans := topLevelBraceSpans(masked)
-	if len(spans) == 0 {
-		return nil
-	}
-	var lines []loopFlagLine
-	var lineStarts []int
+type loopFlagStructure struct {
+	lines      []loopFlagLine
+	lineStarts []int
+	frames     []loopFlagFrame
+	gotos      []loopFlagGoto
+}
+
+// scanLoopFlagStructure parses lines, brace frames and goto tokens in one
+// left-to-right pass. The masked text has literals/comments blanked, so braces
+// and keywords encountered in order are already position-sorted.
+func scanLoopFlagStructure(text, masked string) loopFlagStructure {
+	lineCap := strings.Count(text, "\n") + 1
+	lines := make([]loopFlagLine, 0, lineCap)
+	lineStarts := make([]int, 0, lineCap)
 	for start := 0; start < len(text); {
 		nl := strings.IndexByte(text[start:], '\n')
 		end := len(text)
@@ -198,79 +198,87 @@ func collectReadableGotoLoopFlagEdits(e *ssaEmitter, text string) []textEdit {
 		})
 		start = nlEnd
 	}
-	lineOf := func(pos int) int {
-		return sort.Search(len(lineStarts), func(i int) bool { return lineStarts[i] > pos }) - 1
-	}
 	var frames []loopFlagFrame
 	var stack []int
 	var gotos []loopFlagGoto
-	type ev struct {
-		pos  int
-		kind byte
-		m    []int
-	}
 	for li := range lines {
 		ln := &lines[li]
 		ln.startDepth = len(stack)
 		ln.minDepth = len(stack)
 		base := ln.start
 		mline := masked[base:ln.end]
-		var events []ev
-		for i := 0; i < len(mline); i++ {
+		for i := 0; i < len(mline); {
 			switch mline[i] {
-			case '{':
-				events = append(events, ev{pos: i, kind: '{'})
-			case '}':
-				events = append(events, ev{pos: i, kind: '}'})
-			}
-		}
-		for _, m := range gotoWrapGotoRE.FindAllStringSubmatchIndex(mline, -1) {
-			events = append(events, ev{pos: m[0], kind: 'g', m: m})
-		}
-		sort.SliceStable(events, func(i, j int) bool { return events[i].pos < events[j].pos })
-		for _, e := range events {
-			switch e.kind {
 			case '{':
 				f := loopFlagFrame{
 					id:       len(frames),
-					kind:     gotoWrapBraceKind(masked, base+e.pos),
+					kind:     gotoWrapBraceKind(masked, base+i),
 					openLine: li,
-					openPos:  base + e.pos,
+					openPos:  base + i,
 				}
 				frames = append(frames, f)
 				stack = append(stack, f.id)
+				i++
 			case '}':
 				if len(stack) > 0 {
 					id := stack[len(stack)-1]
 					stack = stack[:len(stack)-1]
 					frames[id].closeLine = li
-					frames[id].closePos = base + e.pos
+					frames[id].closePos = base + i
 					if len(stack) < ln.minDepth {
 						ln.minDepth = len(stack)
 					}
 				}
+				i++
 			case 'g':
-				topLS := -1
-				var fset map[int]bool
-				for i := len(stack) - 1; i >= 0; i-- {
-					fid := stack[i]
-					k := frames[fid].kind
-					if k == 'l' || k == 's' {
-						topLS = fid
-						break
+				if (i == 0 || !isIdentByte(mline[i-1])) && strings.HasPrefix(mline[i:], "goto") {
+					if end, ns, ne, ok := gotoWrapParseGotoAt(mline, i); ok {
+						topLS := -1
+						for si := len(stack) - 1; si >= 0; si-- {
+							fid := stack[si]
+							k := frames[fid].kind
+							if k == 'l' || k == 's' {
+								topLS = fid
+								break
+							}
+						}
+						gotos = append(gotos, loopFlagGoto{
+							line:  li,
+							start: base + i,
+							end:   base + end,
+							name:  mline[ns:ne],
+							topLS: topLS,
+						})
+						i = end
+						continue
 					}
 				}
-				gotos = append(gotos, loopFlagGoto{
-					line:  li,
-					start: base + e.m[0],
-					end:   base + e.m[1],
-					name:  mline[e.m[2]:e.m[3]],
-					topLS: topLS,
-				})
-				_ = fset
+				i++
+			default:
+				i++
 			}
 		}
 		ln.endDepth = len(stack)
+	}
+	return loopFlagStructure{lines: lines, lineStarts: lineStarts, frames: frames, gotos: gotos}
+}
+
+func collectReadableGotoLoopFlagEdits(e *ssaEmitter, text string) []textEdit {
+	if !strings.Contains(text, "goto L_") {
+		return nil
+	}
+	masked := cleanupCodeMasked(text, e)
+	if len(masked) != len(text) {
+		return nil
+	}
+	spans := topLevelBraceSpans(masked)
+	if len(spans) == 0 {
+		return nil
+	}
+	sc := scanLoopFlagStructure(text, masked)
+	lines, lineStarts, frames, gotos := sc.lines, sc.lineStarts, sc.frames, sc.gotos
+	lineOf := func(pos int) int {
+		return sort.Search(len(lineStarts), func(i int) bool { return lineStarts[i] > pos }) - 1
 	}
 	if len(gotos) == 0 {
 		return nil
@@ -282,9 +290,9 @@ func collectReadableGotoLoopFlagEdits(e *ssaEmitter, text string) []textEdit {
 	labels := make(map[string]int)
 	labelLines := make(map[int]string)
 	for li := range lines {
-		if m := gotoWrapLabelParseRE.FindStringSubmatch(lines[li].maskedTrim); m != nil {
-			labels[m[1]] = li
-			labelLines[li] = m[1]
+		if name, ok := gotoWrapParseLabel(lines[li].maskedTrim); ok {
+			labels[name] = li
+			labelLines[li] = name
 		}
 	}
 	var allEdits []textEdit
@@ -558,98 +566,15 @@ func collectReadableGotoDirectBreakEdits(e *ssaEmitter, text string) []textEdit 
 	if len(spans) == 0 {
 		return nil
 	}
-	var lines []loopFlagLine
-	var lineStarts []int
-	for start := 0; start < len(text); {
-		nl := strings.IndexByte(text[start:], '\n')
-		end := len(text)
-		nlEnd := len(text)
-		if nl >= 0 {
-			end = start + nl
-			nlEnd = end + 1
-		}
-		raw := text[start:end]
-		il := cleanupLineIndent(raw)
-		lineStarts = append(lineStarts, start)
-		lines = append(lines, loopFlagLine{
-			start: start, end: end, nlEnd: nlEnd, raw: raw,
-			maskedTrim: strings.TrimSpace(masked[start:end]),
-			indent:     raw[:il],
-		})
-		start = nlEnd
-	}
-	var frames []loopFlagFrame
-	var stack []int
-	var gotos []loopFlagGoto
-	type ev struct {
-		pos  int
-		kind byte
-		m    []int
-	}
-	for li := range lines {
-		ln := &lines[li]
-		ln.startDepth = len(stack)
-		base := ln.start
-		mline := masked[base:ln.end]
-		var events []ev
-		for i := 0; i < len(mline); i++ {
-			switch mline[i] {
-			case '{':
-				events = append(events, ev{pos: i, kind: '{'})
-			case '}':
-				events = append(events, ev{pos: i, kind: '}'})
-			}
-		}
-		for _, m := range gotoWrapGotoRE.FindAllStringSubmatchIndex(mline, -1) {
-			events = append(events, ev{pos: m[0], kind: 'g', m: m})
-		}
-		sort.SliceStable(events, func(i, j int) bool { return events[i].pos < events[j].pos })
-		for _, e := range events {
-			switch e.kind {
-			case '{':
-				f := loopFlagFrame{
-					id:       len(frames),
-					kind:     gotoWrapBraceKind(masked, base+e.pos),
-					openLine: li,
-					openPos:  base + e.pos,
-				}
-				frames = append(frames, f)
-				stack = append(stack, f.id)
-			case '}':
-				if len(stack) > 0 {
-					id := stack[len(stack)-1]
-					stack = stack[:len(stack)-1]
-					frames[id].closeLine = li
-					frames[id].closePos = base + e.pos
-				}
-			case 'g':
-				topLS := -1
-				for i := len(stack) - 1; i >= 0; i-- {
-					fid := stack[i]
-					k := frames[fid].kind
-					if k == 'l' || k == 's' {
-						topLS = fid
-						break
-					}
-				}
-				gotos = append(gotos, loopFlagGoto{
-					line:  li,
-					start: base + e.m[0],
-					end:   base + e.m[1],
-					name:  mline[e.m[2]:e.m[3]],
-					topLS: topLS,
-				})
-			}
-		}
-		ln.endDepth = len(stack)
-	}
+	sc := scanLoopFlagStructure(text, masked)
+	lines, frames, gotos := sc.lines, sc.frames, sc.gotos
 	if len(gotos) == 0 {
 		return nil
 	}
 	labels := make(map[string]int)
 	for li := range lines {
-		if m := gotoWrapLabelParseRE.FindStringSubmatch(lines[li].maskedTrim); m != nil {
-			labels[m[1]] = li
+		if name, ok := gotoWrapParseLabel(lines[li].maskedTrim); ok {
+			labels[name] = li
 		}
 	}
 	lineGotos := make(map[int]int)

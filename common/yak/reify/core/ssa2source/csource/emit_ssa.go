@@ -499,6 +499,7 @@ type ssaEmitter struct {
 	readableCacheSpans         []codeSpan
 	readableCacheMasked        string
 	readableCacheScopes        []renderedDeclScope
+	readableDeclMapPool        []map[string]renderedDeclInfo
 	readableCacheReturns       map[string]renderedDeclInfo
 	readableFrozenReturns      map[string]renderedDeclInfo
 	readableFloatFunctions     map[string]bool

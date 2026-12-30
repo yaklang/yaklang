@@ -160,7 +160,7 @@ func parseReadableDerefOperand(masked string, p int) (typ string, addrStart, add
 	if p >= len(masked) || masked[p] != '(' {
 		return "", 0, 0, 0, false
 	}
-	close := matchingParen(masked, p)
+	close := matchingParenMasked(masked, p)
 	if close <= p || close >= len(masked) {
 		return "", 0, 0, 0, false
 	}
@@ -198,7 +198,7 @@ func parseMaskedAddress(masked string, p int) (int, bool) {
 		return 0, false
 	}
 	for {
-		close := matchingParen(masked, p)
+		close := matchingParenMasked(masked, p)
 		if close <= p {
 			return 0, false
 		}
@@ -228,7 +228,7 @@ func parseMaskedAddress(masked string, p int) (int, bool) {
 					if masked[q] == '[' {
 						c = matchingBracket(masked, q)
 					} else {
-						c = matchingParen(masked, q)
+						c = matchingParenMasked(masked, q)
 					}
 					if c <= q {
 						return 0, false

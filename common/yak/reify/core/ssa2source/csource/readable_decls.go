@@ -26,13 +26,32 @@ type renderedDeclScope struct {
 // body. The readable passes run after parallel workers have finished, so the
 // worker-local declaration type map is not available on the coordinator.
 func parseRenderedDeclScopes(text, masked string) []renderedDeclScope {
+	return parseRenderedDeclScopesPool(text, masked, nil)
+}
+
+func takeRenderedDeclMap(pool *[]map[string]renderedDeclInfo) map[string]renderedDeclInfo {
+	if pool != nil && len(*pool) > 0 {
+		m := (*pool)[len(*pool)-1]
+		*pool = (*pool)[:len(*pool)-1]
+		if m != nil {
+			clear(m)
+			return m
+		}
+	}
+	return make(map[string]renderedDeclInfo, 8)
+}
+
+func parseRenderedDeclScopesPool(text, masked string, pool *[]map[string]renderedDeclInfo) []renderedDeclScope {
 	estimate := strings.Count(text, "\nstatic ") + 1
 	scopes := make([]renderedDeclScope, 0, estimate)
 	textOff, maskedOff := 0, 0
 	depth := 0
 	cur := -1
-	pendingDecl := ""
-	pendingDeclMasked := ""
+	var pendingDecl, pendingDeclMasked strings.Builder
+	pendingActive := false
+	headerText := ""
+	headerStart := 0
+	inHeader := false
 	for textOff < len(text) {
 		textEnd := textOff + strings.IndexByte(text[textOff:], '\n')
 		if textEnd < textOff {
@@ -51,22 +70,60 @@ func parseRenderedDeclScopes(text, masked string) []renderedDeclScope {
 		trimmedMasked := strings.TrimSpace(lineMasked)
 		trimmedText := strings.TrimSpace(lineText)
 		headerLine := depth == 0 && trimmedMasked != "" && strings.HasSuffix(trimmedMasked, "{") && strings.Contains(trimmedMasked, "(")
-		if headerLine {
+		skipDecl := false
+		if inHeader {
+			headerText += " " + trimmedText
+			switch {
+			case strings.HasSuffix(trimmedMasked, "{"):
+				scope := renderedDeclScope{
+					start:      headerStart,
+					decls:      takeRenderedDeclMap(pool),
+					returnInfo: parseRenderedReturnInfo(headerText),
+				}
+				scopes = append(scopes, scope)
+				cur = len(scopes) - 1
+				pendingDecl.Reset()
+				pendingDeclMasked.Reset()
+				pendingActive = false
+				parseRenderedParams(scopes[cur].decls, headerText)
+				headerText = ""
+				inHeader = false
+				skipDecl = true
+			case strings.HasSuffix(trimmedMasked, ";"):
+				headerText = ""
+				inHeader = false
+				skipDecl = true
+			default:
+				textOff = textEnd
+				maskedOff = maskedEnd
+				continue
+			}
+		} else if headerLine {
 			scope := renderedDeclScope{
 				start:      textOff,
-				decls:      make(map[string]renderedDeclInfo, 8),
+				decls:      takeRenderedDeclMap(pool),
 				returnInfo: parseRenderedReturnInfo(lineText),
 			}
 			scopes = append(scopes, scope)
 			cur = len(scopes) - 1
-			pendingDecl = ""
-			pendingDeclMasked = ""
+			pendingDecl.Reset()
+			pendingDeclMasked.Reset()
+			pendingActive = false
 			parseRenderedParams(scopes[cur].decls, lineText)
+			skipDecl = true
+		} else if depth == 0 && trimmedMasked != "" && strings.HasPrefix(trimmedText, "static ") &&
+			!strings.HasSuffix(trimmedMasked, ";") {
+			headerText = trimmedText
+			headerStart = textOff
+			inHeader = true
+			textOff = textEnd
+			maskedOff = maskedEnd
+			continue
 		}
-		if cur >= 0 && !headerLine && trimmedMasked != "" && trimmedText != "" {
+		if cur >= 0 && !skipDecl && trimmedMasked != "" && trimmedText != "" {
 			trimmedText = strings.TrimSpace(lineText)
 			if trimmedText != "" && !strings.HasPrefix(trimmedText, "//") && !strings.HasPrefix(trimmedText, "/*") {
-				if pendingDecl == "" {
+				if !pendingActive {
 					if !looksLikeRenderedDeclStart(trimmedText) {
 						// A packed line can start with a block statement or a
 						// union definition and continue with real declarations
@@ -79,37 +136,49 @@ func parseRenderedDeclScopes(text, masked string) []renderedDeclScope {
 							}
 							seg := strings.TrimSpace(restText[:semi+1])
 							if looksLikeRenderedDeclStart(seg) {
-								parseRenderedDeclarations(scopes[cur].decls, seg)
+								scopes[cur].decls = parseRenderedDeclarations(scopes[cur].decls, seg)
 							}
 							restText = strings.TrimSpace(restText[semi+1:])
 							restMasked = strings.TrimSpace(restMasked[semi+1:])
 						}
-						pendingDecl = ""
 					} else {
-						pendingDecl = trimmedText
-						pendingDeclMasked = trimmedMasked
+						pendingDecl.WriteString(trimmedText)
+						pendingDeclMasked.WriteString(trimmedMasked)
+						pendingActive = true
 					}
 				} else {
-					pendingDecl += " " + trimmedText
-					pendingDeclMasked += " " + trimmedMasked
+					pendingDecl.WriteByte(' ')
+					pendingDecl.WriteString(trimmedText)
+					pendingDeclMasked.WriteByte(' ')
+					pendingDeclMasked.WriteString(trimmedMasked)
 				}
-				for pendingDecl != "" {
-					semi := topLevelSemicolonIndex(pendingDeclMasked)
-					if semi < 0 {
-						break
-					}
-					stmt := strings.TrimSpace(pendingDecl[:semi+1])
-					parseRenderedDeclarations(scopes[cur].decls, stmt)
-					pendingDecl = strings.TrimSpace(pendingDecl[semi+1:])
-					pendingDeclMasked = strings.TrimSpace(pendingDeclMasked[semi+1:])
-					if pendingDecl != "" && !looksLikeRenderedDeclStart(pendingDecl) {
-						pendingDecl = ""
-						pendingDeclMasked = ""
+				if pendingActive && strings.IndexByte(trimmedMasked, ';') >= 0 {
+					for pendingActive {
+						declText := pendingDecl.String()
+						maskText := pendingDeclMasked.String()
+						semi := topLevelSemicolonIndex(maskText)
+						if semi < 0 {
+							break
+						}
+						stmt := strings.TrimSpace(declText[:semi+1])
+						scopes[cur].decls = parseRenderedDeclarations(scopes[cur].decls, stmt)
+						restDecl := strings.TrimSpace(declText[semi+1:])
+						restMasked := strings.TrimSpace(maskText[semi+1:])
+						pendingDecl.Reset()
+						pendingDeclMasked.Reset()
+						pendingActive = false
+						if restDecl == "" || !looksLikeRenderedDeclStart(restDecl) {
+							break
+						}
+						pendingDecl.WriteString(restDecl)
+						pendingDeclMasked.WriteString(restMasked)
+						pendingActive = true
 					}
 				}
 				if strings.HasSuffix(trimmedText, "{") || strings.HasPrefix(trimmedText, "}") {
-					pendingDecl = ""
-					pendingDeclMasked = ""
+					pendingDecl.Reset()
+					pendingDeclMasked.Reset()
+					pendingActive = false
 				}
 			}
 		}
@@ -118,8 +187,9 @@ func parseRenderedDeclScopes(text, masked string) []renderedDeclScope {
 			depth = 0
 			scopes[cur].end = textEnd
 			cur = -1
-			pendingDecl = ""
-			pendingDeclMasked = ""
+			pendingDecl.Reset()
+			pendingDeclMasked.Reset()
+			pendingActive = false
 		}
 		textOff = textEnd
 		maskedOff = maskedEnd
@@ -232,38 +302,6 @@ func parseRenderedReturnInfo(header string) renderedDeclInfo {
 	return info
 }
 
-func eachTopLevelCommaPart(text string, visit func(string)) {
-	start, paren, bracket, brace := 0, 0, 0, 0
-	for i := 0; i < len(text); i++ {
-		switch text[i] {
-		case '(':
-			paren++
-		case ')':
-			if paren > 0 {
-				paren--
-			}
-		case '[':
-			bracket++
-		case ']':
-			if bracket > 0 {
-				bracket--
-			}
-		case '{':
-			brace++
-		case '}':
-			if brace > 0 {
-				brace--
-			}
-		case ',':
-			if paren == 0 && bracket == 0 && brace == 0 {
-				visit(text[start:i])
-				start = i + 1
-			}
-		}
-	}
-	visit(text[start:])
-}
-
 func parseRenderedParams(decls map[string]renderedDeclInfo, header string) {
 	open := strings.IndexByte(header, '(')
 	if open < 0 {
@@ -273,44 +311,103 @@ func parseRenderedParams(decls map[string]renderedDeclInfo, header string) {
 	if close <= open {
 		return
 	}
-	eachTopLevelCommaPart(header[open+1:close], func(part string) {
-		part = strings.TrimSpace(part)
+	text := header[open+1 : close]
+	start, paren, bracket, brace := 0, 0, 0, 0
+	for i := 0; i <= len(text); i++ {
+		if i < len(text) {
+			switch text[i] {
+			case '(':
+				paren++
+			case ')':
+				if paren > 0 {
+					paren--
+				}
+			case '[':
+				bracket++
+			case ']':
+				if bracket > 0 {
+					bracket--
+				}
+			case '{':
+				brace++
+			case '}':
+				if brace > 0 {
+					brace--
+				}
+			}
+			if text[i] != ',' || paren != 0 || bracket != 0 || brace != 0 {
+				continue
+			}
+		}
+		part := strings.TrimSpace(text[start:i])
+		start = i + 1
 		if part == "" || part == "void" {
-			return
+			continue
 		}
 		base, rest, ok := consumeRenderedBaseType(part)
 		if !ok {
-			return
+			continue
 		}
 		if name, info, ok := parseRenderedDeclPart(base, rest); ok {
 			decls[name] = info
 		}
-	})
+	}
 }
 
-func parseRenderedDeclarations(decls map[string]renderedDeclInfo, line string) {
+func parseRenderedDeclarations(decls map[string]renderedDeclInfo, line string) map[string]renderedDeclInfo {
 	line = strings.TrimSpace(line)
 	if !strings.HasSuffix(line, ";") {
-		return
+		return decls
 	}
 	body := strings.TrimSuffix(line, ";")
 	base, rest, ok := consumeRenderedBaseType(body)
 	if !ok || strings.TrimSpace(rest) == "" {
-		return
+		return decls
 	}
-	eachTopLevelCommaPart(rest, func(part string) {
-		if name, itemInfo, ok := parseRenderedDeclPart(base, strings.TrimSpace(part)); ok {
-			if prev, exists := decls[name]; exists && !sameRenderedDeclInfo(prev, itemInfo) {
-				// Reused block-scope temporaries (for example __phi_N) can
-				// have different types at different points in one function.
-				// Keep the name present but ambiguous instead of picking the
-				// last declaration in the function.
-				decls[name] = renderedDeclInfo{}
-				return
+	start, paren, bracket, brace := 0, 0, 0, 0
+	for i := 0; i <= len(rest); i++ {
+		if i < len(rest) {
+			switch rest[i] {
+			case '(':
+				paren++
+			case ')':
+				if paren > 0 {
+					paren--
+				}
+			case '[':
+				bracket++
+			case ']':
+				if bracket > 0 {
+					bracket--
+				}
+			case '{':
+				brace++
+			case '}':
+				if brace > 0 {
+					brace--
+				}
 			}
-			decls[name] = itemInfo
+			if rest[i] != ',' || paren != 0 || bracket != 0 || brace != 0 {
+				continue
+			}
 		}
-	})
+		part := strings.TrimSpace(rest[start:i])
+		start = i + 1
+		name, itemInfo, ok := parseRenderedDeclPart(base, part)
+		if !ok {
+			continue
+		}
+		if prev, exists := decls[name]; exists && !sameRenderedDeclInfo(prev, itemInfo) {
+			// Reused block-scope temporaries (for example __phi_N) can
+			// have different types at different points in one function.
+			// Keep the name present but ambiguous instead of picking the
+			// last declaration in the function.
+			decls[name] = renderedDeclInfo{}
+			continue
+		}
+		decls[name] = itemInfo
+	}
+	return decls
 }
 
 func sameRenderedDeclInfo(a, b renderedDeclInfo) bool {

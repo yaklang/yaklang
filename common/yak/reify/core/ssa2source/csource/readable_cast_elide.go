@@ -2,6 +2,20 @@ package csource
 
 import "strings"
 
+// maskedCastTypeStart reports whether the next non-whitespace byte can begin
+// the type token inside a cast. Function calls and grouped expressions skip
+// the expensive cast parser without changing any conservative behaviour.
+func maskedCastTypeStart(masked string, pos, end int) bool {
+	for pos < end && isWrapSpace(masked[pos]) {
+		pos++
+	}
+	if pos >= end {
+		return false
+	}
+	c := masked[pos]
+	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
 // collectReadableScalarCastElideEdits removes integer casts whose value is
 // immediately converted back to an integer destination of the same or
 // narrower width. In that position C's implicit conversion preserves the low
@@ -24,6 +38,12 @@ func collectReadableScalarCastElideEdits(e *ssaEmitter, text string) []textEdit 
 	var edits []textEdit
 	for i := 0; i < len(masked); i++ {
 		if masked[i] != '(' || i < lastEnd {
+			continue
+		}
+		if i > 0 && isIdentByte(masked[i-1]) {
+			continue
+		}
+		if !maskedCastTypeStart(masked, i+1, len(masked)) {
 			continue
 		}
 		for spanAt < len(spans) && spans[spanAt].end <= i {
@@ -151,7 +171,7 @@ func readableWholeLeadingScalarCast(masked string, start, end int) (int, int, bo
 	for end > start && isWrapSpace(masked[end-1]) {
 		end--
 	}
-	for start < end && masked[start] == '(' && matchingParen(masked, start) == end-1 {
+	for start < end && masked[start] == '(' && matchingParenMasked(masked, start) == end-1 {
 		start++
 		end--
 		for start < end && isWrapSpace(masked[start]) {
@@ -658,7 +678,7 @@ argsDone:
 	for hi > lo && isWrapSpace(masked[hi-1]) {
 		hi--
 	}
-	for lo < castStart && masked[lo] == '(' && matchingParen(masked, lo) == hi-1 {
+	for lo < castStart && masked[lo] == '(' && matchingParenMasked(masked, lo) == hi-1 {
 		lo++
 		hi--
 		for lo < hi && isWrapSpace(masked[lo]) {
