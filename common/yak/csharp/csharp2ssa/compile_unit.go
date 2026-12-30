@@ -20,11 +20,10 @@ var csharpCompileUnitPlanner = planscan.NewPlanner(planscan.PlannerConfig{
 	Name:          "csharp",
 	Language:      ssaconfig.CSHARP,
 	Extensions:    []string{".cs"},
-	Profile:       planscan.ProfileCSharp,
-	NeedFullCode:  true,
+	Profile:       planscan.ProfileC,
+	Syntax:        planscan.SyntaxOptions{Triple: true, Verbatim: true},
 	PartitionMode: planscan.PartitionByPackage,
 	UnitKeyPrefix: "csharp:",
-	Preprocess:    maskCSharpInactive,
 	Rules: []planscan.RuleSpec{
 		{ID: csharpRuleNamespace, Role: planscan.RoleCustom, Expr: `\bnamespace\s+[A-Za-z_@][A-Za-z0-9_.@\s]*?(?:\{|;)`},
 		{ID: csharpRuleUsing, Role: planscan.RoleCustom, Expr: `\b(?:global\s+)?using\s+(?:static\s+)?[^;{}]+;`},
@@ -110,6 +109,7 @@ func (s *SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []s
 	s.constructors.reset()
 	s.declaredTypes.reset()
 	return csharpCompileUnitPlanner.PlanWithHooks(fs, files, opts, planscan.PlanHooks{
+		Preprocess:    maskCSharpInactive,
 		ExtractCustom: csharpExtractCustom,
 		PostPartition: s.csharpPostPartition,
 		ResolveExtra:  s.csharpResolveExtra,
@@ -136,7 +136,7 @@ func (s *SSABuilder) csharpUnitDependencies(fs filesys_interface.FileSystem, uni
 			cacheKey := ssa.NormalizeUnitPath(fs, file)
 			scan, ok := fileScans[cacheKey]
 			if !ok {
-				scan = scanCSharpFile(ssa.ReadUnitSource(fs, file))
+				continue
 			}
 			for _, namespaceName := range scan.namespaceNames {
 				namespaceIndex.Add(namespaceName, unit.Key)
@@ -156,7 +156,7 @@ func (s *SSABuilder) csharpUnitDependencies(fs filesys_interface.FileSystem, uni
 			cacheKey := ssa.NormalizeUnitPath(fs, file)
 			scan, ok := fileScans[cacheKey]
 			if !ok {
-				scan = scanCSharpFile(ssa.ReadUnitSource(fs, file))
+				continue
 			}
 			for _, using := range scan.usings {
 				if using.global {

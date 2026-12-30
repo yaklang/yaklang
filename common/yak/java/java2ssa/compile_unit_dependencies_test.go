@@ -19,7 +19,7 @@ class C extends base.Parent {
   // missing.one.Type x;
   /* missing.two.Type x; */
 }`)
-	masked := planscan.MaskCommentsAndStrings(source, planscan.CommentFamilyC, planscan.MaskConfig{})
+	masked := planscan.Mask(source, planscan.ProfileC, planscan.SyntaxOptions{})
 	refs := javaQualifiedReferences(masked)
 	require.ElementsMatch(t, []string{"dep.api", "base.Parent", "nested.pkg.Type"}, refs)
 }

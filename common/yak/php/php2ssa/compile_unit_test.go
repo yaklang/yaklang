@@ -39,15 +39,28 @@ func TestPHPDynamicIncludeKeepsProjectWhole(t *testing.T) {
 }
 
 func TestPHPLiteralIncludeIsNotDynamic(t *testing.T) {
+	dynamic := func(src string) bool {
+		vf := filesys.NewVirtualFs()
+		vf.AddFile("a/index.php", src)
+		vf.AddFile("a/target.php", "<?php function target() {}")
+		_, edges := requirePHPUnitPlan(t, vf, []string{"a/index.php", "a/target.php"})
+		for _, edge := range edges {
+			if edge.Kind == ssa.UnitRefKindDynamicAll {
+				return true
+			}
+		}
+		return false
+	}
 	for _, src := range []string{
 		`<?php include "a.php";`,
 		`<?php include_once('a.php');`,
 		`<?php require __DIR__ . "/a.php";`,
+		"<?php\n  require __DIR__ . '/a.php';\n",
 		`<?php require_once "a.php";`,
 	} {
-		require.False(t, hasDynamicPHPInclude(src), "literal include miscounted as dynamic: %s", src)
+		require.False(t, dynamic(src), "literal include miscounted as dynamic: %s", src)
 	}
-	require.True(t, hasDynamicPHPInclude(`<?php include $path;`))
-	require.True(t, hasDynamicPHPInclude(`<?php require __DIR__ . $suffix;`))
-	require.False(t, hasDynamicPHPInclude(`<?php $include_path = 1;`))
+	require.True(t, dynamic(`<?php include $path;`))
+	require.True(t, dynamic(`<?php require __DIR__ . $suffix;`))
+	require.False(t, dynamic(`<?php $include_path = 1;`))
 }

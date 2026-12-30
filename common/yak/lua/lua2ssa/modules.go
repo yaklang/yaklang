@@ -5,7 +5,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/yaklang/minirehs"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	luaparser "github.com/yaklang/yaklang/common/yak/antlr4Lua/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
@@ -28,165 +27,16 @@ func (*SSABuilder) CompileCapabilities() ssa.CompileCapabilities {
 	return ssa.CompileCapabilities{DependencyGraphComplete: true}
 }
 
-type luaPlannerExtra struct {
-	Facts luaModuleFacts
-}
+var luaArgLitRe = regexp.MustCompile(`(?s)"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\[==\[[\s\S]*?\]==\]|\[=\[[\s\S]*?\]=\]|\[\[[\s\S]*?\]\]`)
+var luaLongLiteralRe = regexp.MustCompile(`(?s)^\[\[(.*)\]\]$|^\[=\[(.*)\]=\]$|^\[==\[(.*)\]==\]$`)
 
-var luaCompileUnitPlanner = planscan.NewPlanner(planscan.PlannerConfig{
-	Name:         "lua",
-	Language:     ssaconfig.LUA,
-	Profile:      planscan.ProfileLua,
-	NeedFullCode: true,
-	Rules: []planscan.RuleSpec{
-		{ID: luaRulePackageMutation, Role: planscan.RoleCustom, Expr: `\bpackage\s*\.\s*(?:path|searchers|loaders)(?:\s*\[[^\]]*\])?\s*=[^=]`, DependencyOnly: true},
-		{ID: luaRuleRequire, Role: planscan.RoleCustom, Expr: `\brequire\b`, DependencyOnly: true},
-		{ID: luaRuleDofile, Role: planscan.RoleCustom, Expr: `\bdofile\b`, DependencyOnly: true},
-		{ID: luaRuleLoadfile, Role: planscan.RoleCustom, Expr: `\bloadfile\b`, DependencyOnly: true},
-	},
-	PartitionMode:   planscan.PartitionByFile,
-	UnitKeyPrefix:   "lua:",
-	DeclaredLibrary: true,
-})
-
-func luaExtractCustom(_ string, res planscan.ScanResult, facts *planscan.FileFacts) {
-	facts.Extra = &luaPlannerExtra{Facts: scanLuaModuleFactsFromResult(res)}
-}
-
-// PlanCompileUnits keeps each Lua chunk in its own unit and scans literal
-// require/dofile/loadfile edges only when dependencies are requested.
-func (s *SSABuilder) PlanCompileUnits(fs fi.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
-	s.modules = nil
-	return luaCompileUnitPlanner.PlanWithHooks(fs, files, opts, planscan.PlanHooks{
-		ExtractCustom: luaExtractCustom,
-		ResolveExtra: func(fs fi.FileSystem, units []*ssa.CompileUnit, facts map[string]*planscan.FileFacts, _ planscan.PlanIndex) []ssa.UnitRef {
-			fileToKey := make(map[string]string, len(files))
-			m := &luaModules{units: make(map[string]string), exports: make(map[string]int64)}
-			for _, u := range units {
-				if u == nil {
-					continue
-				}
-				for _, f := range u.Files {
-					name := ssa.NormalizeUnitPath(fs, f)
-					fileToKey[name] = u.Key
-					if strings.HasSuffix(name, ".lua") {
-						m.units[strings.TrimSuffix(name, ".lua")] = u.Key
-					}
-				}
-			}
-			var edges []ssa.UnitRef
-			hasStaticRequire := false
-			for _, u := range units {
-				if u == nil {
-					continue
-				}
-				for _, f := range u.Files {
-					fact := facts[ssa.NormalizeUnitPath(fs, f)]
-					if fact == nil {
-						continue
-					}
-					extra, _ := fact.Extra.(*luaPlannerExtra)
-					if extra == nil {
-						continue
-					}
-					mfacts := extra.Facts
-					for _, name := range mfacts.requires {
-						if to := m.lookup(name); to != "" && to != u.Key {
-							hasStaticRequire = true
-							edges = append(edges, ssa.UnitRef{From: u.Key, To: to, Kind: "require", Raw: name})
-						}
-					}
-					for _, item := range mfacts.dofiles {
-						if to := resolveLuaFile(fs, fileToKey, f, item); to != "" && to != u.Key {
-							edges = append(edges, ssa.UnitRef{From: u.Key, To: to, Kind: "dofile", Raw: item})
-						}
-					}
-					for _, item := range mfacts.loadfiles {
-						if to := resolveLuaFile(fs, fileToKey, f, item); to != "" && to != u.Key {
-							edges = append(edges, ssa.UnitRef{From: u.Key, To: to, Kind: "loadfile", Raw: item})
-						}
-					}
-					if mfacts.dynamic {
-						edges = append(edges, ssa.UnitRef{From: u.Key, Kind: ssa.UnitRefKindDynamicAll, Raw: f})
-					}
-				}
-			}
-			if hasStaticRequire {
-				s.modules = m
-			}
-			return edges
-		},
-	})
-}
-
-func resolveLuaFile(fs fi.FileSystem, fileToKey map[string]string, importerFile, raw string) string {
-	raw = strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
-	if raw == "" {
-		return ""
+func luaExtractArg(s string) []string {
+	tok := luaArgLitRe.FindString(s)
+	if tok == "" {
+		return nil
 	}
-	var candidates []string
-	add := func(p string) {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			return
-		}
-		p = ssa.CleanUnitPath(fs, p)
-		candidates = append(candidates, p)
-		if strings.EqualFold(fs.Ext(p), "") {
-			candidates = append(candidates, p+".lua")
-		}
-	}
-	add(raw)
-	add(fs.Join(ssa.UnitDir(fs, importerFile), raw))
-	for _, c := range candidates {
-		if key := fileToKey[ssa.NormalizeUnitPath(fs, c)]; key != "" {
-			return key
-		}
-	}
-	return ""
+	return []string{decodeLuaLiteral(tok)}
 }
-
-type luaModuleFacts struct {
-	requires  []string
-	dofiles   []string
-	loadfiles []string
-	dynamic   bool
-}
-
-const (
-	luaRulePackageMutation minirehs.PatternID = iota
-	luaRuleRequire
-	luaRuleDofile
-	luaRuleLoadfile
-)
-
-var luaPlanRules = planscan.MustRuleSet("lua",
-	planscan.Rule{
-		ID:   luaRulePackageMutation,
-		Expr: `\bpackage\s*\.\s*(?:path|searchers|loaders)(?:\s*\[[^\]]*\])?\s*=[^=]`,
-	},
-	planscan.Rule{
-		ID:   luaRuleRequire,
-		Expr: `\brequire\b`,
-	},
-	planscan.Rule{
-		ID:   luaRuleDofile,
-		Expr: `\bdofile\b`,
-	},
-	planscan.Rule{
-		ID:   luaRuleLoadfile,
-		Expr: `\bloadfile\b`,
-	},
-)
-
-const luaLiteralPattern = `(?:\[==\[[\s\S]*?\]==\]|\[=\[[\s\S]*?\]=\]|\[\[[\s\S]*?\]\]|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')`
-
-var (
-	luaCallLiteralRe  = regexp.MustCompile(`^\s*(?:\(\s*(` + luaLiteralPattern + `)\s*\)|(` + luaLiteralPattern + `))`)
-	luaCallDynamicRe  = regexp.MustCompile(`^\s*\(`)
-	luaCallDotAfterRe = regexp.MustCompile(`^\s*\.`)
-	luaPrevTokenRe    = regexp.MustCompile(`([A-Za-z0-9_]+|[.:])$`)
-	luaLongLiteralRe  = regexp.MustCompile(`(?s)^\[\[(.*)\]\]$|^\[=\[(.*)\]=\]$|^\[==\[(.*)\]==\]$`)
-)
 
 func decodeLuaLiteral(raw string) string {
 	if strings.HasPrefix(raw, "[") {
@@ -208,69 +58,108 @@ func decodeLuaLiteral(raw string) string {
 	return luaStringValue(raw)
 }
 
-func scanLuaModuleFactsWithSession(session *planscan.Session, src []byte) luaModuleFacts {
-	res, err := session.ScanSource(src, planscan.CommentFamilyLua, planscan.MaskConfig{})
-	if err != nil {
-		return luaModuleFacts{}
-	}
-	return scanLuaModuleFactsFromResult(res)
+const luaLitArg = `(?:"[^"\r\n]+"|'[^'\r\n]+'|\[=*\[[\s\S]*?\]=*\])`
+
+func luaCallPattern(name string) string {
+	return `(?:^|[^A-Za-z0-9_.:])` + name + `(?:[ \t]*\([ \t]*` + luaLitArg + `[ \t]*\)|[ \t]*` + luaLitArg + `)`
 }
 
-func scanLuaModuleFactsFromResult(res planscan.ScanResult) luaModuleFacts {
-	var facts luaModuleFacts
-	for _, m := range res.Matches {
-		if m.ID == luaRulePackageMutation {
-			facts.dynamic = true
+var luaCompileUnitPlanner = planscan.NewPlanner(planscan.PlannerConfig{
+	Name:       "lua",
+	Language:   ssaconfig.LUA,
+	Extensions: []string{".lua"},
+	Profile:    planscan.ProfileLua,
+	Rules: []planscan.RuleSpec{
+		{ID: 0, Role: planscan.RoleImport, EdgeKind: "require", DependencyOnly: true, Expr: luaCallPattern("require"), Extract: luaExtractArg},
+		{ID: 1, Role: planscan.RoleImport, EdgeKind: "dofile", DependencyOnly: true, Expr: luaCallPattern("dofile"), Extract: luaExtractArg},
+		{ID: 2, Role: planscan.RoleImport, EdgeKind: "loadfile", DependencyOnly: true, Expr: luaCallPattern("loadfile"), Extract: luaExtractArg},
+		{ID: 3, Role: planscan.RoleDynamicFallback, DependencyOnly: true, Expr: `(?:^|[^A-Za-z0-9_.:])(?:require|dofile|loadfile)(?:[ \t]*\(|[ \t]+)`},
+		{ID: 4, Role: planscan.RoleDynamicAll, DependencyOnly: true, Expr: `\bpackage\s*\.\s*(?:path|searchers|loaders)(?:\s*\[[^\]]*\])?\s*=[^=]`},
+		// A local function declaration is not a call and must not trigger DynamicAll.
+		{ID: 5, Role: planscan.RoleImport, DependencyOnly: true, Expr: `\bfunction[ \t]+(?:require|dofile|loadfile)\b[^\r\n]*`, Extract: func(string) []string { return nil }},
+	},
+	PartitionMode:   planscan.PartitionByFile,
+	UnitKeyPrefix:   "lua:",
+	DeclaredLibrary: true,
+})
+
+// PlanCompileUnits keeps each Lua chunk in its own unit and scans literal
+// require/dofile/loadfile edges only when dependencies are requested.
+func (s *SSABuilder) PlanCompileUnits(fs fi.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
+	s.modules = nil
+	return luaCompileUnitPlanner.PlanWithHooks(fs, files, opts, planscan.PlanHooks{ResolveExtra: s.luaResolveExtra})
+}
+
+func (s *SSABuilder) luaResolveExtra(fs fi.FileSystem, units []*ssa.CompileUnit, facts map[string]*planscan.FileFacts, _ planscan.PlanIndex) []ssa.UnitRef {
+	fileToKey := make(map[string]string, len(facts))
+	m := &luaModules{units: make(map[string]string), exports: make(map[string]int64)}
+	for _, u := range units {
+		if u == nil {
 			continue
 		}
-		prefix := strings.TrimRight(string(res.Masked[:m.From]), " \t\r\n")
-		if match := luaPrevTokenRe.FindStringSubmatch(prefix); match != nil {
-			if match[1] == "." || match[1] == ":" || match[1] == "function" {
+		for _, f := range u.Files {
+			name := ssa.NormalizeUnitPath(fs, f)
+			fileToKey[name] = u.Key
+			if strings.HasSuffix(name, ".lua") {
+				m.units[strings.TrimSuffix(name, ".lua")] = u.Key
+			}
+		}
+	}
+	var edges []ssa.UnitRef
+	hasStaticRequire := false
+	for _, u := range units {
+		if u == nil {
+			continue
+		}
+		for _, f := range u.Files {
+			fact := facts[ssa.NormalizeUnitPath(fs, f)]
+			if fact == nil {
 				continue
 			}
-		}
-		tail := string(res.Masked[m.To:])
-		literal := ""
-		hasCall := false
-		if loc := luaCallLiteralRe.FindStringSubmatchIndex(tail); loc != nil {
-			hasCall = true
-			if loc[2] >= 0 {
-				literal = decodeLuaLiteral(tail[loc[2]:loc[3]])
-			} else {
-				raw := tail[loc[4]:loc[5]]
-				if !luaCallDotAfterRe.MatchString(tail[loc[1]:]) {
-					literal = decodeLuaLiteral(raw)
+			for _, imp := range fact.Imports {
+				switch imp.Kind {
+				case "require":
+					to := m.lookup(imp.Raw)
+					if to == "" {
+						to = resolveLuaFile(fs, fileToKey, f, imp.Raw)
+					}
+					if to != "" && to != u.Key {
+						if m.lookup(imp.Raw) != "" {
+							hasStaticRequire = true
+						}
+						edges = append(edges, ssa.UnitRef{From: u.Key, To: to, Kind: "require", Raw: imp.Raw})
+					}
+				case "dofile", "loadfile":
+					if to := resolveLuaFile(fs, fileToKey, f, imp.Raw); to != "" && to != u.Key {
+						edges = append(edges, ssa.UnitRef{From: u.Key, To: to, Kind: imp.Kind, Raw: imp.Raw})
+					}
 				}
 			}
-		} else if luaCallDynamicRe.MatchString(tail) {
-			hasCall = true
-		}
-		if !hasCall {
-			continue
-		}
-		if literal == "" {
-			facts.dynamic = true
-			continue
-		}
-		switch m.ID {
-		case luaRuleRequire:
-			facts.requires = append(facts.requires, strings.Clone(literal))
-		case luaRuleDofile:
-			facts.dofiles = append(facts.dofiles, strings.Clone(literal))
-		case luaRuleLoadfile:
-			facts.loadfiles = append(facts.loadfiles, strings.Clone(literal))
 		}
 	}
-	return facts
+	if hasStaticRequire {
+		s.modules = m
+	}
+	return edges
 }
 
-func scanLuaModuleFacts(src string) luaModuleFacts {
-	session, err := planscan.OpenSession(luaPlanRules, luaPlanRules.Allowed(true))
-	if err != nil {
-		return luaModuleFacts{}
+func resolveLuaFile(fs fi.FileSystem, fileToKey map[string]string, importerFile, raw string) string {
+	raw = strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
+	if raw == "" {
+		return ""
 	}
-	defer session.Close()
-	return scanLuaModuleFactsWithSession(session, []byte(src))
+	for _, p := range []string{raw, fs.Join(ssa.UnitDir(fs, importerFile), raw)} {
+		p = ssa.CleanUnitPath(fs, p)
+		if key := fileToKey[ssa.NormalizeUnitPath(fs, p)]; key != "" {
+			return key
+		}
+		if strings.EqualFold(fs.Ext(p), "") {
+			if key := fileToKey[ssa.NormalizeUnitPath(fs, p+".lua")]; key != "" {
+				return key
+			}
+		}
+	}
+	return ""
 }
 
 // Resolve only unambiguous project-relative names. Never read a module

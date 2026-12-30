@@ -53,3 +53,11 @@ func TestLuaPlanCompileUnitsDeclarationAndSearcherMutation(t *testing.T) {
 	_, edges = new(SSABuilder).PlanCompileUnits(vf, []string{"tamper.lua", "lib/a.lua"}, ssa.UnitPlanOptions{IncludeDependencies: true})
 	require.Contains(t, edges, ssa.UnitRef{From: "lua:tamper.lua", Kind: ssa.UnitRefKindDynamicAll, Raw: "tamper.lua"})
 }
+
+func TestLuaPlanCompileUnitsCallReceiversAndFunctionDeclaration(t *testing.T) {
+	vf := filesys.NewVirtualFs()
+	vf.AddFile("main.lua", "obj.require(x)\nobj:dofile(x)\nfunction require(x) return x end\n")
+	vf.AddFile("lib/a.lua", "return {}\n")
+	_, edges := new(SSABuilder).PlanCompileUnits(vf, []string{"main.lua", "lib/a.lua"}, ssa.UnitPlanOptions{IncludeDependencies: true})
+	require.Empty(t, edges)
+}

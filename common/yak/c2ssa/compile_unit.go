@@ -18,5 +18,5 @@ var compileUnitPlanner = planscan.NewPlanner(cunit.PlannerConfig(ssaconfig.C, []
 // PlanCompileUnits groups files by directory and, when dependencies are
 // requested, follows literal #include directives in raw source.
 func (*SSABuilder) PlanCompileUnits(fs filesys_interface.FileSystem, files []string, opts ssa.UnitPlanOptions) ([]*ssa.CompileUnit, []ssa.UnitRef) {
-	return compileUnitPlanner.Plan(fs, files, opts)
+	return compileUnitPlanner.PlanWithHooks(fs, files, opts, cunit.PlannerHooks(false))
 }

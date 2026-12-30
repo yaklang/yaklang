@@ -169,8 +169,54 @@ func TestCompileUnitMinirehsNoFalsePositivesFromCommentsAndStrings(t *testing.T)
 				"Fake/Fake.swift": "func fake() {}\n",
 			},
 		},
+		ssaconfig.PERL: {
+			files: map[string]string{
+				"app/main.pl": "# use Fake;\n# require \"../lib/fake.pm\";\n" +
+					"my $s = \"require '../lib/fake.pm';\";\n" +
+					"do { my $x = 1; };\n" +
+					"1;\n",
+				"lib/fake.pm": "package Fake;\n1;\n",
+			},
+		},
+		ssaconfig.RUBY: {
+			files: map[string]string{
+				"app/main.rb": "# require_relative \"../lib/fake\"\n" +
+					"YAML.load(str)\n" +
+					"def load(x); x; end\n" +
+					"s = \"require 'fake'\"\n" +
+					"obj.require(x)\n",
+				"lib/fake.rb": "class Fake; end\n",
+			},
+		},
+		ssaconfig.ERLANG: {
+			files: map[string]string{
+				"src/main.erl": "-module(main).\n" +
+					"% -include(\"../include/fake.hrl\").\n" +
+					"f() -> $%, \" -import(fake, [run/1]).\".\n" +
+					"g() -> 'x-include(\"../include/fake.hrl\").'.\n",
+				"include/fake.hrl": "-define(X, 1).\n",
+			},
+		},
+		ssaconfig.R: {
+			files: map[string]string{
+				"app/main.R": "# source(\"../lib/fake.R\")\n" +
+					"s <- \"source('../lib/fake.R')\"\n" +
+					"obj$source(x)\n" +
+					"obj@source(x)\n",
+				"lib/fake.R": "f <- function() 1\n",
+			},
+		},
+		ssaconfig.FORTRAN: {
+			files: map[string]string{
+				"src/main.f": "C     USE fake_mod\n" +
+					"*     INCLUDE \"fake.inc\"\n" +
+					"!     include \"fake.inc\"\n" +
+					"      s = 'don''t USE fake_mod'\n",
+				"src/fake.f90": "module fake_mod\nend module\n",
+			},
+		},
 	}
-	require.Len(t, fixtures, 16)
+	require.Len(t, fixtures, 21)
 	for language, fixture := range fixtures {
 		t.Run(string(language), func(t *testing.T) {
 			vf := filesys.NewVirtualFs()

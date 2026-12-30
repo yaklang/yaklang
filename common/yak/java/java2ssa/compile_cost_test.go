@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/utils/filesys"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/planscan"
 )
 
 func TestTemplateLookupKeepsAmbiguousNames(t *testing.T) {
@@ -39,12 +40,16 @@ func TestTemplateLookupKeepsAmbiguousNames(t *testing.T) {
 	} {
 		t.Run(tc.literal, func(t *testing.T) {
 			fs := filesys.NewVirtualFs()
-			src := `package app; class App { String name = "` + tc.literal + `"; }`
-			fs.AddFile("App.java", src)
-			scans := map[string]javaFileScan{
-				ssa.NormalizeUnitPath(fs, "App.java"): scanJavaFile(src, true),
+			fs.AddFile("App.java", "class App {}")
+			facts := map[string]*planscan.FileFacts{
+				ssa.NormalizeUnitPath(fs, "App.java"): {
+					File: "App.java",
+					Extra: &javaPlannerExtra{
+						TemplateLiterals: []string{javaUnquoteLight(tc.literal)},
+					},
+				},
 			}
-			edges := javaUnitDependencies(fs, units, scans)
+			edges := javaResolveExtra(fs, units, facts, planscan.PlanIndex{})
 			if tc.want == "" {
 				require.Empty(t, edges)
 				return
@@ -65,9 +70,12 @@ func BenchmarkJavaTemplateDependencies(b *testing.B) {
 	}
 	src.WriteString("String view = \"app/main\";\n}")
 	fs := filesys.NewVirtualFs()
-	fs.AddFile("App.java", src.String())
-	scans := map[string]javaFileScan{
-		ssa.NormalizeUnitPath(fs, "App.java"): scanJavaFile(src.String(), true),
+	fs.AddFile("App.java", "class App {}")
+	facts := map[string]*planscan.FileFacts{
+		ssa.NormalizeUnitPath(fs, "App.java"): {
+			File:  "App.java",
+			Extra: &javaPlannerExtra{TemplateLiterals: []string{"app/main"}},
+		},
 	}
 	units := []*ssa.CompileUnit{
 		{Key: "java:app", Files: []string{"App.java"}},
@@ -77,7 +85,7 @@ func BenchmarkJavaTemplateDependencies(b *testing.B) {
 		b.Run(fmt.Sprintf("templates=%d", n-1), func(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
-				edges := javaUnitDependencies(fs, units[:n], scans)
+				edges := javaResolveExtra(fs, units[:n], facts, planscan.PlanIndex{})
 				if len(edges) != 2*(n-1) {
 					b.Fatalf("lost template edge: %v", edges)
 				}

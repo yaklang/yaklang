@@ -37,7 +37,6 @@ func (s *SSABuilder) FilterPreHandlerFile(path string) bool { return s.FilterFil
 
 func (s *SSABuilder) GetLanguage() ssaconfig.Language { return ssaconfig.R }
 
-func (*SSABuilder) CompileUnitDependencyGraphComplete() bool                        { return false }
 func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language                          { return nil }
 func (s *SSABuilder) WrapWithPreprocessedFS(fs fi.FileSystem, _ bool) fi.FileSystem { return fs }
 func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
