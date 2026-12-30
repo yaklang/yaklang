@@ -45,10 +45,10 @@
       "    while (1) {",
       "        if (!(p1)) break;",
       "        if (p2) continue;",
-      "        (*(uint64_t *)(uintptr_t)((uintptr_t)(p0))) = p1;",
+      "        (*(uint64_t *)(p0)) = p1;",
       "        break;",
       "    }",
-      "    (*(uint64_t *)(uintptr_t)((uintptr_t)(p0))) = p2;",
+      "    (*(uint64_t *)(p0)) = p2;",
       "    return p2;",
       "}"
     ]

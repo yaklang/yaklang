@@ -21,6 +21,17 @@ func TestNormalizeZendStringRemovesDisplacedLen(t *testing.T) {
 	}
 }
 
+func TestNormalizeZendStringLeavesBufferPointer(t *testing.T) {
+	layout := &Struct{Size: 24, Fields: []Field{
+		{Offset: 0, Size: 8, Kind: KindInt},
+		{Offset: 8, Size: 8, Kind: KindPointer},
+		{Offset: 16, Size: 8, Kind: KindInt},
+	}}
+	if normalizeZendString(layout, 8) || layout.Size != 24 || len(layout.Fields) != 3 {
+		t.Fatalf("buffer pointer mistaken for a hash: %+v", layout)
+	}
+}
+
 func TestNormalizeZendStringLeavesSlice(t *testing.T) {
 	layout := &Struct{Fields: []Field{
 		{Offset: 0, Size: 8, Kind: KindPointer},

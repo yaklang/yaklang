@@ -43,9 +43,8 @@
       "",
       "/* ABI sysv64: args rdi(u64), rsi(u64); return none(void) */",
       "static void reify_guarded_store(uint64_t p0, uint64_t p1) {",
-      "    if (!((p0 == 0))) {",
-      "        (*(uint64_t *)(p0)) = p1;",
-      "    }",
+      "    if (p0 == 0) return;",
+      "    (*(uint64_t *)(p0)) = p1;",
       "    return;",
       "}"
     ]

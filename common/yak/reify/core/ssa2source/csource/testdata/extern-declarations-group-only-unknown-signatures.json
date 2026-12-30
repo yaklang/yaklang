@@ -31,16 +31,16 @@
       "int rand(void);",
       "#include <string.h>",
       "uint64_t alpha(), beta();",
-      "/* ABI sysv64: args rdi(u64); return rax(u64) */",
-      "static uint64_t reify_probe(uint64_t p0);",
+      "/* ABI sysv64: args none; return rax(u64) */",
+      "static uint64_t reify_probe(void);",
       "",
-      "/* ABI sysv64: args rdi(u64); return rax(u64) */",
-      "static uint64_t reify_probe(uint64_t p0) {",
+      "/* ABI sysv64: args none; return rax(u64) */",
+      "static uint64_t reify_probe(void) {",
       "    alpha();",
       "    rand();",
       "    beta();",
       "    alpha();",
-      "    return puts((char *)(uintptr_t)(p0));",
+      "    return puts(0);",
       "}"
     ]
   }

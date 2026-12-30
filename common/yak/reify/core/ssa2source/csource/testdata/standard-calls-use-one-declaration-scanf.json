@@ -31,7 +31,7 @@
       "",
       "/* ABI sysv64: args rdi(u64); return rax(u64) */",
       "static uint64_t reify_probe(uint64_t p0) {",
-      "    return scanf((char *)(uintptr_t)(0), p0);",
+      "    return scanf(0, p0);",
       "}"
     ]
   }

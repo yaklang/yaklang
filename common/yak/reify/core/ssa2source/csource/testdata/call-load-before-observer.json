@@ -33,12 +33,13 @@
       "",
       "/* ABI sysv64: args none; return none(void) */",
       "static void reify_probe(void) {",
-      "    uint64_t v5, v6 = 0;",
+      "    void *v5;",
+      "    uint64_t v6 = 0;",
       "",
-      "    v5 = produce();",
-      "    v6 = (*((int32_t *)(v5)));",
+      "    v5 = (void *)(produce());",
+      "    v6 = (*((uint32_t *)(uintptr_t)((uintptr_t)(v5))));",
       "    observe();",
-      "    consume(v6);",
+      "    consume((uint32_t)(v6));",
       "    return;",
       "}"
     ]

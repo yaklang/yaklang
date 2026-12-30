@@ -43,10 +43,9 @@
       "        if (p0) {",
       "            if (p1) continue;",
       "            break;",
-      "        } else {",
-      "            if (!(p1)) continue;",
-      "            break;",
       "        }",
+      "        if (!(p1)) continue;",
+      "        break;",
       "    }",
       "    return p0;",
       "}"

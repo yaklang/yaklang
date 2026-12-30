@@ -3595,8 +3595,12 @@ func (r *recovery) build() []*Struct {
 	// Sort the object ids so the candidate order, and with it the merge order,
 	// does not depend on map iteration. Two runs on one image must report the
 	// same layout.
+	elements := r.indexedFields()
 	ids := make([]int64, 0, len(r.objects))
 	for id := range r.objects {
+		if elements[id] {
+			continue
+		}
 		ids = append(ids, id)
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })

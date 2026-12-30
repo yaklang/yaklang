@@ -363,7 +363,9 @@ func normalizeZendString(layout *Struct, pointerSize int64) bool {
 	displaced, hasDisplaced := byOffset[17]
 	// A missing gc field is acceptable only when the allocator initialized
 	// the object before this function's first observation.
-	if !hasHash || hash.Size != 8 {
+	// A zend_string hash is an integer. An indexed buffer pointer at
+	// the same offset must not acquire a synthetic trailing character.
+	if !hasHash || hash.Size != 8 || hash.Kind == KindPointer {
 		return false
 	}
 	headerShifted := hasDisplaced && displaced.Size == 8 && !hasLength

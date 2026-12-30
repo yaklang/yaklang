@@ -74,8 +74,8 @@
       "    memset(__reify_frame_1, 0, 224);",
       "    uint8_t *frame = __reify_frame_1 + 160;",
       "",
-      "    (*(uint32_t *)(uintptr_t)((((uintptr_t)(frame)) - 0x20))) = p0;",
-      "    return (*((int32_t *)(uintptr_t)((((uintptr_t)(frame)) - 0x20))));",
+      "    (*(uint32_t *)((frame - 0x20))) = p0;",
+      "    return (*((uint32_t *)((frame - 0x20))));",
       "}"
     ]
   }

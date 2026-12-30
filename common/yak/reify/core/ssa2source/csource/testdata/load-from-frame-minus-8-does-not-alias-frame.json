@@ -42,14 +42,13 @@
       "",
       "/* ABI sysv64: args rcx(ptr), rdx(u64); return rax(u64) */",
       "static uint64_t reify_store_at_minus8(void *p0, uint64_t p1) {",
-      "    uint8_t __reify_frame_1[208] = {0};",
-      "    uint8_t *frame = __reify_frame_1 + 144;",
+      "    uint8_t *frame = (uint8_t[208]){0} + 144;",
       "    void *v16 = 0;",
       "",
       "    memcpy((frame - 0x8), (void *[]){ p0 }, sizeof p0);",
-      "    (*(uint8_t *)(uintptr_t)((uintptr_t)(p0))) = 0x7fULL;",
-      "    v16 = (void *)(uintptr_t)((*((uint64_t *)(uintptr_t)((((uintptr_t)(frame)) - 0x8)))));",
-      "    return (*((int8_t *)((((uintptr_t)(v16)) + ((uintptr_t)(p1))))));",
+      "    (*(uint8_t *)(p0)) = 0x7fULL;",
+      "    v16 = (void *)(uintptr_t)((*((uint64_t *)((frame - 0x8)))));",
+      "    return (*((uint8_t *)((((uintptr_t)(v16)) + ((uintptr_t)(p1))))));",
       "}"
     ]
   }

@@ -41,10 +41,10 @@
       "static uint32_t reify_probe(uint64_t p0, uint64_t p1) {",
       "    uint64_t v9 = 0;",
       "",
-      "    v9 = (*((int32_t *)(p0)));",
-      "    (*(uint32_t *)(p1)) = (uint32_t)(v9);",
+      "    v9 = (*((uint32_t *)(p0)));",
+      "    (*(uint32_t *)(p1)) = v9;",
       "    modify(p1);",
-      "    return (*((int32_t *)(p1)));",
+      "    return (*((uint32_t *)(p1)));",
       "}"
     ]
   }

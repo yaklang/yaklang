@@ -40,7 +40,7 @@
       "",
       "/* ABI win64: args rcx(u64); return rax(i64) */",
       "static int64_t reify_dispatch(uint64_t p0) {",
-      "    return (int32_t)((*((int32_t *)(uintptr_t)(((p0) * 4) + 0x140003090))));",
+      "    return (int32_t)((*((uint32_t *)(uintptr_t)(((p0) * 4) + 0x140003090))));",
       "    /* stride 0x4 */",
       "}"
     ]

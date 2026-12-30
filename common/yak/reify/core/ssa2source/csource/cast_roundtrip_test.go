@@ -75,7 +75,7 @@ func TestNarrowIntegerPointerConversion(t *testing.T) {
 
 	const addr = "((uint8_t *)((v1 & 0xffffffffULL)))"
 	const want = "(int32_t)((v1 & 0xffffffffULL))"
-	if got := callArgText(signedType(4), ptr, addr); got != want {
+	if got := (&ssaEmitter{}).callArgText(signedType(4), ptr, addr, nil); got != want {
 		t.Fatalf("argument lost the signed conversion: %s", got)
 	}
 	if got := castText(signedType(4), ptr, addr); got != want {
@@ -124,7 +124,7 @@ func TestPointerViewedAsRegister(t *testing.T) {
 		{signedType(4), "(void *)(0xffffffffULL)", "(int32_t)(uintptr_t)((void *)(0xffffffffULL))"},
 		{unsignedType(8), "(void *)(v1) + (v2)", "(uint64_t)((void *)(v1) + (v2))"},
 	} {
-		if got := callArgText(tc.to, ptr, tc.in); got != tc.want {
+		if got := (&ssaEmitter{}).callArgText(tc.to, ptr, tc.in, nil); got != tc.want {
 			t.Errorf("%s: got %s, want %s", tc.in, got, tc.want)
 		}
 	}
