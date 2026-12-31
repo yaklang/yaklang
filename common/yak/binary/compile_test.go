@@ -121,7 +121,7 @@ func TestBinaryFrontendsRegisterArtifactLanguages(t *testing.T) {
 	require.False(t, ok, "an artifact frontend has no source builder")
 }
 
-func TestRegisterBinaryFrontendReplacesSameKind(t *testing.T) {
+func TestRegisterBinaryFrontendReplacesSameLanguage(t *testing.T) {
 	language := ssaconfig.Language("test-frontend")
 	t.Cleanup(func() { delete(ssaapi.BinaryFrontends, language) })
 
