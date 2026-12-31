@@ -61,6 +61,11 @@ func TestToolVisibility_InitialScenarioNames(t *testing.T) {
 		"check_syntaxflow_syntax",
 		"poc_template_searcher",
 		"check_yaklang_syntax",
+		// reifytools 包 Go 内建
+		"reify_inspect",
+		"reify_analyze",
+		"reify_search",
+		"reify_project",
 	}
 	for _, name := range scenarioCases {
 		if !IsScenarioTool(name) {
@@ -84,6 +89,7 @@ func TestToolVisibility_PrefixFallback(t *testing.T) {
 		"ssa-newcomer",
 		"ssa_newcomer",
 		"ssa-very-long-name",
+		"reify_newcomer",
 	}
 	for _, name := range prefixCases {
 		if !IsScenarioTool(name) {
@@ -117,8 +123,10 @@ func TestToolVisibility_FilterDropsHiddenAndScenarioByDefault(t *testing.T) {
 		mkVisTool("do_http_request"), // normal
 		mkVisTool("walking_plan"),    // hidden (amap)
 		mkVisTool("ssa-grep"),        // scenario
+		mkVisTool("reify_inspect"),   // scenario
 		mkVisTool("grep"),            // normal
 		mkVisTool("ssa-newcomer"),    // scenario (prefix)
+		mkVisTool("reify_future"),    // scenario (prefix)
 		mkVisTool("transit_plan"),    // hidden (amap)
 	}
 
@@ -147,15 +155,17 @@ func TestToolVisibility_FilterKeepsWhitelistedScenario(t *testing.T) {
 		mkVisTool("do_http_request"),
 		mkVisTool("ssa-grep"),
 		mkVisTool("ssa-list-files"),
+		mkVisTool("reify_inspect"),
+		mkVisTool("reify_analyze"),
 		mkVisTool("walking_plan"),
 		mkVisTool("read_file"),
 	}
 
-	// 期望 whitelist 命中的 ssa-grep 进入结果; ssa-list-files 仍然过滤掉;
+	// 期望 whitelist 命中的 ssa-grep / reify_inspect 进入结果; 未命中的 scenario 仍然过滤掉;
 	// walking_plan 因为是 hidden, 即便我们把它塞进 whitelist 也不可复活.
-	got := FilterToolsByVisibility(tools, []string{"ssa-grep", "walking_plan", "  ", ""})
+	got := FilterToolsByVisibility(tools, []string{"ssa-grep", "reify_inspect", "walking_plan", "  ", ""})
 
-	wantNames := []string{"do_http_request", "ssa-grep", "read_file"}
+	wantNames := []string{"do_http_request", "ssa-grep", "reify_inspect", "read_file"}
 	if len(got) != len(wantNames) {
 		t.Fatalf("expect %d tools, got %d (%v)", len(wantNames), len(got), namesOf(got))
 	}

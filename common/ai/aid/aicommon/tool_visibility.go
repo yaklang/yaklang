@@ -120,28 +120,35 @@ var (
 	// 关键词: scenario tool names, ssa, syntaxflow, code audit focus
 	scenarioToolNames = map[string]struct{}{
 		// ssatools 包 Go 内建 (ssa_tools.go / syntaxflow.go / syntaxflow_doc.go)
-		"ssa-project-info":                 {},
-		"ssa-list-files":                   {},
-		"ssa-read-file":                    {},
-		"ssa-grep":                         {},
-		"check-syntaxflow-syntax":          {},
-		"syntaxflowdoc_search":             {},
+		"ssa-project-info":                  {},
+		"ssa-list-files":                    {},
+		"ssa-read-file":                     {},
+		"ssa-grep":                          {},
+		"check-syntaxflow-syntax":           {},
+		"syntaxflowdoc_search":              {},
 		"syntaxflowdoc_builtin_lib_details": {},
 
 		// yakscriptforai/ssa/*.yak 脚本
 		"check_syntaxflow_syntax": {},
 		"poc_template_searcher":   {},
 		"check_yaklang_syntax":    {},
+
+		// reifytools 包 Go 内建 (reifytools.go)：二进制逆向与反编译场景，默认隐藏，按需通过 Skill / require_tool / scenario whitelist 使用
+		"reify_inspect": {},
+		"reify_analyze": {},
+		"reify_search":  {},
+		"reify_project": {},
 	}
 
-	// scenarioToolPrefixes 是 scenario 系列名字前缀兜底. 主要给 ssa-xxx
-	// 与 ssa_xxx 这两种命名风格留位置, 让未来新增的 ssa 工具自动归类,
+	// scenarioToolPrefixes 是 scenario 系列名字前缀兜底. 主要给 ssa-xxx /
+	// ssa_xxx / reify_xxx 命名风格留位置, 让未来新增工具自动归类,
 	// 不需要每次都回来更新名单.
 	//
-	// 关键词: scenario tool prefixes, ssa- prefix, ssa_ prefix, future safety
+	// 关键词: scenario tool prefixes, ssa- prefix, ssa_ prefix, reify_ prefix, future safety
 	scenarioToolPrefixes = []string{
 		"ssa-",
 		"ssa_",
+		"reify_",
 	}
 )
 
