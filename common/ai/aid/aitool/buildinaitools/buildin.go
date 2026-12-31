@@ -12,6 +12,7 @@ import (
 	"github.com/yaklang/yaklang/common/ai/aid/aitool/buildinaitools/fstools"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool/buildinaitools/notifytools"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool/buildinaitools/pcaptools"
+	"github.com/yaklang/yaklang/common/ai/aid/aitool/buildinaitools/reifytools"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool/buildinaitools/scheduletools"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool/buildinaitools/ssatools"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool/buildinaitools/yakscripttools"
@@ -114,6 +115,9 @@ func collectBuiltinTools(yakscriptTools []*aitool.Tool) []*aitool.Tool {
 
 	// Add IM notify tools (send_im_message / configure_im_credentials) from notifytools package
 	tools = append(tools, notifytools.CreateNotifySendTools()...)
+
+	// Add reify binary reverse-engineering tools (inspect / analyze / search / project)
+	tools = append(tools, reifytools.CreateReifyTools()...)
 
 	// Add generated tools (added by code-gen when run)
 	// These functions will be generated based on aitools.tools by the code generator
