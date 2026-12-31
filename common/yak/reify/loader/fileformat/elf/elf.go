@@ -518,16 +518,33 @@ func parseELFSymbols(file *elf.File, image *core.Image, bases map[elf.SectionInd
 }
 
 func parseELFSymbolsWith(file *elf.File, image *core.Image, bases map[elf.SectionIndex]uint64, relocatable bool, descriptors map[uint64]uint64, dynRelocs, pltRelocs []elfRelocation) {
-	seen := make(map[string]bool)
+	seen := make(map[string]int)
 	add := func(symbol sym.Symbol) {
 		if symbol.Name == "" {
 			return
 		}
-		key := fmt.Sprintf("%s@0x%x", symbol.Name, symbol.Address)
-		if seen[key] {
+		keyAddr := symbol.Address
+		if file.Machine == elf.EM_ARM && symbol.Kind == sym.SymbolFunction && !symbol.Imported {
+			// On ARM ELF, Thumb function symbols carry bit 0 set in st_value
+			// while ARM symbols have bit 0 clear. Deduplicate same-name entries
+			// across .symtab and .dynsym by their aligned code address while
+			// preserving the Thumb bit when either entry sets it.
+			keyAddr &^= 1
+		}
+		key := fmt.Sprintf("%s@0x%x", symbol.Name, keyAddr)
+		if idx, ok := seen[key]; ok {
+			existing := &image.Symbols[idx]
+			if file.Machine == elf.EM_ARM && symbol.Kind == sym.SymbolFunction && !symbol.Imported {
+				if symbol.Address&1 == 1 && existing.Address&1 == 0 {
+					existing.Address = symbol.Address
+				}
+			}
+			if existing.Size == 0 && symbol.Size != 0 {
+				existing.Size = symbol.Size
+			}
 			return
 		}
-		seen[key] = true
+		seen[key] = len(image.Symbols)
 		image.Symbols = append(image.Symbols, symbol)
 	}
 
@@ -840,11 +857,85 @@ func elfSymbolKind(symbol elf.Symbol) sym.SymbolKind {
 	}
 }
 
-// armMode reports the mode of the image entry point. A set low bit means Thumb.
-// Images whose entry is ARM still carry Thumb functions, so the per-function
-// boundary records the mode it discovered.
+// armMode reports the default instruction encoding for an ARM ELF image.
+// When an entry point is present, its low bit selects Thumb (1) or ARM (0).
+// When Entry is zero (such as ET_REL .ko/.o kernel modules or entryless shared
+// libraries), fall back to ELF ARM mapping symbols ($t/$a) and the odd/even
+// address distribution of defined STT_FUNC symbols.
 func armMode(file *elf.File) string {
-	if file.Entry%2 == 1 {
+	if file == nil {
+		return "arm"
+	}
+	if file.Entry != 0 {
+		if file.Entry%2 == 1 {
+			return "thumb"
+		}
+		return "arm"
+	}
+	return inferARMModeFromSymbols(file)
+}
+
+func inferARMModeFromSymbols(file *elf.File) string {
+	count := func(symbols []elf.Symbol) (thumbFuncs, armFuncs, thumbMap, armMap int) {
+		type funcLoc struct {
+			section elf.SectionIndex
+			addr    uint64
+		}
+		seenFunc := make(map[funcLoc]bool)
+		for _, s := range symbols {
+			if s.Section == elf.SHN_UNDEF || s.Section >= elf.SHN_LORESERVE {
+				continue
+			}
+			if s.Name == "$t" || strings.HasPrefix(s.Name, "$t.") {
+				thumbMap++
+				continue
+			}
+			if s.Name == "$a" || strings.HasPrefix(s.Name, "$a.") {
+				armMap++
+				continue
+			}
+			if elf.ST_TYPE(s.Info) != elf.STT_FUNC {
+				continue
+			}
+			if file.Type != elf.ET_REL && s.Value == 0 {
+				continue
+			}
+			loc := funcLoc{section: s.Section, addr: s.Value &^ 1}
+			if seenFunc[loc] {
+				continue
+			}
+			seenFunc[loc] = true
+			if s.Value&1 == 1 {
+				thumbFuncs++
+			} else {
+				armFuncs++
+			}
+		}
+		return thumbFuncs, armFuncs, thumbMap, armMap
+	}
+
+	var thumbFuncs, armFuncs, thumbMap, armMap int
+	if symbols, err := file.Symbols(); err == nil && len(symbols) > 0 {
+		thumbFuncs, armFuncs, thumbMap, armMap = count(symbols)
+	}
+	if thumbFuncs+armFuncs == 0 && thumbMap+armMap == 0 {
+		if dynSymbols, err := file.DynamicSymbols(); err == nil && len(dynSymbols) > 0 {
+			thumbFuncs, armFuncs, thumbMap, armMap = count(dynSymbols)
+		}
+	}
+	if thumbFuncs+armFuncs > 0 {
+		if thumbFuncs > armFuncs {
+			return "thumb"
+		}
+		if armFuncs > thumbFuncs {
+			return "arm"
+		}
+		if thumbMap > armMap {
+			return "thumb"
+		}
+		return "arm"
+	}
+	if thumbMap > armMap {
 		return "thumb"
 	}
 	return "arm"
