@@ -52,3 +52,21 @@ func TestBashPlanCompileUnitsIndentedAndFloatLiteral(t *testing.T) {
 		require.NotEqual(t, ssa.UnitRefKindDynamicAll, edge.Kind)
 	}
 }
+
+func TestBashPlanCompileUnitsDirPrefixSubdirAndParent(t *testing.T) {
+	vf := filesys.NewVirtualFs()
+	vf.AddFile("scripts/run.sh", `. "$(dirname "$0")/lib/core.sh"`+"\n")
+	vf.AddFile("scripts/lib/core.sh", "echo sub\n")
+	vf.AddFile("lib/core.sh", "echo root\n")
+	vf.AddFile("scripts/sub/run.sh", `. "${BASH_SOURCE[0]%/*}/../common/util.sh"`+"\n")
+	vf.AddFile("scripts/common/util.sh", "echo common\n")
+	files := []string{"scripts/run.sh", "scripts/lib/core.sh", "lib/core.sh", "scripts/sub/run.sh", "scripts/common/util.sh"}
+	_, edges := new(SSABuilder).PlanCompileUnits(vf, files, ssa.UnitPlanOptions{IncludeDependencies: true})
+	require.Contains(t, edges, ssa.UnitRef{From: "bash:scripts/run.sh", To: "bash:scripts/lib/core.sh", Kind: "source", Raw: "lib/core.sh"})
+	require.Contains(t, edges, ssa.UnitRef{From: "bash:scripts/sub/run.sh", To: "bash:scripts/common/util.sh", Kind: "source", Raw: "../common/util.sh"})
+	for _, edge := range edges {
+		if edge.From == "bash:scripts/run.sh" {
+			require.NotEqual(t, "bash:lib/core.sh", edge.To)
+		}
+	}
+}

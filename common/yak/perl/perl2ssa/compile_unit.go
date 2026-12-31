@@ -20,6 +20,7 @@ var (
 	perlUseCaptureRe     = regexp.MustCompile(`(?m)^[ \t]*use[ \t]+([A-Za-z_][A-Za-z0-9_:]*)`)
 	perlRequireCaptureRe = regexp.MustCompile(`\brequire[ \t]+([A-Za-z_][A-Za-z0-9_:]*)`)
 	perlVersionPragmaRe  = regexp.MustCompile(`^v\d+$`)
+	perlQwListRe         = regexp.MustCompile(`\bqw\s*\(([^)]*)\)`)
 )
 
 var perlPragmaNames = map[string]bool{
@@ -45,7 +46,7 @@ func perlNormalizeModule(s string) string {
 func perlExtractParentModules(s string) []string {
 	out := planscan.ExtractQuoted(s)
 	if len(out) == 0 {
-		if m := regexp.MustCompile(`\bqw\s*\(([^)]*)\)`).FindStringSubmatch(s); m != nil {
+		if m := perlQwListRe.FindStringSubmatch(s); m != nil {
 			out = strings.Fields(m[1])
 		}
 	}

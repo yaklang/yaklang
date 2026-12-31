@@ -21,6 +21,7 @@ func TestPHPLiteralRequireAddsEdge(t *testing.T) {
 	files := []string{"app/index.php", "app/lib/util.php", "app/other/other.php"}
 
 	_, edges := requirePHPUnitPlan(t, vf, files)
+	require.Len(t, edges, 1)
 	require.Contains(t, edges, ssa.UnitRef{From: "dir:app", To: "dir:app/lib", Kind: "require", Raw: "/lib/util.php"})
 	for _, edge := range edges {
 		require.NotEqual(t, ssa.UnitRefKindDynamicAll, edge.Kind)
@@ -63,4 +64,15 @@ func TestPHPLiteralIncludeIsNotDynamic(t *testing.T) {
 	require.True(t, dynamic(`<?php include $path;`))
 	require.True(t, dynamic(`<?php require __DIR__ . $suffix;`))
 	require.False(t, dynamic(`<?php $include_path = 1;`))
+}
+
+func TestPHPDirRequirePrefersImporterDirectory(t *testing.T) {
+	vf := filesys.NewVirtualFs()
+	vf.AddFile("app/index.php", `<?php require __DIR__ . "/lib/util.php";`)
+	vf.AddFile("app/lib/util.php", `<?php function util() {}`)
+	vf.AddFile("lib/util.php", `<?php function shadow() {}`)
+	files := []string{"app/index.php", "app/lib/util.php", "lib/util.php"}
+	_, edges := requirePHPUnitPlan(t, vf, files)
+	require.Len(t, edges, 1)
+	require.Contains(t, edges, ssa.UnitRef{From: "dir:app", To: "dir:app/lib", Kind: "require", Raw: "/lib/util.php"})
 }
