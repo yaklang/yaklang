@@ -37,6 +37,7 @@ var allBuiltinSkills = []struct {
 	{"ai-history-memory", "skills/ai-history-memory/SKILL.md", []string{"yaklang-system", "load_skill_resources"}},
 	{"yaklang-system", "skills/yaklang-system/SKILL.md", []string{"Yaklang", "Yakit", "Memfit", "grep_timeline_history", "amend_memory", "fetch_http_packet_by_id"}},
 	{"pcap-analysis", "skills/pcap-analysis/SKILL.md", []string{"load_pcapfile", "query_pcapdb", "manage_pcapdb", "directly_call_tool_params_group", "tls_keylog_file", "dataset_id", "has_more", "ReferencesComplete"}},
+	{"binary-reverse-reify", "skills/binary-reverse-reify/SKILL.md", []string{"reify_inspect", "reify_analyze", "reify_search", "reify_project", "directly_call_tool_params_group", "detail=summary", "error.code", "confidence", "truncated", "coverage"}},
 	{"fuzztag", "skills/fuzztag/SKILL.md", []string{"fuzz.Strings", "笛卡尔积", "同步配对"}},
 	{"fuzztag-reference", "skills/fuzztag-reference/SKILL.md", []string{"exec_fuzztag", "codecflow", "params", "别名"}},
 	{"syntaxflow-rule", "skills/syntaxflow-rule/SKILL.md", []string{"UNSAFE", "#->", "check-syntaxflow-syntax", "matched=true"}},

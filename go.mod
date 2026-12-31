@@ -104,7 +104,7 @@ require (
 	// Yaklang's maintained hard fork combines goja and goja_nodejs in one Go 1.22 module.
 	github.com/yaklang/goja v0.1.0
 	github.com/yaklang/gorm v1.9.19
-	github.com/yaklang/javajive v1.4.0
+	github.com/yaklang/javajive v1.4.2
 	github.com/yaklang/pcap v1.0.7-0.20261013042911-fa4332334a4a
 	github.com/yaklang/secvec v0.3.0
 	github.com/ysmood/gson v0.7.3

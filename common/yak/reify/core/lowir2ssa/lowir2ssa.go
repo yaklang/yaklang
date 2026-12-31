@@ -2481,6 +2481,8 @@ func (c *converter) convertInstruction(instruction core.Instruction) {
 		} else {
 			c.emitOrderedBinary(instruction, ssa.OpDiv, true)
 		}
+	case core.OpMod:
+		c.emitOrderedBinary(instruction, ssa.OpMod, true)
 	case core.OpAnd:
 		c.emitBinary(instruction, ssa.OpAnd)
 	case core.OpOr:

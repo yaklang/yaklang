@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
+	"github.com/yaklang/yaklang/common/yak/reify/core/lowir2ssa"
+	"github.com/yaklang/yaklang/common/yak/reify/core/ssa2source"
 	"github.com/yaklang/yaklang/common/yak/reify/loader/internal/dotnetmeta"
 )
 
@@ -389,5 +391,125 @@ func TestILDecoderRejectsBranchIntoInstruction(t *testing.T) {
 	decoder.decode()
 	if len(decoder.diagnostics) == 0 || decoder.diagnostics[0].Code != "il-branch-target" {
 		t.Fatalf("diagnostics = %+v", decoder.diagnostics)
+	}
+}
+
+func TestMSILCrossBlockStackLiftsToStandardOpsAndSSA(t *testing.T) {
+	meta := &dotnetmeta.Image{Types: []dotnetmeta.Type{{FullName: "Program"}}}
+	method := &dotnetmeta.Method{Token: 0x06000001, Name: "BranchValue", DeclaringType: 0, ReturnType: "int32"}
+	body := &MethodBody{
+		HeaderSize: 1,
+		CodeSize:   11,
+		Instructions: []Instruction{
+			{Offset: 0, Size: 1, Name: "ldarg.0"},
+			{Offset: 1, Size: 1, Name: "ldc.i4.5"},
+			{Offset: 2, Size: 2, Name: "brtrue.s", Targets: []uint32{8}},
+			{Offset: 4, Size: 1, Name: "ldc.i4.1"},
+			{Offset: 5, Size: 1, Name: "add"},
+			{Offset: 6, Size: 2, Name: "br.s", Targets: []uint32{10}},
+			{Offset: 8, Size: 1, Name: "ldc.i4.2"},
+			{Offset: 9, Size: 1, Name: "add"},
+			{Offset: 10, Size: 1, Name: "ret"},
+		},
+	}
+	req := core.ParseRequest{Target: core.Target{Architecture: core.ArchMSIL, Bits: 64}, Address: 0x140001000}
+	ir, diagnostics := liftMethod(req, meta, method, body)
+	if len(diagnostics) > 0 {
+		t.Fatalf("diagnostics = %+v", diagnostics)
+	}
+	var readsSlots, writesSlots, adds int
+	for _, block := range ir.Functions[0].Blocks {
+		for _, ins := range block.Instructions {
+			switch ins.Kind {
+			case core.OpReadRegister:
+				if len(ins.Operands) > 0 && ins.Operands[0].Name == "il_s0" {
+					readsSlots++
+				}
+			case core.OpWriteRegister:
+				if len(ins.Operands) > 0 && ins.Operands[0].Name == "il_s0" {
+					writesSlots++
+				}
+			case core.OpAdd:
+				adds++
+			case core.OpIntrinsic:
+				t.Fatalf("unexpected intrinsic: %+v", ins)
+			}
+		}
+	}
+	if readsSlots != 3 || writesSlots != 3 || adds != 2 {
+		t.Fatalf("slots reads=%d writes=%d adds=%d", readsSlots, writesSlots, adds)
+	}
+	ssaResult, err := lowir2ssa.Convert(context.Background(), ir, lowir2ssa.WithMachineModel())
+	if err != nil {
+		t.Fatalf("lowir2ssa.Convert: %v", err)
+	}
+	if _, err := ssa2source.RenderText(context.Background(), ssaResult.Program); err != nil {
+		t.Fatalf("ssa2source.RenderText: %v", err)
+	}
+}
+
+func TestMSILBranchLoopCallLiftsToStandardOps(t *testing.T) {
+	meta, _, err := dotnetmeta.ParseMetadata(metadataWithUserString(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	method := meta.MethodByToken(0x06000001)
+	if method == nil {
+		t.Fatal("method not parsed")
+	}
+	body := &MethodBody{
+		HeaderSize: 1,
+		CodeSize:   32,
+		Instructions: []Instruction{
+			{Offset: 0, Size: 1, Name: "ldc.i4.0"},
+			{Offset: 1, Size: 1, Name: "stloc.0"},
+			{Offset: 2, Size: 1, Name: "ldc.i4.1"},
+			{Offset: 3, Size: 1, Name: "stloc.1"},
+			{Offset: 4, Size: 1, Name: "ldloc.1"},
+			{Offset: 5, Size: 5, Name: "ldc.i4", Operand: "5"},
+			{Offset: 10, Size: 2, Name: "clt"},
+			{Offset: 12, Size: 2, Name: "brfalse.s", Targets: []uint32{24}},
+			{Offset: 14, Size: 1, Name: "ldloc.0"},
+			{Offset: 15, Size: 1, Name: "ldloc.1"},
+			{Offset: 16, Size: 1, Name: "add"},
+			{Offset: 17, Size: 1, Name: "stloc.0"},
+			{Offset: 18, Size: 1, Name: "ldloc.1"},
+			{Offset: 19, Size: 1, Name: "ldc.i4.1"},
+			{Offset: 20, Size: 1, Name: "add"},
+			{Offset: 21, Size: 1, Name: "stloc.1"},
+			{Offset: 22, Size: 2, Name: "br.s", Targets: []uint32{4}},
+			{Offset: 24, Size: 1, Name: "ldloc.0"},
+			{Offset: 25, Size: 1, Name: "pop"},
+			{Offset: 26, Size: 5, Name: "call", Token: 0x06000001, Operand: "Program::Main"},
+			{Offset: 31, Size: 1, Name: "ret"},
+		},
+	}
+	req := core.ParseRequest{Target: core.Target{Architecture: core.ArchMSIL, Bits: 64}, Address: 0x140001000}
+	ir, diagnostics := liftMethod(req, meta, method, body)
+	for _, diagnostic := range diagnostics {
+		if diagnostic.Code != "il-block-end" {
+			t.Fatalf("unexpected diagnostic: %+v", diagnostic)
+		}
+	}
+	counts := map[core.Opcode]int{}
+	for _, block := range ir.Functions[0].Blocks {
+		for _, ins := range block.Instructions {
+			counts[ins.Kind]++
+			if ins.Kind == core.OpIntrinsic {
+				t.Fatalf("unexpected intrinsic: %+v", ins)
+			}
+		}
+	}
+	for _, opcode := range []core.Opcode{core.OpAdd, core.OpSLess, core.OpCall, core.OpConstant, core.OpReadRegister, core.OpWriteRegister} {
+		if counts[opcode] == 0 {
+			t.Fatalf("missing standard opcode %s in %+v", opcode, counts)
+		}
+	}
+	ssaResult, err := lowir2ssa.Convert(context.Background(), ir, lowir2ssa.WithMachineModel())
+	if err != nil {
+		t.Fatalf("lowir2ssa.Convert: %v", err)
+	}
+	if _, err := ssa2source.RenderText(context.Background(), ssaResult.Program); err != nil {
+		t.Fatalf("ssa2source.RenderText: %v", err)
 	}
 }
