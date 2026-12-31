@@ -85,7 +85,7 @@ func formatInto(dst *strings.Builder, function *ssa.Function) error {
 		return nil
 	}
 	var prefix strings.Builder
-	if boundary := function.GetVerboseName(); strings.HasPrefix(boundary, "boundary:") {
+	if boundary := function.GetBoundaryMeta(); strings.HasPrefix(boundary, "boundary:") {
 		fmt.Fprintf(&prefix, "; %s\n", boundary)
 	}
 	raw := function.DisAsm(ssa.DisAsmDefault)

@@ -2,6 +2,7 @@ package ssa
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -565,6 +566,33 @@ type Function struct {
 	compileUnitKey string
 	recursiveCall  bool
 	Initializer    bool // compile-time priority for package initialization
+	// boundaryMeta carries binary-lifting boundary and frame metadata
+	// (e.g. "boundary: plt;frame-cleanup") separately from VerboseName so
+	// function display names stay intact in DisasmValue and ssadb queries.
+	boundaryMeta string
+}
+
+func (f *Function) SetBoundaryMeta(meta string) {
+	if utils.IsNil(f) {
+		return
+	}
+	f.boundaryMeta = meta
+	f.markPersistenceDirty()
+}
+
+func (f *Function) GetBoundaryMeta() string {
+	if utils.IsNil(f) {
+		return ""
+	}
+	if f.boundaryMeta != "" {
+		return f.boundaryMeta
+	}
+	// Backwards compatibility for legacy ssadb records or callers that stored
+	// lifting metadata in VerboseName before boundaryMeta was separated.
+	if v := f.GetVerboseName(); strings.HasPrefix(v, "boundary:") || v == "frame-cleanup" || v == "frame-kept" {
+		return v
+	}
+	return ""
 }
 
 func (f *Function) SetCurrentReturnType(t Type) {

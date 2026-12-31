@@ -80,7 +80,7 @@ func renderOneFunction(w io.Writer, text, scratch *strings.Builder, function *ss
 	if function == nil || function.IsExtern() {
 		return nil
 	}
-	if strings.Contains(function.GetVerboseName(), "boundary: plt") {
+	if strings.Contains(function.GetBoundaryMeta(), "boundary: plt") {
 		return nil
 	}
 	text.Reset()
@@ -205,7 +205,7 @@ func renderFunction(text, body *strings.Builder, function *ssa.Function) {
 		}
 		params = append(params, fmt.Sprintf("%s %s", paramTypeName(value.GetType()), value.GetName()))
 	}
-	if boundary := function.GetVerboseName(); strings.HasPrefix(boundary, "boundary:") {
+	if boundary := function.GetBoundaryMeta(); strings.HasPrefix(boundary, "boundary:") {
 		if index := strings.Index(boundary, ";"); index >= 0 {
 			boundary = boundary[:index]
 		}
@@ -469,7 +469,7 @@ func cleanSource(function *ssa.Function, text string) (string, error) {
 	if strings.Contains(text, "entry_r") {
 		lines = inlineFrameBaseAliases(lines)
 	}
-	if !strings.Contains(function.GetVerboseName(), "frame-kept") {
+	if !strings.Contains(function.GetBoundaryMeta(), "frame-kept") {
 		lines = pruneDeadAssignments(function, lines)
 	}
 	lines = pruneUnusedParameters(lines)

@@ -38,6 +38,29 @@ func TestParseRejectsUnsupportedForms(t *testing.T) {
 	}
 }
 
+func TestBoundaryCommentStoredOutsideVerboseName(t *testing.T) {
+	input := "; boundary: plt;frame-cleanup\nsystem\ntype: () -> void\nentry_0:\n\tret\n"
+	program, err := Parse(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer program.Close()
+	fn, ok := program.Funcs.Get("system")
+	if !ok || fn == nil {
+		t.Fatal("missing parsed function system")
+	}
+	if got := fn.GetVerboseName(); got != "system" {
+		t.Fatalf("GetVerboseName() = %q, want %q", got, "system")
+	}
+	if got := fn.GetBoundaryMeta(); got != "boundary: plt;frame-cleanup" {
+		t.Fatalf("GetBoundaryMeta() = %q, want %q", got, "boundary: plt;frame-cleanup")
+	}
+	formatted := Format(fn)
+	if !strings.HasPrefix(formatted, "; boundary: plt;frame-cleanup\n") {
+		t.Fatalf("Format(fn) lost boundary comment:\n%s", formatted)
+	}
+}
+
 func TestFormatProgramSkipsExterns(t *testing.T) {
 	program, err := Parse("extern puts\ncaller\ntype: () -> void\nentry_0:\n\tret")
 	if err != nil {

@@ -119,7 +119,7 @@ func parseFunction(program *ssa.Program, source functionText) error {
 	}
 	function := program.NewFunction(info.name)
 	if source.verbose != "" {
-		function.SetVerboseName(source.verbose)
+		function.SetBoundaryMeta(source.verbose)
 	}
 	builder := function.GetOrCreateBuilder()
 	entry := builder.CurrentBlock

@@ -124,6 +124,9 @@ func fillExtraInformation(raw Instruction, params map[string]any) {
 		}
 		params["is_method"] = ret.isMethod
 		params["method_name"] = ret.methodName
+		if ret.boundaryMeta != "" {
+			params["boundary_meta"] = ret.boundaryMeta
+		}
 		params["parameter_members"] = fetchIds(ret.ParameterMembers)
 		var sideEffects []map[string]any
 		for _, se := range ret.SideEffects {
@@ -638,6 +641,7 @@ func unmarshalExtraInformation(cache *ProgramCache, inst Instruction, ir *ssadb.
 		}
 		ret.isMethod = utils.MapGetBool(params, "is_method")
 		ret.methodName = utils.MapGetString(params, "method_name")
+		ret.boundaryMeta = utils.MapGetString(params, "boundary_meta")
 		free_values := utils.MapGetMapStringInt64(params, "free_values")
 		if ret.FreeValues == nil {
 			ret.FreeValues = make(map[*Variable]int64)

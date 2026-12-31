@@ -1111,7 +1111,7 @@ func (c *converter) convertFunction(function core.Function) error {
 		metadata += "frame-kept"
 	}
 	if metadata != "" {
-		ssaFunction.SetVerboseName(metadata)
+		ssaFunction.SetBoundaryMeta(metadata)
 	}
 	builder := ssaFunction.GetOrCreateBuilder()
 	if builder == nil {

@@ -446,7 +446,7 @@ func (e *ssaEmitter) selectFunctions() []*ssa.Function {
 		if function == nil || function.IsExtern() || len(function.Blocks) == 0 {
 			return true
 		}
-		if strings.Contains(function.GetVerboseName(), "boundary: plt") {
+		if strings.Contains(function.GetBoundaryMeta(), "boundary: plt") {
 			return true
 		}
 		name := function.GetName()
@@ -1592,7 +1592,7 @@ func (e *ssaEmitter) ssaParams(function *ssa.Function) []*Local {
 	// concrete type stays even when the SSA value has no direct user: at -O0
 	// the body reads its stack slot, and only the unknown (any) tail is
 	// padding.
-	if !strings.Contains(function.GetVerboseName(), "boundary: plt") && !functionIsVariadic(function) {
+	if !strings.Contains(function.GetBoundaryMeta(), "boundary: plt") && !functionIsVariadic(function) {
 		effectDemand := e.functionEffectDemand(function)
 		used := make([]int, len(kept))
 		for index := range kept {
