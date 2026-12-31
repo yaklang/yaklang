@@ -100,8 +100,16 @@ func TestExecutionManualInaccurateFeedbackRetriesWithoutPlanReapproval(t *testin
 
 func TestExecutionAutomaticAIPoliciesUseCoordinatorQualityReview(t *testing.T) {
 	for _, native := range []bool{true, false} {
-		for _, policy := range []aicommon.AgreePolicyType{aicommon.AgreePolicyAI, aicommon.AgreePolicyAIAuto} {
-			t.Run(fmt.Sprintf("native=%t/policy=%s", native, policy), func(t *testing.T) {
+		for _, tc := range []struct {
+			start    aicommon.AgreePolicyType
+			switchAt schema.EventType
+		}{
+			{aicommon.AgreePolicyAI, ""},
+			{aicommon.AgreePolicyAIAuto, ""},
+			{aicommon.AgreePolicyManual, schema.EVENT_TYPE_PLAN_REVIEW_REQUIRE},
+			{aicommon.AgreePolicyManual, schema.EVENT_TYPE_TASK_REVIEW_REQUIRE},
+		} {
+			t.Run(fmt.Sprintf("native=%t/policy=%s/switch=%s", native, tc.start, tc.switchAt), func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				defer cancel()
 				input := make(chan *ypb.AIInputEvent, 4)
@@ -138,12 +146,23 @@ func TestExecutionAutomaticAIPoliciesUseCoordinatorQualityReview(t *testing.T) {
 					return reportResponse(cfg, req, native, s.Snapshot().Report.Path != "")
 				}
 				var err error
-				s, err = coordinator.NewSession(ctx, "计划确认一次，按原有自动策略完成质量检查。", aicommon.WithWorkdir(t.TempDir()), aicommon.WithEventInputChan(input), aicommon.WithEnableFunctionCallMode(native), aicommon.WithAgreePolicy(policy), aicommon.WithForceManualPlanReview(true), aicommon.WithDisableCreateDBRuntime(true), aicommon.WithDisableAutoSkills(true), aicommon.WithDisablePerception(true), aicommon.WithNoOpMemoryTriage(), aicommon.WithAIAutoRetry(1), aicommon.WithAITransactionAutoRetry(1), aicommon.WithAICallback(model), aicommon.WithEventHandler(func(e *schema.AiOutputEvent) {
+				s, err = coordinator.NewSession(ctx, "计划确认一次，按当前策略完成质量检查。", aicommon.WithWorkdir(t.TempDir()), aicommon.WithEventInputChan(input), aicommon.WithEnableFunctionCallMode(native), aicommon.WithAgreePolicy(tc.start), aicommon.WithForceManualPlanReview(true), aicommon.WithDisableCreateDBRuntime(true), aicommon.WithDisableAutoSkills(true), aicommon.WithDisablePerception(true), aicommon.WithNoOpMemoryTriage(), aicommon.WithAIAutoRetry(1), aicommon.WithAITransactionAutoRetry(1), aicommon.WithAICallback(model), aicommon.WithEventHandler(func(e *schema.AiOutputEvent) {
 					if e.Type != schema.EVENT_TYPE_PLAN_REVIEW_REQUIRE && e.Type != schema.EVENT_TYPE_TASK_REVIEW_REQUIRE {
 						return
 					}
+					if e.Type == tc.switchAt {
+						// Apply the same option a nested session receives from the
+						// parent broadcaster. No human task reply follows the switch.
+						event := &ypb.AIInputEvent{IsConfigHotpatch: true, HotpatchType: aicommon.HotPatchType_AgreePolicy, Params: &ypb.AIStartParams{ReviewPolicy: "yolo"}}
+						for _, option := range s.ProcessHotPatchMessage(event) {
+							if err := option(s.Config); err != nil {
+								t.Error(err)
+							}
+						}
+					}
 					if e.Type == schema.EVENT_TYPE_TASK_REVIEW_REQUIRE {
 						taskReviews.Add(1)
+						return
 					}
 					var data map[string]any
 					_ = json.Unmarshal(e.Content, &data)
@@ -153,7 +172,11 @@ func TestExecutionAutomaticAIPoliciesUseCoordinatorQualityReview(t *testing.T) {
 				require.NoError(t, err)
 				defer s.Close()
 				require.NoError(t, s.Run())
-				require.Zero(t, taskReviews.Load(), "AI policies must not silently force human task review")
+				if tc.switchAt == schema.EVENT_TYPE_TASK_REVIEW_REQUIRE {
+					require.EqualValues(t, 1, taskReviews.Load())
+				} else {
+					require.Zero(t, taskReviews.Load(), "automatic policies must not silently force human task review")
+				}
 				require.Equal(t, 1, modelReviews, "automatic preferences still require explicit quality judgment")
 				require.True(t, s.Snapshot().Finished)
 			})

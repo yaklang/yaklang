@@ -18,7 +18,7 @@ func SubForgeExecutionPolicy(parent *Config) []ConfigOption {
 		WithDisablePerception(parent.DisablePerception),
 		WithNoOpMemoryTriage(),
 		WithEnableFunctionCallMode(parent.EnableFunctionCallMode),
-		WithAgreePolicy(parent.AgreePolicy),
+		WithAgreePolicy(parent.GetAgreePolicy()),
 		WithAgreeAIScoreLowMid(parent.AgreeAIScoreLow, parent.AgreeAIScoreMiddle),
 		WithAgreeInterval(parent.AgreeInterval),
 		WithAgreeManualCallback(parent.AgreeManualCallback),

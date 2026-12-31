@@ -12,11 +12,23 @@ import (
 // EnableExecution is called by the full Session, never the plan-only adapter.
 // One pump owns admission; model actions do not drive the DAG.
 func (c *Controller) EnableExecution(manual bool, reviewInterval time.Duration) {
+	c.enableExecution(func() bool { return manual }, reviewInterval)
+}
+
+func (c *Controller) enableExecution(manual func() bool, reviewInterval time.Duration) {
 	c.mu.Lock()
 	c.automatic = true
-	c.manualReview = manual
+	c.manualReview = manual()
+	// A restored inbox may have been saved under a different policy.
+	changed := c.syncReviewMessagesLocked()
+	if changed {
+		c.notifyLocked()
+	}
 	c.reviewInterval = reviewInterval
 	c.mu.Unlock()
+	if changed {
+		c.publish()
+	}
 	c.recordApproval()
 	c.schedule()
 	for _, a := range c.Snapshot().Attempts {
@@ -78,6 +90,10 @@ func (c *Controller) schedule() {
 	c.launch(started, contexts)
 }
 
+type taskReviewJob struct {
+	cancel context.CancelFunc
+}
+
 // Human review runs after worker cleanup with the Session context. It owns no
 // execution slot and cannot be cancelled by the completed worker's context.
 func (c *Controller) beginTaskReview(a Attempt) {
@@ -100,9 +116,10 @@ func (c *Controller) beginTaskReview(a Attempt) {
 	}
 	ctx, cancel := context.WithCancel(c.ctx)
 	if c.reviewJobs == nil {
-		c.reviewJobs = make(map[string]context.CancelFunc)
+		c.reviewJobs = make(map[string]*taskReviewJob)
 	}
-	c.reviewJobs[key] = cancel
+	job := &taskReviewJob{cancel: cancel}
+	c.reviewJobs[key] = job
 	c.owned.Add(1)
 	c.mu.Unlock()
 	go func() {
@@ -110,6 +127,11 @@ func (c *Controller) beginTaskReview(a Attempt) {
 		defer cancel()
 		err := host.ReviewExecutionTask(ctx, a)
 		c.mu.Lock()
+		// A policy change can replace the endpoint for the same attempt.
+		if c.reviewJobs[key] != job {
+			c.mu.Unlock()
+			return
+		}
 		delete(c.reviewJobs, key)
 		c.notifyLocked()
 		if err != nil && ctx.Err() == nil && !c.closed {
@@ -138,7 +160,7 @@ func (c *Controller) archiveLocked(a Attempt) {
 	c.state.History[a.Task.ID] = append(list, clone(a))
 }
 
-func (c *Controller) applyReview(id string, attemptID uint64, decision, reason string, human bool) error {
+func (c *Controller) applyReview(ctx context.Context, id string, attemptID uint64, decision, reason string, human bool) error {
 	if strings.TrimSpace(reason) == "" {
 		return fmt.Errorf("review requires an evidence-backed reason")
 	}
@@ -146,6 +168,12 @@ func (c *Controller) applyReview(id string, attemptID uint64, decision, reason s
 	defer c.editMu.Unlock()
 	c.mu.Lock()
 	if err := c.checkExecLocked(); err != nil {
+		c.mu.Unlock()
+		return err
+	}
+	// Recheck under the same lock that revokes a pending manual review. Its
+	// reply may have been received just before a switch away and back.
+	if err := ctx.Err(); err != nil {
 		c.mu.Unlock()
 		return err
 	}

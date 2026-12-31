@@ -83,7 +83,7 @@ func (c *Config) SimpleInfoMap() map[string]interface{} {
 		"DebugPrompt":                 c.DebugPrompt,
 		"DebugEvent":                  c.DebugEvent,
 		"AllowRequireForUserInteract": c.AllowRequireForUserInteract,
-		"AgreePolicy":                 c.AgreePolicy,
+		"AgreePolicy":                 c.GetAgreePolicy(),
 		"AgreeInterval":               c.AgreeInterval,
 		"AgreeAIScoreLow":             c.AgreeAIScoreLow,
 		"AgreeAIScoreMiddle":          c.AgreeAIScoreMiddle,

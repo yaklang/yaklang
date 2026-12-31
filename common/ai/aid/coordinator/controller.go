@@ -129,7 +129,7 @@ type Controller struct {
 	automatic        bool
 	manualReview     bool
 	editing          bool
-	reviewJobs       map[string]context.CancelFunc
+	reviewJobs       map[string]*taskReviewJob
 	reviewAt         map[string]time.Time
 	reviewInterval   time.Duration
 	// Notification cursor is runtime-only; it never claims the model read a result.
@@ -654,7 +654,7 @@ func (c *Controller) WaitTasksMode(ctx context.Context, ids []string, timeout ti
 }
 
 func (c *Controller) ReviewTask(id string, attemptID uint64, decision, reason string) error {
-	return c.applyReview(id, attemptID, decision, reason, false)
+	return c.applyReview(c.ctx, id, attemptID, decision, reason, false)
 }
 
 func (c *Controller) RetryTask(id string, attemptID uint64, reason string) ([]Attempt, error) {

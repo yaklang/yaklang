@@ -427,7 +427,9 @@ func (s *Session) run(planningOnly bool, attachments []*aicommon.AttachedResourc
 		if s.DisableIntervalReview {
 			interval = 0
 		}
-		s.controller.EnableExecution(usesManualTaskReview(s.AgreePolicy), interval)
+		s.SetAgreePolicyChangeHandler(s.syncTaskReviewPolicy)
+		defer s.SetAgreePolicyChangeHandler(nil)
+		s.controller.enableExecution(s.manualTaskReview, interval)
 	}
 	err = executeLoop(s.Config, s.invoker, loop, task)
 	if err != nil {
