@@ -69,10 +69,13 @@ func attachDetail(report *core.LanguageReport, detail core.ReportDetail) {
 
 // languages lists every registered layer. The C layer is first and always
 // detects with the lowest confidence, so Inspect always has a result.
-// javascript runs before rust and cpp: a runtime-owned section identifies the
-// executable even when one dependency leaves Rust or C++ names behind. Rust runs
-// before cpp because a Rust legacy name also parses as an Itanium encoding.
-var languages = []Language{c.C{}, swift.Swift{}, objc.ObjectiveC{}, javascript.JavaScript{}, dotnet.DotNet{}, golang.Golang{}, rust.Rust{}, cppLayer{}}
+// Dedicated-runtime languages (javascript, dotnet, golang) run before objc,
+// rust and cpp: a runtime-owned section or Go pclntab/buildinfo identifies the
+// executable even when Apple/CGO frameworks leave __objc_imageinfo or Rust/C++
+// names behind. Swift remains before objc because Swift binaries routinely
+// expose Objective-C metadata. Rust runs before cpp because a Rust legacy name
+// also parses as an Itanium encoding.
+var languages = []Language{c.C{}, swift.Swift{}, javascript.JavaScript{}, dotnet.DotNet{}, golang.Golang{}, objc.ObjectiveC{}, rust.Rust{}, cppLayer{}}
 
 // languageFor returns the layer for a kind. An unknown kind resolves to the
 // default C layer: a native artifact always has a language.

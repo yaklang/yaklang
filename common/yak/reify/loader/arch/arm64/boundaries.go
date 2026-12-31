@@ -32,13 +32,16 @@ type arm64Boundary struct {
 }
 
 type boundaryScanner struct {
-	reader  *core.ByteReader
-	hints   core.BoundaryHints
-	image   *core.Image
-	entries map[uint64]*arm64Boundary
-	index   boundindex.Index
-	data    map[uint64][]byte
-	stats   core.BoundaryStats
+	reader        *core.ByteReader
+	hints         core.BoundaryHints
+	image         *core.Image
+	entries       map[uint64]*arm64Boundary
+	index         boundindex.Index
+	crossing      []*arm64Boundary
+	crossingSet   map[uint64]bool
+	crossingBuilt bool
+	data          map[uint64][]byte
+	stats         core.BoundaryStats
 }
 
 // DiscoverBoundaries finds AArch64 function starts. Format metadata
@@ -74,7 +77,12 @@ func (Parser) DiscoverBoundaries(reader *core.ByteReader, hints core.BoundaryHin
 	if entry := image.Entry; entry != nil {
 		scanner.add(*entry, 0, "", core.BoundaryEntry, priorityEntry)
 	}
-	if !hints.Budgeted {
+	var execBytes uint64
+	for _, region := range hints.ExecSections {
+		execBytes += region.Size
+	}
+	largeWellIndexed := execBytes > 16<<20 && scanner.stats.EHFrame+scanner.stats.Symbol+scanner.stats.FunctionStart >= 4096
+	if !hints.Budgeted && !largeWellIndexed && !hints.MetadataOnly {
 		if err := scanner.walkDirectCalls(); err != nil {
 			return core.BoundaryResult{}, err
 		}
@@ -90,14 +98,16 @@ func (Parser) DiscoverBoundaries(reader *core.ByteReader, hints core.BoundaryHin
 			return core.BoundaryResult{}, err
 		}
 	}
-	beforeScan := len(scanner.entries)
-	scanner.addTailScan()
-	if !hints.Budgeted && len(scanner.entries) > beforeScan {
-		if err := scanner.walkDirectCalls(); err != nil {
-			return core.BoundaryResult{}, err
+	if !largeWellIndexed && !hints.MetadataOnly {
+		beforeScan := len(scanner.entries)
+		scanner.addTailScan()
+		if !hints.Budgeted && len(scanner.entries) > beforeScan {
+			if err := scanner.walkDirectCalls(); err != nil {
+				return core.BoundaryResult{}, err
+			}
 		}
+		scanner.finishRanges()
 	}
-	scanner.finishRanges()
 
 	functions := make([]core.FunctionBoundary, 0, len(scanner.entries))
 	for _, boundary := range scanner.entries {
@@ -151,18 +161,69 @@ func (s *boundaryScanner) add(address, size uint64, name string, source core.Bou
 				existing.Name = name
 			}
 		}
+		if s.crossingBuilt && existing.Size > 0 {
+			if next := s.index.Next(address); next > 0 && address+existing.Size > next {
+				s.recordCrossing(existing)
+			}
+		}
 		return false
 	}
-	s.entries[address] = &arm64Boundary{
+	entry := &arm64Boundary{
 		FunctionBoundary: core.FunctionBoundary{Address: address, Size: size, Name: name, Source: source},
 		priority:         priority,
 	}
+	if s.crossingBuilt {
+		if prev, ok := s.index.PrevOrEqual(address); ok {
+			if pe := s.entries[prev]; pe != nil && pe.Size > 0 && address < pe.Address+pe.Size {
+				s.recordCrossing(pe)
+			}
+		}
+		if size > 0 {
+			if next := s.index.Next(address); next > 0 && address+size > next {
+				s.recordCrossing(entry)
+			}
+		}
+	}
+	s.entries[address] = entry
 	s.index.Add(address)
 	return true
 }
 
+func (s *boundaryScanner) recordCrossing(entry *arm64Boundary) {
+	if entry == nil || entry.Size == 0 {
+		return
+	}
+	if s.crossingSet == nil {
+		s.crossingSet = make(map[uint64]bool)
+	}
+	if s.crossingSet[entry.Address] {
+		return
+	}
+	s.crossingSet[entry.Address] = true
+	s.crossing = append(s.crossing, entry)
+}
+
+func (s *boundaryScanner) buildCrossing() {
+	s.crossingBuilt = true
+	addresses := s.index.Sorted()
+	for i := 0; i+1 < len(addresses); i++ {
+		entry := s.entries[addresses[i]]
+		if entry != nil && entry.Size > 0 && entry.Address+entry.Size > addresses[i+1] {
+			s.recordCrossing(entry)
+		}
+	}
+}
+
 func (s *boundaryScanner) isInsideKnownFunction(address uint64) (uint64, uint64, bool) {
-	for _, entry := range s.entries {
+	if !s.crossingBuilt {
+		s.buildCrossing()
+	}
+	if prev, ok := s.index.PrevOrEqual(address); ok {
+		if entry := s.entries[prev]; entry != nil && entry.Size > 0 && address < entry.Address+entry.Size {
+			return entry.Address, entry.Size, true
+		}
+	}
+	for _, entry := range s.crossing {
 		if entry.Size > 0 && address >= entry.Address && address < entry.Address+entry.Size {
 			return entry.Address, entry.Size, true
 		}

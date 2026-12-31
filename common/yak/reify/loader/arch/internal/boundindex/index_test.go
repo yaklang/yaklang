@@ -33,3 +33,37 @@ func TestIndexNextAndFlush(t *testing.T) {
 		t.Fatalf("unexpected sorted len=%d", len(sorted))
 	}
 }
+
+func TestIndexPrevOrEqual(t *testing.T) {
+	var idx Index
+	if _, ok := idx.PrevOrEqual(0x100); ok {
+		t.Fatal("empty index must return ok=false")
+	}
+	for _, addr := range []uint64{0x400, 0x100, 0x300, 0x200} {
+		idx.Add(addr)
+	}
+	if _, ok := idx.PrevOrEqual(0x50); ok {
+		t.Fatal("PrevOrEqual(0x50) must return ok=false")
+	}
+	if got, ok := idx.PrevOrEqual(0x100); !ok || got != 0x100 {
+		t.Fatalf("PrevOrEqual(0x100) = (0x%x, %v), want (0x100, true)", got, ok)
+	}
+	if got, ok := idx.PrevOrEqual(0x280); !ok || got != 0x200 {
+		t.Fatalf("PrevOrEqual(0x280) = (0x%x, %v), want (0x200, true)", got, ok)
+	}
+	if got, ok := idx.PrevOrEqual(0x999); !ok || got != 0x400 {
+		t.Fatalf("PrevOrEqual(0x999) = (0x%x, %v), want (0x400, true)", got, ok)
+	}
+
+	// Bulk load + pending entry between flushed keys.
+	for i := uint64(0); i < 200; i++ {
+		idx.Add(0x1000 + i*0x10)
+	}
+	idx.Add(0x250)
+	if got, ok := idx.PrevOrEqual(0x280); !ok || got != 0x250 {
+		t.Fatalf("PrevOrEqual(0x280) with pending = (0x%x, %v), want (0x250, true)", got, ok)
+	}
+	if got, ok := idx.PrevOrEqual(0x1008); !ok || got != 0x1000 {
+		t.Fatalf("PrevOrEqual(0x1008) = (0x%x, %v), want (0x1000, true)", got, ok)
+	}
+}

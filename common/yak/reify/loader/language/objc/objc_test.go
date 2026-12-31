@@ -394,6 +394,21 @@ func TestDetectObjectiveC(t *testing.T) {
 	if report == nil || report.Language != core.LanguageObjectiveC || report.Confidence != core.ConfidenceLikely {
 		t.Fatalf("import-only detect = %+v", report)
 	}
+	imageInfoOnly := &core.Artifact{Kind: core.KindNative, Image: &core.Image{
+		Sections: []core.Section{{Name: "__DATA_CONST,__objc_imageinfo", FileSize: 8}},
+	}}
+	report = (ObjectiveC{}).Detect(imageInfoOnly)
+	if report == nil || report.Language != core.LanguageObjectiveC || report.Confidence != core.ConfidenceLikely {
+		t.Fatalf("imageinfo-only detect = %+v, want likely", report)
+	}
+	imageInfoWithMsgSend := &core.Artifact{Kind: core.KindNative, Image: &core.Image{
+		Sections: []core.Section{{Name: "__DATA_CONST,__objc_imageinfo", FileSize: 8}},
+		Symbols:  []symbol.Symbol{{Name: "_objc_msgSend", Imported: true}},
+	}}
+	report = (ObjectiveC{}).Detect(imageInfoWithMsgSend)
+	if report == nil || report.Language != core.LanguageObjectiveC || report.Confidence != core.ConfidenceCertain {
+		t.Fatalf("imageinfo+msgSend detect = %+v, want certain", report)
+	}
 	plain := &core.Artifact{Kind: core.KindNative, Image: &core.Image{Sections: []core.Section{{Name: ".text"}}}}
 	if got := (ObjectiveC{}).Detect(plain); got != nil {
 		t.Fatalf("plain C detected as Objective-C: %+v", got)

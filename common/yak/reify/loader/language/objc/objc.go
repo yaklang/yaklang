@@ -56,25 +56,40 @@ var objcRuntimeImports = map[string]bool{
 }
 
 // Detect reports Objective-C presence from compiler-owned __objc_* sections or
-// imported Objective-C runtime entry points. Section evidence is certain; a
-// runtime import without metadata sections is only likely.
+// imported Objective-C runtime entry points. Substantive Objective-C metadata
+// sections (anything beyond a bare __objc_imageinfo) are certain; an isolated
+// __objc_imageinfo section (commonly emitted by Apple's linker in CGO Go and
+// C/C++ binaries that link Apple frameworks without containing ObjC classes or
+// selectors) or runtime imports without metadata sections are only likely.
 func (ObjectiveC) Detect(a *core.Artifact) *core.LanguageReport {
 	if a == nil || a.Image == nil {
 		return nil
 	}
 	report := &core.LanguageReport{Language: core.LanguageObjectiveC, Confidence: core.ConfidenceNone}
 	seenSections := make(map[string]bool)
+	hasSubstantiveSection := false
+	hasImageInfo := false
+	hasCFString := false
 	for index := range a.Image.Sections {
 		section := &a.Image.Sections[index]
 		base := sectionBaseName(section.Name)
+		if base == "__cfstring" {
+			hasCFString = true
+			continue
+		}
 		if !strings.HasPrefix(base, "__objc_") || seenSections[section.Name] {
 			continue
 		}
 		seenSections[section.Name] = true
-		report.Confidence = core.ConfidenceCertain
+		if base == "__objc_imageinfo" {
+			hasImageInfo = true
+		} else {
+			hasSubstantiveSection = true
+		}
 		report.Evidence = append(report.Evidence, core.LanguageEvidence{Source: "section", Detail: section.Name})
 	}
 	seenImports := make(map[string]bool)
+	hasObjCImport := false
 	for index := range a.Image.Symbols {
 		item := &a.Image.Symbols[index]
 		if !item.Imported {
@@ -85,13 +100,16 @@ func (ObjectiveC) Detect(a *core.Artifact) *core.LanguageReport {
 			continue
 		}
 		seenImports[name] = true
-		if report.Confidence == core.ConfidenceNone {
-			report.Confidence = core.ConfidenceLikely
-		}
+		hasObjCImport = true
 		report.Evidence = append(report.Evidence, core.LanguageEvidence{Source: "symbol", Detail: name})
 	}
 	if len(report.Evidence) == 0 {
 		return nil
+	}
+	if hasSubstantiveSection || (hasImageInfo && (hasCFString || hasObjCImport)) {
+		report.Confidence = core.ConfidenceCertain
+	} else {
+		report.Confidence = core.ConfidenceLikely
 	}
 	return report
 }

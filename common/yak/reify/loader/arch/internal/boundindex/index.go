@@ -20,7 +20,9 @@ type Index struct {
 // addresses not already present in the index.
 func (x *Index) Add(addr uint64) {
 	x.pending = append(x.pending, addr)
-	if len(x.pending) >= flushThreshold {
+	// Amortize merges across large bulk loads (e.g. 150k+ Go pclntab symbols)
+	// so repeated Add calls stay O(N log N) instead of copying sorted every 64 adds.
+	if len(x.pending) >= flushThreshold && len(x.pending)*4 >= len(x.sorted) {
 		x.Flush()
 	}
 }
@@ -71,6 +73,27 @@ func (x *Index) Next(addr uint64) uint64 {
 		}
 	}
 	return next
+}
+
+// PrevOrEqual returns the largest indexed address less than or equal to addr,
+// or (0, false) if none exists.
+func (x *Index) PrevOrEqual(addr uint64) (uint64, bool) {
+	if len(x.pending) >= flushThreshold {
+		x.Flush()
+	}
+	var best uint64
+	found := false
+	if pos := sort.Search(len(x.sorted), func(i int) bool { return x.sorted[i] > addr }); pos > 0 {
+		best = x.sorted[pos-1]
+		found = true
+	}
+	for _, cand := range x.pending {
+		if cand <= addr && (!found || cand > best) {
+			best = cand
+			found = true
+		}
+	}
+	return best, found
 }
 
 // Sorted returns a deduplicated ascending slice of all indexed addresses.

@@ -2,6 +2,7 @@ package language
 
 import (
 	"bytes"
+	"encoding/binary"
 	"strings"
 	"testing"
 
@@ -252,10 +253,15 @@ func TestSwiftLayerSelectedAndReported(t *testing.T) {
 }
 
 func TestObjectiveCLayerSelectedAndReported(t *testing.T) {
-	a := metadataArtifact(t, "__objc_imageinfo", make([]byte, 8))
+	a := metadataArtifact(t, "__DATA_CONST,__objc_imageinfo", make([]byte, 8))
 	a.Format = core.FormatMachO
 	a.Target.OS = core.OSDarwin
 	a.Target.Architecture = core.ArchARM64
+	a.Image.Sections = append(a.Image.Sections, core.Section{
+		Name:       "__DATA_CONST,__objc_classlist",
+		FileSize:   8,
+		MemorySize: 8,
+	})
 	a.Image.Symbols = []symbol.Symbol{{
 		Name: "_ZN3foo3barEv", Address: 0x1000, Size: 16, Kind: symbol.SymbolFunction,
 	}}
@@ -273,6 +279,96 @@ func TestObjectiveCLayerSelectedAndReported(t *testing.T) {
 	if got := Inspect(a); got != report {
 		t.Fatalf("language inspection is not idempotent: %+v != %+v", got, report)
 	}
+}
+
+func TestEmptyObjCImageInfoDoesNotHijackGoOrCpp(t *testing.T) {
+	t.Run("cgo_go_with_empty_objc_imageinfo", func(t *testing.T) {
+		// Valid minimal Go 1.20+ pclntab (magic 0xfffffff1) with 1 function ("main.main")
+		// alongside an empty 8-byte __DATA_CONST,__objc_imageinfo section emitted by macOS ld.
+		var buf [0x140]byte
+		const (
+			pclnOff      = 0x10
+			textStart    = uint64(0x100004000)
+			funcnameOff  = 0x60 // relative to pclnOff
+			pclnTableOff = 0x80 // relative to pclnOff
+		)
+		p := buf[pclnOff:]
+		binary.LittleEndian.PutUint32(p[0:], 0xfffffff1) // Go 1.20+ magic
+		p[6] = 4                                         // minLC (ARM64)
+		p[7] = 8                                         // ptrSize
+		binary.LittleEndian.PutUint64(p[8:], 1)          // nfunc = 1
+		binary.LittleEndian.PutUint64(p[24:], textStart) // textStart
+		binary.LittleEndian.PutUint64(p[32:], funcnameOff)
+		binary.LittleEndian.PutUint64(p[64:], pclnTableOff)
+		copy(p[funcnameOff:], "main.main\x00")
+		// functab at pclnTableOff: entry[0] = (entryoff=0, funcoff=0x10), sentinel entry[1] = (entryoff=0x20, 0)
+		ft := p[pclnTableOff:]
+		binary.LittleEndian.PutUint32(ft[0:], 0)
+		binary.LittleEndian.PutUint32(ft[4:], 0x10)
+		binary.LittleEndian.PutUint32(ft[8:], 0x20)
+		// _func struct at pclnTableOff + 0x10: entryoff=0, nameoff=0
+		binary.LittleEndian.PutUint32(ft[0x10:], 0)
+		binary.LittleEndian.PutUint32(ft[0x14:], 0)
+
+		r, err := core.NewByteReader("cgo-go", bytes.NewReader(buf[:]), int64(len(buf)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := &core.Artifact{
+			Kind:   core.KindNative,
+			Format: core.FormatMachO,
+			Reader: r,
+			Target: core.Target{OS: core.OSDarwin, Architecture: core.ArchARM64, Bits: 64, ByteOrder: core.LittleEndian},
+			Image: &core.Image{
+				Sections: []core.Section{
+					{Name: "__DATA_CONST,__objc_imageinfo", FileOffset: 0, FileSize: 8, VirtualAddress: 0x100000000, MemorySize: 8},
+					{Name: "__DATA_CONST,__gopclntab", FileOffset: pclnOff, FileSize: uint64(len(p)), VirtualAddress: 0x100001000, MemorySize: uint64(len(p))},
+				},
+			},
+			Hints: &core.BoundaryHints{ExecSections: []core.Region{{Address: textStart, Size: 0x100}}},
+		}
+		report := Inspect(a)
+		if report == nil || report.Language != core.LanguageGo || report.Confidence != core.ConfidenceCertain {
+			t.Fatalf("CGO Go with empty __objc_imageinfo misclassified as %+v, want go (certain)", report)
+		}
+		if _, ok := a.Image.SymbolByName("main.main"); !ok {
+			t.Fatalf("Go pclntab symbol main.main was not recovered: %+v", a.Image.Symbols)
+		}
+	})
+
+	t.Run("cpp_with_empty_objc_imageinfo", func(t *testing.T) {
+		a := metadataArtifact(t, "__DATA_CONST,__objc_imageinfo", make([]byte, 8))
+		a.Format = core.FormatMachO
+		a.Target.OS = core.OSDarwin
+		a.Target.Architecture = core.ArchARM64
+		a.Image.Symbols = []symbol.Symbol{{
+			Name: "_ZN3foo3barEv", Address: 0x1000, Size: 16, Kind: symbol.SymbolFunction,
+		}}
+		report := Inspect(a)
+		if report == nil || report.Language != core.LanguageCpp || report.Confidence != core.ConfidenceCertain {
+			t.Fatalf("C++ with empty __objc_imageinfo misclassified as %+v, want cpp (certain)", report)
+		}
+	})
+
+	t.Run("swift_with_objc_stays_swift_and_attaches_detail", func(t *testing.T) {
+		a := metadataArtifact(t, "__TEXT,__swift5_types", make([]byte, 8))
+		a.Format = core.FormatMachO
+		a.Target.OS = core.OSDarwin
+		a.Target.Architecture = core.ArchARM64
+		a.Image.Sections = append(a.Image.Sections, core.Section{
+			Name:       "__DATA_CONST,__objc_imageinfo",
+			FileOffset: 0,
+			FileSize:   8,
+			MemorySize: 8,
+		})
+		report := Inspect(a)
+		if report == nil || report.Language != core.LanguageSwift || report.Confidence != core.ConfidenceCertain {
+			t.Fatalf("Swift+ObjC report = %+v, want swift (certain)", report)
+		}
+		if detail, ok := report.Detail("objc").(*objc.Report); !ok || detail == nil || detail.ImageInfo == nil {
+			t.Fatalf("Swift+ObjC missing attached objc detail: %+v", report.Details)
+		}
+	})
 }
 
 func TestMergeSymbolsReplacesSyntheticSubPlaceholders(t *testing.T) {
