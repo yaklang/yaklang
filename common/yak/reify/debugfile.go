@@ -335,3 +335,19 @@ func externalLine(path string, address uint64) (string, int, string, bool) {
 	}
 	return name, entry.Line, function, name != ""
 }
+
+// ReadELFBuildID returns the GNU build-id of an opened ELF file as hex.
+func ReadELFBuildID(file *elf.File) string {
+	return readBuildIDFromELF(file)
+}
+
+// ReadELFDebuglink returns the .gnu_debuglink name and CRC32 from an opened ELF.
+func ReadELFDebuglink(file *elf.File) (string, uint32) {
+	return readDebuglinkFromELF(file)
+}
+
+// LookupDebugFileLine maps one address through an external debug file's DWARF
+// line table.
+func LookupDebugFileLine(path string, address uint64) (file string, line int, function string, ok bool) {
+	return externalLine(path, address)
+}

@@ -3,10 +3,8 @@ package service
 import (
 	"bytes"
 	"context"
-	"debug/dwarf"
 	"debug/elf"
 	"encoding/binary"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -71,8 +69,8 @@ func fillBuildFacts(report *schema.Report, artifact *core.Artifact) {
 			return
 		}
 		defer file.Close()
-		report.BuildID = readBuildIDFromELF(file)
-		if name, crc := readDebuglinkFromELF(file); name != "" {
+		report.BuildID = reify.ReadELFBuildID(file)
+		if name, crc := reify.ReadELFDebuglink(file); name != "" {
 			report.Debuglink = &schema.DebuglinkInfo{Name: name, CRC32: crc}
 		}
 		if section := file.Section(".comment"); section != nil {
@@ -404,34 +402,7 @@ func readDebuglink(path string) (string, uint32) {
 		return "", 0
 	}
 	defer file.Close()
-	return readDebuglinkFromELF(file)
-}
-
-func readDebuglinkFromELF(file *elf.File) (string, uint32) {
-	section := file.Section(".gnu_debuglink")
-	if section == nil {
-		return "", 0
-	}
-	data, err := section.Data()
-	if err != nil {
-		return "", 0
-	}
-	end := 0
-	for end < len(data) && data[end] != 0 {
-		end++
-	}
-	if end == 0 {
-		return "", 0
-	}
-	offset := (end + 4) &^ 3
-	if offset+4 > len(data) {
-		return string(data[:end]), 0
-	}
-	order := file.ByteOrder
-	if order == nil {
-		order = binary.LittleEndian
-	}
-	return string(data[:end]), order.Uint32(data[offset:])
+	return reify.ReadELFDebuglink(file)
 }
 
 func discoverDebugFile(artifact *core.Artifact) string {
@@ -444,40 +415,7 @@ func readBuildID(path string) string {
 		return ""
 	}
 	defer file.Close()
-	return readBuildIDFromELF(file)
-}
-
-func readBuildIDFromELF(file *elf.File) string {
-	section := file.Section(".note.gnu.build-id")
-	if section == nil {
-		return ""
-	}
-	data, err := section.Data()
-	if err != nil {
-		return ""
-	}
-	order := file.ByteOrder
-	if order == nil {
-		order = binary.LittleEndian
-	}
-	for offset := 0; offset+12 <= len(data); {
-		namesz := int(order.Uint32(data[offset:]))
-		descsz := int(order.Uint32(data[offset+4:]))
-		typ := order.Uint32(data[offset+8:])
-		offset += 12
-		if namesz < 0 || descsz < 0 || offset+namesz+descsz > len(data) {
-			return ""
-		}
-		name := strings.TrimRight(string(data[offset:offset+namesz]), "\x00")
-		offset += namesz
-		desc := data[offset : offset+descsz]
-		offset += descsz
-		offset = (offset + 3) &^ 3
-		if name == "GNU" && typ == 3 && len(desc) > 0 {
-			return hex.EncodeToString(desc)
-		}
-	}
-	return ""
+	return reify.ReadELFBuildID(file)
 }
 
 func readDebuglinkName(path string) string {
@@ -501,93 +439,6 @@ func readDebuglinkName(path string) string {
 	return string(data[:end])
 }
 
-// externalLine maps one PC through an external debug file. It is used when
-// the main image is stripped and the line table lives in a separate debuginfo
-// file. The caller supplies a path discovered from Build ID or debuglink.
-func externalLine(path string, address uint64) (string, int, string, bool) {
-	file, err := elf.Open(path)
-	if err != nil {
-		return "", 0, "", false
-	}
-	defer file.Close()
-	data, err := file.DWARF()
-	if err != nil {
-		return "", 0, "", false
-	}
-	reader := data.Reader()
-	cu, err := reader.SeekPC(address)
-	if err != nil || cu == nil {
-		return "", 0, "", false
-	}
-	function := ""
-	depth := 0
-	for {
-		entry, nextErr := reader.Next()
-		if nextErr != nil || entry == nil {
-			break
-		}
-		if entry.Tag == 0 {
-			if depth == 0 {
-				break
-			}
-			depth--
-			continue
-		}
-		if entry.Tag == dwarf.TagCompileUnit {
-			break
-		}
-		if entry.Children {
-			depth++
-		}
-		if entry.Tag != dwarf.TagSubprogram {
-			continue
-		}
-		matched := false
-		if ranges, rangeErr := data.Ranges(entry); rangeErr == nil {
-			for _, item := range ranges {
-				if address >= item[0] && address < item[1] {
-					matched = true
-					break
-				}
-			}
-		}
-		if !matched {
-			low, okLow := entry.Val(dwarf.AttrLowpc).(uint64)
-			high, okHigh := entry.Val(dwarf.AttrHighpc).(uint64)
-			matched = okLow && okHigh && address >= low && address < high
-		}
-		if matched {
-			if name, ok := entry.Val(dwarf.AttrName).(string); ok {
-				function = name
-			}
-			break
-		}
-	}
-	lineReader, err := data.LineReader(cu)
-	if err != nil || lineReader == nil {
-		return "", 0, function, false
-	}
-	var entry dwarf.LineEntry
-	if err := lineReader.SeekPC(address, &entry); err != nil {
-		return "", 0, function, false
-	}
-	name := ""
-	if entry.File != nil {
-		name = entry.File.Name
-	}
-	if function == "" {
-		if symbols, symbolErr := file.Symbols(); symbolErr == nil {
-			for _, item := range symbols {
-				if item.Value <= address && item.Size > 0 && address < item.Value+item.Size {
-					function = item.Name
-					break
-				}
-			}
-		}
-	}
-	return name, entry.Line, function, name != ""
-}
-
 // resolveFunctionViaBuildIDDebug locates an external ELF debuginfo file whose
 // .note.gnu.build-id matches path (checking sibling .debug files, debuglink
 // hints, and standard build-id paths) and returns the symbol address and size for
@@ -600,8 +451,8 @@ func resolveFunctionViaBuildIDDebug(path, funcName string) (uint64, uint64, bool
 	if err != nil {
 		return 0, 0, false
 	}
-	buildID := readBuildIDFromELF(mainFile)
-	debugName, _ := readDebuglinkFromELF(mainFile)
+	buildID := reify.ReadELFBuildID(mainFile)
+	debugName, _ := reify.ReadELFDebuglink(mainFile)
 	_ = mainFile.Close()
 	if buildID == "" {
 		return 0, 0, false
@@ -656,7 +507,7 @@ func resolveFunctionViaBuildIDDebug(path, funcName string) (uint64, uint64, bool
 		if err != nil {
 			continue
 		}
-		if readBuildIDFromELF(dbg) != buildID {
+		if reify.ReadELFBuildID(dbg) != buildID {
 			_ = dbg.Close()
 			continue
 		}

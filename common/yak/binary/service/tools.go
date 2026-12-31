@@ -137,6 +137,7 @@ type AnalyzeParams struct {
 
 	limitSet      bool
 	maxSymbolsSet bool
+	depthSet      bool
 }
 
 // SearchParams is the shared reify_search contract.
@@ -457,32 +458,29 @@ func RunInspect(ctx context.Context, params InspectParams) (map[string]any, *sch
 		if sectionsLimit == 0 {
 			sectionsLimit = 200
 		}
-		o.SectionsProgramHeaders = params.ProgramHeaders
-		o.ListLimit, o.ListOffset = sectionsLimit, params.Offset
-		outputLimit = params.Limit
-		report = Sections(ctx, params.Path, o)
-		if report.OK && strings.TrimSpace(params.Address) != "" {
-			filtered := report.Sections[:0]
-			for _, section := range report.Sections {
-				size := section.Size
-				if filterAddress >= section.VirtualAddress && filterAddress-section.VirtualAddress < size {
-					filtered = append(filtered, section)
-				}
-			}
-			report.Sections = filtered
-			if report.Stats != nil {
-				report.Stats.Sections = len(filtered)
-			}
-			outputLimit, outputOffset = 0, 0
-		}
 		sectionName := params.SectionName
 		if sectionName == "" {
 			sectionName = params.Filter
 		}
 		execOnly := params.Exec || params.ExecOnly
-		if report.OK && (sectionName != "" || execOnly) {
-			filtered := report.Sections[:0]
+		hasAddress := strings.TrimSpace(params.Address) != ""
+		hasFilter := hasAddress || sectionName != "" || execOnly
+		o.SectionsProgramHeaders = params.ProgramHeaders
+		if hasFilter {
+			o.ListLimit, o.ListOffset = -1, 0
+			outputLimit = sectionsLimit
+			outputOffset = 0
+		} else {
+			o.ListLimit, o.ListOffset = sectionsLimit, params.Offset
+			outputLimit = params.Limit
+		}
+		report = Sections(ctx, params.Path, o)
+		if report.OK && hasFilter {
+			filtered := make([]schema.Section, 0, len(report.Sections))
 			for _, section := range report.Sections {
+				if hasAddress && !(filterAddress >= section.VirtualAddress && filterAddress-section.VirtualAddress < section.Size) {
+					continue
+				}
 				if sectionName != "" && section.Name != sectionName {
 					continue
 				}
@@ -491,10 +489,30 @@ func RunInspect(ctx context.Context, params InspectParams) (map[string]any, *sch
 				}
 				filtered = append(filtered, section)
 			}
-			report.Sections = filtered
-			if report.Stats != nil {
-				report.Stats.Sections = len(filtered)
+			filteredTotal := len(filtered)
+			offset := params.Offset
+			if offset < 0 {
+				offset = 0
 			}
+			if offset > filteredTotal {
+				offset = filteredTotal
+			}
+			page := filtered[offset:]
+			if sectionsLimit > 0 && len(page) > sectionsLimit {
+				page = page[:sectionsLimit]
+			}
+			report.Sections = page
+			if report.Stats != nil {
+				report.Stats.Sections = filteredTotal
+				report.Stats.Total = filteredTotal
+				report.Stats.Returned = len(page)
+				report.Stats.Limit = sectionsLimit
+			}
+			if filteredTotal > offset+len(page) {
+				report.MarkTruncated("sections")
+			}
+			outputLimit = sectionsLimit
+			outputOffset = 0
 		}
 	case "symbols":
 		maxSymbols := -1
@@ -792,7 +810,7 @@ func RunAnalyze(ctx context.Context, params AnalyzeParams) (map[string]any, *sch
 		report = Explain(ctx, params.Path, o)
 	case "calls":
 		depth := params.Depth
-		if depth == 0 {
+		if depth == 0 && !params.depthSet {
 			depth = 1
 		}
 		o.Func = params.Function

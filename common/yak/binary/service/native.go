@@ -1622,7 +1622,7 @@ func nativeAddr2Line(ctx context.Context, path string, o nativeOptions) (*schema
 		debugPath = discoverDebugFile(artifact)
 	}
 	if debugPath != "" {
-		if file, line, function, ok := externalLine(debugPath, o.LineAddress); ok {
+		if file, line, function, ok := reify.LookupDebugFileLine(debugPath, o.LineAddress); ok {
 			lineInfo := &schema.LineInfo{Address: o.LineAddress, Found: true, File: file, Line: line, Function: function}
 			if o.Inline && function != "" {
 				lineInfo.InlineStack = []schema.InlineFrame{{Function: function, File: file, Line: line, Depth: 0}}

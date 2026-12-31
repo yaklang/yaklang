@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strings"
+	"sync"
 
 	"github.com/yaklang/yaklang/common/yak/reify"
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -15,11 +17,23 @@ func inspectUncached(ctx context.Context, path string, o nativeOptions, lite boo
 	if lite {
 		opts = liteLiftOptions(o)
 	}
+	wantDebug := strings.TrimSpace(o.DebugFile) != "" || strings.EqualFold(strings.TrimSpace(o.Debuglink), "auto")
+	if wantDebug {
+		artifact, _, err := reify.Inspect(ctx, path, opts...)
+		if err != nil {
+			return nil, nil, err
+		}
+		applyDebugFile(artifact, o)
+		var once sync.Once
+		release := func() {
+			once.Do(func() { _ = artifact.Close() })
+		}
+		return artifact, release, nil
+	}
 	artifact, release, err := reify.InspectCached(ctx, path, opts...)
 	if err != nil {
 		return nil, nil, err
 	}
-	applyDebugFile(artifact, o)
 	return artifact, release, nil
 }
 

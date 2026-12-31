@@ -48,6 +48,7 @@ func (p *AnalyzeParams) UnmarshalJSON(data []byte) error {
 	}
 	_, p.maxSymbolsSet = keys["max_symbols"]
 	_, p.limitSet = keys["limit"]
+	_, p.depthSet = keys["depth"]
 	return nil
 }
 
