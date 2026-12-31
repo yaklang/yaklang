@@ -2,6 +2,7 @@ package yakscripttools
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -134,6 +135,9 @@ func syncBuiltinAITools(db *gorm.DB, resourceHash string) error {
 	if db == nil {
 		return fmt.Errorf("AI tool profile database is not initialized")
 	}
+	if err := fixLegacyCybersecurityRiskSeverity(db); err != nil {
+		return err
+	}
 	if resourceHash != "" && yakit.GetKey(db, builtinAIToolEmbedKey) == resourceHash {
 		return nil
 	}
@@ -214,6 +218,33 @@ func syncBuiltinAITools(db *gorm.DB, resourceHash string) error {
 		log.Infof("ai-tool sync: total=%d changed=%d deleted=%d elapsed=%s", len(aiTools), len(changed), deleted, time.Since(start))
 	}
 	return err
+}
+
+// This exact legacy script accepts a severity parameter but never passes it to
+// risk.NewRisk. Match its complete content so other customized tools are untouched.
+func fixLegacyCybersecurityRiskSeverity(db *gorm.DB) error {
+	var tool schema.AIYakTool
+	err := db.Where("name = ?", "cybersecurity-risk").First(&tool).Error
+	if gorm.IsRecordNotFoundError(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("load legacy cybersecurity-risk tool: %w", err)
+	}
+	const legacyHash = "9ef682ff1fb021a10f26d0ea4a8c1bf943fd35c52adcfbedc66e9be0eb42bbd6"
+	normalized := strings.ReplaceAll(tool.Content, "\r\n", "\n")
+	if fmt.Sprintf("%x", sha256.Sum256([]byte(normalized))) != legacyHash {
+		return nil
+	}
+	const marker = "opts.Push(risk.type(riskType))"
+	original := tool.Content
+	tool.Content = strings.Replace(tool.Content, marker, marker+"\nopts.Push(risk.severity(severity))", 1)
+	result := db.Model(&schema.AIYakTool{}).Where("id = ? AND content = ?", tool.ID, original).
+		Updates(map[string]interface{}{"content": tool.Content, "hash": tool.CalcHash()})
+	if result.Error != nil {
+		return fmt.Errorf("fix legacy cybersecurity-risk severity: %w", result.Error)
+	}
+	return nil
 }
 
 // 清理升级前写入 profile 数据库的内置工具，保留同名的用户自定义工具。

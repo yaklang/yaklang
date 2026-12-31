@@ -2,7 +2,9 @@ package yakscripttools
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,6 +17,38 @@ import (
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 )
+
+func TestLegacyCybersecurityRiskSeverityMigration(t *testing.T) {
+	content, err := os.ReadFile("testdata/legacy-cybersecurity-risk.yak")
+	require.NoError(t, err)
+	db := newIncrementalAIToolDB(t, map[string]string{"other": `println("other")`})
+	tool := &schema.AIYakTool{Name: "cybersecurity-risk", Content: string(content), Params: "legacy", IsFavorite: true}
+	require.NoError(t, db.Create(tool).Error)
+	require.NoError(t, yakit.SetKey(db, builtinAIToolEmbedKey, "unchanged"))
+
+	// The fix must also run when the embedded resource hash has not changed.
+	require.NoError(t, syncBuiltinAITools(db, "unchanged"))
+	fixed, err := yakit.GetAIYakTool(db, tool.Name)
+	require.NoError(t, err)
+	require.Contains(t, fixed.Content, "opts.Push(risk.severity(severity))")
+	require.Equal(t, tool.ID, fixed.ID)
+	require.Equal(t, tool.Params, fixed.Params)
+	require.True(t, fixed.IsFavorite)
+	require.False(t, fixed.IsBuiltin)
+	require.Equal(t, fixed.CalcHash(), fixed.Hash)
+	require.NoError(t, syncBuiltinAITools(db, "unchanged"))
+	again, err := yakit.GetAIYakTool(db, tool.Name)
+	require.NoError(t, err)
+	require.Equal(t, fixed.Content, again.Content)
+
+	// Similar user-authored scripts must never be rewritten.
+	custom := strings.Replace(string(content), "opts = []", "opts = []\nprintln(\"custom\")", 1)
+	require.NoError(t, db.Model(&schema.AIYakTool{}).Where("id = ?", tool.ID).Update("content", custom).Error)
+	require.NoError(t, syncBuiltinAITools(db, "unchanged"))
+	again, err = yakit.GetAIYakTool(db, tool.Name)
+	require.NoError(t, err)
+	require.Equal(t, custom, again.Content)
+}
 
 type incrementalAIToolFS struct{ fi.FileSystem }
 
