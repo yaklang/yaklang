@@ -46,19 +46,20 @@ const (
 // memOrderedEffect is the unified per-instruction memory effect description
 // shared by MEM-02 dataflow, MEM-03 escape/call/bulk analysis, and emission.
 type memOrderedEffect struct {
-	BlockID     core.BlockID
-	InstIdx     int
-	SubSeq      int
-	Kind        memEffectKind
-	Desc        addrDesc
-	HasConst    bool
-	ConstVal    uint64
-	ValType     core.ValueType
-	Volatile    bool
-	MayTrap     bool
-	Conditional bool
-	CallTarget  string
-	CallArgs    []core.Operand
+	BlockID       core.BlockID
+	InstIdx       int
+	SubSeq        int
+	Kind          memEffectKind
+	Desc          addrDesc
+	HasConst      bool
+	ConstVal      uint64
+	ValType       core.ValueType
+	Volatile      bool
+	MayTrap       bool
+	Conditional   bool
+	MayAliasFrame bool
+	CallTarget    string
+	CallArgs      []core.Operand
 }
 
 type memoryDataflow struct {
@@ -225,15 +226,16 @@ func (c *converter) buildOrderedBlockEffects(function core.Function) (map[core.B
 					vt = integerType(bits)
 				}
 				list = append(list, memOrderedEffect{
-					BlockID:  b.ID,
-					InstIdx:  idx,
-					Kind:     memEffStore,
-					Desc:     desc,
-					HasConst: hasConst,
-					ConstVal: constVal,
-					ValType:  vt,
-					Volatile: inst.Effects&core.EffectVolatile != 0,
-					MayTrap:  inst.Effects&core.EffectMayTrap != 0,
+					BlockID:       b.ID,
+					InstIdx:       idx,
+					Kind:          memEffStore,
+					Desc:          desc,
+					HasConst:      hasConst,
+					ConstVal:      constVal,
+					ValType:       vt,
+					Volatile:      inst.Effects&core.EffectVolatile != 0,
+					MayTrap:       inst.Effects&core.EffectMayTrap != 0,
+					MayAliasFrame: desc.Space == addrSpaceFrame || c.otherStoreMayAliasFrame(inst.Operands[0]),
 				})
 			case core.OpLoad:
 				if len(inst.Operands) == 0 {
@@ -356,6 +358,9 @@ func (c *converter) solveMemoryDataflow(function core.Function, budget int) *mem
 			case memEffStore:
 				src := memSourceID{BlockID: eff.BlockID, InstIdx: eff.InstIdx, SubSeq: eff.SubSeq}
 				for r := range regions {
+					if eff.Desc.Space != addrSpaceFrame && regions[r].Space == addrSpaceFrame && !eff.MayAliasFrame {
+						continue
+					}
 					alias := addrIntervalsAlias(eff.Desc, regions[r])
 					switch alias {
 					case aliasNo:
@@ -544,6 +549,9 @@ func (c *converter) solveMemoryDataflowIndexed(function core.Function, budget in
 			case memEffStore:
 				src := memSourceID{BlockID: eff.BlockID, InstIdx: eff.InstIdx, SubSeq: eff.SubSeq}
 				regionIdx.queryMayAlias(eff.Desc, &df.Stats, func(r int) {
+					if eff.Desc.Space != addrSpaceFrame && regions[r].Space == addrSpaceFrame && !eff.MayAliasFrame {
+						return
+					}
 					alias := addrIntervalsAlias(eff.Desc, regions[r])
 					switch alias {
 					case aliasNo:

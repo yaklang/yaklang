@@ -5,6 +5,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
 // memorySlotKind classifies an address expression for alias decisions. Two
@@ -312,20 +313,20 @@ func (c *converter) detectFrameAddressEscape(function core.Function) bool {
 			argCanons[canon] = true
 		}
 	}
-	hasEscapeSink := false
+	hasStoreOrCall := false
 	blockByID := make(map[core.BlockID]int, len(function.Blocks))
 	succs := make([][]int, len(function.Blocks))
 	for i, block := range function.Blocks {
 		blockByID[block.ID] = i
 		for _, inst := range block.Instructions {
-			if inst.Kind == core.OpCall {
-				hasEscapeSink = true
+			if inst.Kind == core.OpCall || inst.Kind == core.OpStore {
+				hasStoreOrCall = true
 			} else if inst.Kind == core.OpIntrinsic && inst.Effects&(core.EffectCall|core.EffectWriteMemory|core.EffectUnknown) != 0 {
-				hasEscapeSink = true
+				hasStoreOrCall = true
 			}
 		}
 	}
-	if !hasEscapeSink {
+	if !hasStoreOrCall {
 		return false
 	}
 	for i, block := range function.Blocks {
@@ -500,7 +501,239 @@ func (c *converter) detectFrameAddressEscape(function core.Function) bool {
 			}
 		}
 	}
+	if len(queue) > 0 {
+		// Fixed point did not converge within the visit budget: degrade conservatively.
+		return true
+	}
 	return false
+}
+
+func (c *converter) isKnownHeapPointer(operand core.Operand) bool {
+	if operand.Kind != core.OperandValue || c.builder == nil {
+		return false
+	}
+	prog := c.builder.GetProgram()
+	if prog == nil {
+		return false
+	}
+	store := prog.MemFacts()
+	if store == nil {
+		return false
+	}
+	isHeapObj := func(id int64) bool {
+		if id <= 0 {
+			return false
+		}
+		obj, ok := store.GetObject(id)
+		return ok && obj != nil && ssadb.MemObjectKind(obj.Kind) == ssadb.MemObjectHeap
+	}
+	val := c.values.get(operand.Value)
+	for depth := 0; depth < 8 && val != nil; depth++ {
+		if isHeapObj(val.GetId()) {
+			return true
+		}
+		if cast, ok := ssa.ToTypeCast(val); ok && cast != nil {
+			next, ok := cast.GetValueById(cast.Value)
+			if !ok {
+				return false
+			}
+			val = next
+			continue
+		}
+		if bin, ok := ssa.ToBinOp(val); ok && bin != nil && (bin.Op == ssa.OpAdd || bin.Op == ssa.OpSub) {
+			left, okL := bin.GetValueById(bin.X)
+			right, okR := bin.GetValueById(bin.Y)
+			if okL && left != nil && left.GetId() != val.GetId() && isHeapObj(left.GetId()) {
+				return true
+			}
+			if okR && right != nil && right.GetId() != val.GetId() && bin.Op == ssa.OpAdd && isHeapObj(right.GetId()) {
+				return true
+			}
+			if okL && left != nil && left.GetId() != val.GetId() {
+				if _, isConstR := ssa.ToConstInst(right); isConstR || bin.Op == ssa.OpSub {
+					val = left
+					continue
+				}
+			}
+			if okR && right != nil && right.GetId() != val.GetId() && bin.Op == ssa.OpAdd {
+				if _, isConstL := ssa.ToConstInst(left); isConstL {
+					val = right
+					continue
+				}
+			}
+		}
+		return false
+	}
+	return false
+}
+
+// detectLowIRHeapValues identifies LowIR ValueIDs that are provably derived
+// from heap allocations (malloc/calloc/realloc/operator new), including values
+// spilled to and reloaded from a private frame slot whose stores are all heap
+// pointers. Used by static memory dataflow and store aliasing to keep -O0 heap
+// pointer slots intact across heap writes (e.g. p[0] = 'A').
+func (c *converter) detectLowIRHeapValues(function core.Function) map[core.ValueID]bool {
+	heapVal := make(map[core.ValueID]bool)
+	retCanon := ""
+	if ret := c.returnRegister(); ret != "" {
+		retCanon = c.registerView(ret, 0).canonical
+	}
+	frameSlotHasHeap := make(map[string]bool)
+	frameSlotNonHeap := make(map[string]bool)
+
+	for pass := 0; pass < 3; pass++ {
+		changed := false
+		for _, block := range function.Blocks {
+			heapReg := make(map[string]bool, 4)
+			for _, inst := range block.Instructions {
+				switch inst.Kind {
+				case core.OpCall:
+					callee := ""
+					if len(inst.Operands) > 0 && inst.Operands[0].Kind == core.OperandSymbol {
+						callee = inst.Operands[0].Name
+					}
+					if isHeapAllocatorName(callee) {
+						for _, res := range inst.Results {
+							if res.ID != 0 && !heapVal[res.ID] {
+								heapVal[res.ID] = true
+								changed = true
+							}
+						}
+						if retCanon != "" {
+							heapReg[retCanon] = true
+						}
+					} else if retCanon != "" {
+						delete(heapReg, retCanon)
+					}
+				case core.OpReadRegister:
+					if len(inst.Operands) > 0 && len(inst.Results) > 0 {
+						canon := c.registerView(inst.Operands[0].Name, inst.Operands[0].Type.Bits).canonical
+						if heapReg[canon] && inst.Results[0].ID != 0 && !heapVal[inst.Results[0].ID] {
+							heapVal[inst.Results[0].ID] = true
+							changed = true
+						}
+					}
+				case core.OpWriteRegister:
+					if len(inst.Operands) >= 2 {
+						canon := c.registerView(inst.Operands[0].Name, inst.Operands[0].Type.Bits).canonical
+						if inst.Operands[1].Kind == core.OperandValue && heapVal[inst.Operands[1].Value] {
+							heapReg[canon] = true
+						} else {
+							delete(heapReg, canon)
+						}
+					}
+				case core.OpCopy, core.OpZeroExtend, core.OpSignExtend, core.OpTruncate:
+					if len(inst.Operands) > 0 && len(inst.Results) > 0 && inst.Operands[0].Kind == core.OperandValue {
+						if heapVal[inst.Operands[0].Value] && inst.Results[0].ID != 0 && !heapVal[inst.Results[0].ID] {
+							heapVal[inst.Results[0].ID] = true
+							changed = true
+						}
+					}
+				case core.OpAdd, core.OpSub:
+					if len(inst.Operands) >= 2 && len(inst.Results) > 0 {
+						a, b := inst.Operands[0], inst.Operands[1]
+						aHeap := a.Kind == core.OperandValue && heapVal[a.Value]
+						bHeap := b.Kind == core.OperandValue && heapVal[b.Value]
+						if (aHeap && !bHeap) || (inst.Kind == core.OpAdd && bHeap && !aHeap) {
+							if inst.Results[0].ID != 0 && !heapVal[inst.Results[0].ID] {
+								heapVal[inst.Results[0].ID] = true
+								changed = true
+							}
+						}
+					}
+				case core.OpStore:
+					if len(inst.Operands) >= 2 {
+						key := c.addressMemoryKey(inst.Operands[0])
+						if c.classifyMemorySlot(key, inst.Operands[0]) == memorySlotFrame {
+							if inst.Operands[1].Kind == core.OperandValue && heapVal[inst.Operands[1].Value] {
+								if !frameSlotHasHeap[key] {
+									frameSlotHasHeap[key] = true
+									changed = true
+								}
+							} else {
+								frameSlotNonHeap[key] = true
+							}
+						}
+					}
+				case core.OpLoad:
+					if len(inst.Operands) > 0 && len(inst.Results) > 0 {
+						key := c.addressMemoryKey(inst.Operands[0])
+						if c.classifyMemorySlot(key, inst.Operands[0]) == memorySlotFrame &&
+							frameSlotHasHeap[key] && !frameSlotNonHeap[key] {
+							if inst.Results[0].ID != 0 && !heapVal[inst.Results[0].ID] {
+								heapVal[inst.Results[0].ID] = true
+								changed = true
+							}
+						}
+					}
+				}
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+	return heapVal
+}
+
+func (c *converter) isGlobalLoadedPointer(id core.ValueID, depth int) bool {
+	if id == 0 || depth > 8 {
+		return false
+	}
+	def, ok := c.defOf(id)
+	if !ok {
+		return false
+	}
+	switch def.Kind {
+	case core.OpCopy, core.OpZeroExtend, core.OpSignExtend, core.OpTruncate:
+		return len(def.Operands) > 0 && def.Operands[0].Kind == core.OperandValue &&
+			c.isGlobalLoadedPointer(def.Operands[0].Value, depth+1)
+	case core.OpAdd, core.OpSub:
+		if len(def.Operands) >= 2 {
+			if def.Operands[0].Kind == core.OperandValue && c.isGlobalLoadedPointer(def.Operands[0].Value, depth+1) {
+				return true
+			}
+			if def.Kind == core.OpAdd && def.Operands[1].Kind == core.OperandValue && c.isGlobalLoadedPointer(def.Operands[1].Value, depth+1) {
+				return true
+			}
+		}
+	case core.OpLoad:
+		if len(def.Operands) > 0 {
+			addr := def.Operands[0]
+			if addr.Kind == core.OperandConstant {
+				return true
+			}
+			if addr.Kind == core.OperandValue {
+				_, isConst := c.staticConstUint64(addr.Value, 0)
+				return isConst
+			}
+		}
+	}
+	return false
+}
+
+// otherStoreMayAliasFrame reports whether a memorySlotOther store through
+// operand can write into a memorySlotFrame slot. Stores to proven constant
+// global addresses, through proven heap-allocated pointers (malloc/calloc/
+// realloc/operator new + offset), or through non-escaping GOT/global-loaded
+// pointers cannot alias the current function's stack frame. Unknown/parameter
+// pointers remain conservatively may-aliasing.
+func (c *converter) otherStoreMayAliasFrame(operand core.Operand) bool {
+	if operand.Kind == core.OperandConstant {
+		return false
+	}
+	if operand.Kind == core.OperandValue {
+		if _, isConst := c.staticConstUint64(operand.Value, 0); isConst {
+			return false
+		}
+		if c.isKnownHeapPointer(operand) || c.heapDerivedVal[operand.Value] {
+			return false
+		}
+		if !c.frameAddressEscapes && c.isGlobalLoadedPointer(operand.Value, 0) {
+			return false
+		}
+	}
+	return true
 }
 
 // planMemoryJoins computes which memory keys are invalidated at each CFG join
@@ -513,6 +746,7 @@ func (c *converter) planMemoryJoins(function core.Function) {
 	c.spRedefined = c.detectStackPointerRedefined(function)
 	c.computeStaticFrameOffsets(function)
 	c.frameAddressEscapes = c.detectFrameAddressEscape(function)
+	c.heapDerivedVal = c.detectLowIRHeapValues(function)
 	budget := len(function.Blocks)*16 + 256
 	c.memDF = c.solveMemoryDataflow(function, budget)
 	blockPos := make(map[core.BlockID]int, len(function.Blocks))
@@ -736,6 +970,9 @@ func (c *converter) planMemoryJoins(function core.Function) {
 						}
 						for _, eff := range effs {
 							if eff.Kind == memEffStore || eff.Kind == memEffVecStore {
+								if eff.Kind == memEffStore && eff.Desc.Space != addrSpaceFrame && slotDesc.Space == addrSpaceFrame && !eff.MayAliasFrame {
+									continue
+								}
 								al := addrIntervalsAlias(eff.Desc, slotDesc)
 								if al == aliasPartial || al == aliasMay {
 									safe = false
@@ -1022,7 +1259,11 @@ func (c *converter) invalidateMemorySlot(key string) {
 func (c *converter) invalidatePartition(kind memorySlotKind) {
 	if c.indexedMemory {
 		c.curMemSnap = c.curMemSnap.invalidatePartition(kind)
-		clear(c.memoryCurrent)
+		for k := range c.memoryCurrent {
+			if e, ok := c.curMemSnap.lookup(k); !ok || !e.valid {
+				delete(c.memoryCurrent, k)
+			}
+		}
 		return
 	}
 	var set map[string]struct{}
@@ -1155,7 +1396,9 @@ func (c *converter) invalidateOverlappingSlotsForUnknownValue(key string, operan
 		default:
 			c.invalidatePartition(memorySlotOther)
 			c.invalidatePartition(memorySlotConstant)
-			c.invalidatePartition(memorySlotFrame)
+			if c.otherStoreMayAliasFrame(operand) {
+				c.invalidatePartition(memorySlotFrame)
+			}
 		}
 		return
 	}
@@ -1181,7 +1424,9 @@ func (c *converter) invalidateOverlappingSlotsForUnknownValue(key string, operan
 	default:
 		c.invalidatePartition(memorySlotOther)
 		c.invalidatePartition(memorySlotConstant)
-		c.invalidatePartition(memorySlotFrame)
+		if c.otherStoreMayAliasFrame(operand) {
+			c.invalidatePartition(memorySlotFrame)
+		}
 	}
 }
 
@@ -1228,8 +1473,16 @@ func (c *converter) recordMemoryStoreWithVal(key string, operand core.Operand, s
 		default:
 			c.curMemSnap = c.curMemSnap.invalidatePartition(memorySlotOther)
 			c.curMemSnap = c.curMemSnap.invalidatePartition(memorySlotConstant)
-			c.curMemSnap = c.curMemSnap.invalidatePartition(memorySlotFrame)
-			clear(c.memoryCurrent)
+			if c.otherStoreMayAliasFrame(operand) {
+				c.curMemSnap = c.curMemSnap.invalidatePartition(memorySlotFrame)
+				clear(c.memoryCurrent)
+			} else {
+				for k := range c.memoryCurrent {
+					if e, ok := c.curMemSnap.lookup(k); !ok || !e.valid {
+						delete(c.memoryCurrent, k)
+					}
+				}
+			}
 		}
 		c.curMemSnap = c.curMemSnap.setSlot(key, kind, val, storeWidth, iv, &c.memStats)
 		return
@@ -1259,10 +1512,14 @@ func (c *converter) recordMemoryStoreWithVal(key string, operand core.Operand, s
 			}
 		}
 	default:
-		// An arbitrary pointer write may alias any currently valid slot.
+		// An arbitrary pointer write may alias other/constant slots, and
+		// aliases frame slots only if a frame address escaped or the write
+		// address itself is derived from SP/FP.
 		c.invalidatePartition(memorySlotOther)
 		c.invalidatePartition(memorySlotConstant)
-		c.invalidatePartition(memorySlotFrame)
+		if c.otherStoreMayAliasFrame(operand) {
+			c.invalidatePartition(memorySlotFrame)
+		}
 	}
 	c.memoryKind[key] = kind
 	c.memoryValid[key] = true

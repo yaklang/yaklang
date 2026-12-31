@@ -1037,6 +1037,7 @@ type converter struct {
 	memJoinFrame               map[core.BlockID]bool
 	memWritten                 map[string]bool
 	frameAddressEscapes        bool
+	heapDerivedVal             map[core.ValueID]bool
 	spRedefined                bool
 	arch                       core.Architecture
 	byteOrder                  core.ByteOrder
@@ -1417,6 +1418,7 @@ func (c *converter) resetFunctionState() {
 	c.memJoinFrame = resetMap(c.memJoinFrame)
 	c.memWritten = resetMap(c.memWritten)
 	c.frameAddressEscapes = false
+	c.heapDerivedVal = resetMap(c.heapDerivedVal)
 	c.spRedefined = false
 	c.memDF = nil
 	c.staticFrameValOff = resetMap(c.staticFrameValOff)
@@ -4828,6 +4830,14 @@ func canonicalAllocatorName(raw string) string {
 	name = strings.TrimPrefix(name, "imp.")
 	name = strings.TrimLeft(name, "_")
 	return name
+}
+
+func isHeapAllocatorName(raw string) bool {
+	rawName := strings.ToLower(strings.TrimSpace(raw))
+	base := canonicalAllocatorName(rawName)
+	return base == "malloc" || base == "calloc" || base == "realloc" ||
+		rawName == "operator new" || rawName == "operator new[]" ||
+		base == "znwm" || base == "znwj" || base == "znam" || base == "znaj"
 }
 
 func (c *converter) markCallMemory(target, call ssa.Value, args []ssa.Value) {

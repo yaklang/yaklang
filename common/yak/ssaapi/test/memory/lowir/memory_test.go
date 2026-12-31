@@ -291,4 +291,32 @@ block b1 @ 0x4400
 		require.NoError(t, err)
 		require.Zero(t, res.GetValues("hit").Len(), "call-initialized stack slot must not be flagged uninitialized")
 	})
+
+	t.Run("O0 heap write preserves private frame slot for UAF and leak", func(t *testing.T) {
+		p := loadLowIRText(t, `
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function o0_uaf @ 0x4500
+block b1 @ 0x4500
+  0x4500  v1:ptr64 = read_register %rsp [read_register]
+  0x4501  v2:ptr64 = sub v1, 0x10
+  0x4502  v3:ptr64 = call @malloc, 0x10 [call, may_trap]
+  0x4503  store v2, v3 [write_memory]
+  0x4504  v4:ptr64 = load v2 [read_memory]
+  0x4505  store v4, 0x41 [write_memory]
+  0x4506  v5:ptr64 = load v2 [read_memory]
+  0x4507  call @free, v5 [call, may_trap]
+  0x4508  v6:ptr64 = load v2 [read_memory]
+  0x4509  v7:i8 = load v6 [read_memory]
+  0x450a  return v7
+`)
+		uafRes, err := p.SyntaxFlowWithError(lowirUAFRule)
+		require.NoError(t, err)
+		require.Positive(t, uafRes.GetValues("hit").Len(), "-O0 heap write must not break frame pointer forwarding for UAF")
+
+		leakRes, err := p.SyntaxFlowWithError(lowirLeakRule)
+		require.NoError(t, err)
+		require.Zero(t, leakRes.GetValues("hit").Len(), "-O0 freed heap pointer must not false-positive as memLeak")
+	})
 }

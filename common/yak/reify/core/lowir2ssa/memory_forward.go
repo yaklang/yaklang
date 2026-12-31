@@ -57,6 +57,9 @@ func (c *converter) hasOverlappingWrite(desc addrDesc, key string) bool {
 			for _, eff := range effs {
 				switch eff.Kind {
 				case memEffStore, memEffVecStore:
+					if eff.Kind == memEffStore && eff.Desc.Space != addrSpaceFrame && desc.Space == addrSpaceFrame && !eff.MayAliasFrame {
+						continue
+					}
 					if addrIntervalsAlias(eff.Desc, desc) != aliasNo {
 						return true
 					}
