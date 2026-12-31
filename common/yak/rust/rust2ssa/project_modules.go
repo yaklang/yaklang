@@ -62,9 +62,15 @@ func (s *SSABuilder) PreHandlerProject(_ fi.FileSystem, raw ssa.FrontAST, fb *ss
 	default:
 		dir = path.Join(dir, strings.TrimSuffix(filename, path.Ext(filename)))
 	}
+	table := projectFor(fb.GetProgram(), true)
+	table.mu.Lock()
+	_, alreadyDeclared := table.files[file]
+	table.mu.Unlock()
+	if alreadyDeclared {
+		return nil
+	}
 	b := &singleFileBuilder{FunctionBuilder: fb, dir: dir}
 	root := b.declareModule(nil, crate.AllItem())
-	table := projectFor(fb.GetProgram(), true)
 	table.mu.Lock()
 	table.files[file] = root
 	table.edges = append(table.edges, b.edges...)
