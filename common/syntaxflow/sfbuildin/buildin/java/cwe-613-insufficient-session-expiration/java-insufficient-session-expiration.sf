@@ -18,8 +18,10 @@ SOLUTION
 	alert_min: 1
 	"file://J.java": <<<POS
 class J {
-  void logout(String token) {
-    service.logout(token);
+  void disableExpiration(Session session) {
+    session.setMaxInactiveInterval(0);
+    session.setMaxInactiveInterval(-1);
+    session.setMaxInactiveInterval(2592000);
   }
 }
 
@@ -27,7 +29,11 @@ POS
 	"safefile://S.java": <<<NEG
 class S {
   void ok(Resolver resolver, Session session) {
+    // 正常 logout 委托和 signOut 是失效会话的修复动作，不作为告警点
+    service.logout("token");
     resolver.signOut(session);
+    // 合理的短会话超时（300 秒）
+    session.setMaxInactiveInterval(300);
     resolver.queryList();
   }
 }
@@ -35,13 +41,12 @@ class S {
 NEG
 )
 
-// 登出/会话超时方法，人工复核失效逻辑；signOut 是修复动作，不作为 sink
-.logout(* as $arg) as $sink;
-.setMaxInactiveInterval(* as $interval) as $sink;
+// 只对异常会话超时配置告警：0 / 负数（不过期）或过长超时（>=100000 秒）。
+// 不再仅凭 logout 名称匹配，正常登出委托不作为告警点。
+.setMaxInactiveInterval(* as $interval) as $call;
+$interval?{opcode: const}?{have: /^(?:0|-[0-9]+|[0-9]{5,})$/} as $risk;
 
-check $sink then "session end" else "no session end";
-
-alert $sink for {
-	message: "登出/会话超时配置，检查是否真正失效服务端会话",
+alert $risk for {
+	message: "会话超时配置异常（不过期或超时过长），检查是否真正失效服务端会话",
 	level: "middle",
 }

@@ -68,10 +68,13 @@ REFERENCE
 <include("java-servlet-param")> as $source;
 <include("java-spring-mvc-param")> as $source;
 <include("java-log-record")> as $log;
-$log#{include:`* & $source`}-> as $dest;
-$dest<getPredecessors> as $sink;
+// 提前 return 的输入校验（如 if (!RegexUtils.isEMail(email)) return;）属于有效净化守卫，
+// 这类分支之后的日志不再是不可信输入直入 sink。
+$log?{<self> #{include:`* & $source`, exclude:`*?{<cfgGuards(opcode: return)>}`}->} as $dest;
 
-alert $sink for {
+// 告警真正的日志调用，而不是它的所有 predecessor；否则同一日志里的整数状态码、
+// 常量或 Jackson/JsonUtils 序列化结果都会被错误地当成日志伪造 sink。
+alert $dest for {
 	level: "low",
 	message: "发现可能存在Java 日志伪造攻击",
 	title: "Check Java Log Forging Attack",
@@ -109,6 +112,24 @@ CODE
 public class SafeLog {
     void log() {
         System.out.println("user login");
+    }
+}
+NEG
+	"safefile://validated-log.java": <<<NEG
+import javax.servlet.http.HttpServletRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+public class ValidatedLog {
+    private static final Logger log = LoggerFactory.getLogger(ValidatedLog.class);
+
+    public void signUp(HttpServletRequest request, RegexUtils utils) {
+        String email = request.getParameter("email");
+        if (!RegexUtils.isEMail(email)) {
+            return;
+        }
+        String content = "server-generated-code";
+        log.warn(email + " >>>>> " + content);
     }
 }
 NEG

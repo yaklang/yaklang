@@ -19,8 +19,8 @@ mitm
 中间人解密、记录、篡改 TLS 流量；认证 Token、密码明文暴露给攻击者；被篡改的响应可诱导客户端执行恶意逻辑。
 
 ### 检测方式
-这条规则使用 source 模式，用正则扫描源文件文本，不构建语法树或 SSA。命中只说明出现了对应写法。注释、字符串和文档中的相同文本也会命中。
-正则匹配 `SSL_VERIFY_NONE` 与 `CURLOPT_SSL_VERIFYPEER`/`CURLOPT_SSL_VERIFYHOST` 跟随 0 的模式。
+这条规则使用 source 模式，用正则扫描源文件文本，不构建语法树或 SSA。只匹配真实调用参数中的禁用写法，并排除注释、字符串字面量和仅引用常量的代码。
+正则匹配 `SSL_CTX_set_verify`/`SSL_set_verify` 传入 `SSL_VERIFY_NONE`，以及 `CURLOPT_SSL_VERIFYPEER`/`CURLOPT_SSL_VERIFYHOST` 跟随 0 的配置。
 
 ### 参考
 - [CWE-295：证书校验不恰当](https://cwe.mitre.org/data/definitions/295.html)
@@ -51,9 +51,21 @@ void ok(void) {
     SSL_CTX_set_verify_depth(ctx, 9);
 }
 
+void docs(void) {
+    const char *doc = "SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, NULL);";
+    // SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, NULL);
+    int mode = SSL_VERIFY_NONE;
+    (void)doc;
+    (void)mode;
+}
 NEG
 )
-${/\.(c|h)$/}.pattern_regex(/SSL_VERIFY_NONE|CURLOPT_SSL_VERIFY(PEER|HOST)\s*,\s*\(?0/) as $hit
+${/\.(c|h)$/}.pattern_regex(/\b(?:SSL_CTX_set_verify|SSL_set_verify)\s*\([^;\n]*\bSSL_VERIFY_NONE\b|\bCURLOPT_SSL_VERIFY(?:PEER|HOST)\s*,\s*\(?\s*0\s*\)?/) as $raw
+${/\.(c|h)$/}.pattern_regex(/'[^'\n]*'/) as $sq
+${/\.(c|h)$/}.pattern_regex(/"[^"\n]*"/) as $dq
+${/\.(c|h)$/}.pattern_regex(/\/\/[^\n]*|\/\*[\s\S]*?\*\//) as $cm
+$sq + $dq + $cm as $quoted
+$raw not_inside $quoted as $hit
 alert $hit for {
 	level: "high",
 	title: "源码扫描：C TLS 证书校验被禁用",

@@ -19,7 +19,7 @@ code-injection
 攻击者可执行系统命令、读取密钥、修改数据，通常等同于远程代码执行。
 
 ### 检测方式
-SSA 扫描匹配 `eval` 真实调用的第一个实参是函数参数。常量脚本不会命中；如果变量已经过严格模板白名单，需要人工确认。
+SSA 扫描匹配 `eval` 调用且第一实参为变量。Scala SSA 当前不保留 Java 接口的完整类型信息，因此补充要求所在文件的声明中出现 `ScriptEngine` 类型注解，以排除业务代码中同名的 `eval` 方法；常量脚本不会命中。
 DESC
 	solution: <<<SOLUTION
 ### 修复建议
@@ -50,9 +50,22 @@ object Ok {
   }
 }
 NEG
+	"safefile://custom-engine.scala": <<<NEG
+object CustomEngine {
+  class Engine {
+    def eval(script: String): String = script
+  }
+  def run(engine: Engine, script: String) = {
+    engine.eval(script)
+  }
+}
+NEG
 )
 
-eval?(*?{opcode: param} as $script) as $sink
+eval?(*?{opcode: param} as $script) as $call
+// Scala 前端的参数类型常被折叠为 any，用所在文件的类型注解作为 ScriptEngine
+// 接收者类型的保守替代，避免业务自定义 Engine.eval 误报。
+$call?{<getCallee><sourceCode>?{have: /\bScriptEngine\b/}} as $sink
 
 alert $sink for {
 	level: "middle",

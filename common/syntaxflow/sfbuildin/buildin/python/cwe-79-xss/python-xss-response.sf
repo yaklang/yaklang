@@ -49,7 +49,12 @@ $helpers<getReturns>?{!opcode: param} as $returns;
 $returns?{opcode: make}<sourceCode>?{have: /\breturn\s*\(/}<getPredecessors><getMemberByKey(key="0")> as $tupleBody;
 $returns?{!opcode: make} + $tupleBody as $returned;
 $response<sourceCode>?{have: /\b(?:mimetype|media_type|content_type)\s*=\s*["'](?:text\/plain|application\/json)(?:["';])/}<getPredecessors> as $nonHtml;
-$response - $nonHtml as $htmlResponse;
+// 附件下载和二进制流不会按 HTML 解释，即使内容包含请求数据也不构成反射型 XSS。
+$response<sourceCode>?{have: /(?is)(?:content-disposition[^;\r\n]{0,120}attachment|application\/octet-stream)/}<getPredecessors> as $nonHtml;
+// Flask 路由直接返回 dict/list 时会自动序列化为 JSON（application/json），
+// 不按 HTML 解释，不应按反射型 XSS 告警。
+$returns?{opcode: make}<sourceCode>?{have: /\breturn\s*[\{\[]/} as $jsonReturn;
+$response - $nonHtml - $jsonReturn as $htmlResponse;
 $body?{<getUsers> & $htmlResponse} as $responseBody;
 // Flask accepts (body, status, headers) and (body, headers) tuples.
 $body?{opcode: make}<sourceCode>?{have: /\bmake_response\(\s*\(/}<getPredecessors> as $responseTuple;
@@ -77,7 +82,7 @@ $source<getUsers(maxDepth=8, exclude=$safe)> as $requestUsers;
 $returned - $response as $implicitBody;
 $implicitBody & $source as $matchingBody;
 $implicitBody & $requestUsers as $matchingBody;
-$matchingBody - $nonHtml - $safe as $direct;
+$matchingBody - $nonHtml - $jsonReturn - $safe as $direct;
 // Explicit HTTP constructors have a single body operand, so a short backward
 // walk can recover subscript and call-return flows at those sinks.
 $source + $safe as $stop;
@@ -275,5 +280,30 @@ def helper():
 @app.route("/escaped")
 def escaped():
     return "<b>" + quote(request.args.get("a")) + markup.escape(request.args.get("b")) + "</b>"
+NEG
+)
+
+desc(
+	lang: python
+	'safefile://DownloadResponseNegative.py': <<<NEG
+from flask import Flask, request, Response
+
+app = Flask(__name__)
+
+@app.route("/download")
+def download():
+    payload = request.args.get("payload", "")
+    return Response(payload, headers={"Content-Disposition": "attachment; filename=data.bin"})
+
+@app.route("/raw")
+def raw():
+    payload = request.args.get("payload", "")
+    return Response(payload, mimetype="application/octet-stream")
+
+@app.route("/json-info")
+def json_info():
+    name = request.args.get("name", "")
+    # Flask 将 dict 自动序列化为 application/json 响应
+    return {"name": name}
 NEG
 )

@@ -3,7 +3,7 @@ desc(
 	language: "cpp"
 	title: "源码匹配：C++ std::system/popen 动态命令"
 	title_zh: "源码匹配：C++ std::system/popen 动态命令"
-	type: vuln
+	type: audit
 	level: "middle"
 	rule_id: "cpp-std-system-command-injection"
 	risk: "command-injection"

@@ -27,14 +27,14 @@ Pattern?{<typeName>?{have:'java.util.regex.Pattern'}}.matcher(* as $matcherInput
 getServletPath() as $servletPath;
 getPathInfo() as $pathInfo;
 getQueryString() as $queryString;
+$servletPath + $pathInfo + $queryString as $requestPath;
 
 check $compilePatternArg;
-check $matcherCall;
-check $servletPath;
-check $pathInfo;
-check $queryString;
+// 只有当 matcher 的输入确实来自 servletPath/pathInfo/queryString 时才告警；
+// 仅在同一文件里出现这些调用不能证明它们被用于正则匹配。
+$matcherInput?{!opcode: const}?{<self> #{until: `* & $requestPath`}-> & $requestPath} as $hit;
 
-alert $matcherCall for {
+alert $hit for {
 	title: "Audit HTTP Request Regex Authorization Matching",
 	title_zh: "审计HTTP请求正则授权匹配",
 	level: "middle",

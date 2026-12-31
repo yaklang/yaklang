@@ -17,27 +17,20 @@ SOLUTION
 REFERENCE
 )
 
+<include('golang-user-input')> as $src;
+
 orm?{<fullTypeName>?{have: 'github.com/beego/beego/v2/client/orm'}} as $orm;
 $orm.NewOrm() as $db;
 orm.NewOrm() as $db;
 $db.QueryTable() as $qs;
 *.QueryTable() as $qs;
 
-*.Filter(*<slice(index=1)> #{
-	until: `*?{opcode:add}`,
-}-> as $highDirect);
-*.Filter(*<slice(index=2)> #{
-	until: `*?{opcode:add}`,
-}-> as $highDirect);
-*.Filter(*<slice(index=1)> #{
-	until: `*?{have: ".Sprintf"}`,
-}-> as $highFmtDirect);
-*.Filter(*<slice(index=2)> #{
-	until: `*?{have: ".Sprintf"}`,
-}-> as $highFmtDirect);
-
-alert $highDirect
-alert $highFmtDirect
+// Filter(fieldExpr, values...)：只有字段/过滤表达式（第一个参数）来自请求输入时才告警。
+// Beego ORM 的 value 参数走占位符绑定，字符串拼接 value（如 Filter("name", "/"+input+"/")）
+// 不构成 SQL 注入。
+*.Filter(*<slice(index=1)> as $fieldExpr);
+$fieldExpr?{!opcode: const}?{<self> #{include: `* & $src`}->} as $taintedField;
+alert $taintedField
 
 desc(
 	lang: golang
@@ -56,11 +49,11 @@ type ProjectController struct {
 }
 
 func (c *ProjectController) handle() {
-	projid := c.GetString("projid")
+	field := c.GetString("field")
 	var paths []string
 	o := orm.NewOrm()
 	qs := o.QueryTable("casbin_rule")
-	_, _ = qs.Filter("PType", "p").Filter("v1__contains", "/"+projid+"/").All(&paths)
+	_, _ = qs.Filter("PType", "p").Filter(field, "p").All(&paths)
 }
 PARAM
 )
@@ -91,7 +84,36 @@ func (c *ProjectController) handle() {
 	var paths []string
 	o := orm.NewOrm()
 	qs := o.QueryTable("casbin_rule")
+	// 字段名是字面量，value 参数由 ORM 占位符绑定，即使 value 含拼接或请求输入也不构成注入
+	_, _ = qs.Filter("v1__contains", "/"+projidStr+"/").All(&paths)
 	_, _ = qs.Filter("project_id", projid).All(&paths)
+}
+PARAM
+)
+
+desc(
+	lang: golang
+	'safefile://beego_filter_internal_concat.go': <<<PARAM
+package demo
+
+import (
+	"strconv"
+
+	beego "github.com/beego/beego/v2/server/web"
+	"github.com/beego/beego/v2/client/orm"
+)
+
+type ProjectController struct {
+	beego.Controller
+}
+
+func (c *ProjectController) handle() {
+	var paths []string
+	o := orm.NewOrm()
+	qs := o.QueryTable("casbin_rule")
+	prefix := "v1__contains"
+	value := prefix + "_" + strconv.Itoa(123)
+	_, _ = qs.Filter("parentidpath__contains", value).All(&paths)
 }
 PARAM
 )

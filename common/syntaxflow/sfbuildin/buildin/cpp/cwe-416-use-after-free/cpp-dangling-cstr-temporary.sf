@@ -19,7 +19,7 @@ use-after-free
 后续读取会访问已释放的字符串缓冲区，可能读出堆上的敏感数据，也可能在分配器复用该块后崩溃。长度计算和日志输出是最常见的触发点。
 
 ### 检测方式
-源码模式正则匹配 `函数调用(...).c_str()`。对具名 `std::string` 变量调用 `c_str()` 的写法不会命中。若函数返回引用则不一定悬空，因此标记为审计项。
+源码模式正则匹配“把 `函数调用(...).c_str()` 保存到裸指针”的赋值。立即作为函数参数/长度计算使用，或拷贝到 `std::string` 的写法不会命中；对具名 `std::string` 变量调用 `c_str()` 的写法也不会命中。若函数返回引用则不一定悬空，因此标记为审计项。
 DESC
 	solution: <<<SOLUTION
 ### 修复建议
@@ -49,15 +49,22 @@ void log_name() {
 POS
 	"safefile://cstr_named_string_safe.cpp": <<<NEG
 #include <string>
+#include <cstring>
 
 void log_name(const std::string& name) {
     const char* raw = name.c_str();
     (void)raw;
 }
+
+void immediate_use() {
+    (void)std::strlen(make_name().c_str());
+    std::string copy = make_name().c_str();
+    (void)copy;
+}
 NEG
 )
 
-${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)\b[A-Za-z_]\w*(?:::\w+)*\s*\([^;\n]*\)\s*\.\s*c_str\s*\(\s*\)/) as $hit
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)\b(?:(?:const\s+)?(?:char|wchar_t|char16_t|char32_t)\s*(?:const\s*)?\*+|auto\s*(?:const\s*)?\*?)\s*[A-Za-z_]\w*\s*=\s*[^;\n]*?\b[A-Za-z_]\w*(?:::\w+)*\s*\([^;\n]*\)\s*\.\s*c_str\s*\(\s*\)\s*;/) as $hit
 alert $hit for {
 	level: "low",
 	title: "C++: c_str pointer taken from a temporary string",

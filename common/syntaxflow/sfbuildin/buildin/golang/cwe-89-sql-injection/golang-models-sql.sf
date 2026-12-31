@@ -85,7 +85,6 @@ SOLUTION
 REFERENCE
 )
 
-<include('golang-database-pop')> as $sink;
 <include('golang-user-input')> as $input;
 
 models?{<fullTypeName>?{have:'github.com/seaung/vhub/pkg/models'}} as $entry;
@@ -95,11 +94,9 @@ $entry.DB.Raw as $func;
 *.DB.Exec as $func;
 *.Raw as $func;
 
-$func?(* #{
-    until: `/Sprintf/`,
-	until: `*?{opcode:add}`,
-    until: `*<cfgDominates("$input")>`
-}-> as $high);
+// 只检查 SQL 语句文本参数；Raw/Exec 的后续参数走占位符绑定，不构成拼接注入。
+// 固定 SQL + ? 占位符的参数化写法（如 Raw(sql, id, "%"+account+"%")）不应告警。
+$func?(*<slice(index=1)> #{until: `* & $input`}-> as $high);
 
 
 alert $high for {
@@ -377,6 +374,22 @@ func login(c *gin.Context) {
 	name := c.PostForm("name")
 	var user models.Users
 	models.DB.Raw("SELECT id, name FROM users WHERE name = ?", name).Scan(&user)
+}
+NEG
+	"safefile://models_bound_arg_concat.go": <<<NEG
+package main
+
+import (
+	"github.com/gin-gonic/gin"
+	"github.com/seaung/vhub/pkg/models"
+)
+
+func search(c *gin.Context) {
+	account := c.Query("account")
+	teamId := c.Query("team_id")
+	sql := "SELECT * FROM team_member WHERE team_id = ? AND account LIKE ? LIMIT ?"
+	var members []models.TeamMember
+	models.DB.Raw(sql, teamId, "%"+account+"%", 20).Scan(&members)
 }
 NEG
 )

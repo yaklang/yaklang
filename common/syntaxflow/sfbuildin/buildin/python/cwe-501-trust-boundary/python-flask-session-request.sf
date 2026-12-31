@@ -43,7 +43,11 @@ $bareEntry?{<getActualParams><slice(index=1)> & $tainted} as $hit;
 $boundMerge?{<getActualParams><slice(index=1)> & $tainted || <getActualParams><slice(index=1)><getMembers> & $tainted} as $hit;
 $bareMerge?{<getActualParams><slice(index=0)> & $tainted || <getActualParams><slice(index=0)><getMembers> & $tainted} as $hit;
 
-alert $hit for {
+// 只关注认证/权限/身份相关会话键；settings、toolbar、theme、prefs 等展示偏好
+// 写入会话不影响鉴权状态，不应按 CWE-501 告警。
+$hit?{!<name>?{have: /(?i)(settings?|prefs?|preferences?|toolbar|theme|display|avatar|skin|locale|language|ui_?config)/}} as $securityHit;
+
+alert $securityHit for {
 	level: "middle",
 	title: "Python request data written to session state",
 	title_zh: "Python 请求数据写入 Flask 会话",
@@ -71,5 +75,10 @@ def save():
     flask.session["account"] = "fixed"
     flask.session.update({"role": "reader"})
     return flask.session.get("account")
+
+def save_ui_preferences():
+    flask.session["settings"] = flask.request.form.get("settings")
+    flask.session["toolbar"] = flask.request.form.get("toolbar")
+    flask.session["theme"] = flask.request.form.get("theme")
 NEG
 )
