@@ -1,6 +1,7 @@
 package php2ssa
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/utils/yakunquote"
@@ -224,6 +225,9 @@ func (y *builder) VisitQualifiedStaticTypeRef(raw phpparser.IQualifiedStaticType
 			// An unavailable absolute class must not bind to a local class
 			// with the same short name, which can create a false parent cycle.
 			if text := i.QualifiedNamespaceName().GetText(); strings.HasPrefix(text, "\\") && strings.Contains(text[1:], "\\") {
+				if slices.Equal(bluePrint.GetFullTypeNames(), path) {
+					return bluePrint
+				}
 				fullName := strings.TrimPrefix(text, "\\")
 				full := y.CreateBlueprint(fullName, raw)
 				full.SetFullTypeNames([]string{fullName})

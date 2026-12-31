@@ -130,26 +130,47 @@ func (s *SSABuilder) AfterPreHandlerProject(fb *ssa.FunctionBuilder) {
 	table.mu.Lock()
 	defer table.mu.Unlock()
 	edges := table.edges
-	table.edges = nil
+	var remaining []moduleEdge
 	for _, e := range edges {
-		child, alt := table.files[e.source], table.files[e.alternate]
-		if child != nil && alt != nil {
+		source := table.files[e.source]
+		var alt *moduleScope
+		if e.alternate != "" {
+			alt = table.files[e.alternate]
+		}
+		if source != nil && alt != nil {
+			if prev := e.parent.children[e.name]; prev != nil {
+				e.parent.children[e.name] = nil
+				if prev.parent == e.parent {
+					prev.parent = nil
+				}
+			}
 			continue
 		}
+		child := source
 		if child == nil {
 			child = alt
 		}
-		if child == nil || child.contains(e.parent) {
+		if child == nil {
+			remaining = append(remaining, e)
 			continue
 		}
-		e.parent.children[e.name] = child
-		if child.parent != nil && child.parent != e.parent {
-			child.shared = true
-			child.parent = nil
-		} else if !child.shared {
-			child.parent = e.parent
+		if child.contains(e.parent) {
+			continue
+		}
+		if e.parent.children[e.name] != child {
+			e.parent.children[e.name] = child
+			if child.parent != nil && child.parent != e.parent {
+				child.shared = true
+				child.parent = nil
+			} else if !child.shared {
+				child.parent = e.parent
+			}
+		}
+		if e.alternate != "" {
+			remaining = append(remaining, e)
 		}
 	}
+	table.edges = remaining
 }
 
 func (scope *moduleScope) contains(child *moduleScope) bool {

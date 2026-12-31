@@ -44,6 +44,9 @@ func TestRustModuleFlow(t *testing.T) {
 		{"private module", "mod a;", "observe(a::z::read());", map[string]string{"a.rs": "mod z;", "a/z.rs": data}, false},
 		{"recursive aliases", "mod z;use a as b;use b as a;", "observe(a::read());", map[string]string{"z.rs": data}, false},
 		{"separate roots", "mod z;", "observe(z::read());", map[string]string{"z.rs": clean, "other/lib.rs": "mod z;", "other/z.rs": data}, false},
+		{"split cycle sibling a", "mod a;mod b;fn origin()->i32{7} pub fn root()->i32{origin()}", "let _=b::get();observe(a::get());", map[string]string{"a/mod.rs": "pub fn get()->i32{super::root()}", "b/mod.rs": "pub fn get()->i32{super::root()}"}, true},
+		{"split cycle sibling b", "mod a;mod b;fn origin()->i32{7} pub fn root()->i32{origin()}", "let _=a::get();observe(b::get());", map[string]string{"a/mod.rs": "pub fn get()->i32{super::root()}", "b/mod.rs": "pub fn get()->i32{super::root()}"}, true},
+		{"ambiguous file in split cycle", "mod z;mod a;", "let _=a::get();observe(z::read());", map[string]string{"a/mod.rs": "pub fn get()->i32{super::z::read()}", "z.rs": data, "z/mod.rs": clean}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.files["main.rs"] = tc.decl + "\nfn observe(_v:i32){}\nfn main(){" + tc.body + "}"
