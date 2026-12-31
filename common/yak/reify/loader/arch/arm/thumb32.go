@@ -602,11 +602,16 @@ func thumb32Branch(first, second uint16) (thumbInstruction, bool) {
 	case 0x3:
 		i1 := 1 ^ (j1 ^ sign)
 		i2 := 1 ^ (j2 ^ sign)
-		imm32 := sign<<24 | i1<<23 | i2<<22 | imm10<<12 | imm11<<1
-		offset := (imm32 << 7) >> 7
 		if second&0x1000 != 0 {
+			imm32 := sign<<24 | i1<<23 | i2<<22 | imm10<<12 | imm11<<1
+			offset := (imm32 << 7) >> 7
 			return thumb32Set(14, armasm.BL, pcrel(offset)), true
 		}
+		// BLX (immediate) T2 (ARMv7-A A8.8.25):
+		// imm32 = SignExtend(S:I1:I2:imm10H:imm10L:'00', 32).
+		// Bit 0 of imm11 (H) is cleared so the displacement is 4-byte aligned.
+		imm32 := sign<<24 | i1<<23 | i2<<22 | imm10<<12 | (imm11&^1)<<1
+		offset := (imm32 << 7) >> 7
 		return thumb32Set(14, armasm.BLX, pcrel(offset)), true
 	}
 	// B.W uses the same shape as BL.

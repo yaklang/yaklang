@@ -95,7 +95,8 @@ func buildFunctions(decoded []instruction, start, end uint64, diagnostics *diagn
 
 // branchTarget returns the static target of a branch. armasm reports PCRel
 // relative to the instruction address plus eight for ARM, while the Thumb
-// program counter is the instruction address plus four.
+// program counter is the instruction address plus four. Thumb-2 BLX <label>
+// aligns (PC + 4) down to a 4-byte boundary per ARMv7-A A8.8.25.
 func branchTarget(ins instruction) (uint64, bool) {
 	if len(ins.inst.Args) == 0 {
 		return 0, false
@@ -105,6 +106,9 @@ func branchTarget(ins instruction) (uint64, bool) {
 		return 0, false
 	}
 	if ins.thumb {
+		if baseOp(ins.inst.Op) == armasm.BLX {
+			return ((ins.address + 4) &^ 3) + uint64(offset), true
+		}
 		return ins.address + 4 + uint64(offset), true
 	}
 	return ins.address + 8 + uint64(offset), true

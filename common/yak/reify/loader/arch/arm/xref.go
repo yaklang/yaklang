@@ -37,10 +37,60 @@ func (Parser) ScanXrefs(ctx context.Context, request core.XrefRequest) ([]core.X
 	if err != nil {
 		return nil, fmt.Errorf("arm: read code region at 0x%x: %w", request.Address, err)
 	}
-	if isThumbMode(request.Target.Mode) {
+	if isThumbMode(request.Target.Mode) && !isARM32PLTRegion(data) {
 		return scanThumbXrefs(ctx, data, request)
 	}
 	return scanARM32Xrefs(ctx, data, request)
+}
+
+// isARM32PLTHeader reports whether data begins with the standard 20-byte ARM
+// ELF PLT0 lazy-resolver header (str lr,[sp,#-4]!; ldr lr,[pc,#4]; add lr,pc,lr;
+// ldr pc,[lr,#8]!; .word <got_offset>).
+func isARM32PLTHeader(data []byte) bool {
+	if len(data) < 20 {
+		return false
+	}
+	return binary.LittleEndian.Uint32(data[0:4]) == 0xe52de004 &&
+		binary.LittleEndian.Uint32(data[4:8]) == 0xe59fe004 &&
+		binary.LittleEndian.Uint32(data[8:12]) == 0xe08fe00e &&
+		binary.LittleEndian.Uint32(data[12:16]) == 0xe5bef008
+}
+
+// isARM32PLTStubAt reports whether data[off:] starts with the standard 12-byte
+// GNU ld ARMv7 PLT stub (add ip,pc,#imm; add ip,ip,#imm; ldr pc,[ip,#imm]!).
+func isARM32PLTStubAt(data []byte, off int) bool {
+	if off < 0 || off+12 > len(data) {
+		return false
+	}
+	const opcodeMask = 0xfffff000
+	return binary.LittleEndian.Uint32(data[off:off+4])&opcodeMask == 0xe28fc000 &&
+		binary.LittleEndian.Uint32(data[off+4:off+8])&opcodeMask == 0xe28cc000 &&
+		binary.LittleEndian.Uint32(data[off+8:off+12])&opcodeMask == 0xe5bcf000
+}
+
+// isARM32LLDPLTStubAt reports whether data[off:] starts with an LLD/gold PIC
+// ARMv7 PLT stub (ldr ip,[pc,#4]; add ip,pc,ip; ldr pc,[ip]).
+func isARM32LLDPLTStubAt(data []byte, off int) bool {
+	if off < 0 || off+12 > len(data) {
+		return false
+	}
+	return binary.LittleEndian.Uint32(data[off:off+4]) == 0xe59fc004 &&
+		binary.LittleEndian.Uint32(data[off+4:off+8]) == 0xe08fc00c &&
+		binary.LittleEndian.Uint32(data[off+8:off+12]) == 0xe59cf000
+}
+
+// isARM32PLTRegion reports whether an executable code region is an ARM32 .plt
+// (or .plt.sec) section even when the enclosing image defaults to Thumb mode.
+func isARM32PLTRegion(data []byte) bool {
+	if isARM32PLTHeader(data) || isARM32PLTStubAt(data, 0) || isARM32LLDPLTStubAt(data, 0) {
+		return true
+	}
+	// A 4-byte Thumb-to-ARM PLT veneer (bx pc; nop = 0x4778 0x46c0) can precede
+	// an ARM PLT stub at the start of a sliced PLT window.
+	if len(data) >= 16 && binary.LittleEndian.Uint32(data[0:4]) == 0x46c04778 {
+		return isARM32PLTStubAt(data, 4) || isARM32LLDPLTStubAt(data, 4)
+	}
+	return false
 }
 
 func scanARM32Xrefs(ctx context.Context, data []byte, request core.XrefRequest) ([]core.Xref, error) {
@@ -113,6 +163,38 @@ func scanARM32Xrefs(ctx context.Context, data []byte, request core.XrefRequest) 
 			}
 		}
 		pc := request.Address + uint64(offset)
+		if offset == 0 && isARM32PLTHeader(data) {
+			// Skip the 20-byte PLT0 resolver header (including its GOT-offset
+			// literal at offset 16) so its data word is never misdecoded.
+			clearMOVW()
+			offset += 16
+			continue
+		}
+		if isARM32PLTStubAt(data, offset) {
+			w0 := binary.LittleEndian.Uint32(data[offset : offset+4])
+			w1 := binary.LittleEndian.Uint32(data[offset+4 : offset+8])
+			w2 := binary.LittleEndian.Uint32(data[offset+8 : offset+12])
+			imm0 := uint64(rotRight32(w0&0xFF, ((w0>>8)&0xF)*2))
+			imm1 := uint64(rotRight32(w1&0xFF, ((w1>>8)&0xF)*2))
+			imm2 := uint64(w2 & 0xFFF)
+			gotSlot := uint64(uint32(pc + 8 + imm0 + imm1 + imm2))
+			if matches(gotSlot) {
+				emitAt(pc, offset, gotSlot, core.XrefRIPRead)
+			}
+			clearMOVW()
+			offset += 8
+			continue
+		}
+		if isARM32LLDPLTStubAt(data, offset) && offset+16 <= limit {
+			rel := int64(int32(binary.LittleEndian.Uint32(data[offset+12 : offset+16])))
+			gotSlot := uint64(uint32(int64(pc) + 12 + rel))
+			if matches(gotSlot) {
+				emitAt(pc, offset, gotSlot, core.XrefRIPRead)
+			}
+			clearMOVW()
+			offset += 12
+			continue
+		}
 		raw := binary.LittleEndian.Uint32(data[offset : offset+4])
 		cond := raw >> 28
 
@@ -341,24 +423,28 @@ func scanThumbXrefs(ctx context.Context, data []byte, request core.XrefRequest) 
 				j2 := uint32((hw2 >> 11) & 1)
 				imm11 := uint32(hw2 & 0x7FF)
 				switch hw2 & 0xD000 {
-				case 0xD000: // BL / BLX
+				case 0xD000: // BL
 					i1 := (^(j1 ^ s)) & 1
 					i2 := (^(j2 ^ s)) & 1
 					imm10 := uint32(hw1 & 0x3FF)
-					if hw2&0x1000 != 0 { // BL
-						off := signExtendARM((s<<24)|(i1<<23)|(i2<<22)|(imm10<<12)|(imm11<<1), 25)
-						target := uint64(uint32(int64(pc) + 4 + off))
-						if matches(target) {
-							emitAt(pc, offset, 4, target, core.XrefCall)
-						}
-					} else if hw2&1 == 0 { // BLX
+					off := signExtendARM((s<<24)|(i1<<23)|(i2<<22)|(imm10<<12)|(imm11<<1), 25)
+					target := uint64(uint32(int64(pc) + 4 + off))
+					if matches(target) {
+						emitAt(pc, offset, 4, target, core.XrefCall)
+					}
+					clearCallerMOVW()
+				case 0xC000: // BLX <label> (bit 0 / H must be 0)
+					if hw2&1 == 0 {
+						i1 := (^(j1 ^ s)) & 1
+						i2 := (^(j2 ^ s)) & 1
+						imm10 := uint32(hw1 & 0x3FF)
 						off := signExtendARM((s<<24)|(i1<<23)|(i2<<22)|(imm10<<12)|((imm11&^1)<<1), 25)
 						target := uint64(uint32(int64((pc+4)&^3) + off))
 						if matches(target) {
 							emitAt(pc, offset, 4, target, core.XrefCall)
 						}
+						clearCallerMOVW()
 					}
-					clearCallerMOVW()
 				case 0x9000: // B.W (unconditional)
 					i1 := (^(j1 ^ s)) & 1
 					i2 := (^(j2 ^ s)) & 1

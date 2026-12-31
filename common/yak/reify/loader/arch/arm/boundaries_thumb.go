@@ -3,6 +3,7 @@ package arm
 import (
 	"encoding/binary"
 	"sort"
+	"strings"
 
 	"golang.org/x/arch/arm/armasm"
 
@@ -60,15 +61,25 @@ func (s *boundaryScanner) modeFor(address uint64) string {
 }
 
 // markThumbFromSymbols records the mode of every boundary that an odd symbol
-// address identifies.
+// address or ARM ELF mapping symbol ($t/$a) identifies.
 func (s *boundaryScanner) markThumbFromSymbols() {
 	for _, symbol := range s.image.Symbols {
 		if symbol.Name == "" {
 			continue
 		}
 		address := symbol.Address &^ 1
-		if entry, ok := s.entries[address]; ok && symbol.Address%2 == 1 {
+		entry, ok := s.entries[address]
+		if !ok {
+			continue
+		}
+		if symbol.Address%2 == 1 {
 			entry.Mode = "thumb"
+			continue
+		}
+		if symbol.Name == "$t" || strings.HasPrefix(symbol.Name, "$t.") {
+			entry.Mode = "thumb"
+		} else if (symbol.Name == "$a" || strings.HasPrefix(symbol.Name, "$a.")) && entry.Mode == "" {
+			entry.Mode = "arm"
 		}
 	}
 }
