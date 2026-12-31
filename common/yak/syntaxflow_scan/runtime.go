@@ -18,6 +18,7 @@ import (
 	"github.com/yaklang/yaklang/common/schema"
 	sfvm "github.com/yaklang/yaklang/common/syntaxflow/sfvm"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/utils/memorybudget"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
@@ -46,11 +47,28 @@ func (m *scanManager) StartQuerySF(startIndex ...int64) (retErr error) {
 		return utils.Errorf("SyntaxFlow scan start with a wrong task index")
 	}
 
+	// Keep the Go GC goal below the cgroup/host capacity for the whole scan.
+	// Without this, GOGC=100 can let the heap goal grow past the cgroup limit
+	// and the kernel OOM-kills the process before the guard can react.
+	releaseMemoryLimit := acquireScanMemoryLimit()
+	defer releaseMemoryLimit()
+
 	// Initialize before launching rule goroutines; the loader's entries are
 	// concurrency-safe, but lazy assignment of the config pointer is not.
 	m.Config.rulePreparationState()
 	sourceRuntimes, closeSourceRuntimes := m.prepareSourceRuntimes()
 	defer closeSourceRuntimes()
+
+	// Runtime memory feedback: sample managed memory plus cgroup working set
+	// while rules run, reclaim recomputable caches at the warning mark, cancel
+	// the oldest active rule after confirmed critical pressure, and escalate to
+	// cancelling every active rule and stopping admission if memory stays
+	// critical.
+	m.memoryGuard = scanMemoryGuardFactory()
+	if m.memoryGuard != nil {
+		m.memoryGuard.Start()
+		defer m.memoryGuard.Stop()
+	}
 
 	var errs error
 	var taskIndex atomic.Int64
@@ -66,8 +84,9 @@ func (m *scanManager) StartQuerySF(startIndex ...int64) (retErr error) {
 	}
 	swg := utils.NewSizedWaitGroup(concurrency)
 	defer swg.Wait()
+dispatchLoop:
 	for rule := range m.ruleChan {
-		if m.IsPause() || m.IsStop() {
+		if m.IsPause() || m.IsStop() || m.memoryGuard.Escalated() {
 			break
 		}
 		targets := m.Config.QueryTargets
@@ -79,7 +98,7 @@ func (m *scanManager) StartQuerySF(startIndex ...int64) (retErr error) {
 			}
 		}
 		for _, target := range targets {
-			if m.IsPause() || m.IsStop() {
+			if m.IsPause() || m.IsStop() || m.memoryGuard.Escalated() {
 				break
 			}
 
@@ -96,6 +115,14 @@ func (m *scanManager) StartQuerySF(startIndex ...int64) (retErr error) {
 			}
 
 			swg.Add()
+			// Add may block behind a full pool. If the guard escalates while
+			// this goroutine waits, an active rule exits and frees the slot;
+			// without this re-check the queued rule would start after
+			// escalation and escape the guard's one-shot cancel path.
+			if m.IsPause() || m.IsStop() || m.memoryGuard.Escalated() {
+				swg.Done()
+				break dispatchLoop
+			}
 			go func(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlowQueryInstance) {
 				// Done runs last, so Wait cannot return while this snapshot is still
 				// being queued. The scan boundary then flushes a newer snapshot.
@@ -265,6 +292,10 @@ func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 	ruleCtx, cancelWork := context.WithCancelCause(ruleCtx)
 	defer cancelWork(nil)
 	workBudget := sfvm.NewScanWorkBudget(workLimit, m.Config.GetScanIncludeWorkLimit(), func() { cancelWork(sfvm.ErrRuleWorkLimitExceeded) })
+	if m.memoryGuard != nil {
+		untrackRule := m.memoryGuard.Track(cancelWork, targetName, rule.RuleName)
+		defer untrackRule()
+	}
 
 	// 将查询逻辑包装到函数中
 	ruleStartedAt := time.Now()
@@ -310,32 +341,44 @@ func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 		// Detect a per-rule budget bail. A parent scan cancellation is not a
 		// rule-timeout event, so check the cancellation cause instead of treating
 		// every non-nil ruleCtx.Err() as a timeout.
+		bailedByMemory := errors.Is(context.Cause(ruleCtx), errScanMemoryPressure)
 		bailedByWork := workBudget.Exceeded() || errors.Is(context.Cause(ruleCtx), sfvm.ErrRuleWorkLimitExceeded) ||
 			(errors.Is(err, sfvm.ErrRuleWorkLimitExceeded) && !workBudget.IncludeTruncated())
 		bailedByTimeout := ruleTimeout > 0 && errors.Is(context.Cause(ruleCtx), context.DeadlineExceeded)
-		bailedByBudget := bailedByWork || bailedByTimeout
+		bailedByBudget := bailedByWork || bailedByTimeout || bailedByMemory
 		bailReason := ""
 		switch {
+		case bailedByMemory:
+			bailReason = "memory-pressure"
 		case bailedByWork:
 			bailReason = fmt.Sprintf("work-limit=%d visited=%d", workLimit, workBudget.Visited())
 		case bailedByTimeout:
 			bailReason = fmt.Sprintf("rule-timeout=%s", ruleTimeout)
 		}
+		includeTruncated := workBudget.IncludeTruncated()
+		// A budget/memory bail or a truncated include keeps its findings but
+		// did not cover the complete input. Count it as partial, never as a
+		// complete success: SuccessQuery must mean full coverage.
+		isPartial := bailedByBudget || (err == nil && includeTruncated)
+		if isPartial && bailReason == "" {
+			bailReason = "include-work-limit truncated"
+		}
 
-		if bailedByBudget {
+		if isPartial {
 			if res != nil {
 				m.StatusTask(res)
 			}
-			// The rule stopped at its budget and kept the findings it already
-			// produced. That is still a finished rule: marking it failed makes
-			// a scan that found results look like it did not run.
-			m.markRuleSuccess()
-			log.Warnf("rule %s on program %s hit per-rule budget (%s), returned partial results",
+			m.markRulePartial()
+			m.processMonitor.UpdateRulePartial(targetName, rule.RuleName, bailReason)
+			if res == nil {
+				m.processMonitor.EmitEvent()
+			}
+			if bailedByBudget {
+				m.callback.Error(m.taskID, m.getStatus(), "program %s exc rule %s hit per-rule budget (%s), bailed",
+					targetName, rule.RuleName, bailReason)
+			}
+			log.Warnf("rule %s on program %s returned partial results (%s); kept findings, coverage incomplete",
 				rule.RuleName, targetName, bailReason)
-			m.processMonitor.UpdateRuleStatus(targetName, rule.RuleName, 1,
-				fmt.Sprintf("partial result: per-rule budget (%s)", bailReason))
-			m.callback.Error(m.taskID, m.getStatus(), "program %s exc rule %s hit per-rule budget (%s), bailed",
-				targetName, rule.RuleName, bailReason)
 		} else if err == nil {
 			m.StatusTask(res)
 			m.markRuleSuccess()
@@ -354,29 +397,20 @@ func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 
 		resultStatus := "success"
 		switch {
-		case bailedByBudget:
+		case isPartial:
 			resultStatus = "partial"
 		case err != nil:
 			resultStatus = "failed"
-		case workBudget.IncludeTruncated():
-			resultStatus = "partial"
-		}
-		if resultStatus == "partial" {
-			// A partial rule is still a success, so SuccessQuery alone cannot tell
-			// a complete scan from a truncated one. Count it separately so every
-			// status snapshot (and the final summary) can report that the result
-			// set is incomplete.
-			m.processMonitor.PartialQuery.Add(1)
 		}
 		var riskCount int64
 		if res != nil {
 			riskCount = int64(res.RiskCount())
 		}
 		errorMessage := ""
-		if err != nil {
-			errorMessage = err.Error()
-		} else if bailedByBudget {
+		if isPartial {
 			errorMessage = bailReason
+		} else if err != nil {
+			errorMessage = err.Error()
 		}
 		ruleDuration := time.Since(ruleStartedAt)
 		log.Infof("[code-scan-rule] program=%q rule=%q status=%s duration=%s duration_ms=%d risks=%d work_limit=%d work_visited=%d error=%q include_work_limit=%d include_work_visited=%d include_cold=%d include_hits=%d include_truncated=%t",
@@ -498,15 +532,25 @@ func (m *scanManager) logScanPerformance(totalDuration time.Duration, enableRule
 		}
 	}
 	// 总是输出扫描汇总表格
-	summaryData := map[string]string{
+	summaryData := m.scanSummaryData(totalDuration)
+	table := diagnostics.FormatSimpleTable("Scan Summary", summaryData)
+	log.Info("\n" + table)
+	if partial := m.processMonitor.PartialQuery.Load(); partial > 0 {
+		log.Warnf("INCOMPLETE SCAN: %d of %d rules returned partial results; findings are incomplete",
+			partial, m.processMonitor.TotalQuery.Load())
+	}
+}
+
+func (m *scanManager) scanSummaryData(totalDuration time.Duration) map[string]string {
+	return map[string]string{
 		"Total Scan Time": totalDuration.String(),
 		"Total Rules":     fmt.Sprintf("%d", m.processMonitor.TotalQuery.Load()),
 		"Success Rules":   fmt.Sprintf("%d", m.processMonitor.SuccessQuery.Load()),
+		"Partial Rules":   fmt.Sprintf("%d", m.processMonitor.PartialQuery.Load()),
 		"Failed Rules":    fmt.Sprintf("%d", m.processMonitor.FailedQuery.Load()),
+		"Skipped Rules":   fmt.Sprintf("%d", m.processMonitor.SkippedQuery.Load()),
 		"Risk Count":      fmt.Sprintf("%d", m.processMonitor.RiskCount.Load()),
 	}
-	table := diagnostics.FormatSimpleTable("Scan Summary", summaryData)
-	log.Info("\n" + table)
 }
 
 // The rule worker pool is sized from memory. The two constants come from a
@@ -533,6 +577,9 @@ func adaptiveScanConcurrency() int {
 		cores = 1
 	}
 	budget := scanMemoryBudgetDefault
+	if usable := memorybudget.Usable(); usable > 0 {
+		budget = usable
+	}
 	if raw := strings.TrimSpace(os.Getenv("YAK_SCAN_MEMORY_BUDGET")); raw != "" {
 		if parsed, err := utils.ToBytes(raw); err == nil && parsed > 0 {
 			budget = int64(parsed)

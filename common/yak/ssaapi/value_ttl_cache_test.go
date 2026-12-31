@@ -170,3 +170,44 @@ func TestValueTTLCacheConcurrentAccess(t *testing.T) {
 	c.Purge()
 	require.Equal(t, 0, c.Count())
 }
+
+func TestValueTTLCacheCapacityEvictsLeastRecentlyUsed(t *testing.T) {
+	c := newValueTTLCacheWithBudget(time.Minute, 0, valueTTLCacheShards*2)
+	now := time.Nanosecond
+	c.clock = func() int64 { return int64(now) }
+
+	target := valueTTLShardIndex("seed")
+	var keys []string
+	for i := 0; len(keys) < 3; i++ {
+		k := fmt.Sprintf("shard-key-%d", i)
+		if valueTTLShardIndex(k) == target {
+			keys = append(keys, k)
+		}
+	}
+
+	now += time.Second
+	c.Set(keys[0], &Value{})
+	now += time.Second
+	c.Set(keys[1], &Value{})
+	now += time.Second
+	_, ok := c.Get(keys[0])
+	require.True(t, ok, "reading an entry refreshes its recency")
+	now += time.Second
+	c.Set(keys[2], &Value{})
+
+	_, ok = c.Get(keys[0])
+	require.True(t, ok, "recently read entry must survive capacity eviction")
+	_, ok = c.Get(keys[1])
+	require.False(t, ok, "least-recently used entry should be evicted")
+	_, ok = c.Get(keys[2])
+	require.True(t, ok)
+	assertValueTTLCacheHeapInvariants(t, c)
+
+	// The per-shard cap bounds a cache built from an explicit byte budget too.
+	c2 := newValueTTLCacheWithBudget(time.Minute, valueCacheEntryWeight*valueTTLCacheShards*2, 0)
+	for i := 0; i < valueTTLCacheShards*8; i++ {
+		c2.Set(fmt.Sprintf("bounded-%d", i), &Value{})
+	}
+	require.LessOrEqual(t, c2.Count(), valueTTLCacheShards*2)
+	assertValueTTLCacheHeapInvariants(t, c2)
+}

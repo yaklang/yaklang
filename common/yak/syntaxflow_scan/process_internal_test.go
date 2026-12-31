@@ -2,6 +2,7 @@ package syntaxflow_scan
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -44,6 +45,70 @@ func TestUpdateRuleStatusFinishMarksFinished(t *testing.T) {
 	require.True(t, info.Finished)
 	require.False(t, info.Skipped)
 	require.Equal(t, 1.0, info.Progress)
+}
+
+func TestUpdateRulePartialIsCountedSeparatelyFromSuccess(t *testing.T) {
+	pm := newProcessMonitor(context.Background(), time.Second, nil, nil, true)
+	pm.TotalQuery.Store(1)
+	m := &scanManager{processMonitor: pm}
+
+	pm.UpdateRulePartial("prog", "memory-bailed-rule", "memory-pressure")
+	m.markRulePartial()
+
+	snapshot := pm.snapshotInfoList(true)
+	require.Equal(t, int64(0), snapshot.SuccessQuery, "a partial rule is not a complete success")
+	require.Equal(t, int64(1), snapshot.PartialQuery)
+	require.Equal(t, int64(1), snapshot.FinishedQuery)
+	require.Equal(t, int64(0), snapshot.FailedQuery)
+	require.Len(t, snapshot.Rules, 1)
+	require.True(t, snapshot.Rules[0].Finished)
+	require.True(t, snapshot.Rules[0].Partial)
+	require.Equal(t, "memory-pressure", snapshot.Rules[0].PartialReason)
+	require.False(t, snapshot.Rules[0].Skipped)
+
+	raw, err := json.Marshal(snapshot)
+	require.NoError(t, err)
+	require.Contains(t, string(raw), `"partial_query":1`)
+	require.Contains(t, string(raw), `"partial":true`)
+	require.Contains(t, string(raw), `"partial_reason":"memory-pressure"`)
+
+	summary := m.scanSummaryData(0)
+	require.Equal(t, "1", summary["Total Rules"])
+	require.Equal(t, "0", summary["Success Rules"])
+	require.Equal(t, "1", summary["Partial Rules"])
+	require.Equal(t, "0", summary["Failed Rules"])
+}
+
+func TestMemoryGuardSamplingCancelsRuleAsPartialOutcome(t *testing.T) {
+	managed := uint64(50)
+	now := time.Unix(1000, 0)
+	reclaims := 0
+	guard := newTestScanMemoryGuard(&managed, &now, &reclaims)
+	ruleCtx, cancelRule := context.WithCancelCause(context.Background())
+	defer cancelRule(nil)
+	untrack := guard.Track(cancelRule, "prog", "memory-bailed-rule")
+	defer untrack()
+
+	managed = 250
+	guard.check(now)
+	guard.check(now.Add(500 * time.Millisecond))
+	require.ErrorIs(t, context.Cause(ruleCtx), errScanMemoryPressure)
+
+	pm := newProcessMonitor(context.Background(), time.Second, nil, nil, true)
+	pm.TotalQuery.Store(1)
+	m := &scanManager{processMonitor: pm}
+	m.markRulePartial()
+	pm.UpdateRulePartial("prog", "memory-bailed-rule", "memory-pressure")
+
+	final := pm.snapshotInfoList(true)
+	require.Equal(t, int64(0), final.SuccessQuery)
+	require.Equal(t, int64(1), final.PartialQuery)
+	require.Equal(t, final.TotalQuery, m.GetFinishedQuery())
+	raw, err := json.Marshal(final)
+	require.NoError(t, err)
+	require.Contains(t, string(raw), `"partial_query":1`)
+	require.Contains(t, string(raw), `"partial_reason":"memory-pressure"`)
+	require.Equal(t, "1", m.scanSummaryData(0)["Partial Rules"])
 }
 
 func TestRuleProgressSnapshotsAreImmutableAndMonotone(t *testing.T) {

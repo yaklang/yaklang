@@ -38,6 +38,7 @@ func TestManager(t *testing.T) {
 		task.markRuleSkipped(11)
 		task.markRuleFailed(22)
 		task.markRuleSuccess(33)
+		task.markRulePartial(55)
 		task.setRiskCount(44)
 
 		err = task.SaveTask()
@@ -54,6 +55,8 @@ func TestManager(t *testing.T) {
 		require.Equal(t, task.GetSkippedQuery(), newTask.GetSkippedQuery())
 		require.Equal(t, task.GetFailedQuery(), newTask.GetFailedQuery())
 		require.Equal(t, task.GetSuccessQuery(), newTask.GetSuccessQuery())
+		require.Equal(t, task.GetPartialQuery(), newTask.GetPartialQuery())
+		require.Equal(t, task.GetPartialQuery(), newTask.taskRecorder.ToGRPCModel().GetPartialQuery())
 		require.Equal(t, task.GetRiskCount(), newTask.GetRiskCount())
 		// require.Equal(t, task.programs, newTask.programs)
 
