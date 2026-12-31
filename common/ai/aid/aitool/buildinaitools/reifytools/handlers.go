@@ -32,13 +32,26 @@ func targetDefaults(defaultTimeout float64) map[string]any {
 	}
 }
 
+// isRuntimeMetadataKey reports keys injected by the AI runtime rather than the
+// tool schema. Tool.InvokeWithParams restores runtime_id after validation, so
+// callbacks receive it; strict service decoding must not treat it as a tool
+// argument.
+func isRuntimeMetadataKey(key string) bool {
+	switch key {
+	case "runtime_id", "@action", "__DEFAULT__", "__FALLBACK__", "__[yaklang-raw]__":
+		return true
+	default:
+		return false
+	}
+}
+
 func mergeDefaults(raw aitool.InvokeParams, defaults map[string]any) map[string]any {
 	merged := make(map[string]any, len(defaults)+len(raw))
 	for key, value := range defaults {
 		merged[key] = value
 	}
 	for key, value := range raw {
-		if value == nil {
+		if value == nil || isRuntimeMetadataKey(key) {
 			continue
 		}
 		merged[key] = value

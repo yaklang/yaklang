@@ -475,3 +475,63 @@ func TestReifyBoundaryContracts(t *testing.T) {
 		}
 	})
 }
+
+func TestReifyToolsAcceptRuntimeMetadata(t *testing.T) {
+	binary := compileFixture(t)
+	store := t.TempDir()
+	cases := []struct {
+		name   string
+		params map[string]any
+	}{
+		{
+			name: "reify_inspect",
+			params: map[string]any{
+				"path": binary,
+				"view": "detect",
+			},
+		},
+		{
+			name: "reify_analyze",
+			params: map[string]any{
+				"path":   binary,
+				"action": "disasm",
+				"all":    true,
+				"limit":  1,
+			},
+		},
+		{
+			name: "reify_search",
+			params: map[string]any{
+				"path":    binary,
+				"action":  "strings",
+				"min_len": 4,
+				"limit":   5,
+			},
+		},
+		{
+			name: "reify_project",
+			params: map[string]any{
+				"op":    "list",
+				"store": store,
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tool := findTool(t, tc.name)
+			params := aitool.InvokeParams{}
+			for key, value := range tc.params {
+				params[key] = value
+			}
+			params["runtime_id"] = "runtime-test-id"
+			result, err := tool.InvokeWithParams(params)
+			require.NoError(t, err)
+			require.Truef(t, result.Success, "invoke failed: %#v", result)
+			execResult, ok := result.Data.(*aitool.ToolExecutionResult)
+			require.Truef(t, ok, "data type = %T", result.Data)
+			semantic, ok := execResult.Result.(map[string]any)
+			require.Truef(t, ok, "result type = %T", execResult.Result)
+			require.Equalf(t, true, semantic["ok"], "semantic result: %#v", semantic)
+		})
+	}
+}
