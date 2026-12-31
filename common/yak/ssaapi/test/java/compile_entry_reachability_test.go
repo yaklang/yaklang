@@ -209,3 +209,67 @@ func TestCompileEntryReachabilityJavaDirectoryEntry(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"java:a", "java:b"}, compiledUnitKeys(t, programs))
 }
+
+func TestCompileEntryReachabilityJavaMultilinePackageAndImport(t *testing.T) {
+	const helperBody = `public class Helper { public static String value() { return "ok"; } }`
+	const mainBody = `public class Main { public static void main(String[] args) { Helper.value(); } }`
+	cases := []struct {
+		name   string
+		helper string
+		main   string
+	}{
+		{
+			name:   "single-line-control",
+			helper: "package lib;\n" + helperBody + "\n",
+			main:   "package app;\nimport lib.Helper;\n" + mainBody + "\n",
+		},
+		{
+			name:   "lf-multiline",
+			helper: "package\nlib;\n" + helperBody + "\n",
+			main:   "package app;\nimport\nlib.Helper\n;\n" + mainBody + "\n",
+		},
+		{
+			name:   "crlf-multiline",
+			helper: "package\r\nlib;\r\n" + helperBody + "\r\n",
+			main:   "package app;\r\nimport\r\nlib.Helper\r\n;\r\n" + mainBody + "\r\n",
+		},
+		{
+			name:   "form-feed",
+			helper: "package\flib;\f" + helperBody + "\n",
+			main:   "package\fapp;\fimport\flib.Helper\f;\f" + mainBody + "\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			vf := filesys.NewVirtualFs()
+			vf.AddFile("lib/Helper.java", tc.helper)
+			vf.AddFile("app/Main.java", tc.main)
+			runs := []struct {
+				name string
+				opts []ssaconfig.Option
+			}{
+				{name: "full"},
+				{name: "entry", opts: []ssaconfig.Option{ssaapi.WithFileSystemEntry("app/Main.java")}},
+			}
+			for _, run := range runs {
+				t.Run(run.name, func(t *testing.T) {
+					opts := []ssaconfig.Option{
+						ssaapi.WithMemory(),
+						ssaapi.WithLanguage(ssaconfig.JAVA),
+					}
+					opts = append(opts, run.opts...)
+					programs, err := ssaapi.ParseProjectWithFS(vf, opts...)
+					require.NoError(t, err)
+					require.NotEmpty(t, programs)
+					require.Equal(t, []string{"java:app", "java:lib"}, compiledUnitKeys(t, programs))
+					files := compiledFileList(t, programs)
+					require.True(t, hasFileSuffix(files, "app/Main.java"), "entry file must compile: %v", files)
+					require.True(t, hasFileSuffix(files, "lib/Helper.java"), "imported package must compile: %v", files)
+					sf, err := programs[0].SyntaxFlowWithError(`Helper.value() as $call`)
+					require.NoError(t, err)
+					require.NotEmpty(t, sf.GetValues("call"))
+				})
+			}
+		})
+	}
+}

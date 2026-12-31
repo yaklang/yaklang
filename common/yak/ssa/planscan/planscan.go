@@ -178,16 +178,21 @@ func lineSpecial(line []byte, rt *profileRuntime) bool {
 }
 
 func (s *scanState) fastPath(src []byte, raw []minirehs.Match, limit int) (ScanResult, bool) {
-	out := raw[:0]
-	lastStart := -1
-	var lastCode []byte
-	lastHasComment := false
 	for _, m := range raw {
 		if m.From < 0 || m.To > limit || m.From >= m.To {
 			continue
 		}
 		if bytes.IndexByte(src[m.From:m.To], '\n') >= 0 {
 			return ScanResult{}, true
+		}
+	}
+	out := make([]minirehs.Match, 0, len(raw))
+	lastStart := -1
+	var lastCode []byte
+	lastHasComment := false
+	for _, m := range raw {
+		if m.From < 0 || m.To > limit || m.From >= m.To {
+			continue
 		}
 		ls, le := lineBounds(src, m.From)
 		line := src[ls:min(le, limit)]
