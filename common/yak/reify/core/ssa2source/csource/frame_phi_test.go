@@ -110,3 +110,45 @@ func TestBoundFrameSurvivesAddressBudget(t *testing.T) {
 		t.Fatalf("missing or undersized frame: %q", got)
 	}
 }
+
+// An address walk that runs while its own expression is being rendered cannot
+// use the value name without recursing. Its failure must not be cached, or a
+// later memory effect that resolves the same address misses the load.
+func TestAnalyzeActiveExpressionFailureIsNotCached(t *testing.T) {
+	ctx := context.Background()
+	ir := &core.LowIR{Functions: []core.Function{{Name: "probe", Blocks: []core.Block{{
+		ID: 1, Instructions: []core.Instruction{{Kind: core.OpReturn}},
+	}}}}}
+	result, err := lowir2ssa.Convert(ctx, ir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fn := result.Program.GetFunction("probe", "")
+	block, ok := fn.GetBasicBlockByID(fn.Blocks[0])
+	if !ok {
+		t.Fatal("missing entry block")
+	}
+	register := func(v ssa.Value) ssa.Value {
+		v.SetBlock(block)
+		v.SetFunc(fn)
+		result.Program.SetVirtualRegister(v)
+		return v
+	}
+	left, right := register(ssa.NewConst(1)), register(ssa.NewConst(2))
+	v := register(ssa.NewBinOp(ssa.OpXor, left, right))
+	e := &ssaEmitter{
+		ctx: ctx, fn: fn, p: &platform{pointerSize: 8}, model: &Model{},
+		valueTypes: make(map[int64]*CType),
+		activeExpr: map[int64]int{v.GetId(): 1},
+		exprDepth:  1,
+		resolving:  make(map[int64]bool),
+	}
+	if got := e.analyze(v, 0); !got.failed {
+		t.Fatalf("active expression analysis unexpectedly succeeded: %+v", got)
+	}
+	e.activeExpr[v.GetId()] = 0
+	e.exprDepth = 0
+	if got := e.analyze(v, 0); got.failed || got.raw == "" {
+		t.Fatalf("failed active-expression analysis was cached: %+v", got)
+	}
+}

@@ -547,6 +547,7 @@ type ssaEmitter struct {
 	curBlock        int64
 	dedupPairs      int
 	activeExpr      map[int64]int
+	exprDepth       int
 	resolving       map[int64]bool
 	referencedIDs   map[int64]bool
 	frameUsed       bool
@@ -3727,6 +3728,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.curBlock = 0
 	e.dedupPairs = 0
 	e.activeExpr = reuseMap(e.activeExpr, 0)
+	e.exprDepth = 0
 	e.resolving = reuseMap(e.resolving, 0)
 	e.referencedIDs = nil
 	e.frameUsed = false
@@ -6770,7 +6772,11 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 		e.activeExpr = make(map[int64]int)
 	}
 	e.activeExpr[value.GetId()]++
-	defer func() { e.activeExpr[value.GetId()]-- }()
+	e.exprDepth++
+	defer func() {
+		e.activeExpr[value.GetId()]--
+		e.exprDepth--
+	}()
 	if alias, ok := e.aliasText(value); ok {
 		// Attach the eliminated spill and reload to the argument use.
 		if origins, ok := e.savedOrigins[value.GetId()]; ok {
@@ -10837,7 +10843,7 @@ func (e *ssaEmitter) analyzeRawTracked(value ssa.Value, depth int) (result addre
 			result.absolute &= (uint64(1) << (8 * e.p.pointerSize)) - 1
 		}
 	}
-	if e.fn != nil && (e.ctx == nil || e.ctx.Err() == nil) {
+	if e.fn != nil && e.exprDepth == 0 && (e.ctx == nil || e.ctx.Err() == nil) {
 		if cycleMask == 0 && !maskOverflow {
 			if !depthHit {
 				if off := id - e.denseBase; uint64(off) < uint64(e.denseLen) {
@@ -12044,6 +12050,12 @@ func (e *ssaEmitter) resolveMemberFrom(typ *CType, relative int64, path []member
 		}
 		if inside == 0 {
 			return "." + name, field.Type, true
+		}
+		// A byte inside a pointer field is not a member of its pointee. Do
+		// not turn offset 2 of T ** into field->field; let the caller use
+		// the byte-address path so the load stays within the pointer slot.
+		if field.Type != nil && field.Type.Kind == TypePointer {
+			return "", nil, false
 		}
 		if nested, resolved, ok := e.resolveMemberFrom(field.Type, inside, path); ok {
 			return "." + name + nested, resolved, true

@@ -84,3 +84,22 @@ func hasDiagnostic(diagnostics []core.Diagnostic, code string) bool {
 	}
 	return false
 }
+
+// A byte inside a pointer field belongs to the pointer slot, not to the
+// pointee's first member. Do not build a member chain through T **.
+func TestResolveMemberDoesNotEnterPointerField(t *testing.T) {
+	inner := &CType{Kind: TypeStruct, Name: "inner", Size: 16}
+	pointer := &CType{Kind: TypePointer, Elem: &CType{Kind: TypePointer, Elem: inner, Size: 8}, Size: 8}
+	outer := &CType{Kind: TypeStruct, Name: "outer", Size: 8}
+	e := &ssaEmitter{model: &Model{Structs: map[string]*StructDef{
+		"inner": {Name: "inner", Size: 16, Fields: []Field{
+			{Name: "field_0x0_ptr", Offset: 0, Size: 8, Type: &CType{Kind: TypePointer, Elem: &CType{Kind: TypeVoid}, Size: 8}},
+		}},
+		"outer": {Name: "outer", Size: 8, Fields: []Field{
+			{Name: "field_0x0_ptr", Offset: 0, Size: 8, Type: pointer},
+		}},
+	}}}
+	if suffix, resolved, ok := e.resolveMember(outer, 2); ok {
+		t.Fatalf("a pointer field interior must not resolve as a member: suffix=%q type=%v", suffix, resolved)
+	}
+}
