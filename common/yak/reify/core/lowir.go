@@ -143,6 +143,7 @@ const (
 	OpMul           Opcode = "mul"
 	OpUDiv          Opcode = "udiv"
 	OpSDiv          Opcode = "sdiv"
+	OpMod           Opcode = "mod"
 	OpNeg           Opcode = "neg"
 	OpNot           Opcode = "not"
 	OpAnd           Opcode = "and"
