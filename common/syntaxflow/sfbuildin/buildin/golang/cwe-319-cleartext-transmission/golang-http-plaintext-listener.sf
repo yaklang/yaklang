@@ -107,7 +107,12 @@ $server_obj<getMemberByKey(key="Handler")> #-> as $handler;
 $handler?{have: /(?i)redirect/} as $redirect_handler;
 $mid?{!(<self><getCallee><getObject> #-><getMemberByKey(key="Handler")> #-> & $redirect_handler)}?{!<getFunc><name>?{have: /(?i)(health|ready|live|probe|metrics|debug|diagnostic)/}} as $plain;
 
-alert $plain for {
+// 仅绑定回环地址的内部探针/采集端点不在远程明文攻击面内。
+$mid<getActualParams><slice(index=0)>?{opcode: const}?{have: /(?i)(localhost|127\.0\.0\.1|\[::1\]|^:?0$)/} as $loopback;
+$server_obj<getMemberByKey(key="Addr")> #->?{opcode: const}?{have: /(?i)(localhost|127\.0\.0\.1|\[::1\]|^:?0$)/} as $loopback;
+$plain - $loopback as $risk;
+
+alert $risk for {
 	type: "vuln",
 	title: "Golang HTTP Server Using Plaintext Communication Was Detected",
 	title_zh: "检测到Golang HTTP服务器使用明文通信",
@@ -513,3 +518,28 @@ func startHealthCheck() {
 SAFE
 )
 
+
+
+desc(
+	lang: golang
+	'safefile://loopback_metrics_listener.go': <<<SAFE
+package main
+
+import (
+	"log"
+	"net/http"
+)
+
+func startMetrics() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	})
+	server := &http.Server{
+		Addr:    "127.0.0.1:9464",
+		Handler: mux,
+	}
+	log.Fatal(server.ListenAndServe())
+}
+SAFE
+)

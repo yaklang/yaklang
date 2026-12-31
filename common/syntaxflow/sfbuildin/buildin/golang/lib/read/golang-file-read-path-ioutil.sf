@@ -132,7 +132,8 @@ REFERENCE
 
 ioutil?{<fullTypeName>?{have: 'io/ioutil'}} as $entry
 
-$entry.ReadAll(* as $output) 
+// ioutil.ReadAll 接收 io.Reader（如 HTTP resp.Body / 文件流），不是文件路径读取，
+// 不作为路径遍历的路径 sink；只保留按路径打开文件的 ReadFile。
 $entry.ReadFile(* as $output)
 
 alert $output for {

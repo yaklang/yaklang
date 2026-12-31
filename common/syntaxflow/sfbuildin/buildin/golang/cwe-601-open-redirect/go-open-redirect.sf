@@ -26,7 +26,9 @@ http.Redirect(*, *, * as $arg, *)
 $gin.Query() as $src;
 $gin.DefaultQuery() as $src;
 ./^Redirect$/?{<getObject><fullTypeName>?{have: "github.com/gin-gonic/gin"}}(*<slice(index=2)> as $arg);
-$arg?{!have: /phi\(/}?{<self> #{include: `* & $src`}->} as $hit
+// 固定同源路径前缀（如 "/collect/" + 用户可控的整数）不会把目标变成外部站点，
+// 只有目标整体可由请求输入控制 scheme/host 时才构成开放重定向。
+$arg?{!have: /phi\(/}?{!have: /^[^()]*\(\s*["']\/[^\/]/}?{<self> #{include: `* & $src`}->} as $hit
 alert $hit for {
 	level: "high",
 	title: "Golang open redirect",
@@ -116,6 +118,23 @@ import "github.com/gin-gonic/gin"
 func redirectGin(c *gin.Context) {
     c.Query("next")
     c.Redirect(302, "/home")
+}
+CASE
+)
+
+desc(
+	lang: golang
+	'safefile://fixed_prefix_redirect.go': <<<CASE
+package main
+
+import (
+	"net/http"
+	"strconv"
+)
+
+func fixedPrefix(w http.ResponseWriter, r *http.Request) {
+	times, _ := strconv.Atoi(r.URL.Query().Get("times"))
+	http.Redirect(w, r, "/collect/"+strconv.Itoa(times), http.StatusFound)
 }
 CASE
 )

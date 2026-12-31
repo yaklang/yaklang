@@ -120,15 +120,21 @@ path.Base(* as $check);
 http.DetectContentType(* as $check);
 mime.TypeByExtension(* as $check);
 
+// 只把 multipart.FileHeader 的 .Filename 当作上传文件名；配置结构体里的
+// Filename、日志路径等普通字段进入 os.OpenFile 不是文件上传。
+*.Filename as $allFilename;
+$allFilename?{<getObject><typeName>?{have: /FileHeader/}} as $uploadFilename;
+$allFilename?{<getObject> #{until: `*?{have: "FormFile"}`}->} as $uploadFilename;
+
 $sink?{<getCall> #{ include: `* & $check` }->} as $safe;
 $sink?{<getCall> #{
-	until: `*?{have: ".Filename"}`,
+	until: `* & $uploadFilename`,
 }->} as $all;
 $all - $safe as $low;
 
 .Upload() #{
 	depth: 24,
-	until: `*?{have: ".Filename"}`,
+	until: `* & $uploadFilename`,
 	exclude: `* & $safe`,
 }-> as $uploadLowDirect;
 
@@ -137,7 +143,7 @@ Upload(*<slice(index=0)> as $uploadParam);
 *.Upload(*<slice(index=1)> as $uploadParam);
 
 $uploadParam #{
-	until: `*?{have: ".Filename"}`,
+	until: `* & $uploadFilename`,
 	exclude: `* & $safe`,
 }-> as $uploadLow;
 
@@ -443,6 +449,28 @@ func save(h *multipart.FileHeader) error {
 		return err
 	}
 	return dst.Close()
+}
+PARAM
+)
+
+
+desc(
+	lang: golang
+	'safefile://upload_negative_config_filename.go': <<<PARAM
+package demo
+
+import "os"
+
+type LogConfig struct {
+	Filename string
+}
+
+type Logger struct {
+	config LogConfig
+}
+
+func (l *Logger) openLog() (*os.File, error) {
+	return os.OpenFile(l.config.Filename, os.O_CREATE|os.O_WRONLY, 0o644)
 }
 PARAM
 )

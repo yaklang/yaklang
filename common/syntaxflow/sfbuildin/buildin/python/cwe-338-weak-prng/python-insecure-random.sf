@@ -23,8 +23,8 @@ SOLUTION
 
 // 只有流入安全材料（口令、令牌、密钥、会话、CSRF、nonce 等）的随机数才报告。
 // 一条是“安全命名的变量 = random.xxx(...)”；另一条是安全命名的函数内部使用 random。
-${*.py}.pattern_regex(/(?im)^[ \t]*(?:[A-Za-z_]\w*\.)*\w*(?:password|passwd|pwd|token|secret|key|salt|session|csrf|nonce|otp|verif|auth|credential|reset|challenge|signature)\w*\s*=[^\n;]*?\K\brandom\s*\.\s*(?:Random|random|randint|randrange|choice|choices|sample|shuffle|uniform|triangular|getrandbits|randbytes|gauss|normalvariate|lognormvariate|expovariate|vonmisesvariate|gammavariate|betavariate|paretovariate|weibullvariate)\s*\(/) as $assignHit;
-${*.py}.pattern_regex(/(?ism)^[ \t]*(?:async[ \t]+)?def[ \t]+\w*(?:password|passwd|pwd|token|secret|key|salt|session|csrf|nonce|otp|verif|auth|credential|reset|challenge|signature)\w*[ \t]*\([^)]*\)[^:\n]*:[\s\S]{0,800}?\K\brandom\s*\.\s*(?:Random|random|randint|randrange|choice|choices|sample|shuffle|uniform|triangular|getrandbits|randbytes|gauss|normalvariate|lognormvariate|expovariate|vonmisesvariate|gammavariate|betavariate|paretovariate|weibullvariate)\s*\(/) as $funcHit;
+${*.py}.pattern_regex(/(?im)^[ \t]*(?:[A-Za-z_]\w*\.)*\w*(?:password|passwd|pwd|token|secret|salt|session|csrf|nonce|otp|verif|auth|credential|reset|challenge|signature|api_?key|secret_?key|private_?key|access_?key|signing_?key|encryption_?key|aes_?key|hmac_?key)\w*\s*=[^\n;]*?\K\brandom\s*\.\s*(?:Random|random|randint|randrange|choice|choices|sample|shuffle|uniform|triangular|getrandbits|randbytes|gauss|normalvariate|lognormvariate|expovariate|vonmisesvariate|gammavariate|betavariate|paretovariate|weibullvariate)\s*\(/) as $assignHit;
+${*.py}.pattern_regex(/(?ism)^[ \t]*(?:async[ \t]+)?def[ \t]+\w*(?:password|passwd|pwd|token|secret|salt|session|csrf|nonce|otp|verif|auth|credential|reset|challenge|signature|api_?key|secret_?key|private_?key|access_?key|signing_?key|encryption_?key|aes_?key|hmac_?key)\w*[ \t]*\([^)]*\)[^:\n]*:[\s\S]{0,800}?\K\brandom\s*\.\s*(?:Random|random|randint|randrange|choice|choices|sample|shuffle|uniform|triangular|getrandbits|randbytes|gauss|normalvariate|lognormvariate|expovariate|vonmisesvariate|gammavariate|betavariate|paretovariate|weibullvariate)\s*\(/) as $funcHit;
 $assignHit + $funcHit as $hit;
 
 alert $hit for {
@@ -52,5 +52,10 @@ def mock_dns_octet():
 temp_dir = "".join(random.choices("abcdef", k=8))
 value2 = random.SystemRandom().getrandbits(64)
 token = secrets.token_hex(16)
+
+# 非安全用途的 key：内容块标识 / 临时 ID，不是密码学密钥
+block_key = "".join(random.choices("abcdef0123456789", k=16))
+def generate_block_key():
+    return random.randint(1, 10**9)
 NEG
 )

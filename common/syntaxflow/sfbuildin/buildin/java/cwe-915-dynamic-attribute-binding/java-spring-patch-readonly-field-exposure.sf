@@ -23,11 +23,13 @@ REFERENCE
 )
 
 .isWritableProperty(* as $fieldNameArg) as $propertyWritableCheck;
+// if (!isWritableProperty(x)) throw/return 这类防御性守卫本身是正确用法，不作为风险点。
+$propertyWritableCheck?{!<getUsers>?{have: /^not\(|^!/}} as $unguardedWritableCheck;
 JsonPatchPatchConverter(*<slice(index=1)> as $patchMapper) as $patchConverterCtor;
 JsonPatchPatchConverter(*<slice(index=2)> as $patchContext) as $patchConverterCtor;
 
 $patchConverterCtor - $patchContext as $converterWithoutContext;
-$propertyWritableCheck + $converterWithoutContext as $risk;
+$unguardedWritableCheck + $converterWithoutContext as $risk;
 
 alert $risk for {
 	title: "Audit Spring PATCH Read-only Field Exposure",
@@ -61,8 +63,9 @@ package risk.property;
 
 class DomainObjectReaderRisk {
     void merge(MappedProperties mappedProperties, String fieldName) {
-        if (!mappedProperties.isWritableProperty(fieldName)) {
-            return;
+        boolean writable = mappedProperties.isWritableProperty(fieldName);
+        if (writable) {
+            mappedProperties.setProperty(fieldName, "v");
         }
     }
 }
@@ -100,6 +103,22 @@ public class SafePatch {
     public void patch(@RequestBody Dto dto) {
         dto.name = "fixed";
     }
+}
+CODE
+	'safefile://guard-property-check.java': <<<CODE
+package safe.property;
+
+class DomainObjectReaderGuard {
+    void merge(MappedProperties mappedProperties, String fieldName) {
+        if (!mappedProperties.isWritableProperty(fieldName)) {
+            throw new NotWritablePropertyException(fieldName);
+        }
+        mappedProperties.setProperty(fieldName, "v");
+    }
+}
+
+class NotWritablePropertyException extends RuntimeException {
+    NotWritablePropertyException(String name) { super(name); }
 }
 CODE
 )
