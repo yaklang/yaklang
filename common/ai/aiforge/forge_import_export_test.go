@@ -4,16 +4,18 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/yaklang/gorm"
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon/aiskillloader"
+	"github.com/yaklang/yaklang/common/ai/aid/aitool/buildinaitools/yakscripttools"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
@@ -254,6 +256,101 @@ func TestExportImportForgeWithTools(t *testing.T) {
 	storedTool, err := yakit.GetAIYakTool(db, tool.Name)
 	require.NoError(t, err)
 	assertToolFields(t, tool, storedTool)
+}
+
+func TestExportMultipleForgesIncludesDeclaredTools(t *testing.T) {
+	db := newTestForgeDB(t)
+	defer db.Close()
+
+	first := &schema.AIForge{ForgeName: "first", ForgeType: schema.FORGE_TYPE_Config, ForgeContent: "println('first')", Tools: "shared, first_tool, missing"}
+	second := &schema.AIForge{ForgeName: "second", ForgeType: schema.FORGE_TYPE_Config, ForgeContent: "println('second')", Tools: "shared, second_tool, now"}
+	require.NoError(t, yakit.CreateAIForge(db, first))
+	require.NoError(t, yakit.CreateAIForge(db, second))
+	for _, name := range []string{"shared", "first_tool", "second_tool", "explicit"} {
+		_, err := yakit.CreateAIYakTool(db, &schema.AIYakTool{Name: name, Content: "println('ok')", Params: `{"type":"object"}`})
+		require.NoError(t, err)
+	}
+
+	var lastPercent float64
+	var lastMessage, lastType string
+	target := filepath.Join(t.TempDir(), "multi.zip")
+	_, err := ExportAIForgesToZip(context.Background(), db,
+		&ypb.AIForgeFilter{ForgeNames: []string{"first", "second"}},
+		[]string{"shared", "explicit", "shared"}, target,
+		WithExportProgress(func(percent float64, message, messageType string) {
+			require.LessOrEqual(t, percent, float64(100))
+			lastPercent, lastMessage, lastType = percent, message, messageType
+		}))
+	require.NoError(t, err)
+	require.Equal(t, float64(100), lastPercent)
+	require.Equal(t, "error", lastType)
+	require.Contains(t, lastMessage, "missing")
+	require.NotContains(t, lastMessage, "now")
+
+	archive, err := LoadAIForgesFromZip(target)
+	require.NoError(t, err)
+	require.Len(t, archive.AIForges, 2)
+	var names []string
+	for _, tool := range archive.AIYakTools {
+		names = append(names, tool.Name)
+	}
+	require.ElementsMatch(t, []string{"shared", "first_tool", "second_tool", "explicit"}, names)
+
+	importDB := newTestForgeDB(t)
+	defer importDB.Close()
+	imported, err := ImportAIForgesFromZip(importDB, target)
+	require.NoError(t, err)
+	require.Len(t, imported, 2)
+	for _, name := range names {
+		_, err := yakit.GetAIYakTool(importDB, name)
+		require.NoError(t, err)
+	}
+}
+
+func TestExportTrafficForgeIncludesPCAPTools(t *testing.T) {
+	InitEmbedFS()
+	forge, err := getBuildInForgeFromFS("流量包分析")
+	require.NoError(t, err)
+	require.Equal(t, "load_pcapfile,query_pcapdb,manage_pcapdb,ip_info,read_file", forge.Tools)
+	for _, removed := range []string{"analyze_pcap", "decrypt_pcap"} {
+		require.NotContains(t, forge.Tools, removed)
+		require.NotContains(t, forge.InitPrompt, removed)
+		require.NotContains(t, forge.PlanPrompt, removed)
+	}
+	var plan map[string]any
+	require.NoError(t, json.Unmarshal([]byte(forge.PlanPrompt), &plan))
+
+	db := newTestForgeDB(t)
+	defer db.Close()
+	require.NoError(t, yakit.CreateAIForge(db, forge))
+	require.NoError(t, yakit.CreateAIForge(db, &schema.AIForge{
+		ForgeName: "second", ForgeType: schema.FORGE_TYPE_Config, ForgeContent: "println('second')",
+	}))
+	toolPaths := map[string]string{
+		"load_pcapfile": "pcap/load_pcapfile.yak", "query_pcapdb": "pcap/query_pcapdb.yak",
+		"manage_pcapdb": "pcap/manage_pcapdb.yak", "ip_info": "recon/ip_info.yak", "read_file": "fs/read_file.yak",
+	}
+	for name, path := range toolPaths {
+		content, err := yakscripttools.GetEmbedFS().ReadFile("yakscriptforai/" + path)
+		require.NoError(t, err)
+		_, err = yakit.CreateAIYakTool(db, &schema.AIYakTool{Name: name, Content: string(content)})
+		require.NoError(t, err)
+	}
+	var lastType string
+	target := filepath.Join(t.TempDir(), "traffic.zip")
+	_, err = ExportAIForgesToZip(context.Background(), db,
+		&ypb.AIForgeFilter{ForgeNames: []string{"流量包分析", "second"}}, nil, target,
+		WithExportProgress(func(_ float64, _ string, messageType string) { lastType = messageType }))
+	require.NoError(t, err)
+	require.Equal(t, "success", lastType)
+	archive, err := LoadAIForgesFromZip(target)
+	require.NoError(t, err)
+	require.Len(t, archive.AIForges, 2)
+	var names []string
+	for _, tool := range archive.AIYakTools {
+		names = append(names, tool.Name)
+	}
+	require.ElementsMatch(t, []string{"load_pcapfile", "query_pcapdb", "manage_pcapdb", "ip_info", "read_file"}, names)
 }
 
 func TestLoadSkillForgeFromEmbeddedZip(t *testing.T) {

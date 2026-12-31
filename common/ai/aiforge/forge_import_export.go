@@ -17,6 +17,7 @@ import (
 
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon/aiskillloader"
+	"github.com/yaklang/yaklang/common/ai/aid/aitool/buildinaitools"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool/buildinaitools/yakscripttools"
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/log"
@@ -125,7 +126,8 @@ func applyImportOptions(opts ...ForgeImportOption) *forgeImportOptions {
 }
 
 // ExportAIForgesToZip exports one or more forges matched by explicit names and/or filter
-// (plus optional AI tools) into a zip package.
+// (plus explicitly requested AI tools) into a zip package. When exporting
+// multiple forges, their declared Yak tools are included as well.
 // Each forge will be placed in its own directory under the archive.
 // For config/json type, the package layout follows buildinforges (e.g. buildinforge/hostscan).
 // For yak type, only forge_cfg.json and <name>.yak are included.
@@ -158,7 +160,10 @@ func ExportAIForgesToZip(ctx context.Context, db *gorm.DB, filter *ypb.AIForgeFi
 		if total == 0 {
 			return
 		}
-		progress(float64(done)/float64(total)*100, name, messageType)
+		if int64(done) > total {
+			done = int(total)
+		}
+		progress(float64(done)/float64(total)*90, name, messageType)
 	}
 
 	exported := 0
@@ -166,6 +171,7 @@ func ExportAIForgesToZip(ctx context.Context, db *gorm.DB, filter *ypb.AIForgeFi
 		progressStep(exported, "[Error]: "+msg, "error")
 	}
 	resolveForgeName := []string{}
+	declaredTools := make([]string, 0)
 
 	for forge := range yakit.YieldAIForges(ctx, db, filter) {
 		if forge == nil {
@@ -182,25 +188,49 @@ func ExportAIForgesToZip(ctx context.Context, db *gorm.DB, filter *ypb.AIForgeFi
 			continue
 		}
 		exported++
+		if total > 1 {
+			declaredTools = append(declaredTools, splitForgeToolNames(forge.Tools)...)
+		}
 		progressStep(exported, fmt.Sprintf("exported forge %s", effectiveName), "info")
 	}
 
-	for _, name := range toolNames {
+	builtinGoTools := make(map[string]bool)
+	if len(declaredTools) > 0 {
+		for _, tool := range buildinaitools.GetBuiltinGoTools() {
+			if tool != nil {
+				builtinGoTools[tool.Name] = true
+			}
+		}
+	}
+	seenTools := make(map[string]bool)
+	var failedTools []string
+	for _, name := range append(append([]string{}, toolNames...), declaredTools...) {
+		name = strings.TrimSpace(name)
 		if strings.TrimSpace(name) == "" {
 			log.Errorf("empty tool name detected")
 			progressErrorMsg("empty tool name detected")
 			continue
 		}
+		if seenTools[name] {
+			continue
+		}
+		seenTools[name] = true
 		tool, err := yakit.GetAIYakTool(db, name)
 		if err != nil {
+			if builtinGoTools[name] && gorm.IsRecordNotFoundError(err) {
+				progressStep(exported, fmt.Sprintf("built-in Go tool %s is provided by the application and cannot be exported", name), "info")
+				continue
+			}
 			log.Errorf("failed to get tool %s: %v", name, err)
 			progressErrorMsg(fmt.Sprintf("failed to get tool %s: %v", name, err))
+			failedTools = append(failedTools, name)
 			continue
 		}
 		toolDir := filepath.Join(tmpDir, "tools", tool.Name)
 		if err := dumpAIToolToDir(tool, toolDir); err != nil {
 			log.Errorf("failed to dump tool %s to dir: %v", tool.Name, err)
 			progressErrorMsg(fmt.Sprintf("failed to dump tool %s to dir: %v", tool.Name, err))
+			failedTools = append(failedTools, name)
 			continue
 		}
 		exported++
@@ -242,7 +272,11 @@ func ExportAIForgesToZip(ctx context.Context, db *gorm.DB, filter *ypb.AIForgeFi
 	if err := os.WriteFile(targetPath, zipBytes, 0o644); err != nil {
 		return "", err
 	}
-	progress(100, "export completed", "success")
+	if len(failedTools) > 0 {
+		progress(100, fmt.Sprintf("export completed, but these tools could not be exported: %s", strings.Join(failedTools, ", ")), "error")
+	} else {
+		progress(100, "export completed", "success")
+	}
 	return targetPath, nil
 }
 

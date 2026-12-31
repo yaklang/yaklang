@@ -199,9 +199,14 @@ func (s *Server) ExportAIForge(req *ypb.ExportAIForgeRequest, stream ypb.Yak_Exp
 
 func (s *Server) ImportAIForge(req *ypb.ImportAIForgeRequest, stream ypb.Yak_ImportAIForgeServer) error {
 	progress := func(percent float64, msg string) {
+		msgType := "info"
+		if percent >= 100 {
+			msgType = "success"
+		}
 		_ = stream.Send(&ypb.GeneralProgress{
-			Percent: percent,
-			Message: msg,
+			Percent:     percent,
+			Message:     msg,
+			MessageType: msgType,
 		})
 	}
 	_, err := aiforge.ImportAIForgesFromZip(
