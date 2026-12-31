@@ -189,3 +189,25 @@ func TestBuildMsgKeyParam_Unsupported(t *testing.T) {
 		t.Fatal("expected error for unsupported type")
 	}
 }
+
+func TestStreamAckResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name, frame, wantID, wantData string
+	}{
+		{"callback", `{"type":"CALLBACK","headers":{"topic":"/v1.0/im/bot/messages/get","messageId":"callback-id"},"data":"private"}`, "callback-id", ""},
+		{"ping", `{"type":"SYSTEM","headers":{"topic":"ping","messageId":"ping-id"},"data":"ping-data"}`, "ping-id", "ping-data"},
+		{"header wins", `{"headers":{"messageId":"new"},"messageId":"old"}`, "new", ""},
+		{"legacy", `{"type":"ping","messageId":"old","data":"echo"}`, "old", "echo"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var df dataFrame
+			if err := json.Unmarshal([]byte(tc.frame), &df); err != nil {
+				t.Fatal(err)
+			}
+			ack := df.ackResponse()
+			if ack.Code != 200 || ack.Headers.MessageID != tc.wantID || ack.Data != tc.wantData {
+				t.Fatalf("unexpected response: %+v", ack)
+			}
+		})
+	}
+}

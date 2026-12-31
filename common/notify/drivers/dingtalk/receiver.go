@@ -78,7 +78,7 @@ type frameResponse struct {
 		MessageID   string `json:"messageId"`
 	} `json:"headers"`
 	Message string `json:"message"`
-	Data    any    `json:"data,omitempty"`
+	Data    string `json:"data"`
 }
 
 // botPayload 解析 dataFrame.Data 里的业务负载（bot 消息）。
@@ -92,6 +92,8 @@ type botPayload struct {
 		StaffID    string `json:"staffId"`
 	} `json:"atUsers"`
 	ChatbotUserID string          `json:"chatbotUserId"`
+	ChatbotCorpID string          `json:"chatbotCorpId"`
+	SenderCorpID  string          `json:"senderCorpId"`
 	SenderStaffID string          `json:"senderStaffId"`
 	SenderID      json.RawMessage `json:"senderId"`
 	SenderNick    string          `json:"senderNick"`
@@ -124,6 +126,9 @@ func (c *Client) Start(ctx context.Context, handler func(*notify.InboundMessage)
 			return err
 		}
 		err := c.runStreamOnce(ctx, cfg, handler)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err == nil {
 			err = fmt.Errorf("connection closed; reconnecting")
 		}
@@ -176,22 +181,24 @@ func (c *Client) openGateway(ctx context.Context, cfg *notify.SendConfig) (endpo
 		UserAgent:    "yaklang-notify/1.0",
 		Subscriptions: []subscription{
 			{Type: streamSubTypeCallback, Topic: topicBotMessage},
+			{Type: streamSubTypeCallback, Topic: topicCardCallback},
 		},
 	}
 	url := base + "/v1.0/gateway/connections/open"
-	result, rerr := httpclient.Do("POST", url, jsonHeaders(), nil, req, buildHTTPOpts(cfg.Proxy, cfg.Timeout)...)
+	opts := append(buildHTTPOpts(cfg.Proxy, cfg.Timeout), lowhttp.WithContext(ctx), lowhttp.WithSaveHTTPFlow(false))
+	result, rerr := httpclient.Do("POST", url, jsonHeaders(), nil, req, opts...)
 	if rerr != nil {
 		return "", "", rerr
 	}
 	if result.StatusCode != 200 {
-		return "", "", fmt.Errorf("gateway open status %d: %s", result.StatusCode, string(result.Body))
+		return "", "", fmt.Errorf("gateway open status %d", result.StatusCode)
 	}
 	var resp gatewayOpenResp
 	if err := json.Unmarshal(result.Body, &resp); err != nil {
 		return "", "", fmt.Errorf("decode gateway resp: %w", err)
 	}
 	if resp.Endpoint == "" {
-		return "", "", fmt.Errorf("empty gateway endpoint: %s", string(result.Body))
+		return "", "", fmt.Errorf("empty gateway endpoint (code=%s)", resp.Code)
 	}
 	return resp.Endpoint, resp.Ticket, nil
 }
@@ -211,9 +218,7 @@ func (c *Client) runWS(ctx context.Context, wsURL string, cfg *notify.SendConfig
 		wsOpts = append(wsOpts, lowhttp.WithWebsocketProxy(cfg.Proxy))
 	}
 	// 心跳：ws 连接内部由 lowhttp 处理 ping/pong 控制帧。业务心跳在收到消息回调里做。
-	lastMsg := time.Now()
 	wsOpts = append(wsOpts, lowhttp.WithWebsocketFromServerHandlerEx(func(client *lowhttp.WebsocketClient, data []byte, frames []*lowhttp.Frame) {
-		lastMsg = time.Now()
 		c.handleStreamMessage(data, client, handler)
 	}))
 
@@ -226,12 +231,7 @@ func (c *Client) runWS(ctx context.Context, wsURL string, cfg *notify.SendConfig
 		Type:     notify.EventConnected,
 		Platform: notify.PlatformDingTalk,
 	})
-	log.Infof("dingtalk: stream ws connected to %s", wsURL)
-
-	// 心跳看护：长时间无消息主动发 ping（lowhttp 没有 idle ping，业务层补）。
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
-	_ = lastMsg // 仅供未来扩展使用
+	log.Info("dingtalk: stream ws connected")
 	<-client.Context.Done()
 	return client.Close()
 }
@@ -244,11 +244,6 @@ func (c *Client) handleStreamMessage(data []byte, client *lowhttp.WebsocketClien
 		return
 	}
 	log.Debugf("dingtalk: recv frame type=%q topic=%q headers=%+v", df.Type, df.Topic, df.Headers)
-	// system ping 帧（type 为 ping 或 message==pong）→ 回 pong，无需业务处理。
-	if df.Type == "ping" || df.Headers.Topic == "ping" {
-		c.writeACK(client, df.MessageID, nil)
-		return
-	}
 	// disconnect 指令 → 关闭让上层重连。
 	if df.Type == "disconnect" || df.Headers.Topic == "disconnect" {
 		log.Infof("dingtalk: stream server requested disconnect, will reconnect")
@@ -256,10 +251,17 @@ func (c *Client) handleStreamMessage(data []byte, client *lowhttp.WebsocketClien
 		return
 	}
 	// 回 ACK。
-	c.writeACK(client, df.MessageID, nil)
+	c.writeACK(client, df.ackResponse())
+
+	if df.Headers.Topic == topicCardCallback || df.Topic == topicCardCallback {
+		if msg := parseCardCallback(df.Data); handler != nil && msg != nil {
+			handler(msg)
+		}
+		return
+	}
 
 	// 只处理 bot 消息。
-	if df.Headers.Topic != topicBotMessage && df.Topic != topicBotMessage {
+	if df.isPing() || (df.Headers.Topic != topicBotMessage && df.Topic != topicBotMessage) {
 		return
 	}
 	if dingtalkRawPayloadLogEnabled() && df.Data != "" {
@@ -297,9 +299,14 @@ func (c *Client) handleStreamMessage(data []byte, client *lowhttp.WebsocketClien
 		mentionBot = true
 	}
 	senderStaffID := strings.TrimSpace(bot.SenderStaffID)
-	// senderId 在不同钉钉版本里可能是字符串（旧）或对象{staffId,unionId}（新）。
-	senderID := extractSenderID(bot.SenderID)
-	if senderID == "" {
+	// staffId 只在企业内唯一，不能用其他企业的同名员工标识匹配所有者。
+	external := bot.ChatbotCorpID != "" && bot.SenderCorpID != "" && bot.ChatbotCorpID != bot.SenderCorpID
+	if external {
+		senderStaffID = ""
+	}
+	// 扫码授权的 user_id 是 staffId。仅在命中时采用，避免改变旧绑定和其他用户的会话标识。
+	senderID := extractSenderID(bot.SenderID, !external)
+	if senderID == "" || (senderStaffID != "" && senderStaffID == c.ownerID) {
 		senderID = senderStaffID
 	}
 	if senderStaffID == "" {
@@ -320,6 +327,7 @@ func (c *Client) handleStreamMessage(data []byte, client *lowhttp.WebsocketClien
 			SessionWebhook: bot.SessionWebhook,
 			ConversationID: bot.ConversationID,
 			SenderStaffID:  senderStaffID,
+			SenderCorpID:   bot.SenderCorpID,
 			MsgID:          bot.MsgID,
 			RobotCode:      bot.RobotCode,
 			IsGroup:        bot.ConversationType == "2",
@@ -436,6 +444,7 @@ type replyContext struct {
 	SessionWebhook string
 	ConversationID string
 	SenderStaffID  string
+	SenderCorpID   string
 	MsgID          string
 	RobotCode      string
 	IsGroup        bool
@@ -455,7 +464,7 @@ func normalizeDingTalkChatType(conversationType string) string {
 
 // extractSenderID 从 senderId 的 json.RawMessage 提取发送者 ID。
 // 兼容钉钉两种格式：字符串（"staffId123"）或对象（{"staffId":"...","unionId":"..."}）。
-func extractSenderID(raw json.RawMessage) string {
+func extractSenderID(raw json.RawMessage, allowStaffID bool) string {
 	if len(raw) == 0 {
 		return ""
 	}
@@ -470,7 +479,7 @@ func extractSenderID(raw json.RawMessage) string {
 		UnionID string `json:"unionId"`
 	}
 	if json.Unmarshal(raw, &obj) == nil {
-		if obj.StaffID != "" {
+		if allowStaffID && obj.StaffID != "" {
 			return obj.StaffID
 		}
 		return obj.UnionID
@@ -478,15 +487,30 @@ func extractSenderID(raw json.RawMessage) string {
 	return ""
 }
 
+func (df *dataFrame) isPing() bool {
+	return df.Headers.Topic == "ping" || df.Topic == "ping" || df.Type == "ping"
+}
+
+func (df *dataFrame) ackResponse() frameResponse {
+	resp := frameResponse{Code: 200, Message: "OK"}
+	resp.Headers.ContentType = "application/json"
+	// Stream 协议将 messageId 放在 headers 中，兼容旧的顶层字段。
+	resp.Headers.MessageID = dingtalkFirstNonEmpty(df.Headers.MessageID, df.MessageID)
+	if df.Headers.Topic == topicCardCallback || df.Topic == topicCardCallback {
+		resp.Data = `{"success":true}`
+	}
+	if df.isPing() {
+		resp.Message = "ok"
+		resp.Data = df.Data
+	}
+	return resp
+}
+
 // writeACK 写回 ACK DataFrameResponse JSON。
-func (c *Client) writeACK(client *lowhttp.WebsocketClient, messageID string, data any) {
+func (c *Client) writeACK(client *lowhttp.WebsocketClient, resp frameResponse) {
 	if client == nil {
 		return
 	}
-	resp := frameResponse{Code: 200, Message: "OK"}
-	resp.Headers.ContentType = "application/json"
-	resp.Headers.MessageID = messageID
-	resp.Data = data
 	b, _ := json.Marshal(resp)
 	if err := client.WriteText(b); err != nil {
 		log.Debugf("dingtalk: write ack failed: %v", err)

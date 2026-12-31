@@ -189,7 +189,9 @@ func (e *Engine) cmdNew(msg *notify.InboundMessage) {
 	sess := e.sessions[sessionKey]
 	e.mu.Unlock()
 	if sess != nil {
+		sess.sendMu.Lock()
 		sess.resetForNew()
+		sess.sendMu.Unlock()
 		go e.writeSessionIMMeta(sess)
 	}
 	e.reply(msg, "✅ 已新建会话，上下文已清空。下条消息将开始新的 AI 对话。")
@@ -205,24 +207,37 @@ func (e *Engine) cmdStop(msg *notify.InboundMessage) {
 		e.reply(msg, "当前没有活跃的 AI 会话。")
 		return
 	}
+	if r := sess.dingTalkRun(); r != nil {
+		r.mu.Lock()
+		waiting := r.review != nil
+		r.mu.Unlock()
+		if waiting {
+			e.dingTalkReviewCommand(sess, msg, "stop")
+			return
+		}
+	}
+	if err := sendCancelTask(sess); err != nil {
+		e.reply(msg, fmt.Sprintf("❌ 中断任务失败: %v", err))
+		return
+	}
 	sess.clearPendingInteraction()
+	if r := sess.dingTalkRun(); r != nil {
+		r.markStopped()
+	}
+	e.reply(msg, "⏹️ 已发送中断信号，正在停止当前任务…")
+}
+
+func sendCancelTask(sess *imSession) error {
 	sess.streamMu.Lock()
 	stream := sess.stream
 	sess.streamMu.Unlock()
 	if stream == nil {
-		e.reply(msg, "当前没有正在执行的任务。")
-		return
+		return fmt.Errorf("当前没有正在执行的任务")
 	}
-	// 发送取消同步消息（aid 已支持 SYNC_TYPE_CANCEL_TASK）
-	cancelEvent := &ypb.AIInputEvent{
+	return stream.Send(&ypb.AIInputEvent{
 		IsSyncMessage: true,
 		SyncType:      "cancel_task",
-	}
-	if err := stream.Send(cancelEvent); err != nil {
-		e.reply(msg, fmt.Sprintf("❌ 中断任务失败: %v", err))
-		return
-	}
-	e.reply(msg, "⏹️ 已发送中断信号，正在停止当前任务…")
+	})
 }
 
 // cmdStatus 查看当前会话状态。飞书发交互卡片，不支持卡片的平台走文本。

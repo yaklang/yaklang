@@ -43,7 +43,8 @@ type Server struct {
 	projectDatabase     *gorm.DB
 	projectReadDatabase *gorm.DB
 	// imEngine 是 IM 远程控制引擎（可选，StartIMControl 启动后非 nil）。
-	imEngine *imcontrol.Engine
+	imEngine          *imcontrol.Engine
+	pendingIMWelcomes map[string]imWelcomeTarget // 同 imEngine 一起由 imEngineMu 保护
 
 	reActServiceMu sync.Mutex
 	reActService   *reactservice.Service

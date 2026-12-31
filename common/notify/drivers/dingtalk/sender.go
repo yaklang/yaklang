@@ -19,6 +19,7 @@ type Client struct {
 	tokens *tokenManager
 	cfg    *notify.SendConfig
 
+	ownerID      string // 接收时区分扫码返回的 staffId 和旧配置保存的 senderId
 	eventHandler notify.EventHandler
 }
 
@@ -44,16 +45,15 @@ func New(opts ...notify.SendOption) *Client {
 // GetType 返回平台类型。
 func (c *Client) GetType() notify.PlatformType { return notify.PlatformDingTalk }
 
-// Capabilities 声明钉钉平台固有能力。钉钉支持 sessionWebhook 轻量回复（归为
-// NativeReply）、自定义表情 reaction，但不支持原生交互卡片（CardActions=false，
-// UpdateCard=false），IM Engine 会走 TextRunPresenter 文本降级。
+// 钉钉支持指定模板的流式卡片和审批表单，通用配置菜单仍使用文本命令。
 func (c *Client) Capabilities() notify.PlatformCapabilities {
 	return notify.PlatformCapabilities{
 		NativeReply: true,
 		Reactions:   true,
 		SendCard:    false,
 		UpdateCard:  false,
-		CardActions: false,
+		StreamCard:  true,
+		CardActions: true,
 	}
 }
 

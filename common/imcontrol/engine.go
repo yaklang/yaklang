@@ -75,7 +75,8 @@ type Engine struct {
 	// callbackAuth 卡片按钮回调的签名验签器（Phase 3）。Start 时初始化。
 	callbackAuth *CallbackAuth
 
-	started bool
+	started             bool
+	onPlatformConnected func(context.Context, *credential.BotConfig)
 }
 
 // platformState 记录一个平台的监听状态。
@@ -91,6 +92,8 @@ type platformState struct {
 
 // Config 是构造 Engine 的参数。
 type Config struct {
+	// OnPlatformConnected 在平台的长连接握手成功后调用，重连成功也会触发。
+	OnPlatformConnected          func(context.Context, *credential.BotConfig)
 	Platforms                    []string // 只监听这些平台；空 = 所有已配置且 Enabled 的 bot
 	SessionIdleTimeoutSeconds    int      // 会话空闲超时秒数（默认 1800）
 	ReplyQuote                   bool     // bot 回复时是否引用用户消息（默认 true）
@@ -137,6 +140,7 @@ func New(cfg Config) *Engine {
 	reviewPolicy := normalizeReviewPolicy(cfg.ReviewPolicy)
 	riskScore := normalizeAIReviewRiskControlScore(cfg.AIReviewRiskControlScore)
 	return &Engine{
+		onPlatformConnected:          cfg.OnPlatformConnected,
 		sessions:                     map[string]*imSession{},
 		platforms:                    map[string]*platformState{},
 		stateWatchers:                map[int]chan *ypb.IMControlStateEvent{},
@@ -269,7 +273,7 @@ func (e *Engine) Start() error {
 		}
 		if err := e.startReceive(platform, bot); err != nil {
 			log.Errorf("im engine: start receive for %s failed: %v", platform, err)
-			e.setPlatformState(string(platform), false, err.Error())
+			e.setPlatformState(e.ctx, string(platform), false, err.Error())
 			continue
 		}
 		started++
@@ -306,7 +310,7 @@ func (e *Engine) startReceive(platform notify.PlatformType, bot *credential.BotC
 	client := notify.NewClient(notify.WithRegistry(reg), notify.WithSendConfig(sendCfg))
 
 	ctx, cancel := context.WithCancel(e.ctx)
-	e.setPlatformState(string(platform), false, "connecting")
+	e.setPlatformState(ctx, string(platform), false, "connecting")
 	e.setPlatformCancel(string(platform), cancel)
 
 	go func() {
@@ -314,32 +318,42 @@ func (e *Engine) startReceive(platform notify.PlatformType, bot *credential.BotC
 		err := client.Stream(ctx, &notify.Request{
 			Platform: notify.Platform(platform),
 			Action:   notify.ActionEventsReceive,
+			Options:  notify.Options{"owner_id": bot.OwnerID},
 		}, func(ev notify.Event) {
+			if ctx.Err() != nil {
+				return
+			}
 			eventPlatform := string(ev.Platform)
 			if eventPlatform == "" {
 				eventPlatform = string(platform)
 			}
 			switch ev.Type {
 			case notify.EventConnected:
-				e.setPlatformState(eventPlatform, true, "connected")
+				e.setPlatformState(ctx, eventPlatform, true, "connected")
+				if e.onPlatformConnected != nil {
+					e.onPlatformConnected(ctx, bot)
+				}
 				return
 			case notify.EventError:
 				message := "reconnecting"
 				if ev.Err != nil {
 					message = fmt.Sprintf("reconnecting: %v", ev.Err)
 				}
-				e.setPlatformState(eventPlatform, false, message)
+				e.setPlatformState(ctx, eventPlatform, false, message)
 				return
 			}
 			if ev.Message != nil {
 				e.handleMessage(ev.Message)
 			}
 		})
+		if ctx.Err() != nil {
+			return
+		}
 		if err != nil && err != context.Canceled {
 			log.Warnf("im engine: %s receive loop exited: %v", platform, err)
-			e.setPlatformState(string(platform), false, fmt.Sprintf("disconnected: %v", err))
+			e.setPlatformState(ctx, string(platform), false, fmt.Sprintf("disconnected: %v", err))
 		} else {
-			e.setPlatformState(string(platform), false, "stopped")
+			e.setPlatformState(ctx, string(platform), false, "stopped")
 		}
 	}()
 	return nil
@@ -354,6 +368,10 @@ func (e *Engine) handleMessage(msg *notify.InboundMessage) {
 
 	// 卡片按钮回调：解析 action.value → IMAction → handleAction（不走 agent）
 	if msg.IsCardAction {
+		if msg.Platform == notify.PlatformDingTalk {
+			e.handleDingTalkCard(msg)
+			return
+		}
 		e.handleCardAction(msg)
 		return
 	}
@@ -825,44 +843,77 @@ func (e *Engine) RestartPlatform(platform string) error {
 	if platform == "" {
 		return fmt.Errorf("platform is required")
 	}
-	p := notify.PlatformType(platform)
+	bot, err := credential.GetBotConfig(platform)
+	if err != nil {
+		return fmt.Errorf("get bot config: %w", err)
+	}
+	cleanup, err := e.ReplacePlatform(platform, bot)
+	if cleanup != nil {
+		cleanup()
+	}
+	return err
+}
 
+// ReplacePlatform 按刚保存的配置切换监听，bot 为 nil 表示删除。
+// 调用方串行化配置变更，释放管理锁后调用返回的清理函数（即使新监听启动失败）。
+func (e *Engine) ReplacePlatform(platform string, bot *credential.BotConfig) (cleanup func(), err error) {
+	if platform == "" || (bot != nil && bot.Platform != platform) {
+		return nil, fmt.Errorf("invalid platform %q", platform)
+	}
 	e.mu.Lock()
 	if !e.started {
 		e.mu.Unlock()
-		return fmt.Errorf("im engine not started")
+		return nil, fmt.Errorf("im engine not started")
 	}
-	// 停掉该平台的旧监听
+	// 旧会话立即失效，不等待持有 sendMu 的下载或卡片请求。
+	old := e.detachSessionsLocked(func(sess *imSession) bool { return sess.platform == platform })
 	if ps, ok := e.platforms[platform]; ok && ps.cancel != nil {
+		// 同步撤销旧监听，阻止迟到的握手覆盖新连接。
 		ps.cancel()
+		ps.cancel = nil
 		ps.connected = false
 		ps.message = "restarting"
 		ps.updatedAt = now()
 		e.broadcastStateLocked("platform_restarting")
 	}
 	e.mu.Unlock()
-
-	// 从数据库取最新凭证
-	bot, err := credential.GetBotConfig(platform)
-	if err != nil {
-		return fmt.Errorf("get bot config: %w", err)
+	if len(old) > 0 {
+		cleanup = func() { closeSessions(old) }
 	}
+
 	if bot == nil || !bot.Enabled {
-		// bot 被删除或禁用，只停止不重启
-		log.Infof("im engine: platform %s stopped (bot removed or disabled)", platform)
-		e.setPlatformState(platform, false, "bot removed or disabled")
-		return nil
+		e.setPlatformState(e.ctx, platform, false, "bot removed or disabled")
+		return cleanup, nil
 	}
+	p := notify.PlatformType(platform)
 	if !isPlatformReceivable(p) {
-		return fmt.Errorf("platform %q is not receivable", platform)
+		return cleanup, fmt.Errorf("platform %q is not receivable", platform)
 	}
-
-	// 用新凭证重启监听
 	if err := e.startReceive(p, bot); err != nil {
-		return fmt.Errorf("restart receive: %w", err)
+		return cleanup, fmt.Errorf("restart receive: %w", err)
 	}
 	log.Infof("im engine: platform %s restarted with new credentials", platform)
-	return nil
+	return cleanup, nil
+}
+
+// 会话的失效标志和映射在同一临界区内更新。相同 key 重建后也无法复用旧会话。
+func (e *Engine) detachSessionsLocked(match func(*imSession) bool) []*imSession {
+	var detached []*imSession
+	for key, sess := range e.sessions {
+		if match == nil || match(sess) {
+			sess.retired.Store(true)
+			delete(e.sessions, key)
+			detached = append(detached, sess)
+		}
+	}
+	return detached
+}
+
+// closeStream 通过 streamMu 关闭流。不能持有 e.mu 等待它，建流时也要读引擎配置。
+func closeSessions(sessions []*imSession) {
+	for _, sess := range sessions {
+		sess.closeStream()
+	}
 }
 
 // Stop 停止 IM Engine，关闭所有平台监听和会话流。
@@ -883,11 +934,7 @@ func (e *Engine) Stop() {
 		ps.message = "stopped"
 		ps.updatedAt = now()
 	}
-	// 关闭所有会话流
-	for key, sess := range e.sessions {
-		sess.closeStream()
-		delete(e.sessions, key)
-	}
+	old := e.detachSessionsLocked(nil)
 	e.broadcastStateLocked("engine_stopped")
 	e.closeStateWatchersLocked()
 	e.mu.Unlock()
@@ -895,6 +942,7 @@ func (e *Engine) Stop() {
 	if ctxCancel != nil {
 		ctxCancel()
 	}
+	closeSessions(old)
 	log.Info("im engine stopped")
 }
 
@@ -1063,9 +1111,13 @@ func (e *Engine) platformAllowed(platform string) bool {
 	return false
 }
 
-func (e *Engine) setPlatformState(platform string, connected bool, message string) {
+func (e *Engine) setPlatformState(ctx context.Context, platform string, connected bool, message string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	// 旧连接退出时可能已有新连接，不能让迟到的事件覆盖新状态。
+	if ctx.Err() != nil {
+		return
+	}
 	ps, ok := e.platforms[platform]
 	if !ok {
 		ps = &platformState{platform: platform, configured: true, enabled: true}
@@ -1110,18 +1162,13 @@ func (e *Engine) idleReaper() {
 
 func (e *Engine) reapIdleSessions() {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	now := time.Now()
-	reaped := false
-	for key, sess := range e.sessions {
-		if now.Sub(sess.lastActiveAt) > e.sessionIdleTimeout {
-			sess.closeStream()
-			delete(e.sessions, key)
-			reaped = true
-			log.Infof("im engine: reaped idle session %s", key)
-		}
-	}
-	if reaped {
+	old := e.detachSessionsLocked(func(sess *imSession) bool {
+		return now.Sub(sess.lastActiveAt) > e.sessionIdleTimeout
+	})
+	if len(old) > 0 {
 		e.broadcastStateLocked("session_reaped")
 	}
+	e.mu.Unlock()
+	closeSessions(old)
 }

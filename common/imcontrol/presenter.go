@@ -45,9 +45,13 @@ type IMInteractiveRequest struct {
 
 // RunContext 携带一个 turn 的运行时状态，在同一 turn 的所有 OnRun* 调用间共享。
 type RunContext struct {
-	Session   *imSession
-	RunID     string
-	CardMsgID string // managed card 的 message_id（FeishuRunPresenter 用，TextRunPresenter 忽略）
+	Session *imSession
+	RunID   string
+	// 钉钉同一群聊共享会话，每轮单独保存发起人和回复目标，避免后来的消息改写它们。
+	senderID, replyID   string
+	quote, originalText string
+	ding                *dingTalkRun
+	CardMsgID           string // managed card 的 message_id（FeishuRunPresenter 用，TextRunPresenter 忽略）
 	// Segments 已流式输出过的段计数，用于 OnRunResult 判断是否跳过 after_stream 重复。
 	segmentsOutputted int
 }

@@ -1,6 +1,7 @@
 package imcontrol
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/yaklang/yaklang/common/notify"
@@ -127,5 +128,23 @@ func TestBuildOnboardingWelcomeRequestFallsBackToText(t *testing.T) {
 	}
 	if req.Message.Type != notify.MessageMarkdown || req.Message.Markdown != "body" {
 		t.Fatalf("message = %#v", req.Message)
+	}
+	if req.Target.Kind != notify.TargetUser || req.Target.ID != "staff_owner" {
+		t.Fatalf("expected direct message to staff_owner, got %#v", req.Target)
+	}
+}
+
+func TestDingTalkConnectedMessage(t *testing.T) {
+	e := New(Config{})
+	const owner = "staff_owner"
+	inbound := &notify.InboundMessage{Platform: notify.PlatformDingTalk, SenderID: owner, ChatType: "private"}
+	for _, card := range []*notify.Card{
+		e.BuildOnboardingWelcomeCard(notify.PlatformDingTalk, owner),
+		e.BuildOnboardingWelcomeCardForMessage(notify.PlatformDingTalk, owner, inbound),
+	} {
+		if strings.Count(card.Markdown, "已连接") != 1 || !strings.Contains(card.Markdown, "/status") ||
+			strings.Contains(card.Markdown, owner) || card.Markdown != card.Content {
+			t.Fatalf("unexpected connection confirmation: %q", card.Markdown)
+		}
 	}
 }

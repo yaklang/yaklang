@@ -14,10 +14,10 @@ import (
 	"github.com/yaklang/yaklang/common/notify"
 )
 
-func TestDescriptorDoesNotPretendDingTalkHasCardActions(t *testing.T) {
+func TestDescriptorDeclaresDingTalkStreamAndReview(t *testing.T) {
 	desc := Descriptor()
-	if desc.Capabilities.CardActions {
-		t.Fatal("dingtalk descriptor must not declare card actions until callbacks are implemented")
+	if !desc.Capabilities.CardActions || !desc.Capabilities.StreamCard {
+		t.Fatal("dingtalk must declare streaming and interactive cards")
 	}
 	if desc.Capabilities.SupportsNativeCard("feishu.card.v2") {
 		t.Fatal("dingtalk must not claim feishu native card schema")
@@ -307,6 +307,40 @@ func TestDriverStreamEventsReceive(t *testing.T) {
 	}
 }
 
+func TestReceiverMatchesOnboardingOwner(t *testing.T) {
+	for _, tc := range []struct {
+		name, ownerID, senderCorp, wantSender string
+	}{
+		{"scanner", "staff-1", "corp-1", "staff-1"},
+		{"legacy binding", "sender-1", "corp-1", "sender-1"},
+		{"no owner", "", "corp-1", "sender-1"},
+		{"other user", "staff-2", "corp-1", "sender-1"},
+		{"other organization", "staff-1", "corp-2", "sender-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			driver, err := Descriptor().New(notify.DriverConfig{Options: notify.Options{"owner_id": tc.ownerID}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			frame, err := json.Marshal(dataFrame{
+				Type:  "CALLBACK",
+				Topic: topicBotMessage,
+				Data:  `{"senderId":"sender-1","senderStaffId":"staff-1","chatbotCorpId":"corp-1","senderCorpId":"` + tc.senderCorp + `","conversationType":"1","text":{"content":"/status"}}`,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got string
+			driver.(*Driver).client.handleStreamMessage(frame, nil, func(msg *notify.InboundMessage) {
+				got = msg.SenderID
+			})
+			if got != tc.wantSender {
+				t.Fatalf("sender = %q, want %q", got, tc.wantSender)
+			}
+		})
+	}
+}
+
 func TestReceiverPreservesCommandSpacesAndMention(t *testing.T) {
 	payload := `{
 		"conversationId":"cid_group",
@@ -430,7 +464,7 @@ func TestReceiverExtractsPictureAttachment(t *testing.T) {
 
 func TestDriverStreamOnboardingStart(t *testing.T) {
 	driver := &Driver{
-		onboard: func(timeoutSeconds int, opts map[string]string, handler notify.OnboardingHandler) error {
+		onboard: func(ctx context.Context, timeoutSeconds int, opts map[string]string, handler notify.OnboardingHandler) error {
 			if timeoutSeconds != 33 {
 				t.Fatalf("timeout = %d", timeoutSeconds)
 			}

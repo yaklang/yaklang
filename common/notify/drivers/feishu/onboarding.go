@@ -3,6 +3,7 @@ package feishu
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/notify"
+	"github.com/yaklang/yaklang/common/notify/internal/onboarding"
 	"rsc.io/qr"
 )
 
@@ -66,14 +68,14 @@ func accountsBase(isLark bool) string {
 }
 
 // registrationCall 调一次 onboarding 端点（form-encoded）。
-func registrationCall(base, action string, params map[string]string, out any) error {
+func registrationCall(ctx context.Context, base, action string, params map[string]string, out any) error {
 	form := url.Values{}
 	form.Set("action", action)
 	for k, v := range params {
 		form.Set(k, v)
 	}
 	urlStr := base + onboardingPath
-	req, err := http.NewRequest(http.MethodPost, urlStr, strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, urlStr, strings.NewReader(form.Encode()))
 	if err != nil {
 		return err
 	}
@@ -81,15 +83,28 @@ func registrationCall(base, action string, params map[string]string, out any) er
 	client := &http.Client{Timeout: 15 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %v", onboarding.ErrTemporary, err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+		return fmt.Errorf("%w: HTTP %d", onboarding.ErrTemporary, resp.StatusCode)
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %v", onboarding.ErrTemporary, err)
+	}
+	// OAuth 可能用 HTTP 400 表示 authorization_pending 等协议状态。
+	// 没有协议错误码的失败响应不能当作授权成功或继续等待。
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		var failure struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(body, &failure) != nil || failure.Error == "" {
+			return fmt.Errorf("feishu onboarding %s: HTTP %d", action, resp.StatusCode)
+		}
 	}
 	if err := json.Unmarshal(body, out); err != nil {
-		return fmt.Errorf("decode %s response: %w (body=%s)", action, err, string(body))
+		return fmt.Errorf("decode %s response (HTTP %d): %w", action, resp.StatusCode, err)
 	}
 	return nil
 }
@@ -100,6 +115,13 @@ func registrationCall(base, action string, params map[string]string, out any) er
 // gRPC 层只通过 notify driver 的 onboarding:start stream 入口触发。
 // timeoutSeconds<=0 时默认 600s。
 func RunOnboarding(timeoutSeconds int, opts map[string]string, handler notify.OnboardingHandler) error {
+	return runOnboarding(context.Background(), timeoutSeconds, opts, handler)
+}
+
+func runOnboarding(ctx context.Context, timeoutSeconds int, opts map[string]string, handler notify.OnboardingHandler) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if handler == nil {
 		return fmt.Errorf("onboarding handler is nil")
 	}
@@ -111,11 +133,16 @@ func RunOnboarding(timeoutSeconds int, opts map[string]string, handler notify.On
 	if isLark {
 		platform = notify.PlatformType("lark")
 	}
-	base := accountsBase(isLark)
+	return runRegistration(ctx, accountsBase(isLark), platform, timeoutSeconds, opts, handler)
+}
 
+func runRegistration(ctx context.Context, base string, platform notify.PlatformType, timeoutSeconds int, opts map[string]string, handler notify.OnboardingHandler) error {
 	// 1) init：检查环境是否支持 client_secret
 	var initRes registrationInitResp
-	if err := registrationCall(base, "init", nil, &initRes); err != nil {
+	if err := registrationCall(ctx, base, "init", nil, &initRes); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return handler(&notify.OnboardingStep{State: "error", Message: fmt.Sprintf("init failed: %v", err)})
 	}
 	if initRes.Error != "" {
@@ -132,7 +159,10 @@ func RunOnboarding(timeoutSeconds int, opts map[string]string, handler notify.On
 		"auth_method":       "client_secret",
 		"request_user_info": "open_id",
 	}
-	if err := registrationCall(base, "begin", beginParams, &beginRes); err != nil {
+	if err := registrationCall(ctx, base, "begin", beginParams, &beginRes); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return handler(&notify.OnboardingStep{State: "error", Message: fmt.Sprintf("begin failed: %v", err)})
 	}
 	if beginRes.Error != "" {
@@ -162,46 +192,31 @@ func RunOnboarding(timeoutSeconds int, opts map[string]string, handler notify.On
 	if interval <= 0 {
 		interval = 5
 	}
-	expireIn := beginRes.ExpireIn
-	if expireIn <= 0 {
-		expireIn = timeoutSeconds
-	}
-	deadline := time.Now().Add(time.Duration(expireIn) * time.Second)
-	if limitByFlag := time.Now().Add(time.Duration(timeoutSeconds) * time.Second); limitByFlag.Before(deadline) {
-		deadline = limitByFlag
-	}
-
-	// 3) poll：轮询直到成功/超时/拒绝
-	for time.Now().Before(deadline) {
+	return onboarding.Poll(ctx, timeoutSeconds, beginRes.ExpireIn, interval, handler, func(ctx context.Context) (*notify.OnboardingStep, error) {
 		var pollRes registrationPollResp
-		if err := registrationCall(base, "poll", map[string]string{"device_code": beginRes.DeviceCode}, &pollRes); err != nil {
-			return handler(&notify.OnboardingStep{State: "error", Message: fmt.Sprintf("poll failed: %v", err)})
+		if err := registrationCall(ctx, base, "poll", map[string]string{"device_code": beginRes.DeviceCode}, &pollRes); err != nil {
+			return nil, err
 		}
-
-		// 成功：拿到凭证
-		if pollRes.ClientID != "" && pollRes.ClientSecret != "" {
+		if pollRes.Error == "" && (pollRes.ClientID != "" || pollRes.ClientSecret != "") {
+			if strings.TrimSpace(pollRes.ClientID) == "" || strings.TrimSpace(pollRes.ClientSecret) == "" {
+				return &notify.OnboardingStep{State: "error", Message: "扫码成功但未获取到完整的飞书应用凭证"}, nil
+			}
 			result := onboardingResultFromPoll(platform, pollRes)
-			return handler(&notify.OnboardingStep{State: "success", Result: result, Message: "onboarding succeeded"})
+			return &notify.OnboardingStep{State: "success", Result: result, Message: "onboarding succeeded"}, nil
 		}
-
-		// 状态分支
 		switch pollRes.Error {
 		case "", "authorization_pending":
-			_ = handler(&notify.OnboardingStep{State: "pending", Message: "waiting for scan/confirm"})
+			return &notify.OnboardingStep{State: "pending", Message: "等待扫码确认"}, nil
 		case "slow_down":
-			interval += 5
-			log.Debugf("feishu onboarding: slow_down, interval -> %d", interval)
+			return nil, onboarding.ErrSlowDown
 		case "access_denied":
-			return handler(&notify.OnboardingStep{State: "error", Message: "authorization denied by user"})
+			return &notify.OnboardingStep{State: "error", Message: "用户已拒绝授权"}, nil
 		case "expired_token":
-			return handler(&notify.OnboardingStep{State: "expired", Message: "onboarding session expired"})
+			return &notify.OnboardingStep{State: "expired", Message: "授权已过期，请刷新二维码重试"}, nil
 		default:
-			return handler(&notify.OnboardingStep{State: "error", Message: fmt.Sprintf("%s: %s", pollRes.Error, pollRes.ErrorDescription)})
+			return &notify.OnboardingStep{State: "error", Message: fmt.Sprintf("%s: %s", pollRes.Error, pollRes.ErrorDescription)}, nil
 		}
-
-		time.Sleep(time.Duration(interval) * time.Second)
-	}
-	return handler(&notify.OnboardingStep{State: "expired", Message: "timed out waiting for QR onboarding result"})
+	})
 }
 
 func onboardingResultFromPoll(platform notify.PlatformType, pollRes registrationPollResp) *notify.OnboardingResult {

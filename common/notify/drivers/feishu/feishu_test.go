@@ -3,6 +3,7 @@ package feishu
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -615,6 +617,63 @@ func TestDispatchEventMixedPostContentString(t *testing.T) {
 	}
 	if len(got.Attachments) != 1 || got.Attachments[0].Type != notify.MsgImage || got.Attachments[0].FileKey != "img_v3_real" {
 		t.Fatalf("Attachments = %+v, want image attachment", got.Attachments)
+	}
+}
+
+func TestFeishuRegistration(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, want string
+		status           int
+	}{
+		{"authorized", `{"client_id":"cli","client_secret":"secret","user_info":{"open_id":"ou_test"}}`, "success", 200},
+		{"denied", `{"error":"access_denied"}`, "error", 400},
+		{"expired", `{"error":"expired_token"}`, "expired", 400},
+		{"invalid response", `{"client_secret":"secret"}`, "error", 200},
+		{"http failure", `{"client_id":"cli","client_secret":"secret"}`, "error", 401},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var polls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.FormValue("action") {
+				case "init":
+					io.WriteString(w, `{"supported_auth_methods":["client_secret"]}`)
+				case "begin":
+					io.WriteString(w, `{"device_code":"a","verification_uri_complete":"https://example.invalid/qr","interval":1}`)
+				case "poll":
+					if r.FormValue("device_code") != "a" {
+						t.Error("wrong device code")
+					}
+					if polls.Add(1) == 1 && tc.want == "success" {
+						w.WriteHeader(http.StatusBadRequest)
+						io.WriteString(w, `{"error":"authorization_pending"}`)
+						return
+					}
+					w.WriteHeader(tc.status)
+					io.WriteString(w, tc.body)
+				default:
+					t.Error("unknown registration action")
+					w.WriteHeader(http.StatusBadRequest)
+				}
+			}))
+			defer srv.Close()
+			var states []string
+			var last *notify.OnboardingStep
+			err := runRegistration(context.Background(), srv.URL, notify.PlatformFeishu, 5, nil, func(step *notify.OnboardingStep) error {
+				states = append(states, step.State)
+				last = step
+				return nil
+			})
+			want := "qr," + tc.want
+			if tc.want == "success" {
+				want = "qr,pending,success"
+				if last == nil || last.Result == nil || last.Result.OwnerID != "ou_test" {
+					t.Fatal("missing owner")
+				}
+			}
+			if err != nil || strings.Join(states, ",") != want || strings.Contains(last.Message, "secret") {
+				t.Fatalf("states=%v, err=%v", states, err)
+			}
+		})
 	}
 }
 

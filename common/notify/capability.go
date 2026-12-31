@@ -27,6 +27,7 @@ func (c Capabilities) SupportsNativeCard(schema string) bool {
 type PlatformCapabilities struct {
 	NativeReply bool
 	Reactions   bool
+	StreamCard  bool
 	SendCard    bool
 	UpdateCard  bool
 	CardActions bool

@@ -22,9 +22,8 @@ func TestPlatformCapabilities_Feishu(t *testing.T) {
 
 func TestPlatformCapabilities_DingTalk(t *testing.T) {
 	caps := platformCapabilities(notify.PlatformDingTalk)
-	// 钉钉不支持卡片更新/按钮回调
-	if caps.UpdateCard || caps.CardActions {
-		t.Errorf("dingtalk should not support card update/actions, got %+v", caps)
+	if !caps.StreamCard || !caps.CardActions || caps.SendCard {
+		t.Errorf("dingtalk should use template cards and text menus, got %+v", caps)
 	}
 }
 

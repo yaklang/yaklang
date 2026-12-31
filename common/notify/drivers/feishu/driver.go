@@ -15,7 +15,7 @@ type Driver struct {
 	onboard onboardingRunner
 }
 
-type onboardingRunner func(timeoutSeconds int, opts map[string]string, handler notify.OnboardingHandler) error
+type onboardingRunner func(ctx context.Context, timeoutSeconds int, opts map[string]string, handler notify.OnboardingHandler) error
 
 func Descriptor() notify.Descriptor {
 	return notify.Descriptor{
@@ -54,7 +54,7 @@ func Descriptor() notify.Descriptor {
 				client:  client,
 				cfg:     sendCfg,
 				start:   client.Start,
-				onboard: RunOnboarding,
+				onboard: runOnboarding,
 			}, nil
 		},
 	}
@@ -203,9 +203,9 @@ func (d *Driver) streamEvents(ctx context.Context, emit notify.EventHandler) err
 func (d *Driver) streamOnboarding(ctx context.Context, req *notify.Request, emit notify.EventHandler) error {
 	onboard := d.onboard
 	if onboard == nil {
-		onboard = RunOnboarding
+		onboard = runOnboarding
 	}
-	return onboard(intOption(req.Options, "timeout_seconds"), stringOptions(req.Options), func(step *notify.OnboardingStep) error {
+	return onboard(ctx, intOption(req.Options, "timeout_seconds"), stringOptions(req.Options), func(step *notify.OnboardingStep) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}

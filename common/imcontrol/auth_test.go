@@ -1,9 +1,14 @@
 package imcontrol
 
 import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/notify"
@@ -18,6 +23,10 @@ func setupIMAuthTestDB(t *testing.T, bot *credential.BotConfig) {
 		t.Fatalf("create profile db: %v", err)
 	}
 	consts.BindProfileDatabase(db, dbPath)
+	if bot.BaseURL == "" {
+		// 测试配置不能向真实机器人平台申请 token 或发送消息。
+		bot.BaseURL = "http://127.0.0.1:1"
+	}
 	if _, err := credential.SaveBotConfig(bot); err != nil {
 		t.Fatalf("save bot config: %v", err)
 	}
@@ -99,10 +108,31 @@ func TestCheckPermissionGroupAccessControlUsesWhitelist(t *testing.T) {
 }
 
 func TestBackfillOwnerFromPrivateMessage(t *testing.T) {
+	welcomed := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/open-apis/auth/v3/tenant_access_token/internal":
+			io.WriteString(w, `{"code":0,"tenant_access_token":"mock","expire":7200}`)
+		case "/open-apis/im/v1/messages":
+			var msg struct {
+				Recipient string `json:"receive_id"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
+				t.Error(err)
+			}
+			io.WriteString(w, `{"code":0,"data":{"message_id":"om_welcome"}}`)
+			welcomed <- msg.Recipient
+		default:
+			t.Errorf("unexpected Feishu request: %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
 	setupIMAuthTestDB(t, &credential.BotConfig{
 		Platform:  notify.PlatformFeishu.String(),
 		AppID:     "cli_owner_empty",
 		AppSecret: "sec_owner_empty",
+		BaseURL:   srv.URL,
 		Enabled:   true,
 	})
 	e := New(Config{})
@@ -119,6 +149,14 @@ func TestBackfillOwnerFromPrivateMessage(t *testing.T) {
 	}
 	if bot.OwnerID != "ou_sender" {
 		t.Fatalf("OwnerID = %q, want ou_sender", bot.OwnerID)
+	}
+	select {
+	case recipient := <-welcomed:
+		if recipient != bot.OwnerID {
+			t.Fatalf("welcome recipient = %q, want %q", recipient, bot.OwnerID)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("missing welcome after owner backfill")
 	}
 }
 
