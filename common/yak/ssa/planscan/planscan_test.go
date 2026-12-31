@@ -104,3 +104,37 @@ func TestPlannerConcurrentSharedRuleSet(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestFastPathDoesNotLeakTrailingComments(t *testing.T) {
+	plan := func(profile planscan.SyntaxProfile, syntax planscan.SyntaxOptions, rule, name, src string) []string {
+		t.Helper()
+		vf := filesys.NewVirtualFs()
+		require.NoError(t, vf.WriteFile(name, []byte(src), 0o644))
+		var captured []string
+		p := planscan.NewPlanner(planscan.PlannerConfig{
+			Profile: profile, Syntax: syntax, Extensions: []string{".src"},
+			Rules: []planscan.RuleSpec{{
+				ID: 0, Role: planscan.RoleImport, Expr: rule,
+				Extract: func(s string) []string { captured = append(captured, s); return nil },
+			}},
+		})
+		_, _ = p.Plan(vf, []string{name}, ssa.UnitPlanOptions{IncludeDependencies: true})
+		return captured
+	}
+	cSnippets := plan(planscan.ProfileC, planscan.SyntaxOptions{}, `(?m)^[ \t]*import[ \t]+[^\r\n]+`, "a.src", "import a.b // trailing comment\n")
+	require.Len(t, cSnippets, 1)
+	require.Contains(t, cSnippets[0], "a.b")
+	require.NotContains(t, cSnippets[0], "//")
+	require.NotContains(t, cSnippets[0], "trailing")
+
+	hashSnippets := plan(planscan.ProfileHash, planscan.SyntaxOptions{}, `(?m)^[ \t]*use[ \t]+[^\r\n]+`, "a.src", "use base 'Foo' # trailing comment\n")
+	require.Len(t, hashSnippets, 1)
+	require.Contains(t, hashSnippets[0], "'Foo'")
+	require.NotContains(t, hashSnippets[0], "#")
+	require.NotContains(t, hashSnippets[0], "trailing")
+
+	commentSnippets := plan(planscan.ProfileC, planscan.SyntaxOptions{}, `(?m)import[ \t]+[^\r\n]+`, "a.src", "// import fake.pkg\nimport real.pkg\n")
+	require.Len(t, commentSnippets, 1)
+	require.NotContains(t, commentSnippets[0], "fake.pkg")
+	require.Contains(t, commentSnippets[0], "real.pkg")
+}

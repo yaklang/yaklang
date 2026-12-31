@@ -8,7 +8,6 @@ import (
 
 	"github.com/yaklang/minirehs"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
-	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
 func benchmarkState(name string, profile SyntaxProfile, syntax SyntaxOptions, patterns ...string) *scanState {
@@ -22,7 +21,7 @@ func benchmarkState(name string, profile SyntaxProfile, syntax SyntaxOptions, pa
 
 func benchmarkScanSource(st *scanState, data []byte, stop *regexp.Regexp) ScanResult {
 	if stop != nil {
-		data = data[:ssa.HeaderScanLimit(data, stop)]
+		data = data[:headerScanLimit(data, stop)]
 	}
 	raw := st.scan(data)
 	return st.scanSourceFromRaw(data, raw, false)

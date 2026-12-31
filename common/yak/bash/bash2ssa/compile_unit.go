@@ -30,11 +30,11 @@ func bashPathSuffix(s string) string {
 	return s
 }
 
+var bashDirPrefixRe = regexp.MustCompile(`^(?:\$\(dirname[ \t]+"?\$0"?\)|\$\(dirname[ \t]+"?\$\{BASH_SOURCE\[0\]\}"?\)|\$\{BASH_SOURCE(?:\[0\])?%\/\*\})/`)
+
 func bashDirTarget(s string) []string {
 	s = bashPathSuffix(s)
-	if i := strings.LastIndexByte(s, '/'); i >= 0 {
-		s = s[i+1:]
-	}
+	s = bashDirPrefixRe.ReplaceAllString(s, "")
 	if s == "" || strings.ContainsAny(s, "$`") {
 		return nil
 	}
