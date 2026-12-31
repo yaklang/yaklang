@@ -104,7 +104,7 @@ func TestRetiredHTTPToolsNotEmbedded(t *testing.T) {
 	for _, tool := range tools {
 		loaded[tool.Name] = true
 	}
-	for _, name := range []string{"url_content_summary", "send_http_request_by_url", "send_http_request_packet"} {
+	for _, name := range []string{"send_http_request_by_url", "send_http_request_packet"} {
 		if loaded[name] {
 			t.Fatalf("retired tool %q is still embedded", name)
 		}
@@ -112,6 +112,7 @@ func TestRetiredHTTPToolsNotEmbedded(t *testing.T) {
 			t.Fatalf("retired tool file %q is still embedded", name)
 		}
 	}
+	assert.Assert(t, loaded["url_content_summary"], "legacy URL summary tool must be embedded")
 	// http_response_diff was restored for the deep-penetration forge: URL/packet
 	// two-request diff with an optional third request for three-way comparisons.
 	assert.Assert(t, loaded["http_response_diff"], "http_response_diff must be embedded again")
@@ -122,7 +123,7 @@ func TestRetiredHTTPToolsNotEmbedded(t *testing.T) {
 // 运行时只打印 warning 并丢弃该工具。
 func TestSyncRegistersForgeDiffHTTPTools(t *testing.T) {
 	scripts := map[string]string{}
-	for _, name := range []string{"batch_do_http_request", "http_response_diff"} {
+	for _, name := range []string{"batch_do_http_request", "http_response_diff", "url_content_summary"} {
 		content, err := testYakScriptFS.ReadFile("yakscriptforai/http/" + name + ".yak")
 		assert.NilError(t, err)
 		scripts[name] = string(content)
@@ -230,7 +231,7 @@ func TestOverrideYakScriptAiToolsRollsBackAndRetries(t *testing.T) {
 	assert.NilError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	assert.NilError(t, db.AutoMigrate(&schema.AIYakTool{}).Error)
-	retired := &schema.AIYakTool{Name: "url_content_summary", IsBuiltin: true, Content: "original"}
+	retired := &schema.AIYakTool{Name: "retired_test_tool", IsBuiltin: true, Content: "original"}
 	assert.NilError(t, db.Create(retired).Error)
 	assert.NilError(t, db.Exec(`CREATE TRIGGER reject_ai_tool_insert BEFORE INSERT ON ai_yak_tools WHEN NEW.name = 'do_http_request' BEGIN SELECT RAISE(FAIL, 'injected tool write failure'); END`).Error)
 	err = overrideYakScriptAiTools(db)
