@@ -32,8 +32,8 @@ func (*SSABuilder) CompileCapabilities() ssa.CompileCapabilities {
 const javaMaxFilesPerUnit = 64
 
 var (
-	javaPackageParseRe = regexp.MustCompile(`(?m)^\s*package\s+([A-Za-z_][A-Za-z0-9_.]*)\s*;`)
-	javaImportParseRe  = regexp.MustCompile(`(?m)^\s*import\s+(?:static\s+)?([A-Za-z_][A-Za-z0-9_.]*(?:\.\*)?)\s*;`)
+	javaPackageParseRe = regexp.MustCompile(`\bpackage[ \t\r\n\f]+([A-Za-z_][A-Za-z0-9_.]*)[ \t\r\n\f]*;`)
+	javaImportParseRe  = regexp.MustCompile(`\bimport[ \t\r\n\f]+(?:static[ \t\r\n\f]+)?([A-Za-z_][A-Za-z0-9_.]*(?:\.\*)?)[ \t\r\n\f]*;`)
 	javaDoubleQuotedRe = regexp.MustCompile(`"((?:\\.|[^"\\\r\n])*)"`)
 )
 
@@ -51,7 +51,7 @@ type javaPlannerExtra struct {
 	TemplateLiterals []string
 }
 
-var javaHeaderStopRe = regexp.MustCompile(`(?m)^(?:import|public|class|interface|enum|record|sealed|data|open|abstract|fun|val|var|object)\b`)
+var javaHeaderStopRe = regexp.MustCompile(`(?m)^(?:import|public|class|interface|enum|abstract)\b`)
 
 const javaRuleSpringBoot, javaRuleComponentScan minirehs.PatternID = 3, 4
 
@@ -63,9 +63,9 @@ var javaCompileUnitPlanner = planscan.NewPlanner(planscan.PlannerConfig{
 	Profile:        planscan.ProfileC,
 	Syntax:         planscan.SyntaxOptions{Triple: true},
 	Rules: []planscan.RuleSpec{
-		{ID: 0, Role: planscan.RolePackage, Expr: `(?m)^[ \t]*package[ \t]+[A-Za-z_][A-Za-z0-9_.]*[ \t]*;`, ExtractRe: javaPackageParseRe},
+		{ID: 0, Role: planscan.RolePackage, Expr: `\bpackage[ \t\r\n\f]+[A-Za-z_][A-Za-z0-9_.]*[ \t\r\n\f]*;`, ExtractRe: javaPackageParseRe},
 		{ID: 1, Role: planscan.RoleImport, EdgeKind: "import", DependencyOnly: true,
-			Expr:      `(?m)^[ \t]*import[ \t]+(?:static[ \t]+)?[A-Za-z_][A-Za-z0-9_.]*(?:\.\*)?[ \t]*;`,
+			Expr:      `\bimport[ \t\r\n\f]+(?:static[ \t\r\n\f]+)?[A-Za-z_][A-Za-z0-9_.]*(?:\.\*)?[ \t\r\n\f]*;`,
 			ExtractRe: javaImportParseRe, Normalize: func(s string) string { return strings.TrimSuffix(strings.TrimSpace(s), ".*") }},
 		{ID: 2, Role: planscan.RoleImport, EdgeKind: "forName", DependencyOnly: true,
 			Expr: `\bClass\s*\.\s*forName\s*\(\s*"[^"]+"`, Extract: planscan.ExtractGroup(javaDoubleQuotedRe),

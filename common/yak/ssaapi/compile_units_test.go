@@ -682,3 +682,65 @@ func TestCompileUnitPlanTypeScriptSingleReadAndASTOnly(t *testing.T) {
 	require.Empty(t, counting.reads)
 	require.Equal(t, planPartitionSignature(plan), planPartitionSignature(ast))
 }
+
+func TestCompileUnitPlanJavaMultilineAndWhitespaceDeclarations(t *testing.T) {
+	cases := []struct {
+		name   string
+		helper string
+		main   string
+	}{
+		{
+			name:   "single-line-control",
+			helper: "package lib;\npublic class Helper {}\n",
+			main:   "package app;\nimport lib.Helper;\npublic class Main {}\n",
+		},
+		{
+			name:   "lf-multiline",
+			helper: "package\nlib;\npublic class Helper {}\n",
+			main:   "package app;\nimport\nlib.Helper\n;\nimport\nstatic\nlib.Helper.value\n;\npublic class Main {}\n",
+		},
+		{
+			name:   "crlf-multiline",
+			helper: "package\r\nlib;\r\npublic class Helper {}\r\n",
+			main:   "package app;\r\nimport\r\nlib.Helper\r\n;\r\npublic class Main {}\r\n",
+		},
+		{
+			name:   "form-feed",
+			helper: "package\flib;\fpublic class Helper {}\n",
+			main:   "package\fapp;\fimport\flib.Helper\f;\fpublic class Main {}\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			vf := filesys.NewVirtualFs()
+			vf.AddFile("lib/Helper.java", tc.helper)
+			vf.AddFile("app/Main.java", tc.main)
+			plan := buildPlanForLanguage(t, ssaconfig.JAVA, vf, []string{"lib/Helper.java", "app/Main.java"})
+			require.Contains(t, plan.Units, "java:lib")
+			require.Contains(t, plan.Units, "java:app")
+			require.NotContains(t, plan.Units, "dir:lib")
+			require.Contains(t, plan.Edges, UnitRef{From: "java:app", To: "java:lib", Kind: "import", Raw: "lib.Helper"})
+		})
+	}
+
+	t.Run("non-reserved multiline package", func(t *testing.T) {
+		vf := filesys.NewVirtualFs()
+		vf.AddFile("lib/Helper.java", "package\ndata;\npublic class Helper {}\n")
+		for _, deps := range []bool{false, true} {
+			plan := buildCompileUnitPlanEdges(LanguageBuilderCreater[ssaconfig.JAVA](), ssaconfig.JAVA, vf, []string{"lib/Helper.java"}, deps)
+			require.Contains(t, plan.Units, "java:data", "IncludeDependencies=%v", deps)
+			require.NotContains(t, plan.Units, "dir:lib", "IncludeDependencies=%v", deps)
+		}
+	})
+
+	t.Run("comment and string negatives", func(t *testing.T) {
+		vf := filesys.NewVirtualFs()
+		vf.AddFile("lib/Noise.java", "// package\nfake;\n/* package\nfake; */\npublic class Noise {\n    String s = \"package\\nfake;\";\n}\n")
+		plan := buildPlanForLanguage(t, ssaconfig.JAVA, vf, []string{"lib/Noise.java"})
+		require.NotContains(t, plan.Units, "java:fake")
+		for _, edge := range plan.Edges {
+			require.NotEqual(t, "java:fake", edge.From)
+			require.NotEqual(t, "java:fake", edge.To)
+		}
+	})
+}
