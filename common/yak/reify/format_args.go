@@ -108,7 +108,7 @@ func argumentRegisters(artifact *core.Artifact) []string {
 }
 
 func functionFormatCalls(artifact *core.Artifact, registers core.RegisterModel, function core.Function, arguments []string) []FormatCall {
-	index := indexLowIR(registers, function)
+	index := indexLowIRWithArtifact(artifact, registers, function)
 	var calls []FormatCall
 	for _, block := range function.Blocks {
 		for position, instruction := range block.Instructions {

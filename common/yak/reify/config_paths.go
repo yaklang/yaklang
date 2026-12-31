@@ -41,6 +41,18 @@ var configExtensions = map[string]bool{
 	".properties": true, ".env": true,
 }
 
+// sourceCodeExtensions excludes compiler __FILE__ and build-tree source paths
+// whose filename happens to contain "config" (e.g. log_producer_config.c).
+var sourceCodeExtensions = map[string]bool{
+	".c": true, ".cc": true, ".cpp": true, ".cxx": true, ".c++": true,
+	".h": true, ".hh": true, ".hpp": true, ".hxx": true, ".h++": true,
+	".m": true, ".mm": true, ".s": true, ".asm": true,
+	".go": true, ".rs": true, ".py": true, ".java": true, ".kt": true,
+	".js": true, ".jsx": true, ".ts": true, ".tsx": true, ".mjs": true, ".cjs": true,
+	".cs": true, ".rb": true, ".php": true, ".swift": true, ".scala": true,
+	".o": true, ".obj": true, ".a": true, ".so": true, ".dll": true, ".dylib": true,
+}
+
 // ConfigPaths lists the configuration files a binary references and the
 // environment variables the reading function checks.
 func ConfigPaths(ctx context.Context, artifact *core.Artifact) ([]ConfigPath, error) {
@@ -185,8 +197,13 @@ func isConfigPath(value string) bool {
 		return false
 	}
 	lower := strings.ToLower(value)
-	if extension := strings.ToLower(path.Ext(lower)); extension != "" && configExtensions[extension] {
-		return true
+	if extension := path.Ext(lower); extension != "" {
+		if configExtensions[extension] {
+			return true
+		}
+		if sourceCodeExtensions[extension] {
+			return false
+		}
 	}
 	base := path.Base(lower)
 	if base == "config" || base == "conf" {
@@ -213,7 +230,7 @@ func functionEnvNames(ctx context.Context, artifact *core.Artifact, functionName
 	}
 	functions, registers, err := lowIRFunctions(ctx, artifact, []string{functionName})
 	if err == nil && len(functions) > 0 && len(registers.Arguments) > 0 {
-		index := indexLowIR(registers, functions[0])
+		index := indexLowIRWithArtifact(artifact, registers, functions[0])
 		for _, block := range functions[0].Blocks {
 			for position, instruction := range block.Instructions {
 				if instruction.Kind != core.OpCall || len(instruction.Operands) == 0 {
