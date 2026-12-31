@@ -141,8 +141,37 @@ func lowIRFunctionsWithOptions(ctx context.Context, artifact *core.Artifact, nam
 	return functions, registers, nil
 }
 
+// isPLTFunction reports whether function is a dynamic-linker import stub
+// (PLT or Mach-O __stubs). Import stubs jump indirectly through a GOT slot
+// (e.g. ARM32 `ldr pc, [ip, #off]`), which otherwise mimics an absolute jump
+// table targeting PLT0.
+func isPLTFunction(artifact *core.Artifact, function core.Function) bool {
+	if function.Boundary == core.BoundaryPLT {
+		return true
+	}
+	if artifact == nil || artifact.Image == nil || function.Address == 0 {
+		return false
+	}
+	section, ok := artifact.Image.SectionAt(function.Address)
+	if !ok {
+		return false
+	}
+	return isPLTSectionName(section.Name)
+}
+
+func isPLTSectionName(name string) bool {
+	lower := strings.ToLower(name)
+	return lower == ".plt" || strings.HasPrefix(lower, ".plt.") ||
+		lower == "__stubs" || lower == "__stub_helper" ||
+		strings.HasSuffix(lower, ",__stubs") || strings.HasSuffix(lower, ",__stub_helper") ||
+		lower == ".mips.stubs"
+}
+
 // functionJumpTables resolves every indirect jump of one function.
 func functionJumpTables(artifact *core.Artifact, registers core.RegisterModel, function core.Function) []JumpTable {
+	if isPLTFunction(artifact, function) {
+		return nil
+	}
 	index := indexLowIRWithArtifact(artifact, registers, function)
 	var tables []JumpTable
 	for _, block := range function.Blocks {
