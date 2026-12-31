@@ -1,6 +1,6 @@
 package generate
 
-import "github.com/yaklang/yaklang/common/suricata/rule"
+import "github.com/yaklang/shark/suricata/rule"
 
 type DirectGen struct {
 	payload []byte

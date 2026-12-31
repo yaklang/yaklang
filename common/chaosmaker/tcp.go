@@ -1,11 +1,11 @@
 package chaosmaker
 
 import (
+	"github.com/yaklang/shark/suricata/data/protocol"
+	surirule "github.com/yaklang/shark/suricata/rule"
 	"github.com/yaklang/yaklang/common/chaosmaker/rule"
 	"github.com/yaklang/yaklang/common/log"
-	"github.com/yaklang/yaklang/common/suricata/data/protocol"
 	"github.com/yaklang/yaklang/common/suricata/generate"
-	surirule "github.com/yaklang/yaklang/common/suricata/rule"
 	"github.com/yaklang/yaklang/common/utils"
 )
 
@@ -73,7 +73,7 @@ func (t *tcpGenerator) generator(count int) {
 			return
 		}
 		toClient := t.originRule.ContentRuleConfig.Flow != nil && t.originRule.ContentRuleConfig.Flow.ToClient
-		flow := MockCompleteTCPFlow(raw, toClient,1500)
+		flow := MockCompleteTCPFlow(raw, toClient, 1500)
 		for _, f := range flow {
 			t.out <- f
 		}

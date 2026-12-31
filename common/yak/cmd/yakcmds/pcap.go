@@ -6,14 +6,14 @@ import (
 	"strings"
 
 	"github.com/gopacket/gopacket"
-	"github.com/yaklang/urfavecli"
 	"github.com/yaklang/pcap"
+	"github.com/yaklang/shark/pcaputil"
+	"github.com/yaklang/shark/suricata/eval"
+	"github.com/yaklang/shark/suricata/rule"
+	"github.com/yaklang/urfavecli"
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/log"
-	"github.com/yaklang/shark/pcaputil"
 	"github.com/yaklang/yaklang/common/pcapx/pcapxexports"
-	"github.com/yaklang/yaklang/common/suricata/match"
-	"github.com/yaklang/yaklang/common/suricata/rule"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/lowhttp"
 	"github.com/yaklang/yaklang/common/utils/tlsutils"
@@ -85,10 +85,10 @@ var pcapCommand = cli.Command{
 			//opts = append(opts, pcaputil.WithSuricataFilter(suricata))
 		}
 
-		var group *match.Group
+		var group *eval.Group
 		if skw := c.String("suricata-rule-keyword"); skw != "" {
-			group = match.NewGroup(
-				match.WithGroupOnMatchedCallback(func(packet gopacket.Packet, match *rule.Rule) {
+			group = eval.NewGroup(
+				eval.WithGroupOnMatchedCallback(func(packet gopacket.Packet, match *rule.Rule) {
 					log.Infof("matched rule: %s", match.Message)
 				}))
 			err := group.LoadRulesWithQuery(skw)

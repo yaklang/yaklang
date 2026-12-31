@@ -2,8 +2,7 @@ package generate
 
 import (
 	"github.com/pkg/errors"
-	"github.com/yaklang/yaklang/common/suricata/bytemap"
-	"github.com/yaklang/yaklang/common/suricata/pcre"
+	"github.com/yaklang/shark/suricata/bytemap"
 	"math"
 )
 
@@ -65,7 +64,7 @@ func (m *ContentModifier) Modify(payload *bytemap.ByteMap) error {
 }
 
 type RegexpModifier struct {
-	Generator *pcre.Generator
+	Generator *PCREGenerator
 }
 
 func (m *RegexpModifier) Modify(payload *bytemap.ByteMap) error {

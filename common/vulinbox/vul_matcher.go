@@ -3,10 +3,10 @@ package vulinbox
 import (
 	"context"
 	"github.com/gopacket/gopacket"
-	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/shark/pcaputil"
-	"github.com/yaklang/yaklang/common/suricata/match"
-	"github.com/yaklang/yaklang/common/suricata/rule"
+	"github.com/yaklang/shark/suricata/eval"
+	"github.com/yaklang/shark/suricata/rule"
+	"github.com/yaklang/yaklang/common/log"
 	"golang.org/x/exp/slices"
 	"sync"
 )
@@ -22,11 +22,11 @@ type matcher struct {
 func (m *matcher) Run() {
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	handler, err := pcaputil.GetPublicInternetPcapHandler()
-	defer handler.Close()
 	if err != nil {
 		log.Error(err)
 		return
 	}
+	defer handler.Close()
 	source := gopacket.NewPacketSource(handler, handler.LinkType())
 	for {
 		select {
@@ -50,7 +50,7 @@ func (m *matcher) SetCallback(f func([]byte)) {
 }
 func (m *matcher) Match(data []byte) bool {
 	for _, r := range m.surirule {
-		if match.New(r).Match(data) {
+		if eval.New(r).Match(data) {
 			return true
 		}
 	}

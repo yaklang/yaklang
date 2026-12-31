@@ -43,9 +43,10 @@ var DefaultProfiles = map[string][]string{
 		"/parser.",
 		"common/syntaxflow/sf.",
 		"common/yak/typescript/frontend/ast.",
-		// generated suricata rule grammar (the suricata runtime packages are
-		// script-reachable via the `suricata` yaklib and are guarded below)
-		"common/suricata/parser.",
+		// generated suricata rule grammar (migrated to github.com/yaklang/shark;
+		// the suricata runtime packages are script-reachable via the `suricata`
+		// yaklib and are guarded below)
+		"github.com/yaklang/shark/suricata/parser.",
 
 		// gRPC / protobuf transport & internals. yakgrpc/ypb is the generated
 		// protobuf model package: its Get*/ProtoReflect/Descriptor methods are
@@ -77,10 +78,10 @@ var DefaultProfiles = map[string][]string{
 		"!github.com/yaklang/gorm",
 		"!github.com/gopacket/gopacket",
 		"!common/pcapx",
-		"!common/suricata/config.",
-		"!common/suricata/engine.",
-		"!common/suricata/match.",
-		"!common/suricata/pcre.",
+		"!github.com/yaklang/shark/suricata/config.",
+		"!github.com/yaklang/shark/suricata/engine.",
+		"!github.com/yaklang/shark/suricata/eval.",
+		"!github.com/yaklang/shark/suricata/pcre.",
 		"!common/utils/omap.",
 		"!common/utils/dbcache",
 		"!github.com/yaklang/javajive",

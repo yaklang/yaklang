@@ -36,7 +36,7 @@ var protectedHotPaths = []string{
 	"github.com/yaklang/yaklang/common/utils",
 	"github.com/yaklang/yaklang/common/pcapx",
 	// Empirically regressed +4.96%~+36.61% and guards the #5646 pcap hot path.
-	"github.com/yaklang/shark",
+	"github.com/yaklang/shark/bin-parser",
 	// Empirically regressed +8.03%~+35.51%.
 	"github.com/yaklang/yaklang/common/ai/ytoken",
 	// Empirically regressed +144%~+194% raw / +4.1% prod API.

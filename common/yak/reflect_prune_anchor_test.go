@@ -326,7 +326,7 @@ var onProfilePrunePatterns = []string{
 	"common/syntaxflow/sf.",
 	"common/yak/typescript/frontend/ast.",
 	// generated suricata rule grammar.
-	"common/suricata/parser.",
+	"github.com/yaklang/shark/suricata/parser.",
 	// gRPC / protobuf transport & internals.
 	"common/yakgrpc/ypb",
 	"common/yakgrpc.",

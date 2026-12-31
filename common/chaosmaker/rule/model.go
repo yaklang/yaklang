@@ -14,11 +14,11 @@ import (
 	"github.com/yaklang/yaklang/common/schema"
 
 	"github.com/yaklang/gorm"
+	"github.com/yaklang/shark/suricata/rule"
 	"github.com/yaklang/yaklang/common/ai"
 	"github.com/yaklang/yaklang/common/ai/aispec"
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/log"
-	"github.com/yaklang/yaklang/common/suricata/rule"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/bizhelper"
 	"github.com/yaklang/yaklang/common/yak/yaklib/codec"
@@ -241,7 +241,7 @@ func DecorateRules(t string, concurrent int, proxy string) {
 			if err != nil || len(suricataRule) > 0 {
 				target := suricataRule[0]
 				if target.Action == "" || target.Protocol == "" || target.Message == "" || target.DestinationPort == nil || target.SourceAddress == nil {
-					log.Errorf("parse suricata rule failed: %s, remove bad rule", err, raw)
+					log.Errorf("parse suricata rule failed: %s, remove bad rule: raw=%s", err, raw)
 					DeleteSuricataRuleByID(consts.GetGormProfileDatabase(), int64(r.ID))
 					return
 				}

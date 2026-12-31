@@ -3,10 +3,10 @@ package debug
 import (
 	"fmt"
 	"github.com/samber/lo"
+	surirule "github.com/yaklang/shark/suricata/rule"
 	"github.com/yaklang/yaklang/common/chaosmaker"
 	"github.com/yaklang/yaklang/common/chaosmaker/rule"
 	"github.com/yaklang/yaklang/common/log"
-	surirule "github.com/yaklang/yaklang/common/suricata/rule"
 	"strings"
 	"testing"
 )

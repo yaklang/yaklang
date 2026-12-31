@@ -2,9 +2,9 @@ package generate
 
 import (
 	"errors"
+	"github.com/yaklang/shark/suricata/bytemap"
+	"github.com/yaklang/shark/suricata/rule"
 	"github.com/yaklang/yaklang/common/log"
-	"github.com/yaklang/yaklang/common/suricata/bytemap"
-	"github.com/yaklang/yaklang/common/suricata/rule"
 	"math"
 	"math/rand"
 	"strconv"
@@ -107,7 +107,7 @@ func parse2ContentGen(rules []*rule.ContentRule, opts ...ContentGenOpt) *Content
 			// ignore
 		case r.PCRE != "":
 			// PCRE
-			generator, err := r.PCREParsed.Generator()
+			generator, err := NewPCREGenerator(r.PCREParsed)
 			if err != nil {
 				log.Warnf("new regexp generator from rule failed:%v", err)
 			}

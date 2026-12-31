@@ -2,7 +2,7 @@ package generate
 
 import (
 	"bytes"
-	"github.com/yaklang/yaklang/common/suricata/data/modifier"
+	"github.com/yaklang/shark/suricata/data/modifier"
 	"github.com/yaklang/yaklang/common/utils/lowhttp"
 	"github.com/yaklang/yaklang/common/utils/regen"
 	"golang.org/x/exp/slices"

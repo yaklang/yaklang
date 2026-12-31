@@ -3,10 +3,10 @@ package generate
 import (
 	"bytes"
 	"errors"
+	"github.com/yaklang/shark/suricata/data/modifier"
+	"github.com/yaklang/shark/suricata/rule"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/pcapx"
-	"github.com/yaklang/yaklang/common/suricata/data/modifier"
-	"github.com/yaklang/yaklang/common/suricata/rule"
 	"github.com/yaklang/yaklang/common/utils/lowhttp"
 	"math/rand"
 )

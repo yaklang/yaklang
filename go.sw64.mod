@@ -217,7 +217,7 @@ require (
 
 require (
 	github.com/yaklang/minirehs v0.2.4
-	github.com/yaklang/shark v0.1.1
+	github.com/yaklang/shark v0.2.1
 	github.com/yaklang/urfavecli v0.1.0
 )
 

@@ -6,10 +6,10 @@ import (
 	"github.com/gopacket/gopacket/layers"
 	"github.com/gopacket/gopacket/pcapgo"
 	"github.com/samber/lo"
+	surirule "github.com/yaklang/shark/suricata/rule"
 	"github.com/yaklang/yaklang/common/chaosmaker"
 	"github.com/yaklang/yaklang/common/chaosmaker/rule"
 	"github.com/yaklang/yaklang/common/log"
-	surirule "github.com/yaklang/yaklang/common/suricata/rule"
 	"github.com/yaklang/yaklang/common/utils"
 	"golang.org/x/exp/maps"
 	"io"
@@ -147,6 +147,14 @@ func CheckAllRules(rules []string) ([]string, error) {
 }
 
 func TestAllRules(t *testing.T) {
+	// This is a manual corpus-debugging test that depends on a local Suricata
+	// installation, a local MySQL rule database, and /Users/z3/Downloads.
+	if _, err := os.Stat("/Users/z3/Downloads/suricata.yaml"); err != nil {
+		t.Skip("requires local suricata debug environment (/Users/z3/Downloads/suricata.yaml)")
+	}
+	if _, err := exec.LookPath("suricata"); err != nil {
+		t.Skip("requires suricata binary")
+	}
 	allRuleStr := GetAllRules()
 	invalidRule := []string{
 		`alert http $HOME_NET any -> $EXTERNAL_NET any (msg: "CobaltStrike download.windowsupdate.com C2 Profile"; flow: established; content:"msdownload"; http_uri; pcre:"/\/c\/msdownload\/update\/others\/[\d]{4}/\d{2}/\d{7,8}_[\d\w-_]{50,}\.cab/UR"; reference:url,github.com/bluscreenofjeff/MalleableC2Profiles/blob/master/microsoftupdate_getonly.profile; classtype:exploit-kit; sid: 3016002; rev: 1; metadata:created_at 2018_09_25,by al0ne; )`,

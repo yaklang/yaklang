@@ -2,13 +2,13 @@ package yakcmds
 
 import (
 	"fmt"
+	surirule "github.com/yaklang/shark/suricata/rule"
 	"github.com/yaklang/urfavecli"
 	"github.com/yaklang/yaklang/common/ai/aispec"
 	"github.com/yaklang/yaklang/common/chaosmaker"
 	"github.com/yaklang/yaklang/common/chaosmaker/rule"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/pcapx"
-	surirule "github.com/yaklang/yaklang/common/suricata/rule"
 	"github.com/yaklang/yaklang/common/utils"
 	"os"
 	"strings"

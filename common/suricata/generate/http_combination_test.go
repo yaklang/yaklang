@@ -2,7 +2,7 @@ package generate
 
 import (
 	"github.com/stretchr/testify/assert"
-	"github.com/yaklang/yaklang/common/suricata/data/modifier"
+	"github.com/yaklang/shark/suricata/data/modifier"
 	"testing"
 )
 
