@@ -19,7 +19,8 @@ func annotateSymbols(a *core.Artifact, ir *core.LowIR) {
 	hasRelocs := len(a.Image.Relocations) > 0
 	hasIAT := len(a.Image.IATSlots) > 0
 	hasOPD := a.Hints != nil && len(a.Hints.OpdDescriptors) > 0
-	if !hasSymbols && !hasRelocs && !hasIAT && !hasOPD {
+	hasPLT := a.Hints != nil && len(a.Hints.PLTTargets) > 0
+	if !hasSymbols && !hasRelocs && !hasIAT && !hasOPD && !hasPLT {
 		return
 	}
 	var definitions map[core.ValueID]*core.Instruction
@@ -46,7 +47,7 @@ func annotateSymbols(a *core.Artifact, ir *core.LowIR) {
 						continue
 					}
 				}
-				if !hasSymbols && !hasIAT && !hasOPD {
+				if !hasSymbols && !hasIAT && !hasOPD && !hasPLT {
 					continue
 				}
 				callee := instruction.Operands[0]
@@ -83,7 +84,7 @@ func annotateSymbols(a *core.Artifact, ir *core.LowIR) {
 							continue
 						}
 					}
-					if !hasSymbols && !hasIAT {
+					if !hasSymbols && !hasIAT && !hasPLT {
 						continue
 					}
 					if name := functionSymbol(a, targetAddr); name != "" {
@@ -235,6 +236,13 @@ func functionSymbol(a *core.Artifact, address uint64) string {
 		}
 		if name := iatThunkSymbol(a, address); name != "" {
 			return name
+		}
+	}
+	if a != nil && a.Hints != nil && len(a.Hints.PLTTargets) > 0 {
+		for _, entry := range a.Hints.PLTTargets {
+			if entry.Address == address && entry.Name != "" {
+				return entry.Name
+			}
 		}
 	}
 	return ""

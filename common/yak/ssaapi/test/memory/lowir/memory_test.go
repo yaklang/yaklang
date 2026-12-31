@@ -320,3 +320,90 @@ block b1 @ 0x4500
 		require.Zero(t, leakRes.GetValues("hit").Len(), "-O0 freed heap pointer must not false-positive as memLeak")
 	})
 }
+
+func TestLowIRCppOperatorDelete(t *testing.T) {
+	t.Run("normal-heap-new-delete stays clean", func(t *testing.T) {
+		require.Zero(t, lowirHits(t, "normal-heap-new-delete.lowir", lowirLeakRule), "new+delete must not leak")
+		require.Zero(t, lowirHits(t, "normal-heap-new-delete.lowir", lowirUAFRule), "new+delete must not hit uaf")
+		require.Zero(t, lowirHits(t, "normal-heap-new-delete.lowir", lowirDoubleFreeRule), "new+delete must not hit doubleFree")
+	})
+
+	t.Run("itanium double delete and UAF", func(t *testing.T) {
+		p := loadLowIRText(t, `
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function cpp_double_delete @ 0x4600
+block b1 @ 0x4600
+  0x4600  v1:ptr64 = call @_Znwm, 0x10 [call, may_trap]
+  0x4601  call @_ZdlPv, v1 [call, may_trap]
+  0x4602  call @_ZdlPv, v1 [call, may_trap]
+  0x4603  return
+`)
+		dfRes, err := p.SyntaxFlowWithError(lowirDoubleFreeRule)
+		require.NoError(t, err)
+		require.Positive(t, dfRes.GetValues("hit").Len(), "double _ZdlPv must trigger doubleFree")
+
+		uafRes, err := p.SyntaxFlowWithError(lowirUAFRule)
+		require.NoError(t, err)
+		require.Positive(t, uafRes.GetValues("hit").Len(), "double _ZdlPv must trigger uaf")
+
+		leakRes, err := p.SyntaxFlowWithError(lowirLeakRule)
+		require.NoError(t, err)
+		require.Zero(t, leakRes.GetValues("hit").Len(), "deleted _Znwm allocation must not leak")
+
+		uafReadProg := loadLowIRText(t, `
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function cpp_uaf_read @ 0x4620
+block b1 @ 0x4620
+  0x4620  v1:ptr64 = call @_Znam, 0x10 [call, may_trap]
+  0x4621  call @_ZdaPv, v1 [call, may_trap]
+  0x4622  v2:i32 = load v1 [read_memory]
+  0x4623  return v2
+`)
+		uafReadRes, err := uafReadProg.SyntaxFlowWithError(lowirUAFRule)
+		require.NoError(t, err)
+		require.Positive(t, uafReadRes.GetValues("hit").Len(), "load after _ZdaPv must trigger uaf")
+	})
+
+	t.Run("sized delete of two distinct objects with same size does not false doubleFree", func(t *testing.T) {
+		p := loadLowIRText(t, `
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function cpp_sized_delete_two @ 0x4640
+block b1 @ 0x4640
+  0x4640  v1:ptr64 = call @_Znwm, 0x8 [call, may_trap]
+  0x4641  v2:ptr64 = call @_Znwm, 0x8 [call, may_trap]
+  0x4642  call @_ZdlPvm, v1, 0x8 [call, may_trap]
+  0x4643  call @_ZdlPvm, v2, 0x8 [call, may_trap]
+  0x4644  return
+`)
+		dfRes, err := p.SyntaxFlowWithError(lowirDoubleFreeRule)
+		require.NoError(t, err)
+		require.Zero(t, dfRes.GetValues("hit").Len(), "sized delete of distinct pointers with same size must not hit doubleFree")
+
+		leakRes, err := p.SyntaxFlowWithError(lowirLeakRule)
+		require.NoError(t, err)
+		require.Zero(t, leakRes.GetValues("hit").Len(), "both sized-deleted pointers must not leak")
+	})
+
+	t.Run("msvc operator delete double free", func(t *testing.T) {
+		p := loadLowIRText(t, `
+target: windows/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rcx,rdx,r8,r9 return=rax
+function msvc_double_delete @ 0x4660
+block b1 @ 0x4660
+  0x4660  v1:ptr64 = call @??2@YAPEAX_K@Z, 0x10 [call, may_trap]
+  0x4661  call @??3@YAXPEAX@Z, v1 [call, may_trap]
+  0x4662  call @??3@YAXPEAX@Z, v1 [call, may_trap]
+  0x4663  return
+`)
+		dfRes, err := p.SyntaxFlowWithError(lowirDoubleFreeRule)
+		require.NoError(t, err)
+		require.Positive(t, dfRes.GetValues("hit").Len(), "MSVC double delete must trigger doubleFree")
+	})
+}

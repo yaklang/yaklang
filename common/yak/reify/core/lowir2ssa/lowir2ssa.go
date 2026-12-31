@@ -3458,6 +3458,26 @@ func knownCalleeMinArgs(name string) int {
 	case "fread", "fwrite", "qsort", "setvbuf", "vsnprintf", "vsnwprintf":
 		return 4
 	}
+	switch canonicalAllocatorName(name) {
+	case "znwm", "znwj", "znam", "znaj", "zdlpv", "zdapv":
+		return 1
+	case "zdlpvm", "zdapvm", "zdlpvj", "zdapvj", "zdlpvy", "zdapvy",
+		"zdlpvrkst9nothrow_t", "zdapvrkst9nothrow_t",
+		"zdlpvst11align_val_t", "zdapvst11align_val_t":
+		return 2
+	case "zdlpvmst11align_val_t", "zdapvmst11align_val_t",
+		"zdlpvjst11align_val_t", "zdapvjst11align_val_t",
+		"zdlpvyst11align_val_t", "zdapvyst11align_val_t":
+		return 3
+	}
+	msvc := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(name), "__imp_"), "imp.")
+	switch msvc {
+	case "??2@YAPEAX_K@Z", "??_U@YAPEAX_K@Z", "??2@YAPAXI@Z", "??_U@YAPAXI@Z",
+		"??3@YAXPEAX@Z", "??_V@YAXPEAX@Z", "??3@YAXPAX@Z", "??_V@YAXPAX@Z":
+		return 1
+	case "??3@YAXPEAX_K@Z", "??_V@YAXPEAX_K@Z", "??3@YAXPAXI@Z", "??_V@YAXPAXI@Z":
+		return 2
+	}
 	if def, ok := lookupExternalDef(name); ok && len(def.Params) > 0 {
 		return len(def.Params)
 	}
@@ -4832,12 +4852,58 @@ func canonicalAllocatorName(raw string) string {
 	return name
 }
 
+func isCppNewName(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	msvc := strings.TrimPrefix(strings.TrimPrefix(trimmed, "__imp_"), "imp.")
+	if strings.HasPrefix(msvc, "??2@YA") || strings.HasPrefix(msvc, "??_U@YA") {
+		return true
+	}
+	lower := strings.ToLower(trimmed)
+	if lower == "operator new" || lower == "operator new[]" ||
+		strings.HasPrefix(lower, "operator new(") || strings.HasPrefix(lower, "operator new[](") {
+		return true
+	}
+	switch canonicalAllocatorName(lower) {
+	case "znwm", "znwj", "znam", "znaj":
+		return true
+	}
+	return false
+}
+
+func isCppDeleteName(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	msvc := strings.TrimPrefix(strings.TrimPrefix(trimmed, "__imp_"), "imp.")
+	if strings.HasPrefix(msvc, "??3@YAX") || strings.HasPrefix(msvc, "??_V@YAX") {
+		return true
+	}
+	lower := strings.ToLower(trimmed)
+	if lower == "operator delete" || lower == "operator delete[]" ||
+		strings.HasPrefix(lower, "operator delete(") || strings.HasPrefix(lower, "operator delete[](") {
+		return true
+	}
+	switch canonicalAllocatorName(lower) {
+	case "zdlpv", "zdapv",
+		"zdlpvm", "zdapvm", "zdlpvj", "zdapvj", "zdlpvy", "zdapvy",
+		"zdlpvrkst9nothrow_t", "zdapvrkst9nothrow_t",
+		"zdlpvst11align_val_t", "zdapvst11align_val_t",
+		"zdlpvmst11align_val_t", "zdapvmst11align_val_t",
+		"zdlpvjst11align_val_t", "zdapvjst11align_val_t",
+		"zdlpvyst11align_val_t", "zdapvyst11align_val_t",
+		"zdlpvst11align_val_trkst9nothrow_t", "zdapvst11align_val_trkst9nothrow_t":
+		return true
+	}
+	return false
+}
+
 func isHeapAllocatorName(raw string) bool {
-	rawName := strings.ToLower(strings.TrimSpace(raw))
-	base := canonicalAllocatorName(rawName)
-	return base == "malloc" || base == "calloc" || base == "realloc" ||
-		rawName == "operator new" || rawName == "operator new[]" ||
-		base == "znwm" || base == "znwj" || base == "znam" || base == "znaj"
+	base := canonicalAllocatorName(raw)
+	return base == "malloc" || base == "calloc" || base == "realloc" || isCppNewName(raw)
 }
 
 func (c *converter) markCallMemory(target, call ssa.Value, args []ssa.Value) {
@@ -4845,14 +4911,13 @@ func (c *converter) markCallMemory(target, call ssa.Value, args []ssa.Value) {
 	if prog == nil || call == nil {
 		return
 	}
-	rawName := ""
+	origName := ""
 	if target != nil {
-		rawName = strings.ToLower(target.GetName())
+		origName = target.GetName()
 	}
-	base := canonicalAllocatorName(rawName)
+	base := canonicalAllocatorName(origName)
 	switch {
-	case base == "malloc" || rawName == "operator new" || rawName == "operator new[]" ||
-		base == "znwm" || base == "znwj" || base == "znam" || base == "znaj":
+	case base == "malloc" || isCppNewName(origName):
 		var sizeExpr ssa.Value
 		if len(args) > 0 {
 			sizeExpr = args[0]
@@ -4880,6 +4945,12 @@ func (c *converter) markCallMemory(target, call ssa.Value, args []ssa.Value) {
 	case base == "free":
 		if len(args) > 0 {
 			ssa.MarkFree(call, args...)
+		}
+	case isCppDeleteName(origName):
+		// For operator delete / sized delete / aligned delete, arg 0 is always
+		// the freed pointer; trailing size/alignment arguments must not be marked.
+		if len(args) > 0 {
+			ssa.MarkFree(call, args[0])
 		}
 	}
 }

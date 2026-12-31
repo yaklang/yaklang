@@ -125,10 +125,48 @@ func callMethodName(c *ssa.Call) string {
 	}
 	// Extern often named like "free" or "Function-free"
 	name = strings.TrimPrefix(name, "Function-")
+	name = strings.TrimSuffix(name, ".plt")
 	if i := strings.LastIndex(name, "."); i >= 0 {
 		name = name[i+1:]
 	}
 	return name
+}
+
+func isFreeFuncName(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	msvc := strings.TrimPrefix(strings.TrimPrefix(trimmed, "__imp_"), "imp.")
+	if strings.HasPrefix(msvc, "??3@YAX") || strings.HasPrefix(msvc, "??_V@YAX") {
+		return true
+	}
+	lower := strings.ToLower(trimmed)
+	if lower == "operator delete" || lower == "operator delete[]" ||
+		strings.HasPrefix(lower, "operator delete(") || strings.HasPrefix(lower, "operator delete[](") {
+		return true
+	}
+	base := lower
+	if at := strings.IndexByte(base, '@'); at >= 0 {
+		base = base[:at]
+	}
+	base = strings.TrimSuffix(base, ".plt")
+	base = strings.TrimPrefix(base, "__imp_")
+	base = strings.TrimPrefix(base, "imp.")
+	base = strings.TrimLeft(base, "_")
+	switch base {
+	case "free",
+		"zdlpv", "zdapv",
+		"zdlpvm", "zdapvm", "zdlpvj", "zdapvj", "zdlpvy", "zdapvy",
+		"zdlpvrkst9nothrow_t", "zdapvrkst9nothrow_t",
+		"zdlpvst11align_val_t", "zdapvst11align_val_t",
+		"zdlpvmst11align_val_t", "zdapvmst11align_val_t",
+		"zdlpvjst11align_val_t", "zdapvjst11align_val_t",
+		"zdlpvyst11align_val_t", "zdapvyst11align_val_t",
+		"zdlpvst11align_val_trkst9nothrow_t", "zdapvst11align_val_trkst9nothrow_t":
+		return true
+	}
+	return false
 }
 
 func isFreeCall(c *ssa.Call, reg *registry) bool {
@@ -138,8 +176,7 @@ func isFreeCall(c *ssa.Call, reg *registry) bool {
 	if reg != nil && len(reg.killArgs(c.GetId())) > 0 {
 		return true
 	}
-	n := strings.ToLower(callMethodName(c))
-	return n == "free"
+	return isFreeFuncName(callMethodName(c))
 }
 
 func equalState(a, b *pathState) bool {
@@ -774,17 +811,14 @@ func handleCall(call *ssa.Call, st *pathState, allocs map[int64]struct{}, reg *r
 	var findings []*Finding
 	isFree := isFreeCall(call, reg)
 
-	argIDs := append([]int64(nil), call.Args...)
-	seenArgID := map[int64]struct{}{}
-	for _, id := range argIDs {
-		seenArgID[id] = struct{}{}
-	}
+	var killIDs []int64
+	seenKillID := map[int64]struct{}{}
 	if reg != nil {
 		for _, id := range reg.killArgs(call.GetId()) {
 			if id <= 0 {
 				continue
 			}
-			if _, ok := seenArgID[id]; ok {
+			if _, ok := seenKillID[id]; ok {
 				continue
 			}
 			// Ignore kill-registry ids that do not resolve to a value; they
@@ -792,9 +826,16 @@ func handleCall(call *ssa.Call, st *pathState, allocs map[int64]struct{}, reg *r
 			if av, ok := call.GetValueById(id); !ok || av == nil {
 				continue
 			}
-			argIDs = append(argIDs, id)
-			seenArgID[id] = struct{}{}
+			killIDs = append(killIDs, id)
+			seenKillID[id] = struct{}{}
 		}
+	}
+	if len(killIDs) == 0 && len(call.Args) > 0 {
+		// Fallback when a free/delete call was recognized by name without an
+		// explicit MemOpFree fact: only argument 0 is the freed pointer so
+		// trailing size/alignment constants (e.g. _ZdlPvm(ptr, 8)) are never
+		// treated as freed objects.
+		killIDs = []int64{call.Args[0]}
 	}
 
 	applyKill := func(aids []int64) {
@@ -834,7 +875,7 @@ func handleCall(call *ssa.Call, st *pathState, allocs map[int64]struct{}, reg *r
 	}
 
 	if isFree {
-		applyKill(argIDs)
+		applyKill(killIDs)
 		return findings
 	}
 

@@ -521,8 +521,14 @@ func isTrustedBoundaryStart(artifact *core.Artifact, boundaries []core.FunctionB
 	if artifact == nil {
 		return false
 	}
+	if isPLTTarget(artifact, address) {
+		return true
+	}
 	if artifact.Image != nil {
-		if entry, ok := artifact.Image.SymbolAt(address); ok && entry.Kind == sym.SymbolFunction && !entry.Imported {
+		if entry, ok := artifact.Image.SymbolAt(address); ok && entry.Kind == sym.SymbolFunction && entry.Address != 0 {
+			return true
+		}
+		if sec, ok := artifact.Image.SectionAt(address); ok && isStubSectionName(sec.Name) {
 			return true
 		}
 	}

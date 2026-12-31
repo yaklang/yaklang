@@ -62,6 +62,34 @@ func isKnownNoReturnName(name string) bool {
 	return false
 }
 
+func isStubSectionName(secName string) bool {
+	lower := strings.ToLower(secName)
+	if strings.HasPrefix(lower, ".plt") || lower == ".iplt" || strings.HasSuffix(lower, ".stubs") {
+		return true
+	}
+	base := lower
+	if comma := strings.LastIndexByte(lower, ','); comma >= 0 {
+		base = lower[comma+1:]
+	}
+	return base == "__stubs" ||
+		base == "__auth_stubs" ||
+		base == "__objc_stubs" ||
+		strings.HasPrefix(base, "__symbol_stub") ||
+		strings.HasPrefix(base, "__picsymbolstub")
+}
+
+func isPLTTarget(artifact *core.Artifact, address uint64) bool {
+	if artifact == nil || artifact.Hints == nil || len(artifact.Hints.PLTTargets) == 0 {
+		return false
+	}
+	for _, entry := range artifact.Hints.PLTTargets {
+		if entry.Address == address {
+			return true
+		}
+	}
+	return false
+}
+
 // mergeColdFragments resolves cross-section or split cold branches (such as GCC
 // `-freorder-blocks-and-partition` `.text.unlikely` / `foo.cold` fragments) by
 // decoding the cold target blocks and merging them directly into the parent
@@ -163,12 +191,15 @@ func mergeColdFragments(
 		if _, err := artifact.ExecutableRegionAt(target, 1); err != nil {
 			return false
 		}
-		// Never inline PLT thunks or external stubs as cold fragments.
+		// Never inline PLT thunks or external stubs (ELF .plt*, Mach-O __stubs/__auth_stubs) as cold fragments.
+		if isPLTTarget(artifact, target) {
+			return false
+		}
 		targetSecName := ""
 		if artifact.Image != nil {
 			if sec, ok := artifact.Image.SectionAt(target); ok {
 				targetSecName = strings.ToLower(sec.Name)
-				if strings.HasPrefix(targetSecName, ".plt") {
+				if isStubSectionName(targetSecName) {
 					return false
 				}
 			}
