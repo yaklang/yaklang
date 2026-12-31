@@ -55,8 +55,8 @@ func (p *Project) Sections(ctx context.Context) ([]Section, error) {
 			writable   int
 			executable int
 		)
-		if err := rows.Scan(&section.ID, &section.Name, &section.FileOffset, &section.FileSize, &section.VirtualAddress,
-			&section.MemorySize, &section.Flags, &writable, &executable); err != nil {
+		if err := rows.Scan(&section.ID, &section.Name, (*sqliteUint64)(&section.FileOffset), (*sqliteUint64)(&section.FileSize), (*sqliteUint64)(&section.VirtualAddress),
+			(*sqliteUint64)(&section.MemorySize), (*sqliteUint64)(&section.Flags), &writable, &executable); err != nil {
 			return nil, fmt.Errorf("reify project: scan section: %w", err)
 		}
 		section.Writable = writable != 0
@@ -74,7 +74,7 @@ func scanSymbol(scanner interface{ Scan(...any) error }) (Symbol, error) {
 		symbol   Symbol
 		imported int
 	)
-	err := scanner.Scan(&symbol.ID, &symbol.Name, &symbol.Mangled, &symbol.Address, &symbol.Size, &symbol.Kind,
+	err := scanner.Scan(&symbol.ID, &symbol.Name, &symbol.Mangled, (*sqliteUint64)(&symbol.Address), (*sqliteUint64)(&symbol.Size), &symbol.Kind,
 		&imported, &symbol.Library, &symbol.Source, &symbol.Convention, &symbol.Identity)
 	symbol.Imported = imported != 0
 	return symbol, err
@@ -112,11 +112,11 @@ func (p *Project) Symbols(ctx context.Context, query SymbolQuery) (*Page[Symbol]
 	}
 	if query.MinAddress > 0 {
 		conditions = append(conditions, "address >= ?")
-		args = append(args, query.MinAddress)
+		args = append(args, int64(query.MinAddress))
 	}
 	if query.MaxAddress > 0 {
 		conditions = append(conditions, "address <= ?")
-		args = append(args, query.MaxAddress)
+		args = append(args, int64(query.MaxAddress))
 	}
 	args = append(args, limit+1)
 	statement := `SELECT ` + symbolColumns + ` FROM symbols WHERE ` + strings.Join(conditions, " AND ") + ` ORDER BY id LIMIT ?`
@@ -167,11 +167,11 @@ func (p *Project) Functions(ctx context.Context, query FunctionQuery) (*Page[Fun
 	}
 	if query.MinAddress > 0 {
 		conditions = append(conditions, "f.address >= ?")
-		args = append(args, query.MinAddress)
+		args = append(args, int64(query.MinAddress))
 	}
 	if query.MaxAddress > 0 {
 		conditions = append(conditions, "f.address <= ?")
-		args = append(args, query.MaxAddress)
+		args = append(args, int64(query.MaxAddress))
 	}
 	args = append(args, limit+1)
 	statement := `SELECT f.id, f.name, f.mangled, f.address, f.size, f.boundary, f.symbol_source, f.selected_by,
@@ -190,7 +190,7 @@ func (p *Project) Functions(ctx context.Context, query FunctionQuery) (*Page[Fun
 			function                    Function
 			hasASM, hasLowIR, hasSource int
 		)
-		if err := rows.Scan(&function.ID, &function.Name, &function.Mangled, &function.Address, &function.Size,
+		if err := rows.Scan(&function.ID, &function.Name, &function.Mangled, (*sqliteUint64)(&function.Address), (*sqliteUint64)(&function.Size),
 			&function.Boundary, &function.SymbolSource, &function.SelectedBy, &hasASM, &hasLowIR, &hasSource); err != nil {
 			return nil, fmt.Errorf("reify project: scan function: %w", err)
 		}
@@ -228,7 +228,7 @@ func (p *Project) Relocations(ctx context.Context, limit int, cursor string) (*P
 	items := make([]Relocation, 0, normalized)
 	for rows.Next() {
 		var relocation Relocation
-		if err := rows.Scan(&relocation.ID, &relocation.Address, &relocation.Value, &relocation.Symbol); err != nil {
+		if err := rows.Scan(&relocation.ID, (*sqliteUint64)(&relocation.Address), (*sqliteUint64)(&relocation.Value), &relocation.Symbol); err != nil {
 			return nil, fmt.Errorf("reify project: scan relocation: %w", err)
 		}
 		items = append(items, relocation)
@@ -254,7 +254,7 @@ func (p *Project) ResolveSymbol(ctx context.Context, ref string) (*Symbol, error
 	}
 	if isAddress {
 		row := p.read.QueryRowContext(ctx, `SELECT `+symbolColumns+` FROM symbols
-			WHERE binary_id = ? AND address = ? ORDER BY imported ASC, id ASC LIMIT 1`, p.binary.ID, address)
+			WHERE binary_id = ? AND address = ? ORDER BY imported ASC, id ASC LIMIT 1`, p.binary.ID, int64(address))
 		symbol, err := scanSymbol(row)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, fmt.Errorf("reify project: symbol at 0x%x not found in %s", address, p.binary.Filename)
@@ -325,7 +325,7 @@ func (p *Project) functionByName(ctx context.Context, name string) (*Function, e
 	var found []Function
 	for rows.Next() {
 		var function Function
-		if err := rows.Scan(&function.ID, &function.Name, &function.Mangled, &function.Address, &function.Size,
+		if err := rows.Scan(&function.ID, &function.Name, &function.Mangled, (*sqliteUint64)(&function.Address), (*sqliteUint64)(&function.Size),
 			&function.Boundary, &function.SymbolSource, &function.SelectedBy); err != nil {
 			return nil, fmt.Errorf("reify project: scan function: %w", err)
 		}
@@ -344,7 +344,7 @@ func (p *Project) functionByID(ctx context.Context, id int64) (*Function, error)
 	row := p.read.QueryRowContext(ctx, `SELECT id, name, mangled, address, size, boundary, symbol_source, selected_by
 		FROM functions WHERE id = ? AND binary_id = ?`, id, p.binary.ID)
 	var function Function
-	err := row.Scan(&function.ID, &function.Name, &function.Mangled, &function.Address, &function.Size,
+	err := row.Scan(&function.ID, &function.Name, &function.Mangled, (*sqliteUint64)(&function.Address), (*sqliteUint64)(&function.Size),
 		&function.Boundary, &function.SymbolSource, &function.SelectedBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: function id %d in %s", ErrNoFunction, id, p.binary.Filename)
@@ -364,14 +364,14 @@ func (p *Project) functionAt(ctx context.Context, address uint64) (*Function, er
 	// overlapping regions without sorting the whole table.
 	rows, err := p.read.QueryContext(ctx, `SELECT id, name, mangled, address, size, boundary, symbol_source, selected_by
 		FROM functions WHERE binary_id = ? AND address <= ? ORDER BY address DESC, id DESC LIMIT 8`,
-		p.binary.ID, address)
+		p.binary.ID, int64(address))
 	if err != nil {
 		return nil, fmt.Errorf("reify project: resolve function: %w", err)
 	}
 	var candidates []Function
 	for rows.Next() {
 		var function Function
-		if err := rows.Scan(&function.ID, &function.Name, &function.Mangled, &function.Address, &function.Size,
+		if err := rows.Scan(&function.ID, &function.Name, &function.Mangled, (*sqliteUint64)(&function.Address), (*sqliteUint64)(&function.Size),
 			&function.Boundary, &function.SymbolSource, &function.SelectedBy); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("reify project: resolve function: %w", err)
@@ -397,8 +397,8 @@ func (p *Project) functionAt(ctx context.Context, address uint64) (*Function, er
 	var function Function
 	err = p.read.QueryRowContext(ctx, `SELECT id, name, mangled, address, size, boundary, symbol_source, selected_by
 		FROM functions WHERE binary_id = ? AND address <= ? AND address + size > ?
-		ORDER BY address DESC, id DESC LIMIT 1`, p.binary.ID, address, address).
-		Scan(&function.ID, &function.Name, &function.Mangled, &function.Address, &function.Size,
+		ORDER BY address DESC, id DESC LIMIT 1`, p.binary.ID, int64(address), int64(address)).
+		Scan(&function.ID, &function.Name, &function.Mangled, (*sqliteUint64)(&function.Address), (*sqliteUint64)(&function.Size),
 			&function.Boundary, &function.SymbolSource, &function.SelectedBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: no function contains 0x%x in %s", ErrNoFunction, address, p.binary.Filename)
@@ -491,14 +491,14 @@ func (p *Project) AddressMap(ctx context.Context, address uint64) (*AddressMappi
 func (p *Project) sectionAt(ctx context.Context, address uint64) (*Section, error) {
 	row := p.read.QueryRowContext(ctx, `SELECT id, name, file_offset, file_size, virtual_address, memory_size, flags, writable, executable
 		FROM sections WHERE binary_id = ? AND virtual_address <= ? AND virtual_address + memory_size > ?
-		ORDER BY virtual_address DESC LIMIT 1`, p.binary.ID, address, address)
+		ORDER BY virtual_address DESC LIMIT 1`, p.binary.ID, int64(address), int64(address))
 	var (
 		section    Section
 		writable   int
 		executable int
 	)
-	err := row.Scan(&section.ID, &section.Name, &section.FileOffset, &section.FileSize, &section.VirtualAddress,
-		&section.MemorySize, &section.Flags, &writable, &executable)
+	err := row.Scan(&section.ID, &section.Name, (*sqliteUint64)(&section.FileOffset), (*sqliteUint64)(&section.FileSize), (*sqliteUint64)(&section.VirtualAddress),
+		(*sqliteUint64)(&section.MemorySize), (*sqliteUint64)(&section.Flags), &writable, &executable)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

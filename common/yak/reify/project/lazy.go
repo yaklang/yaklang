@@ -251,7 +251,7 @@ func resolveSymbolAddresses(ctx context.Context, tx *sql.Tx, binaryID int64, tar
 			for rows.Next() {
 				var name string
 				var address uint64
-				if err := rows.Scan(&name, &address); err != nil {
+				if err := rows.Scan(&name, (*sqliteUint64)(&address)); err != nil {
 					rows.Close()
 					return nil, fmt.Errorf("reify project: scan call target: %w", err)
 				}

@@ -565,7 +565,7 @@ func readBinary(ctx context.Context, db *sql.DB, digest string) (BinaryInfo, err
 		section_count, symbol_count, function_count, relocation_count
 		FROM binaries WHERE sha256 = ?`, digest).
 		Scan(&info.ID, &info.SHA256, &info.Filename, &info.SourcePath, &info.SourceSize, &info.SourceMTimeNS, &info.SourceSample,
-			&info.Format, &info.Kind, &info.Architecture, &info.OS, &info.Bits, &info.ByteOrder, &info.ObjectType, &info.ImageBase,
+			&info.Format, &info.Kind, &info.Architecture, &info.OS, &info.Bits, &info.ByteOrder, &info.ObjectType, (*sqliteUint64)(&info.ImageBase),
 			&entry, &importedAt, &info.ImportMillis, &info.SectionCount, &info.SymbolCount, &info.FunctionCount, &info.RelocationCount)
 	if err != nil && strings.Contains(err.Error(), "no such column") {
 		// Store.List opens old v1/v2 projects read-only. Keep the listing
@@ -576,7 +576,7 @@ func readBinary(ctx context.Context, db *sql.DB, digest string) (BinaryInfo, err
 			FROM binaries WHERE sha256 = ?`, digest).
 			Scan(&info.ID, &info.SHA256, &info.Filename, &info.SourcePath, &info.SourceSize,
 				&info.Format, &info.Kind, &info.Architecture, &info.OS, &info.Bits, &info.ByteOrder, &info.ObjectType,
-				&info.ImageBase, &entry, &importedAt, &info.ImportMillis, &info.SectionCount, &info.SymbolCount,
+				(*sqliteUint64)(&info.ImageBase), &entry, &importedAt, &info.ImportMillis, &info.SectionCount, &info.SymbolCount,
 				&info.FunctionCount, &info.RelocationCount)
 	}
 	if err != nil {

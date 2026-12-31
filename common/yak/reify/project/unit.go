@@ -280,7 +280,7 @@ func (p *Project) Units(ctx context.Context, query UnitQuery) (*UnitPage, error)
 	functions := make([]Function, 0, limit+1)
 	for rows.Next() {
 		var function Function
-		if err := rows.Scan(&function.ID, &function.Name, &function.Mangled, &function.Address, &function.Size,
+		if err := rows.Scan(&function.ID, &function.Name, &function.Mangled, (*sqliteUint64)(&function.Address), (*sqliteUint64)(&function.Size),
 			&function.Boundary, &function.SymbolSource, &function.SelectedBy); err != nil {
 			return nil, fmt.Errorf("reify project: scan unit: %w", err)
 		}

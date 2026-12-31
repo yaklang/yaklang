@@ -3,6 +3,7 @@ package project
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -107,13 +108,13 @@ func extractMetadata(ctx context.Context, path string) (*metadata, error) {
 		meta.symbols = append(meta.symbols, row)
 	}
 
-	meta.functions = buildFunctions(image, entry)
+	meta.functions = buildFunctions(image, artifact.Target.Architecture, entry)
 	// Symbols are not the only boundary source. A stripped ELF keeps its
 	// .eh_frame FDEs, and a PE keeps .pdata; Discover reads both. Merge them
 	// so `project analyze --func 0x...` can reach a function that has no
 	// dynamic symbol.
 	if boundaries, _, discoverErr := asm2lowir.DiscoverContext(ctx, artifact, asm2lowir.WithAll()); discoverErr == nil {
-		meta.functions = mergeBoundaryFunctions(meta.functions, boundaries, image)
+		meta.functions = mergeBoundaryFunctions(meta.functions, boundaries, image, artifact.Target.Architecture)
 	} else if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -148,16 +149,27 @@ type candidate struct {
 	score int
 }
 
+// normalizeFunctionAddress clears the ARM Thumb interworking bit (bit 0) so
+// Thumb symbol entries (which keep st_value bit 0 set in ELF) align with the
+// even instruction addresses returned by boundary discovery.
+func normalizeFunctionAddress(arch core.Architecture, address uint64) uint64 {
+	if arch == core.ArchARM {
+		return address &^ 1
+	}
+	return address
+}
+
 // buildFunctions turns symbol-table entries into function boundaries. It only
 // reads existing metadata: sizes come from the symbol, the next boundary, or
 // the containing section, and are clamped to file-backed bytes.
-func buildFunctions(image *core.Image, entry uint64) []Function {
+func buildFunctions(image *core.Image, arch core.Architecture, entry uint64) []Function {
 	byAddress := make(map[uint64]candidate)
 	for _, sym := range image.Symbols {
 		if sym.Kind != symbol.SymbolFunction || sym.Imported {
 			continue
 		}
-		if sym.Address == 0 && image.Base != 0 {
+		address := normalizeFunctionAddress(arch, sym.Address)
+		if address == 0 && image.Base != 0 {
 			// A zero address in a linked image is "no address", not a
 			// function at the image base.
 			continue
@@ -172,9 +184,9 @@ func buildFunctions(image *core.Image, entry uint64) []Function {
 		if sym.Mangled != "" {
 			score += 1
 		}
-		current, exists := byAddress[sym.Address]
+		current, exists := byAddress[address]
 		if !exists || score > current.score {
-			byAddress[sym.Address] = candidate{Symbol: sym, score: score}
+			byAddress[address] = candidate{Symbol: sym, score: score}
 		}
 	}
 
@@ -215,13 +227,14 @@ func buildFunctions(image *core.Image, entry uint64) []Function {
 		})
 	}
 
-	if entry != 0 {
-		if _, exists := byAddress[entry]; !exists {
-			size := clampToSection(image, entry, 0)
+	normalizedEntry := normalizeFunctionAddress(arch, entry)
+	if normalizedEntry != 0 {
+		if _, exists := byAddress[normalizedEntry]; !exists {
+			size := clampToSection(image, normalizedEntry, 0)
 			if size >= MinFunctionBytes {
 				functions = append(functions, Function{
 					Name:       "entry",
-					Address:    entry,
+					Address:    normalizedEntry,
 					Size:       size,
 					Boundary:   "entry",
 					SelectedBy: "entry",
@@ -236,34 +249,35 @@ func buildFunctions(image *core.Image, entry uint64) []Function {
 // mergeBoundaryFunctions adds metadata-discovered boundaries that the symbol
 // table did not provide. Symbol rows keep their names and win on an address
 // collision; a boundary row carries the decoder source in Boundary.
-func mergeBoundaryFunctions(functions []Function, boundaries []core.FunctionBoundary, image *core.Image) []Function {
+func mergeBoundaryFunctions(functions []Function, boundaries []core.FunctionBoundary, image *core.Image, arch core.Architecture) []Function {
 	seen := make(map[uint64]struct{}, len(functions))
 	for _, function := range functions {
 		seen[function.Address] = struct{}{}
 	}
 	for _, boundary := range boundaries {
-		if boundary.Address == 0 {
+		address := normalizeFunctionAddress(arch, boundary.Address)
+		if address == 0 {
 			continue
 		}
-		if _, exists := seen[boundary.Address]; exists {
+		if _, exists := seen[address]; exists {
 			continue
 		}
-		size := clampToSection(image, boundary.Address, boundary.Size)
+		size := clampToSection(image, address, boundary.Size)
 		if size < MinFunctionBytes {
 			continue
 		}
 		name := boundary.Name
 		if name == "" {
-			name = fmt.Sprintf("sub_0x%x", boundary.Address)
+			name = fmt.Sprintf("sub_0x%x", address)
 		}
 		functions = append(functions, Function{
 			Name:       name,
-			Address:    boundary.Address,
+			Address:    address,
 			Size:       size,
 			Boundary:   string(boundary.Source),
 			SelectedBy: "boundary",
 		})
-		seen[boundary.Address] = struct{}{}
+		seen[address] = struct{}{}
 	}
 	sortFunctions(functions)
 	return functions
@@ -329,7 +343,7 @@ func writeBaseMetadata(ctx context.Context, db *sql.DB, meta *metadata, path str
 	now := nowMillis()
 	var entry any
 	if meta.binary.HasEntry {
-		entry = meta.binary.EntryAddress
+		entry = int64(meta.binary.EntryAddress)
 	}
 	mtimeNS, sample, err := sourceFingerprint(path, size)
 	if err != nil {
@@ -342,7 +356,7 @@ func writeBaseMetadata(ctx context.Context, db *sql.DB, meta *metadata, path str
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		meta.binary.SHA256, filepath.Base(path), path, size, mtimeNS, sample,
 		meta.binary.Format, meta.binary.Kind, meta.binary.Architecture,
-		meta.binary.OS, meta.binary.Bits, meta.binary.ByteOrder, meta.binary.ObjectType, meta.binary.ImageBase, entry, now, 0,
+		meta.binary.OS, meta.binary.Bits, meta.binary.ByteOrder, meta.binary.ObjectType, int64(meta.binary.ImageBase), entry, now, 0,
 		len(meta.sections), len(meta.symbols), len(meta.functions), len(meta.relocations))
 	if err != nil {
 		return fmt.Errorf("reify project: insert binary: %w", err)
@@ -360,8 +374,8 @@ func writeBaseMetadata(ctx context.Context, db *sql.DB, meta *metadata, path str
 	}
 	defer sectionStmt.Close()
 	for _, section := range meta.sections {
-		if _, err := sectionStmt.ExecContext(ctx, binaryID, section.Name, section.FileOffset, section.FileSize,
-			section.VirtualAddress, section.MemorySize, section.Flags, boolToInt(section.Writable), boolToInt(section.Executable)); err != nil {
+		if _, err := sectionStmt.ExecContext(ctx, binaryID, section.Name, int64(section.FileOffset), int64(section.FileSize),
+			int64(section.VirtualAddress), int64(section.MemorySize), int64(section.Flags), boolToInt(section.Writable), boolToInt(section.Executable)); err != nil {
 			return fmt.Errorf("reify project: insert section %s: %w", section.Name, err)
 		}
 	}
@@ -374,7 +388,7 @@ func writeBaseMetadata(ctx context.Context, db *sql.DB, meta *metadata, path str
 	}
 	defer symbolStmt.Close()
 	for _, entry := range meta.symbols {
-		if _, err := symbolStmt.ExecContext(ctx, binaryID, entry.Name, entry.Mangled, entry.Address, entry.Size,
+		if _, err := symbolStmt.ExecContext(ctx, binaryID, entry.Name, entry.Mangled, int64(entry.Address), int64(entry.Size),
 			entry.Kind, boolToInt(entry.Imported), entry.Library, entry.Source, entry.Convention, entry.Identity); err != nil {
 			return fmt.Errorf("reify project: insert symbol %s: %w", entry.Name, err)
 		}
@@ -388,7 +402,7 @@ func writeBaseMetadata(ctx context.Context, db *sql.DB, meta *metadata, path str
 	}
 	defer functionStmt.Close()
 	for _, function := range meta.functions {
-		if _, err := functionStmt.ExecContext(ctx, binaryID, function.Name, function.Mangled, function.Address, function.Size,
+		if _, err := functionStmt.ExecContext(ctx, binaryID, function.Name, function.Mangled, int64(function.Address), int64(function.Size),
 			function.Boundary, function.SymbolSource, function.SelectedBy); err != nil {
 			return fmt.Errorf("reify project: insert function %s: %w", function.Name, err)
 		}
@@ -400,7 +414,7 @@ func writeBaseMetadata(ctx context.Context, db *sql.DB, meta *metadata, path str
 	}
 	defer relocationStmt.Close()
 	for _, relocation := range meta.relocations {
-		if _, err := relocationStmt.ExecContext(ctx, binaryID, relocation.Address, relocation.Value, relocation.Symbol); err != nil {
+		if _, err := relocationStmt.ExecContext(ctx, binaryID, int64(relocation.Address), int64(relocation.Value), relocation.Symbol); err != nil {
 			return fmt.Errorf("reify project: insert relocation at 0x%x: %w", relocation.Address, err)
 		}
 	}
@@ -466,4 +480,31 @@ func boolToInt(value bool) int {
 		return 1
 	}
 	return 0
+}
+
+// sqliteUint64 bridges uint64 and SQLite's signed 64-bit INTEGER storage by
+// preserving bit patterns across int64 <-> uint64. Go's database/sql rejects
+// uint64 values with the high bit set on write (e.g. negative relocation
+// addends such as uint64(int64(-4)) or high kernel addresses) and rejects
+// scanning negative int64 values into *uint64 on read.
+type sqliteUint64 uint64
+
+func (u sqliteUint64) Value() (driver.Value, error) {
+	return int64(u), nil
+}
+
+func (u *sqliteUint64) Scan(src any) error {
+	switch value := src.(type) {
+	case nil:
+		*u = 0
+		return nil
+	case int64:
+		*u = sqliteUint64(value)
+		return nil
+	case uint64:
+		*u = sqliteUint64(value)
+		return nil
+	default:
+		return fmt.Errorf("reify project: cannot scan %T into uint64", src)
+	}
 }
