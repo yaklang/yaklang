@@ -220,15 +220,15 @@ func (y *builder) VisitQualifiedStaticTypeRef(raw phpparser.IQualifiedStaticType
 				return cls
 			}
 		}
-		// An unavailable absolute class must not bind to a local class
-		// with the same short name, which can create a false parent cycle.
-		if text := i.QualifiedNamespaceName().GetText(); strings.HasPrefix(text, "\\") && strings.Contains(text[1:], "\\") {
-			fullName := strings.TrimPrefix(text, "\\")
-			bluePrint := y.CreateBlueprint(fullName, raw)
-			bluePrint.SetFullTypeNames([]string{fullName})
-			return bluePrint
-		}
 		if bluePrint := y.findBlueprint(name); !utils.IsNil(bluePrint) {
+			// An unavailable absolute class must not bind to a local class
+			// with the same short name, which can create a false parent cycle.
+			if text := i.QualifiedNamespaceName().GetText(); strings.HasPrefix(text, "\\") && strings.Contains(text[1:], "\\") {
+				fullName := strings.TrimPrefix(text, "\\")
+				full := y.CreateBlueprint(fullName, raw)
+				full.SetFullTypeNames([]string{fullName})
+				return full
+			}
 			return bluePrint
 		}
 		bluePrint := y.CreateBlueprint(name, raw)

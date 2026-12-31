@@ -334,7 +334,7 @@ func rustManifestDependencyMaps(m cargoManifest) []map[string]toml.Primitive {
 // improve ordering, but build.rs, cfg and proc-macros can still add source
 // files outside this static graph, so entry reaching remains disabled.
 func (*SSABuilder) CompileCapabilities() ssa.CompileCapabilities {
-	return ssa.CompileCapabilities{}
+	return ssa.CompileCapabilities{PredeclareSplitCycles: true}
 }
 
 type rustPlannerExtra struct {
@@ -649,28 +649,31 @@ func rustUnitDependenciesWithScans(fs fi.FileSystem, units []*ssa.CompileUnit, c
 					path.Join(modDir, mod.name, "mod.rs"),
 				}
 			}
-			targetKey := ""
+			var targetKeys []string
 			for _, candidate := range candidates {
-				if key := fileToKey[normalizeRustPath(candidate)]; key != "" && key != "resource:cargo" {
-					targetKey = key
-					break
+				key := fileToKey[normalizeRustPath(candidate)]
+				if key == "" || key == "resource:cargo" || containsRustKey(targetKeys, key) {
+					continue
 				}
+				targetKeys = append(targetKeys, key)
 			}
-			if targetKey == "" {
+			if len(targetKeys) == 0 {
 				continue
 			}
-			if targetKey != sourceKey {
-				addEdge(sourceKey, targetKey, "mod", mod.name)
-			}
 			rootKey := rootUnitForFile(file)
-			if rootKey != "" {
-				if moduleTargetsByRoot[rootKey] == nil {
-					moduleTargetsByRoot[rootKey] = make(map[string]map[string]bool)
+			for _, targetKey := range targetKeys {
+				if targetKey != sourceKey {
+					addEdge(sourceKey, targetKey, "mod", mod.name)
 				}
-				if moduleTargetsByRoot[rootKey][mod.name] == nil {
-					moduleTargetsByRoot[rootKey][mod.name] = make(map[string]bool)
+				if rootKey != "" {
+					if moduleTargetsByRoot[rootKey] == nil {
+						moduleTargetsByRoot[rootKey] = make(map[string]map[string]bool)
+					}
+					if moduleTargetsByRoot[rootKey][mod.name] == nil {
+						moduleTargetsByRoot[rootKey][mod.name] = make(map[string]bool)
+					}
+					moduleTargetsByRoot[rootKey][mod.name][targetKey] = true
 				}
-				moduleTargetsByRoot[rootKey][mod.name][targetKey] = true
 			}
 		}
 	}
@@ -779,6 +782,15 @@ func appendUniqueRust(list []string, value string) []string {
 		}
 	}
 	return append(list, value)
+}
+
+func containsRustKey(keys []string, key string) bool {
+	for _, item := range keys {
+		if item == key {
+			return true
+		}
+	}
+	return false
 }
 
 func sortedRustSet(set map[string]bool) []string {
