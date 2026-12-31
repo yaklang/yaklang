@@ -66,7 +66,7 @@ func CompileJavaArchive(ctx context.Context, cfg *ssaconfig.Config, target strin
 	return compileBinaryInputs(ctx, cfg, target, binaryKindJar, MatchJavaArchive, buildJavaArchiveProgram, extra...)
 }
 
-// matchJavaArchive claims jar/war/ear inputs. The suffix decides cheaply and
+// MatchJavaArchive claims jar/war/ear inputs. The suffix decides cheaply and
 // the zip magic prevents a renamed text file from entering the decompiler.
 func MatchJavaArchive(ctx context.Context, path string) (bool, error) {
 	switch strings.ToLower(filepath.Ext(path)) {
@@ -90,7 +90,7 @@ func MatchJavaArchive(ctx context.Context, path string) (bool, error) {
 		bytes.Equal(magic[:], []byte{'P', 'K', 0x05, 0x06}), nil
 }
 
-// matchNativeBinary claims files a reify loader recognises by header. A file
+// MatchNative claims files a reify loader recognises by header. A file
 // with no native header is not an error: most files in a project are not
 // binaries, so detection reports "no match" instead of failing the walk.
 func MatchNative(ctx context.Context, path string) (bool, error) {
