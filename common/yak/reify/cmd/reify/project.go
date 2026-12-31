@@ -245,7 +245,7 @@ func runImport(args []string) error {
 	if rss := peakRSSKB(); rss > 0 {
 		fmt.Printf("peak rss:   %s\n", humanBytes(rss*1024))
 	}
-	fmt.Println("\nnext: reify-project functions " + handle.ID())
+	fmt.Println("\nnext: reify project functions " + handle.ID())
 	return nil
 }
 

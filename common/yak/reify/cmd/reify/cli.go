@@ -38,7 +38,7 @@ func newCLIApp(env *commandEnv) *cli.App {
 	app.Name = "reify"
 	app.HelpName = "reify"
 	app.Usage = "executable loading and program representation"
-	app.Description = "Scope: file headers, target platforms, section metadata, AMD64 and ARM64 assembly, LowIR, YakSSA and source-like text.\nLoaders: ELF, PE and thin Mach-O. AMD64 and ARM64 have instruction decoders; other architectures are registered without decoders."
+	app.Description = "Scope: file headers, target platforms, section metadata, disassembly, LowIR, YakSSA and source-like text.\nRun `reify loaders` and `reify parsers` to list the registered file formats and architecture decoders."
 	app.Writer = env.stdout
 	app.ErrWriter = env.stderr
 	app.HideVersion = true
@@ -781,6 +781,10 @@ func (e *commandEnv) lift(c *cli.Context) error {
 		return err
 	}
 
+	summary := c.Bool("summary")
+	if summary && !c.Bool("json") {
+		options = append(options, reify.WithSkipText())
+	}
 	result, err := reify.Lift(e.ctx, c.Args().First(), options...)
 	if err != nil {
 		return err
@@ -824,13 +828,13 @@ func (e *commandEnv) lift(c *cli.Context) error {
 		}
 		return bw.Flush()
 	}
-	if c.Bool("raw") && mode == reify.ModeSource {
+	if c.Bool("raw") && mode == reify.ModeSource && !summary {
 		if _, err := io.WriteString(bw, result.Source); err != nil {
 			return err
 		}
 		return bw.Flush()
 	}
-	if err := writeLiftText(bw, result, layouts); err != nil {
+	if err := writeLiftText(bw, result, layouts, summary); err != nil {
 		return err
 	}
 	return bw.Flush()
@@ -960,7 +964,7 @@ var modeScopeSuffix = map[reify.Mode]string{
 	reify.ModeAll:    "all",
 }
 
-func writeLiftText(w io.Writer, result *reify.Result, layouts *recoveredLayouts) error {
+func writeLiftText(w io.Writer, result *reify.Result, layouts *recoveredLayouts, summary bool) error {
 	arch := string(result.Artifact.Target.Architecture)
 	switch result.Mode {
 	case reify.ModeASM:
@@ -968,8 +972,10 @@ func writeLiftText(w io.Writer, result *reify.Result, layouts *recoveredLayouts)
 		fmt.Fprintf(w, "Region: address=0x%x size=%d\n", result.Region.Address, result.Region.Size)
 		fmt.Fprintf(w, "Instructions: %d\n", result.Instructions)
 		fmt.Fprintf(w, "Diagnostics: %d\n", len(result.Diagnostics))
-		if _, err := io.WriteString(w, result.Assembly); err != nil {
-			return err
+		if !summary {
+			if _, err := io.WriteString(w, result.Assembly); err != nil {
+				return err
+			}
 		}
 	case reify.ModeLowIR:
 		fmt.Fprintf(w, "Scope: %s LowIR\n", arch)
@@ -980,8 +986,10 @@ func writeLiftText(w io.Writer, result *reify.Result, layouts *recoveredLayouts)
 		fmt.Fprintf(w, "Values: %d\n", result.Values)
 		fmt.Fprintf(w, "Diagnostics: %d\n", len(result.Diagnostics))
 		reify.WriteBoundaryStats(w, result.BoundaryStats)
-		if err := lowirtext.FormatTo(w, result.IR); err != nil {
-			return err
+		if !summary {
+			if err := lowirtext.FormatTo(w, result.IR); err != nil {
+				return err
+			}
 		}
 	case reify.ModeSSAIR, reify.ModeSource:
 		if result.Mode == reify.ModeSSAIR {
@@ -996,42 +1004,53 @@ func writeLiftText(w io.Writer, result *reify.Result, layouts *recoveredLayouts)
 			fmt.Fprintf(w, "Status: partial\n")
 		}
 		reify.WriteBoundaryStats(w, result.BoundaryStats)
-		body := result.Source
-		if result.Mode == reify.ModeSSAIR {
-			body = result.SSAIR
-		}
-		if _, err := io.WriteString(w, body); err != nil {
-			return err
+		if !summary {
+			body := result.Source
+			if result.Mode == reify.ModeSSAIR {
+				body = result.SSAIR
+			}
+			if _, err := io.WriteString(w, body); err != nil {
+				return err
+			}
 		}
 	default:
 		fmt.Fprintf(w, "Scope: %s all\n", arch)
 		fmt.Fprintf(w, "Region: address=0x%x size=%d\n", result.Region.Address, result.Region.Size)
 		fmt.Fprintf(w, "Functions: %d\n", result.Functions)
 		fmt.Fprintf(w, "Diagnostics: %d\n", len(result.Diagnostics))
+		if result.Partial {
+			fmt.Fprintf(w, "Status: partial\n")
+		}
 		reify.WriteBoundaryStats(w, result.BoundaryStats)
-		fmt.Fprintf(w, "===== 1asm =====\n%s", result.Assembly)
-		if result.Assembly != "" && !strings.HasSuffix(result.Assembly, "\n") {
-			if _, err := io.WriteString(w, "\n"); err != nil {
+		if !summary {
+			fmt.Fprintf(w, "===== 1asm =====\n%s", result.Assembly)
+			if result.Assembly != "" && !strings.HasSuffix(result.Assembly, "\n") {
+				if _, err := io.WriteString(w, "\n"); err != nil {
+					return err
+				}
+			}
+			if _, err := io.WriteString(w, "===== 2lowir =====\n"); err != nil {
 				return err
 			}
+			if err := lowirtext.FormatTo(w, result.IR); err != nil {
+				return err
+			}
+			fmt.Fprintf(w, "===== 3ssair =====\n%s", result.SSAIR)
+			fmt.Fprintf(w, "===== 4source =====\n%s", result.Source)
 		}
-		if _, err := io.WriteString(w, "===== 2lowir =====\n"); err != nil {
-			return err
-		}
-		if err := lowirtext.FormatTo(w, result.IR); err != nil {
-			return err
-		}
-		fmt.Fprintf(w, "===== 3ssair =====\n%s", result.SSAIR)
-		fmt.Fprintf(w, "===== 4source =====\n%s", result.Source)
 	}
 	if layouts != nil && len(layouts.Structs) > 0 {
-		if result.Mode == reify.ModeAll {
-			fmt.Fprintf(w, "===== 5structures =====\n")
+		if summary {
+			fmt.Fprintf(w, "Structures: %d\n", len(layouts.Structs))
 		} else {
-			fmt.Fprintln(w, "Structures:")
-		}
-		if err := writeStructTable(w, layouts.Structs); err != nil {
-			return err
+			if result.Mode == reify.ModeAll {
+				fmt.Fprintf(w, "===== 5structures =====\n")
+			} else {
+				fmt.Fprintln(w, "Structures:")
+			}
+			if err := writeStructTable(w, layouts.Structs); err != nil {
+				return err
+			}
 		}
 	}
 	reify.WriteLanguage(w, result.Artifact.Language)

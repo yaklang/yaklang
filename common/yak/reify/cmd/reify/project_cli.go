@@ -360,7 +360,7 @@ func printJobOrResult(ctx context.Context, handle *project.Project, job *project
 	if job.Error != nil {
 		fmt.Printf("error:    %s: %s (retryable=%v)\n", job.Error.Code, job.Error.Message, job.Error.Retryable)
 	}
-	fmt.Printf("poll:     reify-project job status %s %s --store %s\n", job.ProjectID, job.JobID, handle.DatabasePath())
+	fmt.Printf("poll:     reify project job status %s %s --store %s\n", job.ProjectID, job.JobID, handle.DatabasePath())
 	return nil
 }
 
