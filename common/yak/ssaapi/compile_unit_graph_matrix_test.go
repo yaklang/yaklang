@@ -48,7 +48,7 @@ var expectedCompileCapabilities = map[ssaconfig.Language]ssa.CompileCapabilities
 	ssaconfig.LUA:     {DependencyGraphComplete: true},
 	ssaconfig.BASH:    {DependencyGraphComplete: true},
 	ssaconfig.SCALA:   {PredeclareSplitCycles: true},
-	ssaconfig.RUST:    {},
+	ssaconfig.RUST:    {PredeclareSplitCycles: true},
 	ssaconfig.SWIFT:   {},
 	ssaconfig.Yak:     {},
 	ssaconfig.PERL:    {DependencyGraphComplete: true},
