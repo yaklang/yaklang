@@ -768,12 +768,64 @@ func returnsVoid(function *ssa.Function) bool {
 	return true
 }
 
+// isImportStubTrampoline reports whether body is a single-block import stub
+// trampoline (such as a Mach-O __stubs `adrp; ldr; br x16` or ELF .plt thunk)
+// whose only call is an indirect jump through a GOT memory load.
+func isImportStubTrampoline(body *ssa.Function) bool {
+	if body == nil || len(body.Blocks) != 1 {
+		return false
+	}
+	block, ok := body.GetBasicBlockByID(body.Blocks[0])
+	if !ok || block == nil {
+		return false
+	}
+	indirectTailCalls := 0
+	directCalls := 0
+	for _, id := range block.Insts {
+		inst, ok := body.GetInstructionById(id)
+		if !ok || inst == nil {
+			continue
+		}
+		call, ok := ssa.ToCall(inst)
+		if !ok || call == nil {
+			continue
+		}
+		target, ok := body.GetValueById(call.Method)
+		if !ok || target == nil {
+			continue
+		}
+		if _, isUndef := ssa.ToUndefined(target); isUndef {
+			indirectTailCalls++
+		} else {
+			directCalls++
+		}
+	}
+	return indirectTailCalls > 0 && directCalls == 0
+}
+
 func relinkCallees(ctx context.Context, program *ssa.Program, functions []*ssa.Function, names []string) {
 	bodies := make(map[string]*ssa.Function, len(functions))
 	for index, function := range functions {
 		if index < len(names) && names[index] != "" && function != nil && !function.IsExtern() {
+			if strings.Contains(function.GetBoundaryMeta(), "boundary: plt") {
+				continue
+			}
 			bodies[names[index]] = function
 		}
+	}
+	relinkMemo := make(map[int64]bool)
+	shouldRelink := func(body *ssa.Function) bool {
+		id := body.GetId()
+		if ok, cached := relinkMemo[id]; cached {
+			return ok
+		}
+		if isImportStubTrampoline(body) {
+			relinkMemo[id] = false
+			return false
+		}
+		ok := len(body.Params) > 0 || returnsPointer(body) || writesPointer(program, body)
+		relinkMemo[id] = ok
+		return ok
 	}
 	for idx, function := range functions {
 		if idx&63 == 0 && ctx != nil && ctx.Err() != nil {
@@ -798,8 +850,9 @@ func relinkCallees(ctx context.Context, program *ssa.Program, functions []*ssa.F
 					continue
 				}
 				if body := bodies[target.GetName()]; body != nil && body != target && !body.IsExtern() {
-					if len(body.Params) > 0 || returnsPointer(body) || writesPointer(program, body) {
+					if shouldRelink(body) {
 						call.Method = body.GetId()
+						body.AddUser(call)
 					}
 				}
 			}

@@ -413,7 +413,7 @@ func analyzeFunction(fn *ssa.Function, reg *registry, freeParams, freeDerefParam
 			inState[i] = merged
 		}
 		st := inState[i].clone()
-		_ = transferBlock(b, st, allocs, reg, freeParams, freeDerefParams, derefParams)
+		_ = transferBlock(b, st, allocs, reg, freeParams, freeDerefParams, derefParams, nil)
 		if !equalState(outState[i], st) {
 			outState[i] = st
 			for _, sid := range b.Succs {
@@ -424,11 +424,14 @@ func analyzeFunction(fn *ssa.Function, reg *registry, freeParams, freeDerefParam
 		}
 	}
 
+	// Build deferred MemOpDeref index once per function via O(D_func) lookup.
+	deferred := buildDeferredDerefs(fn, reg)
+
 	// Collect findings on stable states
 	var findings []*Finding
 	for i, b := range blocks {
 		st := inState[i].clone()
-		findings = append(findings, transferBlock(b, st, allocs, reg, freeParams, freeDerefParams, derefParams)...)
+		findings = append(findings, transferBlock(b, st, allocs, reg, freeParams, freeDerefParams, derefParams, deferred)...)
 	}
 
 	// Dedup findings within function by use id
@@ -447,7 +450,39 @@ func analyzeFunction(fn *ssa.Function, reg *registry, freeParams, freeDerefParam
 	return out
 }
 
-func transferBlock(b *ssa.BasicBlock, st *pathState, allocs map[int64]struct{}, reg *registry, freeParams, freeDerefParams, derefParams map[int64]map[int]struct{}) []*Finding {
+type deferredDerefs struct {
+	byBlock map[int64]map[int64][]*ssadb.IrMemOp
+	sites   map[int64]bool
+}
+
+func buildDeferredDerefs(fn *ssa.Function, reg *registry) *deferredDerefs {
+	if fn == nil || fn.GetId() <= 0 || reg == nil || reg.store == nil {
+		return nil
+	}
+	var out *deferredDerefs
+	reg.store.ForEachOpByFunc(fn.GetId(), func(op *ssadb.IrMemOp) bool {
+		if op == nil || ssadb.MemOpKind(op.OpKind) != ssadb.MemOpDeref || op.AuxValueID <= 0 || op.TargetID <= 0 || op.BlockID <= 0 {
+			return true
+		}
+		if out == nil {
+			out = &deferredDerefs{
+				byBlock: make(map[int64]map[int64][]*ssadb.IrMemOp),
+				sites:   make(map[int64]bool),
+			}
+		}
+		byAfter := out.byBlock[op.BlockID]
+		if byAfter == nil {
+			byAfter = make(map[int64][]*ssadb.IrMemOp)
+			out.byBlock[op.BlockID] = byAfter
+		}
+		byAfter[op.AuxValueID] = append(byAfter[op.AuxValueID], op)
+		out.sites[op.SiteID] = true
+		return true
+	})
+	return out
+}
+
+func transferBlock(b *ssa.BasicBlock, st *pathState, allocs map[int64]struct{}, reg *registry, freeParams, freeDerefParams, derefParams map[int64]map[int]struct{}, deferred *deferredDerefs) []*Finding {
 	var findings []*Finding
 	// Phis first
 	for _, pid := range b.Phis {
@@ -480,19 +515,9 @@ func transferBlock(b *ssa.BasicBlock, st *pathState, allocs map[int64]struct{}, 
 
 	var deferredByAfter map[int64][]*ssadb.IrMemOp
 	var deferredSites map[int64]bool
-	if reg != nil && reg.store != nil {
-		blockID := b.GetId()
-		for _, op := range reg.store.OpsByKinds(ssadb.MemOpDeref) {
-			if op == nil || op.BlockID != blockID || op.AuxValueID <= 0 || op.TargetID <= 0 {
-				continue
-			}
-			if deferredByAfter == nil {
-				deferredByAfter = make(map[int64][]*ssadb.IrMemOp)
-				deferredSites = make(map[int64]bool)
-			}
-			deferredByAfter[op.AuxValueID] = append(deferredByAfter[op.AuxValueID], op)
-			deferredSites[op.SiteID] = true
-		}
+	if deferred != nil {
+		deferredByAfter = deferred.byBlock[b.GetId()]
+		deferredSites = deferred.sites
 	}
 
 	for i, iid := range b.Insts {

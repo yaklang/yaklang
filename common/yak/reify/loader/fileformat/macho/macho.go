@@ -242,7 +242,7 @@ func inspectMachO(reader *core.ByteReader, targetOverrides core.TargetOverrides)
 			})
 		}
 	}
-	resolveMachOImportsAndStubs(file, reader, sliceOffset, target, image)
+	resolveMachOImportsAndStubs(file, reader, sliceOffset, target, image, hints)
 	image.Relocations = append(image.Relocations, machoCodeRelocations(file, image.Sections)...)
 	if entry == nil {
 		diagnostics = append(diagnostics, core.Diagnostic{

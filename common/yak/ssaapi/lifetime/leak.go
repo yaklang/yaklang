@@ -187,7 +187,7 @@ func analyzeFunctionLeak(fn *ssa.Function, reg *registry, freeParams, freeDerefP
 			inState[i] = merged
 		}
 		st := inState[i].clone()
-		_ = transferBlock(b, st, allocs, reg, freeParams, freeDerefParams, derefParams)
+		_ = transferBlock(b, st, allocs, reg, freeParams, freeDerefParams, derefParams, nil)
 		if !equalState(outState[i], st) {
 			outState[i] = st
 			for _, sid := range b.Succs {

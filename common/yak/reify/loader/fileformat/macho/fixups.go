@@ -45,6 +45,7 @@ func resolveMachOImportsAndStubs(
 	sliceOffset uint64,
 	target core.Target,
 	image *core.Image,
+	hints *core.BoundaryHints,
 ) {
 	if file == nil || reader == nil || image == nil {
 		return
@@ -218,6 +219,12 @@ func resolveMachOImportsAndStubs(
 	sort.Slice(stubAddrs, func(i, j int) bool { return stubAddrs[i] < stubAddrs[j] })
 	for _, stubAddr := range stubAddrs {
 		name := stubSyms[stubAddr]
+		if hints != nil {
+			hints.PLTTargets = append(hints.PLTTargets, core.PLTEntry{
+				Address: stubAddr,
+				Name:    name,
+			})
+		}
 		if existingSym[stubAddr] {
 			continue
 		}
