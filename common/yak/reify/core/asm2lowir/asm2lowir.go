@@ -757,6 +757,75 @@ func truncateBoundaries(boundaries []core.FunctionBoundary, maxFunctions int, ma
 	return kept, truncated
 }
 
+func shouldUseBudgetedDiscovery(artifact *core.Artifact, hints core.BoundaryHints, config Config) bool {
+	if config.Budgeted {
+		return true
+	}
+	if artifact != nil && artifact.Image != nil &&
+		(artifact.Image.ObjectType == "ET_REL" || artifact.Image.ObjectType == "Obj" || artifact.Image.ObjectType == "COFF") {
+		// Relocatable objects already declare all functions in their symbol table,
+		// while raw direct-call displacements are unresolved relocation placeholders.
+		return true
+	}
+	if config.MaxBytes > 0 {
+		var totalExecBytes uint64
+		for _, sec := range hints.ExecSections {
+			totalExecBytes += sec.Size
+		}
+		if totalExecBytes > config.MaxBytes {
+			return true
+		}
+	}
+	if config.MaxFunctions > 0 && knownBoundariesExceed(artifact, hints, config.MaxFunctions) {
+		return true
+	}
+	return false
+}
+
+func knownBoundariesExceed(artifact *core.Artifact, hints core.BoundaryHints, limit int) bool {
+	if limit <= 0 {
+		return false
+	}
+	capHint := limit + 1
+	if capHint > 1024 {
+		capHint = 1024
+	}
+	seen := make(map[uint64]struct{}, capHint)
+	add := func(address uint64) bool {
+		if address == 0 {
+			return false
+		}
+		seen[address] = struct{}{}
+		return len(seen) > limit
+	}
+	for _, address := range hints.FunctionStarts {
+		if add(address) {
+			return true
+		}
+	}
+	for _, entry := range hints.PLTTargets {
+		if add(entry.Address) {
+			return true
+		}
+	}
+	for _, address := range hints.InitTargets {
+		if add(address) {
+			return true
+		}
+	}
+	if artifact != nil && artifact.Image != nil {
+		for _, entry := range artifact.Image.Symbols {
+			if entry.Imported || entry.Kind != sym.SymbolFunction {
+				continue
+			}
+			if add(entry.Address) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func discover(ctx context.Context, artifact *core.Artifact, config Config) ([]core.FunctionBoundary, core.BoundaryStats, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
@@ -776,22 +845,8 @@ func discover(ctx context.Context, artifact *core.Artifact, config Config) ([]co
 			return nil, core.BoundaryStats{}, err
 		}
 	}
-	if config.Budgeted || config.MaxFunctions > 0 || config.MaxBytes > 0 {
+	if shouldUseBudgetedDiscovery(artifact, hints, config) {
 		hints.Budgeted = true
-	} else if artifact.Image != nil && (artifact.Image.ObjectType == "ET_REL" || artifact.Image.ObjectType == "Obj" || artifact.Image.ObjectType == "COFF") {
-		// Relocatable objects already declare all functions in their symbol table,
-		// while raw direct-call displacements are unresolved relocation placeholders.
-		hints.Budgeted = true
-	} else if config.MaxBytes > 0 {
-		var totalExecBytes uint64
-		if artifact.Hints != nil {
-			for _, sec := range artifact.Hints.ExecSections {
-				totalExecBytes += sec.Size
-			}
-		}
-		if totalExecBytes > config.MaxBytes {
-			hints.Budgeted = true
-		}
 	}
 	if config.Function != "" {
 		explicitSize := uint64(0)
