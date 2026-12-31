@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
@@ -64,6 +65,8 @@ type PromptManager struct {
 	react *ReAct
 
 	workdir string
+	// One display snapshot per loop policy. The tool registry stays live.
+	inventories sync.Map // inventoryScope -> *toolInventorySnapshot
 }
 
 func NewPromptManager(react *ReAct, workdir string) *PromptManager {

@@ -153,3 +153,57 @@ func saveBuiltinSkillForge(db *gorm.DB, forge *schema.AIForge) error {
 	fields["deleted_at"] = nil
 	return db.Unscoped().Model(&schema.AIForge{}).Where("id = ?", existing.ID).Updates(fields).Error
 }
+
+// BuiltinSkillCatalog caches only names from one immutable embedded release.
+// Its zero value is ready for use. Database rows remain specific to each loader.
+type BuiltinSkillCatalog struct {
+	once  sync.Once
+	names []string
+	err   error
+}
+
+func (c *BuiltinSkillCatalog) skillNames(embedded fi.FileSystem) ([]string, error) {
+	c.once.Do(func() {
+		catalog, err := NewAutoSkillLoader(WithAutoLoad_FileSystem(embedded))
+		if err != nil {
+			c.err = err
+			return
+		}
+		for _, meta := range catalog.AllSkillMetas() {
+			c.names = append(c.names, meta.Name)
+		}
+	})
+	return c.names, c.err
+}
+
+// UseBuiltinCatalog scopes the automatic loader's lazy database queries to
+// this engine release. A previous release can leave searchable rows even when
+// its files are gone. Never delete rows or suppress locally supplied skills.
+func (l *AutoSkillLoader) UseBuiltinCatalog(catalog *BuiltinSkillCatalog, embedded fi.FileSystem) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.db == nil {
+		return nil
+	}
+	names, err := catalog.skillNames(embedded)
+	if err != nil || len(names) == 0 {
+		return err
+	}
+	var retired []*schema.AIForge
+	err = l.db.Where("forge_type = ? AND is_builtin = ? AND author = ? AND builtin_skill_hash <> ''",
+		schema.FORGE_TYPE_SkillMD, true, schema.AIResourceAuthorBuiltin).
+		Where("forge_name NOT IN (?)", names).Find(&retired).Error
+	if err != nil {
+		return err
+	}
+	var ids []uint
+	for _, forge := range retired {
+		if hash, err := builtinSkillForgeHash(forge); err == nil && hash == forge.BuiltinSkillHash {
+			ids = append(ids, forge.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	return l.attachDatabase(l.db.Where("ai_forges.id NOT IN (?)", ids))
+}

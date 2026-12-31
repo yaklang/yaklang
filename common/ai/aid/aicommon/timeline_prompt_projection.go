@@ -2,6 +2,8 @@ package aicommon
 
 import (
 	"strings"
+
+	"github.com/yaklang/yaklang/common/ai/aid/aitool"
 )
 
 // projectTimelineItemForPrompt removes control-plane bookkeeping that is
@@ -148,6 +150,18 @@ func projectTimelineRenderableBlocksForPromptWithOptions(blocks TimelineRenderab
 			}
 			copyBlock := *typed
 			copyBlock.Items = projectTimelineItemsForPromptWithModelReplay(typed.Items, includeModelReplay)
+			if typed.Open {
+				for i, item := range copyBlock.Items {
+					if result, ok := item.value.(*aitool.ToolResult); ok {
+						if display := numberedVerbatim(result); display != "" {
+							view, value := *item, *result
+							value.Data = display
+							view.value = &value
+							copyBlock.Items[i] = &view
+						}
+					}
+				}
+			}
 			copyBlock.promptProjection = true
 			copyBlock.imageMarkers = imageMarkers
 			projected = append(projected, &copyBlock)

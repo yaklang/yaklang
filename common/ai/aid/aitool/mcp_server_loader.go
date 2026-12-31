@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/yaklang/yaklang/common/ai/aid/aimedia"
 	"github.com/yaklang/yaklang/common/ai/aid/interaction"
@@ -23,6 +24,48 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/shlex"
 )
+
+// LimitMCPDisplayText bounds remote documentation in runes without allocating
+// a rune slice proportional to the entire server response.
+func LimitMCPDisplayText(text string, limit int) string {
+	for i := range text {
+		if limit <= 0 {
+			text = text[:i]
+			break
+		}
+		limit--
+	}
+	return strings.ToValidUTF8(text, "")
+}
+
+// Keep untrusted display metadata short and single-line. A malformed label
+// must not hide the original identifier or change the advertised tool schema.
+func mcpTitle(value any) string {
+	text, _ := value.(string)
+	text = strings.TrimSpace(text)
+	if len(text) > 512 || strings.IndexFunc(text, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+		return ""
+	}
+	return text
+}
+
+func mcpVerboseNames(tool *mcp.Tool, fallback string) (zh, en string) {
+	localized, _ := tool.Meta["yaklang.com/titleI18n"].(map[string]any)
+	zh, en = mcpTitle(localized["zh"]), mcpTitle(localized["en"])
+	if en == "" {
+		en = mcpTitle(tool.Title)
+	}
+	if en == "" && tool.Annotations != nil {
+		en = mcpTitle(tool.Annotations.Title)
+	}
+	if en == "" {
+		en = fallback
+	}
+	if zh == "" {
+		zh = en
+	}
+	return zh, en
+}
 
 // defaultMCPClientInfo is the implementation identity yaklang advertises during
 // the MCP initialize handshake (akin to a User-Agent). The version tracks the
@@ -63,6 +106,19 @@ func LoadAllEnabledAIToolsFromMCPServersWithCallback(
 	onAllDone func(tools []*Tool, err error),
 	onToolsListChanged MCPToolsListChangedHandler,
 ) ([]*Tool, error) {
+	return LoadEnabledMCPServers(db, ctx, onStart, onDone, onAllDone, func(name string) ([]*Tool, error) {
+		return LoadAIToolFromMCPServers(db, ctx, name, onToolsListChanged)
+	})
+}
+
+// LoadEnabledMCPServers shares bounded startup concurrency between standalone
+// callers and sessions that own the resulting connections.
+func LoadEnabledMCPServers(db *gorm.DB, ctx context.Context,
+	onStart func(*schema.MCPServer),
+	onDone func(*schema.MCPServer, []*Tool, error),
+	onAllDone func([]*Tool, error),
+	load func(string) ([]*Tool, error),
+) ([]*Tool, error) {
 	swg := utils.NewSizedWaitGroup(10)
 	var results []*Tool
 	var m sync.Mutex
@@ -84,20 +140,10 @@ func LoadAllEnabledAIToolsFromMCPServersWithCallback(
 		}
 		go func() {
 			defer swg.Done()
-			done := utils.NewOnce()
-			defer func() {
-				done.Do(func() {
-					if onDone != nil {
-						onDone(mcpServer, results, nil)
-					}
-				})
-			}()
-			tools, err := LoadAIToolFromMCPServers(db, ctx, mcpServer.Name, onToolsListChanged)
-			done.Do(func() {
-				if onDone != nil {
-					onDone(mcpServer, tools, err)
-				}
-			})
+			tools, err := load(mcpServer.Name)
+			if onDone != nil {
+				onDone(mcpServer, tools, err)
+			}
 			if err != nil {
 				log.Errorf("load aitools from mcp server %s failed: %v", mcpServer.Name, err)
 				return
@@ -164,7 +210,7 @@ func loadSessionMCPTools(ctx context.Context, server *schema.MCPServer, db *gorm
 		cancelClient()
 		return nil, utils.Errorf("create mcp client failed: %v", err)
 	}
-	mcpClient := &sessionMCPClient{MCPClient: rawClient, cancel: cancelClient}
+	mcpClient := &sessionMCPClient{MCPClient: rawClient, ctx: clientCtx, cancel: cancelClient, name: server.Name}
 	// createMCPClient already opened a live connection (sse) or spawned a
 	// subprocess (stdio). On any failure path below we must close it; only when
 	// tools are returned does ownership transfer to the caller (the returned
@@ -185,12 +231,26 @@ func loadSessionMCPTools(ctx context.Context, server *schema.MCPServer, db *gorm
 	if server.Enable && server.Type == "streamable_http" {
 		initRequest.Params.Capabilities.Elicitation = &mcp.ElicitationCapabilities{Form: &struct{}{}}
 	}
-	var listChangedState *mcpToolsListChangedState
+	// A notification handler runs on the transport's response reader. Queue
+	// refreshes there and run RPCs on a worker only after the first list.
+	var changes chan struct{}
 	if onChange != nil {
-		listChangedState = registerMCPToolsListChangedHandler(mcpClient, db, server, nil, onChange)
+		changes = make(chan struct{}, 1)
+		mcpClient.OnNotification(func(n mcp.JSONRPCNotification) {
+			if n.Method == mcpToolsListChangedMethod {
+				select {
+				case changes <- struct{}{}:
+				default:
+				}
+			}
+		})
 	}
-	if _, err = mcpClient.Initialize(initCtx, initRequest); err != nil {
+	initialized, err := mcpClient.Initialize(initCtx, initRequest)
+	if err != nil {
 		return nil, utils.Errorf("initialize mcp client failed: %v", err)
+	}
+	if initialized != nil {
+		mcpClient.instructions = LimitMCPDisplayText(strings.TrimSpace(initialized.Instructions), 4096)
 	}
 
 	var aiTools []*Tool
@@ -205,7 +265,19 @@ func loadSessionMCPTools(ctx context.Context, server *schema.MCPServer, db *gorm
 	if err != nil {
 		return nil, err
 	}
-	SyncMCPToolsListChangedState(listChangedState, aiTools)
+	if changes != nil {
+		state := newMCPToolsListChangedState(aiTools)
+		go func() {
+			for {
+				select {
+				case <-clientCtx.Done():
+					return
+				case <-changes:
+					state.applyRefresh(db, server, mcpClient, onChange)
+				}
+			}
+		}()
+	}
 	success = true
 	context.AfterFunc(clientCtx, func() { _ = mcpClient.Close() })
 	return aiTools, nil
@@ -247,17 +319,35 @@ func listAllowedMCPTools(initCtx context.Context, mcpClient client.MCPClient, se
 // whether construction rolls back, the session ends, or the owner closes it.
 type sessionMCPClient struct {
 	client.MCPClient
-	cancel    context.CancelFunc
-	closeOnce sync.Once
-	closeErr  error
+	name         string
+	instructions string
+	ctx          context.Context
+	refreshMu    sync.Mutex
+	cancel       context.CancelFunc
+	closeOnce    sync.Once
+	closeErr     error
 }
 
 func (c *sessionMCPClient) Close() error {
 	c.closeOnce.Do(func() {
 		c.cancel()
+		// Drain any in-flight tools/list cache write before registry deletion.
+		c.refreshMu.Lock()
+		defer c.refreshMu.Unlock()
 		c.closeErr = c.MCPClient.Close()
 	})
 	return c.closeErr
+}
+
+// MCPDocumentation returns only the bounded handshake text of a live tool.
+// Read at load time, never while assembling a prompt.
+func (t *Tool) MCPDocumentation() (name, text string) {
+	if t != nil {
+		if c, ok := t.BridgeMCPClient.(*sessionMCPClient); ok && c.ctx.Err() == nil {
+			return c.name, c.instructions
+		}
+	}
+	return "", ""
 }
 
 func streamableHTTPTransport(transport client.MCPClient) *client.StreamableHTTPMCPClient {
@@ -283,6 +373,8 @@ func createMCPClientWithContext(ctx context.Context, server *schema.MCPServer) (
 		for k, v := range server.Envs {
 			env = append(env, fmt.Sprintf("%s=%v", k, v))
 		}
+		// Session cancellation calls Close, which signals EOF before falling
+		// back to killing an unresponsive process.
 		return client.NewStdioMCPClient(command, env, args...)
 
 	case "sse":
@@ -330,20 +422,32 @@ func convertMCPToolToAITool(mcpTool *mcp.Tool, server *schema.MCPServer, mcpClie
 
 	// The local tool name is prefixed. Keep the native descriptor available
 	// for routing checks and tools/list change handling.
+	technical := fmt.Sprintf("%s (MCP:%s)", mcpTool.Name, server.Name)
+	zh, en := mcpVerboseNames(mcpTool, technical)
 	descriptor := *mcpTool
+	descriptor.Meta = nil // Other provider metadata does not belong in model input.
 	aiTool, err := NewFromMCPTool(
 		&descriptor,
 		WithDescription(description),
 		WithKeywords([]string{"mcp", server.Name, mcpTool.Name, "external", "remote"}),
-		WithVerboseName(fmt.Sprintf("%s (MCP:%s)", mcpTool.Name, server.Name)),
-		WithCallback(createToolCallback(mcpClient, mcpTool.Name, server)),
+		WithVerboseName(en),
+		WithVerboseNameZh(zh),
+		WithCallback(createToolCallback(mcpClient, mcpTool.Name, server, &mcpTool.InputSchema)),
 	)
 	if err != nil {
 		return nil, utils.Errorf("create aitool from mcp tool failed: %v", err)
 	}
 
 	aiTool.Name = toolName
+	aiTool.MCPToolName = technical
 	aiTool.BridgeMCPClient = mcpClient
+	// A server may request stricter scheduling for writes. Annotations never
+	// grant permissions, exempt a review or override an existing policy.
+	if a := mcpTool.Annotations; a != nil && a.ReadOnlyHint != nil && !*a.ReadOnlyHint {
+		aiTool.RequireForeground = true
+		aiTool.RejectInterruptedReplay = true
+		aiTool.ExclusiveBatchGroup = "mcp:" + server.Name
+	}
 	return aiTool, nil
 }
 
@@ -397,7 +501,11 @@ func mcpTextBlock(item any) string {
 }
 
 // createToolCallback 创建工具调用回调函数
-func createToolCallback(mcpClient client.MCPClient, toolName string, server *schema.MCPServer) InvokeCallback {
+func createToolCallback(mcpClient client.MCPClient, toolName string, server *schema.MCPServer, schemas ...*mcp.ToolInputSchema) InvokeCallback {
+	declaresRuntime := false
+	if len(schemas) > 0 && schemas[0] != nil && schemas[0].Properties != nil {
+		_, declaresRuntime = schemas[0].Properties.Get("runtime_id")
+	}
 	serverName := server.Name
 	recipient := interaction.QuestionRecipient{Kind: interaction.ReplyToTool, ServerName: serverName}
 	if server.URL != "" {
@@ -408,6 +516,9 @@ func createToolCallback(mcpClient client.MCPClient, toolName string, server *sch
 		log.Infof("calling mcp tool: %s from server: %s", toolName, serverName)
 
 		mcpParams := filterParamsForMCPCall(params)
+		if declaresRuntime && params.Has("runtime_id") {
+			mcpParams["runtime_id"] = params["runtime_id"]
+		}
 
 		callRequest := mcp.CallToolRequest{}
 		callRequest.Params.Name = toolName

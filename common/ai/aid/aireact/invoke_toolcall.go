@@ -160,6 +160,7 @@ func (r *ReAct) tryFillVerboseNameForPlaceholder(tool *aitool.Tool) {
 		}
 		tool.VerboseName = real.VerboseName
 		tool.VerboseNameZh = real.VerboseNameZh
+		tool.MCPToolName = real.MCPToolName
 		if strings.TrimSpace(tool.Description) == "" && strings.TrimSpace(real.Description) != "" {
 			tool.Description = real.Description
 		}
@@ -363,6 +364,10 @@ func (r *ReAct) ExecuteReviewedToolCall(ctx context.Context, review *aicommon.To
 	if currentTask == nil {
 		currentTask = r.config.DefaultTask
 	}
+	// Review and execution are separate waits. Keep idle verification paused
+	// only until execution returns to the loop, including on detach or error.
+	r.config.RunVerificationWatchdogToolBlockingStart()
+	defer r.config.RunVerificationWatchdogToolBlockingEnd()
 	result, directlyAnswer, err := r.runDetachableToolCall(currentTask, review.ToolCaller(), review.Tool.Name, review.Execute)
 	if err != nil {
 		return nil, false, utils.Errorf("tool call failed: %w", err)

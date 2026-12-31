@@ -277,6 +277,7 @@ type Config struct {
 	*/
 	// tool manager
 	AiToolManager *buildinaitools.AiToolManager
+	mcpServers    *buildinaitools.MCPServerSession
 	// Built-in policy/capability options defer manager writes until NewConfig
 	// can isolate an explicitly injected MCP session. User options run once.
 	collectingToolManagerOptions bool

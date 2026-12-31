@@ -1,9 +1,12 @@
 package aitool
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"reflect"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/ai/aid/aimedia"
@@ -57,6 +60,13 @@ func convertMCPToolResult(ctx context.Context, c MCPImageResourceReader, result 
 		}
 		converted.blocks = append(converted.blocks, mcp.NewTextContent("MCP recovery media unavailable."))
 	}
+	// Returning the original text as both the value and stdout lets the
+	// normal artifact writer keep a single lossless RESULT section.
+	if !result.IsError && len(result.Meta) == 0 && len(converted.images) == 0 &&
+		len(result.Content) == 1 && len(result.StructuredContent) > 0 &&
+		plainMCPText(result.Content[0]) && sameMCPJSON(converted.text, result.StructuredContent) {
+		return converted.text, converted.text, nil
+	}
 	value := any(converted.text)
 	if result.StructuredContent != nil || result.IsError {
 		summary := *result
@@ -74,6 +84,29 @@ func convertMCPToolResult(ctx context.Context, c MCPImageResourceReader, result 
 		return value, converted.text, &mcpToolExecutionError{message: message, result: value}
 	}
 	return value, converted.text, nil
+}
+
+func plainMCPText(block any) bool {
+	switch b := block.(type) {
+	case mcp.TextContent:
+		return b.Type == "text" && b.Annotations == nil
+	case *mcp.TextContent:
+		return b != nil && b.Type == "text" && b.Annotations == nil
+	case map[string]any:
+		_, hasText := b["text"].(string)
+		return len(b) == 2 && b["type"] == "text" && hasText
+	}
+	return false
+}
+
+func sameMCPJSON(text string, structured json.RawMessage) bool {
+	decode := func(r io.Reader, dst *any) bool {
+		decoder := json.NewDecoder(r)
+		decoder.UseNumber()
+		return decoder.Decode(dst) == nil && decoder.Decode(new(any)) == io.EOF
+	}
+	var a, b any
+	return decode(strings.NewReader(text), &a) && decode(bytes.NewReader(structured), &b) && reflect.DeepEqual(a, b)
 }
 
 func resolveMCPImageResources(ctx context.Context, c MCPImageResourceReader, contents []any) ([]any, error) {

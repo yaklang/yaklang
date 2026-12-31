@@ -497,8 +497,8 @@ func (a *ToolCaller) invoke(
 		}
 	}()
 
-	noRuntimeId := !params.Has("runtime_id")
-	if noRuntimeId {
+	injectedRuntimeID := !params.Has("runtime_id") && tool.BridgeMCPClient == nil && !tool.MCPPendingStub
+	if injectedRuntimeID {
 		params.Set("runtime_id", a.runtimeId)
 	}
 
@@ -630,11 +630,11 @@ func (a *ToolCaller) invoke(
 		runtimeCfg.CurrentTaskUserInput = statefulTask.GetOriginUserInput()
 		setRiskSelectionScope(statefulTask)
 		if config, ok := c.(*Config); ok && config.UIQuestionsEnabled() {
-			runtimeCfg.RequestQuestion = func(ctx context.Context, request interaction.QuestionRequest) (*interaction.Submission, error) {
+			runtimeCfg.RequestQuestion = func(questionCtx context.Context, request interaction.QuestionRequest) (*interaction.Submission, error) {
 				request.ReplyTo.ToolCallID = a.callToolId
 				resume := a.intervalReviewWait.pause()
 				defer resume()
-				return config.requestToolQuestion(ctx, statefulTask.GetId(), request)
+				return config.requestToolQuestion(questionCtx, ctx, statefulTask.GetId(), request)
 			}
 		}
 	} else if a.invokeRuntime != nil {
@@ -746,7 +746,7 @@ func (a *ToolCaller) invoke(
 	e.EmitInteractiveRelease(ep.GetId(), reqs)
 	c.CallAfterInteractiveEventReleased(ep.GetId(), reqs)
 
-	if execResult != nil && noRuntimeId {
+	if execResult != nil && injectedRuntimeID {
 		if r, ok := execResult.Param.(aitool.InvokeParams); ok {
 			if r.Has("runtime_id") {
 				delete(r, "runtime_id")

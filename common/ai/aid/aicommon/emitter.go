@@ -512,6 +512,9 @@ func (r *Emitter) EmitToolCallStart(callToolId string, tool *aitool.Tool, startT
 		"name":        tool.Name,
 		"description": tool.Description,
 	}
+	if tool.MCPToolName != "" {
+		toolMap["mcp_tool_name"] = tool.MCPToolName
+	}
 	en, zh := tool.GetVerboseName(), tool.GetVerboseNameZh()
 	if i18n := schema.NewI18n(zh, en); i18n != nil {
 		title := en

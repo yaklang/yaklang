@@ -111,16 +111,19 @@ func (t *toolCallTimeout) stop() {
 	}
 }
 
-func validServerRequestID(id json.RawMessage) bool {
-	var number int64
-	if len(id) == 0 || bytes.Equal(id, []byte("null")) {
-		return false
+// Compare decoded IDs: JSON escapes can differ, but "7" and 7 are distinct.
+func serverRequestKey(id json.RawMessage) (any, bool) {
+	if len(id) == 0 || string(id) == "null" {
+		return nil, false
 	}
-	if id[0] != '"' {
-		return json.Unmarshal(id, &number) == nil
+	if id[0] == '"' {
+		var key string
+		err := json.Unmarshal(id, &key)
+		return key, err == nil
 	}
-	var text string
-	return json.Unmarshal(id, &text) == nil
+	var key int64
+	err := json.Unmarshal(id, &key)
+	return key, err == nil
 }
 
 func (c *StreamableHTTPMCPClient) replyToForm(ctx context.Context, id, params json.RawMessage, state streamableHTTPClientState) error {
@@ -134,10 +137,18 @@ func (c *StreamableHTTPMCPClient) replyToForm(ctx context.Context, id, params js
 	case elicitation.handler == nil:
 		response["result"] = mcp.FormElicitationResult{Action: "cancel"}
 	default:
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		elicitation.timeout.pause()
 		result, err := elicitation.handler(ctx, request)
 		elicitation.timeout.resume()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		switch {
+		case errors.Is(err, mcp.ErrElicitationLimit):
+			response["error"] = map[string]any{"code": -32603, "message": "Tool question limit reached", "data": map[string]string{"reason": "elicitation_limit"}}
 		case errors.Is(err, mcp.ErrInvalidElicitationSchema):
 			response["error"] = map[string]any{"code": -32602, "message": "Unsupported or invalid form schema"}
 		case err != nil || (result.Action != "accept" && result.Action != "decline" && result.Action != "cancel"):

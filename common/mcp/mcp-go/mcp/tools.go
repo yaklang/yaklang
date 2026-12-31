@@ -68,8 +68,17 @@ type ToolListChangedNotification struct {
 	Notification
 }
 
+// ToolAnnotations contains optional server hints, never permissions.
+type ToolAnnotations struct {
+	Title        string `json:"title,omitempty"`
+	ReadOnlyHint *bool  `json:"readOnlyHint,omitempty"`
+}
+
 // Tool represents the definition for a tool the client can call.
 type Tool struct {
+	Title       string           `json:"title,omitempty"`
+	Meta        map[string]any   `json:"_meta,omitempty"`
+	Annotations *ToolAnnotations `json:"annotations,omitempty"`
 	// The name of the tool.
 	Name string `json:"name"`
 	// A human-readable description of the tool.

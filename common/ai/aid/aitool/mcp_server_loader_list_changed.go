@@ -48,7 +48,11 @@ func (s *mcpToolsListChangedState) applyRefresh(
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	parent := context.Background()
+	if c, ok := mcpClient.(*sessionMCPClient); ok {
+		parent = c.ctx
+	}
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 
 	newTools, err := refreshAIToolsFromMCPServer(ctx, db, mcpServer, mcpClient)
@@ -78,47 +82,6 @@ func (s *mcpToolsListChangedState) applyRefresh(
 	onChange(mcpServer.Name, newTools, removed)
 }
 
-func registerMCPToolsListChangedHandler(
-	mcpClient client.MCPClient,
-	db *gorm.DB,
-	mcpServer *schema.MCPServer,
-	initialTools []*Tool,
-	onChange MCPToolsListChangedHandler,
-) *mcpToolsListChangedState {
-	if mcpClient == nil || onChange == nil {
-		return nil
-	}
-
-	state := newMCPToolsListChangedState(initialTools)
-	var refreshMu sync.Mutex
-
-	// Register before further RPC so notifications are not missed during startup.
-	mcpClient.OnNotification(func(notification mcp.JSONRPCNotification) {
-		if notification.Method != mcpToolsListChangedMethod {
-			return
-		}
-		refreshMu.Lock()
-		defer refreshMu.Unlock()
-		state.applyRefresh(db, mcpServer, mcpClient, onChange)
-	})
-	return state
-}
-
-// SyncMCPToolsListChangedState seeds the last-known tool set after the initial ListTools.
-func SyncMCPToolsListChangedState(state *mcpToolsListChangedState, tools []*Tool) {
-	if state == nil {
-		return
-	}
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	state.lastKnown = make(map[string]struct{}, len(tools))
-	for _, t := range tools {
-		if t != nil {
-			state.lastKnown[t.Name] = struct{}{}
-		}
-	}
-}
-
 // refreshAIToolsFromMCPServer re-lists tools from the connected MCP server and rebuilds AITools.
 func refreshAIToolsFromMCPServer(
 	ctx context.Context,
@@ -133,14 +96,33 @@ func refreshAIToolsFromMCPServer(
 		}
 	}
 
-	toolsRequest := mcp.ListToolsRequest{}
-	toolsResult, err := mcpClient.ListTools(ctx, toolsRequest)
-	if err != nil {
-		return nil, utils.Errorf("list tools failed: %v", err)
+	var request mcp.ListToolsRequest
+	var tools []*mcp.Tool
+	seen := make(map[mcp.Cursor]bool)
+	for {
+		page, err := mcpClient.ListTools(ctx, request)
+		if err != nil {
+			return nil, utils.Errorf("list tools failed: %v", err)
+		}
+		tools = append(tools, page.Tools...)
+		if page.NextCursor == "" {
+			break
+		}
+		if seen[page.NextCursor] {
+			return nil, utils.Error("tools/list repeated a cursor")
+		}
+		seen[page.NextCursor] = true
+		request.Params.Cursor = page.NextCursor
 	}
-
-	liveEntries := make([]yakit.MCPToolEntry, 0, len(toolsResult.Tools))
-	for _, t := range toolsResult.Tools {
+	if c, ok := mcpClient.(*sessionMCPClient); ok {
+		c.refreshMu.Lock()
+		defer c.refreshMu.Unlock()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	liveEntries := make([]yakit.MCPToolEntry, 0, len(tools))
+	for _, t := range tools {
 		liveEntries = append(liveEntries, yakit.MCPToolEntry{
 			ToolName:    t.Name,
 			FullName:    fmt.Sprintf("mcp_%s_%s", mcpServer.Name, t.Name),
@@ -159,7 +141,7 @@ func refreshAIToolsFromMCPServer(
 	}
 
 	var aiTools []*Tool
-	for _, mcpTool := range toolsResult.Tools {
+	for _, mcpTool := range tools {
 		cfg, ok := toolConfigs[mcpTool.Name]
 		if ok && !cfg.Enable {
 			continue

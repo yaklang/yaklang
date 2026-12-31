@@ -14,7 +14,7 @@ import (
 )
 
 func TestStreamableHTTPMCPFormElicitation(t *testing.T) {
-	for _, scenario := range []string{"june", "invalid_schema", "accept", "cancel", "task_cancelled", "tool_timeout", "response_timeout", "resource_timeout"} {
+	for _, scenario := range []string{"june", "limit", "invalid_schema", "accept", "cancel", "task_cancelled", "tool_timeout", "response_timeout", "resource_timeout"} {
 		t.Run(scenario, func(t *testing.T) {
 			action, version := scenario, mcp.LATEST_PROTOCOL_VERSION
 			if scenario == "june" {
@@ -29,7 +29,8 @@ func TestStreamableHTTPMCPFormElicitation(t *testing.T) {
 				Params json.RawMessage           `json:"params"`
 				Result mcp.FormElicitationResult `json:"result"`
 				Error  *struct {
-					Code int `json:"code"`
+					Code int               `json:"code"`
+					Data map[string]string `json:"data"`
 				} `json:"error"`
 			}
 			initialized := make(chan mcp.InitializeRequest, 1)
@@ -117,6 +118,9 @@ func TestStreamableHTTPMCPFormElicitation(t *testing.T) {
 				prompt <- request
 				select {
 				case <-user:
+					if scenario == "limit" {
+						return mcp.FormElicitationResult{}, fmt.Errorf("%w: private reason", mcp.ErrElicitationLimit)
+					}
 					if scenario == "invalid_schema" {
 						return mcp.FormElicitationResult{}, mcp.ErrInvalidElicitationSchema
 					}
@@ -188,6 +192,14 @@ func TestStreamableHTTPMCPFormElicitation(t *testing.T) {
 				return
 			}
 			require.NoError(t, result.err)
+			if scenario == "limit" {
+				reply := <-posted
+				require.NotNil(t, reply.Error)
+				require.Equal(t, -32603, reply.Error.Code)
+				require.Equal(t, map[string]string{"reason": "elicitation_limit"}, reply.Error.Data)
+				require.Empty(t, reply.Result.Action)
+				return
+			}
 			if scenario == "invalid_schema" {
 				reply := <-posted
 				require.NotNil(t, reply.Error)
@@ -203,4 +215,85 @@ func TestStreamableHTTPMCPFormElicitation(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A server can withdraw a question while it is being answered and ask a new
+// one on the same stream. The old reply must never approve the replacement.
+func TestStreamableHTTPMCPFormReplacement(t *testing.T) {
+	started, withdrawn := make(chan struct{}), make(chan struct{})
+	posted := make(chan string, 3)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var msg struct {
+			ID     json.RawMessage
+			Method string
+		}
+		if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&msg) != nil {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		switch msg.Method {
+		case "initialize":
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":%q,"serverInfo":{"name":"inventory","version":"1"},"capabilities":{}}}`, msg.ID, mcp.LATEST_PROTOCOL_VERSION)
+		case "tools/call":
+			w.Header().Set("Content-Type", "text/event-stream")
+			send := func(payload string) {
+				fmt.Fprintf(w, "data: %s\n\n", payload)
+				w.(http.Flusher).Flush()
+			}
+			const old = `{"jsonrpc":"2.0","id":"lease","method":"elicitation/create","params":{"message":"old","requestedSchema":{"type":"object"}}}`
+			send(old)
+			select {
+			case <-started:
+			case <-r.Context().Done():
+				return
+			}
+			send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"le\u0061se","reason":"expired"}}`)
+			select {
+			case <-withdrawn:
+			case <-r.Context().Done():
+				return
+			}
+			send(old)
+			send(`{"jsonrpc":"2.0","id":7,"method":"elicitation/create","params":{"message":"new","requestedSchema":{"type":"object"}}}`)
+			send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"7"}}`)
+			select {
+			case id := <-posted:
+				if id != "7" {
+					t.Errorf("unexpected reply to %s", id)
+				}
+				send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"content":[]}}`, msg.ID))
+			case <-r.Context().Done():
+			}
+		case "":
+			w.WriteHeader(http.StatusAccepted)
+			posted <- string(msg.ID)
+		default:
+			w.WriteHeader(http.StatusAccepted)
+		}
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	c, err := NewStreamableHTTPMCPClient(server.URL)
+	require.NoError(t, err)
+	defer c.Close()
+	var init mcp.InitializeRequest
+	init.Params.ProtocolVersion = mcp.LATEST_PROTOCOL_VERSION
+	init.Params.Capabilities.Elicitation = &mcp.ElicitationCapabilities{Form: &struct{}{}}
+	_, err = c.Initialize(ctx, init)
+	require.NoError(t, err)
+	var request mcp.CallToolRequest
+	request.Params.Name = "reserve"
+	_, err = c.CallToolWithElicitation(ctx, request, time.Second, func(question context.Context, form mcp.FormElicitationRequest) (mcp.FormElicitationResult, error) {
+		if form.Message == "old" {
+			close(started)
+			<-question.Done()
+			close(withdrawn)
+			return mcp.FormElicitationResult{}, question.Err()
+		}
+		return mcp.FormElicitationResult{Action: "accept"}, question.Err()
+	})
+	require.NoError(t, err)
+	require.Empty(t, posted)
 }

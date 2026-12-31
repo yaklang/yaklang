@@ -57,7 +57,7 @@ aicommon.WithImageInput(&ypb.AIImageInputConfig{
 RESULT = aiagent.ImageResult(pngBytes, "image/png", {"operation": "screenshot"})~
 ```
 
-MCP 的内联图片和明确资源引用走相同通道，包括通用 `call_mcp_tool`。远端资源由原服务执行 `resources/read`，不会从文字路径猜测并读取本机文件。
+已挂载的 `mcp_<server>_<tool>` 工具通过同一通道返回内联图片和明确资源引用。远端资源由原服务执行 `resources/read`，不会从文字路径猜测并读取本机文件。
 
 对话需要读取引擎文件系统中的图片时，Agent 可以调用 `read_image(file)`。目录任务用 `find_file` 查找候选文件，再分批调用 `read_image`。`find_file` 的 `offset=0` 开启分页，后续请求沿用同一组搜索条件并传入 `next_offset`。偏移量以当前目录遍历顺序计算，连续分页适用于内容稳定的目录。目录附件本身提供目录树预览。
 

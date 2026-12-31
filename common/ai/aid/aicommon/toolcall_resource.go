@@ -52,8 +52,11 @@ func (t *ToolCaller) NewReviewedAsyncResource(review *ToolCallReviewResult, onRe
 	if t == nil || t.ctx == nil || t.cancel == nil || t.m == nil {
 		return nil, fmt.Errorf("%w: an initialized tool caller is required", asyncexecmanager.ErrInvalidResource)
 	}
-	if review == nil || review.caller != t || review.Tool == nil || review.Params == nil || review.DirectlyAnswer {
+	if review == nil || review.caller != t || review.Tool == nil || review.Tool.Tool == nil || review.Params == nil || review.DirectlyAnswer {
 		return nil, fmt.Errorf("%w: an approved tool review is required", asyncexecmanager.ErrInvalidResource)
+	}
+	if review.Tool.RequireForeground {
+		return nil, fmt.Errorf("%w: tool %q requires foreground execution", asyncexecmanager.ErrInvalidResource, review.Tool.Name)
 	}
 	if utils.IsNil(t.task) {
 		return nil, fmt.Errorf("%w: a tool caller task is required", asyncexecmanager.ErrInvalidResource)

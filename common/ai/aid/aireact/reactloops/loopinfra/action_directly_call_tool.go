@@ -277,6 +277,7 @@ var loopAction_directlyCallTool = &reactloops.LoopAction{
 			"directly_call_tool_name",
 			aitool.WithParam_Description("选择单调用形式时填写；存在 directly_call_tool_params_group 时必须省略。填写一个已启用工具的准确名称。优先选择 CACHE_TOOL_CALL 中已展示参数 Schema 的工具；未缓存但已启用的工具仍可解析并产生告警。下面是经过 CI 校验且可执行的单调用格式：\n"+directlyCallToolScalarOutputExampleJSON),
 		),
+		directCopyOption(),
 		aitool.WithRawParam("directly_call_tool_params", map[string]any{
 			"type": []string{"object", "string"},
 		}, aitool.WithParam_Description(`选择单调用形式时填写；存在 directly_call_tool_params_group 时必须省略。优先使用 JSON object 提供该工具的完整参数；为兼容旧协议仍接受包含 JSON object 的字符串。参数结构必须符合 CACHE_TOOL_CALL 中该工具的 Params Schema。`)),
@@ -451,6 +452,13 @@ var loopAction_directlyCallTool = &reactloops.LoopAction{
 			}
 			mergedBlockParams := aicommon.MergeActionAITagParams(action, params, getDirectlyCallToolParamNames(loop, toolName))
 
+			spec, err := directCopySpec(action)
+			if err == nil {
+				err = resolveDirectCopy(loop, spec, tool, params)
+			}
+			if err != nil {
+				return nil, false, tool, directToolParameterError(loop, name, err)
+			}
 			valid, validationErrors := tool.ValidateParams(params)
 			if !valid {
 				validationSummary := strings.Join(validationErrors, "; ")

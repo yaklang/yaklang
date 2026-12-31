@@ -314,3 +314,60 @@ func TestReadFile_RelativePath(t *testing.T) {
 	assert.Assert(t, strings.Contains(stdout, "world"),
 		"should read file content correctly")
 }
+
+func TestReadFileSingleCopyAndVerbatim(t *testing.T) {
+	tool := getReadFileTool(t)
+	path := filepath.Join(t.TempDir(), "instructions.txt")
+	const excerpt = "\r\n  保留  two spaces  \r\n\t%v | 02\n"
+	assert.NilError(t, os.WriteFile(path, []byte("omit\n"+excerpt+"last"), 0600))
+	normal, _ := execReadFileTool(t, tool, aitool.InvokeParams{"file": path, "mode": "lines"})
+	assert.Equal(t, strings.Count(normal, "two spaces"), 1)
+	assert.Assert(t, strings.Contains(normal, "displayed-lines: 5"))
+	for _, tc := range []struct {
+		start, count int
+		want         string
+	}{
+		{2, 3, excerpt}, {5, 1, "last"}, {1, 1, "omit\n"},
+	} {
+		got, _ := execReadFileTool(t, tool, aitool.InvokeParams{"file": path, "mode": "verbatim", "offset": tc.start, "lines": tc.count})
+		assert.Equal(t, got, tc.want)
+	}
+	assert.NilError(t, os.WriteFile(path, []byte("keep\n"+strings.Repeat("long", 8000)), 0600))
+	got, errOut := execReadFileTool(t, tool, aitool.InvokeParams{"file": path, "mode": "verbatim", "lines": 2})
+	assert.Assert(t, !strings.Contains(got, "keep") && strings.Contains(got+errOut, "30000"))
+	assert.NilError(t, os.WriteFile(path, []byte(strings.Repeat("long", 16000)+"\nlast"), 0600))
+	got, _ = execReadFileTool(t, tool, aitool.InvokeParams{"file": path, "mode": "verbatim", "offset": 2})
+	assert.Equal(t, got, "last")
+}
+
+func TestReadFileMultibyteProgress(t *testing.T) {
+	tool := getReadFileTool(t)
+	path := filepath.Join(t.TempDir(), "lines.txt")
+	data := "中文\r\nnext\n末尾"
+	assert.NilError(t, os.WriteFile(path, []byte(data), 0600))
+	lines, _ := execReadFileTool(t, tool, aitool.InvokeParams{"file": path})
+	assert.Assert(t, strings.Contains(lines, fmt.Sprintf("read-bytes: %d ", len(data))) && strings.Contains(lines, "100.00%"))
+	lines, _ = execReadFileTool(t, tool, aitool.InvokeParams{"file": path, "offset": 2, "lines": 1})
+	assert.Assert(t, strings.Contains(lines, "read-bytes: 13 ") && strings.Contains(lines, "2 | next"))
+	chunk, _ := execReadFileTool(t, tool, aitool.InvokeParams{"file": path, "mode": "chunk"})
+	assert.Assert(t, strings.Contains(chunk, fmt.Sprintf("read: %d bytes", len(data))))
+	large := strings.Repeat("文", 6000) + "\n" + strings.Repeat("字", 6000)
+	assert.NilError(t, os.WriteFile(path, []byte(large), 0600))
+	got, errOut := execReadFileTool(t, tool, aitool.InvokeParams{"file": path, "mode": "verbatim"})
+	assert.Assert(t, !strings.Contains(got, "文") && strings.Contains(got+errOut, "30000"))
+}
+
+func TestReadFileTruncationAndVerbatimByteLimit(t *testing.T) {
+	tool := getReadFileTool(t)
+	path := filepath.Join(t.TempDir(), "limit.txt")
+	exact := strings.Repeat("字", 10000)
+	assert.NilError(t, os.WriteFile(path, []byte(exact), 0600))
+	lines, _ := execReadFileTool(t, tool, aitool.InvokeParams{"file": path, "mode": "lines", "line-size": 3})
+	assert.Assert(t, strings.Contains(lines, "1 | 字字字... [truncated]"))
+	params := aitool.InvokeParams{"file": path, "mode": "verbatim"}
+	got, _ := execReadFileTool(t, tool, params)
+	assert.Equal(t, got, exact)
+	assert.NilError(t, os.WriteFile(path, []byte(exact+"\n"), 0600))
+	got, errOut := execReadFileTool(t, tool, params)
+	assert.Assert(t, !strings.Contains(got, "字") && strings.Contains(got+errOut, "30000"))
+}

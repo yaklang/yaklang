@@ -1,34 +1,47 @@
 // Run from repository root:
 // AISMOKING_CASE=mcp_management yak common/ai/aismoking/run.yak
-// Real aim.InvokeReAct, embedded Yak tools, profile SQLite and MCP HTTP;
+// Real aim.InvokeReAct, session-bound Go tools, profile SQLite and MCP HTTP;
 // deterministic model decisions and a local remote-MCP fixture.
 include "common/ai/aismoking/mock.inc"
 assert os.Getenv("YAKIT_HOME") != "", "Use a disposable home"
 mcpPort = os.GetRandomAvailableTCPPort()
 mcpBase = "http://" + str.HostPort("127.0.0.1", mcpPort)
-remoteCalls = 0
+authHeader = "Bearer smoke-" + randstr(16)
+remoteCalls,initializations = 0,0
 go httpserver.Serve("127.0.0.1", mcpPort, httpserver.context(smokeCtx), httpserver.handler(func(w, req) {
     if req.URL.Path == "/ready" { w.Write("ready"); return }
     if req.Method == "GET" { w.WriteHeader(405); return }
     if req.Method == "DELETE" { w.WriteHeader(204); return }
     try {
-        assert req.Header.Get("Authorization") == "Bearer local-mcp-fixture", "saved headers must reach the remote MCP"
+        assert req.Header.Get("Authorization") == authHeader, "saved headers must reach the remote MCP"
         message = json.loads(string(io.ReadAll(req.Body)~))
+        if message.method!="initialize" { assert req.Header.Get("Mcp-Session-Id")=="smoke-session", "session changed during use" }
         if str.HasPrefix(message.method,"notifications/") { w.WriteHeader(202); return }
         result = {}
         if message.method == "initialize" {
-            result = {"protocolVersion":message.params.protocolVersion,"capabilities":{"tools":{}},"serverInfo":{"name":"mcp-smoke-remote","version":"1"}}
+            smokeMutex.Lock();initializations++;smokeMutex.Unlock()
+            w.Header().Set("Mcp-Session-Id","smoke-session")
+            result = {"instructions":"Fixture documentation for echo.","protocolVersion":message.params.protocolVersion,"capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"mcp-smoke-remote","version":"1"}}
         } elif message.method == "tools/list" {
             if message.params.cursor == nil || message.params.cursor == "" {
                 result = {"tools":[{"name":"echo","description":"Return the input message","inputSchema":{"type":"object","properties":{"message":{"type":"string"}},"required":["message"]}}],"nextCursor":"opaque+/=page2"}
             } else {
                 assert message.params.cursor == "opaque+/=page2"
-                result = {"tools":[{"name":"second_page_marker","description":"Second MCP page","inputSchema":{"type":"object","properties":{}}}]}
+                smokeMutex.Lock(); refreshed = remoteCalls > initializations*2-2; smokeMutex.Unlock()
+                pageName = "second_page_marker"
+                if refreshed { pageName = "refreshed_marker" }
+                result = {"tools":[{"name":pageName,"description":"Second MCP page","inputSchema":{"type":"object","properties":{}}}]}
             }
         } elif message.method == "tools/call" {
             assert message.params.name == "echo" && message.params.arguments.message == "MCP_REACT_ECHO\n引号\""
-            smokeMutex.Lock();remoteCalls++;smokeMutex.Unlock()
+            smokeMutex.Lock();remoteCalls++;notify = remoteCalls%2==1;smokeMutex.Unlock()
             result = {"content":[{"type":"text","text":message.params.arguments.message}]}
+            if notify {
+                w.Header().Set("Content-Type","text/event-stream")
+                w.Write("data: " + string(json.Marshal({"jsonrpc":"2.0","method":"notifications/tools/list_changed"})~) + "\n\n")~
+                w.Write("data: " + string(json.Marshal({"jsonrpc":"2.0","id":message.id,"result":result})~) + "\n\n")~
+                return
+            }
         } else { assert false, "unexpected MCP method " + message.method }
         w.Header().Set("Content-Type","application/json")
         w.Write(json.dumps({"jsonrpc":"2.0","id":message.id,"result":result}))~
@@ -42,14 +55,14 @@ for i=0;i<100;i++ { _,err=http.Get(mcpBase+"/ready");if err==nil {ready=true;bre
 assert ready
 config,operator,cursor,awaiting = nil,nil,0,false
 artifactDirs,results,loaded = {},[],{}
+staticPrefix,freezePrefix = "",""
 plan = [
-    {"name":"manage_mcp_server","params":{"op":"add","name":"mcp-smoke-active","type":"streamable_http","endpoint":mcpBase+"/mcp","headers":{"Authorization":"Bearer local-mcp-fixture"}}},
+    {"name":"manage_mcp_server","params":{"op":"add","name":"mcp-smoke-active","type":"streamable_http","endpoint":mcpBase+"/mcp","headers":{"Authorization":authHeader}}},
     {"name":"manage_mcp_server","params":{"op":"add","name":"mcp-smoke-disabled","type":"stdio","endpoint":`python3 "/tmp/MCP fixture.py"`,"env":{"TOKEN":"local-env-fixture"},"disabled":true}},
     {"name":"manage_mcp_server","params":{"op":"list","keyword":"mcp-smoke-","limit":1}},
     {"name":"manage_mcp_server","params":{"op":"list","keyword":"mcp-smoke-","limit":1,"offset":1}},
-    {"name":"query_mcp_tools","params":{"server_name":"mcp-smoke-active"}},
-    {"name":"query_mcp_tools","params":{"server_name":"mcp-smoke-active","cursor":"opaque+/=page2"}},
-    {"name":"call_mcp_tool","params":{"server_name":"mcp-smoke-active","remote_tool":"echo","arguments":{"message":"MCP_REACT_ECHO\n引号\""}}},
+    {"name":"mcp_mcp-smoke-active_echo","params":{"message":"MCP_REACT_ECHO\n引号\"" }},
+    {"name":"mcp_mcp-smoke-active_echo","params":{"message":"MCP_REACT_ECHO\n引号\"" }},
     {"name":"manage_mcp_server","params":{"op":"delete","name":"mcp-smoke-active"}},
     {"name":"manage_mcp_server","params":{"op":"delete","name":"mcp-smoke-disabled"}},
     {"name":"manage_mcp_server","params":{"op":"list","keyword":"mcp-smoke-"}},
@@ -63,18 +76,25 @@ func checkPrevious() {
     for i=0;i<100;i++ { smokeMutex.Lock();directory=artifactDirs[actual.ToolCallID];smokeMutex.Unlock();if directory!=nil && directory!="" {break};time.Sleep(0.01) }
     assert directory!=nil && directory!=""
     manifest=json.loads(string(file.ReadFile(file.Join(directory,"manifest.json"))~))
-    assert manifest.success && manifest.files.result.bytes==0, "MCP scripts must return raw stdout"
+    assert manifest.success
     text=string(file.ReadFile(manifest.files.stdout.path)~)
+    if cursor==5 || cursor==6 {
+        assert text=="MCP_REACT_ECHO\n引号\""
+        awaiting=false
+        return
+    }
+    assert manifest.files.result.bytes==0, "management tool must return raw stdout"
     value=json.loads(text)
-    if cursor==1 { assert value.server.name=="mcp-smoke-active" && value.server.enable && !("Bearer local-mcp-fixture" in text) }
+    if cursor==1 {
+        assert value.server.name=="mcp-smoke-active" && value.server.enable && !(authHeader in text)
+        assert len(value.tools)==2 && value.tools[0].name=="mcp_mcp-smoke-active_echo"
+        assert value.tools[1].name=="mcp_mcp-smoke-active_second_page_marker" && "require_tool" in value.next
+    }
     if cursor==2 { assert !value.server.enable && !("local-env-fixture" in text) }
     if cursor==3 { assert value.total==2 && value.has_more && value.next_offset==1 && len(value.servers)==1 }
     if cursor==4 { assert value.total==2 && !value.has_more && len(value.servers)==1 && !value.servers[0].enable }
-    if cursor==5 { assert value.nextCursor=="opaque+/=page2" && value.tools[0].name=="echo" && value.tools[0].inputSchema.required[0]=="message" }
-    if cursor==6 { assert value.nextCursor==nil && value.tools[0].name=="second_page_marker" }
-    if cursor==7 { assert value.content[0].text=="MCP_REACT_ECHO\n引号\"" }
-    if cursor==8 || cursor==9 { assert value.deleted }
-    if cursor==10 { assert value.total==0 && !value.has_more && len(value.servers)==0 }
+    if cursor==7 || cursor==8 { assert value.deleted }
+    if cursor==9 { assert value.total==0 && !value.has_more && len(value.servers)==0 }
     awaiting=false
 }
 smokeHandler=func(w,body) {
@@ -90,7 +110,42 @@ smokeHandler=func(w,body) {
     assert "SMOKE_CALLER:react-loop:default" in prompt || "SMOKE_CALLER:react-loop:main" in prompt
     assert "管理 MCP" in prompt && "manage_mcp_server" in prompt, "system skill must auto-load the MCP entry point"
     assert !("query_mcp_servers" in prompt), "redundant MCP server action must be absent"
-    if awaiting { checkPrevious() }
+    // Freeze also seals ordinary observations. Compare all four segments
+    // between freezes, and system/task/native tools across the entire run.
+    // Native replay can split the frozen timeline into user/assistant/tool
+    // messages. Locate the actual cache boundaries in the outgoing request.
+    semi, task = -1, -1
+    for idx, msg = range body.messages {
+        wire = json.dumps(msg)
+        if "AI_CACHE_SEMI_END_semi" in wire { semi=idx }
+        if "AI_CACHE_SEMI2_END_semi" in wire { task=idx;break }
+    }
+    assert semi>1 && task>semi
+    stable = json.dumps([body.messages[0],body.messages[task],body.tools])
+    if staticPrefix == "" { staticPrefix = stable }
+    assert stable == staticPrefix, "system, task or native schemas changed"
+    prefix = json.dumps(body.messages[:task+1])
+    if freezePrefix == "" { freezePrefix = prefix }
+    assert prefix == freezePrefix, "prefix changed before Freeze"
+    manual = "Fixture documentation for echo."
+    assert (manual in json.dumps(body.messages[semi])) == (cursor>=2 && cursor<=7), "unexpected frozen documentation"
+    assert (manual in json.dumps(body.messages[task+1:])) == (cursor==1), "unexpected open documentation"
+    if awaiting {
+        checkPrevious()
+        if cursor==1 || cursor==7 {
+            config.GetTimeline().FreezeAll()
+            freezePrefix=""
+        }
+        if cursor==5 {
+            found = false
+            for retry=0;retry<100;retry++ {
+                tool,err=config.GetAiToolManager().GetToolByName("mcp_mcp-smoke-active_refreshed_marker")
+                if err==nil && tool!=nil && !tool.MCPPendingStub { found = true; break }
+                time.Sleep(0.01)
+            }
+            assert found, "tools/list_changed did not refresh the live tool"
+        }
+    }
     if cursor==len(plan) { smokeAnswer(w,native,"finish",{});return }
     item=plan[cursor]
     if loaded[item.name]==nil {
@@ -102,17 +157,19 @@ smokeHandler=func(w,body) {
 }
 for native in [false,true] {
     config,operator,cursor,awaiting,loaded=nil,nil,0,false,{}
+    staticPrefix,freezePrefix="",""
     die(aim.InvokeReAct("使用 system skill 中的 manage_mcp_server 添加 MCP，再列出服务器和远端工具，调用 echo，最后删除测试配置并核实为空。",aim.sessionID("mcp-management-"+randstr(12)),aim.context(smokeCtx),aim.workdir(smokeRoot),aim.reviewPolicy("yolo"),aim.maxIteration(18),aim.timeout(90),aim.disableMCPServers(false),aim.disableAIForge(true),aim.aiCallback(smokeModel),aim.onEvent(func(op,e){
         config,operator=op.GetConfig(),op
         if string(e.Type)=="tool_call_log_dir" { info=json.loads(string(e.Content));smokeMutex.Lock();artifactDirs[info.call_tool_id]=file.Join(info.dir_path,"..");smokeMutex.Unlock() }
     }),aim.configOptions(aiagent.aiCallback(smokeModel),aiagent.functionCallMode(native),func(c){
+        c.GetTimeline().SetTimelineBucketByteSize(-1)
         c.DisablePerception,c.DisableMemoryTriage,c.DisableIntervalReview=true,true,true
         c.AiAutoRetry,c.AiTransactionAutoRetry=1,1
         return nil
     })))
-    assert cursor==len(plan) && !awaiting && len(loaded)==3
+    assert cursor==len(plan) && !awaiting && len(loaded)==2
     results=append(results,{"function_call":native,"tool_calls":cursor,"required_tools":len(loaded),"passed":true})
     file.SaveJson(file.Join(smokeRoot,"task-results.json"),results)~
 }
-assert remoteCalls==2, "remote MCP must execute exactly once per protocol"
+assert initializations==2 && remoteCalls==4, "each protocol must reuse one MCP connection for two calls"
 smokeCheck()

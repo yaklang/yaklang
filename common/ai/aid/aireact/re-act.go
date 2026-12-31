@@ -15,6 +15,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/ai"
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
+	"github.com/yaklang/yaklang/common/ai/aid/aicommon/aiskillloader"
 	"github.com/yaklang/yaklang/common/ai/aid/aimem"
 	"github.com/yaklang/yaklang/common/ai/aid/aireact/reactloops"
 	"github.com/yaklang/yaklang/common/ai/aid/aireact/reactloops/asyncexecmanager"
@@ -33,6 +34,8 @@ import (
 )
 
 const MainTaskQueueName = "react-main-queue"
+
+var builtinSkillCatalog aiskillloader.BuiltinSkillCatalog
 
 // 同步类型常量
 const (
@@ -228,6 +231,11 @@ func NewReAct(opts ...aicommon.ConfigOption) (*ReAct, error) {
 		aiSkillsDir := consts.GetDefaultAISkillsDir()
 		if err := ExtractBuiltinSkillsToDir(aiSkillsDir); err != nil {
 			log.Warnf("failed to extract built-in skills to %s: %v", aiSkillsDir, err)
+		}
+		if loader, ok := cfg.GetSkillLoader().(*aiskillloader.AutoSkillLoader); ok {
+			if err := loader.UseBuiltinCatalog(&builtinSkillCatalog, GetBuiltinSkillsFS()); err != nil {
+				log.Warnf("failed to scope database skills to the current release: %v", err)
+			}
 		}
 		if err := cfg.LoadBuiltinSkillsFromDir(aiSkillsDir); err != nil {
 			log.Warnf("failed to load skills from %s: %v", aiSkillsDir, err)
@@ -491,16 +499,16 @@ func NewReAct(opts ...aicommon.ConfigOption) (*ReAct, error) {
 	// OverrideToolByName AFTER loadExtraMCPServers calls RestrictToTools,
 	// silently defeating the restriction (fail-open) and racing the tool
 	// manager's enable map. Skipping it keeps the restriction authoritative.
-	if !react.config.DisallowMCPServers && !react.config.RestrictToolsToExtraMCPServers {
+	if session := react.config.MCPServerSession(); session != nil {
 		// Synchronously pre-load MCP stub tools from DB into the tool manager
 		// so they appear in the system prompt on the very first request, before
 		// the background connection goroutine has finished.
-		react.preloadMCPStubsFromDB()
+		react.preloadMCPStubsFromDB(session)
 
 		// Fire-and-forget: connect to MCP servers, write fresh tool metadata
 		// to DB, then append live tools (with real callbacks) to AiToolManager,
 		// replacing the stubs. The first user query is not blocked.
-		react.loadMCPServers()
+		react.loadMCPServers(session)
 	}
 
 	constructed = true
@@ -988,7 +996,7 @@ func (r *ReAct) WaitLifecycleStopped() {
 }
 
 // loadMCPServers loads AI tools from enabled MCP servers asynchronously
-func (r *ReAct) loadMCPServers() {
+func (r *ReAct) loadMCPServers(session *buildinaitools.MCPServerSession) {
 	go func() {
 		emitter := r.config.GetEmitter()
 		startLoadingPR, startLoadingPW := utils.NewPipe()
@@ -1000,28 +1008,7 @@ func (r *ReAct) loadMCPServers() {
 		promptStartLoadingOnce := utils.NewOnce()
 		promptDoneLoadingOnce := utils.NewOnce()
 
-		onToolsListChanged := func(serverName string, tools []*aitool.Tool, removed []string) {
-			mng := r.config.GetAiToolManager()
-			if mng == nil {
-				return
-			}
-			for _, t := range tools {
-				if t != nil {
-					mng.OverrideToolByName(t)
-				}
-			}
-			for _, name := range removed {
-				mng.RemoveToolByName(name)
-			}
-			if len(tools) > 0 || len(removed) > 0 {
-				log.Infof(
-					"MCP server %q tools list_changed: refreshed %d tool(s), removed %d",
-					serverName, len(tools), len(removed),
-				)
-			}
-		}
-
-		tools, err := aitool.LoadAllEnabledAIToolsFromMCPServersWithCallback(
+		_, err := aitool.LoadEnabledMCPServers(
 			consts.GetGormProfileDatabase(),
 			r.config.Ctx,
 			func(mcpServer *schema.MCPServer) {
@@ -1056,19 +1043,10 @@ func (r *ReAct) loadMCPServers() {
 				startLoadingPW.Close()
 				doneLoadingPW.Close()
 			},
-			onToolsListChanged,
+			session.MountMCPServer,
 		)
 		if err != nil {
 			log.Errorf("load tools failed: %v", err)
-		}
-		if len(tools) > 0 {
-			mng := r.config.GetAiToolManager()
-			// Use OverrideToolByName so live MCP tools replace any stub tools
-			// that were pre-loaded from the DB cache (AppendTools skips
-			// already-registered names, so stubs would block live replacements).
-			for _, t := range tools {
-				mng.OverrideToolByName(t)
-			}
 		}
 	}()
 }
@@ -1077,10 +1055,7 @@ func (r *ReAct) loadMCPServers() {
 // manager synchronously, before the background MCP server connection goroutine
 // finishes. This ensures MCP tools appear in the system prompt on the first
 // request even when the remote MCP server hasn't responded yet.
-// Once loadMCPServers completes, AppendTools will replace each stub with a
-// live tool carrying a real network callback (OverrideToolByName semantics via
-// AppendTools dedup logic).
-func (r *ReAct) preloadMCPStubsFromDB() {
+func (r *ReAct) preloadMCPStubsFromDB(session *buildinaitools.MCPServerSession) {
 	db := consts.GetGormProfileDatabase()
 	if db == nil {
 		return
@@ -1094,22 +1069,19 @@ func (r *ReAct) preloadMCPStubsFromDB() {
 		return
 	}
 
-	mng := r.config.GetAiToolManager()
-	if mng == nil {
-		return
-	}
-
-	var stubs []*aitool.Tool
+	var names []string
+	stubs := make(map[string][]*aitool.Tool)
 	for _, cfg := range cfgs {
 		fullName := fmt.Sprintf("mcp_%s_%s", cfg.ServerName, cfg.ToolName)
-		stub := buildinaitools.BuildStubToolFromMCPCachePublic(fullName, cfg)
-		if stub != nil {
-			stubs = append(stubs, stub)
+		if stub := buildinaitools.BuildStubToolFromMCPCachePublic(fullName, cfg); stub != nil {
+			if len(stubs[cfg.ServerName]) == 0 {
+				names = append(names, cfg.ServerName)
+			}
+			stubs[cfg.ServerName] = append(stubs[cfg.ServerName], stub)
 		}
 	}
-	if len(stubs) > 0 {
-		mng.AppendTools(stubs...)
-		log.Infof("preloaded %d MCP tool stubs from DB cache into tool manager", len(stubs))
+	for _, name := range names {
+		session.Preload(name, stubs[name])
 	}
 }
 

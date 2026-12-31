@@ -458,7 +458,7 @@ var toolCallReasonOutputs = []aitool.ToolOption{
 // summary of recent tool-call results so the generated reason can reference the
 // specific progress that motivates this call. The optional intent identifier
 // distinguishes siblings that use the same tool and have no explicit reason.
-func buildToolCallReasonPrompt(tool *aitool.Tool, params aitool.InvokeParams, task AITask, intentIdentifier string) string {
+func buildToolCallReasonPrompt(tool *aitool.Tool, params aitool.InvokeParams, task AITask, intentIdentifier, language string) string {
 	var sb strings.Builder
 	sb.WriteString("Generate a terse reason (at most 30 characters, including spaces) stating WHAT this tool call does right now. " +
 		"Focus on the concrete current action, not on prior steps or transitions. " +
@@ -492,9 +492,21 @@ func buildToolCallReasonPrompt(tool *aitool.Tool, params aitool.InvokeParams, ta
 	}
 	if len(params) > 0 {
 		sb.WriteString("Params:\n")
-		sb.WriteString(renderParamsAsYAML(params))
+		summary := make(aitool.InvokeParams, len(params))
+		for key, value := range params {
+			if text, ok := value.(string); ok && len(text) > 256 {
+				value = fmt.Sprintf("[text omitted, %d bytes]", len(text))
+			}
+			summary[key] = value
+		}
+		sb.WriteString(renderParamsAsYAML(summary))
 	}
-	sb.WriteString("\nMatch the language of the user input (Chinese if the user writes in Chinese, English otherwise).\nOutput only the reason in the `reason` field.")
+	if language = strings.TrimSpace(language); language != "" {
+		fmt.Fprintf(&sb, "\nWrite the reason in %s.\n", language)
+	} else {
+		sb.WriteString("\nMatch the language of the user input.\n")
+	}
+	sb.WriteString("Output only the reason in the `reason` field.")
 	return sb.String()
 }
 
@@ -787,7 +799,11 @@ func (t *ToolCaller) generateReasonIfNeeded(tool *aitool.Tool, params aitool.Inv
 	t.config.ScheduleAuxiliaryTask(t.ctx,
 		CallerLabelToolCallReason,
 		func() string {
-			return buildToolCallReasonPrompt(tool, params, t.task, t.destinationIdentifier)
+			var language string
+			if cfg, ok := t.config.(interface{ GetLanguage() string }); ok {
+				language = cfg.GetLanguage()
+			}
+			return buildToolCallReasonPrompt(tool, params, t.task, t.destinationIdentifier, language)
 		},
 		func(action *Action) {
 			reason := strings.TrimSpace(action.GetString("reason"))

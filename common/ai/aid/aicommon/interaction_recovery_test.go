@@ -125,7 +125,7 @@ func TestToolReceiptRestoredWithoutPublishingAnswers(t *testing.T) {
 	form := clarificationForm(t)
 	done := make(chan error, 1)
 	go func() {
-		_, err := live.requestToolQuestion(ctx, "task", interaction.QuestionRequest{Form: form})
+		_, err := live.requestToolQuestion(ctx, ctx, "task", interaction.QuestionRequest{Form: form})
 		done <- err
 	}()
 	snapshot := func() *schema.AiOutputEvent {

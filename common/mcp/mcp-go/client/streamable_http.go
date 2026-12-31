@@ -646,7 +646,14 @@ func (c *StreamableHTTPMCPClient) readResponseFromSSE(
 	state streamableHTTPClientState,
 ) (*json.RawMessage, error) {
 	var result *json.RawMessage
-	forms := make(map[string]struct{})
+	// These requests originate at the server. A withdrawal must never cancel
+	// the enclosing tools/call, even when the IDs happen to coincide.
+	forms := make(map[any]context.CancelFunc)
+	defer func() {
+		for _, stop := range forms {
+			stop()
+		}
+	}()
 
 	err := consumeSSE(reader, func(payload json.RawMessage) (bool, error) {
 		var base struct {
@@ -663,6 +670,16 @@ func (c *StreamableHTTPMCPClient) readResponseFromSSE(
 		}
 
 		if base.ID == nil {
+			if base.Method == "notifications/cancelled" && len(forms) > 0 {
+				var params struct {
+					RequestID json.RawMessage `json:"requestId"`
+				}
+				if json.Unmarshal(base.Params, &params) == nil {
+					if key, ok := serverRequestKey(params.RequestID); ok && forms[key] != nil {
+						forms[key]()
+					}
+				}
+			}
 			if state.initialized {
 				c.dispatchSSEPayload(payload)
 			} else {
@@ -674,12 +691,13 @@ func (c *StreamableHTTPMCPClient) readResponseFromSSE(
 		}
 
 		if base.Method != "" {
-			if base.Method == mcp.MethodElicitationCreate && state.formElicitation && validServerRequestID(base.ID) {
-				key := string(base.ID)
-				if _, duplicate := forms[key]; !duplicate {
-					forms[key] = struct{}{}
+			if base.Method == mcp.MethodElicitationCreate && state.formElicitation {
+				if key, ok := serverRequestKey(base.ID); ok && forms[key] == nil {
+					formCtx, stop := context.WithCancel(ctx)
+					forms[key] = stop
 					go func() {
-						if err := c.replyToForm(ctx, base.ID, base.Params, state); err != nil && ctx.Err() == nil {
+						defer stop()
+						if err := c.replyToForm(formCtx, base.ID, base.Params, state); err != nil && formCtx.Err() == nil {
 							cancel(err)
 						}
 					}()

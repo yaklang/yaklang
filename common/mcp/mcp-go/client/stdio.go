@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
 )
@@ -91,10 +92,16 @@ func NewStdioMCPClientWithContext(ctx context.Context, command string, env []str
 // Returns an error if there are issues closing stdin or waiting for the subprocess to terminate.
 func (c *StdioMCPClient) Close() error {
 	close(c.done)
-	if err := c.stdin.Close(); err != nil {
-		return fmt.Errorf("failed to close stdin: %w", err)
+	// Allow the server to flush state on EOF. A server that ignores stdin
+	// must not hold up session teardown or registry deletion indefinitely.
+	closeErr := c.stdin.Close()
+	timer := time.AfterFunc(3*time.Second, func() { _ = c.cmd.Process.Kill() })
+	defer timer.Stop()
+	waitErr := c.cmd.Wait()
+	if closeErr != nil {
+		return fmt.Errorf("failed to close stdin: %w", closeErr)
 	}
-	return c.cmd.Wait()
+	return waitErr
 }
 
 // OnNotification registers a handler function to be called when notifications are received.

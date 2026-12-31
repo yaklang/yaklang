@@ -45,6 +45,9 @@ func (c *Config) recordRecentlyUsedToolForMode(tool *aitool.Tool, native, preloa
 		entry = mutation.Reuse
 	}
 	changed := false
+	if name, text := tool.MCPDocumentation(); text != "" {
+		changed = c.appendMCPDocumentation(name, text)
+	}
 	if entry != nil {
 		payload := buildinaitools.RenderRecentToolEntryForPromotion(entry)
 		fullPayload := payload
@@ -57,12 +60,13 @@ func (c *Config) recordRecentlyUsedToolForMode(tool *aitool.Tool, native, preloa
 				break
 			}
 		}
-		changed = c.appendToolCacheDelta(entry.Name, operation, payload)
-		if !changed && operation == TimelinePromotedOperationReuse {
+		appended := c.appendToolCacheDelta(entry.Name, operation, payload)
+		if !appended && operation == TimelinePromotedOperationReuse {
 			// A concurrent explicit rollback can remove the referenced schema.
 			// Recover with a complete delta instead of silently dropping the use.
-			changed = c.appendToolCacheDelta(entry.Name, TimelinePromotedOperationUpsert, fullPayload)
+			appended = c.appendToolCacheDelta(entry.Name, TimelinePromotedOperationUpsert, fullPayload)
 		}
+		changed = changed || appended
 	}
 	for _, deleted := range mutation.Deleted {
 		if deleted != nil {

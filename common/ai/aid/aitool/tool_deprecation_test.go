@@ -23,14 +23,14 @@ func TestDeprecatedAIToolCachedInvocation(t *testing.T) {
 			// Even invalid legacy arguments should receive migration guidance,
 			// rather than a schema error encouraging a retry of the old tool.
 			out, err := tool.InvokeWithParams(map[string]any{})
-			require.ErrorContains(t, err, "load_pcapfile")
+			require.ErrorContains(t, err, schema.AIToolDeprecationError(name).Error())
 			require.False(t, out.Success)
 			out, err = tool.InvokeWithOrderedParams(nil)
-			require.ErrorContains(t, err, "query_pcapdb")
+			require.ErrorContains(t, err, schema.AIToolDeprecationError(name).Error())
 			require.False(t, out.Success)
 			result, err := tool.ExecuteToolWithCapture(context.Background(), map[string]any{"file": "old.pcap"}, NewToolInvokeConfig())
 			require.Nil(t, result)
-			require.ErrorContains(t, err, "manage_pcapdb")
+			require.ErrorContains(t, err, schema.AIToolDeprecationError(name).Error())
 			require.False(t, called)
 		})
 	}

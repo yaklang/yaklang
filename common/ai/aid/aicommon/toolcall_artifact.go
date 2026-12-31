@@ -524,6 +524,7 @@ func normalizeToolResultData(toolResult *aitool.ToolResult, combined, resultText
 	if toolResult == nil {
 		return
 	}
+	toolResult.VerbatimText = ""
 	// Data is the canonical textual representation after tool completion;
 	// image references live separately. Historical shrink fields must not
 	// bypass the canonical text during Timeline rendering.
@@ -771,6 +772,16 @@ func (b *toolCallArtifactBundle) finalize(
 		normalizeToolResultData(toolResult, combined, resultText, toolArtifactHint(nil, err))
 		log.Warnf("tool artifact report persistence failed: %v", err)
 		return imageFailure(err)
+	}
+	// Only a complete stdout observation may be addressed by line. Check
+	// both the capture and the normalized preview, which have separate limits.
+	if params["mode"] == "verbatim" && b.preview != nil && !hadImages && resultText == "" && legacyStderr == "" &&
+		files["stdout"].Persistent && files["stderr"].Persistent && files["combined_output"].Persistent &&
+		files["stderr"].Bytes == 0 && files["stdout"].Bytes == int64(len(combined)) &&
+		files["combined_output"].Bytes == int64(len(combined)) && len(combined) <= maxVerbatimBytes {
+		if body := visibleToolBody(toolResult, observationPrefix); body == combined && bytes.Equal(b.preview.Snapshot(), []byte(body)) {
+			toolResult.VerbatimText = body
+		}
 	}
 	// Only a complete manifest/report bundle is durable. Any earlier error keeps
 	// finalized=false so ToolCaller's deferred rollback removes the partial tree.

@@ -25,7 +25,7 @@ func TestDeprecatedAIToolsCannotReturnThroughManager(t *testing.T) {
 			tool, err := manager.GetToolByName(name)
 			require.Nil(t, tool)
 			require.ErrorContains(t, err, "deprecated")
-			require.ErrorContains(t, err, "load_pcapfile")
+			require.ErrorContains(t, err, schema.AIToolDeprecationError(name).Error())
 		}
 		enabled, err := manager.GetEnableTools()
 		require.NoError(t, err)
@@ -42,7 +42,7 @@ func TestDeprecatedAIToolsCannotReturnThroughManager(t *testing.T) {
 		fork := manager.ForkForSession()
 		for _, name := range schema.DeprecatedAIToolNames() {
 			_, err := fork.GetToolByName(name)
-			require.ErrorContains(t, err, "pcapdb")
+			require.ErrorContains(t, err, schema.AIToolDeprecationError(name).Error())
 		}
 	}
 }

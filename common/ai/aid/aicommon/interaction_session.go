@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -255,7 +256,7 @@ func (c *Config) RequestQuestions(ctx context.Context, taskID string, questions 
 
 func (c *Config) RequestClarification(ctx context.Context, taskID string, questions []interaction.Question, form *interaction.QuestionForm, blocking bool, timeoutSeconds int) (any, error) {
 	request := interaction.QuestionRequest{Questions: questions, Form: form, ReplyTo: interaction.QuestionRecipient{Kind: interaction.ReplyToConversation}}
-	result, err := c.requestClarification(ctx, taskID, request, blocking, timeoutSeconds)
+	result, err := c.requestClarification(ctx, nil, taskID, request, blocking, timeoutSeconds)
 	if err != nil {
 		return nil, err
 	}
@@ -270,17 +271,18 @@ func (c *Config) RequestClarification(ctx context.Context, taskID string, questi
 }
 
 // requestToolQuestion returns the validated submission to the invoking tool.
+// The tool can withdraw ctx independently of the enclosing taskCtx.
 // A dismissed question has no submission. An explicit form skip maps to an MCP decline.
-func (c *Config) requestToolQuestion(ctx context.Context, taskID string, request interaction.QuestionRequest) (*interaction.Submission, error) {
+func (c *Config) requestToolQuestion(ctx, taskCtx context.Context, taskID string, request interaction.QuestionRequest) (*interaction.Submission, error) {
 	request.ReplyTo.Kind = interaction.ReplyToTool
-	result, err := c.requestClarification(ctx, taskID, request, true, 0)
+	result, err := c.requestClarification(ctx, taskCtx, taskID, request, true, 0)
 	if request.Form != nil && result.state == "skipped" {
 		return nil, aitool.ErrFormSkipped
 	}
 	return result.submission, err
 }
 
-func (c *Config) requestClarification(ctx context.Context, taskID string, request interaction.QuestionRequest, blocking bool, timeoutSeconds int) (clarificationResult, error) {
+func (c *Config) requestClarification(ctx, taskCtx context.Context, taskID string, request interaction.QuestionRequest, blocking bool, timeoutSeconds int) (clarificationResult, error) {
 	// A tool may need a human response after the model has already
 	// spent its clarification budget. Keep both budgets bounded independently.
 	budget := clarificationBudget{taskID: taskID, replyToTool: request.ReplyTo.Kind == interaction.ReplyToTool}
@@ -343,6 +345,12 @@ func (c *Config) requestClarification(ctx context.Context, taskID string, reques
 		c.releaseClarification(budget)
 		return clarificationResult{}, fmt.Errorf("three questions are already pending; continue independent work instead of asking again")
 	}
+	// Restore and admission may outlive the caller. No question was sent.
+	if err := ctx.Err(); err != nil {
+		s.mu.Unlock()
+		c.releaseClarification(budget)
+		return clarificationResult{}, err
+	}
 	s.questions[request.ID] = q
 	if !blocking && taskID != "" {
 		q.manager = s.tasks[taskID]
@@ -371,17 +379,49 @@ func (c *Config) requestClarification(ctx context.Context, taskID string, reques
 	}
 	select {
 	case <-ctx.Done():
-		operation := "cancel"
-		if ctx.Err() == context.DeadlineExceeded {
-			operation = "expire"
+		if !budget.replyToTool {
+			operation := "cancel"
+			if ctx.Err() == context.DeadlineExceeded {
+				operation = "expire"
+			}
+			_ = c.UpdateQuestion(request.ID, operation)
+			return clarificationResult{}, ctx.Err()
 		}
-		_ = c.UpdateQuestion(request.ID, operation)
-		return clarificationResult{}, ctx.Err()
 	case <-done:
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		return clarificationResult{state: q.Request.State, answer: q.answer, submission: q.submission}, nil
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	result := clarificationResult{state: q.Request.State, answer: q.answer, submission: q.submission}
+	if !budget.replyToTool {
+		return result, nil
+	}
+
+	// Both signals may be ready. Decide delivery under the same lock as
+	// AcceptQuestionAnswer and keep only the receipt for idempotent retries.
+	q.submission, q.answer, q.ctx, q.origin = nil, "", nil, nil
+	waitErr := ctx.Err()
+	if waitErr == nil {
+		return result, nil
+	}
+	if result.state == "pending" || result.state == "submitted" {
+		// An explicit skip, an answer, a timeout and task cancellation all
+		// consume quota. Only an unanswered withdrawal returns a slot.
+		if result.state == "pending" && waitErr == context.Canceled && taskCtx.Err() == nil && c.GetContext().Err() == nil {
+			c.releaseClarification(budget)
+		}
+		q.Request.State = "cancelled"
+		if waitErr == context.DeadlineExceeded {
+			q.Request.State = "expired"
+		}
+		if q.done != nil {
+			close(q.done)
+			q.done = nil
+		}
+		if err := c.emitQuestion(q); err != nil {
+			waitErr = errors.Join(waitErr, err)
+		}
+	}
+	return clarificationResult{}, waitErr
 }
 
 // Disabling this runtime also releases its pending waits. A worker shares the

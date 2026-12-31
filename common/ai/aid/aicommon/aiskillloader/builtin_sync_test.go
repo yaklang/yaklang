@@ -284,3 +284,50 @@ func TestSkillDocumentRenamePreservesFrontmatter(t *testing.T) {
 	require.Contains(t, renamed, "enabled: true")
 	require.Equal(t, document.Meta.Body, meta.Body)
 }
+
+func TestBuiltinCatalogFiltersOnlyUnchangedDatabaseCopies(t *testing.T) {
+	db := newSearchTestDB(t)
+	defer db.Close()
+	requireBuiltinSync(t, db, "v1", 1)
+	current := filesys.NewVirtualFs()
+	current.AddFile("skills/index/SKILL.md", buildTestSkillMD("index", "Index", "Current"))
+	shipped, err := NewAutoSkillLoader(WithAutoLoad_FileSystem(current))
+	require.NoError(t, err)
+	_, err = SyncBuiltinAISkillsToDB(db, shipped)
+	require.NoError(t, err)
+
+	var catalog BuiltinSkillCatalog
+	scoped := func() *AutoSkillLoader {
+		loader, err := NewAutoSkillLoader(WithAutoLoad_Database(db))
+		require.NoError(t, err)
+		require.NoError(t, loader.UseBuiltinCatalog(&catalog, current))
+		return loader
+	}
+	loader := scoped()
+	_, err = loader.LoadSkill("review")
+	require.Error(t, err)
+	_, err = loader.GetFileSystem("review")
+	require.Error(t, err)
+	results, err := loader.SearchSkillMetas("review", 5)
+	require.NoError(t, err)
+	require.Empty(t, results)
+	metas, total, err := loader.ListSkillMetas(0, 10)
+	require.NoError(t, err)
+	require.Equal(t, 1, total)
+	require.Equal(t, "index", metas[0].Name)
+	require.Equal(t, 1, loader.GetSkillSourceStats().DatabaseCount)
+	// A second loader uses the original release names even if the test FS
+	// now advertises the retired skill. Re-reading it would unhide "review".
+	current.AddFile("skills/review/SKILL.md", buildTestSkillMD("review", "Review", "Old"))
+	_, err = scoped().LoadSkill("review")
+	require.Error(t, err)
+
+	// Applying the inventory to a loader must not delete database rows or
+	// affect another caller. User changes remain available after an upgrade.
+	custom := requireSkillForge(t, db, "review")
+	custom.Description = "User workflow"
+	require.NoError(t, yakit.UpdateAIForge(db, custom))
+	edited, err := scoped().LoadSkill("review")
+	require.NoError(t, err)
+	require.Equal(t, custom.Description, edited.Meta.Description)
+}

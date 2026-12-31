@@ -33,7 +33,7 @@ func isCompressionPromotedItem(op *PromotableTimelineItem) bool {
 		return false
 	}
 	switch op.Kind {
-	case TimelinePromotedKindRecentTool, TimelinePromotedKindSkillContent, TimelinePromotedKindEvidence:
+	case TimelinePromotedKindRecentTool, TimelinePromotedKindSkillContent, TimelinePromotedKindEvidence, TimelinePromotedKindMCPDocumentation:
 		return true
 	default:
 		return false
@@ -96,6 +96,8 @@ func compressionPromotedItemText(op *PromotableTimelineItem) string {
 		return ""
 	}
 	switch op.Kind {
+	case TimelinePromotedKindMCPDocumentation:
+		return mcpDocumentationDelta(op)
 	case TimelinePromotedKindRecentTool:
 		switch op.Operation {
 		case TimelinePromotedOperationUpsert:
@@ -134,6 +136,10 @@ func compressionPromotedItemText(op *PromotableTimelineItem) string {
 func compressionPromotedDisplayName(item timelineCompressionPromotedItem) string {
 	if item.Kind == TimelinePromotedKindSkillContent {
 		return skillIdentityLabel(item.Key)
+	}
+	if item.Kind == TimelinePromotedKindMCPDocumentation {
+		name, _ := json.Marshal(item.Key)
+		return string(name)
 	}
 	if name := strings.TrimSpace(item.Key); name != "" {
 		return name

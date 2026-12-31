@@ -111,3 +111,32 @@ func TestForkForSessionNilReceiver(t *testing.T) {
 	var manager *AiToolManager
 	require.Nil(t, manager.ForkForSession())
 }
+
+func TestToolManagerConcurrentReplacementAndRemoval(t *testing.T) {
+	stub := aitool.NewWithoutCallback("mcp_registry_demo")
+	stub.MCPPendingStub = true
+	live := aitool.NewWithoutCallback(stub.Name)
+	search := func(_ string, tools []*aitool.Tool) ([]*aitool.Tool, error) { return tools, nil }
+	manager := NewToolManagerByToolGetter(func() []*aitool.Tool { return []*aitool.Tool{stub} },
+		WithEnableAllTools(), WithAIToolsSearcher(search), WithForgeSearchToolEnabled(false))
+	start, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		<-start
+		for range 100 {
+			manager.OverrideToolByName(live)
+			manager.RemoveToolByName(live.Name, live)
+			manager.EnableAIToolSearch(search)
+		}
+		manager.OverrideToolByName(live)
+	}()
+	close(start)
+	for range 100 {
+		found, err := manager.SearchTools("", "demo")
+		require.NoError(t, err)
+		require.LessOrEqual(t, len(found), 1)
+		require.LessOrEqual(t, len(manager.ForkForSession().safeToolsGetter()), 1)
+	}
+	<-done
+	require.Equal(t, []*aitool.Tool{live}, manager.safeToolsGetter())
+}
