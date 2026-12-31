@@ -26,6 +26,7 @@ const (
 	lowirOOBRule        = `*<oob()> as $hit`
 	lowirUAFRule        = `*<uaf()> as $hit`
 	lowirDoubleFreeRule = `*<doubleFree()> as $hit`
+	lowirUninitRule     = `*<uninitializedRead()> as $hit`
 )
 
 // loadLowIR parses one sample, dropping the `#` metadata lines.
@@ -62,9 +63,13 @@ func TestLowIRMemoryRules(t *testing.T) {
 		normal string
 	}{
 		{lowirLeakRule, "error-heap-leak.lowir", "normal-heap-leak.lowir"},
+		{lowirLeakRule, "error-cross-function-free-missing.lowir", "normal-cross-function-free.lowir"},
 		{lowirOOBRule, "error-array-oob-read.lowir", "normal-array-oob.lowir"},
+		{lowirOOBRule, "error-array-oob-write.lowir", "normal-string-buffer.lowir"},
 		{lowirUAFRule, "error-heap-return-after-free.lowir", ""},
+		{lowirUAFRule, "error-heap-use-after-free.lowir", "normal-heap-use-after-free.lowir"},
 		{lowirDoubleFreeRule, "error-heap-double-free.lowir", "normal-heap-double-free.lowir"},
+		{lowirUninitRule, "error-uninit-read.lowir", "normal-uninit-read.lowir"},
 	}
 	for _, testCase := range cases {
 		testCase := testCase
@@ -154,9 +159,9 @@ func TestLowIRSampleCoverage(t *testing.T) {
 		{Name: "error-array-oob-write.lowir", Why: "oob rule, error only"},
 		{Name: "error-heap-double-free.lowir", Why: "uaf and doubleFree rules"},
 		{Name: "error-heap-return-after-free.lowir", Why: "uaf rule"},
-		{Name: "error-cross-function-free-missing.lowir", Why: "gap: free in an unmodeled callee, only leak is reported"},
-		{Name: "error-heap-use-after-free.lowir", Why: "gap: the use after free is not reported by the uaf rule"},
-		{Name: "error-uninit-read.lowir", Why: "gap: LowIR uninitialized frames are not reported"},
+		{Name: "error-cross-function-free-missing.lowir", Why: "cross-function leak rule"},
+		{Name: "error-heap-use-after-free.lowir", Why: "uaf rule"},
+		{Name: "error-uninit-read.lowir", Why: "uninitializedRead rule"},
 
 		{Name: "normal-heap-leak.lowir", Why: "leak rule must stay clean"},
 		{Name: "normal-array-oob.lowir", Why: "oob rule must stay clean"},
@@ -171,19 +176,119 @@ func TestLowIRSampleCoverage(t *testing.T) {
 		{Name: "normal-array-multidim.lowir", Why: "sample only: multi-dimensional array"},
 		{Name: "normal-array-pointer-arith.lowir", Why: "sample only: pointer arithmetic"},
 		{Name: "normal-call-memory.lowir", Why: "sample only: call memory effects"},
-		{Name: "normal-cross-function-free.lowir", Why: "sample only: free inside a callee"},
+		{Name: "normal-cross-function-free.lowir", Why: "cross-function leak rule must stay clean"},
 		{Name: "normal-gep-array.lowir", Why: "sample only: GEP on an array"},
 		{Name: "normal-heap-malloc-free.lowir", Why: "sample only: heap malloc and free"},
 		{Name: "normal-heap-new-delete.lowir", Why: "sample only: heap new and delete"},
 		{Name: "normal-heap-return-after-free.lowir", Why: "sample only: object returned after free"},
-		{Name: "normal-heap-use-after-free.lowir", Why: "sample only: use after free shape"},
+		{Name: "normal-heap-use-after-free.lowir", Why: "uaf rule must stay clean"},
 		{Name: "normal-phi-load.lowir", Why: "sample only: phi load"},
 		{Name: "normal-pointer-array.lowir", Why: "sample only: array of pointers"},
-		{Name: "normal-string-buffer.lowir", Why: "gap: string buffer is reported by the oob rule"},
+		{Name: "normal-string-buffer.lowir", Why: "oob rule must stay clean for i8 byte loads"},
 		{Name: "normal-struct-array.lowir", Why: "sample only: array of structs"},
 		{Name: "normal-struct-field-read-write.lowir", Why: "sample only: struct field read and write"},
 		{Name: "normal-struct-local-address.lowir", Why: "sample only: local struct address"},
 		{Name: "normal-struct-pointer-pass.lowir", Why: "sample only: struct pointer passed to a callee"},
-		{Name: "normal-uninit-read.lowir", Why: "sample only: uninitialized frame read"},
+		{Name: "normal-uninit-read.lowir", Why: "uninitializedRead rule must stay clean"},
+	})
+}
+
+func loadLowIRText(t *testing.T, text string) *ssaapi.Program {
+	t.Helper()
+	ir, err := lowirtext.Parse(text)
+	require.NoError(t, err)
+	result, err := lowir2ssa.Convert(context.Background(), ir, lowir2ssa.WithLowIRPasses(pass.PassFoldConstants))
+	require.NoError(t, err)
+	require.Empty(t, result.Diagnostics)
+	return ssaapi.NewProgram(result.Program, nil)
+}
+
+func TestLowIRWriteAfterFreeAndStackBufferOOB(t *testing.T) {
+	t.Run("write-after-free hits uaf", func(t *testing.T) {
+		p := loadLowIRText(t, `
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function waf @ 0x4000
+block b1 @ 0x4000
+  0x4000  v1:ptr64 = call @malloc, 0x10 [call, may_trap]
+  0x4001  call @free, v1 [call, may_trap]
+  0x4002  store v1, 0x42 [write_memory]
+  0x4003  return
+`)
+		res, err := p.SyntaxFlowWithError(lowirUAFRule)
+		require.NoError(t, err)
+		require.Positive(t, res.GetValues("hit").Len(), "write-after-free must be reported by uaf")
+	})
+
+	t.Run("stack buffer OOB hit vs in-bounds clean", func(t *testing.T) {
+		oobProg := loadLowIRText(t, `
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function stack_oob @ 0x4100
+block b1 @ 0x4100
+  0x4100  v1:ptr64 = read_register %rsp [read_register]
+  0x4101  v2:ptr64 = sub v1, 0x20
+  0x4102  v3:ptr64 = sub v1, 0x10
+  0x4103  store v3, 0x0 [write_memory]
+  0x4104  v4:ptr64 = add v2, 0x14
+  0x4105  store v4, 0x41 [write_memory]
+  0x4106  return
+`)
+		res, err := oobProg.SyntaxFlowWithError(lowirOOBRule)
+		require.NoError(t, err)
+		require.Positive(t, res.GetValues("hit").Len(), "stack buffer overflow past neighbor slot must hit oob")
+
+		cleanProg := loadLowIRText(t, `
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function stack_ok @ 0x4200
+block b1 @ 0x4200
+  0x4200  v1:ptr64 = read_register %rsp [read_register]
+  0x4201  v2:ptr64 = sub v1, 0x20
+  0x4202  v3:ptr64 = sub v1, 0x10
+  0x4203  store v3, 0x0 [write_memory]
+  0x4204  v4:ptr64 = add v2, 0x8
+  0x4205  store v4, 0x41 [write_memory]
+  0x4206  return
+`)
+		res, err = cleanProg.SyntaxFlowWithError(lowirOOBRule)
+		require.NoError(t, err)
+		require.Zero(t, res.GetValues("hit").Len(), "in-bounds stack buffer write must stay clean")
+	})
+
+	t.Run("uninit read excludes stack arg offset>=0 and call-initialized slot", func(t *testing.T) {
+		stackArgProg := loadLowIRText(t, `
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function stack_arg @ 0x4300
+block b1 @ 0x4300
+  0x4300  v1:ptr64 = read_register %rsp [read_register]
+  0x4301  v2:ptr64 = add v1, 0x8
+  0x4302  v3:i32 = load v2 [read_memory]
+  0x4303  return v3
+`)
+		res, err := stackArgProg.SyntaxFlowWithError(lowirUninitRule)
+		require.NoError(t, err)
+		require.Zero(t, res.GetValues("hit").Len(), "stack argument at offset>=0 must not be flagged uninitialized")
+
+		callInitProg := loadLowIRText(t, `
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function call_init @ 0x4400
+block b1 @ 0x4400
+  0x4400  v1:ptr64 = read_register %rsp [read_register]
+  0x4401  v2:ptr64 = sub v1, 0x10
+  0x4402  call @memset, v2, 0x0, 0x10 [call, may_trap]
+  0x4403  v3:i32 = load v2 [read_memory]
+  0x4404  return v3
+`)
+		res, err = callInitProg.SyntaxFlowWithError(lowirUninitRule)
+		require.NoError(t, err)
+		require.Zero(t, res.GetValues("hit").Len(), "call-initialized stack slot must not be flagged uninitialized")
 	})
 }

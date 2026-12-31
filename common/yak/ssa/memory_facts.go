@@ -480,6 +480,14 @@ func parameterRootedValue(v Value) bool {
 
 // MarkDeref records an explicit pointer dereference site.
 func MarkDeref(site, ptr Value) {
+	MarkDerefAfter(site, ptr, nil, 0)
+}
+
+// MarkDerefAfter records an explicit pointer dereference at site. When after is
+// a distinct instruction in the same block (for example when site is a hoisted
+// Undefined memory read), AuxValueID records after so CFG-ordered checkers such
+// as UAF evaluate the dereference immediately after that instruction.
+func MarkDerefAfter(site, ptr, after Value, width int64) {
 	if utils.IsNil(site) || utils.IsNil(ptr) || site.GetId() <= 0 || ptr.GetId() <= 0 {
 		return
 	}
@@ -490,18 +498,27 @@ func MarkDeref(site, ptr Value) {
 	if prog == nil {
 		return
 	}
-	funcID, blockID, instOrder := instCoordinates(site)
+	coord := site
+	var afterID int64
+	if !utils.IsNil(after) && after.GetId() > 0 && after.GetId() != site.GetId() {
+		coord = after
+		afterID = after.GetId()
+	}
+	funcID, blockID, instOrder := instCoordinates(coord)
 	var flags ssadb.MemOpFlags
-	width := ComputeTypeByteWidth(site.GetType())
+	if width <= 0 {
+		width = ComputeTypeByteWidth(site.GetType())
+	}
 	prog.MemFacts().RecordOp(ssadb.IrMemOp{
-		SiteID:    site.GetId(),
-		FuncID:    funcID,
-		BlockID:   blockID,
-		InstOrder: instOrder,
-		OpKind:    int64(ssadb.MemOpDeref),
-		TargetID:  ptr.GetId(),
-		ByteWidth: width,
-		Flags:     int64(flags),
+		SiteID:     site.GetId(),
+		FuncID:     funcID,
+		BlockID:    blockID,
+		InstOrder:  instOrder,
+		OpKind:     int64(ssadb.MemOpDeref),
+		TargetID:   ptr.GetId(),
+		AuxValueID: afterID,
+		ByteWidth:  width,
+		Flags:      int64(flags),
 	})
 }
 

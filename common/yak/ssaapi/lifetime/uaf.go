@@ -478,6 +478,23 @@ func transferBlock(b *ssa.BasicBlock, st *pathState, allocs map[int64]struct{}, 
 		}
 	}
 
+	var deferredByAfter map[int64][]*ssadb.IrMemOp
+	var deferredSites map[int64]bool
+	if reg != nil && reg.store != nil {
+		blockID := b.GetId()
+		for _, op := range reg.store.OpsByKinds(ssadb.MemOpDeref) {
+			if op == nil || op.BlockID != blockID || op.AuxValueID <= 0 || op.TargetID <= 0 {
+				continue
+			}
+			if deferredByAfter == nil {
+				deferredByAfter = make(map[int64][]*ssadb.IrMemOp)
+				deferredSites = make(map[int64]bool)
+			}
+			deferredByAfter[op.AuxValueID] = append(deferredByAfter[op.AuxValueID], op)
+			deferredSites[op.SiteID] = true
+		}
+	}
+
 	for i, iid := range b.Insts {
 		inst, ok := b.GetInstructionById(iid)
 		if !ok || inst == nil {
@@ -487,11 +504,64 @@ func transferBlock(b *ssa.BasicBlock, st *pathState, allocs map[int64]struct{}, 
 		if inst == nil {
 			continue
 		}
-		fs := handleInst(inst, st, allocs, reg, freeParams, freeDerefParams, derefParams)
+		var fs []*Finding
+		if deferredSites[iid] {
+			// Hoisted memory-read deref is evaluated at its AuxValueID anchor.
+			if v, ok := inst.(ssa.Value); ok && v != nil && !isUndefinedValue(v) {
+				fs = handleInst(inst, st, allocs, reg, freeParams, freeDerefParams, derefParams)
+			}
+		} else {
+			fs = handleInst(inst, st, allocs, reg, freeParams, freeDerefParams, derefParams)
+		}
 		if len(fs) > 0 && len(allocInstIndex) > 0 {
 			fs = filterFindingsBeforeAllocRedef(fs, i, allocInstIndex)
 		}
 		findings = append(findings, fs...)
+		if ops := deferredByAfter[iid]; len(ops) > 0 {
+			for _, op := range ops {
+				siteVal := resolveInstructionValue(b.GetProgram(), op.SiteID)
+				if siteVal == nil {
+					siteVal = resolveInstructionValue(b.GetProgram(), iid)
+				}
+				if siteVal == nil {
+					continue
+				}
+				ptrVal := resolveInstructionValue(b.GetProgram(), op.TargetID)
+				if ptrVal == nil {
+					continue
+				}
+				var dfs []*Finding
+				seenObj := make(map[int64]struct{})
+				checkOID := func(oid int64) {
+					if st.objects[oid] != StateFreed {
+						return
+					}
+					if _, dup := seenObj[oid]; dup {
+						return
+					}
+					seenObj[oid] = struct{}{}
+					dfs = append(dfs, &Finding{
+						Use:      siteVal,
+						FreedObj: oid,
+						FreeCall: st.killedBy[oid],
+						Kind:     KindUAF,
+					})
+				}
+				for oid := range st.objsOf(ptrVal.GetId()) {
+					checkOID(oid)
+				}
+				if st.objects[ptrVal.GetId()] == StateFreed {
+					checkOID(ptrVal.GetId())
+				}
+				if pid := paramObjectID(ptrVal); pid > 0 {
+					checkOID(pid)
+				}
+				if len(dfs) > 0 && len(allocInstIndex) > 0 {
+					dfs = filterFindingsBeforeAllocRedef(dfs, i, allocInstIndex)
+				}
+				findings = append(findings, dfs...)
+			}
+		}
 	}
 	return findings
 }
@@ -581,9 +651,13 @@ func handleInst(inst ssa.Instruction, st *pathState, allocs map[int64]struct{}, 
 		return nil
 	}
 
-	// Null const clears points-to for this value id
+	// Null const clears points-to for this value id; still check if this site
+	// carries an explicit registered dereference (e.g. LowIR store anchor).
 	if isNullish(v) {
 		st.setPointsTo(v.GetId(), nil)
+		if registeredDerefPointer(v, reg) != nil {
+			return checkUses(v, st)
+		}
 		return nil
 	}
 
@@ -635,7 +709,7 @@ func handleInst(inst ssa.Instruction, st *pathState, allocs map[int64]struct{}, 
 			st.addPointsTo(v.GetId(), pid)
 		}
 	}
-	if ptr := registeredDerefPointer(v, reg); ptr != nil {
+	if ptr := registeredDerefPointer(v, reg); ptr != nil && !isUndefinedValue(v) {
 		for o := range st.objsOf(ptr.GetId()) {
 			st.addPointsTo(v.GetId(), o)
 		}
@@ -863,7 +937,7 @@ func resolveCalleeFuncIDs(call *ssa.Call) []int64 {
 	if !ok || method == nil {
 		return nil
 	}
-	if fn, ok := ssa.ToFunction(method); ok && fn != nil {
+	if fn, ok := ssa.ToFunction(method); ok && fn != nil && !fn.IsExtern() {
 		return []int64{fn.GetId()}
 	}
 	name := strings.TrimPrefix(method.GetName(), "Function-")

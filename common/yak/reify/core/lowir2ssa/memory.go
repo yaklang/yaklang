@@ -108,18 +108,21 @@ func (c *converter) isFixedFrameAddress(id core.ValueID, depth int, visiting map
 		res = len(def.Operands) > 0 && def.Operands[0].Kind == core.OperandValue &&
 			c.isFixedFrameAddress(def.Operands[0].Value, depth+1, visiting)
 	case core.OpAdd:
-		if len(def.Operands) >= 2 && def.Operands[0].Kind == core.OperandValue && def.Operands[1].Kind == core.OperandValue {
-			a, b := def.Operands[0].Value, def.Operands[1].Value
-			if c.isFixedFrameAddress(a, depth+1, visiting) && c.isConstantCoreValue(b, depth+1, visiting) {
+		if len(def.Operands) >= 2 {
+			isConst := func(op core.Operand) bool {
+				return op.Kind == core.OperandConstant ||
+					(op.Kind == core.OperandValue && c.isConstantCoreValue(op.Value, depth+1, visiting))
+			}
+			if def.Operands[0].Kind == core.OperandValue && c.isFixedFrameAddress(def.Operands[0].Value, depth+1, visiting) && isConst(def.Operands[1]) {
 				res = true
-			} else if c.isFixedFrameAddress(b, depth+1, visiting) && c.isConstantCoreValue(a, depth+1, visiting) {
+			} else if def.Operands[1].Kind == core.OperandValue && c.isFixedFrameAddress(def.Operands[1].Value, depth+1, visiting) && isConst(def.Operands[0]) {
 				res = true
 			}
 		}
 	case core.OpSub, core.OpAnd:
-		if len(def.Operands) >= 2 && def.Operands[0].Kind == core.OperandValue && def.Operands[1].Kind == core.OperandValue {
-			res = c.isFixedFrameAddress(def.Operands[0].Value, depth+1, visiting) &&
-				c.isConstantCoreValue(def.Operands[1].Value, depth+1, visiting)
+		if len(def.Operands) >= 2 && def.Operands[0].Kind == core.OperandValue && c.isFixedFrameAddress(def.Operands[0].Value, depth+1, visiting) {
+			res = def.Operands[1].Kind == core.OperandConstant ||
+				(def.Operands[1].Kind == core.OperandValue && c.isConstantCoreValue(def.Operands[1].Value, depth+1, visiting))
 		}
 	}
 	delete(visiting, id)
@@ -1447,6 +1450,7 @@ func (c *converter) emitMemoryRead(instruction core.Instruction, address core.Op
 		}
 		return c.builder.EmitUndefined("memory")
 	}
+	afterInst := c.lastValue()
 	read := c.builder.EmitUndefined("memory")
 	if read == nil {
 		return nil
@@ -1463,6 +1467,9 @@ func (c *converter) emitMemoryRead(instruction core.Instruction, address core.Op
 		}
 	}
 	ssa.RecordMemoryRead(read, addressValue, typ, frameSpill)
+	if !frameSpill {
+		ssa.MarkDerefAfter(read, addressValue, afterInst, ssa.ComputeTypeByteWidth(typ))
+	}
 	c.markMemoryRead(read.GetId(), false)
 	// A 128-bit vector load (e.g., AArch64 LDR/LDUR qN) covers two 8-byte
 	// machine words. Record the trailing word(s) with MemOpFlagVector so

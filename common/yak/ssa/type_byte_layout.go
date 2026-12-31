@@ -88,12 +88,16 @@ func computeTypeByteWidthDepth(typ Type, depth int) int64 {
 	case NumberTypeKind:
 		name := strings.ToLower(typ.String())
 		switch {
-		case strings.Contains(name, "int8"), strings.Contains(name, "uint8"), name == "char", name == "signed char", name == "unsigned char", name == "byte":
+		case name == "i1", name == "i8", name == "u8", strings.Contains(name, "int8"), strings.Contains(name, "uint8"), name == "char", name == "signed char", name == "unsigned char", name == "byte":
 			return 1
 		case strings.Contains(name, "16"), strings.Contains(name, "short"):
 			return 2
-		case strings.Contains(name, "32"), strings.Contains(name, "float") && !strings.Contains(name, "64"), name == "int", name == "unsigned", name == "unsigned int":
+		case name == "f32", name == "ptr32", strings.Contains(name, "32"), strings.Contains(name, "float") && !strings.Contains(name, "64"), name == "int", name == "unsigned", name == "unsigned int":
 			return 4
+		case name == "v128":
+			return 16
+		case name == "i64", name == "u64", name == "f64", name == "ptr64":
+			return 8
 		default:
 			return 8
 		}

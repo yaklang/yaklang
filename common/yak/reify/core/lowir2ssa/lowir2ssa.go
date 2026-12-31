@@ -771,23 +771,9 @@ func returnsVoid(function *ssa.Function) bool {
 func relinkCallees(ctx context.Context, program *ssa.Program, functions []*ssa.Function, names []string) {
 	bodies := make(map[string]*ssa.Function, len(functions))
 	for index, function := range functions {
-		if index < len(names) && names[index] != "" {
+		if index < len(names) && names[index] != "" && function != nil && !function.IsExtern() {
 			bodies[names[index]] = function
 		}
-	}
-	// A hot callee is examined once: every predicate either walks the body or
-	// queries the fact store.
-	pointerCache := make(map[int64]bool)
-	writesCache := make(map[int64]bool)
-	voidCache := make(map[int64]bool)
-	memo := func(cache map[int64]bool, body *ssa.Function, compute func(*ssa.Function) bool) bool {
-		id := body.GetId()
-		if value, ok := cache[id]; ok {
-			return value
-		}
-		value := compute(body)
-		cache[id] = value
-		return value
 	}
 	for idx, function := range functions {
 		if idx&63 == 0 && ctx != nil && ctx.Err() != nil {
@@ -811,10 +797,8 @@ func relinkCallees(ctx context.Context, program *ssa.Program, functions []*ssa.F
 				if !ok || target == nil {
 					continue
 				}
-				if body := bodies[target.GetName()]; body != nil && body != target {
-					if memo(pointerCache, body, returnsPointer) ||
-						memo(writesCache, body, func(body *ssa.Function) bool { return writesPointer(program, body) }) ||
-						(memo(voidCache, body, returnsVoid) && len(body.Params) > 0) {
+				if body := bodies[target.GetName()]; body != nil && body != target && !body.IsExtern() {
+					if len(body.Params) > 0 || returnsPointer(body) || writesPointer(program, body) {
 						call.Method = body.GetId()
 					}
 				}
@@ -1076,6 +1060,17 @@ type converter struct {
 	explicitPhis        []pendingExplicitPhi
 	explicitPhiByResult map[core.ValueID]*ssa.Phi
 	stageObserver       StageObserver
+	// Stack-frame object bound tracking (reset per function).
+	spFrameBases         map[int64]bool
+	stackSlotAnchors     []stackSlotAnchor
+	stackSlotDirectWidth map[int64]int64
+	recordedAddrPlaces   map[int64]bool
+}
+
+type stackSlotAnchor struct {
+	value       ssa.Value
+	offset      int64
+	isFrameBase bool
 }
 
 type pendingExplicitPhi struct {
@@ -1261,6 +1256,7 @@ func (c *converter) convertFunction(function core.Function) error {
 	if err := c.ctx.Err(); err != nil {
 		return err
 	}
+	c.finalizeStackObjectBounds()
 	c.sortStackParams()
 	ssaFunction.Finish()
 	if c.machine != nil {
@@ -1406,6 +1402,10 @@ func (c *converter) resetFunctionState() {
 	c.explicitPhiByResult = resetMap(c.explicitPhiByResult)
 	c.anchor = nil
 	c.effectSeq = 0
+	c.spFrameBases = resetMap(c.spFrameBases)
+	c.stackSlotAnchors = c.stackSlotAnchors[:0]
+	c.stackSlotDirectWidth = resetMap(c.stackSlotDirectWidth)
+	c.recordedAddrPlaces = resetMap(c.recordedAddrPlaces)
 }
 
 func (c *converter) markLoopHeaders(function core.Function) {
@@ -2695,6 +2695,13 @@ func (c *converter) emitRegisterWrite(instruction core.Instruction) {
 		c.recordRegisterValue(view.canonical, value)
 	}
 	c.markHeaderStore("reg:" + view.canonical)
+	if !view.partial() && value != nil && value.GetId() > 0 &&
+		((c.abi.stack != "" && view.canonical == c.abi.stack) || (c.abi.frame != "" && view.canonical == c.abi.frame)) {
+		if c.spFrameBases == nil {
+			c.spFrameBases = make(map[int64]bool, 8)
+		}
+		c.spFrameBases[value.GetId()] = true
+	}
 	if c.facts.Registers.StackArguments && c.facts.Frame.StackPointer != "" && view.canonical == c.registerView(c.facts.Frame.StackPointer, 0).canonical {
 		clear(c.cdeclSPArgs)
 	}
@@ -2990,48 +2997,67 @@ func (c *converter) emitCall(instruction core.Instruction) {
 		}
 	}
 	args := c.operandValues(instruction.Operands[1:])
-	if !c.calledInPath && operand.Kind == core.OperandSymbol && len(args) == 0 {
+	explicitArgs := len(args) > 0
+	if !c.calledInPath && operand.Kind == core.OperandSymbol && !explicitArgs {
 		c.forwardCallInputs()
 	}
 	c.calledInPath = true
-	args = append(args, c.captureArguments(calleeName)...)
-	if c.facts.Registers.StackArguments {
-		// Prefer exact [esp+off] slot matching when the callee expects 64-bit
-		// or floating-point cdecl arguments; otherwise use recent store order.
-		if cdeclArgs, ok := c.captureCdeclLayoutArgs(calleeName); ok {
-			args = append(args, cdeclArgs...)
-		} else {
-			args = append(args, c.stackArguments()...)
+	skipImplicitCapture := false
+	if explicitArgs && calleeName != "" {
+		if fn, ok := c.program.Funcs.Get(calleeName); ok && fn != nil && !fn.IsExtern() {
+			skipImplicitCapture = true
+		} else if _, ok := c.internalTotalArity[calleeName]; ok {
+			skipImplicitCapture = true
 		}
-		c.stackStores = c.stackStores[:0]
-		clear(c.cdeclSPArgs)
-	} else if regCount, callerStackBase, _, slotSize, abiOK := outgoingStackABI(c.facts, c.pointer, c.byteOrder); abiOK && len(args) == regCount && len(c.win64StackArgs) > 0 {
-		spName := c.facts.Frame.StackPointer
-		var spOff int64
-		var haveSP bool
-		if spName != "" && c.frameParam != nil {
-			spOff, haveSP = c.frameOffsetValue(c.registerValue(c.registerView(spName, 0)), 0)
-		}
-		if haveSP {
-			needed := c.internalTotalArity[calleeName]
-			if c.isWin64ABI() {
-				if k := knownWin64StackCalleeArgs(calleeName); k > needed {
-					needed = k
-				}
-				if c.internalWin64Vararg[calleeName] && needed < 8 {
-					needed = 8
-				}
+	}
+	if !skipImplicitCapture {
+		args = append(args, c.captureArguments(calleeName)...)
+		if c.facts.Registers.StackArguments {
+			// Prefer exact [esp+off] slot matching when the callee expects 64-bit
+			// or floating-point cdecl arguments; otherwise use recent store order.
+			if cdeclArgs, ok := c.captureCdeclLayoutArgs(calleeName); ok {
+				args = append(args, cdeclArgs...)
+			} else {
+				args = append(args, c.stackArguments()...)
 			}
-			for slot := int64(0); slot < int64(needed-regCount); slot++ {
-				v, ok := c.win64StackArgs[spOff+callerStackBase+slot*slotSize]
-				if !ok || v == nil {
-					break
+			c.stackStores = c.stackStores[:0]
+			clear(c.cdeclSPArgs)
+		} else if regCount, callerStackBase, _, slotSize, abiOK := outgoingStackABI(c.facts, c.pointer, c.byteOrder); abiOK && len(args) == regCount && len(c.win64StackArgs) > 0 {
+			spName := c.facts.Frame.StackPointer
+			var spOff int64
+			var haveSP bool
+			if spName != "" && c.frameParam != nil {
+				spOff, haveSP = c.frameOffsetValue(c.registerValue(c.registerView(spName, 0)), 0)
+			}
+			if haveSP {
+				needed := c.internalTotalArity[calleeName]
+				if c.isWin64ABI() {
+					if k := knownWin64StackCalleeArgs(calleeName); k > needed {
+						needed = k
+					}
+					if c.internalWin64Vararg[calleeName] && needed < 8 {
+						needed = 8
+					}
 				}
-				args = append(args, v)
+				for slot := int64(0); slot < int64(needed-regCount); slot++ {
+					v, ok := c.win64StackArgs[spOff+callerStackBase+slot*slotSize]
+					if !ok || v == nil {
+						break
+					}
+					args = append(args, v)
+				}
 			}
 		}
 	}
 	clear(c.win64StackArgs)
+	for _, arg := range args {
+		if arg == nil {
+			continue
+		}
+		if off, ok := c.frameOffsetValue(arg, 0); ok && off < 0 {
+			c.recordAddressPlaceValue(arg, 0, 0)
+		}
+	}
 	call := c.builder.EmitCall(c.builder.NewCall(target, args))
 	if call == nil {
 		// The builder refuses a call in some malformed states. Keep the
@@ -4812,8 +4838,29 @@ func sanitizeIntrinsicSymbol(name string) string {
 }
 
 func (c *converter) recordAddressPlace(operand core.Operand) {
+	c.recordAddressPlaceWithWidth(operand, 0)
+}
+
+func (c *converter) recordAddressPlaceWithWidth(operand core.Operand, directWidth int64) {
 	value := c.operandValue(operand)
-	if value == nil {
+	c.recordAddressPlaceValue(value, directWidth, 0)
+}
+
+func (c *converter) recordAddressPlaceValue(value ssa.Value, directWidth int64, depth int) {
+	if value == nil || value.GetId() <= 0 {
+		return
+	}
+	if directWidth > 0 {
+		if off, ok := c.frameOffsetValue(value, 0); ok && off < 0 {
+			if c.stackSlotDirectWidth == nil {
+				c.stackSlotDirectWidth = make(map[int64]int64, 8)
+			}
+			if directWidth > c.stackSlotDirectWidth[off] {
+				c.stackSlotDirectWidth[off] = directWidth
+			}
+		}
+	}
+	if c.recordedAddrPlaces[value.GetId()] {
 		return
 	}
 	bin, ok := ssa.ToBinOp(value)
@@ -4832,6 +4879,15 @@ func (c *converter) recordAddressPlace(operand core.Operand) {
 	if !ok || base == nil {
 		return
 	}
+	if c.recordedAddrPlaces == nil {
+		c.recordedAddrPlaces = make(map[int64]bool, 16)
+	}
+	c.recordedAddrPlaces[value.GetId()] = true
+	if depth < 8 {
+		if _, baseIsBin := ssa.ToBinOp(base); baseIsBin {
+			c.recordAddressPlaceValue(base, 0, depth+1)
+		}
+	}
 	// Only the right operand contributes to the displacement. The
 	// left operand remains the base, even if it is itself constant.
 	var delta int64
@@ -4840,12 +4896,83 @@ func (c *converter) recordAddressPlace(operand core.Operand) {
 			delta = n
 		}
 	}
+	baseIsFrameReg := (c.frameParam != nil && base.GetId() == c.frameParam.GetId()) || c.spFrameBases[base.GetId()]
+	off, hasFrameOff := c.frameOffsetValue(value, 0)
 	if bin.Op == ssa.OpSub {
 		ssa.MarkObjectFact(value, ssadb.MemObjectStack, -1, 0, 0)
+		if baseIsFrameReg && hasFrameOff && off < 0 {
+			c.stackSlotAnchors = append(c.stackSlotAnchors, stackSlotAnchor{
+				value:       value,
+				offset:      off,
+				isFrameBase: c.spFrameBases[value.GetId()],
+			})
+		}
 		ssa.RecordPtrOffset(value, base, nil, -delta, 1, true)
 		return
 	}
+	if baseIsFrameReg && hasFrameOff && off < 0 && !c.spFrameBases[value.GetId()] {
+		ssa.MarkObjectFact(value, ssadb.MemObjectStack, -1, 0, 0)
+		c.stackSlotAnchors = append(c.stackSlotAnchors, stackSlotAnchor{
+			value:       value,
+			offset:      off,
+			isFrameBase: false,
+		})
+	}
 	ssa.RecordPtrOffset(value, base, nil, delta, 1, true)
+}
+
+// finalizeStackObjectBounds assigns conservative upper-bound capacities
+// (bound_i = nextOffset - o_i) to negative fixed-frame stack slots so OOB
+// analysis can detect stack buffer overflows without underestimating real
+// stack arrays or splitting subword/pair accesses.
+func (c *converter) finalizeStackObjectBounds() {
+	if len(c.stackSlotAnchors) == 0 {
+		return
+	}
+	offsetSet := make(map[int64]struct{}, len(c.stackSlotAnchors))
+	for _, anchor := range c.stackSlotAnchors {
+		if anchor.offset < 0 && !anchor.isFrameBase {
+			offsetSet[anchor.offset] = struct{}{}
+		}
+	}
+	offsets := make([]int64, 0, len(offsetSet)+1)
+	for off := range offsetSet {
+		offsets = append(offsets, off)
+	}
+	slices.Sort(offsets)
+	offsets = append(offsets, 0)
+
+	for _, anchor := range c.stackSlotAnchors {
+		if anchor.value == nil || anchor.offset >= 0 {
+			continue
+		}
+		isBase := anchor.isFrameBase || c.spFrameBases[anchor.value.GetId()]
+		minWidth := c.stackSlotDirectWidth[anchor.offset]
+		var bound int64
+		if isBase {
+			// A stack-pointer frame allocation (e.g. `sub sp, 0x40`) spans the
+			// entire local frame up to offset 0.
+			bound = -anchor.offset
+		} else {
+			nextOff := int64(0)
+			minNext := anchor.offset + minWidth
+			for _, cand := range offsets {
+				if cand <= anchor.offset {
+					continue
+				}
+				if minWidth > 0 && cand < minNext {
+					continue
+				}
+				nextOff = cand
+				break
+			}
+			bound = nextOff - anchor.offset
+		}
+		if bound <= 0 || (minWidth > 0 && bound < minWidth) {
+			continue
+		}
+		ssa.MarkObjectFact(anchor.value, ssadb.MemObjectStack, bound, 1, 0)
+	}
 }
 
 func (c *converter) emitWidthCast(instruction core.Instruction) {
@@ -5136,11 +5263,11 @@ func (c *converter) emitLoad(instruction core.Instruction) {
 		return
 	}
 	address := instruction.Operands[0]
-	c.recordAddressPlace(address)
 	width := int64(0)
 	if len(instruction.Results) > 0 {
 		width = int64((instruction.Results[0].Type.Bits + 7) / 8)
 	}
+	c.recordAddressPlaceWithWidth(address, width)
 	// Recognize loads of PE Control Flow Guard / XFG dispatch pointers before
 	// pointerAt dereferences them into static nop/thunk addresses.
 	if len(c.guardCFDispatches) > 0 && len(instruction.Results) == 1 && !c.disableMemoryForwarding {
@@ -5178,10 +5305,18 @@ func (c *converter) emitLoad(instruction core.Instruction) {
 		if decision.Proof.Transform == "stack-arg" {
 			c.recordLoad(instruction, forwarded)
 		} else if decision.Proof.Transform == "exact" || decision.Proof.Transform == "subword-le" || decision.Proof.Transform == "subword-be" {
+			addrVal := c.operandValue(address)
 			if !c.isMemoryRead(forwarded) {
 				if _, isConst := ssa.ToConstInst(forwarded); !isConst {
-					ssa.RecordMemoryRead(forwarded, c.operandValue(address), forwarded.GetType(), false)
+					ssa.RecordMemoryRead(forwarded, addrVal, forwarded.GetType(), false)
 				}
+			}
+			if addrVal != nil && c.classifyMemorySlot(key, address) != memorySlotFrame {
+				derefWidth := width
+				if derefWidth <= 0 {
+					derefWidth = ssa.ComputeTypeByteWidth(forwarded.GetType())
+				}
+				ssa.MarkDerefAfter(forwarded, addrVal, c.lastValue(), derefWidth)
 			}
 		}
 		return
@@ -5485,6 +5620,9 @@ func (c *converter) emitStore(instruction core.Instruction) {
 	if value != nil && storeWidth <= 0 {
 		storeWidth = ssa.ComputeTypeByteWidth(value.GetType())
 	}
+	if storeWidth > 0 {
+		c.recordAddressPlaceWithWidth(address, storeWidth)
+	}
 	if value == nil || (value.IsUndefined() && !c.isMemoryRead(value)) {
 		// Even when the stored value is unavailable/undefined, the store still
 		// mutates memory and must invalidate all overlapping slots!
@@ -5515,7 +5653,13 @@ func (c *converter) emitStore(instruction core.Instruction) {
 	}
 	c.memStoreValBySource[memSourceID{BlockID: c.current, InstIdx: c.currentInstIdx}] = value
 	c.recordMemoryStoreWithVal(key, address, storeWidth, value)
-	c.recordStoreFact(address, value, c.builder.EmitConstInst(int64(0)))
+	storeAnchor := c.builder.EmitConstInst(int64(0))
+	c.recordStoreFact(address, value, storeAnchor)
+	if c.classifyMemorySlot(key, address) != memorySlotFrame {
+		if addrVal := c.operandValue(address); addrVal != nil && storeAnchor != nil {
+			ssa.MarkDerefAfter(storeAnchor, addrVal, nil, storeWidth)
+		}
+	}
 	if bits := c.operandWidth(instruction.Operands[1], 0); bits > 64 {
 		if addrVal := c.operandValue(address); addrVal != nil {
 			c.recordVectorChunksFrom(addrVal, 8, int64((bits+7)/8), true)
