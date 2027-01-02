@@ -159,6 +159,27 @@ func NewGateway() *Gateway {
 	return &Gateway{}
 }
 
+// providerFallbackDisabled also turns the fallback off when the caller names a
+// provider and passes its key, headers or address: they belong to that provider.
+func providerFallbackDisabled(config *aispec.AIConfig, opts ...aispec.AIConfigOption) bool {
+	if config.DisableProviderFallback {
+		return true
+	}
+	if config.Type == "" {
+		return false
+	}
+	explicit := &aispec.AIConfig{}
+	for _, opt := range opts {
+		opt(explicit)
+	}
+	return explicit.APIKey != "" ||
+		len(explicit.Headers) > 0 ||
+		explicit.BaseURL != "" ||
+		explicit.Endpoint != "" ||
+		explicit.Domain != "" ||
+		explicit.Host != ""
+}
+
 func tryCreateAIGateway(t string, disableProviderFallback bool, cb func(string, aispec.AIClient) (bool, error)) error {
 	total := aispec.RegisteredAIGateways()
 	if utils.StringArrayContains(total, t) {
@@ -485,7 +506,7 @@ func legacyChat(msg string, opts ...aispec.AIConfigOption) (string, error) {
 	config := aispec.NewDefaultAIConfig(opts...)
 	var responseRsp string
 	var err error
-	err = tryCreateAIGateway(config.Type, config.DisableProviderFallback, func(typ string, gateway aispec.AIClient) (bool, error) {
+	err = tryCreateAIGateway(config.Type, providerFallbackDisabled(config, opts...), func(typ string, gateway aispec.AIClient) (bool, error) {
 		gateway.LoadOption(append([]aispec.AIConfigOption{aispec.WithType(typ)}, opts...)...)
 		if err := gateway.CheckValid(); err != nil {
 			log.Debugf("check valid by %s failed: %s", typ, err)
@@ -723,7 +744,7 @@ func VisionChat(msg string, opts ...aispec.AIConfigOption) (string, error) {
 func directFunctionCall(input string, funcs any, opts ...aispec.AIConfigOption) (map[string]any, error) {
 	config := aispec.NewDefaultAIConfig(opts...)
 	var result map[string]any
-	err := tryCreateAIGateway(config.Type, config.DisableProviderFallback, func(typ string, gateway aispec.AIClient) (bool, error) {
+	err := tryCreateAIGateway(config.Type, providerFallbackDisabled(config, opts...), func(typ string, gateway aispec.AIClient) (bool, error) {
 		callOpts := append([]aispec.AIConfigOption{aispec.WithType(typ)}, opts...)
 		gateway.LoadOption(callOpts...)
 		if err := gateway.CheckValid(); err != nil {
@@ -932,7 +953,7 @@ func VisionFunctionCall(input string, funcs any, opts ...aispec.AIConfigOption) 
 func StructuredStream(input string, opts ...aispec.AIConfigOption) (chan *aispec.StructuredData, error) {
 	config := aispec.NewDefaultAIConfig(opts...)
 	var selectedGateway aispec.AIClient
-	tryCreateAIGateway(config.Type, config.DisableProviderFallback, func(typ string, gateway aispec.AIClient) (bool, error) {
+	tryCreateAIGateway(config.Type, providerFallbackDisabled(config, opts...), func(typ string, gateway aispec.AIClient) (bool, error) {
 		gateway.LoadOption(append([]aispec.AIConfigOption{aispec.WithType(typ)}, opts...)...)
 		if err := gateway.CheckValid(); err != nil {
 			log.Debugf("check valid by %s failed: %s", typ, err)
