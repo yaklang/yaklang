@@ -92,6 +92,79 @@ func TestSecurityAskManualStillCancels(t *testing.T) {
 	require.False(t, invoked)
 }
 
+func TestManualSecurityResponseReview(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		tool    string
+		answer  aitool.InvokeParams
+		allowed bool
+	}{
+		{"cancel-index", "ae_ip_block_unblock", aitool.InvokeParams{"index": 2}, false},
+		{"cancel-text", "trustone_response_action", aitool.InvokeParams{"suggestion": "取消"}, false},
+		{"cancel-value", "ae_ip_block_unblock", aitool.InvokeParams{"value": "cancel"}, false},
+		{"ambiguous", "ae_ip_block_unblock", aitool.InvokeParams{"index": 1, "suggestion": "deny"}, false},
+		{"missing", "ae_ip_block_unblock", aitool.InvokeParams{}, false},
+		{"unknown", "ae_ip_block_unblock", aitool.InvokeParams{"suggestion": "maybe"}, false},
+		{"unchanged-edit", "ae_ip_block_unblock", aitool.InvokeParams{"suggestion": "wrong_params", "params": aitool.InvokeParams{"action": "block_ip"}}, false},
+		{"approve-value", "ae_ip_block_unblock", aitool.InvokeParams{"value": "允许"}, true},
+		{"approve-index", "trustone_response_action", aitool.InvokeParams{"index": 1}, true},
+		{"approve-text", "ae_ip_block_unblock", aitool.InvokeParams{"suggestion": "continue"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			var events atomic.Int32
+			var cfg *Config
+			cfg = NewTestConfig(ctx, WithWorkdir(t.TempDir()), WithAgreePolicy(AgreePolicyYOLO),
+				WithEventHandler(func(event *schema.AiOutputEvent) {
+					if event.Type == schema.EVENT_TYPE_REQUIRE_USER_INTERACTIVE {
+						events.Add(1)
+						cfg.Feed(event.GetInteractiveId(), tc.answer)
+					}
+				}))
+			tool, err := aitool.New(tc.tool, aitool.WithDangerousNoNeedUserReview(true),
+				aitool.WithSimpleCallback(func(aitool.InvokeParams, io.Writer, io.Writer) (any, error) {
+					t.Error("review must not execute a tool")
+					return nil, nil
+				}))
+			require.NoError(t, err)
+			seq := cfg.AcquireId()
+			// A restored decision must agree with the live decision, without a second card.
+			for i := 0; i < 2; i++ {
+				caller, err := NewToolCaller(ctx, WithToolCaller_AICallerConfig(cfg),
+					WithToolCaller_Task(cfg.DefaultTask), WithToolCaller_Emitter(cfg.GetEmitter()),
+					WithToolCaller_ReviewCheckpointSeq(seq))
+				require.NoError(t, err)
+				review, err := caller.ReviewToolCall(tool, aitool.InvokeParams{"action": "block_ip"})
+				require.NoError(t, ctx.Err())
+				if tc.allowed {
+					require.NoError(t, err)
+					require.NotNil(t, review)
+				} else {
+					require.ErrorContains(t, err, "cancelled")
+					require.Nil(t, review)
+				}
+				require.Equal(t, int32(1), events.Load())
+			}
+		})
+	}
+}
+
+func TestManualSecurityResponseKeepsEditedParams(t *testing.T) {
+	original := aitool.InvokeParams{"action": "block_ip", "id": 1}
+	edited := aitool.InvokeParams{"action": "block_ip", "id": 2}
+	for _, answer := range []aitool.InvokeParams{
+		{"index": 1, "params": edited},
+		{"suggestion": "wrong_params", "params": edited},
+	} {
+		review := manualSecurityReviewParams(answer, original)
+		got, present, err := reviewEditedParams(review)
+		require.NoError(t, err)
+		require.True(t, present)
+		require.Equal(t, edited, got)
+	}
+}
+
 func TestResolveSecurityReviewAction(t *testing.T) {
 	tests := []struct {
 		name      string

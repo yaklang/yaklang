@@ -115,6 +115,54 @@ func toolUseReviewSelectors(includeReject bool) []*ToolUseReviewSuggestion {
 	return selectors
 }
 
+// manualSecurityReviewParams also runs on restored answers. Only consent or a
+// non-executing review action may reach the generic tool review handler.
+func manualSecurityReviewParams(answer, original aitool.InvokeParams) aitool.InvokeParams {
+	// Multiple fields may describe the same decision. Reject conflicting replies.
+	if index, ok := answer["index"]; ok && utils.InterfaceToString(index) != "1" {
+		return nil
+	}
+	if value, ok := answer["value"]; ok && !isSecurityApproval(securityReviewText(value)) {
+		return nil
+	}
+	if suggestion, ok := answer["suggestion"]; ok {
+		choice := securityReviewText(suggestion)
+		switch choice {
+		case "wrong_tool", "direct_answer":
+			return answer
+		case "wrong_params":
+			// A changed proposal goes through a second review. An unchanged
+			// form must not count as consent for a security response.
+			edited, present, err := reviewEditedParams(answer)
+			if err != nil || (present && invokeParamsEqual(original, edited)) {
+				return nil
+			}
+			return answer
+		}
+		if !isSecurityApproval(choice) {
+			return nil
+		}
+	} else if answer["index"] == nil && answer["value"] == nil {
+		return nil
+	}
+	// Keep any edits so reviewWithEditedParams can review the new proposal.
+	normalized := cloneEndpointParams(answer)
+	normalized["suggestion"] = "continue"
+	return normalized
+}
+
+func securityReviewText(value any) string {
+	return strings.ToLower(strings.TrimSpace(strings.TrimRight(utils.InterfaceToString(value), ":：")))
+}
+
+func isSecurityApproval(text string) bool {
+	switch text {
+	case "continue", "allow", "1", "继续", "继续执行", "允许":
+		return true
+	}
+	return false
+}
+
 // securityRuleReviewDecision only treats an explicit approval as consent.
 func securityRuleReviewDecision(params aitool.InvokeParams) (bool, string) {
 	const (
@@ -135,10 +183,11 @@ func securityRuleReviewDecision(params aitool.InvokeParams) (bool, string) {
 	}
 
 	for _, key := range []string{"suggestion", "value"} {
-		text := strings.ToLower(strings.TrimSpace(strings.TrimRight(utils.InterfaceToString(params[key]), ":：")))
-		switch text {
-		case "continue", "allow", "1", "继续", "继续执行", "允许":
+		text := securityReviewText(params[key])
+		if isSecurityApproval(text) {
 			return true, ""
+		}
+		switch text {
 		case "cancel", "deny", "2", "取消", "拒绝":
 			return false, cancelReason
 		}

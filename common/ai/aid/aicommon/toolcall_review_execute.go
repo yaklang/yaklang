@@ -166,7 +166,7 @@ func (t *ToolCaller) ReviewToolCall(tool *aitool.Tool, invokeParams aitool.Invok
 	}
 	reqs := map[string]any{
 		"id":               ep.GetId(),
-		"selectors":        toolUseReviewSelectors(securityNeedsReview),
+		"selectors":        toolUseReviewSelectors(securityNeedsReview || forceManualReview),
 		"tool":             tool.Name,
 		"tool_description": tool.Description,
 		"params":           invokeParams,
@@ -287,12 +287,13 @@ func (t *ToolCaller) ReviewToolCall(tool *aitool.Tool, invokeParams aitool.Invok
 				t.finishToolCallError(cancelReason)
 				return nil, utils.Error(cancelReason)
 			}
-			// Continue through the normal review path without asking again.
-			reviewParams = aitool.InvokeParams{"suggestion": "continue"}
+			if !forceManualReview {
+				reviewParams = aitool.InvokeParams{"suggestion": "continue"}
+			}
 		}
 		t.emitter.EmitInteractiveRelease(ep.GetId(), reviewParams)
 		t.config.CallAfterInteractiveEventReleased(ep.GetId(), reviewParams)
-		if securityNeedsReview || !isFastNoopContinueReview(ep, reviewParams, reviewDecidedAt) {
+		if securityNeedsReview || forceManualReview || !isFastNoopContinueReview(ep, reviewParams, reviewDecidedAt) {
 			t.config.CallAfterReview(ep.GetSeq(), reviewQuestion, reviewParams)
 		}
 		if reviewParams != nil {
@@ -305,6 +306,15 @@ func (t *ToolCaller) ReviewToolCall(tool *aitool.Tool, invokeParams aitool.Invok
 	}
 
 	releaseReview()
+	// Both live answers and restored checkpoints must explicitly authorize a write.
+	if forceManualReview {
+		reviewParams = manualSecurityReviewParams(reviewParams, invokeParams)
+		if reviewParams == nil {
+			err := utils.Errorf("tool[%s] cancelled: no explicit human approval", tool.Name)
+			t.finishToolCallCancelled(err)
+			return nil, err
+		}
+	}
 	if reviewParams == nil {
 		err := fmt.Errorf("tool use [%v] review params is nil", tool.Name)
 		t.emitter.EmitError("tool use [%v] review params is nil, user may cancel the review", tool.Name)

@@ -23,6 +23,7 @@ func openReplayTestDB(t *testing.T) (*Config, string) {
 	require.NoError(t, consts.SetGormProjectDatabase(dbPath))
 	t.Cleanup(func() {
 		require.NoError(t, consts.SetGormProjectDatabase(originDBPath))
+		require.NoError(t, consts.CloseProjectDatabaseByPath(dbPath))
 	})
 
 	db := consts.GetGormProjectDatabase()
