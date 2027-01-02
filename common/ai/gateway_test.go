@@ -243,6 +243,72 @@ func TestChat_DisableProviderFallback(t *testing.T) {
 	assert.Equal(t, 0, goodCalls)
 }
 
+func TestChat_CallerCredentialsStayWithNamedProvider(t *testing.T) {
+	yakit.GuardConfigurationForTest(t)
+
+	const namedProvider = "test-caller-key-named"
+	const otherProvider = "test-caller-key-other"
+
+	var namedCalls, otherCalls int
+	aispec.Register(namedProvider, func() aispec.AIClient {
+		return &fallbackControlGateway{
+			valid:   true,
+			chatErr: errors.New("named provider failed"),
+			onChat:  func() { namedCalls++ },
+		}
+	})
+	aispec.Register(otherProvider, func() aispec.AIClient {
+		return &fallbackControlGateway{
+			valid:  true,
+			onChat: func() { otherCalls++ },
+		}
+	})
+	t.Cleanup(func() {
+		aispec.Unregister(namedProvider)
+		aispec.Unregister(otherProvider)
+	})
+	yakit.ConfigureNetWork(&ypb.GlobalNetworkConfig{AiApiPriority: []string{otherProvider, namedProvider}})
+
+	for name, option := range map[string]aispec.AIConfigOption{
+		"api key":  aispec.WithAPIKey("caller-key"),
+		"header":   aispec.WithExtraHeader(map[string]string{"Authorization": "Bearer caller-key"}),
+		"base url": aispec.WithBaseURL("https://named.example.test/v1"),
+		"endpoint": aispec.WithEndpoint("https://named.example.test/v1/chat/completions"),
+		"domain":   aispec.WithDomain("named.example.test"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			consts.SetTieredAIConfig(nil)
+			namedCalls, otherCalls = 0, 0
+			_, err := Chat("hello", aispec.WithType(namedProvider), option)
+			require.ErrorContains(t, err, "named provider failed")
+			require.Equal(t, 1, namedCalls)
+			require.Equal(t, 0, otherCalls)
+		})
+	}
+
+	t.Run("saved key keeps the fallback", func(t *testing.T) {
+		consts.SetTieredAIConfig(&consts.TieredAIConfig{
+			IntelligentConfigs: []*ypb.AIModelConfig{{
+				Provider: &ypb.ThirdPartyApplicationConfig{Type: namedProvider, APIKey: "saved-key"},
+			}},
+		})
+		namedCalls, otherCalls = 0, 0
+		result, err := Chat("hello", aispec.WithType(namedProvider), aispec.WithModel("test-model"))
+		require.NoError(t, err)
+		require.Equal(t, "ok", result)
+		require.Positive(t, namedCalls)
+		require.Equal(t, 1, otherCalls)
+	})
+
+	t.Run("unregistered type does not hand the key to others", func(t *testing.T) {
+		consts.SetTieredAIConfig(nil)
+		otherCalls = 0
+		_, err := Chat("hello", aispec.WithType("test-caller-key-missing"), aispec.WithAPIKey("caller-key"))
+		require.ErrorContains(t, err, "unsupported ai type")
+		require.Equal(t, 0, otherCalls)
+	})
+}
+
 func TestChatPreferredTierOverridesGlobalPolicy(t *testing.T) {
 	original := consts.GetTieredAIConfig()
 	defer consts.SetTieredAIConfig(original)
